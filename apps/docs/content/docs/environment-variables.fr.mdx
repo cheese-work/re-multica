@@ -186,7 +186,7 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 
 | Variable | Valeur par défaut | Description |
 |---|---|---|
-| `REDIS_URL` | vide | L'unique URL de connexion utilisée par toutes les fonctionnalités reposant sur Redis, notamment la limitation de débit partagée, les événements en temps réel, les baux WebSocket des canaux et les caches de jetons |
+| `REDIS_URL` | vide | L’URL de connexion par défaut des fonctionnalités reposant sur Redis, notamment la limitation de débit partagée, les événements en temps réel, les baux WebSocket des canaux et les caches de jetons |
 | `REDIS_CLUSTER_MODE` | `false` | Force le client Redis Cluster, y compris pour un point de terminaison de configuration unique ; le mode cluster exige la base de données 0 et `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Définissez `true` lorsqu'un Redis managé bloque `CLIENT SETNAME` |
 | `MULTICA_BACKEND_REPLICAS` | `1` | Nombre de processus backend qui servent ce déploiement. Au-delà de `1`, le backend refuse de démarrer sans `REDIS_URL` valide, car chaque processus ne livrerait sinon les événements en temps réel qu'à ses propres clients. Le chart Helm le définit à partir de `backend.replicas` ; définissez-le vous-même si vous exécutez plusieurs backends autrement |
@@ -196,7 +196,8 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Invitations à l'espace de travail que chaque personne qui invite peut créer par fenêtre glissante de 10 minutes ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Invitations que l'ensemble des administrateurs peuvent créer par espace de travail et par fenêtre glissante de 24 heures ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations qu'une même adresse e-mail destinataire normalisée peut recevoir, tous espaces de travail confondus, par fenêtre glissante de 24 heures ; `0` désactive cette limite |
-| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requêtes API par heure que les jetons d'accès personnels d'une personne peuvent envoyer dans chaque espace de travail, et à nouveau hors espace de travail ; `0` signifie illimité. Nécessite `REDIS_URL`. Voir [Limites de débit](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_REDIS_URL` | vide | URL facultative d’un serveur Redis autonome, réservée aux limites REST. Une valeur vide ou invalide utilise `REDIS_URL`. |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requêtes API par heure que les jetons d'accès personnels d'une personne peuvent envoyer dans chaque espace de travail, et à nouveau hors espace de travail ; `0` signifie illimité. Nécessite Redis. Voir [Limites de débit](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Octets de réponse non compressés par unité de quota pour les jetons d'accès personnels (`0` compte chaque réponse pour `1`) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (quand une limite PAT s'applique, sinon `0`) | Réponses volumineuses (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` ou plus) à `GET /api/issues/{id}/comments` par heure pour les jetons d'accès personnels d'une personne sur une même tâche ; `0` désactive |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | Rafale maximale autorisée pour `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
@@ -213,7 +214,7 @@ Les déploiements situés derrière un proxy inverse doivent lister les plages d
 
 Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
 
-Les limites horaires de l’API (`RATE_LIMIT_API_*`) nécessitent `REDIS_URL`. Sans cette variable, elles sont désactivées. Si la vérification Redis échoue ou dépasse le délai imparti, le limiteur laisse passer la requête sans la compter.
+Les limites horaires de l’API (`RATE_LIMIT_API_*`) utilisent `RATE_LIMIT_API_REDIS_URL`, avec `REDIS_URL` comme valeur de repli. Le limiteur nécessite une connexion Redis. Si la vérification Redis échoue ou dépasse le délai imparti, le limiteur laisse passer la requête sans la compter.
 
 ## Co-édition en direct des documents [#live-doc-co-editing]
 

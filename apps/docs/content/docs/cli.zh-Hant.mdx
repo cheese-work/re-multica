@@ -14,7 +14,7 @@ Multica CLI 既負責連線本機執行時，也可以在終端中管理工作�
 <Tab value="macOS / Linux">
 
 ```bash
-multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH:$HOME/.local/bin"
 ```
 
 </Tab>
@@ -34,6 +34,10 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 ```bash
 multica version
 ```
+
+## 本機代理設定
+
+安裝設定維護者提供的 `multica-agent-bootstrap` 外掛，並將它加入 PATH。執行 `multica bootstrap --check` 檢查設定差異、`multica bootstrap` 套用設定，或 `multica bootstrap --undo` 還原先前的設定。套用時可加上 `--force`，允許覆寫在本機編輯過的項目。
 
 ## 第一次連線
 
@@ -357,15 +361,13 @@ multica skill import --url <skill-url> --on-conflict skip
 ```bash
 multica agent create --name "運營助手" --runtime-id <runtime-id> \
   --custom-env-file ./agent-env.json \
-  --mcp-config-file ./mcp.json \
   --custom-args '["--max-turns", "40"]'
 
 multica agent env set <agent-id> --custom-env-stdin < agent-env.json
-multica agent update <agent-id> --mcp-config-file ./mcp.json
 ```
 
 - `--custom-env` 系列只在 `agent create` 中可用。之後修改用 `agent env set`，它整體替換原有變數，值寫成 `****` 的鍵保留原值。`agent env get` 和 `agent env set` 輸出的值都顯示為 `****`，要看原值（例如複製到另一個 AI 代理）請加 `--show-values`。
-- `agent update --mcp-config null` 清除 MCP 配置。
+- 使用 `multica workspace mcp add` 將 MCP 伺服器新增到工作區庫，再使用 `multica agent mcp add` 指派伺服器。`agent update --mcp-config null` 清除舊版代理配置。
 - `--custom-args` 是 JSON 陣列，排在啟動引數的最後。選模型用 `--model`，部分工具會拒絕出現在自定義引數裡的 `--model`。
 - 誰能呼叫 AI 代理用 `--permission-mode`：`private` 只有所有者，`public_to` 配合 `--public-to-workspace` 或 `--public-to-member <user-id>`。`--visibility private|workspace` 是舊寫法，會對映到 `--permission-mode`；兩者同時給出時以 `--permission-mode` 為準。在 Multica Cloud 上，`--public-to-member` 需要 Business 或 Scale 套餐，見[套餐與計費](/billing#business-features)。
 
@@ -678,7 +680,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `history/restore <doc-id>` | 列出版本或查看某個版本；把早先的版本還原為一個新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（皆必填） |
 | | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做。針對整份文件的首則留言在表格的 `QUOTE` 欄顯示 `-`，JSON 中的 `anchor_quote` 為空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文件資料夾；`update` 用於重新命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
-| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config null` (`update`)、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 複製為新 AI 代理，原 AI 代理不受影響 | `--name`（預設為原名加 ` (copy)`）、`--runtime-id`（複製到其他執行時時必須同時指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等機密配置不會複製，需用與 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 檢視 AI 代理的執行 | |
 | | `avatar <id>` | 上傳頭像 | |

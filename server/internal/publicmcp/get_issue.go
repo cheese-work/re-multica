@@ -559,6 +559,18 @@ func (p *issuePage) preview(holder map[string]any, key string, maxBytes int) {
 // each list keeps its newest items that fit in their original order, with a
 // cursor to read the older ones.
 func (p *issuePage) fit() (map[string]any, error) {
+	// Keep legacy metadata within its own budget even when the rest of the
+	// issue is small. The original remains readable through content_of.
+	if metadata, ok := p.issue["metadata"]; ok {
+		size, err := encodedSize(metadata)
+		if err != nil {
+			return nil, err
+		}
+		if size > 2048 {
+			delete(p.issue, "metadata")
+			p.out["omitted_issue_fields"] = []string{"metadata"}
+		}
+	}
 	for _, l := range p.lists {
 		l.set(p.out, len(l.items), "")
 	}

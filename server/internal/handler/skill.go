@@ -647,7 +647,7 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 	admission.admitted(r.Context())
 	actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
 	h.publishSkillChanged(protocol.EventSkillCreated, workspaceID, actorType, actorID, resp.SkillResponse)
-	writeJSON(w, http.StatusCreated, resp)
+	h.writeSkillMutationResponse(w, r, http.StatusCreated, resp)
 }
 
 // canManageSkill checks whether the current user can update or delete a skill.
@@ -909,7 +909,7 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 	wsID := h.resolveWorkspaceID(r)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
 	h.publishSkillChanged(protocol.EventSkillUpdated, wsID, actorType, actorID, resp.SkillResponse)
-	writeJSON(w, http.StatusOK, resp)
+	h.writeSkillMutationResponse(w, r, http.StatusOK, resp)
 }
 
 // skillAccessRequestMayAdd reports whether an update could add to
@@ -2946,7 +2946,12 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.publishSkillFilesChanged(r, resp.SkillResponse)
-	writeJSON(w, http.StatusOK, skillFileToResponse(sf))
+	file := skillFileToResponse(sf)
+	if h.canReadSkillSetup(r, skill.WorkspaceID) {
+		writeJSON(w, http.StatusOK, file)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": file.ID, "skill_id": file.SkillID})
 }
 
 func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
@@ -3050,33 +3055,6 @@ func skillWithFilesInTx(ctx context.Context, qtx *db.Queries, skill db.Skill) (S
 		SkillResponse: skillToResponse(skill),
 		Files:         fileResps,
 	}, nil
-}
-
-func skillSummaryFromResponse(resp SkillResponse) SkillSummaryResponse {
-	return SkillSummaryResponse{
-		ID:          resp.ID,
-		WorkspaceID: resp.WorkspaceID,
-		Name:        resp.Name,
-		Description: resp.Description,
-		Config:      resp.Config,
-		CreatedBy:   resp.CreatedBy,
-		CreatedAt:   resp.CreatedAt,
-		UpdatedAt:   resp.UpdatedAt,
-		Visibility:  resp.Visibility,
-		VisibleTo:   resp.VisibleTo,
-	}
-}
-
-// skillRealtimePayload builds the slim payload for skill:created and
-// skill:updated broadcasts. Clients treat these events as invalidation triggers
-// and fetch full skill content and supporting files on demand, so omitting
-// SKILL.md bodies and file contents avoids inflating Redis Stream relay frames
-// and workspace WebSocket fan-out.
-func skillRealtimePayload(resp SkillResponse) map[string]any {
-	return map[string]any{
-		"skill_id": resp.ID,
-		"skill":    skillSummaryFromResponse(resp),
-	}
 }
 
 // publishSkillFilesChanged announces a supporting-file write the same way
@@ -3371,8 +3349,7 @@ func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *htt
 }
 
 // writeUpdatedAgentSkills answers with the agent's skills as viewer sees them
-// and tells the workspace the agent changed. The broadcast shows every
-// members-only skill as restricted.
+// and signals subscribers to refetch through the authorized agent endpoints.
 func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request, agent db.Agent, viewer skillViewer) {
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agent.ID)
 	if err != nil {
@@ -3380,9 +3357,11 @@ func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	resp := agentSkillSummaries(skills, viewer)
-	public := agentSkillSummaries(skills, skillViewer{})
+	resp := []SkillSummaryResponse{}
+	if h.canReadSkillSetup(r, agent.WorkspaceID) {
+		resp = agentSkillSummaries(skills, viewer)
+	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(agent.WorkspaceID))
-	h.publish(protocol.EventAgentStatus, uuidToString(agent.WorkspaceID), actorType, actorID, map[string]any{"agent_id": uuidToString(agent.ID), "skills": public})
+	h.publish(protocol.EventAgentStatus, uuidToString(agent.WorkspaceID), actorType, actorID, map[string]any{"agent_id": uuidToString(agent.ID)})
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -29,6 +29,7 @@ import { KeyboardShortcutsTab } from "./keyboard-shortcuts-tab";
 import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
+import { ModelConnectionTab } from "./model-connection-tab";
 import { BillingTab } from "./billing-tab";
 import {
   SETTINGS_ANCHOR_ATTR,
@@ -115,6 +116,8 @@ function renderTabContent(
       return <ChannelsTab />;
     case "mcp":
       return <McpTab />;
+    case "model-connections":
+      return <ModelConnectionTab />;
     case "plugins":
       return <PluginsTab />;
     default: {

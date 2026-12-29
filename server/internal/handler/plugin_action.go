@@ -155,7 +155,7 @@ func (h *Handler) pluginSessionCaller(w http.ResponseWriter, r *http.Request, sc
 // requirePluginActionMember checks the workspace role of a direct caller or
 // the member a callback acts for. Installation and resource scopes are separate.
 func requirePluginActionMember(w http.ResponseWriter, r *http.Request, member db.Member) bool {
-	if capability.Can(member.Role, capability.PluginActionRead, capability.Resource{Visible: true, Listed: true}) {
+	if capability.Can(member.Role, capability.PluginActionUse, capability.Resource{Visible: true, Listed: true}) {
 		return true
 	}
 	publicapiv1.WriteProblem(w, r, http.StatusForbidden, "guest_not_allowed", "guests cannot use Plugins")

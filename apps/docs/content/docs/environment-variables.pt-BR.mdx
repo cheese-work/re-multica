@@ -186,7 +186,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 
 | Variável | Padrão | Descrição |
 |---|---|---|
-| `REDIS_URL` | vazio | A única URL de conexão usada por todos os recursos apoiados em Redis, incluindo limitação de taxa compartilhada, eventos em tempo real, leases WebSocket de canais e caches de token |
+| `REDIS_URL` | vazio | A URL padrão de conexão dos recursos que usam Redis, incluindo limitação de taxa compartilhada, eventos em tempo real, leases WebSocket de canais e caches de token |
 | `REDIS_CLUSTER_MODE` | `false` | Força o cliente Redis Cluster, inclusive para um único endpoint de configuração; o modo cluster exige banco 0 e `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Defina `true` quando um Redis gerenciado bloquear `CLIENT SETNAME` |
 | `MULTICA_BACKEND_REPLICAS` | `1` | Número de processos de backend que atendem esta implantação. Acima de `1`, o backend se recusa a iniciar sem uma `REDIS_URL` válida, pois cada processo entregaria eventos em tempo real apenas aos próprios clientes. O chart Helm o define a partir de `backend.replicas`; defina-o você mesmo ao executar vários backends de outra forma |
@@ -196,7 +196,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Convites de espaço de trabalho que cada remetente pode criar em uma janela deslizante de 10 minutos; `0` desativa esse limite |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Convites de espaço de trabalho que todos os administradores podem criar por espaço de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Convites que um único e-mail destinatário normalizado pode receber entre espaços de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
-| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requisições à API por hora que os tokens de acesso pessoal de uma pessoa podem fazer em cada espaço de trabalho, e de novo fora de qualquer espaço de trabalho; `0` é ilimitado. Requer `REDIS_URL`. Veja [Limites de taxa](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_REDIS_URL` | vazio | URL opcional de um Redis autônomo, usada apenas pelos limites REST. Se estiver vazia ou for inválida, usa `REDIS_URL`. |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requisições à API por hora que os tokens de acesso pessoal de uma pessoa podem fazer em cada espaço de trabalho, e de novo fora de qualquer espaço de trabalho; `0` é ilimitado. Requer Redis. Veja [Limites de taxa](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Bytes de resposta não comprimidos por unidade de cota para tokens de acesso pessoal (`0` conta cada resposta como `1`) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (quando limites de PAT se aplicam, senão `0`) | Respostas grandes (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` ou mais) em `GET /api/issues/{id}/comments` por hora para os tokens de acesso pessoal de uma pessoa em uma mesma tarefa; `0` desativa |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | Tamanho de rajada (burst) para `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
@@ -213,7 +214,7 @@ Implantações atrás de um proxy reverso devem listar seus intervalos reais de 
 
 Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador limitado em memória por IP (nó único, com IPv6 agregado por `/64`), e os limites de convite também rodam na memória local do processo. Com `REDIS_URL` configurada, ambos passam a ser compartilhados entre réplicas; se o Redis configurado ficar indisponível, tanto as rotas de autenticação quanto a criação de convites falham fechadas (fail closed) com um `503` passível de retentativa em vez de permitir requisições sem limitação.
 
-Os limites de requisições por hora da API (`RATE_LIMIT_API_*`) só se aplicam quando `REDIS_URL` está definida. Se a consulta ao Redis falhar ou exceder o tempo limite, o limitador deixa a requisição passar sem contabilizá-la.
+Os limites de requisições por hora da API (`RATE_LIMIT_API_*`) usam `RATE_LIMIT_API_REDIS_URL`, com `REDIS_URL` como padrão. O limitador precisa de uma conexão Redis. Se a consulta ao Redis falhar ou exceder o tempo limite, o limitador deixa a requisição passar sem contabilizá-la.
 
 ## Coedição em tempo real de documentos [#live-doc-co-editing]
 

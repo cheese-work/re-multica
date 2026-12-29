@@ -19,6 +19,12 @@ batch AS MATERIALIZED (
 deleted_task_usage AS (
     DELETE FROM task_usage WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_model_run_leases AS (
+    DELETE FROM model_run_lease WHERE task_id IN (SELECT id FROM batch)
+),
+deleted_model_run_budgets AS (
+    DELETE FROM model_run_budget WHERE run_id IN (SELECT id FROM batch)
+),
 deleted_task_messages AS (
     DELETE FROM task_message WHERE task_id IN (SELECT id FROM batch)
 ),
@@ -927,8 +933,14 @@ func (q *Queries) DeleteWorkspacePullRequests(ctx context.Context, workspaceID p
 
 const deleteWorkspaceRuntimesAndProjects = `-- name: DeleteWorkspaceRuntimesAndProjects :exec
 WITH
+deleted_pilot_pins AS (
+    DELETE FROM pilot_runtime_pin p WHERE p.workspace_id = $1
+),
 deleted_runtimes AS (
     DELETE FROM agent_runtime WHERE agent_runtime.workspace_id = $1
+),
+deleted_enrollments AS (
+    DELETE FROM cli_enrollment WHERE workspace_id = $1
 ),
 deleted_runtime_rate_limits AS (
     DELETE FROM runtime_rate_limit WHERE runtime_rate_limit.workspace_id = $1

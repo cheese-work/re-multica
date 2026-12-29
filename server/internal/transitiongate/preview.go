@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -32,32 +33,23 @@ func checkPreview(ctx context.Context, q *db.Queries, workspaceID, issueID pgtyp
 			if p.PullRequestID != c.id || p.HeadSha != c.head || p.WriterType != "agent" || !p.WriterID.Valid || p.WriterID == mover {
 				continue
 			}
-			var steps []struct {
+			type previewStep struct {
 				Passed *bool `json:"passed"`
 			}
-			if json.Unmarshal(p.Steps, &steps) != nil || len(steps) == 0 {
-				continue
-			}
-			passed := true
-			for _, step := range steps {
-				if step.Passed == nil || !*step.Passed {
-					passed = false
-					break
-				}
-			}
-			if !passed {
+			var steps []previewStep
+			if json.Unmarshal(p.Steps, &steps) != nil || len(steps) == 0 ||
+				slices.ContainsFunc(steps, func(step previewStep) bool {
+					return step.Passed == nil || !*step.Passed
+				}) {
 				continue
 			}
 			attachments, err := q.ListAttachmentsByIDs(ctx, db.ListAttachmentsByIDsParams{WorkspaceID: workspaceID, AttachmentIds: p.AttachmentIds})
 			if err != nil {
 				return fmt.Errorf("transition gate: load preview attachments: %w", err)
 			}
-			for _, a := range attachments {
-				if a.IssueID == issueID && strings.HasPrefix(a.ContentType, "video/") {
-					covered = true
-					break
-				}
-			}
+			covered = slices.ContainsFunc(attachments, func(a db.Attachment) bool {
+				return a.IssueID == issueID && strings.HasPrefix(a.ContentType, "video/")
+			})
 			if covered {
 				break
 			}

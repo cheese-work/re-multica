@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -10826,6 +10827,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// "start task failed: <…>" string and the same failure_reason
 	// taxonomy as before — see MUL-2946 for the classifier contract.
 	var taskCapabilities []string
+	if provider == "claude" && !usesCustomProfileCommand && supportsManagedClaude(d.client.BaseURL(), resolvedVersion, entry.Path) {
+		taskCapabilities = append(taskCapabilities, modelLeaseCapability)
+	}
 	if provider == "pi" || provider == "omp" {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityPiProcessCleanupV1)
 	}
@@ -10907,6 +10911,26 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}(ctx)
 	}
 
+	briefDir := env.WorkDir
+	transcriptEnv := sanitizeAgentEnv(agentEnvOverrides)
+	var managedConfig string
+	if started.ModelConnection {
+		if !slices.Contains(taskCapabilities, modelLeaseCapability) {
+			return TaskResult{}, errors.New("managed Claude requires a supported built-in CLI, HTTPS and a host without Claude managed policies")
+		}
+		config, releaseStore, configErr := d.prepareManagedClaude(task, taskCtx, taskTempDir)
+		if configErr != nil {
+			return TaskResult{}, fmt.Errorf("prepare managed Claude: %w", configErr)
+		}
+		defer releaseStore()
+		managedConfig, briefDir = config, config
+		transcriptEnv = map[string]string{"CLAUDE_CONFIG_DIR": config}
+		names, dirs, skillErr := execenv.InstallManagedClaudeSkills(config, taskCtx)
+		if skillErr != nil {
+			return TaskResult{}, fmt.Errorf("install managed Claude skills: %w", skillErr)
+		}
+		env.PreparedSkillNames, env.SkillDirectories = names, dirs
+	}
 	taskCtx = execenv.ApplyPreparedSkillNames(taskCtx, env.PreparedSkillNames)
 	// usesCustomProfileCommand is the same provenance the backend receives as
 	// agent.Config.BuiltinRuntime: it separates the provider's own discovered
@@ -10917,8 +10941,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// does not override config or home variables. Apply the same blocklist as
 	// the eventual child env.
 	transcriptMigrated := false
-	if store, ok := worktreeTranscriptStore(provider, !usesCustomProfileCommand, sanitizeAgentEnv(agentEnvOverrides), agentCustomArgs); ok {
+	if store, ok := worktreeTranscriptStore(provider, !usesCustomProfileCommand, transcriptEnv, agentCustomArgs); ok {
 		transcriptMigrated = migrateWorktreeTranscript(store, env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, taskLog)
+	}
+	if managedConfig != "" && task.PriorSessionID != "" &&
+		!transcriptMigrated && !managedClaudeTranscriptPresent(managedConfig, env.WorkDir, task.PriorSessionID) {
+		task.PriorSessionID = ""
+		task.PriorSessionResumeUnavailable = true
+		taskCtx.PriorSessionResumed = false
+		taskCtx.PriorSessionResumeUnavailable = true
 	}
 	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
 	resumeReachable := gateResumeToReachableSession(
@@ -10941,11 +10972,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	// Build the runtime brief and inject it into the provider-specific
 	// instruction file when supported.
-	runtimeBrief, err := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
+	runtimeBrief, err := execenv.InjectRuntimeConfig(briefDir, provider, taskCtx)
 	runtimeBriefWritten := err == nil
 	if err != nil {
-		if execenv.RuntimeBriefInRuleFiles(provider) {
-			return TaskResult{}, fmt.Errorf("write runtime brief rule files: %w", err)
+		if managedConfig != "" || execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("write runtime brief: %w", err)
 		}
 		d.logger.Warn("execenv: inject runtime config failed (non-fatal)", "error", err)
 	}
@@ -11068,6 +11099,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var agentCustomEnv map[string]string
 	if task.Agent != nil {
 		agentCustomEnv = task.Agent.CustomEnv
+	}
+	if managedConfig != "" {
+		agentCustomEnv = agent.ManagedClaudeCustomEnv(agentCustomEnv)
 	}
 	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
 	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
@@ -11272,6 +11306,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
+	if managedConfig != "" {
+		taskWarmPool = nil
+	}
 	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
@@ -11447,6 +11484,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if model == "" {
 		model = entry.Model
 	}
+	if managedConfig != "" {
+		model = managedClaudeModel
+	}
 	if provider == "codex" && env.CodexHome != "" {
 		var customEnv map[string]string
 		if task.Agent != nil {
@@ -11563,7 +11603,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if provider == "opencode" || provider == "codearts" {
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
+	var managedConnection *agent.ManagedClaudeConnection
+	if managedConfig != "" {
+		connection, closeLease, leaseErr := d.openClaudeLease(ctx, task, managedConfig)
+		if leaseErr != nil {
+			return TaskResult{}, leaseErr
+		}
+		defer closeLease()
+		managedConnection = connection
+	}
 	execOpts := agent.ExecOptions{
+		ManagedClaude:              managedConnection,
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
 		SupplementHookCommand:      supplementHookCommand,
@@ -11816,7 +11866,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	// A later repair or fresh-session turn cannot certify the original prompt.
 	noToolCallsStarted := result.NoToolCallsStarted && tools == 0
-	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
+	if managedConfig == "" && shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
 		noToolCallsStarted = false
 		firstResult := result
 		firstUsage := result.Usage

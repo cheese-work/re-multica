@@ -8,7 +8,7 @@ import (
 
 // The claim hands the daemon its configuration from before the Connected Apps
 // overlay too, so a runtime that cannot load Multica-managed MCP runs with
-// what the user configured, and only that (MUL-11297).
+// the workspace bindings (MUL-11297).
 func TestClaimSendsMcpConfigWithoutAppsOverlay(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -17,7 +17,8 @@ func TestClaimSendsMcpConfigWithoutAppsOverlay(t *testing.T) {
 	withComposioMCPAppsFlag(t, testHandler, true)
 
 	const agentCfg = `{"mcpServers":{"mine":{"command":"example"}}}`
-	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "apps-overlay", agentCfg)
+	serverID := createWorkspaceMcpServerForTest(t, "mine", `{"command":"example"}`)
+	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "apps-overlay", "", serverID)
 	if _, err := testPool.Exec(ctx,
 		`UPDATE agent_task_queue SET runtime_mcp_overlay = $1 WHERE runtime_id = $2 AND status = 'queued'`,
 		`{"mcpServers":{"multica_apps":{"type":"http","url":"https://apps.example/mcp"}}}`, runtimeID); err != nil {

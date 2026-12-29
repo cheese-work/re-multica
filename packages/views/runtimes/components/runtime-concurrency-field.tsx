@@ -85,6 +85,7 @@ export function RuntimeConcurrencyField({
 
   return (
     <div>
+      <label htmlFor="runtime-concurrency" className="mb-1 block text-caption">{t(($) => $.detail.runtime_concurrency_label)}</label>
       <Input
         ref={inputRef}
         id="runtime-concurrency"
@@ -106,7 +107,6 @@ export function RuntimeConcurrencyField({
           }
         }}
         disabled={updateRuntime.isPending}
-        aria-label={t(($) => $.detail.concurrency_title)}
         className="font-mono tabular-nums"
       />
       <p className="mt-1 text-caption text-muted-foreground">

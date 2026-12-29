@@ -14,7 +14,7 @@ const (
 	AgentReadAny         Capability = "agent.read.any"
 	StorageQuotaRead     Capability = "storage.quota.read"
 	RepositoryRead       Capability = "repository.read"
-	PluginActionRead     Capability = "plugin.action.read"
+	PluginActionUse      Capability = "plugin.action.use"
 	AppUsageReadAny      Capability = "app.usage.read.any"
 	RunReadAny           Capability = "run.read.any"
 	AttachmentDeleteAny  Capability = "attachment.delete.any"
@@ -40,6 +40,7 @@ const (
 	DeploymentRecord    Capability = "deployment.record"
 	TaskTranscriptPurge Capability = "task.transcript.purge"
 	ChannelManage       Capability = "channel.manage"
+	VaultConnect        Capability = "vault.connect"
 	PluginManage        Capability = "plugin.manage"
 	ProjectDeleteAny    Capability = "project.delete.any"
 	RealtimeConnect     Capability = "realtime.connect"
@@ -116,7 +117,7 @@ var definitions = map[Capability]definition{
 	AgentReadAny:         {"OA", true},
 	StorageQuotaRead:     {"OAM", true},
 	RepositoryRead:       {"OAM", true},
-	PluginActionRead:     {"OAM", true},
+	PluginActionUse:      {"OAM", true},
 	AppUsageReadAny:      {"OA", true},
 	RunReadAny:           {"OA", true},
 	AttachmentDeleteAny:  {"OA", true},
@@ -142,6 +143,7 @@ var definitions = map[Capability]definition{
 	DeploymentRecord:    {"OA", false},
 	TaskTranscriptPurge: {"OA", false},
 	ChannelManage:       {"OA", false},
+	VaultConnect:        {"OA", false},
 	PluginManage:        {"OA", false},
 	ProjectDeleteAny:    {"OA", false},
 	RealtimeConnect:     {"OAM", false},
@@ -199,6 +201,16 @@ var definitions = map[Capability]definition{
 	AuditRead:             {"OA", false},
 }
 
+var builtInRoles = [...]struct {
+	name string
+	key  rune
+}{
+	{"owner", 'O'},
+	{"admin", 'A'},
+	{"member", 'M'},
+	{"guest", 'G'},
+}
+
 // Can denies unknown roles, unknown actions and unresolved resources.
 // It is a role-level decision; existing actor, ownership and row-level checks
 // remain necessary at callers until those areas are migrated.
@@ -207,23 +219,21 @@ func Can(role string, action Capability, resource Resource) bool {
 	if !known || !resource.Visible || (d.listed && !resource.Listed) || (strings.HasSuffix(string(action), ".own") && !resource.Owned) {
 		return false
 	}
-	var key rune
-	switch role {
-	case "owner":
-		key = 'O'
-	case "admin":
-		key = 'A'
-	case "member":
-		key = 'M'
-	case "guest":
-		key = 'G'
-	default:
-		return false
-	}
-	for _, granted := range d.roles {
-		if granted == key {
-			return true
+	for _, builtIn := range builtInRoles {
+		if role == builtIn.name {
+			return strings.ContainsRune(d.roles, builtIn.key)
 		}
 	}
 	return false
+}
+
+// BuiltInGrantees lists roles for authorization refusal messages.
+func BuiltInGrantees(action Capability, resource Resource) []string {
+	var grantees []string
+	for _, builtIn := range builtInRoles {
+		if Can(builtIn.name, action, resource) {
+			grantees = append(grantees, builtIn.name)
+		}
+	}
+	return grantees
 }

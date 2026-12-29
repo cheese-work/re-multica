@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
@@ -35,8 +37,28 @@ func ParseDecisionKind(s string) (DecisionKind, error) {
 
 type Settings struct {
 	Enabled            bool     `json:"enabled"`
+	Repository         string   `json:"repository,omitempty"`
 	DecisionStatuses   []string `json:"decision_statuses,omitempty"`
 	AcceptanceStatuses []string `json:"acceptance_statuses,omitempty"`
+}
+
+var repositoryPattern = regexp.MustCompile(`^[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9._-]{1,100}$`)
+
+// Switch updates only activation and scope, preserving the status lists.
+type Switch struct {
+	Enabled    bool   `json:"enabled"`
+	Repository string `json:"repository,omitempty"`
+}
+
+func (s Switch) Validate() error {
+	if (s.Enabled || s.Repository != "") && !repositoryPattern.MatchString(s.Repository) {
+		return fmt.Errorf("%s repository must be a GitHub owner/repo", SettingKey)
+	}
+	return nil
+}
+
+func (s Settings) MatchesRepository(owner, repo string) bool {
+	return s.Repository == "" || strings.EqualFold(s.Repository, owner+"/"+repo)
 }
 
 // ParseSettings reads the gate, filling default status lists. Missing or malformed is off.
@@ -62,10 +84,11 @@ func ValidateSetting(value any) error {
 	raw, _ := json.Marshal(value)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&Settings{}); err != nil {
-		return fmt.Errorf("%s must be an object with enabled, decision_statuses and acceptance_statuses: %v", SettingKey, err)
+	var s Settings
+	if err := dec.Decode(&s); err != nil {
+		return fmt.Errorf("%s must be an object with enabled, repository, decision_statuses and acceptance_statuses: %v", SettingKey, err)
 	}
-	return nil
+	return (Switch{Repository: s.Repository}).Validate()
 }
 
 func (s Settings) Gated(status string) bool {
@@ -96,7 +119,8 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 	if !s.Gated(to) {
 		return nil
 	}
-	if slices.Contains(s.DecisionStatuses, to) {
+	decision := slices.Contains(s.DecisionStatuses, to)
+	if decision {
 		switch kind {
 		case "":
 			return reject("decision_kind_required", to, "a decision must declare its kind",
@@ -107,42 +131,57 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 	}
 	// A decision is about a candidate under review; acceptance is about what
 	// merged and, for GitHub, reached its users.
-	accepting := !slices.Contains(s.DecisionStatuses, to)
-	found := 0
-	if accepting {
-		if found, err = checkAccepted(ctx, q, workspaceID, issueID, to); err != nil {
+	var linked, merged bool
+	if !decision {
+		if linked, merged, err = checkAccepted(ctx, q, issueID, to, s); err != nil {
 			return err
 		}
+		if s.Repository != "" {
+			if linked && !merged {
+				return missingCandidate(to)
+			}
+			return nil
+		}
 	}
-	cands, err := candidates(ctx, q, issueID, !accepting) // an issue being created has none
+	cands, haveLink, outsideScope, err := candidates(ctx, q, issueID, decision, s)
 	if err != nil {
 		return err
+	}
+	if outsideScope {
+		return nil
 	}
 	for _, c := range cands {
 		if r := c.check(to); r != nil {
 			return r
 		}
 	}
-	if found+len(cands) == 0 {
-		return reject("candidate_missing", to, "this move needs a linked pull request that is not closed",
-			"link the candidate pull request to the issue, or declare gate1_design or risk if no build is under review")
+	if len(cands) == 0 && !merged && (decision || linked || haveLink) {
+		return missingCandidate(to)
 	}
-	if !accepting && kind == "gate2_preview" {
+	if decision && kind == "gate2_preview" {
 		return checkPreview(ctx, q, workspaceID, issueID, to, cands)
 	}
 	return nil
 }
 
+func missingCandidate(to string) error {
+	return reject("candidate_missing", to, "this move needs a linked pull request that is not closed",
+		"link the candidate pull request to the issue, or declare gate1_design or risk if no build is under review")
+}
+
 // checkAccepted refuses acceptance while a linked GitHub pull request is
 // unmerged or its change is not yet where its delivery class needs it. It reads
 // only what the server stored; closed pull requests do not count.
-func checkAccepted(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID, to string) (int, error) {
+func checkAccepted(ctx context.Context, q *db.Queries, issueID pgtype.UUID, to string, s Settings) (linked, merged bool, err error) {
 	prs, err := q.ListAcceptancePullRequests(ctx, issueID)
 	if err != nil {
-		return 0, fmt.Errorf("transition gate: load pull requests: %w", err)
+		return false, false, fmt.Errorf("transition gate: load pull requests: %w", err)
 	}
-	merged := 0
 	for _, pr := range prs {
+		if !s.MatchesRepository(pr.RepoOwner, pr.RepoName) {
+			continue
+		}
+		linked = true
 		if pr.State == "closed" {
 			continue
 		}
@@ -163,21 +202,30 @@ func checkAccepted(ctx context.Context, q *db.Queries, workspaceID, issueID pgty
 			r.Hint = "deploy the merge to live (or record that deployment), then retry"
 		}
 		if r.Code != "" {
-			return 0, r
+			return false, false, r
 		}
-		merged++
+		merged = true
 	}
-	return merged, nil
+	return linked, merged, nil
 }
 
 // CheckBulk refuses a bulk remap into a gated status; issues must move one by one.
-func CheckBulk(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, to string) error {
+func CheckBulk(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, projects []pgtype.UUID, from, to string) error {
 	ws, err := q.GetWorkspace(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("transition gate: load workspace: %w", err)
 	}
-	if !ParseSettings(ws.Settings).Gated(to) {
+	s := ParseSettings(ws.Settings)
+	if !s.Gated(to) {
 		return nil
+	}
+	if s.Repository != "" && !slices.Contains(s.DecisionStatuses, to) {
+		affected, err := q.HasScopedAcceptanceRemap(ctx, db.HasScopedAcceptanceRemapParams{
+			WorkspaceID: workspaceID, ProjectIds: projects, FromStatus: from, Repository: s.Repository,
+		})
+		if err != nil || !affected {
+			return err
+		}
 	}
 	return reject("bulk_move_refused", to, "a bulk status remap cannot move issues into a gated status",
 		"map the issues to another status, then move each one so it passes the check")
@@ -191,22 +239,32 @@ type candidate struct {
 }
 
 // candidates lists the self-hosted candidates and, with github, the GitHub ones.
-func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID, github bool) ([]candidate, error) {
-	var out []candidate
+func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID, github bool, s Settings) (out []candidate, linked, outsideScope bool, err error) {
 	if github {
 		prs, err := q.ListPullRequestsByIssue(ctx, issueID)
 		if err != nil {
-			return nil, fmt.Errorf("transition gate: load pull requests: %w", err)
+			return nil, false, false, fmt.Errorf("transition gate: load pull requests: %w", err)
 		}
 		for _, pr := range prs {
+			if !s.MatchesRepository(pr.RepoOwner, pr.RepoName) {
+				outsideScope = true
+				continue
+			}
+			linked = true
 			if pr.State != "closed" {
 				out = append(out, candidate{url: pr.HtmlUrl, head: pr.HeadSha, checkedHead: pr.SnapshotHeadSha, rollup: pr.ChecksRollupState.String, id: pr.ID, open: pr.State == "open" || pr.State == "draft"})
 			}
 		}
 	}
+	if s.Repository != "" && (linked || outsideScope) {
+		return out, linked, !linked, nil
+	}
 	vcs, err := q.ListVCSPullRequestsByIssue(ctx, issueID)
 	if err != nil {
-		return nil, fmt.Errorf("transition gate: load self-hosted pull requests: %w", err)
+		return nil, false, false, fmt.Errorf("transition gate: load self-hosted pull requests: %w", err)
+	}
+	if s.Repository != "" {
+		return nil, false, len(vcs) > 0, nil
 	}
 	for _, pr := range vcs {
 		if pr.State == "closed" {
@@ -222,7 +280,7 @@ func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID, github 
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out, linked || len(vcs) > 0, false, nil
 }
 
 func (c candidate) check(to string) *Rejection {

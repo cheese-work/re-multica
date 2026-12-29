@@ -10,27 +10,35 @@ SET sha = EXCLUDED.sha, deployed_at = EXCLUDED.deployed_at, status_id = EXCLUDED
 WHERE (github_deployment_state.deployed_at, github_deployment_state.status_id) < (EXCLUDED.deployed_at, EXCLUDED.status_id);
 
 -- name: ListStaleDeploymentChecks :many
--- Merged pull requests that an enabled deployed wait or a held merge depends on
--- and whose answer is not for their repository's latest deployment, skipping those
--- checked since the sweep began, least recently checked first.
-SELECT * FROM (
-    SELECT DISTINCT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,
-        COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)::timestamptz AS checked_at
-    FROM (
-        SELECT issue_id, condition ->> 'environment' AS environment FROM issue_wakeup
-        WHERE enabled AND condition ->> 'type' = 'deployed'
-        UNION ALL
-        SELECT id, 'live' FROM issue
-        WHERE metadata @> '{"delivery_wait":"pipeline"}' OR metadata @> '{"delivery_wait":"live"}'
-    ) w
-    JOIN issue_pull_request ipr ON ipr.issue_id = w.issue_id
-    JOIN github_pull_request pr ON pr.id = ipr.pull_request_id AND pr.state = 'merged'
-    JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
-        AND st.repo_name = lower(pr.repo_name) AND st.environment = w.environment
-    WHERE (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
-) pending
-WHERE pending.checked_at < @sweep_started_at::timestamptz
-ORDER BY pending.checked_at
+-- Stale deployed waits first, then stale transition evidence for open issues.
+-- A pull request/environment is checked at most once per sweep.
+WITH waits AS (
+    SELECT issue_id, condition ->> 'environment' AS environment FROM issue_wakeup
+    WHERE enabled AND condition ->> 'type' = 'deployed'
+    UNION ALL
+    SELECT id, 'live' FROM issue
+    WHERE metadata @> '{"delivery_wait":"pipeline"}' OR metadata @> '{"delivery_wait":"live"}'
+), pending AS (
+    SELECT ipr.pull_request_id, w.environment, 0 AS priority
+    FROM waits w JOIN issue_pull_request ipr ON ipr.issue_id = w.issue_id
+    UNION ALL
+    SELECT pr.id, 'live', 1 FROM workspace w
+    JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged' AND pr.delivery_class IN ('pipeline', 'live')
+    WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+        AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
+            lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
+        AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
+            WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
+)
+SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha
+FROM pending p
+JOIN github_pull_request pr ON pr.id = p.pull_request_id AND pr.state = 'merged'
+JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
+    AND st.repo_name = lower(pr.repo_name) AND st.environment = p.environment
+WHERE (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
+    AND COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz) < @sweep_started_at::timestamptz
+GROUP BY pr.id, st.environment, st.sha
+ORDER BY min(p.priority), COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)
 LIMIT 50;
 
 -- name: SetPullRequestDeployVerdict :exec

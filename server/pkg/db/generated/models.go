@@ -294,6 +294,9 @@ type AgentTaskQueue struct {
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
 	NotBefore          pgtype.Timestamptz `json:"not_before"`
+	PilotRuntimeID     pgtype.UUID        `json:"pilot_runtime_id"`
+	PilotGeneration    pgtype.Int8        `json:"pilot_generation"`
+	PilotModel         pgtype.Text        `json:"pilot_model"`
 }
 
 type AgentTaskRunPreset struct {
@@ -909,6 +912,16 @@ type ChatWakeup struct {
 	LastError         pgtype.Text        `json:"last_error"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CliEnrollment struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	HostLabel   string             `json:"host_label"`
+	MatchCode   string             `json:"match_code"`
+	SecretHash  string             `json:"secret_hash"`
+	Status      string             `json:"status"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
 }
 
 type CliLoginCode struct {
@@ -2066,6 +2079,36 @@ type MetricPoint struct {
 	Source      string        `json:"source"`
 }
 
+type ModelConnection struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	RuntimeID       pgtype.UUID `json:"runtime_id"`
+	PilotGeneration int64       `json:"pilot_generation"`
+	Credential      []byte      `json:"credential"`
+	Enabled         bool        `json:"enabled"`
+	Revision        int64       `json:"revision"`
+}
+
+type ModelRunBudget struct {
+	RunID            pgtype.UUID        `json:"run_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	ReservedMicrousd int32              `json:"reserved_microusd"`
+	BusyID           pgtype.UUID        `json:"busy_id"`
+	BusyUntil        pgtype.Timestamptz `json:"busy_until"`
+}
+
+type ModelRunLease struct {
+	TaskID             pgtype.UUID        `json:"task_id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	RuntimeID          pgtype.UUID        `json:"runtime_id"`
+	ClaimAt            pgtype.Timestamptz `json:"claim_at"`
+	ConnectionRevision int64              `json:"connection_revision"`
+	BudgetID           pgtype.UUID        `json:"budget_id"`
+	TokenDigest        []byte             `json:"token_digest"`
+	IssuedAt           pgtype.Timestamptz `json:"issued_at"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	Closed             bool               `json:"closed"`
+}
+
 type NotificationPreference struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
@@ -2086,6 +2129,15 @@ type PersonalAccessToken struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	Scopes      []string           `json:"scopes"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+}
+
+type PilotRuntimePin struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	Generation  int64       `json:"generation"`
+	Model       string      `json:"model"`
 }
 
 type PinnedItem struct {

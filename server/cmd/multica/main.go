@@ -125,6 +125,7 @@ func init() {
 	rootCmd.AddCommand(apiCmd)
 	rootCmd.AddCommand(githubCmd)
 
+	rootCmd.AddCommand(newBootstrapCommand())
 	initHelp(rootCmd)
 }
 

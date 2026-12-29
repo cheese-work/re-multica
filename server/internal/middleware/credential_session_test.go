@@ -26,3 +26,29 @@ func TestAuthMarksLoginSession(t *testing.T) {
 		t.Fatal("a JWT request must be marked as a login session")
 	}
 }
+
+func TestAuthClassifiesPrimaryLoginSession(t *testing.T) {
+	for _, tc := range []struct {
+		client string
+		want   bool
+	}{
+		{client: auth.SessionClientLogin, want: true},
+		{client: auth.SessionClientLoginToken, want: true},
+		{client: auth.SessionClientHandoff},
+		{client: auth.SessionClientCLICode},
+		{},
+	} {
+		t.Run(tc.client, func(t *testing.T) {
+			claims := validClaims()
+			claims[auth.SessionClientClaim] = tc.client
+			handler := authMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if got := IsPrimaryLoginSession(r.Context()); got != tc.want {
+					t.Errorf("primary sign-in = %t, want %t", got, tc.want)
+				}
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+			req.Header.Set("Authorization", "Bearer "+generateToken(claims, auth.JWTSecret()))
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+		})
+	}
+}

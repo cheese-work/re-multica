@@ -166,6 +166,9 @@ cleared_agent_mcp_bindings AS (
     WHERE server_id IN (SELECT id FROM ws_mcp_servers)
        OR agent_id IN (SELECT id FROM ws_agents)
 ),
+cleared_model_leases AS (DELETE FROM model_run_lease WHERE workspace_id = $1),
+cleared_model_budgets AS (DELETE FROM model_run_budget WHERE workspace_id = $1),
+cleared_model_connection AS (DELETE FROM model_connection WHERE workspace_id = $1),
 cleared_workspace_setups AS (DELETE FROM workspace_setup WHERE target_id = $1 OR (workspace_id = $1 AND staged_at IS NULL)),
 cleared_workspace_mcp_servers AS (
     DELETE FROM workspace_mcp_server WHERE workspace_id = $1
@@ -589,13 +592,19 @@ UPDATE workspace SET
     description = COALESCE($3, description),
     context = COALESCE($4, context),
     settings = CASE WHEN $5::bool IS NULL
-        THEN COALESCE($6::jsonb, settings)
-        ELSE jsonb_set(COALESCE($6::jsonb, settings, '{}'::jsonb),
-                       '{runtime_capacity_spill_observe}', to_jsonb($5::bool))
+                         AND $6::jsonb IS NULL
+        THEN COALESCE($7::jsonb, settings)
+        ELSE COALESCE($7::jsonb, settings, '{}'::jsonb)
+            || CASE WHEN $5::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_observe', $5::bool) END
+            || CASE WHEN $6::jsonb IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('transition_evidence_gate',
+                    COALESCE(NULLIF(COALESCE($7::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    || $6::jsonb) END
     END,
-    repos = COALESCE($7, repos),
-    issue_prefix = COALESCE($8, issue_prefix),
-    avatar_url = COALESCE($9, avatar_url),
+    repos = COALESCE($8, repos),
+    issue_prefix = COALESCE($9, issue_prefix),
+    avatar_url = COALESCE($10, avatar_url),
     updated_at = now()
 WHERE id = $1
 RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
@@ -607,6 +616,7 @@ type UpdateWorkspaceParams struct {
 	Description                 pgtype.Text `json:"description"`
 	Context                     pgtype.Text `json:"context"`
 	RuntimeCapacitySpillObserve pgtype.Bool `json:"runtime_capacity_spill_observe"`
+	TransitionEvidenceGate      []byte      `json:"transition_evidence_gate"`
 	Settings                    []byte      `json:"settings"`
 	Repos                       []byte      `json:"repos"`
 	IssuePrefix                 pgtype.Text `json:"issue_prefix"`
@@ -620,6 +630,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		arg.Description,
 		arg.Context,
 		arg.RuntimeCapacitySpillObserve,
+		arg.TransitionEvidenceGate,
 		arg.Settings,
 		arg.Repos,
 		arg.IssuePrefix,

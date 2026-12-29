@@ -73,9 +73,15 @@ UPDATE workspace SET
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
     settings = CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+                         AND sqlc.narg('transition_evidence_gate')::jsonb IS NULL
         THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
-        ELSE jsonb_set(COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb),
-                       '{runtime_capacity_spill_observe}', to_jsonb(sqlc.narg('runtime_capacity_spill_observe')::bool))
+        ELSE COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb)
+            || CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_observe', sqlc.narg('runtime_capacity_spill_observe')::bool) END
+            || CASE WHEN sqlc.narg('transition_evidence_gate')::jsonb IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('transition_evidence_gate',
+                    COALESCE(NULLIF(COALESCE(sqlc.narg('settings')::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    || sqlc.narg('transition_evidence_gate')::jsonb) END
     END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
@@ -275,6 +281,9 @@ cleared_agent_mcp_bindings AS (
     WHERE server_id IN (SELECT id FROM ws_mcp_servers)
        OR agent_id IN (SELECT id FROM ws_agents)
 ),
+cleared_model_leases AS (DELETE FROM model_run_lease WHERE workspace_id = $1),
+cleared_model_budgets AS (DELETE FROM model_run_budget WHERE workspace_id = $1),
+cleared_model_connection AS (DELETE FROM model_connection WHERE workspace_id = $1),
 cleared_workspace_setups AS (DELETE FROM workspace_setup WHERE target_id = $1 OR (workspace_id = $1 AND staged_at IS NULL)),
 cleared_workspace_mcp_servers AS (
     DELETE FROM workspace_mcp_server WHERE workspace_id = $1

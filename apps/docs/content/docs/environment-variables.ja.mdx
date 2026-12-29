@@ -186,7 +186,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 
 | 変数 | デフォルト | 説明 |
 |---|---|---|
-| `REDIS_URL` | 空 | 共有レート制限、リアルタイムイベント、チャンネル WebSocket リース、token cache など、すべての Redis 機能が使用する唯一の接続 URL |
+| `REDIS_URL` | 空 | Redis 機能が使用する既定の接続 URL。対象には共有レート制限、リアルタイムイベント、チャンネル WebSocket リース、token cache が含まれます |
 | `REDIS_CLUSTER_MODE` | `false` | `true` にすると、`REDIS_URL` が単一の設定エンドポイントでも Redis Cluster クライアントを使用します。クラスターモードではデータベース 0 と `REALTIME_RELAY_MODE=sharded` が必要です |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | マネージド Redis が `CLIENT SETNAME` を禁止している場合に `true` を設定 |
 | `MULTICA_BACKEND_REPLICAS` | `1` | このデプロイで稼働するバックエンドプロセスの数。`1` を超える場合、有効な `REDIS_URL` がないとバックエンドは起動を拒否します。そうしないと各プロセスはリアルタイムイベントを自分に接続したクライアントにしか届けられないためです。Helm chart は `backend.replicas` から自動で設定します。それ以外の方法で複数のバックエンドを動かす場合は自分で設定してください |
@@ -196,7 +196,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 招待者ごとの 10 分間スライディングウィンドウ内のワークスペース招待数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | ワークスペース内の全管理者による 24 時間スライディングウィンドウ内の招待総数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 正規化された同一受信メールアドレスがワークスペースをまたいで 24 時間スライディングウィンドウ内に受け取れる招待数。`0` でこの制限を無効化 |
-| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。`REDIS_URL` が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
+| `RATE_LIMIT_API_REDIS_URL` | 空 | REST レート制限専用のスタンドアロン Redis URL。空または無効な値の場合は `REDIS_URL` を使用します。 |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。Redis が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 個人アクセストークンの 1 枠あたりの未圧縮レスポンスバイト数（`0` はサイズに関係なく `1` 回としてカウント） |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`（PAT 制限が有効な場合、それ以外は `0`） | 1 人の個人アクセストークンが同一 issue で 1 時間に受け取れる大きな（`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` 以上の）`GET /api/issues/{id}/comments` 応答数。`0` で無効 |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` のバースト上限 |
@@ -213,7 +214,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 
 `REDIS_URL` が未設定の場合、認証レート制限は上限付きのシングルノード・インメモリ IP 単位リミッター（IPv6 は `/64` で集約）にフォールバックし、招待制限もプロセス内メモリで動作します。`REDIS_URL` を設定すると両方が複数レプリカで共有され、設定済みの Redis が利用できない場合は認証ルートと招待作成のどちらもフェイルクローズして再試行可能な `503` を返します。
 
-1 時間あたりの API 制限（`RATE_LIMIT_API_*`）には `REDIS_URL` が必要です。未設定の場合、この制限は無効です。Redis への問い合わせが失敗またはタイムアウトした場合、リクエストはカウントされずに通過します。
+1 時間あたりの API 制限（`RATE_LIMIT_API_*`）は `RATE_LIMIT_API_REDIS_URL` を使用し、未設定または無効な場合は `REDIS_URL` を使用します。Redis 接続が必要です。Redis への問い合わせが失敗またはタイムアウトした場合、リクエストはカウントされずに通過します。
 
 ## ドキュメントのリアルタイム共同編集 [#live-doc-co-editing]
 

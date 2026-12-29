@@ -391,7 +391,7 @@ export function SkillsTab({
       <SkillDetailDialog
         selected={selected}
         onOpenChange={(open) => !open && setSelected(null)}
-        workspaceSkill={detailDenied ? undefined : detailQuery.data}
+        workspaceSkill={detailDenied ? undefined : detailQuery.data ?? undefined}
         loading={
           selected?.kind === "workspace" &&
           (detailQuery.isLoading || (detailDenied && detailQuery.isFetching))

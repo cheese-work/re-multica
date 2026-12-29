@@ -14,7 +14,7 @@ Le CLI Multica sert à la fois à connecter des runtimes locaux et à gérer, de
 <Tab value="macOS / Linux">
 
 ```bash
-multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH:$HOME/.local/bin"
 ```
 
 </Tab>
@@ -34,6 +34,10 @@ Vérifiez l'installation :
 ```bash
 multica version
 ```
+
+## Configuration locale des agents
+
+Installez le plugin `multica-agent-bootstrap` fourni par le responsable de votre configuration et ajoutez-le au PATH. Exécutez `multica bootstrap --check` pour signaler les écarts, `multica bootstrap` pour appliquer la configuration ou `multica bootstrap --undo` pour rétablir la configuration précédente. Ajoutez `--force` lors de l’application pour autoriser le remplacement des éléments modifiés localement.
 
 ## Première connexion
 
@@ -358,15 +362,13 @@ Les variables d'environnement et la configuration MCP contiennent souvent des to
 ```bash
 multica agent create --name "Assistant ops" --runtime-id <runtime-id> \
   --custom-env-file ./agent-env.json \
-  --mcp-config-file ./mcp.json \
   --custom-args '["--max-turns", "40"]'
 
 multica agent env set <agent-id> --custom-env-stdin < agent-env.json
-multica agent update <agent-id> --mcp-config-file ./mcp.json
 ```
 
 - Les options `--custom-env` n'existent que sur `agent create`. Pour modifier les variables ensuite, utilisez `agent env set`, qui remplace l'ensemble ; les clés dont la valeur est `****` gardent leur valeur actuelle. `agent env get` et `agent env set` affichent les valeurs masquées en `****` ; ajoutez `--show-values` pour les voir, par exemple pour copier les variables vers un autre agent.
-- `agent update --mcp-config null` efface la configuration MCP.
+- Ajoutez les serveurs MCP à la bibliothèque de l’espace de travail avec `multica workspace mcp add`, puis attribuez-les avec `multica agent mcp add`. `agent update --mcp-config null` efface une ancienne configuration d’agent.
 - `--custom-args` est un tableau JSON placé à la fin des arguments de lancement. Choisissez le modèle avec `--model` ; certains outils refusent un `--model` dans les arguments personnalisés.
 - `--permission-mode` détermine qui peut invoquer l'agent : `private` pour le propriétaire seul, ou `public_to` avec `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` est l'ancienne forme, convertie en `--permission-mode` ; si les deux sont fournis, `--permission-mode` l'emporte. Sur Multica Cloud, `--public-to-member` nécessite le forfait Business ou Scale ; voir [Forfaits et facturation](/billing#business-features).
 
@@ -687,7 +689,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `history/restore <doc-id>` | Lister les versions ou en afficher une ; restaurer une version antérieure comme nouvelle version | `history` : `--version` ; `restore` : `--version`, `--base-revision` (tous deux obligatoires) |
 | | `comment list/add <doc-id>` | Lire les discussions d'un document et y répondre. Ouvrir, résoudre et supprimer une discussion reste réservé aux personnes. Pour un commentaire racine sur tout le document, la colonne `QUOTE` affiche `-` et `anchor_quote` est vide en JSON. | `list` : `--thread`, `--include-resolved` ; `add` : `--parent` (obligatoire), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Gérer les dossiers de documents ; `update` renomme | `list` : `--scope` (`workspace`, `private`, `all`) ; `create` : `--title`, `--parent`, `--visibility` (`workspace` ou `private`) ; `update` : `--title` ; `move` : `--parent` (ID de dossier ou `root`), `--visibility` (`workspace` ou `private`, humains uniquement) |
-| `agent` | `list/get/create/update/archive/restore` | Gérer les agents | `--name`, `--runtime-id` (obligatoire pour `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` uniquement), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (ancienne forme), `--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | Gérer les agents | `--name`, `--runtime-id` (obligatoire pour `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` uniquement), `--custom-args`, `--mcp-config null` (`update`), `--permission-mode`, `--visibility` (ancienne forme), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copier dans un nouvel agent ; l'original reste intact | `--name` (par défaut, le nom d'origine suivi de ` (copy)`), `--runtime-id` (copier vers un autre runtime exige aussi `--model`), `--no-skills` ; la configuration secrète comme `custom_env`, `mcp_config` et `runtime_config` n'est pas copiée — fournissez-la à nouveau avec les mêmes options que pour `create` |
 | | `tasks <id>` | Afficher les exécutions d'un agent | |
 | | `avatar <id>` | Envoyer un avatar | |
