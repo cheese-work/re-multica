@@ -35,7 +35,7 @@ func TestConfigWriteRouteInventory(t *testing.T) {
 	}{
 		{"http", r},
 		{"collab", collabCallbackRouter(h).(chi.Routes)},
-		{"mcp", newPublicMCPBackendRouter(h, db.New(testPool)).(chi.Routes)},
+		{"mcp", newPublicMCPBackendRouter(h, db.New(testPool), nil)},
 	} {
 		err := chi.Walk(check.routes, func(method, route string, endpoint http.Handler, mws ...func(http.Handler) http.Handler) error {
 			class := "protocol"

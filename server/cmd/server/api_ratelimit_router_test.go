@@ -260,3 +260,115 @@ func TestAPIRateLimitRedisSelection(t *testing.T) {
 		})
 	}
 }
+
+// Every authenticated GET inherits the read class. Reads using another method
+// (such as export and query POSTs) must opt in at their route registration.
+func TestBulkReadRoutesHaveLimitClass(t *testing.T) {
+	router, h := NewRouterWithOptions(nil, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	for _, entry := range []struct {
+		name   string
+		router chi.Router
+	}{
+		{"REST", router},
+		{"MCP backend", newPublicMCPBackendRouter(h, h.Queries, nil)},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			err := chi.Walk(entry.router, func(method, route string, handler http.Handler, mws ...func(http.Handler) http.Handler) error {
+				var auth, read, bulk bool
+				for _, mw := range mws {
+					name := middlewareName(mw)
+					auth = auth || strings.Contains(name, ".Auth.")
+					read = read || strings.HasSuffix(name, "(*ReadVolumeMonitor).Reads-fm")
+					bulk = bulk || strings.HasSuffix(name, "(*ReadVolumeMonitor).BulkRead-fm")
+				}
+				if entry.name == "REST" && !auth {
+					return nil
+				}
+				if method == http.MethodGet {
+					if !read {
+						t.Errorf("%s %s has no read limit class", method, route)
+					}
+					return nil
+				}
+				if endpoint, ok := handler.(http.HandlerFunc); ok && !bulk {
+					name := runtime.FuncForPC(reflect.ValueOf(endpoint).Pointer()).Name()
+					name = name[strings.LastIndex(name, ".")+1:]
+					for _, prefix := range []string{"Get", "List", "Search", "Query", "Export", "Snapshot"} {
+						if strings.HasPrefix(name, prefix) {
+							t.Errorf("%s %s (%s) has no bulk-read limit class", method, route, name)
+						}
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestReadVolumeCoversPublicRoutes(t *testing.T) {
+	redisURL := os.Getenv("REDIS_TEST_URL")
+	if redisURL == "" {
+		t.Skip("REDIS_TEST_URL not set")
+	}
+	t.Setenv("REDIS_URL", "")
+	t.Setenv("RATE_LIMIT_API_REDIS_URL", redisURL)
+	t.Setenv("RATE_LIMIT_API_ACTION", "observe")
+	rateRedis := newAPIRateLimitRedisClient(nil)
+	if rateRedis == nil {
+		t.Fatal("could not configure the test Redis connection")
+	}
+	t.Cleanup(func() { _ = rateRedis.Close() })
+
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	f.UserID = f.User(t, "Read-volume test account", "read-volume-"+uuid.NewString()+"@example.test")
+	slug := "read-volume-" + uuid.NewString()[:8]
+	f.WorkspaceID = f.Workspace(t, "Read volume", slug)
+	f.Member(t, f.WorkspaceID, f.UserID, "owner")
+	f.Issue(t, "Read-volume fixture")
+	leader := f.Agent(t, "Export test leader", "")
+	squad := f.Squad(t, "Read-volume fixture", leader)
+	f.SquadMember(t, squad, "agent", leader)
+	session, err := generateTestJWT(f.UserID, "", "Read-volume test account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpToken := mintScopedPATDirect(t, f.UserID, []string{auth.PATScopeMCPRead}, f.WorkspaceID)
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil,
+		RouterOptions{APIRateLimitRedis: rateRedis})
+
+	key := "mul:api:read-volume:" + f.UserID
+	t.Cleanup(func() { _ = rateRedis.Del(context.Background(), key).Err() })
+	for _, route := range []struct {
+		name, method, path, token, body string
+	}{
+		{"REST list", http.MethodGet, "/api/issues", session, ""},
+		{"Search snapshot", http.MethodGet, "/api/search-index/snapshot", session, ""},
+		{"Squad export", http.MethodPost, "/api/squads/" + squad + "/export", session, "{}"},
+		{"MCP read", http.MethodPost, "/w/" + slug + "/mcp", mcpToken,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_issues","arguments":{}}}`},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			if err := rateRedis.Del(t.Context(), key).Err(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
+			req.Header.Set("Authorization", "Bearer "+route.token)
+			req.Header.Set("X-Workspace-ID", f.WorkspaceID)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s returned %d: %s", route.name, rec.Code, rec.Body)
+			}
+			if got, err := rateRedis.HGet(t.Context(), key, "bytes").Int(); err != nil || got <= 0 {
+				t.Fatalf("%s did not record read bytes: %d, %v", route.name, got, err)
+			}
+			if got, err := rateRedis.HGet(t.Context(), key, "alerted").Int(); err != nil || got != 0 {
+				t.Fatalf("%s ordinary read: alerted = %d, %v", route.name, got, err)
+			}
+		})
+	}
+}
