@@ -111,6 +111,7 @@ func writeProjectAccessError(w http.ResponseWriter, r *http.Request, workspaceID
 func (h *Handler) requireProjectVisible(w http.ResponseWriter, r *http.Request, workspaceID string, projectID pgtype.UUID, status int, notFoundMsg string) bool {
 	// Only a guest is kept from objects outside any project.
 	if m, ok := ctxMember(r.Context()); !projectID.Valid && ok && !projectaccess.IsGuestRole(m.Role) {
+		h.observeRunRoom(r, workspaceID, projectID)
 		return true
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
@@ -121,6 +122,7 @@ func (h *Handler) requireProjectVisible(w http.ResponseWriter, r *http.Request, 
 		writeError(w, status, notFoundMsg)
 		return false
 	}
+	h.observeRunRoom(r, workspaceID, projectID)
 	return true
 }
 
@@ -134,7 +136,7 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return false
 	}
-	if hidden.Empty() {
+	if hidden.Empty() && !runRoomTaskID(r).Valid {
 		return true
 	}
 	projectID, err := h.Queries.GetIssueProjectID(r.Context(), issueID)
@@ -142,6 +144,9 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	if err != nil {
+		if hidden.Empty() {
+			return true
+		}
 		writeError(w, http.StatusInternalServerError, "failed to resolve project access")
 		return false
 	}
@@ -149,6 +154,7 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 		writeError(w, status, notFoundMsg)
 		return false
 	}
+	h.observeRunRoom(r, workspaceID, projectID)
 	return true
 }
 
