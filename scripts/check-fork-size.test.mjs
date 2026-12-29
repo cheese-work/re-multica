@@ -1136,9 +1136,9 @@ test("RC-971 grants up to 21 net production lines once, only to PR #393", (t) =>
     writeFileSync(join(cwd, path), JSON.stringify({ lines, approval, repayment: "Upstream adoption", ...fields }));
   };
   const eventPath = join(cwd, ".git", "event.json");
-  const check = ({ prTitle = title, number = 393, ref = "main" } = {}) => {
+  const check = ({ prTitle = title, number = 393, ref = "main", description = "" } = {}) => {
     writeFileSync(eventPath, JSON.stringify({ pull_request: { number, base: { ref } } }));
-    return f.check([], "", prTitle, { GITHUB_EVENT_PATH: eventPath });
+    return f.check([], description, prTitle, { GITHUB_EVENT_PATH: eventPath });
   };
 
   f.put("server/guard.go", 21);
@@ -1152,6 +1152,17 @@ test("RC-971 grants up to 21 net production lines once, only to PR #393", (t) =>
   assert.equal(check({ number: 394 }).status, 1, "another PR");
   assert.equal(check({ ref: "release" }).status, 1, "another base");
   assert.equal(check({ prTitle: "feat(guards): another change (RC-972) [squash]" }).status, 1, "another issue");
+
+  // An unrelated fix with its own valid exemption must not spend the reserved receipt.
+  const fix = { prTitle: "fix: repair a real break", number: 394, description: "Fork size exemption: fix - a real break" };
+  const reserved = check(fix);
+  assert.equal(reserved.status, 1, "a fix exemption cannot carry the reserved receipt");
+  assert.match(reserved.stderr, /RC-971 grant is restricted/);
+  f.git("mv", path, "fork-features/size-exemptions/fix.json");
+  f.commit();
+  const own = check(fix);
+  assert.equal(own.status, 0, own.stderr);
+  f.git("checkout", "--detach", grant);
 
   receipt(21, { approval: "unapproved" });
   f.commit();
