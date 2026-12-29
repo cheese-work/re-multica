@@ -27,6 +27,22 @@ SELECT * FROM agent
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentAccessRows :many
+-- Visibility-only projection for ListAllAgents callers. `instructions`,
+-- `mcp_config` and `custom_env` live in TOAST and are discarded by every
+-- visibility check; selecting only the fields the predicate reads avoids
+-- de-TOASTing every agent row on chat / wakeup / aggregation request paths.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+ORDER BY created_at ASC;
+
+-- name: ListAgentAccessRowsAnyKind :many
+-- Visibility-only projection including system execution carriers, matching
+-- ListAllAgentsAnyKind for restrictedAgentIDs.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1
+ORDER BY created_at ASC;
+
 -- name: GetAgent :one
 SELECT * FROM agent
 WHERE id = $1;
@@ -3491,6 +3507,39 @@ WHERE a.workspace_id = $1
 GROUP BY atq.agent_id, bucket
 ORDER BY atq.agent_id, bucket;
 
+-- name: GetWorkspaceAgentRunCountsScoped :many
+SELECT
+    atq.agent_id,
+    COUNT(*)::int AS run_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, sqlc.arg('hidden_project_ids')::uuid[])
+  AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
+           AND atq.status IN ('deferred', 'cancelled'))
+  AND atq.created_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id;
+
+-- name: GetWorkspaceAgentActivity30dScoped :many
+SELECT
+    atq.agent_id,
+    DATE_TRUNC('day', atq.completed_at)::timestamptz AS bucket,
+    COUNT(*)::int AS task_count,
+    COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'completed')::int AS completed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count,
+    COALESCE(SUM(EXTRACT(EPOCH FROM (atq.completed_at - atq.started_at)) * 1000)
+        FILTER (WHERE atq.completed_at > atq.started_at), 0)::float8 AS duration_ms,
+    COUNT(*) FILTER (WHERE atq.completed_at > atq.started_at)::int AS duration_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, sqlc.arg('hidden_project_ids')::uuid[])
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id, bucket
+ORDER BY atq.agent_id, bucket;
+
 -- name: ListWorkspaceAgentTaskSnapshot :many
 -- Returns the tasks the front-end reads off one workspace-wide snapshot:
 --   - All active tasks (queued / dispatched / running / waiting_local_directory)
@@ -3672,6 +3721,16 @@ ORDER BY a.created_at ASC;
 
 -- name: ListTasksByIssue :many
 SELECT * FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC;
+
+-- name: ListIssueHandoffTasks :many
+-- The issue timeline only classifies handoff_foldable from a task's identity,
+-- status and planned/delivered comment links. The full task row also carries
+-- result/context/issue_snapshot JSONB, which the timeline never reads; keep this
+-- projection narrow so opening a long issue does not load its whole run history.
+SELECT id, agent_id, status, trigger_comment_id, coalesced_comment_ids, delivered_comment_ids
+FROM agent_task_queue
 WHERE issue_id = $1
 ORDER BY created_at DESC;
 

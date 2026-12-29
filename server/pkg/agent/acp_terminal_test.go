@@ -252,6 +252,12 @@ func TestACPManagedTerminalSecretGuard(t *testing.T) {
 			t.Fatal("terminal leaked matched text")
 		}
 	}
+	// The same terminal path refuses an inspect that would print environment values.
+	for _, payload := range []string{`{"command":"podman inspect backend"}`, `{"command":"docker","args":["inspect","backend"]}`} {
+		if _, err := c.acpTerminalCreate(json.RawMessage(payload)); err == nil || !strings.Contains(err.Error(), "environment values") {
+			t.Fatal("terminal container inspect was not denied")
+		}
+	}
 	if len(c.terminals) != 0 {
 		t.Fatal("guard started a process")
 	}

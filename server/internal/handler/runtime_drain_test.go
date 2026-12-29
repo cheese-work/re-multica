@@ -368,6 +368,26 @@ func TestDrainTakesAdmissionLocksBeforeTheIssue(t *testing.T) {
 	f.want(t, "paused workspace", (<-drained)[taskID], drainMoving, f.backup)
 }
 
+func TestDrainListsRunsWithinCallerRuntimeScope(t *testing.T) {
+	f := newDrainFixture(t)
+	peer := f.fx.Runtime(t, "peer", testutil.Cols{"owner_id": f.member, "provider": "codex", "status": "online"})
+	f.fx.Exec(t, `UPDATE agent_runtime SET daemon_id = (SELECT daemon_id FROM agent_runtime WHERE id = $1) WHERE id = $2`, f.machine, peer)
+	_, ownTask := f.run(t, "own runtime", false, nil)
+	_, peerTask := f.run(t, "peer runtime", false, testutil.Cols{"runtime_id": peer})
+
+	runs := f.runs(t, http.MethodGet)
+	if runs[ownTask].TaskID != ownTask || runs[peerTask].TaskID != peerTask {
+		t.Fatal("workspace owner must see both runtimes")
+	}
+
+	f.fx.Exec(t, `UPDATE member SET role = 'owner' WHERE workspace_id = $1 AND user_id = $2`, f.fx.WorkspaceID, f.member)
+	f.fx.Exec(t, `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, f.fx.WorkspaceID, f.owner)
+	runs = f.runs(t, http.MethodGet)
+	if runs[ownTask].TaskID != ownTask || runs[peerTask].TaskID != "" {
+		t.Fatal("workspace member must see only their own runtime")
+	}
+}
+
 // However much has ended since the pause, no run that is still going is left out.
 func TestDrainSeesEveryRunOnTheMachine(t *testing.T) {
 	f := newDrainFixture(t)

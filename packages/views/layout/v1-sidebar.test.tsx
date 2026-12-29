@@ -169,6 +169,7 @@ vi.mock("@multica/core/paths", () => ({
     issueDetail: (ref: string) => `/acme/issues/${ref}`,
     myIssues: () => "/acme/my-issues",
     views: () => "/acme/views",
+    pullRequests: () => "/acme/pull-requests",
     docs: () => "/acme/docs",
     autopilots: () => "/acme/autopilots",
     settings: () => "/acme/settings",
@@ -464,8 +465,8 @@ vi.mock("@multica/core/connected-apps", () => ({
   }),
 }));
 
-vi.mock("../common/use-composio-available", () => ({
-  useComposioAvailable: () => true,
+vi.mock("../common/use-apps-available", () => ({
+  useAppsAvailable: () => true,
 }));
 
 vi.mock("../common/use-viewer-apps-overview", () => ({

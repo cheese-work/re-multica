@@ -39,13 +39,30 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   `unknown flag: --attachment` predates this: post the files with
   `multica issue comment add --attachment` first, then ask under the same
   `--parent`.
+- When the recommended option can be undone, add a line `Undo: <how>` to the
+  card text (`--content-file`); leave it out when it cannot. Nobody acts on it
+  automatically.
 - A workspace can turn on an ask guard (`settings.ask_guard_mode`). Put a
   top-level `"gate"` next to `"questions"` to say what needs the person:
   `design`, `preview`, `spend`, `production_deploy`, `client_release`, `access`,
-  `permissions`, `destructive` or `product` (any other decision that is really
+  `permissions`, `secrets`, `destructive`, `unclear_request` or `product` (any other decision that is really
   theirs). With `block`, a card without a gate is refused; with `warn`, you are
   only told. A merge or a next step your instructions already let you take has
   no gate: do it and say what you chose.
+- In `block` mode, a 422 names every missing part of a gated card:
+  - `preview` needs an image via `--attachment`, `--change-summary` and
+    `--weak-point`.
+  - `design` and `product` need a `description` (how it works) and a
+    `weak_point` on each option in `--file`, with exactly one
+    `recommended: true` per question.
+  - `permissions`, `access` and `secrets` need `--permission-need`,
+    `--permission-risk` and `--without-permission`, with exactly one
+    `recommended: true` per question.
+  - The five detail flags override the matching entries in a top-level JSON
+    `details` object. JSON uses underscores, for example
+    `"details": {"change_summary": "Shows both revisions", "weak_point": "Saved versions only"}`.
+    If a refusal discarded newly uploaded files, attach the local files again
+    when you retry.
 - Everyone you @mention in `--content-file` gets the card in their inbox. When
   the choice belongs to a particular person, mention them, above all in a run an
   autopilot started, which has no person waiting for it. Without a mention the

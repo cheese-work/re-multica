@@ -99,6 +99,27 @@ describe("surface bridge", () => {
     for (const message of posted) expect(message).toMatchObject({ ok: false, status: 400 });
   });
 
+  it("relays a named metric read and refuses writes and query strings", async () => {
+    const { bridge, port, posted } = connectedBridge();
+    const path = "/metrics/usd_per_merged_pr";
+    const points = [{ at: "2026-12-28", value: 12.5 }];
+    try {
+      mockCall.mockResolvedValue(points);
+      port.postMessage({ id: "read", kind: "action", method: "GET", path });
+      port.postMessage({ id: "write", kind: "action", method: "POST", path });
+      port.postMessage({ id: "parameters", kind: "action", method: "GET", path: path + "?workspace_id=other" });
+      await answered(port, posted);
+      expect(mockCall).toHaveBeenCalledTimes(1);
+      expect(mockCall).toHaveBeenCalledWith("installation-1", expect.objectContaining({ method: "GET", path }));
+      expect(posted).toContainEqual(expect.objectContaining({ id: "read", ok: true, data: points }));
+      expect(posted).toContainEqual(expect.objectContaining({ id: "write", ok: false }));
+      expect(posted).toContainEqual(expect.objectContaining({ id: "parameters", ok: false }));
+    } finally {
+      bridge.close();
+      port.close();
+    }
+  });
+
   it("still forwards encoded storage keys", async () => {
     const { port } = connectedBridge();
     port.postMessage({ id: "r1", kind: "action", method: "GET", path: "/storage/workspace/release%3Aissue-1" });

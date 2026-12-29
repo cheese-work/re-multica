@@ -62,3 +62,58 @@ func TestConfirmedAnswerKeptForAScopedQuestion(t *testing.T) {
 		t.Fatalf("revoked answer still in force: %d rows", n)
 	}
 }
+
+func TestScopedQuestionKeepsOnlyConfirmedAnswers(t *testing.T) {
+	const repo, path = "https://example.com/acme/app", "server/confirm.go"
+	for _, tc := range []struct {
+		name    string
+		answers []map[string]any
+		note    string
+		legacy  bool
+		want    int
+	}{
+		{name: "note only", note: "Please clarify"},
+		{name: "legacy note only", note: "Please clarify", legacy: true},
+		{name: "written answer", answers: []map[string]any{{"question_id": "scope", "other": "Only open orders"}}, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+
+			body := exportQuestionBody(f.triggerID)
+			body["question"].(map[string]any)["scope"] = map[string]any{
+				"repo": repo, "path": path, "blob_sha": strings.Repeat("a", 40),
+			}
+			question := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
+			answerQuestionWithNote(t, question.ID, tc.answers, tc.note).Want(http.StatusCreated)
+
+			var sourceID string
+			dbfx.QueryRow(t, "SELECT id FROM comment WHERE parent_id = $1", question.ID).Scan(&sourceID)
+			dbfx.Cleanup(t, "DELETE FROM confirmed_answer WHERE source_comment_id = $1", sourceID)
+			if tc.legacy {
+				// Recreate the row that older servers kept for a note-only reply.
+				dbfx.Exec(t, `INSERT INTO confirmed_answer (workspace_id, scope_repo, scope_path, anchor_blob_sha, source_comment_id, content_md5)
+					SELECT workspace_id, $2, $3, $4, id, md5(content) FROM comment WHERE id = $1
+					ON CONFLICT (workspace_id, source_comment_id) DO NOTHING`, sourceID, repo, path, strings.Repeat("a", 40))
+			} else {
+				var kept int
+				dbfx.QueryRow(t, "SELECT count(*) FROM confirmed_answer WHERE source_comment_id = $1", sourceID).Scan(&kept)
+				if kept != tc.want {
+					t.Fatalf("stored %d confirmed answers, want %d", kept, tc.want)
+				}
+			}
+
+			task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(f.taskID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := testHandler.claimConfirmedAnswers(t.Context(), task, parseUUID(testWorkspaceID), path, []RepoData{{URL: repo}})
+			if len(got) != tc.want {
+				t.Fatalf("claimed %d confirmed answers, want %d", len(got), tc.want)
+			}
+			if tc.want > 0 && !strings.Contains(got[0].Answer, "Other: Only open orders") {
+				t.Fatalf("written answer missing from claim: %+v", got)
+			}
+		})
+	}
+}

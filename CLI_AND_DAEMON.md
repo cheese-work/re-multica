@@ -332,6 +332,20 @@ multica daemon gc --output json
 
 Reclaims disk space from daemon workspaces and repository caches on demand. When the daemon for the active profile is running (and `--workspaces-root` is not overridden to another root), the request is delegated to the live daemon so in-memory running-task and local-environment guards remain authoritative; when the daemon is stopped, GC runs directly against the workspaces root. `daemon gc` is unavailable inside a daemon-managed agent task.
 
+### Managing Runtimes
+
+```bash
+multica runtime list
+multica runtime rename <runtime-id> "Office Mac"            # Add --machine to relabel runtimes on the same machine
+multica runtime concurrency <runtime-id> 2                  # Cap combined runs across all agents on this runtime (1–50)
+multica runtime concurrency <runtime-id> none               # Remove the runtime-wide concurrency cap
+multica runtime usage <runtime-id> --days 30
+multica runtime activity <runtime-id>
+multica runtime update <runtime-id> --target-version <version> --wait
+```
+
+`runtime concurrency` caps how many runs may be in progress at once across every agent bound to that runtime (unset by default; accepts `1`–`50` or `none`). Each agent's own concurrency limit and the daemon's `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` cap still apply. Only the runtime owner or a workspace owner/admin can rename a runtime or change its concurrency limit; with `rename --machine`, in the current workspace non-admin owners relabel only their own runtimes on that machine while workspace owners/admins relabel every runtime on it.
+
 ### Supported Agents
 
 The daemon auto-detects these AI CLIs on your PATH:
@@ -454,7 +468,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Agent idle watchdog | `--agent-idle-watchdog` | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
 | Agent tool watchdog | `--agent-tool-watchdog` | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
 | Codex semantic inactivity timeout | `--codex-semantic-inactivity-timeout` | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | Larger of the idle and tool budgets, or `10m` when the daemon watchdogs are off. During `clock.sleep`, Codex allows at least this long and waits until the announced end (capped at `12h`) plus up to `1m` |
-| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (keeps the built-in `60s` ceiling) |
+| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (checks a silent first turn every `60s`: ends it if Codex could not load its model catalog, never started the turn, or has stayed offline for `60s`; otherwise keeps waiting, including through numbered Codex retries such as `Reconnecting... 2/5`. The whole wait ends after `6m`). A positive value is a fixed limit |
 | Codex stale-resume cutoff (issue runs only; start a fresh thread past this idle time) | — | `MULTICA_CODEX_RESUME_MAX_IDLE` | `0` (always resume) |
 | Codex handshake timeout | `--codex-handshake-timeout` | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start` and `thread/resume`: `60s` (an explicit value overrides both budgets globally) |
 | [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) | — | `MULTICA_CODEX_INHERIT_USER_HOOKS` | Off. `1` enables inheritance and `0` disables it, overriding the profile. Restart the daemon after changes. |
@@ -503,7 +517,7 @@ The daemon periodically scans `MULTICA_WORKSPACES_ROOT` for cleanup. The active-
   - The default is `14d` on both Multica Cloud and self-hosted servers. Set `0` to disable only this time limit. The other cleanup rules still apply.
   - Removing an environment discards work an agent left uncommitted or unpushed on its branch, along with that task's `output/` and `logs/`. The per-conversation Codex session store (isolated per comment thread, issue assignment lane, chat, or doc) lives outside `MULTICA_WORKSPACES_ROOT` under its own TTL, so a later rerun still resumes the agent's prior session — it just starts from a fresh checkout. Size the TTL against that trade, and keep it comfortably above `MULTICA_GC_INTERVAL`: the active-root guard protects a task that is currently running, not one whose follow-up run is queued but unclaimed.
 - **Orphan cleanup** — task directories with no `.gc_meta.json` (e.g. left over from a daemon crash) are removed once they exceed `MULTICA_GC_ORPHAN_TTL`.
-- **Artifact-only cleanup** — when a task has been completed for at least `MULTICA_GC_ARTIFACT_TTL` but the issue is still open, regenerable build outputs beneath `workdir/` whose directory basename matches `MULTICA_GC_ARTIFACT_PATTERNS` are removed. Tracked files, nested `.git` directories, and symlinks/junctions are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require positive `.gitignore` confirmation inside a Git checkout. The daemon also reclaims the exact managed paths under `codex-home` (`.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog`); old task metadata without `completed_at` becomes eligible for this managed-only cleanup after its `.gc_meta.json` file has been idle for `MULTICA_GC_ORPHAN_TTL`. The rest of the task (source, `.git`, `output/`, `logs/`, `.gc_meta.json`, Codex auth/config/session state) is preserved so the agent can resume it. The same basename patterns apply to unarchived chats that use a daemon-managed work directory once the chat status check succeeds and the last run has been complete for `MULTICA_GC_ARTIFACT_TTL`. After a successful cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay.
+- **Artifact-only cleanup** — when a task has been completed for at least `MULTICA_GC_ARTIFACT_TTL` but the issue is still open, regenerable build outputs beneath `workdir/` whose directory basename matches `MULTICA_GC_ARTIFACT_PATTERNS` are removed. When enabled in the same list, `.pnpm-store` also matches at the task root. Tracked files, nested `.git` directories, and symlinks/junctions are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require positive `.gitignore` confirmation inside a Git checkout. The daemon also reclaims the exact managed paths under `codex-home` (`.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog`); old task metadata without `completed_at` becomes eligible for this managed-only cleanup after its `.gc_meta.json` file has been idle for `MULTICA_GC_ORPHAN_TTL`. The rest of the task (source, `.git`, `output/`, `logs/`, `.gc_meta.json`, Codex auth/config/session state) is preserved so the agent can resume it. The same basename patterns apply to unarchived chats that use a daemon-managed work directory once the chat status check succeeds and the last run has been complete for `MULTICA_GC_ARTIFACT_TTL`. After a successful cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay.
 - **Managed-cache reclamation** — the exact managed paths above are reclaimed for *every* task kind once the task has been completed for `MULTICA_GC_ARTIFACT_TTL`, not just for issue tasks whose issue is still open. It applies even while the parent record says the directory itself must stay — an active chat session, a still-running autopilot run — and even when the parent record could not be reached this cycle, because the contents are regenerable and the next run re-provisions them on demand. A task currently running on the directory is never touched. Set `MULTICA_GC_ARTIFACT_TTL=0` to disable this along with the rest of artifact cleanup.
 - **Disk quota LRU eviction** — when `MULTICA_WORKSPACES_ROOT` exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` default; `0` disables), the daemon evicts inactive entries oldest-first in strict safety priority order: (1) terminal task directories, (2) regenerable artifacts across inactive tasks, (3) clean unchanged/merged worktrees, and (4) oldest-idle inactive clean pushed worktrees. Quota eviction skips running tasks, active local environments, and `local_directory` record directories.
 
@@ -729,6 +743,7 @@ Passing no `<workspace-id>` resolves to the current default workspace, so `multi
 
 ```bash
 multica workspace member list <workspace-id>
+multica workspace member invite teammate@example.com --role member   # --role member (default) or admin
 ```
 
 ### Repositories & Sparse Checkout

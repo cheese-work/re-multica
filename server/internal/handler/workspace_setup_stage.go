@@ -110,7 +110,7 @@ func (h *Handler) StageWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	copy := setupStageCopy{map[string]map[string]string{}, plan.Unresolved}
 	for _, change := range plan.Diff {
 		switch change.Kind {
-		case "workspace", "status", "workflow", "project", "label":
+		case "workspace", "status", "workflow", "project", "label", "agent", "skill", "squad":
 		default:
 			writeError(w, 409, "selection requires a later setup slice")
 			return
@@ -120,6 +120,9 @@ func (h *Handler) StageWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 		}
 		copy.Mapping[change.Kind][change.SourceID] = plan.Mapping[change.SourceID]
 	}
+	if !th.checkSetupSkillRead(w, r, parseUUID(plan.Source.Source), copy.Mapping["skill"]) {
+		return
+	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO workspace(id,name,slug,issue_prefix,context,settings) SELECT $1,$2,$3,$4,CASE WHEN $5 THEN context ELSE NULL END,$7::jsonb FROM workspace WHERE id=$6`, parseUUID(receipt.TargetID), req.Choice.Target.Name, slug, req.Choice.Target.IssuePrefix, req.Choice.CopyContext, parseUUID(plan.Source.Source), []byte(`{"agent_git_identity_mode":"bot","`+service.WorkspaceSettingChildDoneTiming+`":"`+service.ChildDoneTimingDelivered+`"}`))
 	if err == nil {
 		_, err = th.Queries.CreateMember(r.Context(), db.CreateMemberParams{WorkspaceID: parseUUID(receipt.TargetID), UserID: parseUUID(requestUserID(r)), Role: "owner"})
@@ -127,9 +130,12 @@ func (h *Handler) StageWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = stageSetupMetadata(r, tx, plan, copy)
 	}
+	if err == nil {
+		err = stageSetupDrafts(r, th.Queries, plan, copy)
+	}
 	data, _ := json.Marshal(copy)
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `UPDATE workspace_setup SET staged_at=clock_timestamp(),staged_copy=$2 WHERE id=$1`, id, data)
+		err = tx.QueryRow(r.Context(), `UPDATE workspace_setup SET staged_at=clock_timestamp(),staged_copy=$2 WHERE id=$1 RETURNING staged_copy`, id, data).Scan(&data)
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
@@ -138,7 +144,7 @@ func (h *Handler) StageWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "setup copy failed; retry unchanged request")
 		return
 	}
-	writeJSON(w, 200, copy)
+	writeJSON(w, 200, json.RawMessage(data))
 }
 
 func stageSetupMetadata(r *http.Request, tx pgx.Tx, plan *workspaceSetupPlan, copy setupStageCopy) error {
@@ -148,7 +154,7 @@ func stageSetupMetadata(r *http.Request, tx pgx.Tx, plan *workspaceSetupPlan, co
 	}
 	for _, item := range plan.Source.Items {
 		mapped, ok := copy.Mapping[item.Kind][item.ID]
-		if !ok || item.Kind == "workspace" {
+		if !ok {
 			continue
 		}
 		name := item.Name
@@ -172,6 +178,8 @@ func stageSetupMetadata(r *http.Request, tx pgx.Tx, plan *workspaceSetupPlan, co
 				return errors.New("source disappeared")
 			}
 			continue
+		default:
+			continue
 		}
 		tag, err := tx.Exec(r.Context(), sql, parseUUID(mapped), target, name, parseUUID(item.ID))
 		if err != nil {
@@ -181,7 +189,7 @@ func stageSetupMetadata(r *http.Request, tx pgx.Tx, plan *workspaceSetupPlan, co
 			return errors.New("source disappeared")
 		}
 	}
-	// Project workflow edges are the only executable-free cross-entity links.
+	// Project workflow edges use only the target IDs from this setup.
 	for _, ref := range plan.Dependencies {
 		project, ok := copy.Mapping["project"][ref.SourceID]
 		if !ok {

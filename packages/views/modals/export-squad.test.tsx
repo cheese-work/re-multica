@@ -8,6 +8,7 @@ import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { ExportSquadModal } from "./export-squad";
 
 const mocks = vi.hoisted(() => ({
+  actionAccess: undefined as Workspace["action_access"],
   preview: null as SquadExportPreview | null,
   workspaces: [] as Workspace[],
   openModal: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock("@multica/core/api", () => ({
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", slug: "alpha", name: "Alpha" }),
+  useCurrentWorkspace: () => ({ id: "ws-1", slug: "alpha", name: "Alpha", action_access: mocks.actionAccess }),
   paths: {
     workspace: (slug: string) => ({ squads: () => `/${slug}/squads` }),
   },
@@ -158,6 +159,7 @@ function renderModal(overrides?: Partial<NavigationAdapter>) {
 }
 
 beforeEach(() => {
+  mocks.actionAccess = undefined;
   mocks.preview = PREVIEW;
   mocks.workspaces = [
     { id: "ws-1", slug: "alpha", name: "Alpha" } as Workspace,
@@ -181,6 +183,18 @@ afterEach(() => {
 });
 
 describe("ExportSquadModal", () => {
+  it("offers download without copy when the workspace policy disables import", () => {
+    mocks.actionAccess = { create_squad: true, bulk_export: true };
+    mocks.workspaces = mocks.workspaces.map((workspace) => ({
+      ...workspace,
+      action_access: mocks.actionAccess,
+    }));
+    renderModal();
+
+    expect(screen.getByRole("button", { name: "Download .squad" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Copy to workspace" })).not.toBeInTheDocument();
+  });
+
   it("lists members and skills, keeps leader locked, and filters payload on download", async () => {
     const user = userEvent.setup();
     const { onClose } = renderModal();

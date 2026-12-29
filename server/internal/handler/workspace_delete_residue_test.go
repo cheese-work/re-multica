@@ -28,6 +28,11 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 	fx := testutil.New(testPool, wsID, testUserID)
 	seedEveryWorkspaceFencedTable(t, fx)
 
+	const searchBodyCount = `SELECT count(*) FROM comment_search_body WHERE workspace_id = $1`
+	if n := fx.Count(t, searchBodyCount, wsID); n != 1 {
+		t.Fatalf("comment search rows before teardown = %d, want 1", n)
+	}
+
 	var feedbackID string
 	fx.QueryRow(t, `SELECT id FROM feedback WHERE workspace_id = $1`, wsID).Scan(&feedbackID)
 	installWorkspaceResidueGuard(t, wsID)
@@ -38,6 +43,9 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 
 	if n := fx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, wsID); n != 0 {
 		t.Fatal("workspace still exists after teardown")
+	}
+	if n := fx.Count(t, searchBodyCount, wsID); n != 0 {
+		t.Fatalf("comment search rows after teardown = %d, want 0", n)
 	}
 	var feedbackWorkspace *string
 	fx.QueryRow(t, `SELECT workspace_id::text FROM feedback WHERE id = $1`, feedbackID).Scan(&feedbackWorkspace)

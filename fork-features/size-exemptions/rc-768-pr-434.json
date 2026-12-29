@@ -1,0 +1,8 @@
+{
+  "approval": "01a2bbf6-632f-773b-bb7f-fea0665c345e",
+  "issue": "RC-1019",
+  "slice": "F",
+  "netLines": 134,
+  "lines": 134,
+  "repayment": "Repay through upstream adoption of quarantined replica staging or equivalent production removal. No committed removal yet."
+}

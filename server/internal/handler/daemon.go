@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonmirror"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -424,13 +425,15 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 // Daemon Registration & Heartbeat
 
 type DaemonRegisterRequest struct {
-	WorkspaceID string `json:"workspace_id"`
-	DaemonID    string `json:"daemon_id"`
+	Sandboxes   map[string]*protocol.SandboxReport `json:"sandboxes,omitempty"`
+	WorkspaceID string                             `json:"workspace_id"`
+	DaemonID    string                             `json:"daemon_id"`
 	// LegacyDaemonIDs lists prior hostname-derived daemon_ids this machine
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
 	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	HostID          string                            `json:"host_id,omitempty"`
 	DeviceName      string                            `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"`   // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"`   // "desktop" when spawned by the Electron app
@@ -463,6 +466,17 @@ type daemonWorkspaceReposResponse struct {
 	// CACerts carries the backend's extra CA certificates (PEM) for the
 	// daemon's git. Older daemons ignore it.
 	CACerts string `json:"ca_certs,omitempty"`
+}
+
+// HostID is a daemon-reported display hint. Runtime authorization and routing
+// continue to use the existing daemon and runtime identities.
+func (req DaemonRegisterRequest) addHostMetadata(metadata map[string]any) {
+	if len(req.HostID) != sha256.Size*2 {
+		return
+	}
+	if _, err := hex.DecodeString(req.HostID); err == nil {
+		metadata["host_id"] = strings.ToLower(req.HostID)
+	}
 }
 
 func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
@@ -780,7 +794,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if !roleAllowed(member.Role, "owner", "admin") {
+			if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 				writeError(w, http.StatusForbidden, "workspace administrator required")
 				return
 			}
@@ -923,6 +937,10 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		}
 		if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
 			metaMap["update_source"] = source
+		}
+		req.addHostMetadata(metaMap)
+		if report := req.Sandboxes[runtime.Type]; runtime.ProfileID == "" && validSandboxReport(report, time.Now()) {
+			metaMap["sandbox"] = report
 		}
 		metadata, _ := json.Marshal(metaMap)
 
@@ -1182,6 +1200,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
 					metaMap["update_source"] = source
 				}
+				req.addHostMetadata(metaMap)
 				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{
 					WorkspaceID:     wsUUID,
@@ -1478,13 +1497,10 @@ func (h *Handler) GetDaemonWorkspaceRepos(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, workspaceReposResponse(workspaceID, ws.Repos, ws.Settings, h.cfg.GitExtraCACerts))
 }
 
-// daemonCredentialSeesWorkspaceConfig reports whether a daemon request may
-// read the workspace's repositories and settings. They configure the
-// workspace, which a guest is not shown (MUL-9420), so the person the
-// credential acts for (a PAT or JWT user, or the owner a daemon token is bound
-// to) must hold a non-guest role now. The membership cache cannot answer this:
-// it holds no role. Qoder-managed and pre-owner daemon tokens act for no
-// person and keep their access.
+// daemonCredentialSeesWorkspaceConfig checks current membership for a user
+// credential or owner-bound daemon token. The cache only tracks membership.
+// Qoder-managed and legacy tokens have no bound owner and keep their
+// workspace-scoped access.
 func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspaceID string) bool {
 	userID := requestUserID(r)
 	if middleware.DaemonWorkspaceIDFromContext(r.Context()) != "" {
@@ -1494,7 +1510,7 @@ func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspace
 		}
 	}
 	member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
-	return err == nil && !projectaccess.IsGuestRole(member.Role)
+	return err == nil && capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true})
 }
 
 // setRuntimeOffline flips a runtime offline, recording the daemon's reason when
@@ -1602,6 +1618,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 // not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
 // only counted, and daemons that predate it omit it.
 type DaemonHeartbeatRequest struct {
+	Sandboxes     map[string]*protocol.SandboxReport     `json:"sandboxes,omitempty"`
 	ProviderHolds map[string]protocol.ProviderHoldReport `json:"provider_holds,omitempty"`
 	protocol.DaemonHeartbeatRequestPayload
 	RuntimeIDs []string `json:"runtime_ids"`
@@ -1944,6 +1961,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 		if report, ok := req.ProviderHolds[entry.sentID]; ok {
 			payload.ProviderHold = &report
 		}
+		payload.Sandbox = req.Sandboxes[entry.sentID]
 		payload.RuntimeID = entry.canonicalID
 		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
 		if err != nil || ack == nil {
@@ -2027,6 +2045,11 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	if err == nil && ack != nil {
 		ack.PendingRestart, ack.PendingMaxConcurrentTasks = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+		// The hint is delivered by connection user, which an owner-bound daemon
+		// token does not set. An ownerless token's list is always empty.
+		if identity.UserID != "" || identity.DaemonTokenOwnerID == "" {
+			ack.ServerCapabilities = append(ack.ServerCapabilities, protocol.DaemonCapabilityLocalPRHintV1)
+		}
 	}
 	return ack, err
 }
@@ -2058,7 +2081,7 @@ func (h *Handler) daemonConnectionPrincipalIsMember(ctx context.Context, identit
 	if err != nil {
 		return false, err
 	}
-	if projectaccess.IsGuestRole(member.Role) {
+	if !capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true}) {
 		return false, nil
 	}
 	h.cacheMembership(ctx, member)
@@ -2220,6 +2243,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	var m heartbeatMetrics
 
 	// All transports reach here only after runtime authorization.
+	if err := h.saveSandboxReport(ctx, runtimeID, req.Sandbox); err != nil {
+		slog.Warn("record runtime sandbox report", "runtime_id", runtimeID, "error", err)
+	}
 	if req.ProviderHold != nil {
 		var since pgtype.Timestamptz
 		if at := req.ProviderHold.Since; at != nil && !at.IsZero() {
@@ -3124,6 +3150,12 @@ func (h *Handler) finalizeClaimDelivery(
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
+		if response != nil && response.observeDifficulty != nil {
+			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
+				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
+			}
+			response.observeDifficulty = nil
+		}
 		return receipt, nil, nil
 	}
 	var authzErr *service.ClaimDeliveryAuthzError
@@ -3683,9 +3715,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// in the capability-aware response built below.
 	deliveredCommentIDs = []pgtype.UUID{}
 	composioMCPEnabled := h.composioMCPAppsEnabled(r.Context())
-	if !isQuickCreateClaim && composioMCPEnabled {
-		resp.ConnectedApps = parseRuntimeConnectedAppsForClaim(task.RuntimeConnectedApps, task.ID)
-	}
 	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -3838,15 +3867,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			overlay = opened
 		}
 	}
+	if !isQuickCreateClaim && composioMCPEnabled {
+		apps := parseRuntimeConnectedAppsForClaim(task.RuntimeConnectedApps, task.ID)
+		prepared, err := h.ConnectedApps.AuthorizeClaimOverlay(r.Context(), *task, agent, overlay, apps)
+		if err != nil {
+			slog.Warn("daemon claim: authorize apps gateway overlay failed", "task_id", uuidToString(task.ID), "error", err)
+		}
+		overlay, resp.ConnectedApps = prepared.MCPOverlay, prepared.ConnectedApps
+	}
 	if len(overlay) > 0 {
-		// The stored overlay names the apps gateway without a credential; the
-		// run's token is minted here, once the task id is final.
 		if h.ConnectedApps != nil {
-			if authorized, err := h.ConnectedApps.AuthorizeOverlay(overlay, task.ID); err != nil {
-				slog.Warn("daemon claim: authorize apps gateway overlay failed", "task_id", uuidToString(task.ID), "error", err)
-			} else {
-				overlay = authorized
-			}
 			for _, app := range resp.ConnectedApps {
 				if app.Provider == connectedapps.CLIProvider && app.AccountStatus == "connected" {
 					if tok, err := h.ConnectedApps.MintTaskToken(task.ID); err == nil {
@@ -4534,6 +4564,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		resp.observeDifficulty = func(ctx context.Context, delivered *AgentTaskResponse) error {
+			return h.recordDifficultyRouting(ctx, task, issue, agent, runtime, delivered)
+		}
+
 		// A cold start on an issue nobody has commented on gets the issue
 		// record with the claim, in place of its opening reads (MUL-11514).
 		// Decided after the resume source, since only a run that resumes
@@ -4634,6 +4668,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
+		if cs.IsProjectMain && cs.CreatorID.Valid {
+			if owner, uerr := h.Queries.GetUser(r.Context(), cs.CreatorID); uerr == nil {
+				if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+					tag, _ := service.ResolveSupportedUILocale(lang)
+					resp.ProjectChatMemberLocale = tag
+				}
+			}
+		}
 		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
 		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
@@ -6795,6 +6837,12 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 					"cache_read_ratio", float64(u.CacheReadTokens)/float64(totalInput),
 				)
 			}
+		}
+	}
+
+	if !req.Snapshot && updated {
+		if err := h.recordDifficultyCost(r.Context(), task, req.Usage); err != nil {
+			slog.Warn("observe difficulty cost", "task_id", taskID, "error", err)
 		}
 	}
 

@@ -202,7 +202,7 @@ func TestContextMediaRecentContextStillDropsBotCards(t *testing.T) {
 		ownReplyCard(t, "om_card", "a"),
 		{MessageID: "om_user", MessageType: "text", SenderID: "ou_u", SenderType: "user", CreateTime: "1500", Content: `{"text":"hello"}`},
 	}
-	out := enrich(t, fake, InboundMessage{MessageID: "om_trigger", MessageType: "text", Body: "hi", ChatID: "oc_group", ChatType: ChatTypeGroup, AddressedToBot: true, CreateTime: "2000"}, InboundEnricherConfig{RecentContextSize: 5})
+	out := enrich(t, fake, InboundMessage{MessageID: "om_trigger", MessageType: "text", Body: "hi", ChatID: "oc_group", ChatType: ChatTypeGroup, AddressedToBot: true, CreateTime: "2000"}, groupCfg())
 	if strings.Contains(out.Body, "Here is the chart") || len(out.ContextMedia) != 0 || !strings.Contains(out.Body, "hello") {
 		t.Fatalf("automatic recent context changed for bot cards: %s", out.Body)
 	}

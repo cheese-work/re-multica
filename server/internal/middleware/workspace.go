@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -181,11 +182,7 @@ func RequireWorkspaceRole(queries *db.Queries, roles ...string) func(http.Handle
 // parameter, validates membership, and injects into context.
 func RequireWorkspaceMemberFromURL(queries *db.Queries, param string) func(http.Handler) http.Handler {
 	return buildMiddleware(queries, func(r *http.Request) (string, error) {
-		id := chi.URLParam(r, param)
-		if id == "" {
-			return "", nil
-		}
-		return id, nil
+		return chi.URLParam(r, param), nil
 	}, nil)
 }
 
@@ -193,11 +190,7 @@ func RequireWorkspaceMemberFromURL(queries *db.Queries, param string) func(http.
 // additionally checks that the member has one of the specified roles.
 func RequireWorkspaceRoleFromURL(queries *db.Queries, param string, roles ...string) func(http.Handler) http.Handler {
 	return buildMiddleware(queries, func(r *http.Request) (string, error) {
-		id := chi.URLParam(r, param)
-		if id == "" {
-			return "", nil
-		}
-		return id, nil
+		return chi.URLParam(r, param), nil
 	}, roles)
 }
 
@@ -266,7 +259,7 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 				writeError(w, http.StatusInternalServerError, "failed to resolve workspace role")
 				return
 			}
-			if member.Role == "guest" && !GuestMayRequest(r) {
+			if !capability.Can(member.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true}) && !GuestMayRequest(r) {
 				RefuseGuest(w, r)
 				return
 			}

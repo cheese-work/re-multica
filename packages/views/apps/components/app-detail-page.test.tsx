@@ -33,7 +33,7 @@ vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "me" } };
   return { useAuthStore: (selector: (s: typeof state) => unknown) => selector(state) };
 });
-vi.mock("../../common/use-composio-available", () => ({ useComposioAvailable: () => true }));
+vi.mock("../../common/use-apps-available", () => ({ useAppsAvailable: () => true }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 
 let overview: AppsOverview;
@@ -103,6 +103,42 @@ function renderPage(slug = "notion") {
 const agentSwitch = (agent: string) => screen.getByRole("switch", { name: `Let ${agent} use Notion` });
 
 describe("AppDetailPage", () => {
+  it("offers only the team account on the Apify page", async () => {
+    viewer.role = "admin";
+    overview.can_manage = true;
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "apify", name: "Apify", curated: true, recommended_scope: "team", team_only: true },
+    ] });
+
+    renderPage("apify");
+
+    await screen.findByRole("heading", { name: "Apify" });
+    const team = document.querySelector('[data-account-row="team:apify"]') as HTMLElement;
+    expect(within(team).getByRole("button", { name: "Connect" })).toBeVisible();
+    expect(document.querySelector('[data-account-row="personal:apify"]')).not.toBeInTheDocument();
+  });
+
+  it("keeps personal Connect available when the catalog fails for a regular app", async () => {
+    overview.team_only_toolkits = [];
+    vi.mocked(api.listAppCatalog).mockRejectedValue(new Error("catalog unavailable"));
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: "Connect" })).toBeVisible();
+    const personal = document.querySelector('[data-account-row="personal:notion"]') as HTMLElement;
+    expect(within(personal).getByRole("button", { name: "Connect" })).toBeVisible();
+  });
+
+  it("uses the overview's team-only metadata when the catalog fails", async () => {
+    viewer.role = "admin";
+    overview.can_manage = true;
+    overview.team_only_toolkits = ["apify"];
+    vi.mocked(api.listAppCatalog).mockRejectedValue(new Error("catalog unavailable"));
+    renderPage("apify");
+
+    expect(await screen.findByRole("button", { name: "Connect" })).toBeVisible();
+    expect(document.querySelector('[data-account-row="personal:apify"]')).not.toBeInTheDocument();
+  });
+
   it("keeps domain management with the connected account actions and opens the saved app", async () => {
     const user = userEvent.setup();
     const metadata = { brand: "lark", account_name: "Alex", app_id: "cli_demo", granted_domains: ["docs", "wiki"] };
@@ -130,6 +166,9 @@ describe("AppDetailPage", () => {
 
   it("offers reconnection instead of managing expired Feishu grants", async () => {
     overview.personal = [{ id: "p1", toolkit_slug: "feishu", status: "expired", connected_at: "", last_used_at: null }];
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "feishu", name: "Feishu / Lark", curated: true, provider: "multica_cli" },
+    ] });
     renderPage("feishu");
     expect(await screen.findByRole("button", { name: "Reconnect" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Manage domains" })).not.toBeInTheDocument();

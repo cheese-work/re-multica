@@ -9,7 +9,10 @@ import (
 )
 
 // Counts is what the spool did in one run. Sizes are in characters.
-type Counts struct{ Cut, Removed, Read, Repeated int }
+type Counts struct {
+	Cut, Removed, Read, Repeated                   int
+	CommentPosts, CommentsChecked, CommentWarnings int
+}
 
 // countsFile is next to the spool directory, not in it, so that directory holds
 // only outputs.
@@ -38,6 +41,9 @@ func CountCall(dir, tool string, input []byte) {
 	count(dir, "call", fmt.Sprintf("%x", sha256.Sum256(append([]byte(tool+"\x00"), input...))))
 }
 
+// CountCommentPost records a saved comment. A negative count means no check ran.
+func CountCommentPost(dir string, warnings int) { count(dir, "comment", warnings) }
+
 // TakeCounts returns the counts of the run in dir and clears them.
 func TakeCounts(dir string) (c Counts) {
 	data, _ := os.ReadFile(countsFile(dir))
@@ -48,6 +54,12 @@ func TakeCounts(dir string) (c Counts) {
 		n := 0
 		_, _ = fmt.Sscan(value, &n)
 		switch event {
+		case "comment":
+			c.CommentPosts++
+			if n >= 0 {
+				c.CommentsChecked++
+				c.CommentWarnings += n
+			}
 		case "cut":
 			c.Cut++
 			c.Removed += n

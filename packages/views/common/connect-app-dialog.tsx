@@ -15,6 +15,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { refreshFeaturesOnLockedError } from "@multica/core/billing";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -58,6 +59,20 @@ export function ConnectAppDialog({
   /** Optional incremental scopes to pre-include for Feishu / Lark re-authorization. */
   requestedScopes?: string[];
 }) {
+  const workspace = useCurrentWorkspace();
+  const { t } = useT("settings");
+  if (scope === "personal" && workspace?.action_access?.connect_app === false) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t(($) => $.connected_apps.disclosure.title, { app: name })}</DialogTitle>
+            <DialogDescription>{t(($) => $.page.admin_only)}</DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   if (slug.trim().toLowerCase() === "feishu") {
     return (
       <ConnectLarkAppDialog

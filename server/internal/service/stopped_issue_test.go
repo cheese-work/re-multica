@@ -134,7 +134,7 @@ func TestStoppedIssueCheck(t *testing.T) {
 	// The issue moved after it was listed: no run.
 	moved := newIssue("moved meanwhile", "agent", agent)
 	f.Exec(t, "UPDATE issue SET status='in_review' WHERE id=$1", moved)
-	outcome, err := s.wakeStoppedIssue(ctx, db.ListStoppedIssuesRow{ID: moved, AssigneeType: pgtype.Text{String: "agent", Valid: true}})
+	outcome, err := s.wakeStoppedIssue(ctx, db.ListStoppedIssuesRow{ID: moved, Status: "in_progress", AssigneeType: pgtype.Text{String: "agent", Valid: true}})
 	if err != nil || outcome != stoppedHeld || runs(moved) != 0 {
 		t.Fatalf("moved issue: outcome=%d err=%v runs=%d", outcome, err, runs(moved))
 	}
@@ -167,4 +167,121 @@ func TestStoppedIssueCheck(t *testing.T) {
 	if !marked(orca) {
 		t.Fatal("the enabled workspace was not checked")
 	}
+}
+
+func TestStoppedCheeseDecisionCheck(t *testing.T) {
+	f, s, _, agent := wakeFixture(t)
+	ctx := t.Context()
+	ws := parseTestUUID(t, f.WorkspaceID)
+	f.Exec(t, `INSERT INTO issue_status (workspace_id, key, name, description, category, color, position)
+		VALUES ($1, 'cheese_decision', 'Cheese Decision', '', 'started', '#888888', 60)`, ws)
+	f.Cleanup(t, "DELETE FROM issue_label WHERE workspace_id=$1", ws)
+
+	newIssue := func(title, assignee string) string {
+		t.Helper()
+		id := f.Issue(t, title)
+		f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), id)
+		f.Cleanup(t, "DELETE FROM issue_to_label WHERE issue_id=$1", id)
+		f.Exec(t, `UPDATE issue SET status='cheese_decision',
+			assignee_type=CASE WHEN $2='' THEN NULL ELSE 'agent' END,
+			assignee_id=NULLIF($2,'')::uuid WHERE id=$1`, id, assignee)
+		return id
+	}
+	addCard := func(issue string) string {
+		t.Helper()
+		card := f.Comment(t, issue, "Approve on GitHub?")
+		f.Exec(t, `UPDATE comment SET question='{}'::jsonb WHERE id=$1`, card)
+		return card
+	}
+	check := func(enabled bool, want int) {
+		t.Helper()
+		got, err := s.checkStoppedIssues(ctx, ws, enabled, time.Now().Add(time.Minute))
+		if err != nil || got != want {
+			t.Fatalf("sweep enabled=%t: woken=%d, want %d, err=%v", enabled, got, want, err)
+		}
+	}
+	assertState := func(issue string, taskCount int, marked bool) {
+		t.Helper()
+		tasks := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue)
+		marks := f.Count(t, `SELECT count(*) FROM issue_to_label il JOIN issue_label l ON l.id=il.label_id
+			WHERE il.issue_id=$1 AND l.name=$2`, issue, StoppedIssueLabel)
+		if tasks != taskCount || (marks == 1) != marked {
+			t.Fatalf("issue %s: tasks=%d marks=%d, want tasks=%d marked=%t", issue, tasks, marks, taskCount, marked)
+		}
+	}
+
+	mentioned := newIssue("RC-551 replay", agent)
+	f.Comment(t, mentioned, "Please approve the PR, [@code-owner](mention://member/"+f.UserID+").")
+	waiting := newIssue("RC-876 replay", agent)
+	card := addCard(waiting)
+	unassigned := newIssue("Moved by a person", "")
+	armed := newIssue("Armed wakeup", agent)
+	armedID := parseTestUUID(t, armed)
+	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", armedID)
+	wakeCreate(t, f, s, armedID, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Wait"})
+	running := newIssue("Unfinished run", agent)
+	f.Exec(t, `INSERT INTO agent_task_queue(agent_id,runtime_id,issue_id,status,priority)
+		SELECT id,runtime_id,$2,'running',0 FROM agent WHERE id=$1`, agent, running)
+
+	check(false, 0)
+	assertState(mentioned, 0, false)
+	assertState(unassigned, 0, false)
+
+	check(true, 1)
+	assertState(mentioned, 1, false)
+	assertState(waiting, 0, false)
+	assertState(unassigned, 0, true)
+	assertState(armed, 0, false)
+	assertState(running, 1, false)
+	if got := f.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2
+		AND handoff_note LIKE '%question card%' AND handoff_note LIKE '%move the issue%'`, mentioned, agent); got != 1 {
+		t.Fatal("expected a run for the assignee with the Cheese Decision instruction")
+	}
+
+	check(true, 0)
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE issue_id=$1", mentioned)
+	check(true, 0)
+	assertState(mentioned, 1, true)
+
+	// An answer or dismissal ends a card wait while leaving the status alone.
+	// Dismissal can happen after a sweep already started an earlier run.
+	dismissed := addCard(mentioned)
+	check(true, 0)
+	assertState(mentioned, 1, false)
+	answer := f.Comment(t, waiting, "Approved")
+	f.Exec(t, `UPDATE comment SET question_answered_at=now(), question_answer_comment_id=$2 WHERE id=$1`, card, answer)
+	f.Exec(t, `UPDATE comment SET question_answered_at=now() WHERE id=$1`, dismissed)
+
+	check(true, 2)
+	assertState(mentioned, 2, false)
+	assertState(waiting, 1, false)
+	check(true, 0)
+
+	// Dismissing a holds_step card changes the card but leaves the issue idle timestamp alone.
+	quietIssue := newIssue("Quiet issue with a dismissed card", agent)
+	quietCard := addCard(quietIssue)
+	f.Exec(t, `UPDATE comment SET question='{"holds_step":"cheese_decision"}'::jsonb,
+		created_at=now() - interval '1 day' WHERE id=$1`, quietCard)
+	f.Exec(t, "UPDATE issue SET updated_at=now() - interval '1 day' WHERE id=$1", quietIssue)
+	_, err := s.Tasks.Queries.DismissCommentQuestion(ctx, db.DismissCommentQuestionParams{
+		ID: parseTestUUID(t, quietCard), WorkspaceID: ws,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	quietSince := time.Now().Add(-stoppedIssueQuiet)
+	sweep := func() {
+		t.Helper()
+		if _, err := s.checkStoppedIssues(ctx, ws, true, quietSince); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	assertState(quietIssue, 0, false)
+
+	f.Exec(t, "UPDATE comment SET question_answered_at=$2 WHERE id=$1", quietCard, quietSince.Add(-time.Minute))
+	sweep()
+	sweep()
+	assertState(quietIssue, 1, false)
 }

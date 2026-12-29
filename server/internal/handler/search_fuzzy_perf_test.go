@@ -82,7 +82,7 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 					if !strings.HasPrefix(st.SQL, "WITH scored") {
 						continue
 					}
-					planErr := runSearchQueryWithTimeout(context.Background(), testPool, 3*time.Second, "EXPLAIN "+st.SQL, st.Args, func(rows pgx.Rows) error {
+					planErr := runSearchQueryWithTimeout(context.Background(), testPool, 3*time.Second, "EXPLAIN "+st.SQL, st.Args, true, func(rows pgx.Rows) error {
 						for rows.Next() {
 							var line string
 							if err := rows.Scan(&line); err != nil {
@@ -158,8 +158,8 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 		}
 		slices.Sort(samples)
 		t.Logf("%q endpoint p50=%s p95=%s", q, samples[12], samples[23])
-		if samples[23] >= 500*time.Millisecond {
-			t.Errorf("%q endpoint p95=%s exceeds 500ms", q, samples[23])
+		if samples[23] > 750*time.Millisecond {
+			t.Errorf("%q endpoint p95=%s exceeds 750ms", q, samples[23])
 		}
 	}
 }

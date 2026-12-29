@@ -62,7 +62,7 @@ SELECT (
 -- one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
 -- and the write see the same row.
 SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
-       api_mergeable, api_merge_state_status, checks_rollup_state,
+       api_mergeable, api_merge_state_status, checks_rollup_state, review_decision,
        state, pr_updated_at
 FROM github_pull_request
 WHERE id = $1
@@ -91,6 +91,7 @@ UPDATE github_pull_request
 SET api_mergeable          = sqlc.narg('api_mergeable'),
     api_merge_state_status = sqlc.narg('api_merge_state_status'),
     checks_rollup_state    = sqlc.narg('checks_rollup_state'),
+    review_decision        = sqlc.narg('review_decision'),
     snapshot_head_sha      = sqlc.arg('head_sha'),
     snapshot_fetched_at    = sqlc.arg('fetched_at'),
     updated_at             = now()
@@ -107,6 +108,8 @@ UPDATE github_pull_request
 SET state         = sqlc.arg('state'),
     merged_at     = sqlc.narg('merged_at'),
     closed_at     = sqlc.narg('closed_at'),
+    queue_state   = CASE WHEN sqlc.arg('state') IN ('closed', 'merged') THEN NULL ELSE queue_state END,
+    dequeue_reason = CASE WHEN sqlc.arg('state') IN ('closed', 'merged') THEN NULL ELSE dequeue_reason END,
     pr_updated_at = sqlc.arg('pr_updated_at'),
     updated_at    = now()
 WHERE id = sqlc.arg('pr_id')

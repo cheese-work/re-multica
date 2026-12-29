@@ -25,10 +25,10 @@ func parseUpdateSource(raw string) (string, error) {
 	return "", fmt.Errorf("MULTICA_DAEMON_UPDATE_SOURCE must be empty or %q (got %q)", UpdateSourceServer, raw)
 }
 
-// A stamped version is a fork build: a public release would replace it with
-// upstream, so it uses the mirror whether or not the variable is set.
+// Stamped builds qualified by the server always use its mirror. Public fork
+// builds default to GitHub unless the operator explicitly opts into the mirror.
 func (d *Daemon) updatesFromMirror() bool {
-	return d.cfg.UpdateSource == UpdateSourceServer || cli.IsMirrorVersion(d.cfg.CLIVersion)
+	return d.cfg.UpdateSource == UpdateSourceServer || (!cli.UsesForkCLIRelease() && cli.IsMirrorVersion(d.cfg.CLIVersion))
 }
 
 // latestUpdateTarget returns the poller's target from the mirror or GitHub.
@@ -48,7 +48,7 @@ func (d *Daemon) latestUpdateTarget(ctx context.Context) (string, error) {
 }
 
 func (d *Daemon) isNewerUpdate(target string) bool {
-	if d.updatesFromMirror() {
+	if d.updatesFromMirror() || cli.UsesForkCLIRelease() {
 		return cli.IsNewerMirrorVersion(target, d.cfg.CLIVersion)
 	}
 	return isNewerVersion(target, d.cfg.CLIVersion)

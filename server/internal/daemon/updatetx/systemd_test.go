@@ -47,7 +47,7 @@ func newUnit(t *testing.T) *unit {
 		"ExecStart":    "{ path=" + live + " ; argv[]=" + live + " daemon start --foreground ; ignore_errors=no ; pid=42 }",
 		"ExecStartPre": "{ path=" + pinned + " ; argv[]=" + pinned + " daemon update-guard --journal " + root + " --live " + live + " ; ignore_errors=no ; pid=41 }",
 	}
-	u.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root}
+	u.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root, "update_work_settled": true}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		u.mu.Lock()
 		defer u.mu.Unlock()
@@ -187,5 +187,63 @@ func TestSystemdPreflightReportsABusyDaemon(t *testing.T) {
 	u.answer("active_task_count", 1)
 	if err := u.Preflight(context.Background()); !errors.Is(err, ErrNotIdle) {
 		t.Fatalf("Preflight = %v", err)
+	}
+}
+
+func TestSystemdPreflightRefusesLegacyDaemon(t *testing.T) {
+	u := newUnit(t)
+	delete(u.health, "update_work_settled")
+	err := u.Preflight(t.Context())
+	if err == nil || errors.Is(err, ErrNotIdle) || !strings.Contains(err.Error(), "update_work_settled") {
+		t.Fatalf("legacy daemon: %v", err)
+	}
+}
+
+func TestSystemdRunRechecksUnsettledWorkBeforeStop(t *testing.T) {
+	u := newUnit(t)
+	if err := os.Chmod(u.Journal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staged, config := filepath.Join(u.Journal, "staged"), filepath.Join(u.Journal, "config")
+	for _, path := range []string{staged, config} {
+		if err := os.WriteFile(path, []byte("new"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum, err := hashFile(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Attempt{ID: "a1", Staged: staged, SHA256: sum}
+	cfg := Config{
+		Dir: u.Journal, Live: u.Live, ConfigFile: config, Supervisor: u.Systemd,
+		Approve:    func() error { return nil },
+		Alert:      func(context.Context, Incident) error { return nil },
+		Quarantine: func(string) error { return nil },
+	}
+	oldCrashPoint := crashPoint
+	t.Cleanup(func() { crashPoint = oldCrashPoint })
+	// A claim or a report can become unsettled after the first preflight,
+	// before the journal puts the claim gate in effect.
+	crashPoint = func(point string) {
+		if point == "swap saved" {
+			u.answer("update_work_settled", false)
+		}
+	}
+	u.answer("update_ack", Ack{AttemptID: a.ID, SHA256: sum})
+	if err := Run(t.Context(), cfg, a); !errors.Is(err, ErrNotIdle) || slices.Contains(u.calls, "stop") {
+		t.Fatalf("unsettled update: err=%v, systemctl calls=%v", err, u.calls)
+	}
+	if _, err := os.Stat(filepath.Join(u.Journal, journalFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deferral left claims gated: %v", err)
+	}
+
+	crashPoint = oldCrashPoint
+	u.answer("update_work_settled", true)
+	if err := Run(t.Context(), cfg, a); err != nil || !slices.Contains(u.calls, "stop") {
+		t.Fatalf("settled retry: err=%v, systemctl calls=%v", err, u.calls)
+	}
+	if got, err := hashFile(u.Live); err != nil || got != sum {
+		t.Fatalf("live image after retry: sum=%q, err=%v", got, err)
 	}
 }

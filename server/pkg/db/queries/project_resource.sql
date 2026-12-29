@@ -57,3 +57,14 @@ SELECT project_id, count(*)::bigint AS resource_count
 FROM project_resource
 WHERE project_id = ANY(sqlc.arg('project_ids')::uuid[])
 GROUP BY project_id;
+
+-- name: GetConnectorProject :one
+SELECT project_id
+FROM (
+    SELECT project_id, count(*) OVER () AS link_count
+    FROM project_resource
+    WHERE workspace_id = sqlc.arg('workspace_id')
+      AND resource_type = 'connector'
+      AND resource_ref->>'slug' = sqlc.arg('slug')::text
+) AS links
+WHERE link_count = 1;

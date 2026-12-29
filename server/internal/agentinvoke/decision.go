@@ -6,8 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
-	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -55,7 +55,7 @@ func decide(ctx context.Context, q *db.Queries, agent db.Agent, effectiveUser, w
 		}
 		// Guests never run agents (MUL-9420), not even one they owned
 		// before becoming a guest.
-		if projectaccess.IsGuestRole(m.Role) {
+		if !capability.Can(m.Role, capability.AgentRun, capability.Resource{Visible: true, Listed: true}) {
 			return false, nil
 		}
 		isWorkspaceMember = true

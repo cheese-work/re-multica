@@ -102,6 +102,7 @@ func isRuntimeNotFoundError(err error) bool {
 type Client struct {
 	restartInstance func() *protocol.RestartInstance
 	holdSince       func(string) *time.Time
+	sandboxReport   func(string) *protocol.SandboxReport
 	resources       atomic.Pointer[protocol.Resources]
 	baseURL         string
 	token           string
@@ -1038,6 +1039,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 	if c.holdSince != nil {
 		body["provider_hold"] = protocol.ProviderHoldReport{Since: c.holdSince(runtimeID)}
 	}
+	if c.sandboxReport != nil {
+		body["sandbox"] = c.sandboxReport(runtimeID)
+	}
 	if inst := c.heartbeatInstance(); inst != nil {
 		body["restart_instance"] = inst
 	}
@@ -1072,6 +1076,7 @@ func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, re
 		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
 		ProviderHolds:        holds,
+		Sandboxes:            c.sandboxReports(runtimeIDs),
 		Reason:               reason,
 		SupportsBatchImport:  true,
 		SupportsQueuedUpdate: true,
@@ -1583,6 +1588,10 @@ type RegisterResponse struct {
 }
 
 func (c *Client) Register(ctx context.Context, req map[string]any) (*RegisterResponse, error) {
+	workspaceID, _ := req["workspace_id"].(string)
+	if hostID := runtimeHostID(readMachineIDOnce(), workspaceID); hostID != "" {
+		req["host_id"] = hostID
+	}
 	var resp RegisterResponse
 	if err := c.postJSON(ctx, "/api/daemon/register", req, &resp); err != nil {
 		return nil, err

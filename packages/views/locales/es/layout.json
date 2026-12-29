@@ -14,8 +14,60 @@
     "skills": "Skills",
     "apps": "Apps",
     "settings": "Ajustes",
+    "pull_requests": "Solicitudes de incorporación",
     "views": "Vistas",
     "docs": "Documentos"
+  },
+  "pr_page": {
+    "denied": "No tienes acceso a las solicitudes de incorporación aquí",
+    "load_failed": "No se pudieron cargar las solicitudes de incorporación",
+    "back_to_issues": "Volver a las tareas",
+    "retry": "Reintentar",
+    "loading": "Cargando solicitudes de incorporación…",
+    "all_states": "Todos los estados",
+    "stale": "Se muestra el último estado conocido.",
+    "refresh": "Actualizar",
+    "filtered_empty": "Ninguna solicitud de incorporación coincide con los filtros",
+    "empty": "Aún no hay solicitudes de incorporación vinculadas",
+    "empty_description": "Vincula una solicitud de incorporación a una tarea para verla aquí.",
+    "clear_filters": "Borrar filtros",
+    "open_issues": "Abrir tareas",
+    "state_label": "Estado",
+    "dequeue_reason": "Motivo de salida de la cola",
+    "ci": "CI",
+    "review_label": "Revisión",
+    "branch": "Rama",
+    "author": "Autor",
+    "linked_issues": "Tareas vinculadas",
+    "open_github": "Abrir en GitHub",
+    "open_repository": "Abrir en el alojamiento del repositorio",
+    "summary_one": "{{count}} solicitud de incorporación vinculada · Actualizado {{time}}",
+    "summary_other": "{{count}} solicitudes de incorporación vinculadas · Actualizado {{time}}",
+    "state": {
+      "open": "Abierta",
+      "draft": "Borrador",
+      "queued": "En cola",
+      "dequeued": "Fuera de la cola",
+      "merged": "Fusionada",
+      "closed": "Cerrada"
+    },
+    "group": {
+      "needs_attention": "Requiere atención",
+      "in_progress": "En curso",
+      "merged": "Fusionadas"
+    },
+    "checks": {
+      "failed": "Falló",
+      "pending": "En ejecución",
+      "passed": "Correcto",
+      "none": "Sin comprobaciones",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "Aprobada",
+      "changes_requested": "Cambios solicitados",
+      "review_required": "Revisión requerida"
+    }
   },
   "tab": {
     "issue": "Tarea",

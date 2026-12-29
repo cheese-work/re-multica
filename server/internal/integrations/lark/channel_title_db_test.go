@@ -72,7 +72,7 @@ func TestFeishuChannelTitleUsesCurrentInstructionDB(t *testing.T) {
 			in := InboundMessage{MessageID: "current", MessageType: "text", ChatID: ChatID(suffix), ChatType: ChatTypeGroup, SenderOpenID: "current-user", Body: tc.command, CommandBody: tc.command, AddressedToBot: true}
 			cfg := InboundEnricherConfig{}
 			if tc.recent {
-				cfg.RecentContextSize = 10
+				cfg = groupCfg()
 			} else {
 				in.ParentID = "parent"
 			}
@@ -114,5 +114,51 @@ func TestFeishuChannelTitleUsesCurrentInstructionDB(t *testing.T) {
 				t.Errorf("title = DB %q result %q; want current instruction %q", title, result.InitialTitle, tc.want)
 			}
 		})
+	}
+}
+
+func TestRecentContextChecksStoredLinksAndMembership(t *testing.T) {
+	pool := channelScopeTestDB(t)
+	fx := dbfx.New(pool, "", "")
+	suffix := uuid.NewString()
+	fx.UserID = fx.User(t, "Linked member", "linked-"+suffix+"@multica.test")
+	formerID := fx.User(t, "Former member", "former-"+suffix+"@multica.test")
+	fx.WorkspaceID = fx.Workspace(t, "History workspace", "history-"+suffix)
+	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
+	agentID := fx.Agent(t, "History agent", "")
+	appID := "cli_" + suffix
+	installationID := fx.Insert(t, "channel_installation", dbfx.Cols{
+		"workspace_id": fx.WorkspaceID, "agent_id": agentID, "channel_type": channelTypeFeishu,
+		"config": `{"app_id":"` + appID + `"}`, "status": "active", "installer_user_id": fx.UserID,
+	})
+	for openID, userID := range map[string]string{"ou_current": fx.UserID, "ou_former": formerID} {
+		fx.Insert(t, "channel_user_binding", dbfx.Cols{
+			"workspace_id": fx.WorkspaceID, "multica_user_id": userID, "installation_id": installationID,
+			"channel_type": channelTypeFeishu, "channel_user_id": openID,
+		})
+	}
+	service := &InstallationService{queries: NewChannelStore(db.New(pool))}
+	fake := newEnricherFake()
+	fake.byChat["oc_history"] = []LarkMessage{
+		textMsg("om_current", "ou_current", "eligible text", "3000"),
+		textMsg("om_former", "ou_former", "former member text", "2000"),
+		{MessageID: "om_unlinked", SenderID: "ou_unlinked", SenderType: "user", MessageType: "image",
+			Content: `{"image_key":"unlinked-image"}`, CreateTime: "1000"},
+	}
+	enricher := NewInboundEnricher(fake, InboundEnricherConfig{
+		RecentContextSize: DefaultRecentContextSize, RecentContextMembers: service.RecentContextMembers,
+	})
+	in := InboundMessage{
+		MessageType: "text", MessageID: "om_trigger", ChatID: "oc_history", ChatType: ChatTypeGroup,
+		AddressedToBot: true, Body: "hello", CreateTime: "4000",
+	}
+	out := enricher.Enrich(t.Context(), in, InstallationCredentials{AppID: appID})
+	want := "<recent_context count=\"1\">\n[User 1]: eligible text\n</recent_context>\n\nhello"
+	if out.Body != want || len(out.ContextMedia) != 0 {
+		t.Fatalf("body = %q, media = %v, want %q and no media", out.Body, out.ContextMedia, want)
+	}
+	out = enricher.Enrich(t.Context(), in, InstallationCredentials{AppID: "cli_unknown"})
+	if out.Body != in.Body {
+		t.Fatalf("body for unknown installation = %q, want %q", out.Body, in.Body)
 	}
 }

@@ -58,7 +58,7 @@ func (q *Queries) GetAgentReviewPass(ctx context.Context, arg GetAgentReviewPass
 }
 
 const listAgentReviewRetries = `-- name: ListAgentReviewRetries :many
-SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.deployments, p.delivery_class, p.delivery_class_attempted_at FROM github_pull_request p
+SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.deployments, p.delivery_class, p.delivery_class_attempted_at, p.queue_state, p.dequeue_reason, p.review_decision FROM github_pull_request p
 JOIN agent_review_pass r ON r.pull_request_id = p.id AND r.workspace_id = p.workspace_id
 WHERE p.state = 'open' AND r.retry_at <= now()
 ORDER BY r.retry_at, p.id LIMIT 50
@@ -105,6 +105,9 @@ func (q *Queries) ListAgentReviewRetries(ctx context.Context) ([]GithubPullReque
 			&i.Deployments,
 			&i.DeliveryClass,
 			&i.DeliveryClassAttemptedAt,
+			&i.QueueState,
+			&i.DequeueReason,
+			&i.ReviewDecision,
 		); err != nil {
 			return nil, err
 		}

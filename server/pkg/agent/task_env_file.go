@@ -24,6 +24,8 @@ import (
 // clears it as soon as the turn finishes.
 const TaskEnvFileEnv = "MULTICA_TASK_ENV_FILE"
 
+const CommentLintScriptEnv = "MULTICA_COMMENT_LINT_SCRIPT"
+
 // TaskEnvVolatileKeys is the exhaustive whitelist of per-task environment
 // variables that change from turn to turn within a warm provider session and
 // are delivered through TaskEnvFileEnv.
@@ -37,6 +39,7 @@ var TaskEnvVolatileKeys = []string{
 	"MULTICA_TASK_CONFIG_ROOT",
 	"MULTICA_TASK_SLOT",
 	"MULTICA_TOOL_OUTPUT_DIR",
+	CommentLintScriptEnv,
 	"MULTICA_AUTOPILOT_RUN_ID",
 	"MULTICA_AUTOPILOT_ID",
 	"MULTICA_QUICK_CREATE_TASK_ID",
