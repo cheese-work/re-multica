@@ -56,6 +56,34 @@ func (a RemoteApp) ServesWorkspace(workspaceID string) bool {
 // TeamOnly reports an app that has no personal account.
 func (a RemoteApp) TeamOnly() bool { return a.connector != nil || a.guard != nil }
 
+// ServerConfigured reports a read-only connector that uses a server-side key.
+func (a RemoteApp) ServerConfigured() bool { return a.connector != nil }
+
+type ConnectorConnectError string
+
+const (
+	ConnectorKeyRejected ConnectorConnectError = "connector_key_rejected"
+	ConnectorReadFailed  ConnectorConnectError = "connector_read_failed"
+)
+
+func (e ConnectorConnectError) Error() string { return string(e) }
+
+func (c *Connector) verifyRead(ctx context.Context, now time.Time) error {
+	if len(c.Queries) == 0 {
+		return ConnectorReadFailed
+	}
+	ctx, cancel := context.WithTimeout(ctx, connectorHTTP.Timeout)
+	defer cancel()
+	_, err := c.run(ctx, c.Queries[0], now)
+	if errors.Is(err, ConnectorKeyRejected) {
+		return ConnectorKeyRejected
+	}
+	if err != nil {
+		return ConnectorReadFailed
+	}
+	return nil
+}
+
 // Query is one entry of a connector's manifest. Fields is its output schema:
 // a result with any other field, type or a missing field is refused.
 type Query struct {
@@ -119,6 +147,9 @@ func (c *Connector) get(ctx context.Context, path string, query url.Values, out 
 		return fmt.Errorf("%s: request failed", c.Slug)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return ConnectorKeyRejected
+	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: request failed with status %d", c.Slug, res.StatusCode)
 	}
@@ -263,12 +294,16 @@ func (s *Service) AccountQuota(ctx context.Context) (pgtype.UUID, []Row, bool, e
 		if err != nil {
 			continue
 		}
-		if _, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam); err != nil {
+		acct, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam)
+		if err != nil {
 			continue
 		}
 		for _, q := range c.Queries {
 			if q.Name == "get_account_quota" {
 				rows, err := c.run(ctx, q, s.now())
+				if err == nil {
+					s.recordConnectorRead(ctx, acct)
+				}
 				return workspace, rows, true, err
 			}
 		}
@@ -292,27 +327,37 @@ func (s *Service) CollectConnectorMetrics(ctx context.Context) {
 			continue
 		}
 		// No connected team account, no collection.
-		if _, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam); err != nil {
+		acct, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam)
+		if err != nil {
 			continue
 		}
 		for _, q := range c.Queries {
 			if q.Points == nil {
 				continue
 			}
-			if err := s.storePoints(ctx, c, q, workspace); err != nil {
+			if err := s.storePoints(ctx, c, q, workspace, acct); err != nil {
 				slog.WarnContext(ctx, "connectedapps: collect connector metrics failed", "app", c.Slug, "query", q.Name, "error", err)
 			}
 		}
 	}
 }
 
-func (s *Service) storePoints(ctx context.Context, c *Connector, q Query, workspace pgtype.UUID) error {
+func (s *Service) recordConnectorRead(ctx context.Context, acct account) {
+	if err := s.q.RecordConnectorRead(ctx, db.RecordConnectorReadParams{
+		ID: acct.connectionID, ConnectedAt: acct.connectedAt,
+	}); err != nil {
+		slog.WarnContext(ctx, "connectedapps: could not record successful connector read")
+	}
+}
+
+func (s *Service) storePoints(ctx context.Context, c *Connector, q Query, workspace pgtype.UUID, acct account) error {
 	now, source := s.now(), c.Slug+"."+q.Name
 	rows, err := c.run(ctx, q, now)
 	if err != nil {
 		today := pgtype.Date{Time: now.In(ictZone), Valid: true}
 		return errors.Join(err, s.q.ClearMetricPoints(context.WithoutCancel(ctx), db.ClearMetricPointsParams{WorkspaceID: workspace, Source: source, At: today}))
 	}
+	s.recordConnectorRead(ctx, acct)
 	for _, row := range rows {
 		for _, p := range q.Points(row, now) {
 			var value pgtype.Float8

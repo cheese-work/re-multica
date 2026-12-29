@@ -7,10 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 var contractNow = time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
@@ -204,6 +209,73 @@ func TestConnectorContract(t *testing.T) {
 		if v := contractViolations(c, upstream, secrets); len(v) > 0 {
 			t.Errorf("%s: %v", c.Slug, v)
 		}
+	}
+}
+
+// connectWrites records the only database operation an admitted connector
+// needs. The HTTP handler test covers the real upsert and callback redirect.
+type connectWrites struct {
+	db.DBTX
+	active int
+}
+
+func (d *connectWrites) QueryRow(context.Context, string, ...any) pgx.Row {
+	d.active++
+	return savedConnectorRow{}
+}
+
+type savedConnectorRow struct{}
+
+func (savedConnectorRow) Scan(...any) error { return nil }
+
+func TestConnectorContract_ConnectRejectsInvalidKey(t *testing.T) {
+	for _, build := range connectorBuilders {
+		c, upstream, _ := registeredConnectors(t, build)
+		t.Run(c.Slug, func(t *testing.T) {
+			const rejectionBody = "fixture upstream rejection body"
+			reject := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, rejectionBody, http.StatusUnauthorized)
+			}))
+			defer reject.Close()
+			c.BaseURL = reject.URL
+			workspace, err := util.ParseUUID(c.WorkspaceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := RemoteApp{Slug: c.Slug, connector: &c}
+			writes := &connectWrites{}
+			s := &Service{
+				q: db.New(writes), now: func() time.Time { return contractNow },
+				remote: &remoteSupport{apps: map[string]RemoteApp{c.Slug: app}, box: passthroughSealer{}},
+			}
+			connect := func() error {
+				t.Helper()
+				ctx := t.Context()
+				raw, err := s.BeginRemoteConnect(ctx, c.Slug, ScopeTeam, workspace, workspace, workspace, "", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				callback, err := url.Parse(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = s.CompleteRemoteConnect(ctx, callback.Query().Get("state"), callback.Query().Get("code"), "")
+				return err
+			}
+			if err := connect(); err == nil || writes.active != 0 {
+				t.Fatalf("rejected key ended as Connected: err=%v, active writes=%d", err, writes.active)
+			} else {
+				for _, private := range []string{c.Secret, c.BaseURL, rejectionBody} {
+					if strings.Contains(err.Error(), private) {
+						t.Fatal("connect error exposes upstream details")
+					}
+				}
+			}
+			c.BaseURL = upstream.URL
+			if err := connect(); err != nil || writes.active != 1 {
+				t.Fatalf("valid key did not connect on retry: err=%v, active writes=%d", err, writes.active)
+			}
+		})
 	}
 }
 
