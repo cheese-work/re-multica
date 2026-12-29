@@ -155,7 +155,11 @@ func updateToolDetails(t *testing.T, agentID, userID string, body any, headers m
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	req = req.WithContext(middleware.WithLoginSession(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{})))
+	member, err := testHandler.getWorkspaceMember(t.Context(), userID, testWorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = req.WithContext(middleware.WithLoginSession(middleware.SetMemberContext(req.Context(), testWorkspaceID, member)))
 	rec := httptest.NewRecorder()
 	testHandler.UpdateAgent(rec, req)
 	return rec
@@ -303,9 +307,9 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("owner update = %d %s", w.Code, w.Body.String())
 	}
-	var response map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response["may_read_restricted_tool_details"] != true {
-		t.Errorf("enabled flag missing from response, err = %v", err)
+	var response AgentResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || !response.MayReadRestrictedToolDetails || !response.CanGrantRestrictedToolDetailsRead {
+		t.Errorf("enabled flag or grant eligibility missing from response, err = %v", err)
 	}
 	t.Run("allowed originator", func(t *testing.T) { read(t, token, true) })
 	t.Run("personal tokens cannot borrow agent access", func(t *testing.T) {

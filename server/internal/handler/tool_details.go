@@ -74,7 +74,7 @@ func newToolDetailsAudience(visibility string, readerIDs []pgtype.UUID) toolDeta
 func canGrantRestrictedToolDetailsRead(r *http.Request, actorType string) bool {
 	member, ok := ctxMember(r.Context())
 	return ok && actorType == "member" && middleware.IsLoginSession(r.Context()) &&
-		capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true})
+		capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true})
 }
 
 // toolDetailsReader resolves the person allowed to read a restricted transcript.
