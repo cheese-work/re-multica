@@ -8,9 +8,3 @@ var RunAdmissionDeclined = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Name: "multica_run_admission_declined_total",
 	Help: "Agent runs declined by workspace run admission, by reason.",
 }, []string{"reason"})
-
-// ReviewCI counts delayed review requests and observed red-head overrides.
-var ReviewCI = prometheus.NewCounterVec(prometheus.CounterOpts{
-	Name: "multica_review_ci_total",
-	Help: "Pull request review claims delayed or explicitly started with red CI.",
-}, []string{"outcome"})

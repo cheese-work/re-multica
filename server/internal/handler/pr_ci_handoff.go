@@ -178,7 +178,7 @@ func ciReviewAvailable(ctx context.Context, conn dbExecutor, q *db.Queries, issu
 	) AND NOT EXISTS (
 		SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND (
 			status IN ('queued','dispatched','running','waiting_local_directory','deferred')
-			OR ((workflow_step=$4 OR handoff_note=$6 OR context->>'review_ci_admitted'=$3) AND context->>'head_sha'=$3)
+			OR ((workflow_step=$4 OR handoff_note=$6) AND context->>'head_sha'=$3)
 		)
 	) AND NOT EXISTS (SELECT 1 FROM agent_review_pass WHERE pull_request_id=$2 AND head_sha=$3)
 	AND NOT EXISTS (
@@ -186,10 +186,30 @@ func ciReviewAvailable(ctx context.Context, conn dbExecutor, q *db.Queries, issu
 			AND question_answered_at IS NULL AND deleted_at IS NULL
 	) AND EXISTS (
 		SELECT 1 FROM github_pull_request_check_run WHERE pr_id=$2 AND head_sha=$3
-		AND name NOT IN ('agent-review','no-hold')
+		HAVING bool_or(name<>'no-hold') AND bool_and(status='completed' AND COALESCE(
+			conclusion IN ('success','neutral','skipped') OR (name='no-hold' AND conclusion='failure'), false))
 	) AND NOT issue_has_open_blockers($5::uuid, $1::uuid)`,
 		issue.ID, pr.ID, pr.HeadSha, ciReviewStep, issue.WorkspaceID, ciReviewHandoffNote).Scan(&idle)
 	return idle, err
+}
+
+func greenCIForReview(checks []ghsnapshot.CheckContext) bool {
+	hasCI := false
+	for _, check := range checks {
+		if check.Status != "completed" {
+			return false
+		}
+		if check.Name == "no-hold" && check.Conclusion == "failure" {
+			continue
+		}
+		switch check.Conclusion {
+		case "success", "neutral", "skipped":
+			hasCI = hasCI || check.Name != "no-hold"
+		default:
+			return false
+		}
+	}
+	return hasCI
 }
 
 func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequest) (bool, error) {
@@ -225,13 +245,29 @@ func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequ
 			}
 		}
 	}
-	live, ready, err := h.liveReviewCI(ctx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
-	if err != nil || !ready {
+	// A rerun on the same head can invalidate stored green CI while we read
+	// the review history. Refresh the checks before committing the handoff.
+	fresh, err := ghsnapshot.FetchPRSnapshot(ctx, client, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	if err != nil {
+		return false, err
+	}
+	var live struct {
+		Head      struct{ SHA string }
+		State     string
+		Body      string
+		Mergeable *bool
+		Labels    []struct{ Name string }
+	}
+	if err := client.GetFreshJSON(ctx, pr.InstallationID, path, &live); err != nil {
 		return false, err
 	}
 	firstLine, _, _ := strings.Cut(live.Body, "\n")
-	return live.Labels != nil && strings.TrimSpace(firstLine) != "<!-- multica:review-wip -->" &&
-		!slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
-			return strings.EqualFold(label.Name, "hold")
-		}), nil
+	if fresh.HeadSHA != pr.HeadSha || !greenCIForReview(fresh.Contexts) ||
+		live.Head.SHA != pr.HeadSha || live.State != "open" || live.Mergeable == nil || !*live.Mergeable || live.Labels == nil ||
+		strings.TrimSpace(firstLine) == "<!-- multica:review-wip -->" || slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
+		return strings.EqualFold(label.Name, "hold")
+	}) {
+		return false, nil
+	}
+	return true, nil
 }
