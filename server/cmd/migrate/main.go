@@ -187,6 +187,7 @@ var concurrentIndexCleanups = map[string]string{
 	"990044_doc_attachment_idx":                                 "doc_attachment_idx",
 	"990042_doc_folder_project_idx":                             "doc_folder_project_idx",
 	"990027_preview_proof_workspace_index":                      "idx_preview_proof_workspace",
+	"990100_runtime_capacity_spill_pending_index":               "idx_task_capacity_spill_pending",
 	"990003_agent_task_run_preset_issue_idx":                    "agent_task_run_preset_issue_idx",
 	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",
 	"1046_agent_task_queue_issue_unfinished_idx":                "idx_agent_task_queue_issue_unfinished",
