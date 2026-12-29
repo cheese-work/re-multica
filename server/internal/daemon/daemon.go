@@ -822,6 +822,7 @@ type Daemon struct {
 	claimRecoveryMu      sync.Mutex
 	heldTasks            map[string]struct{}
 	claimRecoveryPending bool
+	unconfirmedReports   map[string]struct{} // managed tasks without an acknowledged terminal outcome, guarded by claimRecoveryMu
 
 	cancelFunc context.CancelFunc // set by Run(); called by triggerRestart
 	rootCtx    context.Context    // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
@@ -893,13 +894,15 @@ type Daemon struct {
 	// race where a new task slipping in during the release-metadata fetch
 	// would be cancelled by triggerRestart's root-ctx cancel.
 	claimMu        sync.Mutex
-	pauseClaims    bool // when true, the batch poller skips claiming
-	claimsInFlight int  // pollers that have decided to claim but haven't yet handed the task off to handleTask
+	pauseClaims    bool   // when true, the batch poller skips claiming
+	claimsInFlight int    // pollers that have decided to claim but haven't yet handed the task off to handleTask
+	managedDrainID string // last managed drain accepted, guarded by claimMu
 
 	// Rolling drain (RC-188); see drain.go. drainMu serializes begin, cancel
 	// and the final exit decision; draining is read without it.
 	drainMu      sync.Mutex
 	drainOpts    DrainOptions
+	drainID      string // guarded by drainMu
 	drainStop    chan struct{}
 	drainExiting bool
 	draining     atomic.Bool
@@ -6146,7 +6149,7 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 	}
 
 	d.claimMu.Lock()
-	if d.pauseClaims || d.activeTasks.Load() > 0 {
+	if d.pauseClaims || d.activeTasks.Load() > 0 || d.updateGate.holdReason() != "" {
 		d.claimMu.Unlock()
 		d.updating.Store(false)
 		return serverUpdateRuntimeBusy
@@ -6306,13 +6309,17 @@ func (d *Daemon) exitClaim() {
 // workSettledLocked requires claimMu to be held so a new claim cannot slip
 // in between checking for unsettled work and acquiring the barrier.
 func (d *Daemon) workSettledLocked() bool {
+	return d.localWorkSettledLocked(true)
+}
+
+func (d *Daemon) localWorkSettledLocked(requireConfirmed bool) bool {
 	if d.claimsInFlight > 0 || d.activeTasks.Load() > 0 {
 		return false
 	}
 	d.claimRecoveryMu.Lock() // order: claimMu, then claimRecoveryMu
-	recoveryPending := d.claimRecoveryPending
+	unsettled := d.claimRecoveryPending || requireConfirmed && len(d.unconfirmedReports) > 0
 	d.claimRecoveryMu.Unlock()
-	if recoveryPending {
+	if unsettled {
 		return false
 	}
 
@@ -6333,7 +6340,7 @@ func (d *Daemon) trySetClaimBarrier() bool {
 	// double-acquires: two holders both believe they own it, and whichever
 	// finishes first releases it out from under the other. tryBeginServerUpdate
 	// makes the same check for the same reason.
-	if d.pauseClaims || !d.workSettledLocked() {
+	if d.pauseClaims || d.updateGate.holdReason() != "" || !d.workSettledLocked() {
 		return false
 	}
 	d.pauseClaims = true
@@ -7231,6 +7238,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		ack := taskCancelAcknowledgement(result, err, provider)
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		} else {
+			d.confirmTerminalReport(task.ID)
 		}
 		terminalSummaryPhase = "cancelled"
 		return
@@ -7283,6 +7292,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// them.
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, taskCancelAcknowledgement(result, nil, provider)); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		} else {
+			d.confirmTerminalReport(task.ID)
 		}
 		terminalSummaryPhase = "cancelled"
 		return
@@ -7871,6 +7882,7 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 		}
 		return err
 	}
+	d.confirmTerminalReport(report.taskID)
 	if !persisted {
 		return nil
 	}
@@ -10080,7 +10092,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		var proposalTools []PluginHookTool
 		if d.cfg.AgentProposalMCP && loadsManagedMcp {
 			var proposalErr error
-			proposalHandler, proposalTools, proposalErr = newTaskAgentProposalMCPHandler(task, d.cfg.ServerBaseURL, taskLog)
+			proposalHandler, proposalTools, proposalErr = NewTaskAgentProposalMCPHandler(task, d.cfg.ServerBaseURL, taskLog)
 			if proposalErr != nil {
 				taskLog.Warn("propose_agent_update tool unavailable", "error", proposalErr)
 			}
@@ -11487,6 +11499,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		BuiltinRuntime: !usesCustomProfileCommand,
 		WarmPool:       taskWarmPool,
 
+		PinWarmToolOutputDir:  taskWarmPool != nil && rcRunPath(entry.Path, provider) != "",
 		CodexInheritUserHooks: d.cfg.CodexInheritUserHooks && env.CodexHooksFallback == "",
 	}
 	if hermesOverlayActive {

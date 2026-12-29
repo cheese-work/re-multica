@@ -151,11 +151,11 @@ Claude Code 由執行任務期間 CLI 回報的限流事件更新；Codex、Anti
 
 ## 本機 MCP 配置 [#local-mcp]
 
-AI 代理沒有儲存 MCP 配置時，Multica 不向工具傳任何 MCP 設定，工具照常讀取這臺電腦上它自己的配置。
+Multica 未為一次執行提供 MCP 配置時，Multica 不向工具傳任何 MCP 設定，工具照常讀取這臺電腦上它自己的配置。
 
-AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行生成一份專用配置交給工具，例如 Claude Code 會以嚴格模式只載入這份配置。為了不讓本機已有的伺服器因此失效，守護程序會在執行時所在的電腦上讀取該工具的使用者級 MCP 配置，再和 AI 代理的配置合併。同名伺服器按以下順序取第一個：
+Multica 為一次執行提供 MCP 伺服器時，Multica 會為每次執行生成一份專用配置交給工具，例如 Claude Code 會以嚴格模式只載入這份配置。為了不讓本機已有的伺服器因此失效，守護程序會在執行時所在的電腦上讀取該工具的使用者級 MCP 配置，再和 AI 代理的配置合併。同名伺服器按以下順序取第一個：
 
-1. AI 代理 **MCP** 標籤頁中由 Multica 管理或從工作區 MCP 庫分配的伺服器；
+1. 從工作區 MCP 庫指派給代理的伺服器，顯示在其 **MCP** 標籤頁；
 2. 工具的使用者級配置檔案；
 3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每個外掛內依 Claude Code 的順序讀取：先讀外掛目錄下的 `.mcp.json`，再依外掛清單 `mcpServers` 的宣告順序讀取 MCP 檔案或內嵌的伺服器定義，同名時後讀到的定義整條取代先讀到的。`${CLAUDE_PLUGIN_ROOT}` 會替換為外掛的安裝目錄，其他相對路徑保持原樣。
 

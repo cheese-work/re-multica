@@ -72,19 +72,25 @@ UPDATE workspace SET
     name = COALESCE(sqlc.narg('name'), name),
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
-    settings = CASE WHEN workspace.settings->'github_read_grants' IS NULL THEN
-        CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
-            THEN COALESCE(sqlc.narg('settings')::jsonb, workspace.settings)
-            ELSE jsonb_set(COALESCE(sqlc.narg('settings')::jsonb, workspace.settings, '{}'::jsonb),
-                           '{runtime_capacity_spill_observe}', to_jsonb(sqlc.narg('runtime_capacity_spill_observe')::bool))
-        END
-    ELSE
-        -- Preserve the policy on the row even when settings are replaced concurrently.
-        (CASE WHEN jsonb_typeof(sqlc.narg('settings')::jsonb) = 'object' THEN sqlc.narg('settings')::jsonb
-              ELSE workspace.settings END)
-        || jsonb_build_object('github_read_grants', workspace.settings->'github_read_grants')
-        || CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL THEN '{}'::jsonb
+    settings = CASE WHEN settings->'github_read_grants' IS NULL
+                         AND sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+                         AND sqlc.narg('transition_evidence_gate')::jsonb IS NULL
+        THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
+        ELSE COALESCE(CASE WHEN settings->'github_read_grants' IS NULL
+                            OR jsonb_typeof(sqlc.narg('settings')::jsonb) = 'object'
+                            THEN sqlc.narg('settings')::jsonb END, settings, '{}'::jsonb)
+            -- Preserve the policy on the row even when settings are replaced concurrently.
+            || CASE WHEN settings->'github_read_grants' IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('github_read_grants', settings->'github_read_grants') END
+            || CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_observe', sqlc.narg('runtime_capacity_spill_observe')::bool) END
+            || CASE WHEN sqlc.narg('transition_evidence_gate')::jsonb IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('transition_evidence_gate',
+                    COALESCE(NULLIF((CASE WHEN settings->'github_read_grants' IS NULL
+                                          OR jsonb_typeof(sqlc.narg('settings')::jsonb) = 'object'
+                                          THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
+                                          ELSE settings END) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    || sqlc.narg('transition_evidence_gate')::jsonb) END
     END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),

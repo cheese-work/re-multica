@@ -52,7 +52,8 @@ func Deliver(ctx context.Context, queries *db.Queries, pub Publisher, n Notifica
 		}
 		recipientPrefs := prefs[util.UUIDToString(n.Params.RecipientID)]
 		if Muted(recipientPrefs, n.Params.Type) ||
-			MutedSquadHandoff(recipientPrefs, n.Params.Type, n.Params.Details) {
+			MutedSquadHandoff(recipientPrefs, n.Params.Type, n.Params.Details) ||
+			mutedAgentHandoff(recipientPrefs, n.Params) {
 			return db.InboxItem{}, false, nil
 		}
 	}
