@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -153,6 +153,14 @@ beforeEach(() => {
 describe("AutopilotsPage", () => {
   describe("with this month's runs used up", () => {
     const reset = "2126-10-01T12:00:00Z";
+
+    beforeAll(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2126-09-01T12:00:00Z"));
+    });
+    afterAll(() => {
+      vi.useRealTimers();
+    });
 
     beforeEach(() => {
       configStore.getState().setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
