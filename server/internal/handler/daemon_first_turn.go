@@ -200,10 +200,6 @@ type firstTurnPack struct {
 
 // All member comments are protected, a conservative superset of owner comments.
 // If protected content alone exceeds the cap, omit the pack, never truncate it.
-func fitFirstTurnPack(p firstTurnPack) json.RawMessage {
-	return fitFirstTurnPackContext(context.Background(), p)
-}
-
 func fitFirstTurnPackContext(ctx context.Context, p firstTurnPack) json.RawMessage {
 	if ctx.Err() != nil {
 		return nil

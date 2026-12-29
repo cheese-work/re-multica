@@ -294,7 +294,7 @@ refuse_managed() {
 }
 
 add_to_path() {
-  local dir="$1" rc line
+  local dir="$1" rc line prepend
   case "${SHELL:-}" in
     */zsh) rc="$HOME/.zshrc" ;;
     */bash)
@@ -303,8 +303,12 @@ add_to_path() {
       ;;
     *) rc="" ;;
   esac
-  line="$(printf 'export PATH=%q:$PATH' "$dir")"
-  if [ -n "$rc" ] && ! grep -Fqx "$line" "$rc" 2>/dev/null; then
+  prepend="$(printf 'export PATH=%q:$PATH' "$dir")"
+  line="$prepend"
+  if [ "${2:-}" = append ]; then
+    line="$(printf 'export PATH=$PATH:%q' "$dir")"
+  fi
+  if [ -n "$rc" ] && ! grep -Fqx -e "$line" -e "$prepend" "$rc" 2>/dev/null; then
     { printf '\n# Added by Multica installer\n%s\n' "$line" >>"$rc"; } 2>/dev/null || true
   fi
   warn "To use the installed CLI in this terminal, run: $line"
@@ -436,7 +440,10 @@ offer_agent_cli() (
     # Both official installers put their CLI in the user's .local/bin.
     if (curl -fsSL "$url" | CODEX_INSTALL_DIR="$HOME/.local/bin" "$shell") 3>&- >&4 2>&4 &&
       [ -x "$HOME/.local/bin/$agent" ]; then
-      if [ -z "${1:-}" ] && ! command_exists "$agent"; then
+      if [ "$agent" = claude ]; then
+        # Keep the Multica binary selected by the installer ahead of this directory.
+        add_to_path "$HOME/.local/bin" append
+      elif [ -z "${1:-}" ] && ! command_exists "$agent"; then
         warn 'If needed in this terminal, run: export PATH="$HOME/.local/bin:$PATH"'
       fi
       info "Run '$login' to sign in. After Multica setup, run 'multica daemon start'."
@@ -614,6 +621,7 @@ run_with_server() {
   check_docker
   setup_server
   install_cli
+  offer_agent_cli
 
   printf "\n"
   if [ "$SELFHOST_BACKEND_READY" = true ]; then

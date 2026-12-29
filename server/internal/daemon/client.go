@@ -299,7 +299,7 @@ func (c *Client) ResolveRemoteMCPCredential(ctx context.Context, daemonToken, ta
 // (the head-of-line coupling the per-runtime pollers were split to avoid,
 // MUL-1744). Bounding the batch to a few seconds caps that worst-case
 // starvation; a claim that commits server-side after the client gives up is
-// recovered by ReclaimStaleDispatchedTasksForRuntimes on the next poll. Kept
+// recovered by ReclaimDispatchedTasks on the next poll. Kept
 // comfortably above p99 claim latency so recovery stays the exception.
 const batchClaimRequestTimeout = protocol.DaemonBatchClaimRequestTimeout
 

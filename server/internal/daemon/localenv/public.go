@@ -3,6 +3,7 @@ package localenv
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -91,17 +93,19 @@ func ParseTailscaleStatus(data []byte) (string, net.IP, error) {
 // Bridge makes loopback-only servers reachable over the tailnet: per port it listens on
 // the tailnet address alone, never every address, and forwards to localhost.
 type Bridge struct {
-	ip     net.IP
-	mu     sync.Mutex
-	closed bool
-	fwds   map[int]*forwarder
+	certificate atomic.Pointer[tls.Certificate]
+	ip          net.IP
+	mu          sync.Mutex
+	closed      bool
+	fwds        map[int]*forwarder
 }
 
 type forwarder struct {
-	route bridgeRoute
-	ln    net.Listener
-	mu    sync.Mutex
-	conns map[net.Conn]struct{} // nil once closed
+	tlsEnabled bool
+	route      bridgeRoute
+	ln         net.Listener
+	mu         sync.Mutex
+	conns      map[net.Conn]struct{} // nil once closed
 }
 
 // NewBridge returns a bridge listening on ip, which must be a tailnet
@@ -114,6 +118,29 @@ func NewBridge(ip net.IP) (*Bridge, error) {
 }
 
 func newBridge(ip net.IP) *Bridge { return &Bridge{ip: ip, fwds: make(map[int]*forwarder)} }
+
+// SetCertificate selects TLS for HTTP previews on the next Sync. Renewals keep
+// existing forwarders and connections. A nil certificate selects plain HTTP.
+func (b *Bridge) SetCertificate(cert *tls.Certificate) {
+	b.certificate.Store(cert)
+}
+
+// PublicURL reports HTTPS only for an HTTP route with an active TLS listener
+// and a certificate that covers the advertised host.
+func (b *Bridge) PublicURL(raw, host string) string {
+	u, err := url.Parse(raw)
+	cert := b.certificate.Load()
+	if err == nil && cert != nil && cert.Leaf.VerifyHostname(host) == nil && u.Scheme == "http" {
+		b.mu.Lock()
+		f := b.fwds[LoopbackPort(raw)]
+		if f != nil && f.tlsEnabled && f.route.host == u.Host {
+			u.Scheme = "https"
+			raw = u.String()
+		}
+		b.mu.Unlock()
+	}
+	return RewriteURL(raw, host)
+}
 
 // BridgeTarget pins a reported preview URL to the listeners found for its environment.
 type BridgeTarget struct {
@@ -197,8 +224,9 @@ func (b *Bridge) Sync(targets []BridgeTarget) {
 		}
 		want[port] = r
 	}
+	certAvailable := b.certificate.Load() != nil
 	for port, f := range b.fwds {
-		if !f.route.equal(want[port]) {
+		if !f.route.equal(want[port]) || f.tlsEnabled != (certAvailable && f.route.scheme == "http") {
 			f.close()
 			delete(b.fwds, port)
 		}
@@ -211,7 +239,19 @@ func (b *Bridge) Sync(targets []BridgeTarget) {
 		if err != nil {
 			continue
 		}
-		f := &forwarder{route: r, ln: ln, conns: make(map[net.Conn]struct{})}
+		tlsEnabled := certAvailable && r.scheme == "http"
+		if tlsEnabled {
+			ln = tls.NewListener(ln, &tls.Config{
+				// Keep HTTP/1.1 on this byte stream, including WebSocket upgrades.
+				GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+					if cert := b.certificate.Load(); cert != nil {
+						return cert, nil
+					}
+					return nil, errors.New("no preview TLS certificate")
+				},
+			})
+		}
+		f := &forwarder{route: r, ln: ln, tlsEnabled: tlsEnabled, conns: make(map[net.Conn]struct{})}
 		b.fwds[port] = f
 		go f.serve()
 	}
@@ -301,14 +341,24 @@ func (f *forwarder) pipe(in net.Conn) {
 	if !open {
 		return
 	}
+	defer func() {
+		f.mu.Lock()
+		delete(f.conns, in)
+		delete(f.conns, out)
+		f.mu.Unlock()
+	}()
+	if secure, ok := in.(*tls.Conn); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := secure.HandshakeContext(ctx)
+		cancel()
+		if err != nil {
+			return
+		}
+	}
 	done := make(chan struct{}, 2)
 	go func() { io.Copy(out, in); done <- struct{}{} }()
 	go func() { io.Copy(in, out); done <- struct{}{} }()
 	<-done
-	f.mu.Lock()
-	delete(f.conns, in)
-	delete(f.conns, out)
-	f.mu.Unlock()
 }
 
 func (f *forwarder) close() {

@@ -358,15 +358,13 @@ Variáveis de ambiente e configurações MCP costumam conter tokens. Valores dig
 ```bash
 multica agent create --name "Ops helper" --runtime-id <runtime-id> \
   --custom-env-file ./agent-env.json \
-  --mcp-config-file ./mcp.json \
   --custom-args '["--max-turns", "40"]'
 
 multica agent env set <agent-id> --custom-env-stdin < agent-env.json
-multica agent update <agent-id> --mcp-config-file ./mcp.json
 ```
 
 - As flags `--custom-env` existem apenas em `agent create`. Altere variáveis depois com `agent env set`, que substitui todo o conjunto; chaves cujo valor é `****` mantêm o valor existente. `agent env get` e `agent env set` imprimem valores mascarados como `****`; adicione `--show-values` para vê-los, por exemplo para copiar variáveis para outro agente.
-- `agent update --mcp-config null` limpa a configuração MCP.
+- Adicione servidores MCP à biblioteca do espaço de trabalho com `multica workspace mcp add` e atribua-os com `multica agent mcp add`. `agent update --mcp-config null` limpa uma configuração antiga do agente.
 - `--custom-args` é um array JSON colocado ao final dos argumentos de inicialização. Escolha o modelo com `--model`; algumas ferramentas rejeitam `--model` dentro dos argumentos personalizados.
 - `--permission-mode` controla quem pode acionar o agente: `private` apenas para o proprietário, ou `public_to` com `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` é a forma antiga e mapeia para `--permission-mode`; quando ambos são informados, `--permission-mode` prevalece. No Multica Cloud, `--public-to-member` exige o plano Business ou Scale; veja [Planos e faturamento](/billing#business-features).
 
@@ -682,7 +680,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `history/restore <doc-id>` | Listar versões ou mostrar uma; restaurar uma versão anterior como nova versão | `history`: `--version`; `restore`: `--version`, `--base-revision` (ambos obrigatórios) |
 | | `comment list/add <doc-id>` | Ler as discussões de um documento e responder nelas. Iniciar, resolver e excluir discussões fica com as pessoas. Para um comentário inicial sobre o documento inteiro, a coluna `QUOTE` mostra `-` e `anchor_quote` fica vazio no JSON. | `list`: `--thread`, `--include-resolved`; `add`: `--parent` (obrigatório), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Gerenciar pastas de documentos; `update` renomeia | `list`: `--scope` (`workspace`, `private`, `all`); `create`: `--title`, `--parent`, `--visibility` (`workspace` ou `private`); `update`: `--title`; `move`: `--parent` (ID da pasta ou `root`), `--visibility` (`workspace` ou `private`, somente humanos) |
-| `agent` | `list/get/create/update/archive/restore` | Gerenciar agentes | `--name`, `--runtime-id` (obrigatório em `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (somente `create`), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (forma antiga), `--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | Gerenciar agentes | `--name`, `--runtime-id` (obrigatório em `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (somente `create`), `--custom-args`, `--mcp-config null` (`update`), `--permission-mode`, `--visibility` (forma antiga), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copiar para um novo agente; o original permanece intacto | `--name` (padrão: nome original seguido de ` (copy)`), `--runtime-id` (copiar para outro runtime também exige `--model`), `--no-skills`; configurações secretas como `custom_env`, `mcp_config` e `runtime_config` não são copiadas — informe-as novamente com as mesmas flags de `create` |
 | | `tasks <id>` | Ver execuções de um agente | |
 | | `avatar <id>` | Enviar um avatar | |

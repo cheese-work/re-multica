@@ -54,7 +54,7 @@ func PrepareRuntimeSwitch(ctx context.Context, qtx *db.Queries, workspaceID, age
 	if err != nil {
 		return RuntimeSwitch{}, fmt.Errorf("%w: %w", ErrSwitchRuntimeInvalid, err)
 	}
-	if runtime.WorkspaceID != workspaceID {
+	if runtime.WorkspaceID != workspaceID || runtime.PilotGeneration.Valid {
 		return RuntimeSwitch{}, ErrSwitchRuntimeInvalid
 	}
 	if err := authorize(runtime); err != nil {

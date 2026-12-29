@@ -330,6 +330,20 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = 'agent_qu
   AND details->>'closed_by_answer' = @answer_comment_id::text
 RETURNING *;
 
+-- name: FollowUpQuestionAfterAnswerRemovalOnClosedIssue :many
+-- Use the issue-closure marker so reopening the issue restores these reminders.
+-- A withdrawn answer only restores rows that were archived because of it.
+UPDATE inbox_item
+SET type = 'question_follow_up',
+    details = details || '{"issue_closed_question":true}'::jsonb,
+    archived = false,
+    returned_at = CASE WHEN archived THEN now() ELSE returned_at END
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+  AND recipient_type = 'member' AND type = 'agent_question'
+  AND details->>'comment_id' = @comment_id::text
+  AND (NOT archived OR NOT @unannounced::bool OR details->>'closed_by_answer' = @answer_comment_id::text)
+RETURNING recipient_id;
+
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main
 -- inbox in the exact read/unread state it was archived in, so restoring an

@@ -1841,6 +1841,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Public because the CLI has no credential yet; redeeming also needs the
 	// PKCE verifier only that CLI holds.
 	r.With(authVerifyRL).Post("/auth/cli-login", h.ExchangeCLILoginCode)
+	enrollmentEnabled := envBool("MULTICA_RUNTIME_ENROLLMENT_ENABLED", false)
+	if enrollmentEnabled {
+		r.With(authRL).Post("/auth/cli-login/enrollment/start", h.StartCLIEnrollment)
+		r.With(authRateLimiter(60, time.Minute)).Post("/auth/cli-login/enrollment/poll", h.PollCLIEnrollment)
+	}
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API
@@ -2041,6 +2046,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(middleware.PluginRateLimit(rdb, envPositiveInt("RATE_LIMIT_PLUGIN_API", 120), time.Minute))
 		r.Route(publicapiv1.BasePath, func(r chi.Router) {
 			registerPluginActionRoutes(r, h)
+			r.Get(publicapiv1.PathVaultProjects, h.ListPluginVaultProjects)
 			r.NotFound(publicapiv1.NotFound)
 			r.MethodNotAllowed(publicapiv1.MethodNotAllowed)
 		})
@@ -2182,6 +2188,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/", h.ListWorkspaces)
 			r.With(h.RequireSelf).Post("/", h.CreateWorkspace)
 			r.Route("/{id}", func(r chi.Router) {
+				if enrollmentEnabled {
+					enrollment := r.With(authVerifyRL, handler.RequireHumanActor,
+						middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.RuntimeManageAny))
+					enrollment.Post("/cli-login-code/enrollment/inspect", h.CLIEnrollmentReview(false))
+					enrollment.Post("/cli-login-code/enrollment/decide", h.CLIEnrollmentReview(true))
+				}
 				// Member-level access
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
@@ -2982,7 +2994,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/cancel-tasks", h.CancelAgentTasks)
 					r.Get("/tasks", h.ListAgentTasks)
 					r.Get("/dingtalk/groups", h.ListDingTalkGroupsForAgent)
-					r.Get("/skills", h.ListAgentSkills)
+					r.With(handler.RequireSkillRead).Get("/skills", h.ListAgentSkills)
 					r.Put("/skills", h.SetAgentSkills)
 					r.Post("/skills/add", h.AddAgentSkills)
 					r.Get("/labels", h.ListLabelsForAgent)
@@ -3024,23 +3036,24 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Skills
 			r.Route("/api/skills", func(r chi.Router) {
-				r.Get("/", h.ListSkills)
+				r.With(handler.RequireSkillRead).Get("/", h.ListSkills)
 				r.Post("/", h.CreateSkill)
 				r.Get("/search", h.SearchSkills)
 				r.Post("/import", h.ImportSkill)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetSkill)
+					read := r.With(handler.RequireSkillRead)
+					read.Get("/", h.GetSkill)
 					r.Put("/", h.UpdateSkill)
 					r.Delete("/", h.DeleteSkill)
 					r.Post("/refresh", h.RefreshSkill)
 					r.Get("/labels", h.ListLabelsForSkill)
 					r.Post("/labels", h.AttachLabelToSkill)
 					r.Delete("/labels/{labelId}", h.DetachLabelFromSkill)
-					r.Get("/files", h.ListSkillFiles)
+					read.Get("/files", h.ListSkillFiles)
 					r.Put("/files", h.UpsertSkillFile)
 					r.Delete("/files/{fileId}", h.DeleteSkillFile)
-					r.Get("/versions", h.ListSkillVersions)
-					r.Get("/versions/{version}", h.GetSkillVersion)
+					read.Get("/versions", h.ListSkillVersions)
+					read.Get("/versions/{version}", h.GetSkillVersion)
 					r.Post("/versions/{version}/restore", h.RestoreSkillVersion)
 				})
 			})

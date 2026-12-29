@@ -60,3 +60,5 @@ description: 此分支在上游 Multica 之上新增的运行行为。
 | `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` 包装器会拒绝没有 `--title`（或带有 `--editor`、`--web`、`--recover`）的 `gh pr create`、`gh` 2.108 未为 `pr create`/`pr edit` 定义的任何参数，以及标题不以约定式 `type(scope): subject` 开头（type 为 `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` 之一）或不是恰好一个小写 `[squash]` 或 `[merge]` 作为首词或末词的 `gh pr create` 或 `gh pr edit --title`。目标仓库无需任何 workflow 文件。设为 `off` 可取消标题规则；`MULTICA_GH_GUARD=off` 时无效 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只针对旧版守护进程留下、没有运行锁的临时目录：多久没有改动后删除。`0` 表示不删。带运行锁的临时目录在运行结束后就会删除，不受它影响。也适用于旧版守护进程留下的其他 `multica-*` 临时文件，至少 24 小时。Windows 上不会删除这些其他文件 |
 | `MULTICA_RESOURCE_METRICS` | `false` | 设为 `true` 后，上报主机的 CPU、内存和可用磁盘（CPU 和内存仅限 Linux）、守护进程自身的内存，以及它写入的各目录大小。数据随心跳发送：主机每分钟采样一次，目录每六小时测量一次。只发送数字，不发送路径；服务器设置 `METRICS_ADDR` 后以 `multica_daemon_*` 指标公开 |
+
+对于 HTTP 预览，如果转发服务能取得节点 MagicDNS 名称的 Tailscale 证书，就会使用 HTTPS 和 WSS。证书不可用或配置了其他公共主机时，会使用 HTTP。请在 tailnet 启用 HTTPS，并允许运行 daemon 的用户执行 `tailscale cert`。签发证书会将节点名称记入公开的证书透明度日志。

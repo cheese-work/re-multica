@@ -74,6 +74,11 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	if err != nil {
 		return 0, err
 	}
+	if getenv(agent.ManagedGHProxyEnv) != "1" {
+		if err := checkGHReady(args, getenv, ghReadyReader(gh, nil, nil)); err != nil {
+			return 0, err
+		}
+	}
 	c := exec.Command(gh, args...)
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
 	return runExitCode(c)
@@ -122,13 +127,20 @@ func checkGHRules(args []string, getenv func(string) string) error {
 		}
 	}
 	// Help does not skip this: a misread help flag must not open a PR.
-	if c, _ := prtitle.ParseGH(args); c.Command == "create" {
+	c, err := prtitle.ParseGH(args)
+	if c.Command == "create" {
 		if err := checkCloseIntent(c, getenv); err != nil {
 			return refuse(err)
 		}
 		if err := checkWorkflows(c); err != nil {
 			return refuse(err)
 		}
+	}
+	if err != nil {
+		return refuse(err)
+	}
+	if err := checkDraftCommand(c, args); err != nil {
+		return refuse(err)
 	}
 	return nil
 }
@@ -191,6 +203,12 @@ func checkManagedGH(args []string, getenv func(string) string) error {
 func runGHRelayHelper(args []string, stderr io.Writer) int {
 	if len(args) > 1 {
 		if err := checkManagedGH(args[1:], os.Getenv); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	if len(args) > 1 {
+		if err := checkManagedGHReady(args[1:], "__multica-gh-relay", args[0]); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
