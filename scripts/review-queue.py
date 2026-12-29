@@ -2,6 +2,7 @@
 
 Use --day YYYY-MM-DD for a 24-hour ICT report or --cap 3 for an intake
 check. Exit 0 permits promotion, 3 means hold, and 1 means unverified.
+Green drafts count toward the cap even before review is requested.
 The check is read-only unless --promote ISSUE is explicitly passed.
 Run it for new implementation work, using the issue's target repository.
 """
@@ -112,12 +113,13 @@ def summarize(prs, workflows, reviewer_logins, day=None, require_evidence=False)
             continue
         labels = {label if isinstance(label, str) else label["name"] for label in pr["labels"]}
         labels = {label.casefold() for label in labels}
-        if "hold" in labels or (pr["isDraft"] and "codex-review" not in labels):
+        draft_without_request = pr["isDraft"] and "codex-review" not in labels
+        if "hold" in labels or (draft_without_request and not require_evidence):
             continue
         verdict = first_verdict(pr, reviewer_logins)
         if require_evidence and verdict is not None:
             continue
-        green = ci_green(pr, workflows, require_evidence)
+        green = ci_green(pr, workflows, require_evidence and not draft_without_request)
         if green is None:
             continue
         entry = {"pr": pr["number"], "head": pr["headRefOid"], "green_at": green.isoformat()}

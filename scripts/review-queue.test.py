@@ -18,6 +18,8 @@ import sys
 args = sys.argv[1:]
 fixture = json.loads(Path(os.environ["QUEUE_FIXTURE"]).read_text())
 if args[:2] == ["workflow", "list"]:
+    if fixture.get("workflow_read_failure"):
+        sys.exit(1)
     print(json.dumps(fixture["workflows"]))
 elif args[:2] == ["pr", "list"]:
     if fixture.get("read_failure"):
@@ -33,10 +35,10 @@ else:
 """
 
 
-def pr(number, workflow="Build"):
+def pr(number, workflow="Build", draft=False):
     return {
         "number": number, "author": {"login": "contributor"}, "state": "OPEN",
-        "isDraft": False, "headRefOid": "a" * 40, "closedAt": None,
+        "isDraft": draft, "headRefOid": "a" * 40, "closedAt": None,
         "labels": [], "reviews": [], "comments": [],
         "statusCheckRollup": [{
             "workflowName": workflow, "name": "tests", "conclusion": "SUCCESS",
@@ -106,12 +108,33 @@ class ReviewQueueTest(unittest.TestCase):
                 self.assertIn("missing active workflows: Wrong", result.stderr)
                 self.assertFalse(self.promotion.exists())
 
+    def test_green_unlabeled_drafts_hold_new_work_at_the_cap(self):
+        self.fixture["repos"]["org/a"] = [pr(n, draft=True) for n in range(1, 4)]
+        held = self.run_check()
+        self.assertEqual(held.returncode, 3, held.stderr or held.stdout)
+        self.assertEqual([row["pr"] for row in json.loads(held.stdout)["open_waiting"]],
+                         [1, 2, 3])
+        self.assertFalse(self.promotion.exists())
+
+    def test_draft_without_workflow_checks_does_not_count_or_block_promotion(self):
+        unfinished = pr(3, draft=True)
+        unfinished["statusCheckRollup"] = []
+        self.fixture["repos"]["org/a"] = [pr(1, draft=True), pr(2, draft=True), unfinished]
+        allowed = self.run_check()
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertEqual([row["pr"] for row in json.loads(allowed.stdout)["open_waiting"]],
+                         [1, 2])
+        self.assertTrue(self.promotion.exists())
+
     def test_missing_pr_check_and_read_failure_leave_work_parked(self):
         self.fixture["repos"]["org/a"][0]["statusCheckRollup"] = []
         missing = self.run_check()
         self.assertEqual(missing.returncode, 1, missing.stderr)
         self.assertIn("PR #1: missing checks for Build", missing.stderr)
         self.fixture["read_failure"] = True
+        self.assertEqual(self.run_check().returncode, 1)
+        self.fixture["read_failure"] = False
+        self.fixture["workflow_read_failure"] = True
         self.assertEqual(self.run_check().returncode, 1)
         self.assertFalse(self.promotion.exists())
 
