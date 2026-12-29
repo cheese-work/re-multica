@@ -366,6 +366,19 @@ func (h *Handler) agentRunSkillViewer(ctx context.Context, workspaceID pgtype.UU
 	return v, nil
 }
 
+func (h *Handler) canReadSkillSetup(r *http.Request, workspaceID pgtype.UUID) bool {
+	member, ok := ctxMember(r.Context())
+	if !ok {
+		var err error
+		member, err = h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
+		if err != nil {
+			return false
+		}
+	}
+	return member.WorkspaceID == workspaceID &&
+		capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true})
+}
+
 // RequireSkillRead uses the effective membership resolved by the workspace
 // middleware, including its cap for agent credentials.
 func RequireSkillRead(next http.Handler) http.Handler {

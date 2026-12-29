@@ -3380,7 +3380,10 @@ func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	resp := agentSkillSummaries(skills, viewer)
+	resp := []SkillSummaryResponse{}
+	if h.canReadSkillSetup(r, agent.WorkspaceID) {
+		resp = agentSkillSummaries(skills, viewer)
+	}
 	public := agentSkillSummaries(skills, skillViewer{})
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(agent.WorkspaceID))
 	h.publish(protocol.EventAgentStatus, uuidToString(agent.WorkspaceID), actorType, actorID, map[string]any{"agent_id": uuidToString(agent.ID), "skills": public})
