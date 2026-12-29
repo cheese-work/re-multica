@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -102,5 +103,60 @@ func TestWorkflowListCapabilityParity(t *testing.T) {
 			}
 			t.Fatal("workflow step missing from the list")
 		})
+	}
+}
+
+func TestWorkflowSetupProjectionOnDetailAndWrite(t *testing.T) {
+	seedTestCatalog(t)
+	wf := createTestWorkflow(t, "Setup projection "+workflowTestSuffix(), "in_progress", "in_review")
+	agentID := seededReadyAgentID(t)
+	const instructions = "Review the draft before moving it."
+	handoff := handToAgent(agentID, instructions)
+	handoff["route_by_instructions"] = true
+	handoff["preset"] = "balanced"
+	setWorkflowHandoff(t, wf.ID, "in_review", handoff).Want(http.StatusOK)
+
+	path := "/api/issue-workflows/" + wf.ID
+	request := func(method string, body any, restricted bool) *http.Request {
+		req := withURLParam(workflowRequest(method, path, body), "id", wf.ID)
+		if restricted {
+			req = withMemberEvalCtx(t, req, testUserID)
+			member, _ := ctxMember(req.Context())
+			member.Role = "test-no-workflow-read"
+			req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, member))
+		}
+		return req
+	}
+	reviewStep := func(resp IssueWorkflowResponse) IssueWorkflowStepPayload {
+		t.Helper()
+		if resp.ID != wf.ID || resp.Name != wf.Name {
+			t.Fatal("response should retain workflow metadata")
+		}
+		for _, step := range resp.Steps {
+			if step.StatusKey == "in_review" {
+				return step
+			}
+		}
+		t.Fatal("response should retain the board step")
+		return IssueWorkflowStepPayload{}
+	}
+
+	var read, written, owner IssueWorkflowResponse
+	testutil.Call(t, testHandler.GetIssueWorkflow, request(http.MethodGet, nil, true)).Want(http.StatusOK).JSON(&read)
+	testutil.Call(t, testHandler.UpdateIssueWorkflow, request(http.MethodPatch, map[string]any{"description": "Updated description"}, true)).
+		Want(http.StatusOK).JSON(&written)
+	for _, resp := range []IssueWorkflowResponse{read, written} {
+		step := reviewStep(resp)
+		if step.Instructions != "" || step.Handler.Type != "none" || step.Handler.ID != "" ||
+			step.RouteByInstructions != nil || step.Preset != nil {
+			t.Fatal("response should redact the workflow handoff setup")
+		}
+	}
+	testutil.Call(t, testHandler.GetIssueWorkflow, request(http.MethodGet, nil, false)).Want(http.StatusOK).JSON(&owner)
+	step := reviewStep(owner)
+	if owner.Description != "Updated description" || step.Instructions != instructions ||
+		step.Handler.Type != "agent" || step.Handler.ID != agentID ||
+		step.RouteByInstructions == nil || !*step.RouteByInstructions || step.Preset == nil || *step.Preset != "balanced" {
+		t.Fatal("authorized read should retain the updated description and handoff setup")
 	}
 }
