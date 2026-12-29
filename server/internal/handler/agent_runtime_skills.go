@@ -184,25 +184,8 @@ func (h *Handler) SetAgentRuntimeSkillEnabled(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Broadcast the updated agent so every other open web/desktop/mobile client
-	// invalidates its cached agent and picks up the new disabled_runtime_skills
-	// state. The workspace-skill toggle does the same through
-	// writeUpdatedAgentSkills (skill.go); the realtime layer keys off the
-	// "agent:status" event to invalidate workspaceKeys.agents. Without this only
-	// the initiating tab refreshes and other clients keep showing stale toggles.
-	locked.DisabledRuntimeSkills = payload
+	// Signal clients to refetch the agent and its new runtime skill settings.
 	resp := h.agentToResponse(locked)
-	if err := h.enrichAgentResponseWithTargets(r.Context(), &resp, locked.ID); err != nil {
-		slog.Warn("runtime skill toggle: load invocation targets for broadcast failed",
-			append(logger.RequestAttrs(r), "error", err, "agent_id", agentID)...)
-	}
-	// agentToResponse initialises Skills as []; reload the junction-table
-	// bindings so the broadcast mirrors reality instead of signalling other
-	// clients that this agent's skills were cleared (#3459).
-	if err := h.attachAgentSkills(r, &resp, locked.ID); err != nil {
-		slog.Warn("runtime skill toggle: load agent skills for broadcast failed",
-			append(logger.RequestAttrs(r), "error", err, "agent_id", agentID)...)
-	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(locked.WorkspaceID))
 	h.publish(protocol.EventAgentStatus, uuidToString(locked.WorkspaceID), actorType, actorID,
 		map[string]any{"agent": broadcastAgentResponse(resp)})
