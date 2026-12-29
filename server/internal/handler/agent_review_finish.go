@@ -13,10 +13,12 @@ import (
 )
 
 var (
-	reviewPassWord    = regexp.MustCompile(`\bPASS\b`)
-	reviewChangesWord = regexp.MustCompile(`\bCHANGES NEEDED\b`)
+	reviewVerdictLine = regexp.MustCompile(`^\s*(?:[-#]+\s+)?(?:[[:alnum:]_-]+(?: \([^)]*\))? reviewed [a-f0-9]{7,40}\s*:\s*|[Vv]erdict:\s*)?(PASS|CHANGES NEEDED)(?:\s*(?:$|[.,:!–—])|\s+(?:on|for|at|cho|tại|[a-f0-9]{7,40})\b)`)
 	reviewHeadPrefix  = regexp.MustCompile(`\b[a-f0-9]{7,40}\b`)
+	reviewBaseSHA     = regexp.MustCompile(`(?i)\bbase(?:\s+sha)?[\s:=]+[a-f0-9]{7,40}\b`)
 	reviewLink        = regexp.MustCompile(`https://[^[:space:]<>()\[\]"'\x60*]+`)
+	reviewMention     = regexp.MustCompile(`\[[^\]\n]*\]\(mention://[^)\s]+\)`)
+	reviewMarkup      = strings.NewReplacer("**", "", "__", "", "`", "")
 )
 
 // Check the completing run's own board summary and final output. This is an
@@ -68,16 +70,13 @@ func (h *Handler) warnIfReviewPassUnrecorded(ctx context.Context, task db.AgentT
 func reportedReviewVerdict(messages []string, prURL, head string) string {
 	for _, message := range messages {
 		for line := range strings.SplitSeq(message, "\n") {
-			line = reviewLink.ReplaceAllString(line, "")
-			verdict := reviewChangesWord.FindString(line)
-			if verdict == "" {
-				verdict = reviewPassWord.FindString(line)
-			}
-			if verdict == "" {
+			line = reviewMarkup.Replace(reviewMention.ReplaceAllString(reviewLink.ReplaceAllString(line, ""), ""))
+			match := reviewVerdictLine.FindStringSubmatch(line)
+			if match == nil {
 				continue
 			}
 			if reviewVerdictMatchesPR(message, line, prURL, head) {
-				return verdict
+				return match[1]
 			}
 			break
 		}
@@ -87,8 +86,8 @@ func reportedReviewVerdict(messages []string, prURL, head string) string {
 
 func reviewVerdictMatchesPR(message, line, prURL, head string) bool {
 	// A head on the verdict line takes precedence over links in the message.
-	// Later lines can contain unrelated SHAs, such as the review base.
-	prefixes := reviewHeadPrefix.FindAllString(line, -1)
+	// An explicitly labeled base SHA is not evidence of the reviewed head.
+	prefixes := reviewHeadPrefix.FindAllString(reviewBaseSHA.ReplaceAllString(line, ""), -1)
 	for _, prefix := range prefixes {
 		if !strings.HasPrefix(head, prefix) {
 			return false
