@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -40,13 +42,8 @@ var ciWaitHookCmd = &cobra.Command{
 		if strings.TrimSpace(os.Getenv(cli.TaskConfigRootEnv)) == "" || json.NewDecoder(cmd.InOrStdin()).Decode(&in) != nil {
 			return nil
 		}
-		cwd := in.ToolInput.Workdir
-		if cwd == "" {
-			cwd = in.Cwd
-		}
-		if cwd == "" {
-			cwd, _ = os.Getwd()
-		}
+		wd, _ := os.Getwd()
+		cwd := cmp.Or(in.ToolInput.Workdir, in.Cwd, wd)
 		var reason string
 		switch in.ToolName {
 		case "Read":
@@ -54,19 +51,9 @@ var ciWaitHookCmd = &cobra.Command{
 		case "Grep":
 			reason = ciguard.CheckGradleFileRead(in.ToolInput.Path, cwd, in.ToolInput.Pattern, in.ToolInput.OutputMode, true)
 		case "Bash":
-			reason = ciguard.CheckGradleBashRead(in.ToolInput.Command, cwd)
-			if reason == "" {
-				reason = ciguard.CheckEnvDump(in.ToolInput.Command)
-			}
-			if reason == "" {
-				reason = ciguard.CheckSecrets(in.ToolInput.Command, cwd)
-			}
-			if reason == "" {
-				reason = daemon.PollingCommand(in.ToolInput.Command)
-			}
-			if reason == "" {
-				reason = ciguard.CheckWholeSuite(in.ToolInput.Command)
-			}
+			command := in.ToolInput.Command
+			reason = cmp.Or(ciguard.CheckAppleSim(command, cwd, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd), ciguard.CheckEnvDump(command),
+				ciguard.CheckSecrets(command, cwd), daemon.PollingCommand(command), ciguard.CheckWholeSuite(command))
 		}
 		if reason != "" {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{
