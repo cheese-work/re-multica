@@ -160,6 +160,36 @@ test("total ceiling blocks incremental growth, permits a reviewed exemption, and
   assert.equal(f.check([], "Fork size exemption: fix - broken retry").status, 1);
 });
 
+test("a fix exemption refuses a new CLI flag and permits edits to an existing flag", (t) => {
+  const f = fixture(t);
+  const path = join(f.git("rev-parse", "--show-toplevel"), "server/cmd/multica/cmd_workspace.go");
+  const source = help => `package main
+
+func init() {
+  workspaceUpdateCmd.Flags().String("name", "", "${help}")
+}
+`;
+  f.put("server/existing.go", 32640);
+  f.put("server/cmd/multica/cmd_workspace.go", 0);
+  writeFileSync(path, source("Workspace name"));
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+  const body = "Fork size exemption: fix - repair workspace update";
+  writeFileSync(path, source("New workspace name").replace("}\n", '  workspaceUpdateCmd.Flags().String("transition-evidence-gate", "", "Scope the gate")\n}\n'));
+  f.receipt(1);
+  f.commit();
+  const fail = f.check([], body);
+  assert.equal(fail.status, 1, fail.stdout);
+  assert.match(fail.stderr, /fix exemption cannot add a CLI flag/);
+
+  writeFileSync(path, source("New workspace name"));
+  f.put("server/repair.go", 1);
+  f.commit();
+  const pass = f.check([], body);
+  assert.equal(pass.status, 0, pass.stderr);
+});
+
 test("every reduction ratchets the ceiling to the reached total", (t) => {
   const f = fixture(t);
   f.put("server/existing.go", 100); f.commit();

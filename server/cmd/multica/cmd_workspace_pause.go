@@ -97,9 +97,6 @@ func setDispatchPause(cmd *cobra.Command, args []string, pause map[string]any) e
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
