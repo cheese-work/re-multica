@@ -53,7 +53,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # --- Runtime stage ---
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata git
 
 WORKDIR /app
 
