@@ -262,6 +262,26 @@ class ReviewQueueTest(unittest.TestCase):
         self.pr["headRefOid"] = "c" * 40
         self.assertEqual(self.run_guard(), [])
 
+    def test_active_alternate_is_checked_by_pilot(self):
+        self.set_up_submission()
+        self.fixture["runs"] = [{"agent_id": "alternate-reviewer", "status": "running"}]
+        self.assertEqual(self.run_guard()[0]["state"], "pilot_alert_posted")
+        posts = json.loads(self.promotion.read_text())
+        self.assertEqual(len(posts), 1)
+        self.assertIn(f"mention://agent/{self.pilot}", next(iter(posts.values())))
+
+    def test_reports_first_verdict_latency_after_request(self):
+        self.set_up_submission()
+        self.assertIsNone(self.run_guard()[0]["open_to_first_verdict_minutes"])
+        opened = dt.datetime.fromisoformat(self.pr["createdAt"])
+        self.pr["comments"] = [{
+            "author": {"login": "reviewer-bot"},
+            "createdAt": (opened + dt.timedelta(minutes=36)).isoformat(),
+            "body": f"Reviewer (model) reviewed {'a' * 40}: PASS",
+        }]
+        self.assertEqual(self.run_guard()[0]["open_to_first_verdict_minutes"], 36)
+        self.assertEqual(len(json.loads(self.promotion.read_text())), 1)
+
     def test_blocked_reviewer_alerts_pilot_once(self):
         self.set_up_submission()
         self.fixture["blocked_agent"] = self.reviewer

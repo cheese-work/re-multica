@@ -330,7 +330,10 @@ def review_recovery(issue, repo, reviewer, logins, now, state):
     if prior and now - dt.datetime.fromisoformat(prior["created_at"]) < REVIEW_WAIT:
         return dict(row, state="review_requested")
 
-    if reviewer and worker and reviewer not in {worker, pilot} and not prior:
+    # The runs API cannot distinguish an alternate review from another
+    # agent's work on the issue. Let the Pilot resolve that ambiguity.
+    other_agent_active = any(run["agent_id"] not in {worker, pilot, reviewer} for run in active)
+    if reviewer and worker and reviewer not in {worker, pilot} and not (prior or other_agent_active):
         if not apply:
             return dict(row, state="would_request_review")
         latest = multica("issue", "get", issue_id, "--compact", "--fields", "status,updated_at,metadata")
@@ -367,7 +370,7 @@ def review_recovery(issue, repo, reviewer, logins, now, state):
     posted = request_agent(
         issue_id, head, "pilot",
         f"{pilot_marker} [@Pilot](mention://agent/{pilot}) "
-        f"{pr['url']} still needs a review verdict. Check the configured review handoff and arrange one eligible review.",
+        f"{pr['url']} still needs a review verdict. Check for review already in flight before arranging an eligible review.",
     )
     pilot_outcomes = posted.get("trigger_outcomes", [])
     if posted.get("no_agent_route") or any(
