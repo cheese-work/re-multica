@@ -16,17 +16,11 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// applyStepRunPreset gives a run that a workflow step started the model and
-// thinking level of the tier the step names (RC-331). It applies when the
-// workspace opts in with run_preset_steps and the agent has a policy under
-// run_presets; otherwise, the agent's
-// own settings stay. The tier is bound by runpreset.BindWork on the agent's
-// own runtime, so an Eco step without cleared quality evidence runs Balanced
-// and only a Deep step runs Deep. The runtime's reported catalog must list
-// the model and level, and the model must be in the agent's own lab so
-// cross-lab review stays independent. A tier that fails any of these returns
-// why as denied: the run never falls back to the agent's own model. err is a
-// read failure, for redelivery.
+var errStepPresetCatalogPending = errors.New("waiting for workflow step preset model discovery")
+
+// applyStepRunPreset binds an opted-in workflow step to its configured tier
+// on the agent's runtime. Launch requires a reported model and effort in the
+// agent's lab. A cold catalog triggers discovery and defers delivery.
 func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent, runtime db.AgentRuntime, response *AgentTaskResponse) (denied string, err error) {
 	if response == nil || response.Agent == nil || !task.WorkflowStep.Valid {
 		return "", nil
@@ -54,15 +48,18 @@ func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueu
 	if !settings.Enabled || !ok {
 		return "", nil
 	}
-	var models []ModelEntry
-	if catalog, _ := h.currentModelCatalog(ctx, uuidToString(runtime.ID), runtime.Provider); catalog != nil {
-		models = catalog.Models
-	}
 	d, err := runpreset.DecodeDocument(raw)
-	var b runpreset.Binding
-	if err == nil {
-		b, err = runpreset.BindWork(d, uuidToString(agent.WorkspaceID), uuidToString(agent.ID), uuidToString(agent.RuntimeID), work, nil, false, catalogSupports(models))
+	if err != nil {
+		return step.Preset + ": " + err.Error(), nil
 	}
+	runtimeID := uuidToString(runtime.ID)
+	catalog, _ := h.currentModelCatalog(ctx, runtimeID, runtime.Provider)
+	if catalog == nil {
+		h.revalidateModelCatalog(ctx, runtimeID)
+		return "", errStepPresetCatalogPending
+	}
+	models := catalog.Models
+	b, err := runpreset.BindWork(d, uuidToString(agent.WorkspaceID), uuidToString(agent.ID), uuidToString(agent.RuntimeID), work, nil, false, catalogSupports(models))
 	if err == nil && !sameLabTier(agent.Model.String, runtime.Provider, b.Option.Model) {
 		err = errors.New("tier model is outside the agent's model lab")
 	}

@@ -111,6 +111,55 @@ func TestWorkflowStepPresetPicksTheRunModel(t *testing.T) {
 	}
 }
 
+func TestWorkflowStepPresetDiscoversMissingCatalog(t *testing.T) {
+	fx := newStepPresetFixture(t, "Cold step preset", map[string]string{"in_progress": "balanced"},
+		"gpt-small", "gpt-normal", "gpt-large", "gpt-normal")
+	enableStepPresets(t)
+	if err := testHandler.ModelCatalogCache.Invalidate(t.Context(), fx.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	updateIssueForTest(t, fx.IssueID, map[string]any{"status": "in_progress"}).Want(http.StatusOK)
+
+	claim := func() []AgentTaskResponse {
+		t.Helper()
+		req := batchClaimRequest(testWorkspaceID, []string{fx.RuntimeID}, 1, "")
+		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityWorkflowStatusRulesV1)
+		var resp struct {
+			Tasks []AgentTaskResponse `json:"tasks"`
+		}
+		testutil.Call(t, testHandler.ClaimTasksByRuntime, req).Want(http.StatusOK).JSON(&resp)
+		return resp.Tasks
+	}
+	first := claim()
+	var taskID, state string
+	if err := testPool.QueryRow(t.Context(), `SELECT id, status FROM agent_task_queue
+		WHERE issue_id=$1 AND workflow_step='in_progress'`, fx.IssueID).Scan(&taskID, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "dispatched" || len(first) != 0 {
+		t.Fatalf("cold catalog: task %s, batch returned %d tasks, want dispatched awaiting discovery", state, len(first))
+	}
+
+	ack, _, err := testHandler.processHeartbeat(t.Context(), fx.RuntimeID, protocol.DaemonHeartbeatRequestPayload{}, nil)
+	if err != nil || ack.PendingModelList == nil {
+		t.Fatalf("heartbeat did not receive a model discovery request: %v", err)
+	}
+	report := withURLParams(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+fx.RuntimeID+"/models/"+ack.PendingModelList.ID+"/result", map[string]any{
+		"status": "completed",
+		"models": []ModelEntry{{ID: "gpt-normal", Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "medium"}}}}},
+	}), "runtimeId", fx.RuntimeID, "requestId", ack.PendingModelList.ID)
+	testutil.Call(t, testHandler.ReportModelListResult, report).Want(http.StatusOK)
+
+	// Age the dispatch and expire its prepare lease as a later poll would see them.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET dispatched_at=now()-interval '2 minutes',
+		prepare_lease_expires_at=NULL WHERE id=$1`, taskID)
+	retry := claim()
+	if len(retry) != 1 || retry[0].Agent == nil || retry[0].ID != taskID ||
+		retry[0].Agent.Model != "gpt-normal" || retry[0].Agent.ThinkingLevel != "medium" {
+		t.Fatalf("want the original task on gpt-normal/medium after discovery, got %+v", retry)
+	}
+}
+
 // An opted-in step whose tier cannot run is refused before launch, never run
 // on the agent's own frontier model: a tier model the runtime does not list,
 // and a listed model from another lab on a mixed-lab catalog (RC-331).
