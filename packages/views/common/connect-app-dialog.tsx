@@ -17,7 +17,7 @@ import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { refreshFeaturesOnLockedError } from "@multica/core/billing";
-import { appsOverviewOptions } from "@multica/core/connected-apps";
+import { appCatalogOptions, appsOverviewOptions } from "@multica/core/connected-apps";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AppAccountScope, AppActionClass } from "@multica/core/types";
 import { ComposioToolkitLogo } from "./composio-toolkit-logo";
@@ -122,6 +122,8 @@ function StandardConnectAppDialog({
   const qc = useQueryClient();
   const paidFeatureError = usePaidFeatureErrorMessage();
   const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: open });
+  const catalog = useQuery({ ...appCatalogOptions(wsId), enabled: open && scope === "team" });
+  const serverConfigured = catalog.data?.apps.some((app) => app.slug === slug && app.server_configured);
   const viewerOverview = useViewerAppsOverview(wsId, overview.data);
   const [pending, setPending] = useState(false);
 
@@ -157,27 +159,31 @@ function StandardConnectAppDialog({
             {t(($) => $.connected_apps.disclosure.title, { app: name })}
           </DialogTitle>
           <DialogDescription>
-            {scope === "team"
-              ? t(($) => $.connected_apps.disclosure.team_subtitle)
-              : t(($) => $.connected_apps.disclosure.personal_subtitle)}
+            {serverConfigured
+              ? t(($) => $.connected_apps.connector_server_key)
+              : scope === "team"
+                ? t(($) => $.connected_apps.disclosure.team_subtitle)
+                : t(($) => $.connected_apps.disclosure.personal_subtitle)}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-2 rounded-lg bg-muted/60 p-3">
-          <p className="text-body font-medium">{t(($) => $.connected_apps.disclosure.without_asking)}</p>
-          <ul className="space-y-1">
-            {CLASSES.map((c) => (
-              <li key={c} className="flex items-start gap-2 text-body">
-                <Check className="mt-0.5 size-3.5 shrink-0 text-success" />
-                <span>
-                  {t(($) => $.connected_apps.classes[c].label)}
-                  <span className="text-muted-foreground"> · {t(($) => $.connected_apps.classes[c].description)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="text-caption text-muted-foreground">{t(($) => $.connected_apps.disclosure.logged)}</p>
-        </div>
+        {!(scope === "team" && catalog.isPending) && (
+          <div className="space-y-2 rounded-lg bg-muted/60 p-3">
+            <p className="text-body font-medium">{t(($) => $.connected_apps.disclosure.without_asking)}</p>
+            <ul className="space-y-1">
+              {(serverConfigured ? CLASSES.slice(0, 1) : CLASSES).map((c) => (
+                <li key={c} className="flex items-start gap-2 text-body">
+                  <Check className="mt-0.5 size-3.5 shrink-0 text-success" />
+                  <span>
+                    {t(($) => $.connected_apps.classes[c].label)}
+                    <span className="text-muted-foreground"> · {t(($) => $.connected_apps.classes[c].description)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-caption text-muted-foreground">{t(($) => $.connected_apps.disclosure.logged)}</p>
+          </div>
+        )}
 
         <ul className="space-y-1.5 text-body">
           <li className="flex items-start gap-2">
