@@ -6963,7 +6963,7 @@ func prepareSameTask(t *testing.T, workspacesRoot, taskID string) (*Environment,
 // not whether that owner is still running, so "owner == my task id" was read as
 // "my own rerun, safe to reset".
 //
-// That is reachable, not theoretical. ReclaimStaleDispatchedTaskForRuntime
+// That is reachable, not theoretical. ReclaimDispatchedTasks
 // re-delivers a task row whose prepare lease expired using the SAME task id,
 // and a failing lease renewal only logs — it does not cancel the Prepare still
 // in flight. The re-delivered execution would then wipe the running one's

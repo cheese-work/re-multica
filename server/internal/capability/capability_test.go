@@ -37,6 +37,7 @@ func TestBuiltInParity(t *testing.T) {
 		"deployment.record":     "OA",
 		"task.transcript.purge": "OA",
 		"channel.manage":        "OA",
+		"vault.connect":         "OA",
 		"plugin.manage":         "OA",
 		"project.delete.any":    "OA",
 		"realtime.connect":      "OAM",

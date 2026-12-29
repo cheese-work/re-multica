@@ -60,7 +60,9 @@ func (d *Daemon) managedCacheRemoteAuth(token *managedRepoToken, task activeRepo
 			return "", "", false
 		}
 		registeredURL := d.resolveWorkspaceRepoURL(workspaceID, requestedURL)
-		if registeredURL == "" || d.resolveWorkspaceRepoURL(workspaceID, remoteURL) != registeredURL {
+		registeredRemoteURL := d.resolveWorkspaceRepoURL(workspaceID, remoteURL)
+		if registeredURL == "" || registeredRemoteURL == "" ||
+			strings.TrimSuffix(registeredRemoteURL, ".git") != strings.TrimSuffix(registeredURL, ".git") {
 			return "", "", false
 		}
 		resp, err := token.get(ctx, registeredURL)

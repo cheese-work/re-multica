@@ -11,6 +11,8 @@ const (
 	DocsProjectScope = "docs_project_scope"
 	// IssueStartPack gates expanded claim-time issue context. Off by default.
 	IssueStartPack = "issue_start_pack"
+	// IssueMetadataPointers limits user writes after legacy consumers are migrated.
+	IssueMetadataPointers = "issue_metadata_pointers"
 	// WorkspaceOnboarding gates read-only setup inspection; off unless explicitly enabled.
 	WorkspaceOnboarding = "workspace_onboarding"
 	// BillingWorkspaceSubscriptions gates the workspace-scoped entitlement,

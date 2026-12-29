@@ -3134,6 +3134,25 @@ describe("ApiClient refreshSkill response schema", () => {
   });
 });
 
+describe("ApiClient skill mutation receipts", () => {
+  const receipt = { id: "skill-1", revision: 2 };
+
+  it.each([
+    ["create", (client: ApiClient) => client.createSkill({ name: "fixture" }), "POST", "/api/skills"],
+    ["update", (client: ApiClient) => client.updateSkill("skill-1", { name: "fixture" }), "PUT", "/api/skills/skill-1"],
+    ["refresh", (client: ApiClient) => client.refreshSkill("skill-1"), "POST", "/api/skills/skill-1/refresh"],
+    ["restore", (client: ApiClient) => client.restoreSkillVersion("skill-1", 1), "POST", "/api/skills/skill-1/versions/1/restore"],
+  ] as const)("%s returns the receipt without another request", async (_name, mutate, method, path) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(receipt)));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(mutate(new ApiClient("https://api.example.test"))).resolves.toEqual(receipt);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      `https://api.example.test${path}`,
+      expect.objectContaining({ method }),
+    );
+  });
+});
+
 describe("ApiClient skill version response schemas", () => {
   function stubJSON(body: unknown) {
     const fetchMock = vi.fn().mockResolvedValue(

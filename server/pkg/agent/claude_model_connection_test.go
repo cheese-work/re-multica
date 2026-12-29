@@ -10,9 +10,11 @@ import (
 func TestManagedClaudePreservesDaemonToolEnvironment(t *testing.T) {
 	t.Setenv("GH_TOKEN", "host-fixture")
 	t.Setenv("GH_CONFIG_DIR", "/host-gh")
+	t.Setenv(CommentLintScriptEnv, "/host-lint.py")
 	t.Setenv("ANTHROPIC_API_KEY", "host-model-fixture")
 	t.Setenv("GIT_CONFIG_PARAMETERS", "host-git-fixture")
 	daemon := map[string]string{
+		CommentLintScriptEnv:             "/fixture/task-lint.py",
 		ManagedGHAuthEnv:                 "1",
 		IsolateHostGHEnv:                 "1",
 		ManagedGHProxyEnv:                "1",
@@ -49,7 +51,8 @@ func TestManagedClaudePreservesDaemonToolEnvironment(t *testing.T) {
 
 func TestManagedClaudeCustomOptionsAllowlist(t *testing.T) {
 	custom := map[string]string{"LANG": "fr_FR.UTF-8", "NO_COLOR": "1", "PATH": "/override",
-		"GH_TOKEN": "custom-fixture", "GIT_CONFIG_KEY_0": "custom-git", "ANTHROPIC_API_KEY": "custom-model"}
+		"GH_TOKEN": "custom-fixture", "GIT_CONFIG_KEY_0": "custom-git", "ANTHROPIC_API_KEY": "custom-model",
+		CommentLintScriptEnv: "/agent-lint.py"}
 	want := map[string]string{"LANG": "fr_FR.UTF-8", "NO_COLOR": "1"}
 	if got := ManagedClaudeCustomEnv(custom); !maps.Equal(got, want) {
 		t.Fatal("managed custom environment did not match the presentation allowlist")

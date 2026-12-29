@@ -41,6 +41,11 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	const dummyKey = "upstream-fixture"
 	var calls atomic.Int32
 	var hold, settle atomic.Bool
+	type gatewayRejection struct {
+		status int
+		body   string
+	}
+	var rejection atomic.Pointer[gatewayRejection]
 	dispatched := make(chan struct{}, 1)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+dummyKey || r.Header.Get("X-Api-Key") != "" {
@@ -56,6 +61,12 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"input_tokens":100}`)
 		case "/v1/messages":
+			if reject := rejection.Load(); reject != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(reject.status)
+				fmt.Fprint(w, reject.body)
+				return
+			}
 			count := calls.Add(1)
 			if settle.Load() && count%2 == 0 {
 				w.Header().Set("Content-Type", "application/json")
@@ -197,6 +208,54 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	if source, err := s.Source(ctx, retry); source != "multica" || err != nil {
 		t.Fatalf("recorded source = %q, %v", source, err)
 	}
+	// Use a fresh logical run to probe gateway error accounting at the proxy boundary.
+	errorTask := fixtureID(t, f.Task(t, agentID, testutil.Cols{
+		"issue_id": issueID, "runtime_id": runtimeID, "status": "running", "dispatched_at": claim,
+	}))
+	errorToken, err := replica.Open(ctx, ws, runtimeIDValue, errorTask, claim, f.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent = 0
+	for _, tc := range []struct {
+		name         string
+		reject       gatewayRejection
+		clientStatus int
+		attempts     int
+		charge       int
+	}{
+		{"key quota admission", gatewayRejection{429, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"quota exhausted"}`}, 429, 8, 0},
+		{"subscription admission", gatewayRejection{429, `{"code":"USAGE_LIMIT_EXCEEDED","message":"limit reached"}`}, 429, 1, 0},
+		{"auth lookup overloaded", gatewayRejection{503, `{"code":"API_KEY_AUTH_OVERLOADED","message":"auth unavailable"}`}, 502, 1, 0},
+		{"unattributed bad request", gatewayRejection{400, `{"type":"error","error":{"type":"invalid_request_error"}}`}, 400, 1, Reservation},
+		{"upstream rate limit", gatewayRejection{429, `{"type":"error","error":{"type":"rate_limit_error","code":"API_KEY_QUOTA_EXHAUSTED"}}`}, 429, 1, Reservation},
+		{"unattributed unavailable", gatewayRejection{503, `{"code":"INTERNAL_ERROR","message":"unavailable"}`}, 502, 1, Reservation},
+		{"mismatched status", gatewayRejection{503, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"unavailable"}`}, 502, 1, Reservation},
+		{"truncated admission body", gatewayRejection{429, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"quota exhausted"`}, 429, 1, Reservation},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rejection.Store(&tc.reject)
+			for i := range tc.attempts {
+				w := request(&replica, errorToken, "")
+				if w.Code != tc.clientStatus || strings.Contains(w.Body.String(), "at its spending cap") {
+					t.Fatalf("request %d: status %d, body %s", i, w.Code, w.Body)
+				}
+			}
+			var actual int
+			poolRow := pool.QueryRow(t.Context(), "SELECT reserved_microusd FROM model_run_budget WHERE run_id=$1", errorTask)
+			if err := poolRow.Scan(&actual); err != nil {
+				t.Fatal(err)
+			}
+			spent += tc.attempts * tc.charge
+			if actual != spent {
+				t.Fatalf("gateway error left %d micro-USD reserved, want %d", actual, spent)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+	}
+	rejection.Store(nil)
 	if err := s.Disable(ctx, ws); err != nil {
 		t.Fatal(err)
 	}

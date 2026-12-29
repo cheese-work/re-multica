@@ -227,6 +227,7 @@ var concurrentIndexCleanups = map[string]string{
 	"832_activity_log_status_changed_idx":                       "idx_activity_log_status_changed",
 	"831_cli_login_code_consumed_idx":                           "idx_cli_login_code_consumed",
 	"830_cli_login_code_unredeemed_expires_idx":                 "idx_cli_login_code_unredeemed_expires",
+	"990071_cli_enrollment_expiry_idx":                          "idx_cli_enrollment_expiry",
 	"829_cli_login_code_user_idx":                               "idx_cli_login_code_user",
 	"828_cli_login_code_challenge_idx":                          "idx_cli_login_code_challenge",
 	"824_agent_active_name_unique_idx":                          "agent_workspace_active_name_unique",

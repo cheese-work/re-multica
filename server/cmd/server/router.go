@@ -151,14 +151,14 @@ func newSecretBox(envVar string, key []byte) (*secretbox.Box, error) {
 
 func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
 	r.Get(publicapiv1.PathContext, h.GetPluginContext)
-	r.Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
+	nonConfigWrite(r).Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
 	r.Get(publicapiv1.PathIssues, h.ListPluginIssues)
 	r.Get("/docs", h.ListPluginDocs)
 	r.Get("/docs/{doc_id}", h.ListPluginDocs)
 	r.Get(publicapiv1.PathIssue, h.GetPluginIssue)
-	r.Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
+	nonConfigWrite(r).Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
 	r.Get(publicapiv1.PathIssueComments, h.ListPluginComments)
-	r.Post(publicapiv1.PathIssueComments, h.CreatePluginComment)
+	nonConfigWrite(r).Post(publicapiv1.PathIssueComments, h.CreatePluginComment)
 	r.Get(publicapiv1.PathTaskMessages, h.ListPluginTaskMessages)
 	r.Get(publicapiv1.PathStorageScope, h.ListPluginStorage)
 	r.Get(publicapiv1.PathStorageValue, h.GetPluginStorage)
@@ -1688,6 +1688,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	health := newServerHealth(pool)
 
 	r := chi.NewRouter()
+	configWrites := configWriteGateFromEnv()
 
 	// One trusted-proxy list (MULTICA_TRUSTED_PROXIES) for every consumer of
 	// the client address: RequestMetadata resolves it once per request, and
@@ -1841,6 +1842,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Public because the CLI has no credential yet; redeeming also needs the
 	// PKCE verifier only that CLI holds.
 	r.With(authVerifyRL).Post("/auth/cli-login", h.ExchangeCLILoginCode)
+	enrollmentEnabled := envBool("MULTICA_RUNTIME_ENROLLMENT_ENABLED", false)
+	if enrollmentEnabled {
+		r.With(authRL).Post("/auth/cli-login/enrollment/start", h.StartCLIEnrollment)
+		r.With(authRateLimiter(60, time.Minute)).Post("/auth/cli-login/enrollment/poll", h.PollCLIEnrollment)
+	}
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API
@@ -2040,7 +2046,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(middleware.PluginBearerOnly)
 		r.Use(middleware.PluginRateLimit(rdb, envPositiveInt("RATE_LIMIT_PLUGIN_API", 120), time.Minute))
 		r.Route(publicapiv1.BasePath, func(r chi.Router) {
+			r = configWriteRouter{Router: r, gate: configWrites}
 			registerPluginActionRoutes(r, h)
+			r.Get(publicapiv1.PathVaultProjects, h.ListPluginVaultProjects)
 			r.NotFound(publicapiv1.NotFound)
 			r.MethodNotAllowed(publicapiv1.MethodNotAllowed)
 		})
@@ -2064,6 +2072,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
 		r.Use(apiRateLimiter.Middleware)
 		r.Route(pluginBridgePrefix, func(r chi.Router) {
+			r = configWriteRouter{Router: r, gate: configWrites}
 			registerPluginActionRoutes(r, h)
 			// ui / manual only. `event` is dispatched by the host off the event
 			// bus; `agent` arrives over MCP rather than this HTTP endpoint.
@@ -2077,6 +2086,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
 		r.Use(apiRateLimiter.Middleware)
 		r.Use(middleware.RefreshCloudFrontCookies(cfSigner))
+		r = configWriteRouter{Router: r, gate: configWrites}
 
 		// Plugin Action API. Called by the HOST PAGE on the signed-in user's
 		// session after a surface asks for something over the postMessage
@@ -2092,25 +2102,25 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
-		r.With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
 		// account records follow the person who started a run of their own
 		// agent (RequireTrigger).
 		r.With(h.RequireSelf).Patch("/api/me", h.UpdateMe)
-		r.With(handler.RequireHumanActor).Get("/api/me/github/connect", h.MyGitHubConnect)
+		r.With(handler.RequireHumanActor).With(configWrites.requireConfirmation).Get("/api/me/github/connect", h.MyGitHubConnect)
 		r.With(handler.RequireHumanActor).Delete("/api/me/github", h.DisconnectMyGitHub)
-		r.With(h.RequireTrigger).Patch("/api/me/onboarding", h.PatchOnboarding)
-		r.With(h.RequireTrigger).Post("/api/me/onboarding/complete", h.CompleteOnboarding)
-		r.With(h.RequireTrigger).Post("/api/me/onboarding/cloud-waitlist", h.JoinCloudWaitlist)
-		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
-		r.With(handler.RequireHumanActor).Post("/api/me/layout-tour/seen", h.MarkLayoutTourSeen)
-		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
-		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
-		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/dismiss", h.DismissStarPrompt)
-		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/check", h.CheckStarPromptGithubStar)
-		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/star", h.StarStarPromptGithubStar)
+		nonConfigWrite(r).With(h.RequireTrigger).Patch("/api/me/onboarding", h.PatchOnboarding)
+		nonConfigWrite(r).With(h.RequireTrigger).Post("/api/me/onboarding/complete", h.CompleteOnboarding)
+		nonConfigWrite(r).With(h.RequireTrigger).Post("/api/me/onboarding/cloud-waitlist", h.JoinCloudWaitlist)
+		nonConfigWrite(r).With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/layout-tour/seen", h.MarkLayoutTourSeen)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/star-prompt/dismiss", h.DismissStarPrompt)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/check", h.CheckStarPromptGithubStar)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/star", h.StarStarPromptGithubStar)
 		// Account deletion (MUL-10578) is for the person themselves, signed in
 		// through a session: the handlers also refuse personal access tokens.
 		r.With(handler.RequireHumanActor).Get("/api/me/deletion/preflight", h.GetAccountDeletionPreflight)
@@ -2121,33 +2131,33 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Route("/api/me/two-factor", func(r chi.Router) {
 			r.Use(handler.RequireHumanActor)
 			r.Get("/", h.GetTwoFactorStatus)
-			r.With(authRL).Post("/email-code", h.SendTwoFactorEmailCode)
-			r.With(authVerifyRL).Post("/totp/setup", h.StartTOTPSetup)
-			r.With(authVerifyRL).Post("/totp/confirm", h.ConfirmTOTPSetup)
-			r.With(authVerifyRL).Post("/totp/remove", h.RemoveTOTP)
-			r.With(authVerifyRL).Post("/passkeys/register/begin", h.BeginPasskeyRegistration)
-			r.With(authVerifyRL).Post("/passkeys/register/finish", h.FinishPasskeyRegistration)
-			r.With(authVerifyRL).Post("/passkeys/verify/begin", h.BeginPasskeyVerification)
-			r.Patch("/passkeys/{id}", h.RenamePasskey)
-			r.With(authVerifyRL).Post("/passkeys/{id}/remove", h.RemovePasskey)
-			r.With(authVerifyRL).Post("/recovery-codes", h.RegenerateRecoveryCodes)
-			r.With(authVerifyRL).Post("/disable", h.DisableTwoFactor)
+			nonConfigWrite(r).With(authRL).Post("/email-code", h.SendTwoFactorEmailCode)
+			nonConfigWrite(r).With(authVerifyRL).Post("/totp/setup", h.StartTOTPSetup)
+			nonConfigWrite(r).With(authVerifyRL).Post("/totp/confirm", h.ConfirmTOTPSetup)
+			nonConfigWrite(r).With(authVerifyRL).Post("/totp/remove", h.RemoveTOTP)
+			nonConfigWrite(r).With(authVerifyRL).Post("/passkeys/register/begin", h.BeginPasskeyRegistration)
+			nonConfigWrite(r).With(authVerifyRL).Post("/passkeys/register/finish", h.FinishPasskeyRegistration)
+			nonConfigWrite(r).With(authVerifyRL).Post("/passkeys/verify/begin", h.BeginPasskeyVerification)
+			nonConfigWrite(r).Patch("/passkeys/{id}", h.RenamePasskey)
+			nonConfigWrite(r).With(authVerifyRL).Post("/passkeys/{id}/remove", h.RemovePasskey)
+			nonConfigWrite(r).With(authVerifyRL).Post("/recovery-codes", h.RegenerateRecoveryCodes)
+			nonConfigWrite(r).With(authVerifyRL).Post("/disable", h.DisableTwoFactor)
 		})
 		// Credential minting is human-only (MUL-8154): an agent task token
 		// (mat_) authenticates as its owner, so
 		// without this guard a prompt-injected agent could trade its scoped,
 		// short-lived credential for a 30-day session JWT.
-		r.With(handler.RequireHumanActor).Post("/api/cli-token", h.IssueCliToken)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/cli-token", h.IssueCliToken)
 		// The browser half of `multica login --remote`: mints the one-time
 		// code the user pastes into the CLI (MUL-11130). Same human-only rule.
-		r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/cli-login-code", h.CreateCLILoginCode)
+		nonConfigWrite(r).With(handler.RequireHumanActor, authVerifyRL).Post("/api/cli-login-code", h.CreateCLILoginCode)
 		// Sliding session renewal for clients that hold the session as a
 		// string (Desktop, mobile). Browsers get theirs re-issued inline by
 		// middleware.Auth and never call this (MUL-7436).
-		r.Post("/api/auth/refresh", h.RefreshSession)
-		r.Post("/api/upload-file", h.UploadFile)
-		r.Post("/api/feedback", h.CreateFeedback)
-		r.With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
+		nonConfigWrite(r).Post("/api/auth/refresh", h.RefreshSession)
+		nonConfigWrite(r).Post("/api/upload-file", h.UploadFile)
+		nonConfigWrite(r).Post("/api/feedback", h.CreateFeedback)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
 		r.With(handler.RequireHumanActor).Get("/api/me/desktop-clients", h.ListRecentDesktopClients)
 
 		// Note (MUL-4309): the generic OpenAI-compatible passthrough endpoints
@@ -2182,16 +2192,22 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/", h.ListWorkspaces)
 			r.With(h.RequireSelf).Post("/", h.CreateWorkspace)
 			r.Route("/{id}", func(r chi.Router) {
+				if enrollmentEnabled {
+					enrollment := r.With(authVerifyRL, handler.RequireHumanActor,
+						middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.RuntimeManageAny))
+					nonConfigWrite(enrollment).Post("/cli-login-code/enrollment/inspect", h.InspectCLIEnrollment)
+					enrollment.Post("/cli-login-code/enrollment/decide", h.DecideCLIEnrollment)
+				}
 				// Member-level access
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
-					r.With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
 					r.With(handler.RequireHumanActor).Post("/setups", h.ApplyWorkspaceSetup)
 					r.With(handler.RequireHumanActor).Post("/setups/{setupID}/stage", h.StageWorkspaceSetup)
 					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
-					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
+					nonConfigWrite(r).With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
@@ -2270,7 +2286,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Get("/share-links", h.ListShareLinks)
 					// Freeing attachment storage deletes files for the whole
 					// workspace, so only a human admin does it (MUL-11338).
-					r.With(handler.RequireHumanActor).Post("/storage-cleanup/preview", h.PreviewStorageCleanup)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/storage-cleanup/preview", h.PreviewStorageCleanup)
 					r.With(handler.RequireHumanActor).Post("/storage-cleanup", h.RunStorageCleanup)
 					// Custom runtime profile mutations (admin-only).
 					r.With(handler.RequireHumanActor).Post("/runtime-profiles", h.CreateRuntimeProfile)
@@ -2293,7 +2309,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// exists. Both steps name the same version id, which is
 					// what makes the approved manifest and the running code
 					// the same artifact.
-					r.With(handler.RequireHumanActor).Post("/plugins/preview", h.PreviewPlugin)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/plugins/preview", h.PreviewPlugin)
 					r.With(handler.RequireHumanActor).Post("/plugins", h.InstallPlugin)
 					r.Get("/plugins/{installationId}/invocations", h.ListPluginInvocations)
 					r.With(handler.RequireHumanActor).Post("/plugins/{installationId}/token", h.RotatePluginToken)
@@ -2318,14 +2334,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Connecting a code host hands the workspace its credentials
 					// and webhooks; only a human does that.
 					r.Use(handler.RequireHumanActor)
-					r.Get("/github/connect", h.GitHubConnect)
+					r.With(configWrites.requireConfirmation).Get("/github/connect", h.GitHubConnect)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
 					// VCS connect / disconnect / webhook regeneration (admin-only).
 					r.Post("/vcs/connections", h.ConnectVCS)
 					r.Put("/qoder", h.SaveQoderConnection)
-					r.Post("/qoder/check", h.CheckQoderConnection)
-					r.Post("/qoder/environments", h.ListQoderEnvironments)
+					nonConfigWrite(r).Post("/qoder/check", h.CheckQoderConnection)
+					nonConfigWrite(r).Post("/qoder/environments", h.ListQoderEnvironments)
 					r.Post("/qoder/stop", h.StopQoderConnection)
 					r.Post("/qoder/resume", h.ResumeQoderConnection)
 					r.Delete("/qoder", h.DisconnectQoderConnection)
@@ -2483,8 +2499,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Use(handler.RequireHumanActor)
 			r.With(handler.RequireLoginSession).Get("/", h.ListPersonalAccessTokens)
 			r.Post("/", h.CreatePersonalAccessToken)
-			r.Post("/current/renew", h.RenewCurrentPersonalAccessToken)
-			r.With(handler.RequireLoginSession).Delete("/{id}", h.RevokePersonalAccessToken)
+			nonConfigWrite(r).Post("/current/renew", h.RenewCurrentPersonalAccessToken)
+			nonConfigWrite(r).With(handler.RequireLoginSession).Delete("/{id}", h.RevokePersonalAccessToken)
 		})
 
 		// Public MCP OAuth 2.1 consent & grant management is human-only:
@@ -2551,10 +2567,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequireWorkspaceCapability(queries, capability.BillingManage))
 				r.Post("/checkout-sessions", h.CreateCloudWorkspaceSubscriptionCheckout)
-				r.Post("/seats/purchase-preview", h.PreviewCloudWorkspaceSubscriptionSeatPurchase)
+				nonConfigWrite(r).Post("/seats/purchase-preview", h.PreviewCloudWorkspaceSubscriptionSeatPurchase)
 				r.Post("/seats/purchases", h.PurchaseCloudWorkspaceSubscriptionSeats)
 				r.Post("/seats/reconcile", h.ReconcileCloudWorkspaceSubscriptionSeats)
-				r.Post("/plan-changes/preview", h.PreviewCloudWorkspaceSubscriptionPlanChange)
+				nonConfigWrite(r).Post("/plan-changes/preview", h.PreviewCloudWorkspaceSubscriptionPlanChange)
 				r.Post("/plan-changes", h.ChangeCloudWorkspaceSubscriptionPlan)
 				r.Delete("/plan-changes/scheduled", h.CancelCloudWorkspaceScheduledPlanChange)
 				r.Post("/portal-sessions", h.CreateCloudWorkspaceSubscriptionPortal)
@@ -2580,18 +2596,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Use(handler.RequireWorkspaceAction(capability.BulkExport), h.RequireLocalSearchIndex)
 				r.Get("/manifest", h.GetSearchIndexManifest)
 				r.Get("/snapshot", h.GetSearchIndexSnapshot)
-				r.Post("/changes", h.ListSearchIndexChanges)
+				nonConfigWrite(r).Post("/changes", h.ListSearchIndexChanges)
 			})
 
 			// A person's attestation that a commit is deployed (RC-308).
 			r.Get("/api/deployments", h.ListDeployments)
-			r.With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
+			nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
 
 			// Issues
 			r.Route("/api/issues", func(r chi.Router) {
-				r.Post("/table/groups", h.ListIssueTableGroups)
-				r.Post("/table/rows", h.ListIssueTableRows)
-				r.Post("/table/facets", h.ListIssueTableFacets)
+				nonConfigWrite(r).Post("/table/groups", h.ListIssueTableGroups)
+				nonConfigWrite(r).Post("/table/rows", h.ListIssueTableRows)
+				nonConfigWrite(r).Post("/table/facets", h.ListIssueTableFacets)
 				r.Get("/search", h.SearchIssues)
 				r.Get("/child-progress", h.ChildIssueProgress)
 				r.Get("/pull-requests", h.ListIssuePullRequestSummaries)
@@ -2608,93 +2624,93 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.ListIssues)
 				// POST twin of GET /api/issues for oversized filter sets
 				// (agents-working ids facet) — see QueryIssues.
-				r.Post("/query", h.QueryIssues)
-				r.Post("/", h.CreateIssue)
-				r.Post("/quick-create", h.QuickCreateIssue)
-				r.Post("/preview-trigger", h.PreviewIssueTrigger)
-				r.Post("/batch-update", h.BatchUpdateIssues)
-				r.Post("/batch-delete", h.BatchDeleteIssues)
+				nonConfigWrite(r).Post("/query", h.QueryIssues)
+				nonConfigWrite(r).Post("/", h.CreateIssue)
+				nonConfigWrite(r).Post("/quick-create", h.QuickCreateIssue)
+				nonConfigWrite(r).Post("/preview-trigger", h.PreviewIssueTrigger)
+				nonConfigWrite(r).Post("/batch-update", h.BatchUpdateIssues)
+				nonConfigWrite(r).Post("/batch-delete", h.BatchDeleteIssues)
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetIssue)
-					r.Put("/", h.UpdateIssue)
-					r.Post("/description/edits", h.EditIssueDescription)
-					r.Post("/collab-ticket", h.CreateIssueCollabTicket)
-					r.Post("/move", h.MoveIssue)
-					r.Delete("/", h.DeleteIssue)
-					r.Post("/comments/trigger-preview", h.PreviewCommentTriggers)
-					r.Post("/comments", h.CreateComment)
+					nonConfigWrite(r).Put("/", h.UpdateIssue)
+					nonConfigWrite(r).Post("/description/edits", h.EditIssueDescription)
+					nonConfigWrite(r).Post("/collab-ticket", h.CreateIssueCollabTicket)
+					nonConfigWrite(r).Post("/move", h.MoveIssue)
+					nonConfigWrite(r).Delete("/", h.DeleteIssue)
+					nonConfigWrite(r).Post("/comments/trigger-preview", h.PreviewCommentTriggers)
+					nonConfigWrite(r).Post("/comments", h.CreateComment)
 					r.Get("/comments/idempotent", h.LookupIdempotentComment)
 					r.With(apiRateLimiter.HeavyCommentRead("id")).Get("/comments", h.ListComments)
 					r.Get("/pinned-comments", h.ListPinnedComments)
 					r.Get("/timeline", h.ListTimeline)
 					r.Get("/workflow-handoff", h.PreviewWorkflowHandoff)
 					r.Get("/subscribers", h.ListIssueSubscribers)
-					r.Post("/subscribe", h.SubscribeToIssue)
-					r.Post("/unsubscribe", h.UnsubscribeFromIssue)
-					r.Post("/unsubscribe/subtree", h.UnsubscribeFromIssueSubtree)
-					r.Post("/unsubscribe/undo", h.UndoUnsubscribeFromIssue)
-					r.Post("/read", h.MarkIssueRead)
-					r.Post("/unread", h.MarkIssueUnread)
+					nonConfigWrite(r).Post("/subscribe", h.SubscribeToIssue)
+					nonConfigWrite(r).Post("/unsubscribe", h.UnsubscribeFromIssue)
+					nonConfigWrite(r).Post("/unsubscribe/subtree", h.UnsubscribeFromIssueSubtree)
+					nonConfigWrite(r).Post("/unsubscribe/undo", h.UndoUnsubscribeFromIssue)
+					nonConfigWrite(r).Post("/read", h.MarkIssueRead)
+					nonConfigWrite(r).Post("/unread", h.MarkIssueUnread)
 					r.Get("/wakeups", h.ListIssueWakeups)
-					r.Post("/wakeups", h.CreateIssueWakeup)
-					r.Put("/wakeups/{wakeupID}", h.CreateIssueWakeup)
-					r.Post("/wakeups/{wakeupID}/disable", h.DisableIssueWakeup)
-					r.Post("/wakeups/{wakeupID}/enable", h.EnableIssueWakeup)
-					r.Post("/wakeups/{wakeupID}/restore", h.RestoreIssueWakeup)
-					r.Patch("/wakeups/{wakeupID}/instruction", h.EditIssueWakeupInstruction)
-					r.Delete("/wakeups/{wakeupID}", h.DeleteIssueWakeup)
-					r.Post("/wakeups/{wakeupID}/trigger", h.TriggerIssueWakeup)
-					r.Post("/wakeups/checkin", h.CheckInIssueWakeup)
-					r.Post("/wakeups/{wakeupID}/checkin", h.CheckInIssueWakeup)
+					nonConfigWrite(r).Post("/wakeups", h.CreateIssueWakeup)
+					nonConfigWrite(r).Put("/wakeups/{wakeupID}", h.CreateIssueWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupID}/disable", h.DisableIssueWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupID}/enable", h.EnableIssueWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupID}/restore", h.RestoreIssueWakeup)
+					nonConfigWrite(r).Patch("/wakeups/{wakeupID}/instruction", h.EditIssueWakeupInstruction)
+					nonConfigWrite(r).Delete("/wakeups/{wakeupID}", h.DeleteIssueWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupID}/trigger", h.TriggerIssueWakeup)
+					nonConfigWrite(r).Post("/wakeups/checkin", h.CheckInIssueWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupID}/checkin", h.CheckInIssueWakeup)
 					r.Get("/wakeups/{wakeupID}/runs", h.ListIssueWakeupRuns)
 					r.Get("/system-wakeups", h.ListIssueSystemWakeups)
-					r.Put("/system-wakeups/{rule}", h.UpdateIssueSystemWakeup)
+					nonConfigWrite(r).Put("/system-wakeups/{rule}", h.UpdateIssueSystemWakeup)
 					r.Get("/active-task", h.GetActiveTaskForIssue)
-					r.Post("/tasks/{taskId}/cancel", h.CancelTask)
-					r.With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements", h.CreateTaskSupplement)
-					r.With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements/{commentId}/retry", h.RetryTaskSupplement)
-					r.Post("/rerun", h.RerunIssue)
-					r.Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
-					r.Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)
+					nonConfigWrite(r).Post("/tasks/{taskId}/cancel", h.CancelTask)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements", h.CreateTaskSupplement)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements/{commentId}/retry", h.RetryTaskSupplement)
+					nonConfigWrite(r).Post("/rerun", h.RerunIssue)
+					nonConfigWrite(r).Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
+					nonConfigWrite(r).Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)
 					r.Get("/task-runs", h.ListTasksByIssue)
 					r.Get("/usage", h.GetIssueUsage)
-					r.Post("/reactions", h.AddIssueReaction)
-					r.Delete("/reactions", h.RemoveIssueReaction)
+					nonConfigWrite(r).Post("/reactions", h.AddIssueReaction)
+					nonConfigWrite(r).Delete("/reactions", h.RemoveIssueReaction)
 					r.Get("/attachments", h.ListAttachments)
 					r.Get("/children", h.ListChildIssues)
 					r.Get("/tree", h.GetIssueTree)
 					r.Get("/duplicates", h.ListIssueDuplicates)
 					r.Get("/labels", h.ListLabelsForIssue)
-					r.Post("/labels", h.AttachLabel)
-					r.Delete("/labels/{labelId}", h.DetachLabel)
+					nonConfigWrite(r).Post("/labels", h.AttachLabel)
+					nonConfigWrite(r).Delete("/labels/{labelId}", h.DetachLabel)
 					r.Get("/metadata", h.ListIssueMetadata)
-					r.Put("/metadata/{key}", h.SetIssueMetadataKey)
-					r.Delete("/metadata/{key}", h.DeleteIssueMetadataKey)
-					r.Put("/properties/{propertyId}", h.SetIssueProperty)
-					r.Delete("/properties/{propertyId}", h.DeleteIssueProperty)
+					nonConfigWrite(r).Put("/metadata/{key}", h.SetIssueMetadataKey)
+					nonConfigWrite(r).Delete("/metadata/{key}", h.DeleteIssueMetadataKey)
+					nonConfigWrite(r).Put("/properties/{propertyId}", h.SetIssueProperty)
+					nonConfigWrite(r).Delete("/properties/{propertyId}", h.DeleteIssueProperty)
 					r.Get("/environments", h.ListIssueEnvironments)
-					r.With(handler.RequireHumanActor).Post("/environments/start", h.StartIssueEnvironment)
-					r.With(handler.RequireHumanActor).Post("/environments/{environmentId}/stop", h.StopIssueEnvironment)
-					r.With(handler.RequireHumanActor).Post("/environments/{environmentId}/restart", h.RestartIssueEnvironment)
-					r.Post("/environments/{environmentId}/logs", h.ReadIssueEnvironmentLogs)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/start", h.StartIssueEnvironment)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/{environmentId}/stop", h.StopIssueEnvironment)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/{environmentId}/restart", h.RestartIssueEnvironment)
+					nonConfigWrite(r).Post("/environments/{environmentId}/logs", h.ReadIssueEnvironmentLogs)
 					r.Get("/environment-commands/{commandId}", h.GetIssueEnvironmentCommand)
 					r.Get("/pull-requests", h.ListPullRequestsForIssue)
-					r.Post("/pull-requests", h.LinkIssuePullRequest)
-					r.Delete("/pull-requests/{prId}", h.UnlinkIssuePullRequest)
-					r.Post("/pull-requests/{prId}/agent-review-pass", h.RecordAgentReviewPass)
-					r.Put("/pr-auto-complete", h.SetIssuePRAutoComplete)
+					nonConfigWrite(r).Post("/pull-requests", h.LinkIssuePullRequest)
+					nonConfigWrite(r).Delete("/pull-requests/{prId}", h.UnlinkIssuePullRequest)
+					nonConfigWrite(r).Post("/pull-requests/{prId}/agent-review-pass", h.RecordAgentReviewPass)
+					nonConfigWrite(r).Put("/pr-auto-complete", h.SetIssuePRAutoComplete)
 					r.Get("/preview-proofs", h.ListPreviewProofs)
-					r.Post("/preview-proofs", h.CreatePreviewProof)
+					nonConfigWrite(r).Post("/preview-proofs", h.CreatePreviewProof)
 				})
 			})
 
 			// Task messages (user-facing, not daemon auth)
 			r.Get("/api/tasks/{taskId}/messages", h.ListTaskMessagesByUser)
-			r.With(handler.RequireHumanActor).Delete("/api/tasks/{taskId}/messages", h.PurgeTaskTranscript)
+			nonConfigWrite(r).With(handler.RequireHumanActor).Delete("/api/tasks/{taskId}/messages", h.PurgeTaskTranscript)
 			r.Get("/api/tasks/{taskId}/context-receipt", h.GetTaskContextReceipt)
 			r.Get("/api/tasks/{taskId}/usage", h.GetTaskUsageByUser)
 			r.Get("/api/tasks/{taskId}/model-source", h.ModelSource)
-			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/retry-source-context", h.RetrySourceContextQuickCreate)
+			nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/retry-source-context", h.RetrySourceContextQuickCreate)
 
 			// Issue quick actions (definitions; running one lives under
 			// /api/issues/{id}/quick-actions/{quickActionId}/run)
@@ -2753,7 +2769,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Patch("/", h.UpdateIssueWorkflow)
 					r.Delete("/", h.DeleteIssueWorkflow)
 					r.Put("/handoffs/{status}", h.SetIssueWorkflowHandoff)
-					r.Post("/brief", h.PreviewIssueWorkflowBrief)
+					nonConfigWrite(r).Post("/brief", h.PreviewIssueWorkflowBrief)
 				})
 			})
 
@@ -2765,39 +2781,39 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/docs", func(r chi.Router) {
 				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListDocTree)
-				r.Post("/", h.CreateDoc)
+				nonConfigWrite(r).Post("/", h.CreateDoc)
 				r.Get("/search", h.SearchDocs)
-				r.Post("/reorder", h.ReorderDocTree)
+				nonConfigWrite(r).Post("/reorder", h.ReorderDocTree)
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetDoc)
-					r.Patch("/", h.UpdateDoc)
-					r.Post("/edits", h.EditDoc)
-					r.Post("/collab-ticket", h.CreateDocCollabTicket)
-					r.With(handler.RequireHumanActor).Delete("/", h.DeleteDoc)
-					r.Post("/move", h.MoveDoc)
+					nonConfigWrite(r).Patch("/", h.UpdateDoc)
+					nonConfigWrite(r).Post("/edits", h.EditDoc)
+					nonConfigWrite(r).Post("/collab-ticket", h.CreateDocCollabTicket)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Delete("/", h.DeleteDoc)
+					nonConfigWrite(r).Post("/move", h.MoveDoc)
 					r.Get("/versions", h.ListDocVersions)
 					r.Get("/versions/{number}", h.GetDocVersion)
 					r.Get("/task-runs", h.ListDocTaskRuns)
 					r.Route("/comments", func(r chi.Router) {
 						r.Get("/", h.ListDocComments)
 						// Agents reply in discussions; the rest stays with people.
-						r.Post("/", h.CreateDocComment)
+						nonConfigWrite(r).Post("/", h.CreateDocComment)
 						r.Group(func(r chi.Router) {
 							r.Use(handler.RequireHumanActor)
-							r.Post("/{docCommentId}/resolve", h.ResolveDocComment)
-							r.Post("/{docCommentId}/reopen", h.ReopenDocComment)
-							r.Delete("/{docCommentId}", h.DeleteDocComment)
+							nonConfigWrite(r).Post("/{docCommentId}/resolve", h.ResolveDocComment)
+							nonConfigWrite(r).Post("/{docCommentId}/reopen", h.ReopenDocComment)
+							nonConfigWrite(r).Delete("/{docCommentId}", h.DeleteDocComment)
 						})
 					})
 				})
 			})
 			r.Route("/api/doc-folders", func(r chi.Router) {
 				r.Use(h.PreferTrigger)
-				r.Post("/", h.CreateDocFolder)
+				nonConfigWrite(r).Post("/", h.CreateDocFolder)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Patch("/", h.UpdateDocFolder)
-					r.With(handler.RequireHumanActor).Delete("/", h.DeleteDocFolder)
-					r.Post("/move", h.MoveDocFolder)
+					nonConfigWrite(r).Patch("/", h.UpdateDocFolder)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Delete("/", h.DeleteDocFolder)
+					nonConfigWrite(r).Post("/move", h.MoveDocFolder)
 				})
 			})
 
@@ -2815,11 +2831,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/progress", h.GetProjectProgress)
 					r.Get("/activity", h.ListProjectActivity)
 					r.Put("/", h.UpdateProject)
-					r.Post("/description/edits", h.EditProjectDescription)
+					nonConfigWrite(r).Post("/description/edits", h.EditProjectDescription)
 					r.With(handler.RequireHumanActor).Get("/checkin", h.ProjectCheckin)
-					r.With(handler.RequireHumanActor).Post("/checkin/run", h.ProjectCheckin)
-					r.Post("/checkin/silent", h.RecordProjectCheckinSilent)
-					r.With(handler.RequireHumanActor).Post("/chat/compact", h.CompactProjectChat)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/checkin/run", h.ProjectCheckin)
+					nonConfigWrite(r).Post("/checkin/silent", h.RecordProjectCheckinSilent)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/chat/compact", h.CompactProjectChat)
 					r.Delete("/", h.DeleteProject)
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)
 					r.Post("/archive", h.ArchiveProject)
@@ -2829,8 +2845,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/members", h.AddProjectMembers)
 					r.Delete("/members/{userId}", h.RemoveProjectMember)
 					r.Get("/subscription", h.GetProjectSubscription)
-					r.Put("/subscription", h.SubscribeToProject)
-					r.Delete("/subscription", h.UnsubscribeFromProject)
+					nonConfigWrite(r).Put("/subscription", h.SubscribeToProject)
+					nonConfigWrite(r).Delete("/subscription", h.UnsubscribeFromProject)
 					r.Get("/resources", h.ListProjectResources)
 					r.Post("/resources", h.CreateProjectResource)
 					r.Put("/resources/{resourceId}", h.UpdateProjectResource)
@@ -2850,7 +2866,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/", h.UpdateSquad)
 					r.Delete("/", h.DeleteSquad)
 					r.With(handler.RequireHumanActor).Get("/export-preview", h.GetSquadExportPreview)
-					r.With(handler.RequireHumanActor).Post("/export", h.ExportSquad)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/export", h.ExportSquad)
 					r.Get("/members", h.ListSquadMembers)
 					r.Get("/members/status", h.ListSquadMemberStatus)
 					r.Get("/briefs", h.ListSquadBriefs)
@@ -2861,7 +2877,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Squad leader evaluation (writes to activity_log)
-			r.Post("/api/issues/{id}/squad-evaluated", h.RecordSquadLeaderEvaluation)
+			nonConfigWrite(r).Post("/api/issues/{id}/squad-evaluated", h.RecordSquadLeaderEvaluation)
 
 			// Autopilots
 			r.Route("/api/autopilots", func(r chi.Router) {
@@ -2873,12 +2889,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/", h.GetAutopilot)
 					r.Patch("/", h.UpdateAutopilot)
 					r.Delete("/", h.DeleteAutopilot)
-					r.Post("/trigger", h.TriggerAutopilot)
+					nonConfigWrite(r).Post("/trigger", h.TriggerAutopilot)
 					r.Get("/runs", h.ListAutopilotRuns)
 					r.Get("/runs/{runId}", h.GetAutopilotRun)
 					r.Get("/deliveries", h.ListAutopilotDeliveries)
 					r.Get("/deliveries/{deliveryId}", h.GetAutopilotDelivery)
-					r.Post("/deliveries/{deliveryId}/replay", h.ReplayAutopilotDelivery)
+					nonConfigWrite(r).Post("/deliveries/{deliveryId}/replay", h.ReplayAutopilotDelivery)
 					r.Post("/triggers", h.CreateAutopilotTrigger)
 					r.Route("/triggers/{triggerId}", func(r chi.Router) {
 						r.Patch("/", h.UpdateAutopilotTrigger)
@@ -2895,16 +2911,16 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/pins", func(r chi.Router) {
 				r.Use(h.RequireTrigger)
 				r.Get("/", h.ListPins)
-				r.Post("/", h.CreatePin)
-				r.Put("/reorder", h.ReorderPins)
-				r.Delete("/{itemType}/{itemId}", h.DeletePin)
+				nonConfigWrite(r).Post("/", h.CreatePin)
+				nonConfigWrite(r).Put("/reorder", h.ReorderPins)
+				nonConfigWrite(r).Delete("/{itemType}/{itemId}", h.DeletePin)
 			})
 
 			// Saved issue views (MUL-4796). A run of someone's own agent reads
 			// and manages that person's views (PreferTrigger); other runs see
 			// shared views only.
 			r.With(h.RequireTrigger).Get("/api/issue-view-preferences", h.GetIssueViewPreference)
-			r.With(h.RequireTrigger).Put("/api/issue-view-preferences", h.PutIssueViewPreference)
+			nonConfigWrite(r).With(h.RequireTrigger).Put("/api/issue-view-preferences", h.PutIssueViewPreference)
 			r.Route("/api/issue-views", func(r chi.Router) {
 				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListIssueViews)
@@ -2926,31 +2942,31 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// from the attachment row.
 			r.Get("/api/attachments/{id}/content", h.GetAttachmentContent)
 			r.Get("/api/attachments/{id}/preview-binary", h.GetAttachmentBinaryPreview)
-			r.Delete("/api/attachments/{id}", h.DeleteAttachment)
+			nonConfigWrite(r).Delete("/api/attachments/{id}", h.DeleteAttachment)
 
 			// Comments
 			r.Route("/api/comments/{commentId}", func(r chi.Router) {
 				r.With(handler.RequireHumanActor).Get("/sub-issue-preview", h.PreviewCommentSubIssue)
-				r.With(handler.RequireHumanActor).Post("/sub-issues", h.CreateCommentSubIssue)
-				r.Put("/", h.UpdateComment)
-				r.Delete("/", h.DeleteComment)
+				nonConfigWrite(r).With(handler.RequireHumanActor).Post("/sub-issues", h.CreateCommentSubIssue)
+				nonConfigWrite(r).Put("/", h.UpdateComment)
+				nonConfigWrite(r).Delete("/", h.DeleteComment)
 				// Same handler under a path servers from before #8296 do not
 				// route. Clients that promise "replies are kept" call this one,
 				// so a request that reaches an older server — mid-rollout, after
 				// a rollback, or self-hosted — fails instead of deleting the
 				// replies with the comment.
-				r.Delete("/keep-replies", h.DeleteComment)
-				r.Post("/resolve", h.ResolveComment)
-				r.Delete("/resolve", h.UnresolveComment)
-				r.Post("/pin", h.PinComment)
+				nonConfigWrite(r).Delete("/keep-replies", h.DeleteComment)
+				nonConfigWrite(r).Post("/resolve", h.ResolveComment)
+				nonConfigWrite(r).Delete("/resolve", h.UnresolveComment)
+				nonConfigWrite(r).Post("/pin", h.PinComment)
 				// Agent questions (MUL-7067): a member answers the card.
-				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
+				nonConfigWrite(r).With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				// ...or closes it without answering (MUL-11760).
-				r.With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
-				r.With(handler.RequireHumanActor).Delete("/confirmed-answer", h.RevokeConfirmedAnswer)
-				r.Delete("/pin", h.UnpinComment)
-				r.Post("/reactions", h.AddReaction)
-				r.Delete("/reactions", h.RemoveReaction)
+				nonConfigWrite(r).With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
+				nonConfigWrite(r).With(handler.RequireHumanActor).Delete("/confirmed-answer", h.RevokeConfirmedAnswer)
+				nonConfigWrite(r).Delete("/pin", h.UnpinComment)
+				nonConfigWrite(r).Post("/reactions", h.AddReaction)
+				nonConfigWrite(r).Delete("/reactions", h.RemoveReaction)
 			})
 
 			// Agents
@@ -2971,7 +2987,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetAgent)
 					r.Put("/", h.UpdateAgent)
-					r.Post("/config-proposals", h.CreateAgentConfigProposal)
+					nonConfigWrite(r).Post("/config-proposals", h.CreateAgentConfigProposal)
 					r.Get("/apps", h.ListAgentApps)
 					r.With(handler.RequireHumanActor).Put("/apps", h.UpdateAgentApps)
 					r.With(handler.RequireHumanActor).Get("/runtime-order", h.GetAgentRuntimeOrder)
@@ -2979,10 +2995,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Get("/tool-use", h.GetAgentToolUse)
 					r.Post("/archive", h.ArchiveAgent)
 					r.Post("/restore", h.RestoreAgent)
-					r.Post("/cancel-tasks", h.CancelAgentTasks)
+					nonConfigWrite(r).Post("/cancel-tasks", h.CancelAgentTasks)
 					r.Get("/tasks", h.ListAgentTasks)
 					r.Get("/dingtalk/groups", h.ListDingTalkGroupsForAgent)
-					r.Get("/skills", h.ListAgentSkills)
+					r.With(handler.RequireSkillRead).Get("/skills", h.ListAgentSkills)
 					r.Put("/skills", h.SetAgentSkills)
 					r.Post("/skills/add", h.AddAgentSkills)
 					r.Get("/labels", h.ListLabelsForAgent)
@@ -3024,23 +3040,24 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Skills
 			r.Route("/api/skills", func(r chi.Router) {
-				r.Get("/", h.ListSkills)
+				r.With(handler.RequireSkillRead).Get("/", h.ListSkills)
 				r.Post("/", h.CreateSkill)
 				r.Get("/search", h.SearchSkills)
 				r.Post("/import", h.ImportSkill)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetSkill)
+					read := r.With(handler.RequireSkillRead)
+					read.Get("/", h.GetSkill)
 					r.Put("/", h.UpdateSkill)
 					r.Delete("/", h.DeleteSkill)
 					r.Post("/refresh", h.RefreshSkill)
 					r.Get("/labels", h.ListLabelsForSkill)
 					r.Post("/labels", h.AttachLabelToSkill)
 					r.Delete("/labels/{labelId}", h.DetachLabelFromSkill)
-					r.Get("/files", h.ListSkillFiles)
+					read.Get("/files", h.ListSkillFiles)
 					r.Put("/files", h.UpsertSkillFile)
 					r.Delete("/files/{fileId}", h.DeleteSkillFile)
-					r.Get("/versions", h.ListSkillVersions)
-					r.Get("/versions/{version}", h.GetSkillVersion)
+					read.Get("/versions", h.ListSkillVersions)
+					read.Get("/versions/{version}", h.GetSkillVersion)
 					r.Post("/versions/{version}/restore", h.RestoreSkillVersion)
 				})
 			})
@@ -3074,9 +3091,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/update/{updateId}", h.GetUpdate)
 					r.Post("/update/{updateId}/cancel", h.CancelUpdate)
 					r.Post("/cli-tools/{tool}/ensure", h.EnsureRuntimeCLITool)
-					r.Post("/models", h.InitiateListModels)
+					nonConfigWrite(r).Post("/models", h.InitiateListModels)
 					r.Get("/models/{requestId}", h.GetModelListRequest)
-					r.Post("/local-skills", h.InitiateListLocalSkills)
+					nonConfigWrite(r).Post("/local-skills", h.InitiateListLocalSkills)
 					r.Get("/local-skills/{requestId}", h.GetLocalSkillListRequest)
 					r.Post("/local-skills/import", h.InitiateImportLocalSkill)
 					r.Get("/local-skills/import/{requestId}", h.GetLocalSkillImportRequest)
@@ -3102,9 +3119,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Tasks (user-facing, with ownership check)
-			r.Post("/api/tasks/{taskId}/cancel", h.CancelTaskByUser)
-			r.Post("/api/tasks/{taskId}/rerun", h.RerunTaskByUser)
-			r.Post("/api/tasks/{taskId}/reassign", h.ReassignTaskByUser)
+			nonConfigWrite(r).Post("/api/tasks/{taskId}/cancel", h.CancelTaskByUser)
+			nonConfigWrite(r).Post("/api/tasks/{taskId}/rerun", h.RerunTaskByUser)
+			nonConfigWrite(r).Post("/api/tasks/{taskId}/reassign", h.ReassignTaskByUser)
 
 			// Workspace-wide agent task snapshot for presence derivation:
 			// every active task + each agent's most recent terminal task.
@@ -3130,37 +3147,37 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			r.Get("/api/chat/project-activity", h.ProjectChatActivity)
 			r.Route("/api/chat/sessions", func(r chi.Router) {
-				r.Post("/", h.CreateChatSession)
+				nonConfigWrite(r).Post("/", h.CreateChatSession)
 				r.Get("/", h.ListChatSessions)
 				r.Route("/{sessionId}", func(r chi.Router) {
 					r.Get("/", h.GetChatSession)
-					r.Patch("/", h.UpdateChatSession)
-					r.Patch("/pin", h.SetChatSessionPinned)
-					r.Patch("/archive", h.SetChatSessionArchived)
-					r.Delete("/", h.DeleteChatSession)
-					r.Post("/messages", h.SendChatMessage)
-					r.Post("/onboarding", h.StartMikaOnboarding)
+					nonConfigWrite(r).Patch("/", h.UpdateChatSession)
+					nonConfigWrite(r).Patch("/pin", h.SetChatSessionPinned)
+					nonConfigWrite(r).Patch("/archive", h.SetChatSessionArchived)
+					nonConfigWrite(r).Delete("/", h.DeleteChatSession)
+					nonConfigWrite(r).Post("/messages", h.SendChatMessage)
+					nonConfigWrite(r).Post("/onboarding", h.StartMikaOnboarding)
 					// Explicit "refresh" of a turn's quick actions: re-runs the
 					// daemon suggestion pass for the latest assistant reply (MUL-5149).
-					r.Post("/quick-actions/regenerate", h.RegenerateChatQuickActions)
+					nonConfigWrite(r).Post("/quick-actions/regenerate", h.RegenerateChatQuickActions)
 					r.Get("/messages", h.ListChatMessages)
 					r.Get("/messages/page", h.ListChatMessagesPage)
 					r.Get("/pending-task", h.GetPendingChatTask)
-					r.Delete("/queued-tasks", h.ClearQueuedChatTasks)
-					r.Post("/queued-tasks/reorder", h.ReorderQueuedChatTasks)
-					r.Patch("/queued-tasks/{taskId}", h.UpdateQueuedChatTask)
-					r.Post("/queued-tasks/{taskId}/prioritize", h.PrioritizeQueuedChatTask)
-					r.Post("/read", h.MarkChatSessionRead)
+					nonConfigWrite(r).Delete("/queued-tasks", h.ClearQueuedChatTasks)
+					nonConfigWrite(r).Post("/queued-tasks/reorder", h.ReorderQueuedChatTasks)
+					nonConfigWrite(r).Patch("/queued-tasks/{taskId}", h.UpdateQueuedChatTask)
+					nonConfigWrite(r).Post("/queued-tasks/{taskId}/prioritize", h.PrioritizeQueuedChatTask)
+					nonConfigWrite(r).Post("/read", h.MarkChatSessionRead)
 					// Deferred-cancellation draft restores (#5219):
 					// creator-only fetch + idempotent consume.
 					r.Get("/draft-restores", h.ListChatDraftRestores)
-					r.Delete("/draft-restores/{restoreId}", h.ConsumeChatDraftRestore)
+					nonConfigWrite(r).Delete("/draft-restores/{restoreId}", h.ConsumeChatDraftRestore)
 					r.Get("/wakeups", h.ListChatSessionWakeups)
-					r.Patch("/wakeups/{wakeupId}", h.RescheduleChatSessionWakeup)
-					r.Post("/wakeups/{wakeupId}/cancel", h.CancelChatSessionWakeup)
-					r.Post("/wakeups/{wakeupId}/restore", h.RestoreChatSessionWakeup)
-					r.Post("/wakeups/{wakeupId}/retry", h.RetryChatSessionWakeup)
-					r.Post("/wakeups/{wakeupId}/fire", h.FireChatSessionWakeup)
+					nonConfigWrite(r).Patch("/wakeups/{wakeupId}", h.RescheduleChatSessionWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupId}/cancel", h.CancelChatSessionWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupId}/restore", h.RestoreChatSessionWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupId}/retry", h.RetryChatSessionWakeup)
+					nonConfigWrite(r).Post("/wakeups/{wakeupId}/fire", h.FireChatSessionWakeup)
 				})
 			})
 			r.Get("/api/chat/pending-tasks", h.ListPendingChatTasks)
@@ -3169,8 +3186,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Quick-agent bar: per-user pinned agents for one-tap new chats.
 			r.With(h.RequireTrigger).Get("/api/chat/pinned-agents", h.ListChatPinnedAgents)
-			r.With(h.RequireTrigger).Post("/api/chat/pinned-agents", h.PinChatAgent)
-			r.With(h.RequireTrigger).Delete("/api/chat/pinned-agents/{agentId}", h.UnpinChatAgent)
+			nonConfigWrite(r).With(h.RequireTrigger).Post("/api/chat/pinned-agents", h.PinChatAgent)
+			nonConfigWrite(r).With(h.RequireTrigger).Delete("/api/chat/pinned-agents/{agentId}", h.UnpinChatAgent)
 
 			// Agent-facing channel reads (MUL-3871). The caller's task-scoped token
 			// resolves to its own chat session; no session/channel id is passed, so
@@ -3184,11 +3201,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// turn's own conversation through its task token.
 			r.Route("/api/chat/wakeups", func(r chi.Router) {
 				r.Get("/", h.ListChatTurnWakeups)
-				r.Post("/", h.CreateChatTurnWakeup)
-				r.Put("/{wakeupId}", h.UpdateChatTurnWakeup)
-				r.Post("/{wakeupId}/cancel", h.CancelChatTurnWakeup)
-				r.Post("/{wakeupId}/finish", h.FinishChatTurnWakeup)
-				r.Post("/{wakeupId}/checkin", h.CheckInChatTurnWakeup)
+				nonConfigWrite(r).Post("/", h.CreateChatTurnWakeup)
+				nonConfigWrite(r).Put("/{wakeupId}", h.UpdateChatTurnWakeup)
+				nonConfigWrite(r).Post("/{wakeupId}/cancel", h.CancelChatTurnWakeup)
+				nonConfigWrite(r).Post("/{wakeupId}/finish", h.FinishChatTurnWakeup)
+				nonConfigWrite(r).Post("/{wakeupId}/checkin", h.CheckInChatTurnWakeup)
 			})
 
 			// Connected Apps (MUL-8516)
@@ -3244,25 +3261,25 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Cross-workspace unread summary: account-level, keyed on the
 				// user. Backs the workspace-switcher dot for OTHER workspaces.
 				r.Get("/unread-summary", h.UnreadInboxSummary)
-				r.Post("/mark-all-read", h.MarkAllInboxRead)
-				r.Post("/archive-all", h.ArchiveAllInbox)
-				r.Post("/archive-all-read", h.ArchiveAllReadInbox)
-				r.Post("/archive-completed", h.ArchiveCompletedInbox)
+				nonConfigWrite(r).Post("/mark-all-read", h.MarkAllInboxRead)
+				nonConfigWrite(r).Post("/archive-all", h.ArchiveAllInbox)
+				nonConfigWrite(r).Post("/archive-all-read", h.ArchiveAllReadInbox)
+				nonConfigWrite(r).Post("/archive-completed", h.ArchiveCompletedInbox)
 				// The caller's snoozed issues, for the Snoozed view (MUL-9333).
 				r.Get("/snoozed", h.ListSnoozedInbox)
 				// Every unread notification on one issue, for reading the issue
 				// outside the inbox (MUL-8588).
-				r.Post("/issues/{issueId}/read", h.MarkIssueInboxRead)
+				nonConfigWrite(r).Post("/issues/{issueId}/read", h.MarkIssueInboxRead)
 				// Issue-level snooze/unsnooze from outside the inbox (MUL-11141).
-				r.Post("/issues/{issueId}/snooze", h.SnoozeInboxIssue)
-				r.Post("/issues/{issueId}/unsnooze", h.UnsnoozeInboxIssue)
-				r.Post("/{id}/read", h.MarkInboxRead)
-				r.Post("/{id}/unread", h.MarkInboxUnread)
-				r.Post("/{id}/archive", h.ArchiveInboxItem)
-				r.Post("/{id}/unarchive", h.UnarchiveInboxItem)
-				r.Post("/{id}/snooze", h.SnoozeInboxItem)
-				r.Post("/{id}/unsnooze", h.UnsnoozeInboxItem)
-				r.Delete("/{id}", h.DeleteInboxItem)
+				nonConfigWrite(r).Post("/issues/{issueId}/snooze", h.SnoozeInboxIssue)
+				nonConfigWrite(r).Post("/issues/{issueId}/unsnooze", h.UnsnoozeInboxIssue)
+				nonConfigWrite(r).Post("/{id}/read", h.MarkInboxRead)
+				nonConfigWrite(r).Post("/{id}/unread", h.MarkInboxUnread)
+				nonConfigWrite(r).Post("/{id}/archive", h.ArchiveInboxItem)
+				nonConfigWrite(r).Post("/{id}/unarchive", h.UnarchiveInboxItem)
+				nonConfigWrite(r).Post("/{id}/snooze", h.SnoozeInboxItem)
+				nonConfigWrite(r).Post("/{id}/unsnooze", h.UnsnoozeInboxItem)
+				nonConfigWrite(r).Delete("/{id}", h.DeleteInboxItem)
 			})
 
 			// Notification preferences
@@ -3271,7 +3288,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.GetNotificationPreferences)
 				r.Patch("/", h.PatchNotificationPreferences)
 				r.Put("/", h.UpdateNotificationPreferences)
-				r.Post("/auto-archive-prompt", h.ResolveAutoArchivePrompt)
+				nonConfigWrite(r).Post("/auto-archive-prompt", h.ResolveAutoArchivePrompt)
 			})
 		})
 	})
@@ -3416,19 +3433,20 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireWorkspaceMember(queries))
+		r = configWriteRouter{Router: r, gate: configWriteGateFromEnv()}
 
 		r.Route("/api/issues", func(r chi.Router) {
 			r.Get("/search", h.SearchIssues)
 			r.Get("/", h.ListIssues)
-			r.Post("/", h.CreateIssue)
+			nonConfigWrite(r).Post("/", h.CreateIssue)
 			r.Route("/{id}", func(r chi.Router) {
 				r.Get("/", h.GetIssue)
-				r.Put("/", h.UpdateIssue)
-				r.Post("/description/edits", h.EditIssueDescription)
+				nonConfigWrite(r).Put("/", h.UpdateIssue)
+				nonConfigWrite(r).Post("/description/edits", h.EditIssueDescription)
 				r.Get("/comments", h.ListComments)
 				r.Get("/comments/{commentId}", h.GetIssueComment)
 				r.Get("/pinned-comments", h.ListPinnedComments)
-				r.Post("/comments", h.CreateComment)
+				nonConfigWrite(r).Post("/comments", h.CreateComment)
 				r.Get("/task-runs", h.ListTasksByIssue)
 			})
 		})
@@ -3437,11 +3455,11 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 			r.Use(h.PreferTrigger)
 			r.Get("/", h.ListDocTree)
 			r.Get("/search", h.SearchDocs)
-			r.Post("/", h.CreateDoc)
+			nonConfigWrite(r).Post("/", h.CreateDoc)
 			r.Route("/{id}", func(r chi.Router) {
 				r.Get("/", h.GetDoc)
-				r.Patch("/", h.UpdateDoc)
-				r.Post("/edits", h.EditDoc)
+				nonConfigWrite(r).Patch("/", h.UpdateDoc)
+				nonConfigWrite(r).Post("/edits", h.EditDoc)
 			})
 		})
 

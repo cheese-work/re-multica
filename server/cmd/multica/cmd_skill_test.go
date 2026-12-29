@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1077,5 +1078,73 @@ func TestRunSkillUpdateSendsVisibleToAlone(t *testing.T) {
 	}
 	if got, _ := json.Marshal(body["visible_to"]); string(got) != `["u1"]` {
 		t.Fatalf("visible_to = %s", got)
+	}
+}
+
+func TestSkillMutationReceiptOutput(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	for _, tc := range []struct {
+		name, method, path, receipt, want string
+		command                           func() *cobra.Command
+		run                               func(*cobra.Command, []string) error
+	}{
+		{"create", http.MethodPost, "/api/skills", `{"id":"skill-123","revision":2}`, "Skill created: skill-123", newSkillCreateTestCmd, runSkillCreate},
+		{"update", http.MethodPut, "/api/skills/skill-123", `{"id":"skill-123","revision":2}`, "Skill updated: skill-123", newSkillUpdateTestCmd, runSkillUpdate},
+		{"refresh", http.MethodPost, "/api/skills/skill-123/refresh", `{"id":"skill-123","revision":2}`, "Skill updated from source: skill-123", newSkillUpdateTestCmd, runSkillRefresh},
+		{"file", http.MethodPut, "/api/skills/skill-123/files", `{"id":"file-1","skill_id":"skill-123"}`, "Skill file upserted: file-1", newSkillFilesUpsertTestCmd, runSkillFilesUpsert},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != tc.method || r.URL.Path != tc.path {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				fmt.Fprint(w, tc.receipt)
+			}))
+			defer server.Close()
+			setSkillServerEnv(t, server.URL)
+
+			cmd := tc.command()
+			if err := cmd.Flags().Set("output", "table"); err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Flags().Lookup("name") != nil {
+				_ = cmd.Flags().Set("name", "fixture")
+			}
+			if tc.name == "file" {
+				_ = cmd.Flags().Set("path", "notes.md")
+				_ = cmd.Flags().Set("content", "fixture")
+			}
+			out, err := captureStdout(t, func() error { return tc.run(cmd, []string{"skill-123"}) })
+			if err != nil || strings.TrimSpace(out) != tc.want {
+				t.Fatalf("output = %q, err = %v, want %q", out, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkillRestorePreservesReceipt(t *testing.T) {
+	hits := apiTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/skills/skill-123/versions/1/restore" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		io.WriteString(w, `{"id":"skill-123","revision":2}`)
+	})
+	command := &cobra.Command{Use: "skill"}
+	addDocSkillActions(&cobra.Command{}, &cobra.Command{}, command)
+	command.SetArgs([]string{"version", "restore", "skill-123", "1"})
+	var out bytes.Buffer
+	command.SetOut(&out)
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var receipt struct {
+		ID       string
+		Revision int
+	}
+	if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.ID != "skill-123" || receipt.Revision != 2 || hits.Load() != 1 {
+		t.Fatalf("receipt = %+v after %d requests", receipt, hits.Load())
 	}
 }

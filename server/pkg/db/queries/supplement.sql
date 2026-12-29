@@ -10,6 +10,7 @@ WITH candidate AS MATERIALIZED (
     JOIN agent_runtime r ON r.id = t.runtime_id
     WHERE t.id = @task_id
       AND t.status IN ('dispatched', 'waiting_local_directory')
+      AND pilot_route_allows(t, r, true)
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
     FOR UPDATE OF t
 ), capability AS (

@@ -25,9 +25,6 @@ func addWorkspaceActions(workspace, member *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			if wsID == "" {
-				return fmt.Errorf("workspace ID is required: pass it, use --workspace-id or set MULTICA_WORKSPACE_ID")
-			}
 			return run(c, wsID, args[:fixed])
 		}
 	}

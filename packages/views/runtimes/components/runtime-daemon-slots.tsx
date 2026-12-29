@@ -16,7 +16,7 @@ const DAEMON_LIMIT_MIN = 1;
 const DAEMON_LIMIT_MAX = 100;
 
 /** The warning text when the runtime cap can never be reached, else null. */
-function useCapWarning(runtime: AgentRuntime): string | null {
+export function useDaemonCapWarning(runtime: AgentRuntime): string | null {
   const { t } = useT("runtimes");
   const cap = runtime.max_concurrent_tasks;
   const max = runtime.daemon_slots?.max;
@@ -37,7 +37,7 @@ export function machineSlotsRuntime(runtimes: AgentRuntime[]): AgentRuntime | un
 /** Runtime list cell: tasks running on the machine against its limit. */
 export function DaemonSlotsCell({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");
-  const warning = useCapWarning(runtime);
+  const warning = useDaemonCapWarning(runtime);
   const slots = runtime.daemon_slots;
   if (!slots) return <CollectionEmptyValue />;
   const cap = runtime.max_concurrent_tasks;
@@ -56,7 +56,6 @@ export function DaemonSlotsCell({ runtime }: { runtime: AgentRuntime }) {
   );
 }
 
-/** Runtime detail: the daemon's machine-wide task limit, editable live. */
 export function DaemonSlotsField({
   runtime,
   canEdit,
@@ -67,7 +66,6 @@ export function DaemonSlotsField({
   const { t } = useT("runtimes");
   const wsId = useWorkspaceId();
   const updateRuntime = useUpdateRuntime(wsId);
-  const warning = useCapWarning(runtime);
   const slots = runtime.daemon_slots;
   const value = slots?.pending_max || slots?.max;
   const [draft, setDraft] = useState(String(value ?? ""));
@@ -136,11 +134,6 @@ export function DaemonSlotsField({
       {!!slots.pending_max && (
         <p role="status" className="text-caption text-muted-foreground">
           {t(($) => $.detail.daemon_limit_pending, { value: slots.pending_max })}
-        </p>
-      )}
-      {warning && (
-        <p role="alert" className="mt-1 text-caption text-warning">
-          {warning}
         </p>
       )}
     </div>

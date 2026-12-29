@@ -336,8 +336,9 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		if result.moved {
 			guards = append(guards, reparkGuard(ctx, issue, &reparked))
 		}
-		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer, guards...); {
+		switch deleted, err := h.withdrawQuestionAnswer(ctx, issue, agent, answer, guards...); {
 		case err == nil:
+			h.announceAnswerRemoval(r, deleted, actorType, actorID)
 			if reparked.moved {
 				h.publishQuestionStatus(ctx, issue, reparked.issue, actorType, actorID)
 			}
@@ -646,17 +647,16 @@ var errAnswerTaken = errors.New("a run has taken the answer")
 // withdrawQuestionAnswer takes back an answer whose agent could not be
 // started. Nobody has been told about the answer yet. Deleting it goes
 // through the comment delete transaction, which reopens the question in the
-// same commit and leaves the inbox reminders delivered before the answer as
-// they are: the answer never retired them, so one that is archived was
-// archived by its recipient. Reminders written while the answer held the
-// question closed come back in that commit and are announced after it, for the
-// first time. Inside that transaction, with the answer row locked, it checks
+// same commit on active issues and leaves earlier reminders as they are. The
+// answer never retired reminders its recipients archived. Reminders written
+// while the answer held the question closed come back in that commit and are
+// announced after it, for the first time. Inside that transaction, with the answer row locked, it checks
 // once more whether a run has taken the answer meanwhile (a completion replay
 // of the asking run can): then the answer stands and errAnswerTaken is
 // returned. A run cannot take the answer after that check, because linking a
 // task to the answer waits for the row lock and then finds it gone. A
 // transient store error is retried.
-func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, agent db.Agent, answer db.Comment, extra ...commentDeleteGuard) error {
+func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, agent db.Agent, answer db.Comment, extra ...commentDeleteGuard) (commentDeletion, error) {
 	guards := append([]commentDeleteGuard{func(qtx *db.Queries, target db.Comment) error {
 		taken, err := answerTakenByRun(ctx, qtx, issue, agent, target.ID)
 		if err != nil {
@@ -672,7 +672,7 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return commentDeletion{}, ctx.Err()
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
@@ -685,34 +685,35 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			for _, item := range deleted.UndeliveredReminders {
 				inbox.Announce(h.Bus, item, &issue.Status)
 			}
-			return nil
+			return deleted, nil
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return commentDeletion{}, nil
 		}
 		if errors.Is(err, errAnswerTaken) {
-			return err
+			return commentDeletion{}, err
 		}
 	}
-	return err
+	return commentDeletion{}, err
 }
 
-// announceReopenedQuestions tells clients about the questions a committed
-// delete opened again and the reminders it brought back with them. Both were
-// written in the delete's transaction; this is only the notification side, so
-// it can never restore a reminder a later dismissal has retired.
-func (h *Handler) announceReopenedQuestions(r *http.Request, deleted commentDeletion, actorType, actorID string) {
-	if len(deleted.ReopenedQuestions) == 0 {
+// announceAnswerRemoval publishes the committed question and reminder changes.
+func (h *Handler) announceAnswerRemoval(r *http.Request, deleted commentDeletion, actorType, actorID string) {
+	if len(deleted.QuestionsAfterAnswerRemoval) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
 	defer cancel()
-	for _, question := range deleted.ReopenedQuestions {
+	for _, question := range deleted.QuestionsAfterAnswerRemoval {
 		h.publish(protocol.EventCommentUpdated, uuidToString(question.WorkspaceID), actorType, actorID, map[string]any{
 			"comment": h.questionCommentResponse(r.WithContext(ctx), question),
 		})
 	}
 	h.publishRestoredQuestionReminders(deleted.RestoredReminders)
+	workspaceID := uuidToString(deleted.QuestionsAfterAnswerRemoval[0].WorkspaceID)
+	for _, recipient := range deleted.ClosedReminderRecipients {
+		h.publishInboxRefreshForRecipient(r, workspaceID, uuidToString(recipient))
+	}
 }
 
 // restoredQuestionReminder is a "Waiting for your answer" inbox item a delete

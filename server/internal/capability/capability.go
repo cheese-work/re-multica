@@ -40,6 +40,7 @@ const (
 	DeploymentRecord    Capability = "deployment.record"
 	TaskTranscriptPurge Capability = "task.transcript.purge"
 	ChannelManage       Capability = "channel.manage"
+	VaultConnect        Capability = "vault.connect"
 	PluginManage        Capability = "plugin.manage"
 	ProjectDeleteAny    Capability = "project.delete.any"
 	RealtimeConnect     Capability = "realtime.connect"
@@ -142,6 +143,7 @@ var definitions = map[Capability]definition{
 	DeploymentRecord:    {"OA", false},
 	TaskTranscriptPurge: {"OA", false},
 	ChannelManage:       {"OA", false},
+	VaultConnect:        {"OA", false},
 	PluginManage:        {"OA", false},
 	ProjectDeleteAny:    {"OA", false},
 	RealtimeConnect:     {"OAM", false},

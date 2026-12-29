@@ -56,6 +56,7 @@ import {
 } from "./runtime-machines";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
+import { DaemonSlotsField, machineSlotsRuntime } from "./runtime-daemon-slots";
 import { MachinePauseSection } from "./machine-pause-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
@@ -533,6 +534,11 @@ function MachineProperties({
     : null;
   const busy = machine.runningCount + machine.queuedCount > 0;
   const daemonShort = shortDaemonId(machine.daemonId);
+  const userId = useAuthStore((state) => state.user?.id);
+  const editableSlotsRuntime = machine.runtimes.find((runtime) =>
+    !!userId && runtime.owner_id === userId && runtime.status === "online" && runtime.daemon_slots,
+  );
+  const slotsRuntime = editableSlotsRuntime ?? machineSlotsRuntime(machine.runtimes);
 
   return (
     <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
@@ -587,6 +593,7 @@ function MachineProperties({
           <span className="truncate font-mono">{daemonShort}</span>
         </ObjectProperty>
       )}
+      {slotsRuntime && <DaemonSlotsField key={slotsRuntime.id} runtime={slotsRuntime} canEdit={!!editableSlotsRuntime} />}
     </ObjectPanelSection>
   );
 }
