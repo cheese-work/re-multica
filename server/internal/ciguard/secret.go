@@ -51,11 +51,7 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 			continue
 		}
 		if words[0] == "cd" && len(words) == 2 {
-			if filepath.IsAbs(words[1]) {
-				cwd = words[1]
-			} else {
-				cwd = filepath.Join(cwd, words[1])
-			}
+			cwd = gradlePath(words[1], cwd, "", "")
 			continue
 		}
 		if shells[filepath.Base(words[0])] {
@@ -96,11 +92,7 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 				if len(args) == 0 {
 					return scanUnavailable
 				}
-				if filepath.IsAbs(args[0]) {
-					where = args[0]
-				} else {
-					where = filepath.Join(where, args[0])
-				}
+				where = gradlePath(args[0], where, "", "")
 				args = args[1:]
 			case "--no-pager", "--paginate":
 			default:

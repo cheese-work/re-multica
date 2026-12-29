@@ -3091,7 +3091,7 @@ func (h *Handler) finalizeClaimDelivery(
 		if aerr != nil {
 			return fmt.Errorf("re-read agent for delivery authorization: %w", aerr)
 		}
-		if agent.RuntimeID != task.RuntimeID {
+		if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
 			return &service.ClaimDeliveryAuthzError{
 				Reason: "error_agent_runtime_changed",
 				Detail: "agent runtime changed before delivery",
@@ -3175,6 +3175,10 @@ func (h *Handler) finalizeClaimDelivery(
 		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
 			"This agent's runtime cannot apply the run preset reserved for this task. Update the Multica CLI on that machine, then rerun it.",
 			taskfailure.ReasonAgentRuntimeVersionUnsupported, authzErr.Reason, http.StatusConflict, "daemon does not support run presets"), nil
+	case "error_pilot_route_ineligible":
+		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
+			"The runtime reservation or task pin changed before delivery.",
+			taskfailure.ReasonInvalidTaskIdentity, authzErr.Reason, http.StatusConflict, authzErr.Detail), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -3743,7 +3747,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// changing task state, but Agent mutations do not stay locked through HTTP
 	// response assembly. Recheck the freshly loaded Agent here so a rebind or
 	// owner change that committed after the claim cannot reach the daemon.
-	if agent.RuntimeID != task.RuntimeID {
+	if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
 		slog.Warn("daemon claim: agent runtime changed before delivery; refusing dispatch",
 			"task_id", uuidToString(task.ID),
 			"agent_id", uuidToString(task.AgentID),
@@ -3917,6 +3921,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		RuntimeConfig:         runtimeConfig,
 		DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
 	}
+	if task.PilotModel.Valid {
+		resp.Agent.Model = task.PilotModel.String
+	}
 	// Snapshot the agent's persistent OpenClaw model override for this claim.
 	// It applies to every claim until changed or cleared; later edits do not
 	// affect payloads already delivered to the daemon.
@@ -4088,7 +4095,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		legacyRuntimeRules := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusRulesV1)
 		stepCommands := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusMapV1)
 		projectWorkflow := h.claimProjectWorkflow(r.Context(), issue, task, legacyRuntimeRules, stepCommands)
-		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); err != nil {
+		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); errors.Is(err, errStepPresetCatalogPending) {
+			// Stale reclaim gives discovery time and preserves the first delivery
+			// deadline if the runtime keeps failing to report a usable catalog.
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+				outcome:           "waiting_step_preset_catalog",
+				status:            http.StatusServiceUnavailable,
+				message:           err.Error(),
+				awaitStaleReclaim: true,
+			}
+		} else if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "step run preset", task.WorkflowStep.String)
 		} else if denied != "" {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task,
@@ -4376,7 +4392,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 
 		// Resolve the prior agent session / workdir to resume when the
 		// agent's issue session policy allows it.
-		allowIssueResume := !agentStartsFreshIssueSessions(agent.RuntimeConfig)
+		allowIssueResume := !task.PilotRuntimeID.Valid && !agentStartsFreshIssueSessions(agent.RuntimeConfig)
 		if allowIssueResume && task.RerunOfTaskID.Valid && !service.IsFreshRerun(*task) {
 			// Manual retry: resume precisely from the source task the user
 			// clicked, NOT the most-recent (agent, issue) row — a parallel task

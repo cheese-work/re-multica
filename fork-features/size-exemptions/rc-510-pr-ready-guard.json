@@ -1,0 +1,4 @@
+{
+  "lines": 300,
+  "repayment": "RC-510 closes the missing draft admission check in the agent GitHub guard. Remove the 300 local production lines when upstream ships an equivalent exact-revision gate, or repay with equivalent production deletions."
+}

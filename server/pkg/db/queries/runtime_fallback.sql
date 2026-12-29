@@ -44,7 +44,7 @@ WITH failed AS (
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
-       (rt.id IS NOT NULL)::bool AS runtime_present,
+       (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
        COALESCE(rt.status = 'online', false)::bool AS online,
        (rt.paused_at IS NOT NULL)::bool AS paused,
        COALESCE(rt.provider, '')::text AS provider,
@@ -95,7 +95,7 @@ VALUES (@agent_id, @created_at, @workspace_id, @from_runtime_id, @to_runtime_id,
 SELECT id, runtime_id, dispatched_at,
        COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
 FROM agent_task_queue
-WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL
+WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL AND pilot_runtime_id IS NULL
 FOR UPDATE NOWAIT;
 
 -- name: SaveAgentSettingsToFallbackEntry :exec
