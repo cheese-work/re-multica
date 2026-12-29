@@ -177,13 +177,19 @@ func postIncident(url string) func(context.Context, updatetx.Incident) error {
 			return err
 		}
 		defer res.Body.Close()
-		answer, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
+		answer, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 		if res.StatusCode < 200 || res.StatusCode > 299 {
 			return fmt.Errorf("collector answered HTTP %d", res.StatusCode)
 		}
-		var ack struct{ Status string }
-		if json.Unmarshal(answer, &ack) == nil && ack.Status != "" && ack.Status != "accepted" {
-			return fmt.Errorf("collector did not accept the incident: %q", ack.Status)
+		var ack map[string]any
+		if err == nil && bytes.HasPrefix(bytes.TrimSpace(answer), []byte("{")) {
+			err = json.Unmarshal(answer, &ack)
+		}
+		if err != nil {
+			return fmt.Errorf("collector answer is incomplete: %w", err)
+		}
+		if status, ok := ack["status"]; ok && status != "accepted" {
+			return fmt.Errorf("collector did not accept the incident: %v", status)
 		}
 		return nil
 	}

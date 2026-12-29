@@ -109,8 +109,8 @@ is killed or exits that way, or the daemon is left stopped, run `recover`.
 
 The collector receives each incident as a JSON `POST` and acknowledges it with a
 2xx answer. If the answer is JSON with a `status`, only `accepted` counts, so a
-Multica autopilot webhook can be the collector: an incident it ignores or skips
-stays in the outbox. One attempt can raise more than one result, so deduplicate
+Multica autopilot webhook can be the collector: an incident it ignores or skips,
+or whose answer is cut short, stays in the outbox. One attempt can raise more than one result, so deduplicate
 on `ID` and `Result` together. An unacknowledged incident is sent again on the
 next run.
 
