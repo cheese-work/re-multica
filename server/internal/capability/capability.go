@@ -14,7 +14,7 @@ const (
 	AgentReadAny         Capability = "agent.read.any"
 	StorageQuotaRead     Capability = "storage.quota.read"
 	RepositoryRead       Capability = "repository.read"
-	PluginActionRead     Capability = "plugin.action.read"
+	PluginActionUse      Capability = "plugin.action.use"
 	AppUsageReadAny      Capability = "app.usage.read.any"
 	RunReadAny           Capability = "run.read.any"
 	AttachmentDeleteAny  Capability = "attachment.delete.any"
@@ -116,7 +116,7 @@ var definitions = map[Capability]definition{
 	AgentReadAny:         {"OA", true},
 	StorageQuotaRead:     {"OAM", true},
 	RepositoryRead:       {"OAM", true},
-	PluginActionRead:     {"OAM", true},
+	PluginActionUse:      {"OAM", true},
 	AppUsageReadAny:      {"OA", true},
 	RunReadAny:           {"OA", true},
 	AttachmentDeleteAny:  {"OA", true},
