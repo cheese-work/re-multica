@@ -7202,6 +7202,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		ack := taskCancelAcknowledgement(result, err, provider)
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		} else {
+			d.confirmTerminalReport(task.ID)
 		}
 		terminalSummaryPhase = "cancelled"
 		return
@@ -7254,6 +7256,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// them.
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, taskCancelAcknowledgement(result, nil, provider)); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		} else {
+			d.confirmTerminalReport(task.ID)
 		}
 		terminalSummaryPhase = "cancelled"
 		return
