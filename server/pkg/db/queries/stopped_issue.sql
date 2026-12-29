@@ -10,7 +10,7 @@ WHERE w.settings->'stopped_issue_check' = 'true'::jsonb
 
 -- name: ListStoppedIssues :many
 -- In progress or Cheese Decision, quiet since quiet_since, with no unfinished run, no open blocker,
--- no wakeup that can still fire and no open question card. Same predicates as
+-- and no open question card. The service evaluates armed wakeups. Like
 -- ListStrandedWaitIssues, but quiet is read from updated_at because attaching
 -- the mark bumps last_activity_at. A member assignee is a person
 -- the issue waits on. signalled: the latest run is already this check's, or it
@@ -43,18 +43,6 @@ WHERE i.workspace_id = @workspace_id
                     AND (t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
                          OR t.created_at >= @quiet_since::timestamptz
                          OR t.completed_at >= @quiet_since::timestamptz))
-  AND NOT EXISTS (SELECT 1 FROM issue_wakeup w
-                  WHERE w.issue_id = i.id AND w.workspace_id = i.workspace_id
-                    AND w.enabled AND w.paused_reason IS NULL
-                    AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
-                        SELECT 1 FROM issue c
-                        WHERE c.workspace_id = i.workspace_id AND c.parent_issue_id = i.id
-                          AND c.status NOT IN ('done', 'cancelled')
-                          AND NOT EXISTS (
-                              SELECT 1 FROM issue_status s
-                              WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
-                          )
-                    ))))
   AND NOT issue_has_open_blockers(i.workspace_id, i.id)
   AND NOT EXISTS (SELECT 1 FROM comment c
                   WHERE c.issue_id = i.id AND c.workspace_id = i.workspace_id AND c.deleted_at IS NULL
