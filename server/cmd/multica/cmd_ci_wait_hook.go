@@ -54,7 +54,7 @@ var ciWaitHookCmd = &cobra.Command{
 			reason = ciguard.CheckGradleFileRead(in.ToolInput.Path, cwd, in.ToolInput.Pattern, in.ToolInput.OutputMode, true)
 		case "Bash":
 			command := in.ToolInput.Command
-			reason = cmp.Or(ciguard.CheckAppleSim(command, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd),
+			reason = cmp.Or(ciguard.CheckAppleSim(command, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd), ciguard.CheckEnvDump(command),
 				ciguard.CheckSecrets(command, cwd), daemon.PollingCommand(command), ciguard.CheckWholeSuite(command))
 		}
 		if reason != "" {

@@ -29,6 +29,7 @@ import (
 // and invocation record are the same code for all four triggers.
 
 const (
+	pluginHookMCPServerName      = "multica-plugins"
 	pluginHookMCPProtocolVersion = "2024-11-05"
 	pluginHookMCPMaxRequestBytes = 1 << 20
 	pluginHookMCPCallTimeout     = 60 * time.Second

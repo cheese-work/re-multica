@@ -201,6 +201,7 @@
     "toast_failed": "Échec de l’exportation du squad"
   },
   "import_dialog": {
+    "manager_creation_required": "Une exécution d’agent ne peut pas importer de squad. Demandez à un propriétaire ou administrateur de l’espace de travail de le créer à partir de l’archive.",
     "title": "Importer un squad",
     "description": "Confiez un paquet .squad, un dossier ou une URL GitHub à un agent pour reconstruire et adapter le squad dans cet espace de travail.",
     "source_label": "Source du squad",

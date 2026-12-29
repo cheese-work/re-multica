@@ -46,6 +46,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"autopilot_run":                      workspaceDelete,
 	"autopilot_subscriber":               workspaceDelete,
 	"autopilot_trigger":                  workspaceDelete,
+	"browser_push":                       workspaceDeleteKeep, // A browser login receives alerts across workspaces. Account deletion removes it.
 	"channel_binding_token":              workspaceDelete,
 	"channel_chat_context_generation":    workspaceDelete,
 	"channel_chat_session_binding":       workspaceDelete,
@@ -74,6 +75,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"comment_idempotency_receipt":        workspaceDelete,
 	"comment_delivery_obligation":        workspaceDelete,
 	"comment_reaction":                   workspaceDelete,
+	"comment_search_body":                workspaceDelete,
 	"contact_sales_inquiry":              workspaceDeleteKeep,
 	"daemon_connection":                  workspaceDelete,
 	"daemon_token":                       workspaceDelete,

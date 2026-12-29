@@ -17,6 +17,7 @@ import { isIssueDirectHit, partitionAggregatedSearchResults } from "@multica/cor
 import type { SearchDocResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
 import { useAppsAvailable } from "../common/use-apps-available";
 import { useT } from "../i18n";
+import { useOptionalNavigation } from "../navigation";
 import { useAgentCommandGroup, useAutopilotCommandGroup, useChatCommandGroup, useInboxCommandGroup, useProjectCommandGroup } from "./commands/context-commands";
 import { useGlobalCommands } from "./commands/global-commands";
 import { useIssueCommandGroup } from "./commands/issue-commands";
@@ -50,6 +51,7 @@ const PAGE_KEYWORDS: Record<WorkspacePageKey, string[]> = {
   chat: ["chat", "messages", "conversation", "聊天", "消息", "对话"],
   myIssues: ["my", "issues", "assigned", "mine", "我的", "任务"],
   issues: ["issues", "tasks", "bugs", "任务"],
+  pullRequests: ["pull requests", "pr", "merge queue", "拉取请求"],
   views: ["views", "saved", "filters", "视图", "筛选"],
   projects: ["projects", "kanban", "项目"],
   autopilots: ["autopilot", "autopilots", "automation", "schedule", "cron", "webhook", "自动化", "定时"],
@@ -228,14 +230,15 @@ export function useRootModel(
   const frecency = useCommandFrecencyStore(selectCommandFrecencyEntries);
 
   const appsAvailable = useAppsAvailable(wsId);
+  const isDesktop = !!useOptionalNavigation()?.openInNewTab;
   const navPages = useMemo<NavPage[]>(
     () =>
-      NAV_PAGE_KEYS.filter((key) => key !== "apps" || appsAvailable).map((key) => ({
+      NAV_PAGE_KEYS.filter((key) => (key !== "apps" || appsAvailable) && (key !== "pullRequests" || !isDesktop)).map((key) => ({
         key,
         label: tNav(($) => $.nav[WORKSPACE_PAGES[key].navKey]),
         keywords: PAGE_KEYWORDS[key],
       })),
-    [tNav, appsAvailable],
+    [tNav, appsAvailable, isDesktop],
   );
 
   return useMemo<RootModel>(() => {

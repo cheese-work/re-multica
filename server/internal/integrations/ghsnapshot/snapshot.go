@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -30,8 +31,9 @@ type CheckContext struct {
 // API returned — no incremental inference from webhook events.
 type PRSnapshot struct {
 	HeadSHA          string
-	Mergeable        string // MERGEABLE / CONFLICTING / UNKNOWN (raw enum)
-	MergeStateStatus string // CLEAN / DIRTY / BLOCKED / BEHIND / UNSTABLE / ... (raw enum)
+	Mergeable        string  // MERGEABLE / CONFLICTING / UNKNOWN (raw enum)
+	MergeStateStatus string  // CLEAN / DIRTY / BLOCKED / BEHIND / UNSTABLE / ... (raw enum)
+	ReviewDecision   *string // nil when unavailable; an empty string is a confirmed null
 	// RollupState aggregates the current head's check runs and commit statuses.
 	// Empty ONLY when HasChecks is false.
 	RollupState string
@@ -252,6 +254,9 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 		snap.RollupState = rollupContexts(snap.Contexts)
 	}
 	snap.Lifecycle = latest.lifecycle()
+	if latest.State == "open" || latest.State == "closed" {
+		snap.ReviewDecision = fetchReviewDecision(ctx, c, installationID, owner, repo, number, snap.HeadSHA)
+	}
 	return snap, nil
 }
 
@@ -337,6 +342,42 @@ func fetchSupersededSuites(ctx context.Context, c *Client, installationID int64,
 		superseded[wr.CheckSuiteID] = struct{}{}
 	}
 	return superseded, nil
+}
+
+// fetchReviewDecision adds the branch-policy verdict to the REST snapshot.
+func fetchReviewDecision(ctx context.Context, c *Client, installationID int64, owner, repo string, number int32, head string) *string {
+	payload, _ := json.Marshal(map[string]any{
+		"query": `query($repositoryOwner: String!, $repo: String!, $number: Int!) {
+			repository(owner: $repositoryOwner, name: $repo) {
+				pullRequest(number: $number) { headRefOid reviewDecision }
+			}
+		}`,
+		"variables": map[string]any{"repositoryOwner": owner, "repo": repo, "number": number},
+	})
+	raw, err := c.restDo(ctx, installationID, http.MethodPost, "/graphql", payload, cachedRead{})
+	if err != nil {
+		return nil
+	}
+	var result struct {
+		Errors []json.RawMessage `json:"errors"`
+		Data   struct {
+			Repository struct {
+				PullRequest struct {
+					HeadRefOID     string          `json:"headRefOid"`
+					ReviewDecision json.RawMessage `json:"reviewDecision"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw.body, &result); err != nil || len(result.Errors) != 0 {
+		return nil
+	}
+	pr := result.Data.Repository.PullRequest
+	var decision string
+	if pr.HeadRefOID != head || json.Unmarshal(pr.ReviewDecision, &decision) != nil {
+		return nil
+	}
+	return &decision
 }
 
 func fetchSnapshotPR(ctx context.Context, c *Client, installationID int64, path string) (*restPullRequest, error) {

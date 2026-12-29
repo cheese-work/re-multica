@@ -14,8 +14,60 @@
     "skills": "Skills",
     "apps": "Apps",
     "settings": "Configurações",
+    "pull_requests": "Pull requests",
     "views": "Visualizações",
     "docs": "Documentos"
+  },
+  "pr_page": {
+    "denied": "Você não tem acesso às pull requests aqui",
+    "load_failed": "Não foi possível carregar as pull requests",
+    "back_to_issues": "Voltar às tarefas",
+    "retry": "Tentar novamente",
+    "loading": "Carregando pull requests…",
+    "all_states": "Todos os estados",
+    "stale": "Exibindo o último estado conhecido.",
+    "refresh": "Atualizar",
+    "filtered_empty": "Nenhuma pull request corresponde aos filtros",
+    "empty": "Ainda não há pull requests vinculadas",
+    "empty_description": "Vincule uma pull request a uma tarefa para vê-la aqui.",
+    "clear_filters": "Limpar filtros",
+    "open_issues": "Abrir tarefas",
+    "state_label": "Estado",
+    "dequeue_reason": "Motivo da remoção da fila",
+    "ci": "CI",
+    "review_label": "Revisão",
+    "branch": "Branch",
+    "author": "Autor",
+    "linked_issues": "Tarefas vinculadas",
+    "open_github": "Abrir no GitHub",
+    "open_repository": "Abrir no host do repositório",
+    "summary_one": "{{count}} pull request vinculada · Atualizado {{time}}",
+    "summary_other": "{{count}} pull requests vinculadas · Atualizado {{time}}",
+    "state": {
+      "open": "Aberta",
+      "draft": "Rascunho",
+      "queued": "Na fila",
+      "dequeued": "Removida da fila",
+      "merged": "Mesclada",
+      "closed": "Fechada"
+    },
+    "group": {
+      "needs_attention": "Requer atenção",
+      "in_progress": "Em andamento",
+      "merged": "Mescladas"
+    },
+    "checks": {
+      "failed": "Falhou",
+      "pending": "Em execução",
+      "passed": "Passou",
+      "none": "Sem verificações",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "Aprovada",
+      "changes_requested": "Alterações solicitadas",
+      "review_required": "Revisão necessária"
+    }
   },
   "tab": {
     "issue": "Tarefa",

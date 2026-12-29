@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -170,7 +171,7 @@ func TestCreateShareLink_RequiresOwnerAdmin(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Route("/api/workspaces/{id}", func(r chi.Router) {
-		r.Use(middleware.RequireWorkspaceRoleFromURL(testHandler.Queries, "id", "owner", "admin"))
+		r.Use(middleware.RequireWorkspaceCapabilityFromURL(testHandler.Queries, "id", capability.WorkspaceUpdate))
 		r.Post("/share-links", testHandler.CreateShareLink)
 	})
 
@@ -201,7 +202,7 @@ func TestListShareLinks_RequiresOwnerAdmin(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Route("/api/workspaces/{id}", func(r chi.Router) {
-		r.Use(middleware.RequireWorkspaceRoleFromURL(testHandler.Queries, "id", "owner", "admin"))
+		r.Use(middleware.RequireWorkspaceCapabilityFromURL(testHandler.Queries, "id", capability.WorkspaceUpdate))
 		r.Get("/share-links", testHandler.ListShareLinks)
 	})
 
@@ -829,7 +830,7 @@ func TestShareLink_CrossWorkspaceDenied(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Route("/api/workspaces/{id}", func(r chi.Router) {
-		r.Use(middleware.RequireWorkspaceRoleFromURL(testHandler.Queries, "id", "owner", "admin"))
+		r.Use(middleware.RequireWorkspaceCapabilityFromURL(testHandler.Queries, "id", capability.WorkspaceUpdate))
 		r.Post("/share-links", testHandler.CreateShareLink)
 	})
 

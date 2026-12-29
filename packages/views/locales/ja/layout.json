@@ -14,8 +14,59 @@
     "skills": "スキル",
     "apps": "アプリ",
     "settings": "設定",
+    "pull_requests": "プルリクエスト",
     "views": "ビュー",
     "docs": "ドキュメント"
+  },
+  "pr_page": {
+    "denied": "ここではプルリクエストにアクセスできません",
+    "load_failed": "プルリクエストを読み込めませんでした",
+    "back_to_issues": "課題に戻る",
+    "retry": "再試行",
+    "loading": "プルリクエストを読み込み中…",
+    "all_states": "すべての状態",
+    "stale": "最後に取得した状態を表示しています。",
+    "refresh": "更新",
+    "filtered_empty": "フィルターに一致するプルリクエストはありません",
+    "empty": "リンクされたプルリクエストはまだありません",
+    "empty_description": "課題にプルリクエストをリンクすると、ここに表示されます。",
+    "clear_filters": "フィルターをクリア",
+    "open_issues": "課題を開く",
+    "state_label": "状態",
+    "dequeue_reason": "キューからの除外理由",
+    "ci": "CI",
+    "review_label": "レビュー",
+    "branch": "ブランチ",
+    "author": "作成者",
+    "linked_issues": "リンクされた課題",
+    "open_github": "GitHub で開く",
+    "open_repository": "リポジトリのホストで開く",
+    "summary_other": "リンク済み {{count}} 件 · 更新 {{time}}",
+    "state": {
+      "open": "オープン",
+      "draft": "下書き",
+      "queued": "キュー内",
+      "dequeued": "キューから除外",
+      "merged": "マージ済み",
+      "closed": "クローズ済み"
+    },
+    "group": {
+      "needs_attention": "対応が必要",
+      "in_progress": "進行中",
+      "merged": "マージ済み"
+    },
+    "checks": {
+      "failed": "失敗",
+      "pending": "実行中",
+      "passed": "成功",
+      "none": "チェックなし",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "承認済み",
+      "changes_requested": "変更をリクエスト済み",
+      "review_required": "レビューが必要"
+    }
   },
   "tab": {
     "issue": "タスク",

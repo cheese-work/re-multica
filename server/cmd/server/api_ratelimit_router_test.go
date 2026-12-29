@@ -1,18 +1,29 @@
 package main
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/service"
+	dbfx "github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/redis/go-redis/v9"
 )
 
 func middlewareName(mw func(http.Handler) http.Handler) string {
@@ -121,5 +132,131 @@ func TestAPIRateLimitConfigFromEnvDefaultsAndOverrides(t *testing.T) {
 	disabledCfg := effectiveAPIRateLimitConfig(apiRateLimitConfigFromEnv(nil), true)
 	if disabledCfg.PATHeavyCommentsPerHour != 0 {
 		t.Fatalf("explicit 0 env: PATHeavyCommentsPerHour = %d, want 0", disabledCfg.PATHeavyCommentsPerHour)
+	}
+}
+
+func TestAPIRateLimitDedicatedRedisObserve(t *testing.T) {
+	redisURL := os.Getenv("REDIS_TEST_URL")
+	if redisURL == "" {
+		t.Skip("REDIS_TEST_URL not set")
+	}
+	t.Setenv("REDIS_URL", "")
+	t.Setenv("RATE_LIMIT_API_REDIS_URL", redisURL)
+	t.Setenv("RATE_LIMIT_API_ACTION", "observe")
+	t.Setenv("RATE_LIMIT_API_SESSION_PER_HOUR", "1")
+	t.Setenv("RATE_LIMIT_PUBLIC_MCP", "1")
+
+	limiter := newAPIRateLimitRedisClient(nil)
+	if limiter != nil {
+		t.Cleanup(func() { _ = limiter.Close() })
+	}
+	businessMetrics := metrics.NewBusinessMetrics()
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(businessMetrics.Collectors()...)
+
+	email := service.NewEmailService()
+	email.SetVerificationCodeSender(func(string, string) error { return nil })
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil,
+		RouterOptions{APIRateLimitRedis: limiter, BusinessMetrics: businessMetrics, EmailService: email})
+
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	emailAddress := "rest-redis-" + uuid.NewString() + "@example.test"
+	userID := f.User(t, "REST Redis fixture", emailAddress)
+	sessionToken, err := generateTestJWT(userID, emailAddress, "REST Redis fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkREST := func(wantLimit string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+		req.Header.Set("Authorization", "Bearer "+sessionToken)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("X-RateLimit-Requests-Limit") != wantLimit {
+			t.Fatalf("GET /api/me: status = %d, limit header = %q; want 200 and limit %q",
+				rec.Code, rec.Header().Get("X-RateLimit-Requests-Limit"), wantLimit)
+		}
+	}
+	checkREST("1")
+	checkREST("1")
+	const metric = "multica_api_rate_limit_decision_total"
+	const want = `# HELP multica_api_rate_limit_decision_total Total API rate limit decisions by caller class and decision.
+# TYPE multica_api_rate_limit_decision_total counter
+multica_api_rate_limit_decision_total{kind="session",result="allow"} 1
+multica_api_rate_limit_decision_total{kind="session",result="would_reject"} 1
+`
+	if err := testutil.GatherAndCompare(registry, strings.NewReader(want), metric); err != nil {
+		t.Fatal(err)
+	}
+
+	mcpToken := mintScopedPATDirect(t, testUserID, []string{auth.PATScopeMCPRead}, testWorkspaceID)
+	for range 2 {
+		req := httptest.NewRequest(http.MethodPost, "/mcp",
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		req.Header.Set("Authorization", "Bearer "+mcpToken)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"result"`) {
+			t.Fatalf("MCP ping: status = %d, body = %s; want a successful reply", rec.Code, rec.Body)
+		}
+	}
+
+	if err := limiter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkREST("")
+
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), `DELETE FROM verification_code WHERE email = $1`, emailAddress); err != nil {
+			t.Errorf("cleanup verification code: %v", err)
+		}
+	})
+	req := httptest.NewRequest(http.MethodPost, "/auth/send-code",
+		strings.NewReader(`{"email":"`+emailAddress+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /auth/send-code: status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAPIRateLimitRedisSelection(t *testing.T) {
+	shared := &redis.UniversalOptions{Addrs: []string{"shared.example.test:6379"}, DB: 1}
+	for _, tc := range []struct {
+		name, url, addr string
+		shared          *redis.UniversalOptions
+		db              int
+	}{
+		{name: "unconfigured"},
+		{name: "shared only", url: " ", shared: shared, addr: "shared.example.test:6379", db: 1},
+		{name: "dedicated override", url: " redis://rest.example.test:6380/2 ", shared: shared, addr: "rest.example.test:6380", db: 2},
+		{name: "invalid override", url: "invalid", shared: shared, addr: "shared.example.test:6379", db: 1},
+		{name: "invalid override without shared Redis", url: "invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("RATE_LIMIT_API_REDIS_URL", tc.url)
+			client := newAPIRateLimitRedisClient(tc.shared)
+			if client != nil {
+				t.Cleanup(func() { _ = client.Close() })
+			}
+			if tc.addr == "" {
+				if client != nil {
+					t.Fatal("expected no REST Redis client")
+				}
+				return
+			}
+			standalone, ok := client.(*redis.Client)
+			if !ok {
+				t.Fatalf("REST Redis client = %T, want *redis.Client", client)
+			}
+			opts := standalone.Options()
+			if opts.Addr != tc.addr || opts.DB != tc.db || !opts.ContextTimeoutEnabled {
+				t.Fatalf("REST Redis client = %s/%d, context deadlines = %t; want %s/%d and context deadlines",
+					opts.Addr, opts.DB, opts.ContextTimeoutEnabled, tc.addr, tc.db)
+			}
+		})
 	}
 }

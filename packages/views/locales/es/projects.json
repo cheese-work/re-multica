@@ -347,6 +347,8 @@
     "failed": "No se pudieron guardar los permisos.",
     "load_failed": "No se pudieron cargar los miembros.",
     "publish_title": "¿Hacer visible el proyecto a todo el espacio de trabajo?",
+    "confirm_move": "Más personas podrán ver este contenido. ¿Quieres continuar?",
+    "release_archived_autopilots": "¿Eliminar este proyecto y permitir que todos los miembros del espacio de trabajo vean sus autopilotos archivados y su historial?",
     "publish_description": "Todos los miembros podrán ver este proyecto, sus tareas, comentarios y archivos adjuntos.",
     "done": "Listo",
     "retry": "Reintentar"

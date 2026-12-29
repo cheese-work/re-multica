@@ -857,6 +857,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "What changes",
+      "weak_point": "Weak point",
+      "permission_need": "Why the permission is needed",
+      "permission_risk": "Permission risk",
+      "without_permission": "Way forward without the permission",
       "holds_step": "Only this step waits: {{step}}",
       "multiple_hint": "Choose one or more.",
       "other": "Other",
@@ -2034,6 +2039,8 @@
       "select_step": "Select a column to set who it hands issues to.",
       "unsaved": "Unsaved changes",
       "not_found": "This workflow no longer exists.",
+      "back_to_list": "All workflows",
+      "load_failed": "Could not load this workflow.",
       "default_note": "Default is the board of every project that doesn’t pick a workflow, and of views outside a project.",
       "new_badge": "New",
       "columns": "Columns",

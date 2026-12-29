@@ -1,0 +1,4 @@
+{
+  "lines": 5,
+  "repayment": "RC-678 restores file-scoped answer matching and excludes note-only replies. Remove this code when upstream replaces file-scoped confirmed answers."
+}

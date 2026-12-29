@@ -17,7 +17,7 @@ import { api } from "@multica/core/api";
 import { useWorkspacePresenceMap } from "@multica/core/agents/use-agent-presence";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { isMikaAgent } from "@multica/core/onboarding";
-import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import {
   buildSquadImportIssuePayload,
   parseGitHubSquadUrl,
@@ -96,6 +96,8 @@ export function ImportSquadModal({
   const { t } = useT("squads");
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
+  // Import dispatches a task that would need to create agents and a squad.
+  const importAllowed = !useCurrentWorkspace()?.action_access;
   const router = useNavigation();
   const queryClient = useQueryClient();
 
@@ -241,6 +243,7 @@ export function ImportSquadModal({
   const hasValidSource =
     mode === "local" ? !!prepared?.ok : parsedGithub.ok;
   const canSubmit =
+    importAllowed &&
     hasValidSource &&
     !!selectedAgent &&
     !availabilityLoading &&
@@ -362,7 +365,7 @@ export function ImportSquadModal({
               {t(($) => $.import_dialog.title)}
             </DialogTitle>
             <p className="mt-0.5 text-caption text-muted-foreground">
-              {t(($) => $.import_dialog.description)}
+              {importAllowed ? t(($) => $.import_dialog.description) : t(($) => $.import_dialog.manager_creation_required)}
             </p>
           </div>
           <button

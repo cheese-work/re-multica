@@ -43,6 +43,14 @@ import { ReplyAnnotations } from "./reply-annotations";
 
 const OTHER = QUESTION_OTHER_OPTION;
 
+const QUESTION_DETAIL_FIELDS = [
+  "change_summary",
+  "weak_point",
+  "permission_need",
+  "permission_risk",
+  "without_permission",
+] as const;
+
 /** Above this many questions a tab is only its number: a title would be cut to a letter or two. */
 const MAX_TITLED_TABS = 4;
 
@@ -121,7 +129,12 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
   return (
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
-      {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
+      {(question.text || entry.attachments?.length) ? <ReadonlyContent content={question.text ?? ""} attachments={entry.attachments} /> : null}
+      {QUESTION_DETAIL_FIELDS.map((key) => question.details?.[key] && (
+        <p key={key} className="text-body wrap-anywhere">
+          <strong>{t(($) => $.comment.question[key])}</strong>{" "}{question.details[key]}
+        </p>
+      ))}
       {entry.question_closed_by_issue || entry.question_dismissed
         ? <DismissedQuestion question={question} closedByIssue={entry.question_closed_by_issue} />
         : entry.question_answered_at
@@ -370,6 +383,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
               index={i + 1}
               label={o.label}
               description={o.description}
+              weakPoint={o.weak_point}
               recommended={o.recommended}
               selected={draft?.selected.includes(o.id) ?? false}
               disabled={busy}
@@ -531,6 +545,7 @@ function OptionRow(props: {
   label: string;
   description?: string;
   recommended?: boolean;
+  weakPoint?: string;
   selected: boolean;
   disabled: boolean;
   onSelect: () => void;
@@ -585,6 +600,11 @@ function OptionRow(props: {
           )}
         </div>
         {props.description && <div className="text-label text-muted-foreground">{props.description}</div>}
+        {props.weakPoint && (
+          <div className="text-label text-muted-foreground wrap-anywhere">
+            <strong>{t(($) => $.comment.question.weak_point)}</strong>{" "}{props.weakPoint}
+          </div>
+        )}
         {props.children}
       </div>
       {props.index <= 9 && (
@@ -636,7 +656,7 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-label text-muted-foreground hover:text-foreground"
       >
         {icon}
-        <span className="truncate">
+        <span className="min-w-0 truncate">
           {summary}
           {" · "}
           {question.questions.map((q) => q.title).join(" · ")}
@@ -644,17 +664,17 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
         <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", open && "rotate-90")} />
       </button>
       <PanelDisclosure open={open} id={contentId}>
-        <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
+        <dl className="space-y-2 border-t border-border/60 px-3 py-2">
           {question.questions.map((q) => (
-            <div key={q.id} className="contents">
-              <dt className="text-label text-muted-foreground">{q.title}</dt>
-              <dd className="text-label text-foreground">{value(q)}</dd>
+            <div key={q.id} className="min-w-0 space-y-0.5">
+              <dt className="text-label text-muted-foreground wrap-anywhere">{q.title}</dt>
+              <dd className="text-label text-foreground wrap-anywhere">{value(q)}</dd>
             </div>
           ))}
           {extraRows?.map((row) => (
-            <div key={row.label} className="contents">
-              <dt className="text-label text-muted-foreground">{row.label}</dt>
-              <dd className="whitespace-pre-wrap text-label text-foreground">{row.value}</dd>
+            <div key={row.label} className="min-w-0 space-y-0.5">
+              <dt className="text-label text-muted-foreground wrap-anywhere">{row.label}</dt>
+              <dd className="whitespace-pre-wrap text-label text-foreground wrap-anywhere">{row.value}</dd>
             </div>
           ))}
         </dl>

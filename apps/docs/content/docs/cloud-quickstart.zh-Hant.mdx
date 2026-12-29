@@ -32,7 +32,7 @@ AI 代理在你連線的電腦上執行工作。開啟側邊欄 **團隊** 下�
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 multica setup
 ```
 
@@ -48,6 +48,8 @@ multica setup
 </Tabs>
 
 `multica setup` 會開啟瀏覽器完成登入，然後讓守護程序在後臺執行。守護程序上線後，彈窗通常在一分鐘內檢測到這臺電腦。
+
+如果安裝後終端機找不到 `multica`，先執行腳本輸出的 `export PATH` 命令，再執行 `multica setup`。
 
 如果目標電腦上沒有瀏覽器，第二個指令改用 `multica setup --remote`。在另一臺裝置上開啟終端機顯示的網址，確認登入後，將一次性代碼貼回原本的終端機。
 

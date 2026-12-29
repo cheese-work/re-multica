@@ -1,8 +1,8 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { WSClient } from "../api/ws-client";
 import type { MemberUpdatedPayload, WSEventType } from "../types";
-import { workspaceListOptions } from "../workspace/queries";
+import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
 import { getLocalSearchIndex } from "./instance";
 
 /** Server events after which the local copy is likely behind. */
@@ -26,8 +26,7 @@ const SEARCH_INDEX_EVENTS: WSEventType[] = [
  * Keeps the local search index attached to the workspace this tab shows and
  * nudges it to catch up after realtime events, reconnects, and returning to
  * the tab. The worker also catches up on its own: every few minutes, or every
- * half hour while the realtime connection is up. Guests have no realtime
- * connection, so they always get the shorter interval.
+ * half hour while the realtime connection is up.
  */
 export function useLocalSearchIndexSync(
   wsClient: WSClient | null,
@@ -37,26 +36,24 @@ export function useLocalSearchIndexSync(
   isGuest: boolean,
 ): void {
   const { data: workspaces } = useQuery({ ...workspaceListOptions(), enabled: !!userId });
-  const issuePrefix = workspaces?.find((workspace) => workspace.id === workspaceId)?.issue_prefix;
+  const queryClient = useQueryClient();
+  const workspace = workspaces?.find((item) => item.id === workspaceId);
+  const issuePrefix = workspace?.issue_prefix;
+  const localSearchAllowed = !isGuest && workspace !== undefined && workspace.action_access?.bulk_export !== false;
 
   useEffect(() => {
-    if (!userId || !workspaceId || !workspaceSlug) return;
+    if (!userId || !workspaceId || !workspaceSlug || !localSearchAllowed) return;
     const index = getLocalSearchIndex();
     index.attach({ userId, workspaceId, workspaceSlug, issuePrefix });
     return () => index.detach();
-    // Becoming a guest or a member changes what the server returns without
-    // changing any content. Attaching again syncs, which rebuilds the copy.
-  }, [userId, workspaceId, workspaceSlug, issuePrefix, isGuest]);
+  }, [userId, workspaceId, workspaceSlug, issuePrefix, localSearchAllowed]);
 
-  // Membership is the only access boundary, so the workspace list says which
-  // copies may stay on this device. This catches every way access can end,
-  // including ones this client never saw an event for (removed while offline,
-  // deleted from another device).
+  // The workspace list also reflects access changes that happened offline.
   useEffect(() => {
     if (!userId || !workspaces) return;
     void getLocalSearchIndex().prune(
       userId,
-      workspaces.map((workspace) => workspace.id),
+      workspaces.filter((item) => item.action_access?.bulk_export !== false).map((item) => item.id),
     );
   }, [userId, workspaces]);
 
@@ -71,11 +68,14 @@ export function useLocalSearchIndexSync(
       // back to polling every few minutes.
       wsClient.on("member:updated", (payload) => {
         const { member } = payload as MemberUpdatedPayload;
-        if (member?.user_id === userId) getLocalSearchIndex().poke({ now: true });
+        if (member?.user_id === userId) {
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.list() });
+          getLocalSearchIndex().poke({ now: true });
+        }
       }),
     );
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
-  }, [wsClient, userId]);
+  }, [wsClient, userId, queryClient]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
