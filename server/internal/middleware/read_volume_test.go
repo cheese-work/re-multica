@@ -12,16 +12,21 @@ import (
 	"time"
 )
 
+func captureReadVolumeLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	logs := new(bytes.Buffer)
+	logger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	return logs
+}
+
 func TestReadVolumeAlertsOnceAcrossCredentials(t *testing.T) {
 	fixture := newAPIRateLimitFixture(t)
 	monitor := NewReadVolumeMonitor(fixture.rdb)
 	now := time.Unix(600, 0)
 	monitor.now = func() time.Time { return now }
-
-	var logs bytes.Buffer
-	logger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(logger) })
+	logs := captureReadVolumeLogs(t)
 
 	send := func(method, path, user string, kind CredentialType, size int, status int) {
 		t.Helper()
@@ -64,7 +69,7 @@ func TestReadVolumeAlertsOnceAcrossCredentials(t *testing.T) {
 		send(http.MethodPost, "/api/squads/test/export", fixture.alice, CredentialSessionCookie, fixtureResponse, http.StatusForbidden)
 	}
 	if strings.Contains(logs.String(), line) {
-		t.Fatalf("ordinary reads and denied responses alerted: %s", &logs)
+		t.Fatalf("ordinary reads and denied responses alerted: %s", logs)
 	}
 
 	// Cross the personal baseline with multiple credential types and surfaces.
@@ -113,10 +118,7 @@ func TestReadVolumeBackToBackWindowsDeduplicateAcrossMonitors(t *testing.T) {
 	first.now = func() time.Time { return now }
 	second.now = first.now
 
-	var logs bytes.Buffer
-	logger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(logger) })
+	logs := captureReadVolumeLogs(t)
 
 	first.record(t.Context(), "test-user", CredentialPAT, 1024)
 	now = now.Add(readVolumeWindow)
@@ -129,6 +131,72 @@ func TestReadVolumeBackToBackWindowsDeduplicateAcrossMonitors(t *testing.T) {
 		now = now.Add(readVolumeWindow)
 	}
 	if got := strings.Count(logs.String(), "security: anomalous read volume"); got != 2 {
-		t.Fatalf("got %d alerts, want one per window across monitors: %s", got, &logs)
+		t.Fatalf("got %d alerts, want one per window across monitors: %s", got, logs)
+	}
+}
+
+func TestReadVolumeAlertsWithoutBaselineAndExcludesSpikes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expired bool
+	}{
+		{"new account", false},
+		{"expired account state", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rdb := newRedisTestClient(t)
+			monitor := NewReadVolumeMonitor(rdb)
+			now := time.Unix(600, 0)
+			monitor.now = func() time.Time { return now }
+			logs := captureReadVolumeLogs(t)
+			const user = "test-user"
+			const key = "mul:api:read-volume:" + user
+			if tc.expired {
+				monitor.record(t.Context(), user, CredentialPAT, 1024)
+				if expired, err := rdb.ExpireAt(t.Context(), key, time.Unix(1, 0)).Result(); err != nil || !expired {
+					t.Fatalf("expire existing user state: expired = %t, error = %v", expired, err)
+				}
+				now = now.Add(readVolumeTTL)
+			}
+
+			for window := range 2 {
+				for range 1000 {
+					monitor.record(t.Context(), user, CredentialPAT, 1<<20)
+				}
+				if got := strings.Count(logs.String(), "security: anomalous read volume"); got != 1 {
+					t.Errorf("window %d: got %d alerts, want one: %s", window+1, got, logs)
+				}
+				if baseline, err := rdb.HGet(t.Context(), key, "baseline").Int(); err != nil || baseline != 0 {
+					t.Errorf("window %d: baseline = %d, want zero, error = %v", window+1, baseline, err)
+				}
+				logs.Reset()
+				now = now.Add(readVolumeWindow)
+			}
+		})
+	}
+}
+
+func TestReadVolumeAlertsAtAbsoluteThresholdBeforeMinimumReads(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	monitor := NewReadVolumeMonitor(rdb)
+	now := time.Unix(600, 0)
+	monitor.now = func() time.Time { return now }
+	logs := captureReadVolumeLogs(t)
+	const user = "test-user"
+	const line = "security: anomalous read volume"
+
+	monitor.record(t.Context(), user, CredentialPAT, 1024)
+	now = now.Add(readVolumeWindow)
+	for range 9 {
+		monitor.record(t.Context(), user, CredentialPAT, 20<<20)
+	}
+	if strings.Contains(logs.String(), line) {
+		t.Fatalf("180 MiB in nine responses alerted: %s", logs)
+	}
+	for range 2 {
+		monitor.record(t.Context(), user, CredentialPAT, 20<<20)
+	}
+	if got := strings.Count(logs.String(), line); got != 1 || !strings.Contains(logs.String(), `"read_responses":10`) {
+		t.Fatalf("expected one alert on response 10 when the window reaches 200 MiB: %s", logs)
 	}
 }

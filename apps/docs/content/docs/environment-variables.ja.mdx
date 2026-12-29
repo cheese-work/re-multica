@@ -216,7 +216,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 
 1 時間あたりの API 制限（`RATE_LIMIT_API_*`）は `RATE_LIMIT_API_REDIS_URL` を使用し、未設定または無効な場合は `REDIS_URL` を使用します。Redis 接続が必要です。Redis への問い合わせが失敗またはタイムアウトした場合、リクエストはカウントされずに通過します。
 
-Redis が利用できる場合、`RATE_LIMIT_API_ACTION` に明示的に `observe` または `enforce` を設定すると、認証済みの REST と MCP の読み取りに対するサーバー警告 `security: anomalous read volume` も有効になります。警告にはユーザー ID、警告を引き起こした資格情報の種類、読み取りバイト数が含まれます。警告はリクエストを拒否しません。
+Redis が利用できる場合、`RATE_LIMIT_API_ACTION` に明示的に `observe` または `enforce` を設定すると、認証済みの REST と MCP の読み取りに対するサーバー警告 `security: anomalous read volume` も有効になります。警告にはユーザー ID、警告を引き起こした資格情報の種類、読み取りバイト数が含まれます。5 分間の読み取り量が 200 MiB に達すると、レスポンス数や基準値の有無にかかわらず警告が発生します。警告はリクエストを拒否しません。
 
 ## ドキュメントのリアルタイム共同編集 [#live-doc-co-editing]
 

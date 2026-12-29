@@ -216,7 +216,7 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 
 시간당 API 요청 한도(`RATE_LIMIT_API_*`)에는 `RATE_LIMIT_API_REDIS_URL`이 사용되며, 값이 비어 있거나 유효하지 않으면 `REDIS_URL`을 사용합니다. Redis 연결이 필요합니다. Redis 조회가 실패하거나 시간이 초과되면 해당 요청을 차단하거나 횟수에 포함하지 않습니다.
 
-Redis를 사용할 수 있을 때 `RATE_LIMIT_API_ACTION`을 `observe` 또는 `enforce`로 명시하면 인증된 REST 및 MCP 읽기에 대한 서버 경고 `security: anomalous read volume`도 활성화됩니다. 경고는 사용자 ID, 경고를 발생시킨 자격 증명 유형, 읽기 바이트 수를 기록하며 요청을 차단하지 않습니다.
+Redis를 사용할 수 있을 때 `RATE_LIMIT_API_ACTION`을 `observe` 또는 `enforce`로 명시하면 인증된 REST 및 MCP 읽기에 대한 서버 경고 `security: anomalous read volume`도 활성화됩니다. 경고는 사용자 ID, 경고를 발생시킨 자격 증명 유형, 읽기 바이트 수를 기록하며 요청을 차단하지 않습니다. 5분 동안 읽기 용량이 200 MiB에 도달하면 응답 수나 기준값 유무와 관계없이 경고가 발생합니다.
 
 ## 문서 실시간 공동 편집 [#live-doc-co-editing]
 

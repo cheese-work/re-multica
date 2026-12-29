@@ -216,7 +216,7 @@ Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un lim
 
 Les limites horaires de l’API (`RATE_LIMIT_API_*`) utilisent `RATE_LIMIT_API_REDIS_URL`, avec `REDIS_URL` comme valeur de repli. Le limiteur nécessite une connexion Redis. Si la vérification Redis échoue ou dépasse le délai imparti, le limiteur laisse passer la requête sans la compter.
 
-Avec Redis, régler explicitement `RATE_LIMIT_API_ACTION` sur `observe` ou `enforce` active aussi l’avertissement serveur `security: anomalous read volume` pour les lectures REST et MCP authentifiées. Il indique l’identifiant utilisateur, le type d’identifiant qui a déclenché l’avertissement et le volume en octets. L’avertissement ne bloque aucune requête.
+Avec Redis, régler explicitement `RATE_LIMIT_API_ACTION` sur `observe` ou `enforce` active aussi l’avertissement serveur `security: anomalous read volume` pour les lectures REST et MCP authentifiées. Il indique l’identifiant utilisateur, le type d’identifiant qui a déclenché l’avertissement et le volume en octets. Une fenêtre de cinq minutes déclenche un avertissement à 200 Mio, quels que soient le nombre de réponses et le volume de référence. L’avertissement ne bloque aucune requête.
 
 ## Co-édition en direct des documents [#live-doc-co-editing]
 

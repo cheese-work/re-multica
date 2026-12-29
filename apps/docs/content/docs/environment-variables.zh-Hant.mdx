@@ -216,7 +216,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 
 每小時的 API 限流（`RATE_LIMIT_API_*`）使用 `RATE_LIMIT_API_REDIS_URL`，留空或無效時使用 `REDIS_URL`。限流器需要 Redis 連線。查詢 Redis 發生錯誤或逾時時，限流器會放行這次請求且不計數。
 
-Redis 可用時，將 `RATE_LIMIT_API_ACTION` 明確設為 `observe` 或 `enforce`，也會啟用已驗證 REST 與 MCP 讀取的伺服器警告 `security: anomalous read volume`。警告會記錄使用者 ID、觸發警告的憑證類型及讀取位元組數，且不會阻擋請求。
+Redis 可用時，將 `RATE_LIMIT_API_ACTION` 明確設為 `observe` 或 `enforce`，也會啟用已驗證 REST 與 MCP 讀取的伺服器警告 `security: anomalous read volume`。警告會記錄使用者 ID、觸發警告的憑證類型及讀取位元組數，且不會阻擋請求。五分鐘內的讀取量達到 200 MiB 時，無論回應次數或是否已有基準值，都會觸發警告。
 
 ## 文件即時協同編輯 [#live-doc-co-editing]
 

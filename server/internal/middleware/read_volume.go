@@ -14,6 +14,7 @@ const (
 	readVolumeWindow           = 5 * time.Minute
 	readVolumeTTL              = 7 * 24 * time.Hour
 	readVolumeMinBytes         = 16 << 20
+	readVolumeAbsoluteBytes    = 200 << 20
 	readVolumeMinReads         = 12
 	readVolumeBaselineMultiple = 8
 	readVolumeTimeout          = 40 * time.Millisecond
@@ -74,11 +75,11 @@ func (m *ReadVolumeMonitor) BulkRead(next http.Handler) http.Handler {
 }
 
 // One hash per user holds the current window and an exponentially weighted
-// average of completed active windows. The first active window establishes
-// the baseline. Alerted windows do not train it. The Lua transaction also deduplicates across server replicas.
+// average of completed active windows that did not alert. The absolute byte
+// threshold applies before a baseline exists. Lua deduplicates across replicas.
 var recordReadVolume = redis.NewScript(`
 local key = KEYS[1]
-local slot, bytes, ttl, floor, min_reads, multiple = unpack(ARGV)
+local slot, bytes, ttl, floor, min_reads, multiple, ceiling = unpack(ARGV)
 slot = tonumber(slot)
 local previous = redis.call('HMGET', key, 'slot', 'bytes', 'alerted', 'baseline')
 local baseline = tonumber(previous[4]) or 0
@@ -98,7 +99,9 @@ end
 local total = redis.call('HINCRBY', key, 'bytes', bytes)
 local reads = redis.call('HINCRBY', key, 'reads', 1)
 redis.call('EXPIRE', key, ttl)
-if alerted or baseline == 0 or reads < tonumber(min_reads) or total < tonumber(floor) or total <= baseline * tonumber(multiple) then
+local relative_spike = baseline > 0 and reads >= tonumber(min_reads)
+    and total >= tonumber(floor) and total > baseline * tonumber(multiple)
+if alerted or (total < tonumber(ceiling) and not relative_spike) then
     return {}
 end
 redis.call('HSET', key, 'alerted', 1)
@@ -111,7 +114,7 @@ func (m *ReadVolumeMonitor) record(ctx context.Context, user string, credential 
 
 	slot := m.now().Unix() / int64(readVolumeWindow/time.Second)
 	alert, err := recordReadVolume.Run(ctx, m.redis, []string{"mul:api:read-volume:" + user},
-		slot, bytes, int64(readVolumeTTL/time.Second), readVolumeMinBytes, readVolumeMinReads, readVolumeBaselineMultiple).Int64Slice()
+		slot, bytes, int64(readVolumeTTL/time.Second), readVolumeMinBytes, readVolumeMinReads, readVolumeBaselineMultiple, readVolumeAbsoluteBytes).Int64Slice()
 	if err != nil || len(alert) == 0 {
 		return
 	}
