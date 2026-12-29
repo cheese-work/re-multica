@@ -417,12 +417,34 @@ try {
     }
   }
 
+  // Owner-approved once for PR #393's simbox checkout guard. Any other PR adding
+  // this receipt fails here: an ordinary exemption would otherwise spend the grant.
+  const simboxGrantPath = "fork-features/size-exemptions/rc-971-simbox-guard.json";
+  const simboxGrant = addedReceipts.find(([path]) => path === simboxGrantPath)?.[1];
+  if (simboxGrant) {
+    const title = /^feat\(guards\): .+ \(RC-971\)(?: \[(?:squash|merge)\])?$/;
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (!title.test(process.env.PR_TITLE ?? "") || pr?.number !== 393 || pr.base?.ref !== "main") {
+      throw new Error("RC-971 grant is restricted to simbox guard PR #393 into main");
+    }
+    if (simboxGrant.approval !== "01a2bd7b-c01a-731c-a46b-bc14c0aa12cb" ||
+        addedReceipts.length !== 1 || simboxGrant.lines !== debtIncrease || size <= 0 || size > 21 || changed) {
+      throw new Error("RC-971 requires one approved receipt for the measured debt and 1–21 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", simboxGrantPath)) {
+      throw new Error("RC-971 grant is already spent");
+    }
+  }
+
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
   const rc1114Grant = customRolesGrant({ main, ancestor, head, addedReceipts, size, debtIncrease, changed });
   if (slice1Grant) {
     console.log("RC-422 one-time owner-approved model connections Slice 1 receipt (3,000-line maximum); independent review required.");
   } else if (sandboxGrant) {
     console.log("RC-719 one-time owner-approved receipt for this PR (300-line maximum); independent review required.");
+  } else if (simboxGrant) {
+    console.log("RC-971 one-time owner-approved PR #393 receipt (21-line maximum); independent review required.");
   } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant && !rc1114Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
