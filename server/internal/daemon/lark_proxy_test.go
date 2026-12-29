@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,6 +28,29 @@ import (
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
+
+func offlineStubLarkInstaller(binPath string) *larkCLIInstaller {
+	return &larkCLIInstaller{
+		goos:   "darwin",
+		goarch: "arm64",
+		manifest: larkCLIManifest{
+			Version:    "1.0.101",
+			MinVersion: "1.0.0",
+		},
+		cacheDir: func() (string, error) { return "", errors.New("offline") },
+		probeBinary: func(context.Context, string) (string, error) {
+			return "v1.0.101", nil
+		},
+		lookPath: func(string) (string, error) {
+			if binPath == "" {
+				return "", errors.New("not found")
+			}
+			return binPath, nil
+		},
+		getenv: func(string) string { return "" },
+		now:    time.Now,
+	}
+}
 
 func newLarkProxyHTTPClient(t *testing.T, proxyAddr, caPath string) *http.Client {
 	return newLarkProxyHTTPClientWithClock(t, proxyAddr, caPath, nil)
@@ -60,7 +84,11 @@ func TestDaemonLarkProxy_LazyStartMultiUserIsolationAndCertRotation(t *testing.T
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"auth":"` + r.Header.Get("Authorization") + `","target":"` + r.Header.Get(connectedapps.HeaderLarkProxyTarget) + `"}`))
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"auth":        r.Header.Get("Authorization"),
+			"target":      r.Header.Get(connectedapps.HeaderLarkProxyTarget),
+			"auth_header": r.Header.Get(connectedapps.HeaderLarkProxyAuthHeader),
+		})
 	}))
 	defer upstream.Close()
 
@@ -131,6 +159,28 @@ func TestDaemonLarkProxy_LazyStartMultiUserIsolationAndCertRotation(t *testing.T
 	if code, body, err := callLark(clientB, "open.larksuite.com", bindB.PlaceholderToken); err != nil || code != 200 || !strings.Contains(body, "Bearer gw-tok-b") {
 		t.Fatalf("task B call = (%d, %q, %v), want 200 with gw-tok-b", code, body, err)
 	}
+	mcpReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://mcp.feishu.cn/mcp", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpReq.Header.Set(hdrLarkMCPUAT, bindA.PlaceholderToken)
+	mcpResp, err := clientA.Do(mcpReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forwarded map[string]string
+	decodeErr := json.NewDecoder(mcpResp.Body).Decode(&forwarded)
+	mcpResp.Body.Close()
+	if decodeErr != nil || mcpResp.StatusCode != http.StatusOK || forwarded["auth"] != "Bearer gw-tok-a" ||
+		forwarded["target"] != "https://mcp.feishu.cn" || forwarded["auth_header"] != hdrLarkMCPUAT {
+		t.Fatalf("MCP request did not forward through task A: status=%d, decode error=%v", mcpResp.StatusCode, decodeErr)
+	}
+
+	rec := httptest.NewRecorder()
+	proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("non-CONNECT request got %d, want 405", rec.Code)
+	}
 	// SSRF host must be rejected.
 	if _, _, err := callLark(clientA, "evil.example.com", bindA.PlaceholderToken); err == nil {
 		t.Fatal("non-allowlisted CONNECT host must fail")
@@ -194,6 +244,11 @@ func TestDaemonLarkProxy_LazyStartMultiUserIsolationAndCertRotation(t *testing.T
 	clientD.CloseIdleConnections()
 	if code, body, err := callLark(clientD, "open.feishu.cn", bindD.PlaceholderToken); err != nil || code != 200 || !strings.Contains(body, "Bearer gw-tok-d") {
 		t.Fatalf("clientD reconnect after CA promotion = (%d, %q, %v), want 200 with gw-tok-d", code, body, err)
+	}
+
+	proxy.Close()
+	if _, _, err := callLark(clientD, "open.feishu.cn", bindD.PlaceholderToken); err == nil {
+		t.Fatal("active client's tunnel must close when the daemon proxy shuts down")
 	}
 }
 
