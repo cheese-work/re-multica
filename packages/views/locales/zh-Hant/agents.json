@@ -1196,7 +1196,7 @@
     "now": "現在",
     "handoff": "{{time}} 交接",
     "no_note": "{{name}} 沒有留下交接說明。",
-    "empty": "本次執行沒有使用 Skill、工具或外掛。",
+    "empty": "沒有可顯示的 Skill、工具或外掛使用記錄。",
     "not_started": "本次執行尚未開始",
     "not_found": "找不到這次執行",
     "not_found_hint": "它可能已不存在，或者你無權存取它的任務。",

@@ -1,4 +1,4 @@
-import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import type { AgentSkillRef, AgentTask, TimelineEntry } from "@multica/core/types";
 import { buildSteps, type TraceCallStep } from "../common/task-transcript/build-steps";
 import type { TimelineItem } from "../common/task-transcript";
 
@@ -102,6 +102,15 @@ export interface TimelineRow {
 export const slugOf = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/-multica(-\d+)?$/, "");
 
+/** The trace names skills by slug, so a shared slug cannot identify one assignment. */
+export function readableAssignedSkillNames(skills: readonly AgentSkillRef[], projection?: ReadonlyMap<string, string>): string[] {
+  return skills.filter((skill) => {
+    if (skill.enabled === false || skill.restricted || (projection && projection.get(skill.id) !== skill.name)) return false;
+    const slug = slugOf(skill.name);
+    return !!slug && !skills.some((other) => other !== skill && slugOf(other.name) === slug);
+  }).map(({ name }) => name);
+}
+
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const WRITES = new Set(["write", "edit", "multiedit"]);
 
@@ -137,11 +146,9 @@ export interface TimelineRows {
 export interface TimelineAssignments {
   skills: string[];
   servers: string[];
-  /** Limit skill rows and the in-flight label to the supplied skill names. */
-  assignedSkillsOnly?: boolean;
 }
 
-/** One row per assigned skill and server, used or not, and per other one the runs used. */
+/** One row per readable assigned skill, assigned server and other server the runs used. */
 export function timelineRows(
   segments: RunSegment[],
   itemsByRun: ReadonlyMap<string, TimelineItem[]>,
@@ -176,7 +183,7 @@ export function timelineRows(
       const { skills: usedSkills, server } = callUses(step);
       const used = [
         ...usedSkills
-          .filter((name) => !assigned.assignedSkillsOnly || skills.has(slugOf(name)))
+          .filter((name) => skills.has(slugOf(name)))
           .map((name) => add(skills, name, { start, width: end - start })),
         add(servers, server, { start, width: end - start }),
       ].filter((row) => row !== null);

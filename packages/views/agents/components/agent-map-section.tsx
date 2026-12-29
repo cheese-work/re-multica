@@ -17,7 +17,7 @@ import { ObjectPanelShownContext, ObjectSection } from "../../layout/object-page
 import { AppLink } from "../../navigation";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import { availabilityConfig } from "../presence";
-import { runChain, runTimelineSearch, slugOf, type TimelineAssignments, type TimelineRow } from "../run-timeline";
+import { readableAssignedSkillNames, runChain, runTimelineSearch, slugOf, type TimelineAssignments, type TimelineRow } from "../run-timeline";
 import { useRunLog } from "../use-run-log";
 import { useListedOrder } from "./agent-runtime-place";
 import { AgentSkillsSection } from "./agent-skills-section";
@@ -91,7 +91,7 @@ export function AgentMapSection({
 }) {
   const { t } = useT("agents");
   const paths = useWorkspacePaths();
-  const { data: use, isError, isPending } = useQuery(agentToolUseOptions(useWorkspaceId(), agent.id));
+  const { data: use, isError, isPending } = useQuery(agentToolUseOptions(useWorkspaceId(), agent.id, agent.skills));
   const { data: assigned = [] } = useQuery(agentMcpServersOptions(agent.id));
   const [adding, setAdding] = useState(false);
   // The properties panel lists the model too, so only one of the two shows it.
@@ -113,16 +113,9 @@ export function AgentMapSection({
   ];
   // The tool-use response lists readable assignments even before the first completed run.
   const readableSkills = new Map((isError ? [] : use?.skills ?? []).map(({ id, name }) => [id, name]));
-  const liveSkillNames = assignedSkills.filter((item) => {
-    if (item.paused || item.restricted || readableSkills.get(item.key) !== item.name) return false;
-    // A trace identifies skills by slug. A shared slug cannot identify one assignment.
-    const slug = slugOf(item.name);
-    return !!slug && !assignedSkills.some((other) => other !== item && slugOf(other.name) === slug);
-  }).map(({ name }) => name);
   const live = useLiveRun(agent, {
-    skills: liveSkillNames,
+    skills: readableAssignedSkillNames(agent.skills, readableSkills),
     servers: assignedTools.filter(({ paused }) => !paused).map(({ name }) => name),
-    assignedSkillsOnly: true,
   });
   const skills = live ? liveItems(assignedSkills, live.rows.skills, live.rows.hidden, true) : assignedSkills;
   const tools = live ? liveItems(assignedTools, live.rows.servers, live.rows.hidden) : assignedTools;

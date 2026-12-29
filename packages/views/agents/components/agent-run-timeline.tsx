@@ -29,6 +29,7 @@ import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import {
   handoffNotes,
+  readableAssignedSkillNames,
   runChain,
   timeAt,
   wasHandedOver,
@@ -92,7 +93,7 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
   const comments = useQuery(issueTimelineOptions(issue.id));
   const { data: servers = [] } = useQuery({ ...agentMcpServersOptions(agent.id), enabled: canEdit });
   const { live, now, segments, rows, durationMs, failed, loaded, retry } = useRunLog(chain, {
-    skills: agent.skills.filter(({ enabled }) => enabled !== false).map(({ name }) => name),
+    skills: readableAssignedSkillNames(agent.skills),
     servers: servers.filter(({ enabled }) => enabled !== false).map(({ name }) => name),
   });
   const duration = formatDurationMs(durationMs);
