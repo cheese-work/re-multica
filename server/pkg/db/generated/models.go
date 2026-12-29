@@ -591,6 +591,12 @@ type BrowserPush struct {
 	Classic        bool               `json:"classic"`
 }
 
+type BrowserPushReceipt struct {
+	CardID         pgtype.UUID        `json:"card_id"`
+	EndpointDigest []byte             `json:"endpoint_digest"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
 type BurnDecision struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	At          pgtype.Timestamptz `json:"at"`
