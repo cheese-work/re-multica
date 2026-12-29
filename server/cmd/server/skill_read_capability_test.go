@@ -112,6 +112,7 @@ func TestSkillReadCredentialParity(t *testing.T) {
 func TestSkillReadRoutesUseCapabilityMiddleware(t *testing.T) {
 	router, _ := NewRouterWithOptions(nil, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 	expected := map[string]bool{
+		"/api/agents/{id}/skills":             false,
 		"/api/skills":                         false,
 		"/api/skills/{id}":                    false,
 		"/api/skills/{id}/files":              false,

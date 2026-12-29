@@ -1390,22 +1390,13 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Batch-load skills for all agents to avoid N+1.
-	skillRows, err := h.Queries.ListAgentSkillsByWorkspace(r.Context(), parseUUID(workspaceID))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
-		return
-	}
-	skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
-		return
-	}
-	skillMap := map[string][]AgentSkillSummary{}
-	for _, row := range skillRows {
-		agentID := uuidToString(row.AgentID)
-		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
-		skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
+	var skillMap map[string][]AgentSkillSummary
+	if skillReadAllowed(member.Role) {
+		skillMap, err = h.listAgentSkillSummaries(r, member.WorkspaceID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load agent skills")
+			return
+		}
 	}
 
 	// mcp_config still uses the workspace-level always-redact setting and
@@ -3008,12 +2999,35 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// listAgentSkillSummaries batch-loads the summaries for the agent list.
+func (h *Handler) listAgentSkillSummaries(r *http.Request, workspaceID pgtype.UUID) (map[string][]AgentSkillSummary, error) {
+	skillRows, err := h.Queries.ListAgentSkillsByWorkspace(r.Context(), workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	viewer, err := h.skillViewerFor(r, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	skills := make(map[string][]AgentSkillSummary)
+	for _, row := range skillRows {
+		agentID := uuidToString(row.AgentID)
+		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
+		skills[agentID] = append(skills[agentID], agentSkillSummaryFor(viewer, access, row.Name, row.Description, row.Enabled))
+	}
+	return skills, nil
+}
+
 // attachAgentSkills populates resp.Skills from the agent_skill junction
 // table for the given agent, as the request may see them (see
 // agentSkillSummaryFor). agentToResponse zeros the field;
 // mutation handlers that don't refresh it would otherwise serve a misleading
 // empty array on every successful response (#3459).
 func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentID pgtype.UUID) error {
+	workspaceID := parseUUID(resp.WorkspaceID)
+	if !h.canReadSkillSetup(r, workspaceID) {
+		return nil
+	}
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agentID)
 	if err != nil {
 		return err
@@ -3021,7 +3035,7 @@ func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentI
 	if len(skills) == 0 {
 		return nil
 	}
-	viewer, err := h.skillViewerFor(r, parseUUID(resp.WorkspaceID))
+	viewer, err := h.skillViewerFor(r, workspaceID)
 	if err != nil {
 		return err
 	}
