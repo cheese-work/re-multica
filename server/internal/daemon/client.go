@@ -554,6 +554,7 @@ var errStartClaimRejected = errors.New("task start claim rejected")
 // the run. Older servers omit both fields.
 type startTaskResult struct {
 	SupplementNegotiated bool
+	ModelConnection      bool
 	// ProgressPublished means the server announced the launch itself.
 	ProgressPublished bool
 }
@@ -572,6 +573,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 			SupplementCapability     string `json:"supplement_capability"`
 			ProcessCleanupCapability string `json:"process_cleanup_capability"`
 			StartProgressPublished   bool   `json:"start_progress_published"`
+			ModelConnection          bool   `json:"model_connection"`
 		}
 		// Empty acknowledgements start the task without negotiating supplements.
 		// Invalid JSON fails without retrying; transport read failures can retry.
@@ -583,6 +585,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 		started = startTaskResult{
 			SupplementNegotiated: response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1,
 			ProgressPublished:    response.StartProgressPublished,
+			ModelConnection:      response.ModelConnection,
 		}
 		if slices.Contains(capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1) && response.ProcessCleanupCapability != protocol.DaemonCapabilityMuseAppProcessCleanupV1 {
 			return fmt.Errorf("%w: Muse app requires server support for remote execution cleanup; upgrade the Multica server before using this runtime", errInvalidResponseBody)

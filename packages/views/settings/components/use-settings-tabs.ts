@@ -258,6 +258,7 @@ export function useVisibleSettingsTabs({
                 t(($) => $.page.tabs.channels),
                 MessagesSquare,
               ),
+              entry("model-connections", t(($) => $.model_connections.title), Zap, { adminOnly: true }),
               entry("mcp", t(($) => $.page.tabs.mcp), Server, {
                 adminOnly: true,
               }),

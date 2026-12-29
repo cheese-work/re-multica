@@ -108,11 +108,15 @@ func TestRoleBaseline(t *testing.T) {
 // for the capability check in Go.
 var roleDataLines = map[string]string{
 	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
+	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
+
+// Anthropic's message field is input to protocol validation, independent of workspace authorization.
+const anthropicMessageField = `"messages": {"role", "content"},`
 
 func rolePolicyLines(path, data string) map[string]int {
 	lines := roleLines(data)
@@ -186,6 +190,17 @@ func TestRoleScannerRoleDataLines(t *testing.T) {
 		if !reflect.DeepEqual(rolePolicyLines(path, data+"\n"+policy), roleLines(policy)) {
 			t.Errorf("role data hid a role decision in %s", path)
 		}
+	}
+}
+
+func TestAnthropicMessageFieldDoesNotMaskMembership(t *testing.T) {
+	path := "server/internal/modelconnection/proxy.go"
+	policy := `if m.Role == "admin" {}`
+	if !reflect.DeepEqual(rolePolicyLines(path, anthropicMessageField+"\n"+policy), roleLines(policy)) {
+		t.Fatal("Anthropic field exception masked a membership decision")
+	}
+	if len(rolePolicyLines("server/internal/modelconnection/other.go", anthropicMessageField)) != 1 {
+		t.Fatal("Anthropic field exception leaked to another file")
 	}
 }
 
