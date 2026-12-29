@@ -34,8 +34,26 @@ func startProposalMCP(t *testing.T, task Task, status int, reply string) (string
 	if err != nil {
 		t.Fatalf("build proposal tool: %v", err)
 	}
-	url, unbind := bindTestLocalMCP(t, task.ID, agentProposalMCPServer, "task/"+pluginHookToolsDigest(tools), handler)
+	url, unbind := bindTestProposalMCP(t, task.ID, tools, handler)
 	return url, &got, &logs, unbind
+}
+
+func bindTestProposalMCP(t *testing.T, taskID string, tools []PluginHookTool, handler http.Handler) (string, func()) {
+	t.Helper()
+	proxy := newDaemonSessionMCPProxy(true, nil)
+	t.Cleanup(proxy.Close)
+	addr, slot, err := proxy.AcquireFreshSlot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := "task/" + pluginHookToolsDigest(tools)
+	unbind, err := proxy.BindTurn(t.Context(), slot, taskID, map[string]sessionMCPRoute{
+		route: {kind: sessionMCPRouteHandler, serverName: agentProposalMCPServer, handler: handler},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "http://" + addr + "/s/" + slot + "/" + route, unbind
 }
 
 func postMCP(t *testing.T, url, body string) map[string]any {
@@ -177,7 +195,7 @@ func TestProposeAgentUpdateHandlerServesASessionProxyRoute(t *testing.T) {
 	if err != nil || handler == nil || len(tools) != 1 || tools[0].Name != proposeAgentUpdateTool {
 		t.Fatalf("handler=%v tools=%v err=%v", handler, tools, err)
 	}
-	url, _ := bindTestLocalMCP(t, proposalTask().ID, agentProposalMCPServer, "task/"+pluginHookToolsDigest(tools), handler)
+	url, _ := bindTestProposalMCP(t, proposalTask().ID, tools, handler)
 
 	initialize := postMCP(t, url, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
 	info, _ := initialize["result"].(map[string]any)["serverInfo"].(map[string]any)
