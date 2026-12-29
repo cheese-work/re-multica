@@ -84,8 +84,8 @@ func checkManagedGHReady(args []string, prefix ...string) error {
 var readyRepo = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
 var readySHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
-// Recognize a revocation before applying the stricter PASS format.
-var readyVerdict = regexp.MustCompile(`^(.+) reviewed ([a-f0-9]{40})\b(.*)$`)
+// Recognize revocations by SHA prefix before requiring the full head for PASS.
+var readyVerdict = regexp.MustCompile(`^(.+) reviewed (\x60[a-f0-9]{4,40}\x60|[a-f0-9]{4,40}\b)(.*)$`)
 var readyReviewer = regexp.MustCompile(`^(ReviewMan|Captain Lead|DevPool) \(([^)]+)\)$`)
 var readyBase = regexp.MustCompile(`(?m)^Base: \x60?([a-f0-9]{40})\b`)
 var readyAttribution = regexp.MustCompile(`Reviewer: ([^\n(·]+) \(([^\n)]+)\) · Author: ([^\n(·]+) \(([^\n)]+)\)`)
@@ -225,12 +225,12 @@ func (p readyPR) passed() bool {
 		}
 		header, body, _ := strings.Cut(comment.Body, "\n")
 		verdict := readyVerdict.FindStringSubmatch(strings.TrimSpace(header))
-		if verdict == nil || verdict[2] != p.HeadRefOid {
+		if verdict == nil || !strings.HasPrefix(p.HeadRefOid, strings.Trim(verdict[2], "`")) {
 			continue
 		}
 		reviewer := readyReviewer.FindStringSubmatch(verdict[1])
 		base := readyBase.FindAllStringSubmatch(body, 2)
-		if strings.TrimSpace(verdict[3]) != ": PASS" || reviewer == nil ||
+		if verdict[2] != p.HeadRefOid || strings.TrimSpace(verdict[3]) != ": PASS" || reviewer == nil ||
 			len(base) != 1 || base[0][1] != p.BaseRefOid || comment.CreatedAt.IsZero() {
 			return false
 		}
