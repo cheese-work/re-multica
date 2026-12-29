@@ -62,6 +62,22 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 	return string(got.out), runErr
 }
 
+func TestPrintSkillImportReceipt(t *testing.T) {
+	cmd := newSkillImportTestCmd()
+	if err := cmd.Flags().Set("output", "table"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureStdout(t, func() error {
+		return printSkillImportResult(cmd, map[string]any{
+			"status": "created",
+			"skill":  map[string]any{"id": "skill-123", "revision": 1},
+		})
+	})
+	if err != nil || out != "Skill imported: skill-123\n" {
+		t.Fatalf("output = %q, error = %v", out, err)
+	}
+}
+
 func TestRunSkillImportJsonTreatsDuplicateAsConflictResult(t *testing.T) {
 	redirectTestHome(t, t.TempDir())
 	t.Setenv("MULTICA_TOKEN", "test-token")
