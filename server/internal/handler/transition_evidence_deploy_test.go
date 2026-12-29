@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -262,5 +263,31 @@ func TestTransitionEvidenceClassificationAndChecksStayInRepository(t *testing.T)
 	e.sweep()
 	if e.ancestry.classified != 1 || e.ancestry.calls != 1 {
 		t.Fatalf("classifications = %d, deployment lookups = %d, want 1 each", e.ancestry.classified, e.ancestry.calls)
+	}
+}
+
+func TestTransitionEvidenceSharesOneDeploymentCheckWithWakeup(t *testing.T) {
+	e := newEvidenceTest(t)
+	issue := deployTestIssue(t, "evidence and deployed wakeup")
+	waited, mergeWaited := e.mergedPR(issue, "pipeline")
+	evidence, mergeEvidence := e.mergedPR(e.issue(), "pipeline")
+	deployedWaitForTest(t, issue, seededReadyAgentID(t))
+	mergeWaited()
+	mergeEvidence()
+	e.record(waited, "waited-sha")
+	e.record(evidence, "evidence-sha")
+
+	rows, err := testHandler.Queries.ListStaleDeploymentChecks(t.Context(), pgtype.Timestamptz{Time: time.Now(), Valid: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repos []string
+	for _, row := range rows {
+		if row.RepoName == waited || row.RepoName == evidence {
+			repos = append(repos, row.RepoName)
+		}
+	}
+	if len(repos) != 2 || repos[0] != waited || repos[1] != evidence {
+		t.Fatalf("deployment checks = %v, want [%s %s]", repos, waited, evidence)
 	}
 }

@@ -38,7 +38,7 @@ func (h *Handler) checkDeployments(ctx context.Context) error {
 	}
 	sweep := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	for {
-		batch, err := h.listDeploymentChecks(ctx, sweep)
+		batch, err := h.Queries.ListStaleDeploymentChecks(ctx, sweep)
 		if err != nil {
 			return err
 		}
@@ -59,20 +59,6 @@ func (h *Handler) checkDeployments(ctx context.Context) error {
 			}
 		}
 	}
-}
-
-// listDeploymentChecks is the next batch of stale answers: those a wait or a
-// held merge needs, then those the transition evidence gate reads (RC-342).
-func (h *Handler) listDeploymentChecks(ctx context.Context, sweep pgtype.Timestamptz) ([]db.ListStaleDeploymentChecksRow, error) {
-	batch, err := h.Queries.ListStaleDeploymentChecks(ctx, sweep)
-	if err != nil || len(batch) > 0 {
-		return batch, err
-	}
-	gated, err := h.Queries.ListStaleAcceptanceDeploymentChecks(ctx, sweep)
-	for _, row := range gated {
-		batch = append(batch, db.ListStaleDeploymentChecksRow(row))
-	}
-	return batch, err
 }
 
 // recordDeliveryClass stores what a just-merged pull request still needs before

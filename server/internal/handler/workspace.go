@@ -547,11 +547,7 @@ func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
 		normalized = append(normalized, repo)
 	}
 
-	out, err := json.Marshal(normalized)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return json.Marshal(normalized)
 }
 
 // workspaceQuietHours is what an autopilot without quiet hours of its own gets
@@ -610,21 +606,18 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			quietBefore = &quiet
 		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
-			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := transitiongate.ValidateSetting(incoming[transitiongate.SettingKey]); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := util.ValidateAskGuardSetting(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := service.ValidateWorkspaceAutomationSettings(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
+			for _, validate := range []func(map[string]any) error{
+				validateAgentGitIdentityModeSetting,
+				func(settings map[string]any) error {
+					return transitiongate.ValidateSetting(settings[transitiongate.SettingKey])
+				},
+				util.ValidateAskGuardSetting,
+				service.ValidateWorkspaceAutomationSettings,
+			} {
+				if err := validate(incoming); err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
 			}
 			dispatchRaw, _ := json.Marshal(map[string]any{"dispatch": incoming["dispatch"]})
 			if _, err := service.ParseDispatchPolicy(dispatchRaw); err != nil {

@@ -119,7 +119,8 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 	if !s.Gated(to) {
 		return nil
 	}
-	if slices.Contains(s.DecisionStatuses, to) {
+	decision := slices.Contains(s.DecisionStatuses, to)
+	if decision {
 		switch kind {
 		case "":
 			return reject("decision_kind_required", to, "a decision must declare its kind",
@@ -130,9 +131,8 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 	}
 	// A decision is about a candidate under review; acceptance is about what
 	// merged and, for GitHub, reached its users.
-	accepting := !slices.Contains(s.DecisionStatuses, to)
 	var linked, merged bool
-	if accepting {
+	if !decision {
 		if linked, merged, err = checkAccepted(ctx, q, issueID, to, s); err != nil {
 			return err
 		}
@@ -143,7 +143,7 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 			return nil
 		}
 	}
-	cands, haveLink, outsideScope, err := candidates(ctx, q, issueID, !accepting, s)
+	cands, haveLink, outsideScope, err := candidates(ctx, q, issueID, decision, s)
 	if err != nil {
 		return err
 	}
@@ -155,13 +155,10 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 			return r
 		}
 	}
-	if len(cands) == 0 && !merged {
-		if accepting && !linked && !haveLink {
-			return nil
-		}
+	if len(cands) == 0 && !merged && (decision || linked || haveLink) {
 		return missingCandidate(to)
 	}
-	if !accepting && kind == "gate2_preview" {
+	if decision && kind == "gate2_preview" {
 		return checkPreview(ctx, q, workspaceID, issueID, to, cands)
 	}
 	return nil

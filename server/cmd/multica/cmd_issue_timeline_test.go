@@ -367,11 +367,11 @@ func TestRunIssueTimelineSilentWhenNotTruncated(t *testing.T) {
 }
 
 func TestClipTimelineText(t *testing.T) {
-	if got := clipTimelineText("短", 10); got != "短" {
+	if got := clipConsoleText("短", 10); got != "短" {
 		t.Fatalf("clip short = %q", got)
 	}
 	// Clipping counts runes, not bytes, so multi-byte text is not cut mid-character.
-	if got := clipTimelineText("一二三四五六七八九十", 5); got != "一二..." {
+	if got := clipConsoleText("一二三四五六七八九十", 5); got != "一二..." {
 		t.Fatalf("clip multibyte = %q, want 一二...", got)
 	}
 }

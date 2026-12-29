@@ -176,66 +176,6 @@ func (q *Queries) ListAcceptancePullRequests(ctx context.Context, issueID pgtype
 	return items, nil
 }
 
-const listStaleAcceptanceDeploymentChecks = `-- name: ListStaleAcceptanceDeploymentChecks :many
-SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,
-    COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)::timestamptz AS checked_at
-FROM workspace w
-JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged' AND pr.delivery_class IN ('pipeline', 'live')
-JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
-    AND st.repo_name = lower(pr.repo_name) AND st.environment = 'live'
-WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
-    AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
-        lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
-    AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
-        WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
-    AND (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
-    AND COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz) < $1::timestamptz
-ORDER BY checked_at
-LIMIT 50
-`
-
-type ListStaleAcceptanceDeploymentChecksRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	InstallationID int64              `json:"installation_id"`
-	RepoOwner      string             `json:"repo_owner"`
-	RepoName       string             `json:"repo_name"`
-	PrNumber       int32              `json:"pr_number"`
-	Environment    string             `json:"environment"`
-	Sha            string             `json:"sha"`
-	CheckedAt      pgtype.Timestamptz `json:"checked_at"`
-}
-
-// ListStaleDeploymentChecks for the gate: merged pipeline and live pull requests
-// of open issues in gated workspaces, whether or not anything waits on them.
-func (q *Queries) ListStaleAcceptanceDeploymentChecks(ctx context.Context, sweepStartedAt pgtype.Timestamptz) ([]ListStaleAcceptanceDeploymentChecksRow, error) {
-	rows, err := q.db.Query(ctx, listStaleAcceptanceDeploymentChecks, sweepStartedAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListStaleAcceptanceDeploymentChecksRow{}
-	for rows.Next() {
-		var i ListStaleAcceptanceDeploymentChecksRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.InstallationID,
-			&i.RepoOwner,
-			&i.RepoName,
-			&i.PrNumber,
-			&i.Environment,
-			&i.Sha,
-			&i.CheckedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const setPullRequestDeliveryClass = `-- name: SetPullRequestDeliveryClass :exec
 
 UPDATE github_pull_request
