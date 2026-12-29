@@ -2395,7 +2395,12 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 			return
 		}
-		if !h.requireWorkspaceCapability(w, r, workspaceID, capability.AgentManageAny) {
+		member, ok := h.requireWorkspaceMember(w, r, workspaceID, "agent not found")
+		if !ok {
+			return
+		}
+		if !capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true}) {
+			writeError(w, http.StatusForbidden, workspaceManagerOnlyMessage)
 			return
 		}
 		params.MayReadRestrictedToolDetails = pgtype.Bool{Bool: *req.MayReadRestrictedToolDetails, Valid: true}
