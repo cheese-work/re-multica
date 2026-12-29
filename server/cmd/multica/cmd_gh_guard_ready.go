@@ -22,11 +22,9 @@ import (
 const readyCommand = "gh pr ready <number> -R <owner>/<repo>"
 
 func checkDraftCommand(call prtitle.Call, args []string) error {
-	if call.Command == "create" && !call.Help {
-		draft, _ := call.Flag("draft")
-		if on, _ := strconv.ParseBool(draft); !on {
-			return errors.New("agents must open pull requests in draft with gh pr create --draft")
-		}
+	draft, _ := call.Flag("draft")
+	if on, _ := strconv.ParseBool(draft); call.Command == "create" && !call.Help && !on {
+		return errors.New("agents must open pull requests in draft with gh pr create --draft")
 	}
 	method, endpoint, _ := upstreampr.ParseAPI(args)
 	parsed, err := url.Parse(endpoint)
@@ -35,14 +33,10 @@ func checkDraftCommand(call prtitle.Call, args []string) error {
 	}
 	apiPath := path.Clean("/" + strings.ToLower(parsed.Path))
 	switch {
-	case path.Base(apiPath) == "ready_for_review" || path.Base(apiPath) == "ready-for-review":
-		if method != "GET" && method != "HEAD" {
-			return fmt.Errorf("use %s for the readiness check", readyCommand)
-		}
-	case strings.HasSuffix(apiPath, "/pulls") && strings.Contains(apiPath, "/repos/"):
-		if method == "POST" {
-			return errors.New("open draft pull requests with gh pr create --draft")
-		}
+	case method != "GET" && method != "HEAD" && (path.Base(apiPath) == "ready_for_review" || path.Base(apiPath) == "ready-for-review"):
+		return fmt.Errorf("use %s for the readiness check", readyCommand)
+	case method == "POST" && strings.HasSuffix(apiPath, "/pulls") && strings.Contains(apiPath, "/repos/"):
+		return errors.New("open draft pull requests with gh pr create --draft")
 	case apiPath == "/graphql" || apiPath == "/api/graphql" || apiPath == "/api/v3/graphql":
 		fields, ok := ghGraphQLFields(args)
 		query := fields["query"]
@@ -89,8 +83,14 @@ func checkManagedGHReady(args []string, prefix ...string) error {
 
 var readyRepo = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
 var readySHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
-var readyVerdict = regexp.MustCompile(`^(ReviewMan|Captain Lead) \(([^)]+)\) reviewed ([a-f0-9]{40}): (PASS|CHANGES NEEDED)[ \t]*$`)
-var readyAttribution = regexp.MustCompile(`(?m)Reviewer: ([^\n(]+) \((OpenAI|Anthropic|Google)(?:, [^\n)]+)?\) · Author: ([^\n(]+) \((OpenAI|Anthropic|Google)(?:, [^\n)]+)?\)`)
+
+// Recognize a revocation before applying the stricter PASS format.
+var readyVerdict = regexp.MustCompile(`^(.+) reviewed ([a-f0-9]{40})\b(.*)$`)
+var readyReviewer = regexp.MustCompile(`^(ReviewMan|Captain Lead|DevPool) \(([^)]+)\)$`)
+var readyBase = regexp.MustCompile(`(?m)^Base: \x60?([a-f0-9]{40})\b`)
+var readyAttribution = regexp.MustCompile(`Reviewer: ([^\n(·]+) \(([^\n)]+)\) · Author: ([^\n(·]+) \(([^\n)]+)\)`)
+var readyLab = regexp.MustCompile(`(?i)\b(?:OpenAI|Anthropic|Google)\b`)
+var readyCleanSession = regexp.MustCompile(`(?im)(?:^| · )same lab, clean session\b`)
 
 const readyQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
  nameWithOwner pullRequest(number:$n){number isDraft state headRefOid baseRefOid mergeable
@@ -111,7 +111,6 @@ func (p readyPage[T]) complete() bool {
 	return p.PageInfo.HasNextPage != nil && !*p.PageInfo.HasNextPage && p.Nodes != nil
 }
 
-// readyComment carries the shared-app verdict format used by the review workflow.
 type readyComment struct {
 	Author struct {
 		Login    string
@@ -208,7 +207,7 @@ func (p readyPR) readiness() error {
 		return errors.New("Multica requires green CI on the current head")
 	}
 	if !p.passed() {
-		return errors.New("Multica requires a current cross-lab PASS on this head and base")
+		return errors.New("Multica requires a current cross-lab PASS or a same-lab clean-session PASS on this head and base")
 	}
 	return nil
 }
@@ -226,12 +225,13 @@ func (p readyPR) passed() bool {
 		}
 		header, body, _ := strings.Cut(comment.Body, "\n")
 		verdict := readyVerdict.FindStringSubmatch(strings.TrimSpace(header))
-		if verdict == nil || verdict[3] != p.HeadRefOid {
+		if verdict == nil || verdict[2] != p.HeadRefOid {
 			continue
 		}
-		base, _, _ := strings.Cut(body, " ·")
-		base, _, _ = strings.Cut(base, "\n")
-		if verdict[4] != "PASS" || strings.TrimSpace(base) != "Base: "+p.BaseRefOid || comment.CreatedAt.IsZero() {
+		reviewer := readyReviewer.FindStringSubmatch(verdict[1])
+		base := readyBase.FindAllStringSubmatch(body, 2)
+		if strings.TrimSpace(verdict[3]) != ": PASS" || reviewer == nil ||
+			len(base) != 1 || base[0][1] != p.BaseRefOid || comment.CreatedAt.IsZero() {
 			return false
 		}
 		for _, event := range p.TimelineItems.Nodes {
@@ -240,13 +240,16 @@ func (p readyPR) passed() bool {
 			}
 		}
 		attribution := readyAttribution.FindStringSubmatch(body)
-		app, _, _ := strings.Cut(verdict[2], " ")
+		app, _, _ := strings.Cut(reviewer[2], " ")
 		if app == "agy" {
 			app = "antigravity"
 		}
-		if attribution == nil || strings.TrimSpace(attribution[1]) != verdict[1] ||
-			strings.TrimSpace(attribution[3]) == verdict[1] || attribution[2] == attribution[4] ||
-			agentreview.LabForProvider(app) != strings.ToLower(attribution[2]) {
+		if attribution == nil || strings.TrimSpace(attribution[1]) != reviewer[1] || strings.TrimSpace(attribution[3]) == reviewer[1] {
+			return false
+		}
+		reviewerLabs, authorLabs := readyLab.FindAllString(attribution[2], 2), readyLab.FindAllString(attribution[4], 2)
+		if len(reviewerLabs) != 1 || len(authorLabs) != 1 || agentreview.LabForProvider(app) != strings.ToLower(reviewerLabs[0]) ||
+			(strings.EqualFold(reviewerLabs[0], authorLabs[0]) && !readyCleanSession.MatchString(body)) {
 			return false
 		}
 		for _, node := range p.Commits.Nodes {
