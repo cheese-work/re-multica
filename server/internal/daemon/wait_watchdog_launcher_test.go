@@ -36,12 +36,16 @@ func TestPollingCommandQuotedLauncherHeredoc(t *testing.T) {
 }
 
 func TestPollingCommandRecordedHeredocLauncher(t *testing.T) {
-	command, err := os.ReadFile("testdata/quoted-heredoc.command")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reason := PollingCommand(string(command)); reason != "" {
-		t.Fatalf("recorded heredoc data refused: %s", reason)
+	for _, fixture := range []string{"quoted-heredoc.command", "rc921-heredoc.command"} {
+		t.Run(fixture, func(t *testing.T) {
+			command, err := os.ReadFile("testdata/" + fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reason := PollingCommand(string(command)); reason != "" {
+				t.Fatalf("recorded heredoc data refused: %s", reason)
+			}
+		})
 	}
 }
 
