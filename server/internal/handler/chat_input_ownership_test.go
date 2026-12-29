@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -220,17 +221,14 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 	`, t2); err != nil {
 		t.Fatalf("age B dispatch for reclaim: %v", err)
 	}
-	reclaimed, err := testHandler.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-		RuntimeID:          parseUUID(runtimeID),
-		ClaimRecoverySecs:  0,
+	reclaimed, err := testHandler.Queries.ReclaimDispatchedTasks(ctx, db.ReclaimDispatchedTasksParams{
+		RuntimeIds:         []pgtype.UUID{parseUUID(runtimeID)},
+		MaxTasks:           1,
 		PrepareLeaseSecs:   60,
 		DeliveryWindowSecs: service.DispatchDeliveryWindow.Seconds(),
 	})
-	if err != nil {
-		t.Fatalf("reclaim B dispatch: %v", err)
-	}
-	if uuidToString(reclaimed.ID) != t2 {
-		t.Fatalf("reclaimed task = %s, want %s", uuidToString(reclaimed.ID), t2)
+	if err != nil || len(reclaimed) != 1 || uuidToString(reclaimed[0].ID) != t2 {
+		t.Fatalf("reclaim B dispatch: got %d rows, want task %s, err=%v", len(reclaimed), t2, err)
 	}
 	inputAfterReclaim, err := testHandler.Queries.ListChatInputMessages(ctx, parseUUID(t2))
 	if err != nil || len(inputAfterReclaim) != 1 {

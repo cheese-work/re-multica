@@ -743,6 +743,7 @@ reassigned AS (
     UPDATE agent_task_queue
     SET runtime_id = @new_runtime_id
     WHERE runtime_id = @old_runtime_id
+      AND pilot_runtime_id IS NULL
       AND (SELECT ok FROM fence)
     RETURNING id
 )
