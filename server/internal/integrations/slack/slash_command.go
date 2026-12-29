@@ -197,7 +197,7 @@ func (p *SlashCommandProcessor) processControl(ctx context.Context, cmd slack.Sl
 			return slashNotMemberText
 		case errors.Is(err, auth.ErrAccessNotAllowed):
 			return slashAccessNotAllowedText
-		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+		case errors.Is(err, auth.ErrAccountSuspended), errors.Is(err, auth.ErrAccountDeleted):
 			return slashAccountDisabledText
 		default:
 			return slashInternalErrorText
@@ -274,7 +274,7 @@ func (p *SlashCommandProcessor) process(ctx context.Context, cmd slack.SlashComm
 			return slashNotMemberText
 		case errors.Is(err, auth.ErrAccessNotAllowed):
 			return slashAccessNotAllowedText
-		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+		case errors.Is(err, auth.ErrAccountSuspended), errors.Is(err, auth.ErrAccountDeleted):
 			return slashAccountDisabledText
 		default:
 			p.logger.WarnContext(ctx, "slack slash command: resolve user failed",

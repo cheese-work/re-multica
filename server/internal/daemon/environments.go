@@ -103,12 +103,17 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
 	publicHost, bridge, bridgeTLS := environmentPublicAccess(cfg, logger)
+	manager, detector := localenv.NewManager(stateDir, logger), localenv.NewDetector(ignoreCommands)
+	if bridge == nil && publicHost != "" {
+		urlHost := strings.TrimSuffix(net.JoinHostPort(publicHost, ""), ":")
+		manager.PublicHost, detector.PublicHost = urlHost, urlHost
+	}
 	return &environmentService{
 		publicHost:     publicHost,
 		bridge:         bridge,
 		bridgeTLS:      bridgeTLS,
-		manager:        localenv.NewManager(stateDir, logger),
-		detector:       localenv.NewDetector(ignoreCommands),
+		manager:        manager,
+		detector:       detector,
 		client:         client,
 		logger:         logger,
 		workspacesRoot: root,

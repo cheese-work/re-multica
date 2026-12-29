@@ -121,6 +121,8 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       );
     case "app_tool_calls_quota_exceeded":
       return <span>{t(($) => $.labels.app_tool_calls_quota_blocked)}</span>;
+    case "storage_quota_exceeded":
+      return <span>{t(($) => $.labels.storage_quota_blocked)}</span>;
     case "children_done": {
       // The stage arrives as a JSON number; details are typed as strings.
       const stage = details.stage != null ? String(details.stage) : "";

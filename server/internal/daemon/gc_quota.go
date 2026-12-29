@@ -122,6 +122,9 @@ func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGC
 
 	if opts.ArtifactsOnly {
 		d.runArtifactsOnlyGC(ctx, opts.DryRun, &report)
+		if !opts.DryRun && len(report.Items) > 0 {
+			d.invalidateStorageCache()
+		}
 		return report
 	}
 

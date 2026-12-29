@@ -462,6 +462,7 @@ function useEditAttachmentState(
 ) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
+  const locale = useLocale();
   // Uploads for this edit session (MUL-5181) — coordinator-owned, persisted in
   // the draft store keyed by the edit draft so scroll-out/close no longer drops
   // an in-flight upload.
@@ -601,7 +602,7 @@ function useEditAttachmentState(
         toast.error(
           errorCode(err) === "revision_conflict"
             ? t(($) => $.revision.conflict)
-            : commentWriteErrorMessage(err, t, t(($) => $.comment.update_failed)),
+            : commentWriteErrorMessage(err, t, t(($) => $.comment.update_failed), locale),
         );
         return false;
       }
