@@ -26,6 +26,13 @@ export const GUARDS = [
   ["./internal/ciguard"],
 ];
 
+// These guards need their package code. Select only the database-free tests.
+const NAMED_GUARDS = [
+  ["./cmd/multica", "TestRootHelpListsEveryCommand"],
+  ["./internal/capability", "TestServerCheckCoverage"],
+  ["./cmd/migrate", "TestEveryConcurrentUpBuildHasCleanup"],
+];
+
 // Packages whose full suite takes over 20 s: only tests in changed files run.
 export const SLOW_PACKAGES = new Set([
   "cmd/multica", "internal/daemon", "internal/daemon/execenv", "internal/daemon/localenv",
@@ -116,6 +123,7 @@ export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   }
   // No short timeout: the agentsecret guard compiles packages while it runs.
   checks.push(...GUARDS.map((guard) => goTest(`Guard ${basename(guard[0])}`, "-count=1", ...guard)));
+  checks.push(...NAMED_GUARDS.map(([pkg, name]) => goTest(`Guard ${name}`, "-count=1", "-run", `^${name}$`, pkg)));
   return { checks, skipped: units.skipped };
 }
 
