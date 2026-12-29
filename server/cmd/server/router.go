@@ -2032,7 +2032,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// security read-volume alert. The default configuration adds no Redis calls.
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("RATE_LIMIT_API_ACTION"))) {
 	case "observe", "enforce":
-		readVolume = middleware.NewReadVolumeMonitor(apiRateLimitRedis, notifyReadVolumeOwners(queries))
+		readVolume = middleware.NewReadVolumeMonitor(apiRateLimitRedis, notifyReadVolumeOwners(queries, bus))
 	}
 
 	mcpService := publicmcp.New(publicmcp.Config{

@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/realtime"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestReadVolumeOwnerInbox(t *testing.T) {
@@ -51,7 +52,13 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 	}
 	firstOwnerID, firstOwner := member("owner")
 	secondOwnerID, secondOwner := member("owner")
-	reader, readerSession := member("member")
+	readerName, readerEmail := "Example Reader", "volume-"+uuid.NewString()+"@example.test"
+	reader := f.User(t, readerName, readerEmail)
+	f.Member(t, f.WorkspaceID, reader, "member")
+	readerSession, err := generateTestJWT(reader, "", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, adminSession := member("admin")
 	otherWorkspace := f.Workspace(t, "Another read workspace", "read-other-"+uuid.NewString())
 	otherOwner := f.User(t, "Other owner", "volume-"+uuid.NewString()+"@example.test")
@@ -68,7 +75,10 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 	taskToken := mintInboxTaskToken(t, &ownerFixture, taskID, agent)
 	ciToken := mintScopedPATDirect(t, reader, nil, f.WorkspaceID)
 
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil,
+	bus := events.New()
+	broadcaster := &fakeBroadcaster{}
+	registerListeners(bus, broadcaster)
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), bus, analytics.NoopClient{}, nil,
 		RouterOptions{APIRateLimitRedis: rdb})
 	call := func(method, path, token, workspace string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -131,6 +141,36 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 		t.Fatalf("alert changed the read response: %s", body)
 	}
 	read()
+	assertRefresh := func(want int) {
+		t.Helper()
+		broadcaster.mu.Lock()
+		defer broadcaster.mu.Unlock()
+		recipients := make(map[string]int)
+		for _, delivery := range broadcaster.userCalls {
+			var frame struct {
+				Type    string         `json:"type"`
+				Payload map[string]any `json:"payload"`
+			}
+			if err := json.Unmarshal(delivery.msg, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Type == protocol.EventInboxNew {
+				t.Error("alert content must not be sent on the inbox event bus")
+			}
+			if frame.Type != protocol.EventInboxBatchRead {
+				continue
+			}
+			recipients[delivery.userID]++
+			if len(frame.Payload) != 2 || frame.Payload["count"] != float64(0) ||
+				frame.Payload["recipient_id"] != delivery.userID {
+				t.Errorf("refresh carries unexpected data: %s", delivery.msg)
+			}
+		}
+		if len(recipients) != want || want == 2 && (recipients[firstOwnerID] != 1 || recipients[secondOwnerID] != 1) {
+			t.Errorf("refresh recipients = %v, want %d owners", recipients, want)
+		}
+	}
+	assertRefresh(2)
 	alertID := ""
 	for _, token := range []string{firstOwner, secondOwner} {
 		got := alerts(token, "/api/inbox?fresh=1")
@@ -140,10 +180,10 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 		if got[0].Body == nil {
 			t.Fatal("notice body is missing")
 		}
-		var user string
+		detail, hasIdentity := strings.CutPrefix(*got[0].Body, readerName+" ("+readerEmail+") ")
 		var bytes int
-		if n, _ := fmt.Sscanf(*got[0].Body, "User %s read %d bytes", &user, &bytes); n != 2 ||
-			user != reader || bytes < len(normalBody) || bytes >= 200<<20 || !strings.Contains(*got[0].Body, "session_bearer") {
+		if n, _ := fmt.Sscanf(detail, "read %d bytes", &bytes); !hasIdentity || n != 1 ||
+			bytes < len(normalBody) || bytes >= 200<<20 || !strings.Contains(detail, "session_bearer") {
 			t.Fatalf("wrong reader, workspace volume, or credential: %s", *got[0].Body)
 		}
 		if token == firstOwner {
@@ -202,7 +242,7 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 	if got, err := rdb.HGet(t.Context(), key, "alerted").Int(); got != 1 || err != nil {
 		t.Fatalf("account-scoped read did not cross the threshold: %d, %v", got, err)
 	}
-	notifyReadVolumeOwners(db.New(testPool))(t.Context(), middleware.ReadVolumeAlert{
+	notifyReadVolumeOwners(db.New(testPool), bus)(t.Context(), middleware.ReadVolumeAlert{
 		WorkspaceID: f.WorkspaceID, UserID: otherOwner, Credential: middleware.CredentialPAT, Bytes: 1,
 	})
 	if got := countAlerts(f.WorkspaceID); got != 2 {
@@ -234,4 +274,5 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 	if got := countAlerts(f.WorkspaceID); got != 2 {
 		t.Fatalf("failed write created an alert, workspace count = %d", got)
 	}
+	assertRefresh(2)
 }
