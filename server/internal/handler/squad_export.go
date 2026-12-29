@@ -191,9 +191,13 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 		userNameByID[uuidToString(wm.UserID)] = wm.UserName
 	}
 
-	viewer, err := h.skillViewerFor(r, wsUUID)
-	if err != nil {
-		return nil, fmt.Errorf("resolve skill viewer: %w", err)
+	canReadSkills := h.canReadSkillSetup(r, wsUUID)
+	var viewer skillViewer
+	if canReadSkills {
+		viewer, err = h.skillViewerFor(r, wsUUID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve skill viewer: %w", err)
+		}
 	}
 	allSkills, err := h.Queries.ListSkillSummariesByWorkspace(ctx, wsUUID)
 	if err != nil {
@@ -203,7 +207,7 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 	restrictedSkills := make(map[string]struct{})
 	for _, s := range allSkills {
 		sid := uuidToString(s.ID)
-		if viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
+		if canReadSkills && viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
 			skillsByID[sid] = s
 		} else {
 			restrictedSkills[sid] = struct{}{}
