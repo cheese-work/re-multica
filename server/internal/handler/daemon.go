@@ -3142,6 +3142,12 @@ func (h *Handler) finalizeClaimDelivery(
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
+		if response != nil && response.observeDifficulty != nil {
+			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
+				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
+			}
+			response.observeDifficulty = nil
+		}
 		return receipt, nil, nil
 	}
 	var authzErr *service.ClaimDeliveryAuthzError
@@ -4545,6 +4551,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					}
 				}
 			}
+		}
+
+		resp.observeDifficulty = func(ctx context.Context, delivered *AgentTaskResponse) error {
+			return h.recordDifficultyRouting(ctx, task, issue, agent, runtime, delivered)
 		}
 
 		// A cold start on an issue nobody has commented on gets the issue
@@ -6808,6 +6818,12 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 					"cache_read_ratio", float64(u.CacheReadTokens)/float64(totalInput),
 				)
 			}
+		}
+	}
+
+	if !req.Snapshot && updated {
+		if err := h.recordDifficultyCost(r.Context(), task, req.Usage); err != nil {
+			slog.Warn("observe difficulty cost", "task_id", taskID, "error", err)
 		}
 	}
 
