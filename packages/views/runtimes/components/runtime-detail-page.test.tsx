@@ -22,7 +22,11 @@ const TEST_RESOURCES = {
 const WS = "ws-test";
 
 const { apiMock, navigationMock, useWSEventMock } = vi.hoisted(() => ({
-  apiMock: { deleteRuntime: vi.fn(), runtimeRestart: vi.fn().mockResolvedValue(null) },
+  apiMock: {
+    deleteRuntime: vi.fn(),
+    runtimeRestart: vi.fn().mockResolvedValue(null),
+    updateRuntime: vi.fn(),
+  },
   navigationMock: { push: vi.fn(), replace: vi.fn() },
   useWSEventMock: vi.fn(),
 }));
@@ -174,6 +178,7 @@ function renderPage({
 describe("RuntimeDetailPage", () => {
   beforeEach(() => {
     apiMock.deleteRuntime.mockReset();
+    apiMock.updateRuntime.mockReset();
     navigationMock.replace.mockReset();
   });
 
@@ -243,6 +248,52 @@ describe("RuntimeDetailPage", () => {
     expect(screen.getByText("Jiayuan")).toBeInTheDocument();
     expect(screen.getByText("Daemon ID")).toBeInTheDocument();
   });
+
+  it("edits daemon concurrency once through an online runtime owned by the viewer", async () => {
+    const daemon_slots = { active: 3, max: 20, pending_max: 24 };
+    const owned = makeRuntime({ id: "rt-owned", daemon_slots });
+    apiMock.updateRuntime.mockResolvedValue(owned);
+    renderPage({
+      runtimeId: "local:daemon-1",
+      role: "member",
+      runtimes: [
+        makeRuntime({ status: "offline", max_concurrent_tasks: 40, daemon_slots }),
+        makeRuntime({ id: "rt-shared", owner_id: "other", visibility: "public", daemon_slots }),
+        owned,
+      ],
+    });
+
+    const field = screen.getByRole("spinbutton", { name: "Daemon concurrency" });
+    expect(field).toHaveValue(24);
+    expect(screen.getByText("3 / 20 tasks running on this machine")).toBeVisible();
+    expect(screen.getByText("Waiting for the daemon to apply 24.", { selector: "[role=status]" })).toBeVisible();
+    expect(screen.queryByRole("spinbutton", { name: "Runtime concurrency" })).not.toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: "32" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => {
+      expect(apiMock.updateRuntime).toHaveBeenCalledExactlyOnceWith("rt-owned", {
+        daemon_max_concurrent_tasks: 32,
+      });
+    });
+  });
+
+  it.each(["admin", "owner"] as const)(
+    "shows daemon usage without edit access to a workspace %s who owns no runtime on the machine",
+    (role) => {
+      renderPage({
+        role,
+        runtimes: [makeRuntime({
+          owner_id: "other",
+          visibility: "public",
+          daemon_slots: { active: 3, max: 20, pending_max: 0 },
+        })],
+      });
+
+      expect(screen.getByText("3 / 20 tasks running on this machine")).toBeVisible();
+      expect(screen.queryByRole("spinbutton", { name: "Daemon concurrency" })).not.toBeInTheDocument();
+    },
+  );
 
   it("moves Rename machine into the ⋯ menu", async () => {
     renderPage();

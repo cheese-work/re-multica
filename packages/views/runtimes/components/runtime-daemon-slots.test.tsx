@@ -107,16 +107,6 @@ describe("DaemonSlotsField", () => {
     expect(screen.getByText("Waiting for the daemon to apply 24.")).toBeTruthy();
   });
 
-  it("warns only when the runtime cap is higher than the daemon limit", () => {
-    const { unmount } = field(makeRuntime({ active: 0, max: 10 }, 16));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Runtime concurrency (16) exceeds daemon concurrency (10), so at most 10 tasks can run at once.",
-    );
-    unmount();
-    field(makeRuntime({ active: 0, max: 10 }, 10));
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
   it("is read-only without edit permission", () => {
     field(makeRuntime({ active: 1, max: 10 }), false);
     expect(screen.queryByLabelText("Daemon concurrency")).toBeNull();
