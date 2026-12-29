@@ -9,13 +9,38 @@ import (
 	"testing"
 )
 
+func TestReportedReviewVerdict(t *testing.T) {
+	const prURL = "https://github.com/acme/app/pull/7"
+	for _, tc := range []struct {
+		name, message, want string
+	}{
+		{"full review with findings", "ReviewMan (Claude) reviewed " + reviewHeadH + ": PASS, no blocking findings. [PR verdict](" + prURL + "#issuecomment-123)", "PASS"},
+		{"Vietnamese summary", "**PASS** cho [PR](" + prURL + ")", "PASS"},
+		{"short head and verdict link", "PASS on `" + reviewHeadH[:8] + "`: [verdict](" + prURL + "#pullrequestreview-123)", "PASS"},
+		{"bare full review", "ReviewMan (Claude) reviewed " + reviewHeadH + ": PASS\n[PR verdict](" + prURL + "#issuecomment-123)", "PASS"},
+		{"head without link", "Review complete\nPASS on " + reviewHeadH[:7], "PASS"},
+		{"changes", "CHANGES NEEDED on [PR](" + prURL + ") at " + reviewHeadH[:8] + ". PASS requires another review.", "CHANGES NEEDED"},
+		{"earlier verdict line wins", "CHANGES NEEDED\nPrevious verdict: PASS\n[PR](" + prURL + ")", "CHANGES NEEDED"},
+		{"old head", "PASS on `" + reviewHeadH2[:8] + "`: [verdict](" + prURL + "#issuecomment-123)", ""},
+		{"different PR", "PASS cho [PR](" + prURL + "0#issuecomment-123)", ""},
+		{"too short", "PASS on " + reviewHeadH[:6], ""},
+		{"word boundary", "BYPASS on [PR](" + prURL + ")", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reportedReviewVerdict([]string{tc.message}, prURL, reviewHeadH); got != tc.want {
+				t.Errorf("verdict = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCompleteTaskWarnsOnUnrecordedReviewPass(t *testing.T) {
 	for _, tc := range []struct {
 		name, verdict, sha             string
 		recorded, throughComment, warn bool
 	}{
 		{name: "unrecorded", verdict: "PASS", sha: reviewHeadH, warn: true},
-		{name: "posted to board", verdict: "PASS", sha: reviewHeadH[:8], throughComment: true, warn: true},
+		{name: "posted to board", throughComment: true, warn: true},
 		{name: "stored", verdict: "PASS", sha: reviewHeadH, recorded: true},
 		{name: "changes", verdict: "CHANGES NEEDED", sha: reviewHeadH},
 		{name: "old head", verdict: "PASS", sha: reviewHeadH2},
@@ -27,6 +52,7 @@ func TestCompleteTaskWarnsOnUnrecordedReviewPass(t *testing.T) {
 			}
 			output := fmt.Sprintf("**%s** on [PR #7](https://github.com/acme/%s/pull/7) at `%s`.", tc.verdict, f.repo, tc.sha)
 			if tc.throughComment {
+				output = fmt.Sprintf("**PASS** cho [PR #7](https://github.com/acme/%s/pull/7#issuecomment-123)", f.repo)
 				dbfx.Exec(t, `INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, source_task_id)
 					VALUES ($1, $2, 'agent', $3, $4, $5)`, f.issueID, testWorkspaceID, f.reviewerID, output, f.taskID)
 				output = ""

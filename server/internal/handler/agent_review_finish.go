@@ -12,8 +12,12 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-var reviewSummaryVerdict = regexp.MustCompile("^(PASS|CHANGES NEEDED) on \\[.*?\\]\\((https://[^)]+)\\) at ([a-f0-9]{7,40})\\b")
-var reviewFullVerdict = regexp.MustCompile(" reviewed ([a-f0-9]{40}): (PASS|CHANGES NEEDED)[[:space:].]*$")
+var (
+	reviewPassWord    = regexp.MustCompile(`\bPASS\b`)
+	reviewChangesWord = regexp.MustCompile(`\bCHANGES NEEDED\b`)
+	reviewHeadPrefix  = regexp.MustCompile(`\b[a-f0-9]{7,40}\b`)
+	reviewLink        = regexp.MustCompile(`https://[^[:space:]<>()\[\]"'\x60*]+`)
+)
 
 // Check the completing run's own board summary and final output. This is an
 // operational warning only: the structured record still owns the GitHub status.
@@ -63,15 +67,41 @@ func (h *Handler) warnIfReviewPassUnrecorded(ctx context.Context, task db.AgentT
 
 func reportedReviewVerdict(messages []string, prURL, head string) string {
 	for _, message := range messages {
-		line, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
-		line = strings.NewReplacer("**", "", "`", "").Replace(line)
-		if m := reviewSummaryVerdict.FindStringSubmatch(line); m != nil && m[2] == prURL && strings.HasPrefix(head, m[3]) {
-			return m[1]
-		}
-		if m := reviewFullVerdict.FindStringSubmatch(line); m != nil && m[1] == head &&
-			(strings.Contains(message, prURL+")") || strings.Contains(message, prURL+"#issuecomment-")) {
-			return m[2]
+		for line := range strings.SplitSeq(message, "\n") {
+			line = reviewLink.ReplaceAllString(line, "")
+			verdict := reviewChangesWord.FindString(line)
+			if verdict == "" {
+				verdict = reviewPassWord.FindString(line)
+			}
+			if verdict == "" {
+				continue
+			}
+			if reviewVerdictMatchesPR(message, line, prURL, head) {
+				return verdict
+			}
+			break
 		}
 	}
 	return ""
+}
+
+func reviewVerdictMatchesPR(message, line, prURL, head string) bool {
+	// A head on the verdict line takes precedence over links in the message.
+	// Later lines can contain unrelated SHAs, such as the review base.
+	prefixes := reviewHeadPrefix.FindAllString(line, -1)
+	for _, prefix := range prefixes {
+		if !strings.HasPrefix(head, prefix) {
+			return false
+		}
+	}
+	if len(prefixes) > 0 {
+		return true
+	}
+	for _, link := range reviewLink.FindAllString(message, -1) {
+		url, _, _ := strings.Cut(link, "#")
+		if strings.TrimRight(url, ".,;!?") == prURL {
+			return true
+		}
+	}
+	return false
 }
