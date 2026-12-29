@@ -9,7 +9,7 @@ description: 此分支在上游 Multica 之上新增的執行行為。
 
 ## 整台電腦的任務上限 [#machine-task-limit]
 
-不重新啟動即可變更整臺電腦的上限：在該電腦上執行 `multica daemon concurrency <N>`，或在任意位置執行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次啟動時，命令列參數或環境變數仍然優先。在網頁應用程式中，執行時列表會顯示每臺電腦正在執行的任務數與此上限，僅執行時擁有者（工作區管理員不可以）可以在執行時頁面的 **並行** 中變更。
+不重新啟動即可變更整臺電腦的上限：在該電腦上執行 `multica daemon concurrency <N>`，或在任意位置執行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次啟動時，命令列參數或環境變數仍然優先。在網頁應用程式中，執行時列表會顯示每臺電腦正在執行的任務數與此上限，僅執行時擁有者（工作區管理員不可以）可以在執行時頁面的 **並行** → **守護程序併發數** 中變更。
 
 ## 暫停與騰空電腦 [#pause-and-drain]
 

@@ -437,7 +437,7 @@ describe("RuntimeDetail visibility section", () => {
     renderDetail(makeRuntime({ owner_id, daemon_slots: { active: 3, max: 20, pending_max: 0 } }));
 
     expect(screen.getByText("3 / 20 tasks running on this machine")).toBeInTheDocument();
-    expect(screen.queryByRole("spinbutton", { name: "Machine limit" }) !== null).toBe(editable);
+    expect(screen.queryByRole("spinbutton", { name: "Daemon concurrency" }) !== null).toBe(editable);
   });
 
   it("shows usage to a workspace admin viewing another member's public runtime", () => {
