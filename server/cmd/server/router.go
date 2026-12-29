@@ -2008,8 +2008,20 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Options("/oauth/revoke", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	})
 
+	apiRateLimitRedis := opts.APIRateLimitRedis
+	if apiRateLimitRedis == nil {
+		apiRateLimitRedis = rdb
+	}
+	var readVolume *middleware.ReadVolumeMonitor
+	// Explicitly enabling API observation or enforcement also enables the
+	// security read-volume log. The default configuration adds no Redis calls.
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("RATE_LIMIT_API_ACTION"))) {
+	case "observe", "enforce":
+		readVolume = middleware.NewReadVolumeMonitor(apiRateLimitRedis)
+	}
+
 	mcpService := publicmcp.New(publicmcp.Config{
-		Backend: newPublicMCPBackendRouter(h, queries),
+		Backend: newPublicMCPBackendRouter(h, queries, readVolume),
 		AppURL:  appURLFromEnv(),
 		Queries: queries,
 	})
@@ -2040,10 +2052,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Per-caller limit on every authenticated REST route below (MUL-11336).
 	// Mounted on each group, so a route added to one is limited without more
 	// configuration; TestAPIRateLimitCoversRESTRoutes holds that.
-	apiRateLimitRedis := opts.APIRateLimitRedis
-	if apiRateLimitRedis == nil {
-		apiRateLimitRedis = rdb
-	}
 	apiRateLimiter := newAPIRateLimiter(apiRateLimitConfigFromEnv(trustedProxies), apiRateLimitRedis, queries, entitlementClient, opts.BusinessMetrics)
 
 	// Browser-session relay for sandboxed plugin surfaces. The iframe talks to
@@ -2054,6 +2062,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(apiRateLimiter.AuthFailures)
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
 		r.Use(apiRateLimiter.Middleware)
+		r.Use(readVolume.Reads)
 		r.Route(pluginBridgePrefix, func(r chi.Router) {
 			registerPluginActionRoutes(r, h)
 			// ui / manual only. `event` is dispatched by the host off the event
@@ -2067,6 +2076,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(apiRateLimiter.AuthFailures)
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
 		r.Use(apiRateLimiter.Middleware)
+		r.Use(readVolume.Reads)
 		r.Use(middleware.RefreshCloudFrontCookies(cfSigner))
 
 		// Plugin Action API. Called by the HOST PAGE on the signed-in user's
@@ -2313,7 +2323,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/vcs/connections", h.ConnectVCS)
 					r.Put("/qoder", h.SaveQoderConnection)
 					r.Post("/qoder/check", h.CheckQoderConnection)
-					r.Post("/qoder/environments", h.ListQoderEnvironments)
+					r.With(readVolume.BulkRead).Post("/qoder/environments", h.ListQoderEnvironments)
 					r.Post("/qoder/stop", h.StopQoderConnection)
 					r.Post("/qoder/resume", h.ResumeQoderConnection)
 					r.Delete("/qoder", h.DisconnectQoderConnection)
@@ -2568,7 +2578,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Use(handler.RequireWorkspaceAction(capability.BulkExport), h.RequireLocalSearchIndex)
 				r.Get("/manifest", h.GetSearchIndexManifest)
 				r.Get("/snapshot", h.GetSearchIndexSnapshot)
-				r.Post("/changes", h.ListSearchIndexChanges)
+				r.With(readVolume.BulkRead).Post("/changes", h.ListSearchIndexChanges)
 			})
 
 			// A person's attestation that a commit is deployed (RC-308).
@@ -2577,9 +2587,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Issues
 			r.Route("/api/issues", func(r chi.Router) {
-				r.Post("/table/groups", h.ListIssueTableGroups)
-				r.Post("/table/rows", h.ListIssueTableRows)
-				r.Post("/table/facets", h.ListIssueTableFacets)
+				r.With(readVolume.BulkRead).Post("/table/groups", h.ListIssueTableGroups)
+				r.With(readVolume.BulkRead).Post("/table/rows", h.ListIssueTableRows)
+				r.With(readVolume.BulkRead).Post("/table/facets", h.ListIssueTableFacets)
 				r.Get("/search", h.SearchIssues)
 				r.Get("/child-progress", h.ChildIssueProgress)
 				r.Get("/pull-requests", h.ListIssuePullRequestSummaries)
@@ -2596,7 +2606,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.ListIssues)
 				// POST twin of GET /api/issues for oversized filter sets
 				// (agents-working ids facet) — see QueryIssues.
-				r.Post("/query", h.QueryIssues)
+				r.With(readVolume.BulkRead).Post("/query", h.QueryIssues)
 				r.Post("/", h.CreateIssue)
 				r.Post("/quick-create", h.QuickCreateIssue)
 				r.Post("/preview-trigger", h.PreviewIssueTrigger)
@@ -2837,7 +2847,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/", h.UpdateSquad)
 					r.Delete("/", h.DeleteSquad)
 					r.With(handler.RequireHumanActor).Get("/export-preview", h.GetSquadExportPreview)
-					r.With(handler.RequireHumanActor).Post("/export", h.ExportSquad)
+					r.With(readVolume.BulkRead, handler.RequireHumanActor).Post("/export", h.ExportSquad)
 					r.Get("/members", h.ListSquadMembers)
 					r.Get("/members/status", h.ListSquadMemberStatus)
 					r.Get("/briefs", h.ListSquadBriefs)
@@ -3396,8 +3406,9 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 // newPublicMCPBackendRouter builds the strictly allowlisted in-process router
 // invoked by the public MCP gateway. Sensitive routes (billing, PAT minting,
 // agent secrets, member admin, destructive deletes) are intentionally absent.
-func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Handler {
+func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries, readVolume *middleware.ReadVolumeMonitor) chi.Router {
 	r := chi.NewRouter()
+	r.Use(readVolume.Reads)
 	r.Get("/api/workspaces", h.ListWorkspaces)
 	r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/api/workspaces/{id}/members", h.ListMembersWithUser)
 

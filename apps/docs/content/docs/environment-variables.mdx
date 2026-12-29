@@ -216,6 +216,8 @@ Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP li
 
 The hourly `RATE_LIMIT_API_*` limits use `RATE_LIMIT_API_REDIS_URL` or fall back to `REDIS_URL`. The limiter needs a Redis connection. If a Redis check fails or times out, the limiter lets that request through without counting it.
 
+With Redis available, explicitly setting `RATE_LIMIT_API_ACTION` to `observe` or `enforce` also enables the server warning `security: anomalous read volume`. It counts response bytes across authenticated REST reads (including index pages and squad exports) and MCP backend reads, grouped by user or agent owner. The warning includes the user ID, triggering credential type, byte count, and the user's rolling baseline; it never blocks a request. After the first active window establishes a baseline, an alert needs at least 12 responses, 16 MiB, and more than eight times the baseline in a five-minute window. If Redis is unavailable, responses still go through.
+
 ## Live doc co-editing [#live-doc-co-editing]
 
 [Workspace docs](/workspace-docs) save through the API on their own. Run the optional `collab` service to let multiple people edit a doc together in real time.

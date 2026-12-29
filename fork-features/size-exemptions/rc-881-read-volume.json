@@ -1,0 +1,4 @@
+{
+  "lines": 132,
+  "repayment": "RC-881: remove the fork monitor when upstream supplies an equivalent per-user read-volume alert across REST and MCP, or repay through equivalent production deletions."
+}
