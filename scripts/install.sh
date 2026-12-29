@@ -405,6 +405,52 @@ install_cli() {
   fi
 }
 
+# Keep this list aligned with scripts/agent-cli-command-names.txt. This script
+# also runs straight from curl, without access to the rest of the checkout.
+offer_agent_cli() (
+  local agent choice url shell login
+  for agent in agy amp claude codebuddy codearts codex copilot cursor-agent deveco \
+    devin dim droid dsh grok hermes kimi kiro-cli mcode muse omp openclaw \
+    opencode pi qodercli qoderclicn qwen qwenpaw reasonix traecli zeroclaw zcode; do
+    if command_exists "$agent"; then
+      return 0
+    fi
+  done
+
+  if [ -z "${CI:-}" ] && { [ -t 1 ] || [ -t 2 ]; } &&
+    { exec 4<>/dev/tty; } 2>/dev/null; then
+    printf '\nInstall an agent CLI?\n  1) Claude Code\n  2) Codex\n  Enter to skip [default]: ' >&4
+    IFS= read -r choice <&4 || choice=''
+  else
+    choice=''
+  fi
+
+  case "$choice" in
+    1) agent=claude url=https://claude.ai/install.sh shell=bash login=claude ;;
+    2) agent=codex url=https://chatgpt.com/codex/install.sh shell=sh login='codex login' ;;
+    *) agent='' ;;
+  esac
+
+  if [ -n "$agent" ]; then
+    # Release output (fd 3 in --print-bin-dir mode) is private to Multica.
+    # Both official installers put their CLI in the user's .local/bin.
+    if (curl -fsSL "$url" | CODEX_INSTALL_DIR="$HOME/.local/bin" "$shell") 3>&- >&4 2>&4 &&
+      [ -x "$HOME/.local/bin/$agent" ]; then
+      if [ -z "${1:-}" ] && ! command_exists "$agent"; then
+        warn 'If needed in this terminal, run: export PATH="$HOME/.local/bin:$PATH"'
+      fi
+      info "Run '$login' to sign in. After Multica setup, run 'multica daemon start'."
+      return 0
+    fi
+    warn "Could not install $agent. The Multica CLI is ready."
+  fi
+
+  printf '\nInstall and sign in to an agent CLI before starting the Multica daemon:\n' >&2
+  printf '  Claude Code: https://code.claude.com/docs/en/setup\n' >&2
+  printf '  Codex: https://github.com/openai/codex#quickstart\n' >&2
+  printf "  After Multica setup, run 'multica daemon start'.\n" >&2
+)
+
 # ---------------------------------------------------------------------------
 # Docker check
 # ---------------------------------------------------------------------------
@@ -537,6 +583,7 @@ run_default() (
 
   detect_os
   install_cli "$@"
+  offer_agent_cli "${1:-}"
 
   printf "\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
