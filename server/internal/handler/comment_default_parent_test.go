@@ -21,7 +21,7 @@ func TestCreateComment_DefaultReportParent(t *testing.T) {
 			issueID := dbfx.Issue(t, "Original PR handoff")
 			taskID := dbfx.Task(t, agentID, testutil.Cols{
 				"issue_id": issueID, "runtime_id": runtimeID, "status": "running",
-				"originator_user_id": testUserID,
+				"originator_user_id": testUserID, "accountable_user_id": testUserID,
 			})
 			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID)
 

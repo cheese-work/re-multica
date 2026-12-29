@@ -1086,7 +1086,7 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	if ctx.IsSquadLeader {
 		step4 = "4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol)"
 	}
-	b.WriteString(step4 + ": post it with `multica issue comment add --content-file` (never inline `--content`). When the per-turn message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn), once per listed thread. Without a triggering comment, cite the full pull request URL or a link to the earlier hand-off when reporting on that same matter. Reports that cannot start a run can default to a reply when one thread matches. Use `--parent` when you need to target a known thread explicitly. New matters and unclear matches start a new top-level comment. Post the result via the CLI so the user receives it.\n")
+	b.WriteString(step4 + ": post it with `multica issue comment add` using `--content-file` (never inline `--content`). When the per-turn message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn), once per listed thread. Without a triggering comment, cite the full pull request URL or a link to the earlier hand-off when reporting on that same matter. Reports that cannot start a run can default to a reply when one thread matches. Use `--parent` when you need to target a known thread explicitly. New matters and unclear matches start a new top-level comment. Post the result via the CLI so the user receives it.\n")
 	if askQuestionsInBrief(ctx) {
 		b.WriteString(askQuestionStep4Line)
 	}
