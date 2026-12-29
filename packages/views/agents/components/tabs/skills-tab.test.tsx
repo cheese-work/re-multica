@@ -6,6 +6,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { skillDetailOptions, skillListOptions } from "@multica/core/workspace/queries";
 import enCommon from "../../../locales/en/common.json";
 import enAgents from "../../../locales/en/agents.json";
 
@@ -237,6 +238,86 @@ describe("SkillsTab", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByText("SECRET BODY")).toBeNull();
     expect(screen.queryByText("notes.md")).toBeNull();
+  });
+
+  it("closes an open preview after a cached denial and allows reopening with restored access", async () => {
+    const user = userEvent.setup();
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      content: "Review instructions",
+      files: [],
+    });
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    });
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("Review instructions")).toBeInTheDocument();
+    act(() => {
+      queryClient.setQueryData(skillDetailOptions("ws-1", "skill-1").queryKey, null);
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Review instructions")).toBeNull();
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("Review instructions")).toBeInTheDocument();
+  });
+
+  it.each(["preview", "picker"])("hides workspace skills and closes the %s after list access is lost", async (dialog) => {
+    const user = userEvent.setup();
+    const availableSkills = [
+      { id: "skill-1", name: "Review changes", description: "Review a patch" },
+      { id: "skill-2", name: "Release checklist", description: "Prepare a release" },
+    ];
+    mockListSkills.mockResolvedValue(availableSkills);
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      content: "Review instructions",
+      files: [],
+    });
+    mockRuntimeCapabilities.mockResolvedValue({
+      skills: [{ key: "local-review", name: "Local review", source_path: "/skills/local-review" }],
+      supported: true,
+    });
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    }, onlineRuntime);
+    expect(await screen.findByText("Review a patch")).toBeInTheDocument();
+
+    if (dialog === "preview") {
+      await user.click(screen.getByText("Review changes"));
+      expect(await screen.findByText("Review instructions")).toBeInTheDocument();
+    } else {
+      await user.click(screen.getByRole("button", { name: "Add skill" }));
+      expect(await screen.findByText("Release checklist")).toBeInTheDocument();
+    }
+
+    mockListSkills.mockRejectedValue(new ApiError("forbidden", 403, "Forbidden"));
+    const queryKey = skillListOptions("ws-1").queryKey;
+    const refetchList = () => act(async () => {
+      await queryClient.invalidateQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await refetchList();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Review changes")).toBeNull();
+    expect(screen.queryByText("Review a patch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add skill" })).toBeNull();
+    expect(screen.getByText("Local review")).toBeInTheDocument();
+
+    mockListSkills.mockRejectedValue(new ApiError("slow down", 429, "Too Many Requests"));
+    await refetchList();
+    expect(screen.queryByText("Review a patch")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    mockListSkills.mockResolvedValue(availableSkills);
+    await refetchList();
+    expect(await screen.findByText("Review a patch")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("opens a skill on the first click after access comes back", async () => {
