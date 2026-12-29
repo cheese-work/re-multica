@@ -66,6 +66,22 @@ function fork(commit, upstream) {
   return { additions, net: additions - deletions };
 }
 
+// Compare registration names so a fix can change an existing flag's default or help.
+function addsCLIFlag(base, head) {
+  const patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, head, "--",
+    ":(glob)server/cmd/multica/**/*.go", ":(exclude)*_test.go");
+  const added = new Set();
+  const removed = new Set();
+  const registration = /^([+-])\s*(?:[\w.]+\s*:?=\s*)?(\w+\.(?:Persistent)?Flags\(\))\.(?!Get|Lookup|Set|Changed|Mark|Visit|ShorthandLookup)[A-Z]\w*\(\s*(?:&[\w.]+,\s*)?["`]([\w-]+)["`]\s*,/;
+  for (const line of patch.split("\n")) {
+    const match = registration.exec(line);
+    if (!match) continue;
+    const [, sign, command, name] = match;
+    (sign === "+" ? added : removed).add(`${command}:${name}`);
+  }
+  return [...added].some(flag => !removed.has(flag));
+}
+
 // Legacy branches may predate the script or its budget. Other read errors fail closed.
 function ceiling(commit) {
   if (!git("ls-tree", "--name-only", commit, "--", "scripts/check-fork-size.mjs")) return null;
@@ -474,6 +490,10 @@ try {
 
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
   const rc1114Grant = customRolesGrant({ main, ancestor, head, addedReceipts, size, debtIncrease, changed });
+  const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
+  if (exemption?.[1] === "fix" && addsCLIFlag(ancestor, head)) {
+    throw new Error("a fix exemption cannot add a CLI flag; remove the exemption and offset the production lines");
+  }
   if (slice1Grant) {
     console.log("RC-422 one-time owner-approved model connections Slice 1 receipt (3,000-line maximum); independent review required.");
   } else if (sandboxGrant) {
@@ -483,7 +503,6 @@ try {
   } else if (simboxGrant) {
     console.log("RC-971 one-time owner-approved PR #393 receipt (21-line maximum); independent review required.");
   } else if (size > 300 || (size > 0 && budgetProjection > limit && !rc768Grant && !rc1114Grant)) {
-    const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
     if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && !dashboardGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       const reason = size > net ? "New upstream deletions cannot offset fork growth. " : "";

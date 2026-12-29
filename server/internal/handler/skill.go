@@ -3052,33 +3052,6 @@ func skillWithFilesInTx(ctx context.Context, qtx *db.Queries, skill db.Skill) (S
 	}, nil
 }
 
-func skillSummaryFromResponse(resp SkillResponse) SkillSummaryResponse {
-	return SkillSummaryResponse{
-		ID:          resp.ID,
-		WorkspaceID: resp.WorkspaceID,
-		Name:        resp.Name,
-		Description: resp.Description,
-		Config:      resp.Config,
-		CreatedBy:   resp.CreatedBy,
-		CreatedAt:   resp.CreatedAt,
-		UpdatedAt:   resp.UpdatedAt,
-		Visibility:  resp.Visibility,
-		VisibleTo:   resp.VisibleTo,
-	}
-}
-
-// skillRealtimePayload builds the slim payload for skill:created and
-// skill:updated broadcasts. Clients treat these events as invalidation triggers
-// and fetch full skill content and supporting files on demand, so omitting
-// SKILL.md bodies and file contents avoids inflating Redis Stream relay frames
-// and workspace WebSocket fan-out.
-func skillRealtimePayload(resp SkillResponse) map[string]any {
-	return map[string]any{
-		"skill_id": resp.ID,
-		"skill":    skillSummaryFromResponse(resp),
-	}
-}
-
 // publishSkillFilesChanged announces a supporting-file write the same way
 // UpdateSkill announces an edit: a file change is a change to the skill, and
 // clients holding the skill (detail page, agent skill lists) must refetch it.
@@ -3371,8 +3344,7 @@ func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *htt
 }
 
 // writeUpdatedAgentSkills answers with the agent's skills as viewer sees them
-// and tells the workspace the agent changed. The broadcast shows every
-// members-only skill as restricted.
+// and signals subscribers to refetch through the authorized agent endpoints.
 func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request, agent db.Agent, viewer skillViewer) {
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agent.ID)
 	if err != nil {
@@ -3384,8 +3356,7 @@ func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request
 	if h.canReadSkillSetup(r, agent.WorkspaceID) {
 		resp = agentSkillSummaries(skills, viewer)
 	}
-	public := agentSkillSummaries(skills, skillViewer{})
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(agent.WorkspaceID))
-	h.publish(protocol.EventAgentStatus, uuidToString(agent.WorkspaceID), actorType, actorID, map[string]any{"agent_id": uuidToString(agent.ID), "skills": public})
+	h.publish(protocol.EventAgentStatus, uuidToString(agent.WorkspaceID), actorType, actorID, map[string]any{"agent_id": uuidToString(agent.ID)})
 	writeJSON(w, http.StatusOK, resp)
 }

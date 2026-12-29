@@ -275,7 +275,7 @@ func timelineDetail(entry map[string]any, actors actorDisplayLookup, fullID bool
 		if strVal(entry, "deleted_at") != "" {
 			return "(deleted)"
 		}
-		return clipTimelineText(singleLineText(strVal(entry, "content")), 60)
+		return clipConsoleText(singleLineText(strVal(entry, "content")), 60)
 	}
 
 	details, _ := entry["details"].(map[string]any)
@@ -309,7 +309,7 @@ func timelineDetail(entry map[string]any, actors actorDisplayLookup, fullID bool
 	for _, k := range keys {
 		parts = append(parts, k+"="+strVal(details, k))
 	}
-	return clipTimelineText(strings.Join(parts, " "), 60)
+	return clipConsoleText(strings.Join(parts, " "), 60)
 }
 
 func transitionText(from, to string) string {
@@ -335,7 +335,7 @@ func singleLineText(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func clipTimelineText(s string, max int) string {
+func clipConsoleText(s string, max int) string {
 	if max <= 0 || utf8.RuneCountInString(s) <= max {
 		return s
 	}

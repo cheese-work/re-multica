@@ -242,41 +242,48 @@ func (q *Queries) ListServerDeploymentWorkspaces(ctx context.Context) ([]pgtype.
 }
 
 const listStaleDeploymentChecks = `-- name: ListStaleDeploymentChecks :many
-SELECT id, installation_id, repo_owner, repo_name, pr_number, environment, sha, checked_at FROM (
-    SELECT DISTINCT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,
-        COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)::timestamptz AS checked_at
-    FROM (
-        SELECT issue_id, condition ->> 'environment' AS environment FROM issue_wakeup
-        WHERE enabled AND condition ->> 'type' = 'deployed'
-        UNION ALL
-        SELECT id, 'live' FROM issue
-        WHERE metadata @> '{"delivery_wait":"pipeline"}' OR metadata @> '{"delivery_wait":"live"}'
-    ) w
-    JOIN issue_pull_request ipr ON ipr.issue_id = w.issue_id
-    JOIN github_pull_request pr ON pr.id = ipr.pull_request_id AND pr.state = 'merged'
-    JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
-        AND st.repo_name = lower(pr.repo_name) AND st.environment = w.environment
-    WHERE (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
-) pending
-WHERE pending.checked_at < $1::timestamptz
-ORDER BY pending.checked_at
+WITH waits AS (
+    SELECT issue_id, condition ->> 'environment' AS environment FROM issue_wakeup
+    WHERE enabled AND condition ->> 'type' = 'deployed'
+    UNION ALL
+    SELECT id, 'live' FROM issue
+    WHERE metadata @> '{"delivery_wait":"pipeline"}' OR metadata @> '{"delivery_wait":"live"}'
+), pending AS (
+    SELECT ipr.pull_request_id, w.environment, 0 AS priority
+    FROM waits w JOIN issue_pull_request ipr ON ipr.issue_id = w.issue_id
+    UNION ALL
+    SELECT pr.id, 'live', 1 FROM workspace w
+    JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged' AND pr.delivery_class IN ('pipeline', 'live')
+    WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+        AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
+            lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
+        AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
+            WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
+)
+SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha
+FROM pending p
+JOIN github_pull_request pr ON pr.id = p.pull_request_id AND pr.state = 'merged'
+JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
+    AND st.repo_name = lower(pr.repo_name) AND st.environment = p.environment
+WHERE (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
+    AND COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz) < $1::timestamptz
+GROUP BY pr.id, st.environment, st.sha
+ORDER BY min(p.priority), COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)
 LIMIT 50
 `
 
 type ListStaleDeploymentChecksRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	InstallationID int64              `json:"installation_id"`
-	RepoOwner      string             `json:"repo_owner"`
-	RepoName       string             `json:"repo_name"`
-	PrNumber       int32              `json:"pr_number"`
-	Environment    string             `json:"environment"`
-	Sha            string             `json:"sha"`
-	CheckedAt      pgtype.Timestamptz `json:"checked_at"`
+	ID             pgtype.UUID `json:"id"`
+	InstallationID int64       `json:"installation_id"`
+	RepoOwner      string      `json:"repo_owner"`
+	RepoName       string      `json:"repo_name"`
+	PrNumber       int32       `json:"pr_number"`
+	Environment    string      `json:"environment"`
+	Sha            string      `json:"sha"`
 }
 
-// Merged pull requests that an enabled deployed wait or a held merge depends on
-// and whose answer is not for their repository's latest deployment, skipping those
-// checked since the sweep began, least recently checked first.
+// Stale deployed waits first, then stale transition evidence for open issues.
+// A pull request/environment is checked at most once per sweep.
 func (q *Queries) ListStaleDeploymentChecks(ctx context.Context, sweepStartedAt pgtype.Timestamptz) ([]ListStaleDeploymentChecksRow, error) {
 	rows, err := q.db.Query(ctx, listStaleDeploymentChecks, sweepStartedAt)
 	if err != nil {
@@ -294,7 +301,6 @@ func (q *Queries) ListStaleDeploymentChecks(ctx context.Context, sweepStartedAt 
 			&i.PrNumber,
 			&i.Environment,
 			&i.Sha,
-			&i.CheckedAt,
 		); err != nil {
 			return nil, err
 		}

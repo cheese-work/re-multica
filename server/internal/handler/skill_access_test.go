@@ -502,12 +502,14 @@ func TestRemovingMemberPrunesSkillVisibleTo(t *testing.T) {
 }
 
 // Workspace-wide realtime never carries a restricted skill's content: its
-// events name it by id only, and agent payloads show only its name.
+// events name it by id only, and agent events signal a refetch.
 func TestRestrictedSkillRealtimePayloads(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	skill := createRestrictedSkillAs(t, testUserID)
+	agentID := dbfx.Agent(t, "skill-access-rt-"+uuid.NewString()[:8], handlerTestRuntimeID(t))
+	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE agent_id = $1`, agentID) })
 
 	var mu sync.Mutex
 	var payloads []map[string]any
@@ -518,20 +520,16 @@ func TestRestrictedSkillRealtimePayloads(t *testing.T) {
 			mu.Unlock()
 		}
 	})
-	var agentSkills [][]SkillSummaryResponse
+	var agentEvents []map[string]any
 	testHandler.Bus.Subscribe(protocol.EventAgentStatus, func(e events.Event) {
-		if p, ok := e.Payload.(map[string]any); ok {
-			if skills, ok := p["skills"].([]SkillSummaryResponse); ok {
-				mu.Lock()
-				agentSkills = append(agentSkills, skills)
-				mu.Unlock()
-			}
+		if p, ok := e.Payload.(map[string]any); ok && p["agent_id"] == agentID {
+			mu.Lock()
+			agentEvents = append(agentEvents, p)
+			mu.Unlock()
 		}
 	})
 
 	updateSkillAs(t, testUserID, skill.ID, map[string]any{"description": "changed"}).Want(http.StatusOK)
-	agentID := dbfx.Agent(t, "skill-access-rt-"+uuid.NewString()[:8], handlerTestRuntimeID(t))
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE agent_id = $1`, agentID) })
 	req := withURLParam(newRequest(http.MethodPost, "/api/agents/"+agentID+"/skills/add", map[string]any{"skill_ids": []string{skill.ID}}), "id", agentID)
 	var resp []SkillSummaryResponse
 	testutil.Call(t, testHandler.AddAgentSkills, req).Want(http.StatusOK).JSON(&resp)
@@ -553,15 +551,11 @@ func TestRestrictedSkillRealtimePayloads(t *testing.T) {
 	if !found {
 		t.Fatal("no id-only skill:updated for the restricted skill")
 	}
-	if len(agentSkills) == 0 {
-		t.Fatal("no agent:status for the binding")
+	if len(agentEvents) != 1 {
+		t.Fatalf("binding events = %d, want one", len(agentEvents))
 	}
-	for _, skills := range agentSkills {
-		for _, s := range skills {
-			if s.ID == skill.ID && (!s.Restricted || s.Description != "") {
-				t.Fatalf("agent:status carried the restricted skill unmasked: %+v", s)
-			}
-		}
+	if _, present := agentEvents[0]["skills"]; present {
+		t.Fatal("binding event carried skill summaries")
 	}
 }
 

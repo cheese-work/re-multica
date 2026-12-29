@@ -698,8 +698,7 @@ func TestDrainTimeoutContinuousQueueAtDefaultPoll(t *testing.T) {
 	d.pollerWakeup = make(chan struct{}, 1)
 	d.drainOpts.HandoverTimeout = 50 * time.Millisecond
 	release := make(chan struct{})
-	var once sync.Once
-	defer once.Do(func() { close(release) })
+	releaseLong := sync.OnceFunc(func() { close(release) })
 	d.runner = taskRunnerFunc(func(ctx context.Context, task Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
 		mu.Lock()
 		started[task.ID]++
@@ -712,14 +711,33 @@ func TestDrainTimeoutContinuousQueueAtDefaultPoll(t *testing.T) {
 		return TaskResult{Status: "completed"}, nil
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	var wg sync.WaitGroup
-	go d.runBatchPoller(ctx, ctx, newTaskSlotSemaphore(2), d.pollerWakeup, &wg)
-	waitDrain(t, "long task start", func() bool { return d.activeTasks.Load() == 1 })
+	slots := newTaskSlotSemaphore(2)
+	// Reserve the spare slot so the poller cannot start another claim after
+	// dispatching the long task and before BeginDrain closes the claim barrier.
+	spare := <-slots.ch
+	pollerDone := make(chan struct{})
+	go func() {
+		defer close(pollerDone)
+		d.runBatchPoller(ctx, ctx, slots, d.pollerWakeup, &wg)
+	}()
+	stop := sync.OnceFunc(func() {
+		cancel()
+		releaseLong()
+		<-pollerDone
+		wg.Wait()
+	})
+	defer stop()
+	waitDrain(t, "long task dispatched and claim finished", func() bool {
+		d.claimMu.Lock()
+		defer d.claimMu.Unlock()
+		return d.activeTasks.Load() == 1 && d.claimsInFlight == 0
+	})
 	drainAt := time.Now()
 	if res := d.BeginDrain(); res.Status != "draining" {
 		t.Fatalf("BeginDrain: %+v", res)
 	}
+	slots.put(spare)
 	// Continuously submit before the deadline and after claims resume.
 	for i := 0; i < 8; i++ {
 		mu.Lock()
@@ -733,10 +751,9 @@ func TestDrainTimeoutContinuousQueueAtDefaultPoll(t *testing.T) {
 	if f.cancelled.Load() != 0 {
 		t.Fatal("long task did not survive timeout")
 	}
-	once.Do(func() { close(release) })
+	releaseLong()
 	waitDrain(t, "long task completed", func() bool { mu.Lock(); defer mu.Unlock(); return len(completed) == 9 })
-	cancel()
-	wg.Wait()
+	stop()
 	mu.Lock()
 	defer mu.Unlock()
 	for id, n := range completed {
