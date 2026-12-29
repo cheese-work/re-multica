@@ -98,13 +98,6 @@ func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *event
 	for _, card := range cards {
 		card.Params.Details = agentQuestionPreviewDetails(card.Params.Details, question.Question)
 		if closedByIssue {
-			prefs := card.Preferences
-			if prefs == nil {
-				prefs = inbox.LoadPreferences(ctx, q, workspaceID, []pgtype.UUID{card.Params.RecipientID})
-			}
-			if !card.IgnorePreferences && inbox.Muted(prefs[util.UUIDToString(card.Params.RecipientID)], agentQuestionInboxType) {
-				continue
-			}
 			card.Params.Type = "question_follow_up"
 			card.Params.Details = withDetail(card.Params.Details, "issue_closed_question", "true")
 		}
