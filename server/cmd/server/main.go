@@ -569,6 +569,7 @@ func main() {
 		closeRedisClient("api-ratelimit", apiRateLimitRedis)
 	}()
 	sharedRedisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
+	var sharedRedisOptions *redis.UniversalOptions
 	redisClusterMode := envBool("REDIS_CLUSTER_MODE", false)
 	// The Helm chart sets MULTICA_BACKEND_REPLICAS from backend.replicas when
 	// it is above 1. Unset keeps today's single-node behavior; an unparsable
@@ -593,11 +594,10 @@ func main() {
 			storeRedisPoolSize = opts.PoolSize
 			// Request-path caches fail fast to PostgreSQL on a slow Redis.
 			cacheRedis = newCacheRedisClient(opts)
-			// Every authenticated request passes the API rate limiter, which
-			// admits a request rather than wait on a slow Redis.
-			apiRateLimitRedis = newClaimRedisClient(opts, "api-ratelimit")
+			sharedRedisOptions = opts
 		}
 	}
+	apiRateLimitRedis = newAPIRateLimitRedisClient(sharedRedisOptions)
 	if sharedRedisURL != "" {
 		opts, err := database.NewRedisOptions(database.RedisConfig{URL: sharedRedisURL, ClusterMode: redisClusterMode})
 		if err != nil {

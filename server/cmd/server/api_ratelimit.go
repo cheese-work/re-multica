@@ -8,6 +8,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/multica-ai/multica/server/internal/database"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -74,4 +75,21 @@ func newAPIRateLimiter(
 		deps.Metrics = metrics
 	}
 	return middleware.NewAPIRateLimiter(cfg, deps)
+}
+
+func newAPIRateLimitRedisClient(sharedOptions *redis.UniversalOptions) redis.UniversalClient {
+	options := sharedOptions
+	if url := strings.TrimSpace(os.Getenv("RATE_LIMIT_API_REDIS_URL")); url != "" {
+		dedicatedOptions, err := database.NewRedisOptions(database.RedisConfig{URL: url})
+		if err != nil {
+			// Redis URL errors may contain credentials.
+			slog.Warn("invalid RATE_LIMIT_API_REDIS_URL; using default REST Redis configuration")
+		} else {
+			options = dedicatedOptions
+		}
+	}
+	if options == nil {
+		return nil
+	}
+	return newClaimRedisClient(options, "api-ratelimit")
 }
