@@ -2045,6 +2045,11 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	if err == nil && ack != nil {
 		ack.PendingRestart, ack.PendingMaxConcurrentTasks = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+		// The hint is delivered by connection user, which an owner-bound daemon
+		// token does not set. An ownerless token's list is always empty.
+		if identity.UserID != "" || identity.DaemonTokenOwnerID == "" {
+			ack.ServerCapabilities = append(ack.ServerCapabilities, protocol.DaemonCapabilityLocalPRHintV1)
+		}
 	}
 	return ack, err
 }
@@ -3142,6 +3147,12 @@ func (h *Handler) finalizeClaimDelivery(
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
+		if response != nil && response.observeDifficulty != nil {
+			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
+				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
+			}
+			response.observeDifficulty = nil
+		}
 		return receipt, nil, nil
 	}
 	var authzErr *service.ClaimDeliveryAuthzError
@@ -4547,6 +4558,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		resp.observeDifficulty = func(ctx context.Context, delivered *AgentTaskResponse) error {
+			return h.recordDifficultyRouting(ctx, task, issue, agent, runtime, delivered)
+		}
+
 		// A cold start on an issue nobody has commented on gets the issue
 		// record with the claim, in place of its opening reads (MUL-11514).
 		// Decided after the resume source, since only a run that resumes
@@ -4647,6 +4662,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
+		if cs.IsProjectMain && cs.CreatorID.Valid {
+			if owner, uerr := h.Queries.GetUser(r.Context(), cs.CreatorID); uerr == nil {
+				if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+					tag, _ := service.ResolveSupportedUILocale(lang)
+					resp.ProjectChatMemberLocale = tag
+				}
+			}
+		}
 		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
 		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
@@ -6808,6 +6831,12 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 					"cache_read_ratio", float64(u.CacheReadTokens)/float64(totalInput),
 				)
 			}
+		}
+	}
+
+	if !req.Snapshot && updated {
+		if err := h.recordDifficultyCost(r.Context(), task, req.Usage); err != nil {
+			slog.Warn("observe difficulty cost", "task_id", taskID, "error", err)
 		}
 	}
 

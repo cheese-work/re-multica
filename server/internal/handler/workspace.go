@@ -1559,7 +1559,7 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if requester.Role != "owner" {
+	if !capability.Can(requester.Role, capability.WorkspaceDelete, capability.Resource{Visible: true}) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
