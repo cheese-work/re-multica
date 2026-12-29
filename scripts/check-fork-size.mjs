@@ -532,7 +532,12 @@ try {
     else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
     else if (!dashboardGrant) console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
-  if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
+  if (addedDebt !== debtIncrease) {
+    const receipt = debtIncrease > 0
+      ? ` Set the new fork-features/size-exemptions/<change>.json receipt to {"lines": ${debtIncrease}, "repayment": "<repayment plan>"}.`
+      : " Remove the unneeded new debt receipt.";
+    throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt}).${receipt}`);
+  }
 } catch (error) {
   console.error(`Fork size check failed: ${error.message}`);
   process.exitCode = 1;
