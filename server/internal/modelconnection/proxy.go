@@ -289,6 +289,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if reservation != 0 && gatewayRejectedBeforeDispatch(response) && ctx.Err() == nil {
+			charge = 0
+		}
 		switch response.StatusCode {
 		case 401, 403:
 			proxyError(w, response.StatusCode, "authentication_error", "model gateway refused the connection")
@@ -325,4 +328,33 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if reservation != 0 && ctx.Err() == nil {
 		charge = measured
 	}
+}
+
+// Sub2API's API-key middleware emits these exact status/code pairs before
+// dispatch. Generic errors can also come from a provider, including 429 and
+// 503, so keep the reservation unless the admission envelope is recognized.
+func gatewayRejectedBeforeDispatch(response *http.Response) bool {
+	switch response.StatusCode {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+	default:
+		return false
+	}
+	contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if contentType != "application/json" {
+		return false
+	}
+	const maxGatewayError = 4096
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxGatewayError+1))
+	if err != nil || len(raw) > maxGatewayError {
+		return false
+	}
+	var rejection map[string]string
+	if json.Unmarshal(raw, &rejection) != nil || len(rejection) != 2 || rejection["message"] == "" {
+		return false
+	}
+	code := rejection["code"]
+	if response.StatusCode == http.StatusTooManyRequests {
+		return code == "API_KEY_QUOTA_EXHAUSTED" || code == "USAGE_LIMIT_EXCEEDED"
+	}
+	return code == "API_KEY_AUTH_OVERLOADED"
 }
