@@ -216,6 +216,8 @@ Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP li
 
 The hourly `RATE_LIMIT_API_*` limits use `RATE_LIMIT_API_REDIS_URL` or fall back to `REDIS_URL`. The limiter needs a Redis connection. If a Redis check fails or times out, the limiter lets that request through without counting it.
 
+With Redis available, explicitly setting `RATE_LIMIT_API_ACTION` to `observe` or `enforce` also enables the server warning `security: anomalous read volume`. It counts response bytes across authenticated REST reads (including index pages and squad exports) and MCP backend reads, grouped by user or agent owner. The warning reports the user ID, triggering credential type, byte count, and rolling baseline. A five-minute window triggers one warning at 200 MiB, regardless of response count or baseline. With a baseline, at least 12 responses and 16 MiB also trigger a warning when the volume exceeds eight times the baseline. Only completed windows without a warning train the baseline. Requests continue even when Redis is unavailable or a warning fires.
+
 ## Live doc co-editing [#live-doc-co-editing]
 
 [Workspace docs](/workspace-docs) save through the API on their own. Run the optional `collab` service to let multiple people edit a doc together in real time.
@@ -257,6 +259,7 @@ Run exactly one collab instance: each open doc lives in that process's memory. K
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Base64-encoded 32-byte smart-bot secret encryption key |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Base64-encoded 32-byte Bot token encryption key |
+| Discord | `MULTICA_DISCORD_SECRET_KEY` | Base64-encoded 32-byte Bot token encryption key |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Base64-encoded 32-byte encryption key for WeChat bot credentials and QR state |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Tool steps shown in the streamed reply: `auto` (default: details in private chats, kind of work in groups), `off`, `summary` or `detail` (agents with **Restrict tool details** enabled still omit tool arguments) |
 | Self-hosted Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab integration switch; enabled by default in compose |

@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { createQueryClient } from "@multica/core/query-client";
+import { skillDetailOptions, skillListOptions } from "@multica/core/workspace/queries";
 import enCommon from "../../../locales/en/common.json";
 import enAgents from "../../../locales/en/agents.json";
 
@@ -123,12 +125,11 @@ function renderSkillsTab(
   runtime: AgentRuntime | null = null,
   currentUserId: string | null = "user-1",
 ) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
+  const queryClient = createQueryClient();
+  const defaults = queryClient.getDefaultOptions();
+  queryClient.setDefaultOptions({
+    ...defaults,
+    queries: { ...defaults.queries, retry: false },
   });
 
   const view = render(
@@ -239,6 +240,93 @@ describe("SkillsTab", () => {
     expect(screen.queryByText("notes.md")).toBeNull();
   });
 
+  it("closes an open preview after a cached denial and allows reopening with restored access", async () => {
+    const user = userEvent.setup();
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      content: "Review instructions",
+      files: [],
+    });
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    });
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("Review instructions")).toBeInTheDocument();
+    act(() => {
+      queryClient.setQueryData(skillDetailOptions("ws-1", "skill-1").queryKey, null);
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Review instructions")).toBeNull();
+
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      content: "Restored instructions",
+      files: [],
+    });
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("Restored instructions")).toBeInTheDocument();
+    expect(mockGetSkill).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["preview", "picker"])("hides workspace skills and closes the %s after list access is lost", async (dialog) => {
+    const user = userEvent.setup();
+    const availableSkills = [
+      { id: "skill-1", name: "Review changes", description: "Review a patch" },
+      { id: "skill-2", name: "Release checklist", description: "Prepare a release" },
+    ];
+    mockListSkills.mockResolvedValue(availableSkills);
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      content: "Review instructions",
+      files: [],
+    });
+    mockRuntimeCapabilities.mockResolvedValue({
+      skills: [{ key: "local-review", name: "Local review", source_path: "/skills/local-review" }],
+      supported: true,
+    });
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    }, onlineRuntime);
+    expect(await screen.findByText("Review a patch")).toBeInTheDocument();
+
+    if (dialog === "preview") {
+      await user.click(screen.getByText("Review changes"));
+      expect(await screen.findByText("Review instructions")).toBeInTheDocument();
+    } else {
+      await user.click(screen.getByRole("button", { name: "Add skill" }));
+      expect(await screen.findByText("Release checklist")).toBeInTheDocument();
+    }
+
+    mockListSkills.mockRejectedValue(new ApiError("forbidden", 403, "Forbidden"));
+    const queryKey = skillListOptions("ws-1").queryKey;
+    const refetchList = () => act(async () => {
+      await queryClient.invalidateQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await refetchList();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Review changes")).toBeNull();
+    expect(screen.queryByText("Review a patch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add skill" })).toBeNull();
+    expect(screen.getByText("Local review")).toBeInTheDocument();
+
+    mockListSkills.mockRejectedValue(new ApiError("slow down", 429, "Too Many Requests"));
+    await refetchList();
+    expect(screen.queryByText("Review a patch")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    mockListSkills.mockResolvedValue(availableSkills);
+    await refetchList();
+    expect(await screen.findByText("Review a patch")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("opens a skill on the first click after access comes back", async () => {
     const user = userEvent.setup();
     const body = {
@@ -259,12 +347,17 @@ describe("SkillsTab", () => {
     await act(() => queryClient.invalidateQueries());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // Access restored: the cached 403 must not close the reopened dialog
-    // before its fresh request lands.
-    mockGetSkill.mockResolvedValue(body);
+    mockGetSkill.mockRejectedValue(new ApiError("slow down", 429, "Too Many Requests"));
     await user.click(screen.getByText("Review changes"));
-    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await waitFor(() => expect(mockGetSkill).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("SECRET BODY")).toBeNull();
+
+    mockGetSkill.mockResolvedValue({ ...body, content: "Restored instructions" });
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("Restored instructions")).toBeInTheDocument();
+    expect(mockGetSkill).toHaveBeenCalledTimes(4);
+    expect(screen.queryByText("SECRET BODY")).toBeNull();
   });
 
   it("keeps an open skill readable when a background refresh fails for another reason", async () => {

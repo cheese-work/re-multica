@@ -29,6 +29,12 @@ func (d *Daemon) holdTask(taskID string) {
 		d.heldTasks = make(map[string]struct{})
 	}
 	d.heldTasks[taskID] = struct{}{}
+	if d.updateGate != nil {
+		if d.unconfirmedReports == nil {
+			d.unconfirmedReports = make(map[string]struct{})
+		}
+		d.unconfirmedReports[taskID] = struct{}{}
+	}
 }
 
 func (d *Daemon) releaseHeldTask(taskID string) {

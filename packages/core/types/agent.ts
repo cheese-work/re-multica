@@ -1154,7 +1154,7 @@ export interface CreateSkillRequest {
 export interface SkillImportResult {
   status: "created" | "updated" | "conflict" | "skipped" | "failed";
   reason?: string;
-  skill?: Skill;
+  skill?: Skill | { id: string; revision: number };
   existing_skill?: {
     id: string;
     name: string;
@@ -1641,7 +1641,7 @@ export interface RuntimeLocalSkillImportRequest {
   target_skill_id?: string;
   supports_conflict?: boolean;
   status: RuntimeLocalSkillStatus;
-  skill?: Skill;
+  skill?: SkillImportResult["skill"];
   conflict?: RuntimeLocalSkillImportConflict;
   error?: string;
   created_at: string;
@@ -1657,6 +1657,6 @@ export interface RuntimeLocalSkillsResult {
 
 export interface RuntimeLocalSkillImportResult {
   status: "created" | "updated" | "conflict";
-  skill?: Skill;
+  skill?: SkillImportResult["skill"];
   conflict?: RuntimeLocalSkillImportConflict;
 }

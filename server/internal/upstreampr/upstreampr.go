@@ -16,12 +16,13 @@ import (
 // Name returns "owner/repo" in lowercase for OWNER/REPO, HOST/OWNER/REPO, an
 // https or ssh URL, or an scp-style git@host:owner/repo; "" otherwise.
 func Name(s string) string {
-	_, name := split(s)
+	_, name := Split(s)
 	return name
 }
 
-// split returns the GitHub host s names, "" when it names none, and Name(s).
-func split(s string) (host, name string) {
+// Split returns the normalized host and lowercase owner/repo of a repository
+// reference. The host is empty for an unqualified reference.
+func Split(s string) (host, name string) {
 	s = strings.TrimSpace(s)
 	if _, rest, ok := strings.Cut(s, "://"); ok {
 		s = rest
@@ -150,7 +151,7 @@ func Check(target string, repos []string, ghHost string) error {
 		ghHost = "github.com"
 	}
 	id := func(s string) (string, string) {
-		host, name := split(s)
+		host, name := Split(s)
 		if host == "" {
 			host = ghHost
 		}

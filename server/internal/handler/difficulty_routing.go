@@ -103,10 +103,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 				family = "opus"
 			}
 			actual.Lab, proposed.Lab = "anthropic", "anthropic"
-			proposed.Model, reason = claudeTierModel(actual.Model, family, models), "catalog_tier"
-			if proposed.Model == "" {
-				reason = "catalog_tier_unavailable"
-			}
+			proposed.Model, reason = claudeTierModel(actual.Model, family, models)
 		}
 	}
 	if resumed {
@@ -141,25 +138,28 @@ func claudeFamily(model string) string {
 	return ""
 }
 
-func claudeTierModel(actual, family string, models []ModelEntry) string {
+func claudeTierModel(actual, family string, models []ModelEntry) (string, string) {
 	if claudeFamily(actual) == family {
-		return actual
+		return actual, "catalog_tier"
 	}
 	// A custom route can only use candidates under the same route prefix.
 	route := actual[:strings.LastIndexAny(actual, ":/")+1]
-	var first string
+	if len(models) == 0 && family == "opus" {
+		return route + "claude-opus-5-6", "catalog_tier_fallback"
+	}
+	first, reason := "", "catalog_tier_unavailable"
 	for _, model := range models {
 		if model.ID[:strings.LastIndexAny(model.ID, ":/")+1] != route || claudeFamily(model.ID) != family {
 			continue
 		}
 		if model.Default {
-			return model.ID
+			return model.ID, "catalog_tier"
 		}
 		if first == "" {
-			first = model.ID
+			first, reason = model.ID, "catalog_tier"
 		}
 	}
-	return first
+	return first, reason
 }
 
 func difficultyCostDelta(actual, proposed string, usage []TaskUsagePayload) (*float64, string) {

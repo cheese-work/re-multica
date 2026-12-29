@@ -18,7 +18,7 @@ import (
 
 // issuePackageRunToken is a separate, default-off purpose. It never falls back
 // to the managed write token or accepts caller-selected permissions.
-func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, workspaceID string, req daemonGitHubRepoTokenRequest) {
+func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, workspaceID string, req daemonGitHubRepoTokenRequest, audit *managedRepoTokenAudit) {
 	secret := os.Getenv("GITHUB_PACKAGE_RUN_SECRET")
 	if secret == "" {
 		writeError(w, 503, "package-run token issuance is disabled: signing secret not configured")
@@ -29,6 +29,7 @@ func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, w
 		return
 	}
 	task, scope, ok := h.requireDaemonTaskAccessWithScope(w, r, req.TaskID)
+	audit.runtimeID = task.RuntimeID
 	if !ok {
 		return
 	}
@@ -53,14 +54,7 @@ func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, w
 		return
 	}
 	owner, repo, valid := parseGitHubOwnerRepo(req.RepoURL)
-	allowed := false
-	for _, candidate := range project.Repos {
-		o, name, ok := parseGitHubOwnerRepo(candidate.URL)
-		if ok && valid && o == owner && name == repo {
-			allowed = true
-		}
-	}
-	if !allowed {
+	if !valid || !managedRepoTokenAllows(project.Repos, owner, repo) {
 		writeError(w, 403, "repository is not allowed for this run")
 		return
 	}
@@ -90,6 +84,7 @@ func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, w
 			writeError(w, 502, "failed to mint metadata token")
 			return
 		}
+		audit.permissions = grant.Permissions
 		revoke := func() { revokeGitHubInstallationToken(&http.Client{Timeout: 5 * time.Second}, grant.Token) }
 		now := time.Now()
 		if !maps.Equal(grant.Permissions, permissions) || !grant.ExpiresAt.After(now) || grant.OwnerID <= 0 || grant.OwnerType != "Organization" {
@@ -105,6 +100,7 @@ func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, w
 			return
 		}
 		attestation := signPackageRun(secret, os.Getenv("GITHUB_APP_ID"), grant, now)
+		audit.result = "issued"
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, map[string]any{"managed": true, "token": grant.Token, "attestation": attestation, "expires_at": grant.ExpiresAt.UTC().Format(time.RFC3339)})
 		return

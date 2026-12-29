@@ -939,6 +939,9 @@ deleted_pilot_pins AS (
 deleted_runtimes AS (
     DELETE FROM agent_runtime WHERE agent_runtime.workspace_id = $1
 ),
+deleted_enrollments AS (
+    DELETE FROM cli_enrollment WHERE workspace_id = $1
+),
 deleted_runtime_rate_limits AS (
     DELETE FROM runtime_rate_limit WHERE runtime_rate_limit.workspace_id = $1
 ),

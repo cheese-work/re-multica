@@ -100,20 +100,23 @@ type AgentBuilderDraft struct {
 }
 
 type AgentConfigProposal struct {
-	ID               pgtype.UUID        `json:"id"`
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	TargetAgentID    pgtype.UUID        `json:"target_agent_id"`
-	RequesterAgentID pgtype.UUID        `json:"requester_agent_id"`
-	TaskID           pgtype.UUID        `json:"task_id"`
-	SourceKind       string             `json:"source_kind"`
-	SourceID         pgtype.UUID        `json:"source_id"`
-	RequestKey       string             `json:"request_key"`
-	InputDigest      string             `json:"input_digest"`
-	Changes          []byte             `json:"changes"`
-	Reason           string             `json:"reason"`
-	BeforeHash       string             `json:"before_hash"`
-	Status           string             `json:"status"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	TargetAgentID      pgtype.UUID        `json:"target_agent_id"`
+	RequesterAgentID   pgtype.UUID        `json:"requester_agent_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	SourceKind         string             `json:"source_kind"`
+	SourceID           pgtype.UUID        `json:"source_id"`
+	RequestKey         string             `json:"request_key"`
+	InputDigest        string             `json:"input_digest"`
+	Changes            []byte             `json:"changes"`
+	Reason             string             `json:"reason"`
+	BeforeHash         string             `json:"before_hash"`
+	Status             string             `json:"status"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	Operation          pgtype.Text        `json:"operation"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	ApprovalGeneration pgtype.Text        `json:"approval_generation"`
 }
 
 // Allow-list of who may invoke a public_to agent (MUL-3963). One row per (agent, target_type, target); targets stack and canInvokeAgent OR-matches. workspace rows store the agent workspace_id in target_id; member rows store the user id; team rows are reserved and inert in V1. Rows only matter when agent.permission_mode = public_to. No DB foreign keys: agent_id / created_by / member target_id relationships are maintained in the application layer (see migration comment).
@@ -287,17 +290,19 @@ type AgentTaskQueue struct {
 	IssueSnapshot             []byte      `json:"issue_snapshot"`
 	WorkflowStep              pgtype.Text `json:"workflow_step"`
 	// Squad UUID for usage attribution and unified execution avatar grouping. Separate from squad_id (which carries leader/worker routing authority). NULL for standalone non-squad runs.
-	UsageSquadID       pgtype.UUID        `json:"usage_squad_id"`
-	DocID              pgtype.UUID        `json:"doc_id"`
-	DocThreadID        pgtype.UUID        `json:"doc_thread_id"`
-	DocCommentID       pgtype.UUID        `json:"doc_comment_id"`
-	TranscriptPurgedAt pgtype.Timestamptz `json:"transcript_purged_at"`
-	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
-	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
-	NotBefore          pgtype.Timestamptz `json:"not_before"`
-	PilotRuntimeID     pgtype.UUID        `json:"pilot_runtime_id"`
-	PilotGeneration    pgtype.Int8        `json:"pilot_generation"`
-	PilotModel         pgtype.Text        `json:"pilot_model"`
+	UsageSquadID         pgtype.UUID        `json:"usage_squad_id"`
+	DocID                pgtype.UUID        `json:"doc_id"`
+	DocThreadID          pgtype.UUID        `json:"doc_thread_id"`
+	DocCommentID         pgtype.UUID        `json:"doc_comment_id"`
+	TranscriptPurgedAt   pgtype.Timestamptz `json:"transcript_purged_at"`
+	TranscriptPurgedBy   pgtype.UUID        `json:"transcript_purged_by"`
+	FirstDispatchedAt    pgtype.Timestamptz `json:"first_dispatched_at"`
+	NotBefore            pgtype.Timestamptz `json:"not_before"`
+	PilotRuntimeID       pgtype.UUID        `json:"pilot_runtime_id"`
+	PilotGeneration      pgtype.Int8        `json:"pilot_generation"`
+	PilotModel           pgtype.Text        `json:"pilot_model"`
+	ClaimedProjectID     pgtype.UUID        `json:"claimed_project_id"`
+	IssueProjectCaptured bool               `json:"issue_project_captured"`
 }
 
 type AgentTaskRunPreset struct {
@@ -913,6 +918,16 @@ type ChatWakeup struct {
 	LastError         pgtype.Text        `json:"last_error"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CliEnrollment struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	HostLabel   string             `json:"host_label"`
+	MatchCode   string             `json:"match_code"`
+	SecretHash  string             `json:"secret_hash"`
+	Status      string             `json:"status"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
 }
 
 type CliLoginCode struct {
@@ -1961,6 +1976,21 @@ type MaintenanceJob struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+}
+
+type ManagedGithubGrant struct {
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	ProjectID          pgtype.UUID        `json:"project_id"`
+	RuntimeID          pgtype.UUID        `json:"runtime_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	Principals         []pgtype.UUID      `json:"principals"`
+	SealedToken        []byte             `json:"sealed_token"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	PendingRevoke      bool               `json:"pending_revoke"`
+	RevocationNotified bool               `json:"revocation_notified"`
+	NextAttemptAt      pgtype.Timestamptz `json:"next_attempt_at"`
 }
 
 type McpCallLog struct {

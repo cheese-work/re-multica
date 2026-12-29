@@ -247,19 +247,26 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 	const sonnet = "claude-sonnet-5-6"
 	const opus = "claude-opus-5-6"
 	for _, tc := range []struct {
-		name, description, comment, difficulty, rule, model string
+		name, description, comment, difficulty, rule, model, route, reason string
+		catalog                                                            []ModelEntry
 	}{
-		{"description", "Delete the old database volume.", "", "hard", "irreversible", opus},
-		{"trigger comment", "Clean up host resources.", "Wipe the backups.", "hard", "irreversible", opus},
-		{"named target", "Drop the users table.", "", "hard", "irreversible", opus},
-		{"benign control", "Fix the Delete button label. Update migration docs.", "Review the label.", "medium", "default", sonnet},
+		{"description", "Delete the old database volume.", "", "hard", "irreversible", opus, "", "catalog_tier", []ModelEntry{{ID: sonnet}, {ID: opus}}},
+		{"trigger comment", "Clean up host resources.", "Wipe the backups.", "hard", "irreversible", opus, "", "catalog_tier", []ModelEntry{{ID: sonnet}, {ID: opus}}},
+		{"named target", "Drop the users table.", "", "hard", "irreversible", opus, "", "catalog_tier", []ModelEntry{{ID: sonnet}, {ID: opus}}},
+		{"benign control", "Fix the Delete button label. Update migration docs.", "Review the label.", "medium", "default", sonnet, "", "catalog_tier", nil},
+		{"empty catalog", "Drop the users table.", "", "hard", "irreversible", opus, "", "catalog_tier_fallback", nil},
+		{"empty catalog custom route", "Drop the users table.", "", "hard", "irreversible", "custom:gateway/" + opus, "custom:gateway/", "catalog_tier_fallback", nil},
+		{"different cached route", "Drop the users table.", "", "hard", "irreversible", "", "custom:gateway/", "catalog_tier_unavailable", []ModelEntry{{ID: opus, Default: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newSquadBriefingClaimFixture(t, t.Context(), "Difficulty "+tc.name)
 			dbfx.Exec(t, `UPDATE issue SET title='Host cleanup', description=$2 WHERE id=$1`, fx.IssueID, tc.description)
-			dbfx.Exec(t, `UPDATE agent SET model=$2, instructions='Never destroy backups.' WHERE id=$1`, fx.AgentID, sonnet)
-			if err := withModelListStores(t).Put(t.Context(), fx.RuntimeID, []ModelEntry{{ID: sonnet}, {ID: opus}}, nil, true); err != nil {
-				t.Fatal(err)
+			actual := tc.route + sonnet
+			dbfx.Exec(t, `UPDATE agent SET model=$2, instructions='Never destroy backups.' WHERE id=$1`, fx.AgentID, actual)
+			if tc.catalog != nil {
+				if err := withModelListStores(t).Put(t.Context(), fx.RuntimeID, tc.catalog, nil, true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			cols := testutil.Cols{"runtime_id": fx.RuntimeID, "issue_id": fx.IssueID}
 			if tc.comment != "" {
@@ -271,15 +278,36 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 				Task *AgentTaskResponse `json:"task"`
 			}
 			testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&resp)
-			if resp.Task == nil || resp.Task.ID != id || resp.Task.Agent == nil || resp.Task.Agent.Model != sonnet {
+			if resp.Task == nil || resp.Task.ID != id || resp.Task.Agent == nil || resp.Task.Agent.Model != actual {
 				t.Fatalf("expected a Sonnet claim for task %s: %+v", id, resp.Task)
 			}
-			var difficulty, rule, model string
+			var difficulty, rule, model, reason string
+			var applied bool
 			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'difficulty',
-				context->'difficulty_routing'->>'rule', context->'difficulty_routing'->>'proposed_model'
-				FROM agent_task_queue WHERE id=$1`, id).Scan(&difficulty, &rule, &model)
-			if difficulty != tc.difficulty || rule != tc.rule || model != tc.model {
-				t.Fatalf("got %s/%s/%s, want %s/%s/%s", difficulty, rule, model, tc.difficulty, tc.rule, tc.model)
+				context->'difficulty_routing'->>'rule', context->'difficulty_routing'->>'proposed_model',
+				context->'difficulty_routing'->>'reason', (context->'difficulty_routing'->>'applied')::boolean
+				FROM agent_task_queue WHERE id=$1`, id).Scan(&difficulty, &rule, &model, &reason, &applied)
+			if difficulty != tc.difficulty || rule != tc.rule || model != tc.model || reason != tc.reason || applied {
+				t.Fatalf("got %s/%s/%q/%s applied=%t, want %s/%s/%q/%s applied=false",
+					difficulty, rule, model, reason, applied, tc.difficulty, tc.rule, tc.model, tc.reason)
+			}
+			if tc.reason == "catalog_tier_fallback" {
+				queued, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(id))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := testHandler.recordDifficultyCost(t.Context(), queued, []TaskUsagePayload{
+					{Provider: "hermes", Model: actual, InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000, CacheWriteTokens: 100},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var delta float64
+				var usdReason string
+				dbfx.QueryRow(t, `SELECT (context->'difficulty_routing'->>'usd_difference')::float8,
+					context->'difficulty_routing'->>'usd_reason' FROM agent_task_queue WHERE id=$1`, id).Scan(&delta, &usdReason)
+				if math.Abs(delta-0.00745) > 1e-9 || usdReason != "same_tokens_list_rates" {
+					t.Fatalf("delta=%g reason=%s", delta, usdReason)
+				}
 			}
 		})
 	}

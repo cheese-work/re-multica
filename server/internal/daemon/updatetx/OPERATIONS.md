@@ -92,14 +92,21 @@ The timer installs the approved release. To do it at once, start
 `multica-update.service`. Only one helper runs at a time.
 
 The helper exits 0 when there is nothing to do: updates are disabled or frozen,
-the approved release is installed or excluded by `version_pin`, the daemon is not
-idle, or another helper is running. Any other outcome exits non-zero and leaves
+the approved release is installed or excluded by `version_pin`, the daemon
+cannot settle its work within two minutes, or another helper is running. Any other outcome exits non-zero and leaves
 the unit failed, including a release that was rolled back and a quarantined
 release that the policy still approves.
 
 Before it fetches anything, `run` checks the host, the unit and the daemon. A
 stopped daemon or a unit that step 4 does not describe therefore fails the run
-even when there is no new release.
+even when there is no new release. The running daemon must support managed
+drains before the helper can update it automatically.
+
+After staging, the transaction journal holds new claims. The daemon keeps its
+runs alive and verifies any unconfirmed terminal outcomes with the server. If
+it approves the drain, the helper stops the unit and installs. If it declines
+or times out, the helper clears the journal so claims resume, and the timer
+can retry on its next run.
 
 A stop signal (SIGINT, SIGTERM or SIGHUP) during an install puts the previous
 binary back and does not quarantine the release. If the host goes down before the

@@ -571,11 +571,10 @@ type deliveryCount struct {
 	Undelivered int `json:"undelivered"`
 }
 
-// notifySubIssueRunsEnded lets the parents of these runs' issues react now, and
-// parents that waited for one of these runs themselves. Call it once everything
-// that may start the next run on the issue has committed. The changes are
-// recorded in the database, so what fails here is picked up by the scheduler.
-func (s *TaskService) notifySubIssueRunsEnded(tasks ...db.AgentTaskQueue) {
+// notifyIssueRunsEnded lets PR checks and parents react after a task ends.
+// Call it after any follow-up runs have committed. The scheduler retries
+// parent wakeups that could not be delivered here.
+func (s *TaskService) notifyIssueRunsEnded(tasks ...db.AgentTaskQueue) {
 	if s.Queries == nil || s.TxStarter == nil {
 		return
 	}
@@ -591,6 +590,11 @@ func (s *TaskService) notifySubIssueRunsEnded(tasks ...db.AgentTaskQueue) {
 	// The request that ended the run may be gone by now.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	for _, task := range tasks {
+		if s.OnInterruptedIssueRun != nil && (task.Status == "failed" || task.Status == "cancelled") {
+			s.OnInterruptedIssueRun(ctx, task.IssueID)
+		}
+	}
 	wakeups := &IssueWakeupService{Tasks: s}
 	if parents, err := s.Queries.ListParentsOfChangedChildren(ctx, issues); err == nil {
 		_ = wakeups.ProcessChildEvents(ctx, parents...)

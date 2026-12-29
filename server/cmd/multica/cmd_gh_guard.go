@@ -113,10 +113,7 @@ func checkGHRules(args []string, getenv func(string) string) error {
 		return refuse(errors.New(reason))
 	}
 	if repos := getenv("MULTICA_GH_GUARD_REPOS"); repos != "" {
-		target := upstreampr.Target(args, getenv, func() string {
-			config, _ := gitOutput("", "config", "--get-regexp", `^remote\..*\.(url|gh-resolved)$`)
-			return upstreampr.BaseRemote(config)
-		})
+		target := upstreampr.Target(args, getenv, defaultGHRepo)
 		if err := upstreampr.Check(target, strings.Split(repos, "\n"), ghDefaultHost(getenv)); err != nil {
 			return refuse(err)
 		}
@@ -129,7 +126,11 @@ func checkGHRules(args []string, getenv func(string) string) error {
 	// Help does not skip this: a misread help flag must not open a PR.
 	c, err := prtitle.ParseGH(args)
 	if c.Command == "create" {
-		if err := checkCloseIntent(c, getenv); err != nil {
+		intent := checkCloseIntent
+		if tevoPRDestination(c, getenv) {
+			intent = checkTevoBranchIntent
+		}
+		if err := intent(c, getenv); err != nil {
 			return refuse(err)
 		}
 		if err := checkWorkflows(c); err != nil {
@@ -229,7 +230,7 @@ var (
 func defaultPartialIntent(args []string, getenv func(string) string, stderr io.Writer) ([]string, func(), error) {
 	noop := func() {}
 	c, err := prtitle.ParseGH(args)
-	if err != nil || c.Command != "create" || c.Help {
+	if err != nil || c.Command != "create" || c.Help || tevoPRDestination(c, getenv) {
 		return args, noop, nil
 	}
 	for _, flag := range []string{"fill", "fill-first", "fill-verbose"} {
@@ -278,6 +279,81 @@ func defaultPartialIntent(args []string, getenv func(string) string, stderr io.W
 		fmt.Fprintf(stderr, "multica: added Part of %s to the PR body\n", id)
 	}
 	return append(append([]string{}, args...), "--body-file", f.Name()), cleanup, nil
+}
+
+func defaultGHRepo() string {
+	config, _ := gitOutput("", "config", "--get-regexp", `^remote\..*\.(url|gh-resolved)$`)
+	return upstreampr.BaseRemote(config)
+}
+
+func tevoPRDestination(c prtitle.Call, getenv func(string) string) bool {
+	repo, explicit := c.Flag("repo")
+	if !explicit {
+		repo = getenv("GH_REPO")
+		if repo == "" {
+			repo = defaultGHRepo()
+		}
+	}
+	host := ghDefaultHost(getenv)
+	if host != "" && !strings.EqualFold(host, "github.com") && strings.Count(repo, "/") == 1 && !strings.Contains(repo, ":") {
+		return false
+	}
+	spec := normalizeGHRepoSpec(repo)
+	if spec == "" {
+		if host, name := upstreampr.Split(repo); host == "github.com" {
+			spec = normalizeGHRepoSpec(name)
+		}
+	}
+	return strings.HasPrefix(spec, "https://github.com/tevo-studio/")
+}
+
+var tevoTrackingKey = regexp.MustCompile(`(?i)\b(?:RC|MUL|CHE)-[0-9]+\b`)
+
+func checkTevoBranchIntent(c prtitle.Call, getenv func(string) string) error {
+	if c.Help {
+		return nil
+	}
+	title, titled := c.Flag("title")
+	_, inlineBody := c.Flag("body")
+	_, fileBody := c.Flag("body-file")
+	for _, flag := range []string{"fill", "fill-first", "fill-verbose", "editor", "web", "template", "recover"} {
+		if value, ok := c.Flag(flag); ok && value != "false" {
+			return errors.New("pass a literal PR title and body or a regular body file")
+		}
+	}
+	body, err := prBody(c)
+	if !titled || strings.TrimSpace(title) == "" || (!inlineBody && !fileBody) || err != nil {
+		return errors.New("pass a literal PR title and body or a regular body file")
+	}
+	if tevoTrackingKey.MatchString(title) || tevoTrackingKey.MatchString(body) {
+		return errors.New("keep the tracking key in the PR head branch")
+	}
+	expected := strings.TrimSpace(getenv("MULTICA_ISSUE_IDENTIFIER"))
+	valid := func(branch string) bool {
+		keys := tevoTrackingKey.FindAllString(strings.ToUpper(branch), -1)
+		return len(keys) == 1 && strings.HasPrefix(keys[0], "RC-") &&
+			(expected == "" || strings.EqualFold(expected, keys[0]))
+	}
+	head, explicit := c.Flag("head")
+	if explicit {
+		head = head[strings.LastIndex(head, ":")+1:]
+	} else {
+		head, _ = gitOutput("", "symbolic-ref", "--quiet", "--short", "HEAD")
+		upstream, _ := gitOutput("", "rev-parse", "--symbolic-full-name", "@{upstream}")
+		if upstream = strings.TrimSpace(upstream); upstream != "" {
+			branch := strings.TrimPrefix(upstream, "refs/heads/")
+			if remote, ok := strings.CutPrefix(upstream, "refs/remotes/"); ok {
+				_, branch, _ = strings.Cut(remote, "/")
+			}
+			if !valid(branch) {
+				return errors.New("give the PR head branch explicitly with the matching tracking key")
+			}
+		}
+	}
+	if !valid(strings.TrimSpace(head)) {
+		return errors.New("the PR head branch must contain one matching RC tracking key")
+	}
+	return nil
 }
 
 // checkCloseIntent applies to a PR for an issue: one named by
