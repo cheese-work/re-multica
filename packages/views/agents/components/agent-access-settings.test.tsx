@@ -137,7 +137,7 @@ describe("AgentAccessSettings run logs", () => {
 
   it("lets a workspace owner grant delegated tool reads", () => {
     const onUpdate = vi.fn(async () => {});
-    renderSettings(agent({}), { onUpdate });
+    renderSettings(agent({ can_grant_restricted_tool_details_read: true }), { onUpdate });
     const toggle = screen.getByRole("switch", { name: "May read restricted tool details" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);

@@ -162,7 +162,8 @@ type AgentResponse struct {
 	ArchivedAt            *string                `json:"archived_at"`
 	ArchivedBy            *string                `json:"archived_by"`
 
-	MayReadRestrictedToolDetails bool `json:"may_read_restricted_tool_details"`
+	MayReadRestrictedToolDetails      bool `json:"may_read_restricted_tool_details"`
+	CanGrantRestrictedToolDetailsRead bool `json:"can_grant_restricted_tool_details_read,omitempty"`
 }
 
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
@@ -1548,6 +1549,7 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := h.agentToResponse(agent)
+	resp.CanGrantRestrictedToolDetailsRead = canGrantRestrictedToolDetailsRead(r, actorType)
 	viewerRole := ""
 	if member, ok := ctxMember(r.Context()); ok {
 		viewerRole = member.Role
@@ -2393,7 +2395,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 			return
 		}
-		if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "agent not found", "owner", "admin"); !ok {
+		if !h.requireWorkspaceCapability(w, r, workspaceID, capability.AgentManageAny) {
 			return
 		}
 		params.MayReadRestrictedToolDetails = pgtype.Bool{Bool: *req.MayReadRestrictedToolDetails, Valid: true}
@@ -3014,6 +3016,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	slog.Info("agent updated", append(logger.RequestAttrs(r), "agent_id", id, "workspace_id", uuidToString(updated.WorkspaceID))...)
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(updated.WorkspaceID))
+	resp.CanGrantRestrictedToolDetailsRead = canGrantRestrictedToolDetailsRead(r, actorType)
 	h.publish(protocol.EventAgentStatus, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	// Workspace admins / non-owner members pass canManageAgent for legitimate
 	// admin actions (e.g. bulk reassigning agents off a leaving member's

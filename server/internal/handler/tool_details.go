@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -68,6 +69,12 @@ func newToolDetailsAudience(visibility string, readerIDs []pgtype.UUID) toolDeta
 		}
 	}
 	return toolDetailsAudience{restricted: true, readers: readers}
+}
+
+func canGrantRestrictedToolDetailsRead(r *http.Request, actorType string) bool {
+	member, ok := ctxMember(r.Context())
+	return ok && actorType == "member" && middleware.IsLoginSession(r.Context()) &&
+		capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true})
 }
 
 // toolDetailsReader resolves the person allowed to read a restricted transcript.

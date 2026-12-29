@@ -34,8 +34,6 @@ export function AgentAccessSettings({
   const membersAccess = usePaidFeatureAccess(wsId, "agent_invocation_members", {
     hasExistingConfig: usesInvocationMembers(agent.permission_mode, agent.invocation_targets),
   });
-  const role = members.find((member) => member.user_id === currentUserId)?.role;
-  const canGrantToolDetails = canEdit && (role === "owner" || role === "admin");
   const restrictToolDetails = agent.tool_details_visibility === "restricted";
 
   return (
@@ -86,7 +84,7 @@ export function AgentAccessSettings({
           >
             <Switch
               checked={agent.may_read_restricted_tool_details === true}
-              disabled={!canGrantToolDetails}
+              disabled={!canEdit || agent.can_grant_restricted_tool_details_read !== true}
               aria-label={t(($) => $.access.read_restricted_tool_details_label)}
               onCheckedChange={(checked) =>
                 onUpdate(agent.id, { may_read_restricted_tool_details: checked })

@@ -721,6 +721,7 @@ export interface Agent {
    */
   tool_details_visibility?: AgentToolDetailsVisibility;
   may_read_restricted_tool_details?: boolean;
+  can_grant_restricted_tool_details_read?: boolean;
   visibility: AgentVisibility;
   /**
    * Authoritative invocation permission mode (MUL-3963). The `visibility`
