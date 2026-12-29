@@ -103,6 +103,7 @@
     "open_doc": "문서 열기"
   },
   "types": {
+    "read_volume_alert": "비정상적인 읽기량",
     "issue_assigned": "할당됨",
     "issue_subscribed": "구독됨",
     "issue_created": "새 태스크",

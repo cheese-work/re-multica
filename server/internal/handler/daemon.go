@@ -6229,6 +6229,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
+	h.recheckCIReview(r.Context(), task.IssueID, true)
 	// Reconcile deliberate inputs first: their follow-up is already a next step.
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).RecoverFinishedIssue(r.Context(), *task); err != nil {
 		slog.Warn("finished-issue recovery failed; stopped-issue check remains available", "error", err, "task_id", taskID)
@@ -6983,7 +6984,6 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
-	h.TaskService.NotifyTaskFinished(*task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
 	// rationale as CompleteTask — eager deletion shrinks the post-

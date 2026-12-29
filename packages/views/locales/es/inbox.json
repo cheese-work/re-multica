@@ -106,6 +106,7 @@
     "open_doc": "Abrir documento"
   },
   "types": {
+    "read_volume_alert": "Volumen de lectura anómalo",
     "issue_assigned": "Asignada",
     "issue_subscribed": "Suscrito",
     "issue_created": "Nueva tarea",

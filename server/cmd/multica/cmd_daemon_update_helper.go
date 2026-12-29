@@ -177,9 +177,13 @@ func postIncident(url string) func(context.Context, updatetx.Incident) error {
 			return err
 		}
 		defer res.Body.Close()
-		answer, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		const maxAnswer = 64 << 10
+		answer, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1)) // one more tells a full answer from a cut one
 		if res.StatusCode < 200 || res.StatusCode > 299 {
 			return fmt.Errorf("collector answered HTTP %d", res.StatusCode)
+		}
+		if len(answer) > maxAnswer {
+			return fmt.Errorf("collector answer exceeds %d bytes", maxAnswer)
 		}
 		var ack map[string]any
 		if err == nil && bytes.HasPrefix(bytes.TrimSpace(answer), []byte("{")) {

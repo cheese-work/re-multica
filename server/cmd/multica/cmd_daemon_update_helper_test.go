@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,8 +48,9 @@ type helperHost struct {
 	refusal             error // what Preflight answers
 }
 
-func (h *helperHost) Preflight(context.Context) error { return h.refusal }
-func (h *helperHost) Start(context.Context) error     { return nil }
+func (h *helperHost) Preflight(context.Context) error   { return h.refusal }
+func (*helperHost) Drain(context.Context, string) error { return nil }
+func (h *helperHost) Start(context.Context) error       { return nil }
 
 func (h *helperHost) Stop(context.Context) error {
 	if h.onStop != nil {
@@ -245,6 +247,9 @@ func TestPostIncidentNeedsAcceptance(t *testing.T) {
 		"": true, "ok": true, `{}`: true, `{"status":"accepted"}`: true,
 		`{"status":"ignored"}`: false, `{"status":"skipped","run_id":"r"}`: false, `{"status":"duplicate"}`: false,
 		`{"status":""}`: false, `{"status":null}`: false, `{"status":"ignored","rea`: false,
+		strings.Repeat(" ", 64<<10) + `{"status":"ignored"}`:       false,
+		`{"status":"accepted"}` + strings.Repeat(" ", 64<<10):      false, // too long to judge, so it is sent again
+		`{"status":"accepted"}` + strings.Repeat(" ", (64<<10)-21): true,
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
 		err := postIncident(srv.URL)(context.Background(), updatetx.Incident{ID: "a", Result: "blocked"})
@@ -259,18 +264,31 @@ func TestPostIncidentNeedsAcceptance(t *testing.T) {
 func TestUpdateHelperKeepsAnIncidentAfterACutAnswer(t *testing.T) {
 	h := newHelperHost(t)
 	h.unhealthy, h.collectorStatus = true, http.StatusOK
+	full := `{"status":"accepted"}` + strings.Repeat(" ", (64<<10)-21) // parses up to the read limit
+	body := "accepted"
 	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "400")
-		io.WriteString(w, "accepted")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)+1))
+		io.WriteString(w, body)
 	}))
 	t.Cleanup(cut.Close)
 	h.settings.CollectorURL = cut.URL
 	h.save(t)
+	outbox := func() int {
+		kept, _ := filepath.Glob(filepath.Join(h.settings.JournalDir, "incident-*.json"))
+		return len(kept)
+	}
 	if err := runUpdateHelper(context.Background(), h.config, true); !errors.Is(err, updatetx.ErrRolledBack) {
 		t.Fatalf("run = %v", err)
 	}
-	if kept, _ := filepath.Glob(filepath.Join(h.settings.JournalDir, "incident-*.json")); len(kept) != 1 {
-		t.Fatalf("outbox = %v", kept)
+	if outbox() != 1 {
+		t.Fatal("a cut answer acknowledged the incident")
+	}
+	body = full
+	if err := runUpdateHelper(context.Background(), h.config, false); err != nil {
+		t.Fatal(err)
+	}
+	if outbox() != 1 {
+		t.Fatal("an answer cut at the read limit acknowledged the incident")
 	}
 }
 

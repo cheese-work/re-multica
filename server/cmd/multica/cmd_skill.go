@@ -832,7 +832,7 @@ func printSkillImportResult(cmd *cobra.Command, result map[string]any) error {
 
 	status := strVal(result, "status")
 	if status == "" {
-		fmt.Printf("Skill imported: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
+		printSkillImportTarget("Skill imported", result)
 		return nil
 	}
 
@@ -841,13 +841,13 @@ func printSkillImportResult(cmd *cobra.Command, result map[string]any) error {
 	reason := strVal(result, "reason")
 	switch status {
 	case "created":
-		fmt.Printf("Skill imported: %s (%s)\n", strVal(skill, "name"), strVal(skill, "id"))
+		printSkillImportTarget("Skill imported", skill)
 	case "updated":
-		fmt.Printf("Skill updated: %s (%s)\n", strVal(skill, "name"), strVal(skill, "id"))
+		printSkillImportTarget("Skill updated", skill)
 	case "skipped":
-		fmt.Printf("Skill skipped: %s (%s)\n", strVal(existing, "name"), strVal(existing, "id"))
+		printSkillImportTarget("Skill skipped", existing)
 	case "conflict":
-		fmt.Printf("Skill import conflict: %s (%s)\n", strVal(existing, "name"), strVal(existing, "id"))
+		printSkillImportTarget("Skill import conflict", existing)
 	case "failed":
 		fmt.Printf("Skill import failed: %s\n", reason)
 	default:
@@ -857,6 +857,18 @@ func printSkillImportResult(cmd *cobra.Command, result map[string]any) error {
 		fmt.Printf("Reason: %s\n", reason)
 	}
 	return nil
+}
+
+func printSkillImportTarget(message string, skill map[string]any) {
+	name, id := strVal(skill, "name"), strVal(skill, "id")
+	switch {
+	case name != "":
+		fmt.Printf("%s: %s (%s)\n", message, name, id)
+	case id != "":
+		fmt.Printf("%s: %s\n", message, id)
+	default:
+		fmt.Println(message)
+	}
 }
 
 func nestedMap(m map[string]any, key string) map[string]any {

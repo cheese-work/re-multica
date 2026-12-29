@@ -1298,6 +1298,10 @@
         "label": "Tareas nuevas",
         "description": "Cuando se crea una tarea en un proyecto al que estás suscrito"
       },
+      "agent_handoffs": {
+        "label": "Traspasos entre agentes",
+        "description": "Cuando un agente asigna una tarea a otro agente o a un equipo"
+      },
       "agent_activity": {
         "label": "Actividad de agentes",
         "description": "Cuando falla una ejecución de agente, o una acción de app que pidió un agente se bloquea o caduca"
@@ -1697,6 +1701,11 @@
     "scan_error_already_connected": "Este agente ya tiene un bot de WeCom conectado. Desconéctalo primero.",
     "scan_error_rate_limited": "Demasiados intentos. Espera unos minutos y vuelve a intentarlo."
   },
+    "discord": {
+      "page_description": "Chatea con agentes en Discord o usa /issue para crear una tarea.",
+      "section_title": "Discord",
+      "bot_token_label": "Bot token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chatea con agentes en Telegram o usa /issue para crear una tarea.",

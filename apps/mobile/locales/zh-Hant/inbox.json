@@ -45,6 +45,7 @@
     "buy_runs_web": "在網頁端開啟 Multica 加購執行次數。"
   },
   "type": {
+    "read_volume_alert": "讀取量異常",
     "assigned": "已分配",
     "subscribed": "已訂閱",
     "issue_created": "新任務",

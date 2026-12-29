@@ -1242,7 +1242,7 @@
     "now": "Agora",
     "handoff": "Passagem às {{time}}",
     "no_note": "{{name}} não deixou nenhuma nota.",
-    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "empty": "Não há uso de skills, ferramentas ou plugins para exibir.",
     "not_started": "Esta execução ainda não começou",
     "not_found": "Execução não encontrada",
     "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
