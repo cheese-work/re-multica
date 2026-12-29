@@ -985,6 +985,8 @@ test("RC-1141 grants at most 100 net production lines once, only to PR #478", (t
   f.put("server/vault.go", 100);
   f.commit();
   assert.equal(check().status, 1, "receipt required");
+  f.git("checkout", "--detach", "origin/main");
+  f.put("server/vault.go", 100);
   receipt(100);
   const grant = f.commit();
   const passed = check({ workflow: true });
@@ -1014,7 +1016,8 @@ test("RC-1141 grants at most 100 net production lines once, only to PR #478", (t
   f.git("checkout", "--detach", grant);
   f.git("update-ref", "refs/remotes/origin/main", grant);
   f.git("revert", "--no-edit", grant);
-  assert.equal(check().status, 0, "reverting repays the receipt");
+  const reverted = check();
+  assert.equal(reverted.status, 0, reverted.stderr);
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.put("server/vault.go", 65);
   receipt(65);
