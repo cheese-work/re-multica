@@ -53,9 +53,11 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # --- Runtime stage ---
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates tzdata git
+RUN apk add --no-cache ca-certificates tzdata
 
 WORKDIR /app
+
+RUN apk add --no-cache git
 
 COPY --from=builder /src/server/bin/server .
 COPY --from=builder /src/server/bin/multica .
