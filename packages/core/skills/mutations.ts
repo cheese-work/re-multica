@@ -27,7 +27,12 @@ export function useUpdateSkillAccess(wsId: string) {
         visible_to: visibility === "members" ? visibleTo : [],
       }),
     onSuccess: (skill) => {
-      qc.setQueryData(skillDetailOptions(wsId, skill.id).queryKey, skill);
+      const queryKey = skillDetailOptions(wsId, skill.id).queryKey;
+      if (!("name" in skill)) {
+        qc.removeQueries({ queryKey });
+        return;
+      }
+      qc.setQueryData(queryKey, skill);
       qc.setQueryData<SkillSummary[]>(workspaceKeys.skills(wsId), (list) =>
         list?.map((item) =>
           item.id === skill.id
@@ -36,7 +41,8 @@ export function useUpdateSkillAccess(wsId: string) {
         ),
       );
     },
-    onSettled: () => {
+    onSettled: (skill) => {
+      if (skill && !("name" in skill)) return;
       qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId), exact: true });
       qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
     },
