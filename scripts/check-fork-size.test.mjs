@@ -829,6 +829,124 @@ test("two RC-768 grants checked on the same base conflict on the shared marker",
   });
 });
 
+function rc1114Fixture(t) {
+  const f = fixture(t);
+  f.put("server/existing.go", 400);
+  f.ceiling(390);
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const budget = join(cwd, "fork-features/fork-size-budget.md");
+  const marker = (value) => {
+    mkdirSync(dirname(budget), { recursive: true });
+    writeFileSync(budget, `- **Last RC-1114 grant PR:** ${value}\n`);
+  };
+  marker("none");
+  const base = f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", base);
+  const event = join(cwd, ".git/event.json");
+  const title = "feat(access): add role definitions (RC-1114) [squash]";
+  const repo = "cheese-work/re-multica";
+  const receiptPath = pr => `fork-features/size-exemptions/rc-1114-pr-${pr}.json`;
+  const receipt = (pr, lines, overrides = {}) => {
+    marker(`#${pr}`);
+    const path = join(cwd, receiptPath(pr));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ approval: "01a2bfdf-03f8-7ca6-9a78-198a428ef585",
+      lines, netLines: lines, repayment: "Upstream adoption", ...overrides }));
+  };
+  const check = ({ number = 500, ref = "main", headRepo = repo, prTitle = title, total = 300,
+    workflow = false } = {}) => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref, repo: { full_name: repo } },
+      head: { repo: { full_name: headRepo } } } }));
+    const body = `RC-1114 grant used: ${total}/1200 net production lines`;
+    const env = { GITHUB_EVENT_PATH: event };
+    return workflow ? f.workflowCheck(body, prTitle, env) : f.check([], body, prTitle, env);
+  };
+  return { ...f, base, marker, receipt, receiptPath, check };
+}
+
+test("RC-1114 applies the main policy to an exact receipt and caps changed production lines", (t) => {
+  const f = rc1114Fixture(t);
+  f.put("server/roles.go", 300);
+  f.commit();
+  assert.equal(f.check().status, 1, "receipt required");
+  f.receipt(500, 300);
+  f.commit();
+  const pass = f.check({ workflow: true });
+  assert.equal(pass.status, 0, pass.stderr);
+  assert.match(pass.stdout, /RC-1114.*300\/1200/);
+  f.git("restore", "scripts/check-fork-size.mjs");
+  assert.match(f.check({ number: 501 }).stderr, /RC-1114.*PR number/);
+  assert.match(f.check({ ref: "release" }).stderr, /RC-1114.*scope/);
+  assert.match(f.check({ headRepo: "other/re-multica" }).stderr, /RC-1114.*scope/);
+  assert.match(f.check({ prTitle: "feat(access): unrelated (RC-999) [squash]" }).stderr, /RC-1114.*scope/);
+  assert.match(f.check({ total: 301 }).stderr, /RC-1114.*description/);
+  f.receipt(500, 300, { approval: "wrong" });
+  f.commit();
+  assert.match(f.check().stderr, /RC-1114.*approval/);
+  f.receipt(500, 299, { netLines: 300 });
+  f.commit();
+  assert.match(f.check().stderr, /RC-1114.*measured net growth and new debt/);
+  f.receipt(500, 300);
+  f.marker("none");
+  f.commit();
+  assert.match(f.check().stderr, /RC-1114.*last-grant PR marker/);
+  f.receipt(500, 299);
+  f.put("server/existing.go", 399);
+  f.commit();
+  assert.match(f.check({ total: 299 }).stderr, /RC-1114.*300 changed production lines/);
+});
+
+test("RC-1114 counts merged and reverted receipts against the same 1200-line cap", (t) => {
+  const f = rc1114Fixture(t);
+  for (let number = 500; number < 504; number++) {
+    f.put(`server/roles-${number}.go`, 300);
+    f.receipt(number, 300);
+    const grant = f.commit();
+    const result = f.check({ number, total: (number - 499) * 300 });
+    assert.equal(result.status, 0, result.stderr);
+    f.git("update-ref", "refs/remotes/origin/main", grant);
+    if (number === 500) {
+      f.git("revert", "--no-edit", grant);
+      assert.equal(f.check().status, 0, "the revert repays outstanding debt");
+      f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+      f.put("server/roles-500.go", 300);
+      f.receipt(500, 300);
+      f.commit();
+      assert.match(f.check({ total: 600 }).stderr, /RC-1114.*already spent/);
+      f.git("checkout", "--detach", "origin/main");
+    }
+  }
+  f.git("checkout", "--detach", f.base);
+  f.put("server/next-role.go", 1);
+  f.receipt(504, 1);
+  f.commit();
+  assert.match(f.check({ number: 504, total: 1201 }).stderr, /RC-1114.*1200-line cumulative limit/);
+});
+
+test("RC-1114 grants conflict on the shared marker and unused capacity expires when closed", (t) => {
+  const f = rc1114Fixture(t);
+  f.put("server/first-role.go", 10);
+  f.receipt(500, 10);
+  const first = f.commit();
+  assert.equal(f.check({ total: 10 }).status, 0);
+  f.git("checkout", "--detach", f.base);
+  f.put("server/second-role.go", 10);
+  f.receipt(501, 10);
+  const second = f.commit();
+  assert.equal(f.check({ number: 501, total: 10 }).status, 0);
+  assert.throws(() => f.git("merge-tree", "--write-tree", first, second), {
+    status: 1,
+    stdout: /CONFLICT .*fork-features\/fork-size-budget\.md/,
+  });
+
+  f.git("checkout", "--detach", f.base);
+  f.marker("closed");
+  const closed = f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", closed);
+  f.git("checkout", "--detach", second);
+  assert.match(f.check({ number: 501, total: 10 }).stderr, /RC-1114.*closed/);
+});
+
 test("RC-1058 allows one matching Pull requests PR to add at most 1,000 production lines", (t) => {
   const f = fixture(t);
   f.put("server/existing.go", 110);

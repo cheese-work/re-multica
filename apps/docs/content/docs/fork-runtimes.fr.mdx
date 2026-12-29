@@ -9,7 +9,7 @@ Si un fournisseur échoue 3 fois en 5 minutes (limite de débit, erreur serveur,
 
 ## Limite de tâches de la machine [#machine-task-limit]
 
-Pour changer le plafond global sans redémarrage, exécutez `multica daemon concurrency <N>` sur la machine, ou `multica runtime daemon-concurrency <runtime-id> <N>` depuis n'importe où. Une option de ligne de commande ou une variable d'environnement reste prioritaire au prochain démarrage. Dans l'application web, la liste des runtimes affiche les tâches en cours sur chaque machine par rapport à ce plafond, et seul le propriétaire du runtime (pas les administrateurs de l'espace de travail) peut le modifier sur la page du runtime, sous **Concurrence**.
+Pour changer le plafond global sans redémarrage, exécutez `multica daemon concurrency <N>` sur la machine, ou `multica runtime daemon-concurrency <runtime-id> <N>` depuis n'importe où. Une option de ligne de commande ou une variable d'environnement reste prioritaire au prochain démarrage. Dans l'application web, la liste des runtimes affiche les tâches en cours sur chaque machine par rapport à ce plafond, et seul le propriétaire du runtime (pas les administrateurs de l'espace de travail) peut le modifier dans le panneau des propriétés de la page de la machine, sous **Concurrence du daemon**.
 
 ## Mettre une machine en pause ou la vidanger [#pause-and-drain]
 
