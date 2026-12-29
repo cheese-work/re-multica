@@ -146,9 +146,11 @@ export interface TimelineRows {
 export interface TimelineAssignments {
   skills: string[];
   servers: string[];
+  /** When supplied, the run timeline also shows usage outside the current assignments. */
+  assignedSkillKeys?: ReadonlySet<string>;
 }
 
-/** One row per readable assigned skill, assigned server and other server the runs used. */
+/** Rows for readable assignments and eligible usage recorded in the runs. */
 export function timelineRows(
   segments: RunSegment[],
   itemsByRun: ReadonlyMap<string, TimelineItem[]>,
@@ -183,7 +185,10 @@ export function timelineRows(
       const { skills: usedSkills, server } = callUses(step);
       const used = [
         ...usedSkills
-          .filter((name) => skills.has(slugOf(name)))
+          .filter((name) => {
+            const key = slugOf(name);
+            return skills.has(key) || (assigned.assignedSkillKeys && !assigned.assignedSkillKeys.has(key));
+          })
           .map((name) => add(skills, name, { start, width: end - start })),
         add(servers, server, { start, width: end - start }),
       ].filter((row) => row !== null);

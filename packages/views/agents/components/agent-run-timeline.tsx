@@ -31,6 +31,7 @@ import {
   handoffNotes,
   readableAssignedSkillNames,
   runChain,
+  slugOf,
   timeAt,
   wasHandedOver,
   type HandoffNote,
@@ -95,6 +96,7 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
   const { live, now, segments, rows, durationMs, failed, loaded, retry } = useRunLog(chain, {
     skills: readableAssignedSkillNames(agent.skills),
     servers: servers.filter(({ enabled }) => enabled !== false).map(({ name }) => name),
+    assignedSkillKeys: new Set(agent.skills.map(({ name }) => slugOf(name))),
   });
   const duration = formatDurationMs(durationMs);
   const usage = useQuery({ ...taskUsageOptions(wsId, last.id), enabled: !live });
