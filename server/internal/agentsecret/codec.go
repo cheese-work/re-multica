@@ -74,6 +74,14 @@ func Retryable(err error) bool { return errors.Is(err, datakey.ErrKeyUnavailable
 // Codec seals and opens agent secret columns with the shared data keys. A nil
 // *Codec is valid and means "encryption not configured": writes stay
 // plaintext and reading a sealed value fails with ErrNotConfigured.
+// DataKeys supplies the shared keyring to features that always seal their data.
+func (c *Codec) DataKeys() *datakey.Keyring {
+	if c == nil {
+		return nil
+	}
+	return c.keys
+}
+
 type Codec struct {
 	keys        *datakey.Keyring
 	writeSealed bool

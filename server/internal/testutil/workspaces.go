@@ -50,6 +50,7 @@ doomed_tasks AS MATERIALIZED (
 doomed_lark_installations AS MATERIALIZED (
     SELECT id FROM lark_installation WHERE workspace_id IN (SELECT id FROM doomed)
 ),` + taskDependents + `,` + larkInstallationDependents + `,
+deleted_model_connection AS (DELETE FROM model_connection WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_workspace_setups AS (DELETE FROM workspace_setup WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_activity_log AS (DELETE FROM activity_log WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_agent AS (DELETE FROM agent WHERE workspace_id IN (SELECT id FROM doomed)),
