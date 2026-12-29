@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import type { AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enRuntimes from "../../locales/en/runtimes.json";
-import { DaemonSlotsCell, DaemonSlotsField } from "./runtime-daemon-slots";
+import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { DaemonSlotsCell } from "./runtime-daemon-slots";
 
 const mockUpdateRuntime = vi.hoisted(() => vi.fn());
 
@@ -62,23 +63,23 @@ function renderUI(node: React.ReactNode) {
 }
 
 const field = (runtime: AgentRuntime, canEdit = true) =>
-  renderUI(<DaemonSlotsField runtime={runtime} canEdit={canEdit} />);
+  renderUI(<RuntimeConcurrencyField runtime={runtime} canEdit={canEdit} target="daemon" />);
 const input = () => screen.getByLabelText("Daemon concurrency") as HTMLInputElement;
 
-describe("DaemonSlotsField", () => {
+describe("RuntimeConcurrencyField for a daemon", () => {
   beforeEach(() => {
     mockUpdateRuntime.mockReset();
     vi.mocked(toast.error).mockClear();
     mockUpdateRuntime.mockResolvedValue(makeRuntime(undefined));
   });
 
-  it("shows use and saves a new daemon limit", async () => {
+  it("shows use and accepts the daemon maximum", async () => {
     field(makeRuntime({ active: 2, max: 10 }));
     expect(screen.getByText("2 / 10 tasks running on this machine")).toBeTruthy();
-    fireEvent.change(input(), { target: { value: "24" } });
+    fireEvent.change(input(), { target: { value: "100" } });
     fireEvent.keyDown(input(), { key: "Enter" });
     await waitFor(() =>
-      expect(mockUpdateRuntime).toHaveBeenCalledWith("rt-1", { daemon_max_concurrent_tasks: 24 }),
+      expect(mockUpdateRuntime).toHaveBeenCalledWith("rt-1", { daemon_max_concurrent_tasks: 100 }),
     );
   });
 
