@@ -134,6 +134,20 @@ func WithLegacyDefaults(prefs map[string]string) map[string]string {
 	return result
 }
 
+// AgentHandoffsPref mutes agent reassignments to agents or squads for subscribers.
+const AgentHandoffsPref = "agent_handoffs"
+
+func mutedAgentHandoff(prefs map[string]string, n db.CreateInboxItemParams) bool {
+	if prefs[AgentHandoffsPref] != "muted" || n.Type != "assignee_changed" || n.ActorType.String != "agent" {
+		return false
+	}
+	var details struct {
+		AssigneeType string `json:"new_assignee_type"`
+	}
+	return json.Unmarshal(n.Details, &details) == nil &&
+		(details.AssigneeType == "agent" || details.AssigneeType == "squad")
+}
+
 // SquadHandoffsPref controls whether intermediate agent/squad handoff rows
 // (new_comment and delegated-recovery task_failed marked with
 // SquadHandoffDetail) are delivered live (MUL-10008, MUL-10815). Absent or
