@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,35 @@ elif args[:2] == ["pr", "list"]:
 elif args[:2] == ["issue", "get"]:
     print(json.dumps(fixture["issue"]))
 elif args[:2] == ["issue", "status"]:
+    if fixture.get("status_locked"):
+        sys.exit("workflow_step_moved")
     Path(os.environ["PROMOTION"]).write_text(json.dumps(args))
+elif args[:2] == ["issue", "list"]:
+    print(json.dumps({"issues": [fixture["issue"]], "has_more": False}))
+elif args[:3] == ["project", "workflow", "get"]:
+    print(json.dumps(fixture["workflow"]))
+elif args[:2] == ["issue", "pull-requests"]:
+    print(json.dumps({"pull_requests": fixture["linked"]}))
+elif args[:2] == ["pr", "view"]:
+    print(json.dumps(fixture["repos"]["org/a"][0]))
+elif args[:2] == ["issue", "runs"]:
+    print(json.dumps(fixture.get("runs", [])))
+elif args[:3] == ["issue", "comment", "list"]:
+    print("[]")
+elif args[:3] == ["issue", "comment", "add"]:
+    path = Path(os.environ["PROMOTION"])
+    posts = json.loads(path.read_text()) if path.exists() else {}
+    key = args[args.index("--idempotency-key") + 1]
+    content = Path(args[args.index("--content-file") + 1]).read_text()
+    if key in posts:
+        assert posts[key] == content
+    posts[key] = content
+    path.write_text(json.dumps(posts))
+    target = content.split("mention://agent/", 1)[1].split(")", 1)[0]
+    status = "blocked" if target == fixture.get("blocked_agent") else "queued"
+    print(json.dumps({"id": "posted-comment", "trigger_outcomes": [{
+        "target_id": target, "status": status, "reason_code": status
+    }]}))
 else:
     sys.exit(2)
 """
@@ -52,6 +81,7 @@ class ReviewQueueTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name)
+        self.workdir = path
         cli = path / "cli"
         cli.write_text(FAKE_CLI)
         cli.chmod(0o700)
@@ -145,6 +175,101 @@ class ReviewQueueTest(unittest.TestCase):
         already_promoted = self.run_check(repo="org/b")
         self.assertEqual(already_promoted.returncode, 1, already_promoted.stderr)
         self.assertFalse(self.promotion.exists())
+
+
+    def set_up_submission(self, age_minutes=31):
+        worker = "a1000000-0000-4000-8000-000000000001"
+        reviewer = "a1000000-0000-4000-8000-000000000002"
+        pilot = "a1000000-0000-4000-8000-000000000003"
+        issue = "a1000000-0000-4000-8000-000000000004"
+        project = "a1000000-0000-4000-8000-000000000005"
+        revised = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=age_minutes)
+        self.fixture.update(
+            status_locked=True,
+            issue={"id": issue, "status": "in_progress", "project_id": project,
+                   "updated_at": revised.isoformat(), "assignee_id": worker,
+                   "metadata": {"submission_id": "submission-1", "submission_revision": "a" * 40,
+                                "worker": worker, "pilot": pilot}},
+            linked=[{"repo_owner": "org", "repo_name": "a", "state": "draft", "number": 1,
+                     "html_url": "https://github.com/org/a/pull/1"}],
+            workflow={"workflow": {"steps": [{"status_key": "agent_review",
+                       "handler": {"type": "agent", "id": reviewer}}]}},
+        )
+        self.fixture["repos"]["org/a"][0].update(
+            createdAt=(revised - dt.timedelta(minutes=5)).isoformat(),
+            url="https://github.com/org/a/pull/1", isDraft=True,
+        )
+        self.project, self.reviewer, self.pilot = project, reviewer, pilot
+        self.pr = self.fixture["repos"]["org/a"][0]
+        self.issue = self.fixture["issue"]
+
+    def run_guard(self, *, apply=True):
+        self.fixture_file.write_text(json.dumps(self.fixture))
+        args = [sys.executable, str(SCRIPT), "org/a", "--guard-project", self.project,
+                "--reviewer-login", "reviewer-bot"]
+        if apply:
+            args.append("--apply")
+        result = subprocess.run(args, cwd=self.workdir, env=self.env,
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        return json.loads(result.stdout)["submissions"]
+
+    def test_status_locked_submission_requests_exactly_one_review(self):
+        self.set_up_submission()
+        for _ in range(2):
+            self.assertEqual(self.run_guard()[0]["state"], "review_requested")
+        posts = json.loads(self.promotion.read_text())
+        self.assertEqual(len(posts), 1, posts)
+        self.assertIn(f"mention://agent/{self.reviewer}", next(iter(posts.values())))
+        self.assertIn("a" * 40, next(iter(posts.values())))
+
+    def test_waits_for_deadline_and_defers_to_active_review(self):
+        self.set_up_submission(age_minutes=29)
+        self.assertEqual(self.run_guard()[0]["state"], "waiting")
+        self.assertFalse(self.promotion.exists())
+        self.issue["updated_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=30)).isoformat()
+        for status in ("queued", "running", "deferred"):
+            with self.subTest(status=status):
+                self.fixture["runs"] = [{"agent_id": self.reviewer, "status": status}]
+                self.assertEqual(self.run_guard()[0]["state"], "review_in_flight")
+                self.assertFalse(self.promotion.exists())
+        self.fixture["runs"] = []
+        self.assertEqual(self.run_guard(apply=False)[0]["state"], "would_request_review")
+        self.assertFalse(self.promotion.exists())
+        self.issue["updated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        self.assertEqual(self.run_guard()[0]["state"], "review_requested")
+
+    def test_stale_verdict_does_not_suppress_recovery_and_exact_verdict_reports_latency(self):
+        self.set_up_submission()
+        opened = dt.datetime.fromisoformat(self.pr["createdAt"])
+        comment = {"author": {"login": "reviewer-bot"},
+                   "createdAt": (opened + dt.timedelta(minutes=5)).isoformat(),
+                   "body": f"Reviewer (model) reviewed {'b' * 40}: CHANGES NEEDED"}
+        self.pr["comments"] = [comment]
+        before = self.run_guard(apply=False)[0]
+        self.assertEqual(before["state"], "would_request_review")
+        self.assertEqual(before["open_to_first_verdict_minutes"], 5)
+        self.assertIsNone(before["head_verdict_at"])
+        self.pr["comments"].append({
+            **comment, "createdAt": (opened + dt.timedelta(minutes=36)).isoformat(),
+            "body": f"Reviewer (model) reviewed {'a' * 40}: PASS",
+        })
+        after = self.run_guard()[0]
+        self.assertEqual(after["state"], "verdict")
+        self.assertEqual(after["open_to_first_verdict_minutes"], 5)
+        self.assertEqual(after["head_verdict_at"], self.pr["comments"][-1]["createdAt"])
+        self.assertFalse(self.promotion.exists())
+        self.pr["headRefOid"] = "c" * 40
+        self.assertEqual(self.run_guard(), [])
+
+    def test_blocked_reviewer_alerts_pilot_once(self):
+        self.set_up_submission()
+        self.fixture["blocked_agent"] = self.reviewer
+        for _ in range(2):
+            self.assertEqual(self.run_guard()[0]["state"], "pilot_alert_posted")
+        posts = json.loads(self.promotion.read_text())
+        self.assertEqual(len(posts), 2, posts)
+        self.assertTrue(any(f"mention://agent/{self.pilot}" in post for post in posts.values()))
 
 
 if __name__ == "__main__":
