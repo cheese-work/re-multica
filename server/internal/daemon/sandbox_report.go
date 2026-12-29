@@ -10,10 +10,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// rc-run loads the configuration next to the wrapper at each start. Recognize
-// its shipped entrypoints before reading that configuration. A stock CLI,
-// custom profile, or unfamiliar wrapper has no report.
-func readSandboxState(path, provider string) string {
+// rcRunPath resolves one of the shipped rc-run entrypoints to its wrapper.
+func rcRunPath(path, provider string) string {
 	if provider != "claude" && provider != "codex" && provider != "agy" {
 		return ""
 	}
@@ -31,6 +29,16 @@ func readSandboxState(path, provider string) string {
 	}
 	wrapper, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), "..", "rc-run"))
 	if err != nil {
+		return ""
+	}
+	return wrapper
+}
+
+// rc-run loads the configuration next to the wrapper at each start. A stock
+// CLI, custom profile, or unfamiliar wrapper has no report.
+func readSandboxState(path, provider string) string {
+	wrapper := rcRunPath(path, provider)
+	if wrapper == "" {
 		return ""
 	}
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(wrapper), "rc-run.toml"))
