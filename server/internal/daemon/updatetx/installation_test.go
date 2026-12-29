@@ -26,7 +26,7 @@ func TestRunChangesNothingWhenPreflightRefuses(t *testing.T) {
 func TestRunStopsNothingWhenATaskArrivedAfterPreflight(t *testing.T) {
 	s, a := newInstall(t, newImage)
 	cfg, pid := s.config(), s.pgid()
-	cfg.Supervisor = lateTask{s, new(int)}
+	cfg.Supervisor = lateTask{s}
 	if err := Run(context.Background(), cfg, a); err == nil {
 		t.Fatal("installed over a running task")
 	}
@@ -35,17 +35,9 @@ func TestRunStopsNothingWhenATaskArrivedAfterPreflight(t *testing.T) {
 	}
 }
 
-type lateTask struct {
-	service
-	checks *int
-}
+type lateTask struct{ service }
 
-func (l lateTask) Preflight(context.Context) error {
-	if *l.checks++; *l.checks > 1 {
-		return errors.New("the daemon is not idle")
-	}
-	return nil
-}
+func (lateTask) Drain(context.Context, string) error { return ErrNotIdle }
 
 func TestExclusiveSharesTheInstallationLock(t *testing.T) {
 	s, _ := newInstall(t, newImage)
