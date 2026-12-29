@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -172,6 +173,62 @@ func runLocalSkillImport(t *testing.T, runtimeID string, initBody, reportBody ma
 	requestID := initiateLocalSkillImport(t, runtimeID, initBody)
 	reportLocalSkillImport(t, runtimeID, requestID, reportBody)
 	return pollLocalSkillImport(t, runtimeID, requestID)
+}
+
+func TestRuntimeLocalSkillImportPollWithoutSkillRead(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	runtimeID := createRuntimeLocalSkillTestRuntime(t, testUserID)
+	name := fmt.Sprintf("project-local-import-%d", time.Now().UnixNano())
+	skillID := createImportTargetSkill(t, name, testUserID, nil)
+	report := reportBundleBody(name, "description", "# Local Skill", map[string]string{"notes.md": "Notes"})
+	pollWithoutSkillRead := func(t *testing.T, requestID string) map[string]any {
+		t.Helper()
+		r := withURLParams(
+			newRequestAsUser(testUserID, http.MethodGet, "/api/runtimes/"+runtimeID+"/local-skills/import/"+requestID, nil),
+			"runtimeId", runtimeID, "requestId", requestID,
+		)
+		r = withMemberEvalCtx(t, r, testUserID)
+		member, _ := ctxMember(r.Context())
+		member.Role = "test-no-skill-read"
+		r = r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
+		var got map[string]any
+		testutil.Call(t, testHandler.GetLocalSkillImportRequest, r).Want(http.StatusOK).JSON(&got)
+		return got
+	}
+
+	t.Run("overwrite success", func(t *testing.T) {
+		requestID := initiateLocalSkillImport(t, runtimeID, map[string]any{
+			"skill_key": "local", "action": "overwrite", "target_skill_id": skillID,
+		})
+		reportLocalSkillImport(t, runtimeID, requestID, report)
+		got := pollWithoutSkillRead(t, requestID)
+		skill, ok := got["skill"].(map[string]any)
+		revision, hasRevision := skill["revision"].(float64)
+		if got["status"] != "completed" || !ok || len(skill) != 2 || skill["id"] != skillID || !hasRevision || revision < 1 {
+			t.Fatalf("expected completed with ID and revision, got %v", got)
+		}
+		visible := pollLocalSkillImport(t, runtimeID, requestID)
+		if visible.Skill == nil || visible.Skill.Content != "# Local Skill" || len(visible.Skill.Files) != 1 {
+			t.Fatalf("expected full skill on authorized poll, got %+v", visible.Skill)
+		}
+	})
+
+	t.Run("name conflict", func(t *testing.T) {
+		requestID := initiateLocalSkillImport(t, runtimeID, map[string]any{
+			"skill_key": "local", "supports_conflict": true,
+		})
+		reportLocalSkillImport(t, runtimeID, requestID, report)
+		got := pollWithoutSkillRead(t, requestID)
+		if got["status"] != "failed" || got["conflict"] != nil || got["skill"] != nil || got["error"] != "a skill with this name already exists" {
+			t.Fatalf("expected generic conflict message, got %v", got)
+		}
+		visible := pollLocalSkillImport(t, runtimeID, requestID)
+		if visible.Status != RuntimeLocalSkillConflict || visible.Conflict == nil || visible.Conflict.ExistingSkillID != skillID {
+			t.Fatalf("expected structured conflict on authorized poll, got %+v", visible)
+		}
+	})
 }
 
 func TestRuntimeLocalSkillImport_ConflictCreatorCanOverwrite(t *testing.T) {

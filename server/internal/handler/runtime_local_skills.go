@@ -731,6 +731,24 @@ func (h *Handler) GetLocalSkillImportRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if (req.Skill != nil || req.Conflict != nil) && !h.canReadSkillSetup(r, parseUUID(rt.workspaceID)) {
+		view := *req
+		if view.Conflict != nil {
+			view.Conflict = nil
+			view.Status = RuntimeLocalSkillFailed
+			view.Error = "a skill with this name already exists"
+		}
+		var skill map[string]any
+		if req.Skill != nil {
+			skill = skillWriteReceipt(*req.Skill)
+		}
+		writeJSON(w, http.StatusOK, struct {
+			RuntimeLocalSkillImportRequest
+			Skill map[string]any `json:"skill,omitempty"`
+		}{view, skill})
+		return
+	}
+
 	writeJSON(w, http.StatusOK, req)
 }
 

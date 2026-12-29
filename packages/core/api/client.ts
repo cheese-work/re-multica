@@ -692,6 +692,7 @@ import {
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
+  RuntimeLocalSkillImportRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
   SkillWriteReceiptSchema,
@@ -4316,7 +4317,21 @@ export class ApiClient {
     runtimeId: string,
     requestId: string,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import/${requestId}`);
+    const raw: unknown = await this.fetch(`/api/runtimes/${runtimeId}/local-skills/import/${requestId}`);
+    return parseWithFallback<RuntimeLocalSkillImportRequest>(
+      raw,
+      RuntimeLocalSkillImportRequestSchema,
+      {
+        id: requestId,
+        runtime_id: runtimeId,
+        skill_key: "",
+        status: "failed",
+        error: "Malformed runtime local skill import response",
+        created_at: "",
+        updated_at: "",
+      },
+      { endpoint: "GET /api/runtimes/{id}/local-skills/import/{requestId}" },
+    );
   }
 
   async listAgentTasksPage(
