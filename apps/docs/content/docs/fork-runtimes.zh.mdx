@@ -9,7 +9,7 @@ description: 此分支在上游 Multica 之上新增的运行行为。
 
 ## 整台电脑的任务上限 [#machine-task-limit]
 
-无需重启即可修改整台电脑的上限：在该电脑上运行 `multica daemon concurrency <N>`，或在任意位置运行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次启动时，命令行参数或环境变量仍然优先。在网页应用中，运行时列表会显示每台电脑正在运行的任务数与该上限，仅运行时所有者（工作区管理员不可以）可以在运行时页面的 **并发** 中修改。
+无需重启即可修改整台电脑的上限：在该电脑上运行 `multica daemon concurrency <N>`，或在任意位置运行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次启动时，命令行参数或环境变量仍然优先。在网页应用中，运行时列表会显示每台电脑正在运行的任务数与该上限，仅运行时所有者（工作区管理员不可以）可以在机器页面属性面板的 **守护进程并发数** 中修改。
 
 ## 暂停与腾空电脑 [#pause-and-drain]
 

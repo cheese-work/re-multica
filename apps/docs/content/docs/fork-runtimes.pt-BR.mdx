@@ -9,7 +9,7 @@ Se um provedor falhar 3 vezes em 5 minutos (limite de taxa, erro de servidor, co
 
 ## Limite de tarefas da máquina [#machine-task-limit]
 
-Para mudar o limite global sem reiniciar, execute `multica daemon concurrency <N>` na própria máquina, ou `multica runtime daemon-concurrency <runtime-id> <N>` de qualquer lugar. Uma flag ou variável de ambiente continua valendo na próxima inicialização. No aplicativo web, a lista de runtimes mostra as tarefas em execução em cada máquina em relação a esse limite, e só o dono do runtime (não os administradores do workspace) pode alterá-lo na página do runtime, em **Concorrência**.
+Para mudar o limite global sem reiniciar, execute `multica daemon concurrency <N>` na própria máquina, ou `multica runtime daemon-concurrency <runtime-id> <N>` de qualquer lugar. Uma flag ou variável de ambiente continua valendo na próxima inicialização. No aplicativo web, a lista de runtimes mostra as tarefas em execução em cada máquina em relação a esse limite, e só o dono do runtime (não os administradores do workspace) pode alterá-lo no painel de propriedades da página da máquina, em **Concorrência do daemon**.
 
 ## Pausar e drenar uma máquina [#pause-and-drain]
 
