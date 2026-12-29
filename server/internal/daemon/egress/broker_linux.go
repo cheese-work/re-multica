@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -193,9 +194,11 @@ func modelHandler(id Identity, gateway Gateway) (http.Handler, *http.Transport, 
 		defer func() {
 			slog.Debug("isolated egress", "task", id.TaskID, "route", "model", "status", status)
 		}()
-		path, ok := strings.CutPrefix(r.RequestURI, "/model")
+		path, query, hasQuery := strings.Cut(r.RequestURI, "?")
+		path, ok := strings.CutPrefix(path, "/model")
+		beta := gateway.Provider == "claude" && r.Method == http.MethodPost && query == "beta=true"
 		if !ok || r.Context().Err() != nil || r.Header.Get("Upgrade") != "" ||
-			!allowedModelRequest(gateway.Provider, r.Method, path) ||
+			!allowedModelRequest(gateway.Provider, r.Method, path) || (hasQuery && !beta) ||
 			(r.Method == http.MethodGet && r.ContentLength != 0) {
 			http.Error(w, "egress route denied", status)
 			return
@@ -210,6 +213,7 @@ func modelHandler(id Identity, gateway Gateway) (http.Handler, *http.Transport, 
 		defer cancel()
 		target := *origin
 		target.Path = path
+		target.RawQuery = query
 		var body io.Reader
 		if r.Method == http.MethodPost {
 			body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -238,6 +242,14 @@ func modelHandler(id Identity, gateway Gateway) (http.Handler, *http.Transport, 
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
 			if res.StatusCode >= 400 && res.StatusCode <= 599 {
 				status = res.StatusCode
+			}
+			if status == http.StatusTooManyRequests || status == 529 {
+				value := res.Header.Get("Retry-After")
+				if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+					w.Header().Set("Retry-After", strconv.FormatUint(seconds, 10))
+				} else if at, err := http.ParseTime(value); err == nil {
+					w.Header().Set("Retry-After", at.UTC().Format(http.TimeFormat))
+				}
 			}
 			http.Error(w, "model gateway rejected the request", status)
 			return

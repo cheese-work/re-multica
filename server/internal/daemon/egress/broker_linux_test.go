@@ -55,6 +55,14 @@ func TestModelThroughTaskSocket(t *testing.T) {
 	request.Header.Set("Cookie", "untrusted")
 	request.Header.Set("X-Workspace-Id", "untrusted")
 	client := unixClient(launch.Record.SocketPath)
+	denied, err := client.Post("http://local/model/v1/responses?beta=true", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied.Body.Close()
+	if denied.StatusCode != http.StatusForbidden {
+		t.Fatalf("Codex beta query got %d", denied.StatusCode)
+	}
 	res, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -102,10 +110,25 @@ func TestPolicyAndControlIsolation(t *testing.T) {
 	hits := make(chan string, 8)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits <- r.Header.Get("X-Api-Key")
+		if r.URL.RawQuery == "beta=true" {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(r.URL.RequestURI())
+			return
+		}
 		if r.Method == http.MethodGet {
+			if r.Header.Get("X-Api-Key") == second {
+				w.Header().Set("Retry-After", "24")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
 			w.Header().Set("Location", "https://blocked.invalid/")
 			w.WriteHeader(http.StatusFound)
 			io.WriteString(w, first)
+			return
+		}
+		if r.Header.Get("X-Api-Key") == first {
+			w.Header().Set("Retry-After", first)
+			w.WriteHeader(529)
 			return
 		}
 		w.WriteHeader(http.StatusUnauthorized)
@@ -147,6 +170,13 @@ func TestPolicyAndControlIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
+		retryAfter := ""
+		if status == http.StatusTooManyRequests {
+			retryAfter = "24"
+		}
+		if got := res.Header.Get("Retry-After"); got != retryAfter {
+			t.Errorf("status %d: Retry-After = %q, want %q", status, got, retryAfter)
+		}
 		body, err := io.ReadAll(res.Body)
 		if err != nil || res.StatusCode != status || res.Header.Get("Location") != "" ||
 			strings.Contains(string(body), first) || strings.Contains(string(body), second) {
@@ -155,10 +185,14 @@ func TestPolicyAndControlIsolation(t *testing.T) {
 		return body
 	}
 	clientA, clientB := unixClient(a.Record.SocketPath), unixClient(b.Record.SocketPath)
-	for _, path := range []string{"/ready", "/multica/api/issues/a", "/model/v1/responses", "/model/v1/messages?unknown=1"} {
+	for _, path := range []string{"/ready", "/multica/api/issues/a", "/model/v1/responses", "/model/v1/messages?unknown=1",
+		"/model/v1/messages?beta=false", "/model/v1/messages?beta=true&other=1",
+		"/model/v1/messages?beta=true&beta=true", "/model/v1/messages?",
+		"/model/v1/responses?beta=true"} {
 		check(clientA, http.MethodPost, path, http.StatusForbidden)
 	}
 	check(clientA, http.MethodConnect, "/model/v1/models", http.StatusForbidden)
+	check(clientA, http.MethodGet, "/model/v1/models?beta=true", http.StatusForbidden)
 	select {
 	case <-hits:
 		t.Fatal("a denied route reached the upstream")
@@ -169,10 +203,24 @@ func TestPolicyAndControlIsolation(t *testing.T) {
 	if err := json.Unmarshal(check(control, http.MethodGet, "/ready", http.StatusOK), &record); err != nil || record != a.Record {
 		t.Fatalf("host control record differs (%v)", err)
 	}
+	for _, path := range []string{"/v1/messages?beta=true", "/v1/messages/count_tokens?beta=true"} {
+		body := check(clientB, http.MethodPost, "/model"+path, http.StatusOK)
+		var actual string
+		if err := json.Unmarshal(body, &actual); err != nil || actual != path {
+			t.Fatalf("gateway received %q, want %q (%v)", actual, path, err)
+		}
+		if <-hits != second {
+			t.Fatal("beta request used the wrong launch credential")
+		}
+	}
 	check(clientA, http.MethodGet, "/model/v1/models", http.StatusBadGateway)
 	check(clientB, http.MethodPost, "/model/v1/messages", http.StatusUnauthorized)
-	if got := []string{<-hits, <-hits}; got[0] != first || got[1] != second {
-		t.Fatal("request used the wrong launch credential")
+	check(clientB, http.MethodGet, "/model/v1/models", http.StatusTooManyRequests)
+	check(clientA, http.MethodPost, "/model/v1/messages", 529)
+	for _, want := range []string{first, second, second, first} {
+		if <-hits != want {
+			t.Fatal("request used the wrong launch credential")
+		}
 	}
 }
 
