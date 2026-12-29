@@ -9,11 +9,12 @@ import (
 
 func newBootstrapCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "bootstrap",
-		Short: "Check, apply, or undo shared agent configuration",
-		Long:  "Run the locally installed multica-agent-bootstrap plugin from PATH. Use the plugin supplied by your configuration maintainer.",
-		Args:  cobra.NoArgs,
-		RunE:  runBootstrap,
+		Use:     "bootstrap",
+		GroupID: groupAdditional,
+		Short:   "Check, apply, or undo shared agent configuration",
+		Long:    "Run the locally installed multica-agent-bootstrap plugin from PATH. Use the plugin supplied by your configuration maintainer.",
+		Args:    cobra.NoArgs,
+		RunE:    runBootstrap,
 	}
 	cmd.Flags().Bool("check", false, "Report configuration drift without applying changes")
 	cmd.Flags().Bool("undo", false, "Restore the last changes")
