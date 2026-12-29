@@ -40,6 +40,7 @@ type helperHost struct {
 	settings            helperConfig
 	incidents           []updatetx.Incident
 	collectorStatus     int
+	collectorBody       string
 	onStop              func()
 	onTrial             func(context.Context) // runs while the new release is being verified
 	unhealthy           bool
@@ -134,11 +135,12 @@ func newHelperHost(t *testing.T) *helperHost {
 			return
 		}
 		var in updatetx.Incident
-		if json.NewDecoder(r.Body).Decode(&in) == nil && h.collectorStatus < 300 {
+		if json.NewDecoder(r.Body).Decode(&in) == nil && h.collectorStatus < 300 && !strings.Contains(h.collectorBody, "ignored") {
 			h.incidents = append(h.incidents, in)
 		}
 		w.Header().Set("Location", "/api/config") // a redirect is no acknowledgement
 		w.WriteHeader(h.collectorStatus)
+		io.WriteString(w, h.collectorBody)
 	}))
 	t.Cleanup(api.Close)
 
@@ -211,6 +213,45 @@ type silentTransport struct{}
 func (silentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	<-r.Context().Done()
 	return nil, r.Context().Err()
+}
+
+// A Multica webhook answers 200 to an event it drops, such as for a paused autopilot.
+func TestUpdateHelperKeepsAnIncidentTheCollectorDropped(t *testing.T) {
+	h := newHelperHost(t)
+	h.unhealthy, h.collectorStatus, h.collectorBody = true, http.StatusOK, `{"status":"ignored","reason":"autopilot_paused"}`
+	if err := runUpdateHelper(context.Background(), h.config, true); !errors.Is(err, updatetx.ErrRolledBack) {
+		t.Fatalf("run = %v", err)
+	}
+	outbox := func() int {
+		kept, _ := filepath.Glob(filepath.Join(h.settings.JournalDir, "incident-*.json"))
+		return len(kept)
+	}
+	if outbox() != 1 {
+		t.Fatalf("a dropped incident left the outbox")
+	}
+	h.collectorBody = `{"status":"accepted","run_id":"r"}`
+	for range 2 { // the second run has nothing left to send
+		if err := runUpdateHelper(context.Background(), h.config, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if outbox() != 0 || len(h.incidents) != 1 || h.incidents[0].Result != "rolled_back" {
+		t.Fatalf("outbox %d, incidents = %+v", outbox(), h.incidents)
+	}
+}
+
+func TestPostIncidentNeedsAcceptance(t *testing.T) {
+	for body, accepted := range map[string]bool{
+		"": true, "ok": true, `{}`: true, `{"status":"accepted"}`: true,
+		`{"status":"ignored"}`: false, `{"status":"skipped","run_id":"r"}`: false, `{"status":"duplicate"}`: false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
+		err := postIncident(srv.URL)(context.Background(), updatetx.Incident{ID: "a", Result: "blocked"})
+		srv.Close()
+		if (err == nil) != accepted {
+			t.Errorf("answer %q: %v", body, err)
+		}
+	}
 }
 
 func TestUpdateHelperQuarantinesAFailedRelease(t *testing.T) {

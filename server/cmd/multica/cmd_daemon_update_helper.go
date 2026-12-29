@@ -161,7 +161,8 @@ func (c helperConfig) channel(current, server string) releasechannel.Config {
 	}
 }
 
-// postIncident reports success only when the collector itself answers 2xx.
+// postIncident reports success only when the collector itself answers 2xx. A
+// Multica webhook also answers 200 to an event it drops, and says so in status.
 func postIncident(url string) func(context.Context, updatetx.Incident) error {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, in updatetx.Incident) error {
@@ -176,9 +177,13 @@ func postIncident(url string) func(context.Context, updatetx.Incident) error {
 			return err
 		}
 		defer res.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		answer, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
 		if res.StatusCode < 200 || res.StatusCode > 299 {
 			return fmt.Errorf("collector answered HTTP %d", res.StatusCode)
+		}
+		var ack struct{ Status string }
+		if json.Unmarshal(answer, &ack) == nil && ack.Status != "" && ack.Status != "accepted" {
+			return fmt.Errorf("collector did not accept the incident: %q", ack.Status)
 		}
 		return nil
 	}
