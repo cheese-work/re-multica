@@ -16,6 +16,8 @@ WITH due AS (
     JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged'
         AND pr.delivery_class IS NULL AND pr.installation_id <> 0
     WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+        AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
+            lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
         AND (pr.delivery_class_attempted_at IS NULL OR pr.delivery_class_attempted_at < now() - interval '1 hour')
         AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
             WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
@@ -31,7 +33,7 @@ RETURNING pr.*;
 -- An issue's linked GitHub pull requests with what acceptance asks of a merged
 -- one. live_sha is the latest live deployment of its repository; checked_sha and
 -- included are the deployment sweep's answer, which may be for an older one.
-SELECT pr.html_url, pr.state,
+SELECT pr.html_url, pr.state, pr.repo_owner, pr.repo_name,
     COALESCE(pr.delivery_class, '')::text AS delivery_class,
     COALESCE(st.sha, '')::text AS live_sha,
     COALESCE(pr.deployments -> 'live' ->> 'sha', '')::text AS checked_sha,
@@ -43,6 +45,16 @@ LEFT JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st
 WHERE ipr.issue_id = @issue_id
 ORDER BY pr.pr_created_at DESC, pr.id;
 
+-- name: HasScopedAcceptanceRemap :one
+SELECT EXISTS (
+    SELECT 1 FROM issue i
+    JOIN issue_pull_request ipr ON ipr.issue_id = i.id
+    JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE i.workspace_id = @workspace_id AND i.project_id = ANY(@project_ids::uuid[])
+        AND i.status = @from_status
+        AND lower(pr.repo_owner || '/' || pr.repo_name) = lower(@repository::text)
+);
+
 -- name: ListStaleAcceptanceDeploymentChecks :many
 -- ListStaleDeploymentChecks for the gate: merged pipeline and live pull requests
 -- of open issues in gated workspaces, whether or not anything waits on them.
@@ -53,6 +65,8 @@ JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged' AN
 JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
     AND st.repo_name = lower(pr.repo_name) AND st.environment = 'live'
 WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+    AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
+        lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
     AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
         WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
     AND (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha

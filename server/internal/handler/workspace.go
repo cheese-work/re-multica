@@ -496,14 +496,15 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateWorkspaceRequest struct {
-	RuntimeCapacitySpillObserve *bool   `json:"runtime_capacity_spill_observe"`
-	Name                        *string `json:"name"`
-	Description                 *string `json:"description"`
-	Context                     *string `json:"context"`
-	Settings                    any     `json:"settings"`
-	Repos                       any     `json:"repos"`
-	IssuePrefix                 *string `json:"issue_prefix"`
-	AvatarURL                   *string `json:"avatar_url"`
+	TransitionEvidenceGate      *transitiongate.Switch `json:"transition_evidence_gate"`
+	RuntimeCapacitySpillObserve *bool                  `json:"runtime_capacity_spill_observe"`
+	Name                        *string                `json:"name"`
+	Description                 *string                `json:"description"`
+	Context                     *string                `json:"context"`
+	Settings                    any                    `json:"settings"`
+	Repos                       any                    `json:"repos"`
+	IssuePrefix                 *string                `json:"issue_prefix"`
+	AvatarURL                   *string                `json:"avatar_url"`
 }
 
 type workspaceRepoRef struct {
@@ -575,6 +576,13 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	params := db.UpdateWorkspaceParams{
 		ID: idUUID,
+	}
+	if gate := req.TransitionEvidenceGate; gate != nil {
+		if err := gate.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.TransitionEvidenceGate, _ = json.Marshal(gate)
 	}
 	if req.RuntimeCapacitySpillObserve != nil {
 		params.RuntimeCapacitySpillObserve = pgtype.Bool{Bool: *req.RuntimeCapacitySpillObserve, Valid: true}

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 )
 
 var workspaceCmd = &cobra.Command{
@@ -194,6 +195,7 @@ func init() {
 	workspaceUpdateCmd.Flags().Bool("context-stdin", false, "Read context from stdin (preserves multi-line content verbatim)")
 	workspaceUpdateCmd.Flags().String("issue-prefix", "", "New issue prefix (uppercased server-side)")
 	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-observe", false, "Record queued waits on full machines in server logs")
+	workspaceUpdateCmd.Flags().String("transition-evidence-gate", "", "Enable the evidence gate for one GitHub owner/repo, or turn it off with 'off'")
 	workspaceUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	workspaceMcpListCmd.Flags().String("output", "json", "Output format: table or json")
@@ -572,6 +574,17 @@ func buildWorkspaceUpdateBody(cmd *cobra.Command) (map[string]any, error) {
 		enabled, _ := cmd.Flags().GetBool("runtime-capacity-spill-observe")
 		body["runtime_capacity_spill_observe"] = enabled
 	}
+	if cmd.Flags().Changed("transition-evidence-gate") {
+		value, _ := cmd.Flags().GetString("transition-evidence-gate")
+		gate := transitiongate.Switch{Enabled: value != "off"}
+		if gate.Enabled {
+			gate.Repository = strings.ToLower(value)
+		}
+		if err := gate.Validate(); err != nil {
+			return nil, err
+		}
+		body[transitiongate.SettingKey] = gate
+	}
 	return body, nil
 }
 
@@ -589,7 +602,7 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if len(body) == 0 && !cmd.Flags().Changed("ask-guard-mode") {
-		return fmt.Errorf("no fields to update; use --name, --description, --context, --issue-prefix, --ask-guard-mode, or --runtime-capacity-spill-observe")
+		return fmt.Errorf("no fields to update; use --help to list workspace update flags")
 	}
 
 	client, err := newAPIClient(cmd)
@@ -612,6 +625,13 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 		settings, _ := ws["settings"].(map[string]any)
 		if settings["runtime_capacity_spill_observe"] != enabled {
 			return fmt.Errorf("server did not confirm runtime capacity observation setting")
+		}
+	}
+	if gate, sent := body[transitiongate.SettingKey].(transitiongate.Switch); sent {
+		settings, _ := ws["settings"].(map[string]any)
+		saved, _ := settings[transitiongate.SettingKey].(map[string]any)
+		if saved["enabled"] != gate.Enabled || (gate.Enabled && saved["repository"] != gate.Repository) {
+			return fmt.Errorf("server did not confirm the requested transition evidence gate setting")
 		}
 	}
 

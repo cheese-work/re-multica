@@ -17,6 +17,8 @@ WITH due AS (
     JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged'
         AND pr.delivery_class IS NULL AND pr.installation_id <> 0
     WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+        AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
+            lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
         AND (pr.delivery_class_attempted_at IS NULL OR pr.delivery_class_attempted_at < now() - interval '1 hour')
         AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
             WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
@@ -87,8 +89,38 @@ func (q *Queries) ClaimUnclassifiedPullRequests(ctx context.Context) ([]GithubPu
 	return items, nil
 }
 
+const hasScopedAcceptanceRemap = `-- name: HasScopedAcceptanceRemap :one
+SELECT EXISTS (
+    SELECT 1 FROM issue i
+    JOIN issue_pull_request ipr ON ipr.issue_id = i.id
+    JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE i.workspace_id = $1 AND i.project_id = ANY($2::uuid[])
+        AND i.status = $3
+        AND lower(pr.repo_owner || '/' || pr.repo_name) = lower($4::text)
+)
+`
+
+type HasScopedAcceptanceRemapParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ProjectIds  []pgtype.UUID `json:"project_ids"`
+	FromStatus  string        `json:"from_status"`
+	Repository  string        `json:"repository"`
+}
+
+func (q *Queries) HasScopedAcceptanceRemap(ctx context.Context, arg HasScopedAcceptanceRemapParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasScopedAcceptanceRemap,
+		arg.WorkspaceID,
+		arg.ProjectIds,
+		arg.FromStatus,
+		arg.Repository,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listAcceptancePullRequests = `-- name: ListAcceptancePullRequests :many
-SELECT pr.html_url, pr.state,
+SELECT pr.html_url, pr.state, pr.repo_owner, pr.repo_name,
     COALESCE(pr.delivery_class, '')::text AS delivery_class,
     COALESCE(st.sha, '')::text AS live_sha,
     COALESCE(pr.deployments -> 'live' ->> 'sha', '')::text AS checked_sha,
@@ -104,6 +136,8 @@ ORDER BY pr.pr_created_at DESC, pr.id
 type ListAcceptancePullRequestsRow struct {
 	HtmlUrl       string `json:"html_url"`
 	State         string `json:"state"`
+	RepoOwner     string `json:"repo_owner"`
+	RepoName      string `json:"repo_name"`
 	DeliveryClass string `json:"delivery_class"`
 	LiveSha       string `json:"live_sha"`
 	CheckedSha    string `json:"checked_sha"`
@@ -125,6 +159,8 @@ func (q *Queries) ListAcceptancePullRequests(ctx context.Context, issueID pgtype
 		if err := rows.Scan(
 			&i.HtmlUrl,
 			&i.State,
+			&i.RepoOwner,
+			&i.RepoName,
 			&i.DeliveryClass,
 			&i.LiveSha,
 			&i.CheckedSha,
@@ -148,6 +184,8 @@ JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged' AN
 JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
     AND st.repo_name = lower(pr.repo_name) AND st.environment = 'live'
 WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+    AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
+        lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
     AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
         WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
     AND (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha

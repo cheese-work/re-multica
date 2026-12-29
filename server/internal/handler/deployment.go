@@ -84,7 +84,11 @@ func (h *Handler) recordDeliveryClass(ctx context.Context, pr db.GithubPullReque
 		return
 	}
 	ws, err := h.Queries.GetWorkspace(ctx, pr.WorkspaceID)
-	if err != nil || !transitiongate.ParseSettings(ws.Settings).Enabled {
+	if err != nil {
+		return
+	}
+	gate := transitiongate.ParseSettings(ws.Settings)
+	if !gate.Enabled || !gate.MatchesRepository(pr.RepoOwner, pr.RepoName) {
 		return
 	}
 	// The merge is acted on once, so GitHub hanging up on the webhook must not

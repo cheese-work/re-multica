@@ -244,3 +244,23 @@ func TestTransitionEvidenceOffAsksNothing(t *testing.T) {
 		t.Fatalf("gate off asked GitHub: %d classifications, %d ancestry checks", e.ancestry.classified, e.ancestry.calls)
 	}
 }
+
+func TestTransitionEvidenceClassificationAndChecksStayInRepository(t *testing.T) {
+	e := newEvidenceTest(t)
+	repo, _ := e.mergedPR(e.issue(), "pipeline")
+	other, mergeOther := e.mergedPR(e.issue(), "pipeline")
+	setTransitionGateForTest(t, map[string]any{"enabled": true, "repository": "acme/" + repo})
+	mergeOther() // Webhook classification honors scope too.
+	e.sweep()    // Backfill classifies only the scoped repository.
+	if e.ancestry.classified != 1 {
+		t.Fatalf("classifications = %d, want 1", e.ancestry.classified)
+	}
+	dbfx.Exec(t, `UPDATE github_pull_request SET delivery_class = 'pipeline'
+		WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, other)
+	e.record(repo, "included")
+	e.record(other, "other")
+	e.sweep()
+	if e.ancestry.classified != 1 || e.ancestry.calls != 1 {
+		t.Fatalf("classifications = %d, deployment lookups = %d, want 1 each", e.ancestry.classified, e.ancestry.calls)
+	}
+}
