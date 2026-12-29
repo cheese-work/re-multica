@@ -345,6 +345,8 @@
     "failed": "无法保存访问权限。",
     "load_failed": "无法加载项目成员。",
     "publish_title": "将项目设为整个工作区可见？",
+    "confirm_move": "将有更多人可以看到此内容。要继续吗？",
+    "release_archived_autopilots": "删除此项目，并让工作区所有成员都能查看其中已归档的自动化及其历史记录吗？",
     "publish_description": "工作区所有成员都将能查看这个项目及其中的任务、评论和附件。",
     "done": "完成",
     "retry": "重试"

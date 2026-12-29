@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AutopilotQuotaUsage, WorkspaceSubscriptionSummary } from "../types";
 import {
   autopilotLimitStatus,
@@ -68,6 +68,14 @@ describe("autopilotLimitStatus", () => {
 });
 
 describe("a usage that still carries the previous limit", () => {
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-09-15T00:00:00Z"));
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+
   const plan = (limit: number | null, endsAt: string | null = null) =>
     ({
       entitlement: {
@@ -80,7 +88,7 @@ describe("a usage that still carries the previous limit", () => {
   it.each([
     ["the plan now allows more", plan(50), "available"],
     ["the plan is unlimited", plan(null), "available"],
-    ["a running trial allows more", plan(50, "2999-01-01T00:00:00Z"), "available"],
+    ["a running trial allows more", plan(50, RESET), "available"],
     ["the plan agrees", plan(10), "reached"],
     ["the trial that allowed more has ended", plan(50, "2026-01-01T00:00:00Z"), "reached"],
     ["the plan is not known", null, "reached"],

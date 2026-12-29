@@ -12,9 +12,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -67,8 +69,8 @@ type InboxItemResponse struct {
 	// while it was away.
 	SnoozedAt *string `json:"snoozed_at,omitempty"`
 	// When the recipient put an agent to work on the issue after this row
-	// arrived, which settles what it asked of them. Compared with snoozed_until,
-	// so both keep their sub-second precision.
+	// arrived, which settles what it asked of them; a question is only set aside,
+	// by a comment. Compared with snoozed_until, so both keep their sub-second precision.
 	SettledAt *string `json:"settled_at,omitempty"`
 	// When a handoff followed live became its request's result: news since then,
 	// not since created_at.
@@ -356,11 +358,12 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	// pass `?fresh=1` to read from the primary instead of racing replica lag.
 	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, h.inboxReadConsistency(r), "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
-			WorkspaceID:      wsUUID,
-			RecipientType:    "member",
-			RecipientID:      parseUUID(userID),
-			HiddenProjectIds: hidden.Param(),
-			RowLimit:         inbox.ActiveLimit,
+			WorkspaceID:             wsUUID,
+			RecipientType:           "member",
+			RecipientID:             parseUUID(userID),
+			HiddenProjectIds:        hidden.Param(),
+			RowLimit:                inbox.ActiveLimit,
+			IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
 		})
 	})
 	if err != nil {
@@ -381,6 +384,12 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func canReadVolumeAlerts(r *http.Request) bool {
+	member, ok := ctxMember(r.Context())
+	return ok && middleware.IsLoginSession(r.Context()) &&
+		capability.Can(member.Role, capability.InboxSecurityRead, capability.Resource{Visible: true})
 }
 
 // Task tokens identify the runtime owner, not necessarily the human who asked
@@ -444,10 +453,11 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := runInboxRead(r.Context(), h, "archived", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxItemsRow, error) {
 		return q.ListArchivedInboxItems(ctx, db.ListArchivedInboxItemsParams{
-			WorkspaceID:      wsUUID,
-			RecipientType:    "member",
-			RecipientID:      parseUUID(userID),
-			HiddenProjectIds: hidden.Param(),
+			WorkspaceID:             wsUUID,
+			RecipientType:           "member",
+			RecipientID:             parseUUID(userID),
+			HiddenProjectIds:        hidden.Param(),
+			IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
 		})
 	})
 	if err != nil {
@@ -696,10 +706,11 @@ func (h *Handler) CountUnreadInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	count, err := runInboxRead(r.Context(), h, "unread_count", func(ctx context.Context, q *db.Queries) (int64, error) {
 		return q.CountUnreadInbox(ctx, db.CountUnreadInboxParams{
-			WorkspaceID:      wsUUID,
-			RecipientType:    "member",
-			RecipientID:      parseUUID(userID),
-			HiddenProjectIds: hidden.Param(),
+			WorkspaceID:             wsUUID,
+			RecipientType:           "member",
+			RecipientID:             parseUUID(userID),
+			HiddenProjectIds:        hidden.Param(),
+			IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
 		})
 	})
 	if err != nil {
@@ -746,16 +757,23 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 
 	consistency := h.inboxReadConsistency(r)
 	summaryKey := userID
+	var securityGrants []string
+	if middleware.IsLoginSession(r.Context()) {
+		summaryKey += ":session"
+		securityGrants = capability.BuiltInGrantees(capability.InboxSecurityRead, capability.Resource{Visible: true})
+	}
 	if consistency == dbreader.StrongConsistency {
 		// Keep primary reads on their own coalescing key so `?fresh=1` never
 		// joins an in-flight replica read started before the write committed.
-		summaryKey = userID + ":primary"
+		summaryKey += ":primary"
 	}
 	value, err := h.inboxReadGuard().Summary(r.Context(), summaryKey, func(ctx context.Context) (any, error) {
 		// Reads the replica like the inbox list it counts unless `?fresh=1`
 		// requests strong consistency on the primary.
 		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, consistency, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
-			return q.CountUnreadInboxByWorkspace(ctx, parseUUID(userID))
+			return q.CountUnreadInboxByWorkspace(ctx, db.CountUnreadInboxByWorkspaceParams{
+				RecipientID: parseUUID(userID), SecurityAlertGrants: securityGrants,
+			})
 		})
 	})
 	if err != nil {
@@ -763,10 +781,8 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The guard coalesces concurrent summary requests per user, so the value
-	// here may come from a query another caller started: the owner's own
-	// client or a task bound to a different workspace. It is always the
-	// account-wide summary; a task credential takes only its bound
+	// The guard coalesces summary requests for the same user and credential
+	// visibility. The result is still account-wide; a task takes only its bound
 	// workspace's row from it, into a new slice, so the shared value stays
 	// whole for every other caller of the same coalesced query.
 	rows := value.([]db.CountUnreadInboxByWorkspaceRow)
@@ -799,8 +815,9 @@ func (h *Handler) MarkAllInboxRead(w http.ResponseWriter, r *http.Request) {
 	}
 
 	count, err := h.Queries.MarkAllInboxRead(r.Context(), db.MarkAllInboxReadParams{
-		WorkspaceID: wsUUID,
-		RecipientID: parseUUID(userID),
+		WorkspaceID:             wsUUID,
+		RecipientID:             parseUUID(userID),
+		IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to mark all inbox read")
@@ -894,8 +911,9 @@ func (h *Handler) ArchiveAllInbox(w http.ResponseWriter, r *http.Request) {
 	}
 
 	count, err := h.Queries.ArchiveAllInbox(r.Context(), db.ArchiveAllInboxParams{
-		WorkspaceID: wsUUID,
-		RecipientID: parseUUID(userID),
+		WorkspaceID:             wsUUID,
+		RecipientID:             parseUUID(userID),
+		IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive all inbox")
@@ -929,8 +947,9 @@ func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
 	}
 
 	count, err := h.Queries.ArchiveAllReadInbox(r.Context(), db.ArchiveAllReadInboxParams{
-		WorkspaceID: wsUUID,
-		RecipientID: parseUUID(userID),
+		WorkspaceID:             wsUUID,
+		RecipientID:             parseUUID(userID),
+		IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive all read inbox")

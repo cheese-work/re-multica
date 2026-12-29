@@ -87,7 +87,7 @@ describe("RuntimeConcurrencyField", () => {
       rejectSave = reject;
     }));
     const { unmount } = renderField(makeRuntime(3));
-    const input = screen.getByLabelText("Concurrency");
+    const input = screen.getByLabelText("Runtime concurrency");
     fireEvent.change(input, { target: { value: "2" } });
     fireEvent.blur(input);
     await waitFor(() => expect(mockUpdateRuntime).toHaveBeenCalledWith("rt-1", { max_concurrent_tasks: 2 }));
@@ -99,7 +99,7 @@ describe("RuntimeConcurrencyField", () => {
   it("restores a rejected limit and lets the member retry", async () => {
     mockUpdateRuntime.mockRejectedValueOnce(new Error("Save rejected"));
     renderField(makeRuntime(3));
-    const input = screen.getByLabelText("Concurrency");
+    const input = screen.getByLabelText("Runtime concurrency");
     fireEvent.change(input, { target: { value: "2" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith("Save rejected"));
@@ -117,7 +117,7 @@ describe("RuntimeConcurrencyField", () => {
       rejectSave = reject;
     }));
     const { unmount } = renderField(makeRuntime(3));
-    const input = screen.getByLabelText("Concurrency");
+    const input = screen.getByLabelText("Runtime concurrency");
     fireEvent.change(input, { target: { value: "2" } });
     fireEvent.blur(input);
     await waitFor(() => expect(mockUpdateRuntime).toHaveBeenCalledTimes(1));
@@ -128,7 +128,8 @@ describe("RuntimeConcurrencyField", () => {
 
   it("saves a new limit on Enter", async () => {
     renderField(makeRuntime(null));
-    const input = screen.getByLabelText("Concurrency");
+    const input = screen.getByLabelText("Runtime concurrency");
+    expect(screen.getByText("Runtime concurrency", { selector: "label" })).toBeVisible();
     fireEvent.change(input, { target: { value: "1" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
@@ -138,7 +139,7 @@ describe("RuntimeConcurrencyField", () => {
 
   it("saves a new limit when the page goes away", async () => {
     renderField(makeRuntime(3));
-    const input = screen.getByLabelText("Concurrency");
+    const input = screen.getByLabelText("Runtime concurrency");
     input.focus();
     fireEvent.change(input, { target: { value: "2" } });
     fireEvent(window, new Event("pagehide"));
@@ -149,7 +150,7 @@ describe("RuntimeConcurrencyField", () => {
 
   it("clears the limit when emptied", async () => {
     renderField(makeRuntime(3));
-    const input = screen.getByLabelText("Concurrency");
+    const input = screen.getByLabelText("Runtime concurrency");
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.blur(input);
     await waitFor(() =>
@@ -159,7 +160,7 @@ describe("RuntimeConcurrencyField", () => {
 
   it("reverts an out-of-range value without saving", () => {
     renderField(makeRuntime(3));
-    const input = screen.getByLabelText("Concurrency") as HTMLInputElement;
+    const input = screen.getByLabelText("Runtime concurrency") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "99" } });
     fireEvent.blur(input);
     expect(mockUpdateRuntime).not.toHaveBeenCalled();
@@ -168,7 +169,7 @@ describe("RuntimeConcurrencyField", () => {
 
   it("is read-only without edit permission", () => {
     renderField(makeRuntime(null), false);
-    expect(screen.queryByLabelText("Concurrency")).toBeNull();
+    expect(screen.queryByLabelText("Runtime concurrency")).toBeNull();
     expect(screen.getByText("No limit")).toBeTruthy();
   });
 });

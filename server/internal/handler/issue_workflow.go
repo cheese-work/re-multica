@@ -710,7 +710,7 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 	var changed []db.Issue
 	var cancelled []db.AgentTaskQueue
 	for _, req := range plan.Required {
-		if err := transitiongate.CheckBulk(ctx, qtx, wsUUID, mapping[req.StatusKey]); err != nil {
+		if err := transitiongate.CheckBulk(ctx, qtx, wsUUID, projectIDs, req.StatusKey, mapping[req.StatusKey]); err != nil {
 			return nil, nil, err
 		}
 		rows, err := qtx.RemapProjectIssueStatus(ctx, db.RemapProjectIssueStatusParams{

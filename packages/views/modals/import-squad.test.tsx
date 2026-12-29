@@ -37,6 +37,7 @@ vi.mock("@multica/core/api", () => ({
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws-1" }),
   issueRouteRef: (issue: { id: string; identifier?: string | null }) =>
     issue.identifier || issue.id,
   useWorkspacePaths: () => ({

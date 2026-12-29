@@ -173,6 +173,7 @@ type AgentRuntime struct {
 	PausedAt           pgtype.Timestamptz `json:"paused_at"`
 	PauseReason        pgtype.Text        `json:"pause_reason"`
 	ResumedAt          pgtype.Timestamptz `json:"resumed_at"`
+	PilotGeneration    pgtype.Int8        `json:"pilot_generation"`
 }
 
 type AgentRuntimeMove struct {
@@ -293,6 +294,9 @@ type AgentTaskQueue struct {
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
 	NotBefore          pgtype.Timestamptz `json:"not_before"`
+	PilotRuntimeID     pgtype.UUID        `json:"pilot_runtime_id"`
+	PilotGeneration    pgtype.Int8        `json:"pilot_generation"`
+	PilotModel         pgtype.Text        `json:"pilot_model"`
 }
 
 type AgentTaskRunPreset struct {
@@ -572,6 +576,19 @@ type AutopilotTrigger struct {
 	// The member a schedule/webhook run fires AS: dispatch admission, the task's originator/accountable, and every delegated run all resolve to this one human (MUL-6951). For a trigger created since MUL-6951 it is the creator, written at creation. For a legacy trigger it is a best-effort principal inferred once by backfill and frozen (the last publisher, migration 449, else the autopilot's creator, migration 467), not proof of who created it. Ordinary edits never rewrite it, so editing the trigger cannot re-authorize its runs as the editor. NULL means no principal and the dispatch fails closed. No FK; workspace membership is re-validated on every dispatch.
 	CreatedByID       pgtype.UUID        `json:"created_by_id"`
 	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
+}
+
+type BrowserPush struct {
+	Endpoint       string             `json:"endpoint"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	LoginID        string             `json:"login_id"`
+	P256dh         string             `json:"p256dh"`
+	AuthSecret     string             `json:"auth_secret"`
+	ApplicationKey string             `json:"application_key"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	FocusedTab     string             `json:"focused_tab"`
+	FocusedUntil   pgtype.Timestamptz `json:"focused_until"`
+	Classic        bool               `json:"classic"`
 }
 
 type BurnDecision struct {
@@ -897,6 +914,16 @@ type ChatWakeup struct {
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
+type CliEnrollment struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	HostLabel   string             `json:"host_label"`
+	MatchCode   string             `json:"match_code"`
+	SecretHash  string             `json:"secret_hash"`
+	Status      string             `json:"status"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+}
+
 type CliLoginCode struct {
 	CodeHash      string             `json:"code_hash"`
 	UserID        pgtype.UUID        `json:"user_id"`
@@ -1012,6 +1039,13 @@ type CommentReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type CommentSearchBody struct {
+	CommentID     pgtype.UUID `json:"comment_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	FoldedContent string      `json:"folded_content"`
+}
+
 type ConfirmedAnswer struct {
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
 	ScopeRepo       string             `json:"scope_repo"`
@@ -1052,13 +1086,16 @@ type DaemonConnection struct {
 }
 
 type DaemonToken struct {
-	ID          pgtype.UUID        `json:"id"`
-	TokenHash   string             `json:"token_hash"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	DaemonID    string             `json:"daemon_id"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	OwnerID     pgtype.UUID        `json:"owner_id"`
+	ID              pgtype.UUID        `json:"id"`
+	TokenHash       string             `json:"token_hash"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	DaemonID        string             `json:"daemon_id"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	OwnerID         pgtype.UUID        `json:"owner_id"`
+	Purpose         string             `json:"purpose"`
+	PilotRuntimeID  pgtype.UUID        `json:"pilot_runtime_id"`
+	PilotGeneration pgtype.Int8        `json:"pilot_generation"`
 }
 
 type DashboardRangeView struct {
@@ -1341,6 +1378,9 @@ type GithubPullRequest struct {
 	Deployments              []byte             `json:"deployments"`
 	DeliveryClass            pgtype.Text        `json:"delivery_class"`
 	DeliveryClassAttemptedAt pgtype.Timestamptz `json:"delivery_class_attempted_at"`
+	QueueState               pgtype.Text        `json:"queue_state"`
+	DequeueReason            pgtype.Text        `json:"dequeue_reason"`
+	ReviewDecision           pgtype.Text        `json:"review_decision"`
 }
 
 type GithubPullRequestCheckRun struct {
@@ -2039,6 +2079,36 @@ type MetricPoint struct {
 	Source      string        `json:"source"`
 }
 
+type ModelConnection struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	RuntimeID       pgtype.UUID `json:"runtime_id"`
+	PilotGeneration int64       `json:"pilot_generation"`
+	Credential      []byte      `json:"credential"`
+	Enabled         bool        `json:"enabled"`
+	Revision        int64       `json:"revision"`
+}
+
+type ModelRunBudget struct {
+	RunID            pgtype.UUID        `json:"run_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	ReservedMicrousd int32              `json:"reserved_microusd"`
+	BusyID           pgtype.UUID        `json:"busy_id"`
+	BusyUntil        pgtype.Timestamptz `json:"busy_until"`
+}
+
+type ModelRunLease struct {
+	TaskID             pgtype.UUID        `json:"task_id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	RuntimeID          pgtype.UUID        `json:"runtime_id"`
+	ClaimAt            pgtype.Timestamptz `json:"claim_at"`
+	ConnectionRevision int64              `json:"connection_revision"`
+	BudgetID           pgtype.UUID        `json:"budget_id"`
+	TokenDigest        []byte             `json:"token_digest"`
+	IssuedAt           pgtype.Timestamptz `json:"issued_at"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	Closed             bool               `json:"closed"`
+}
+
 type NotificationPreference struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
@@ -2059,6 +2129,15 @@ type PersonalAccessToken struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	Scopes      []string           `json:"scopes"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+}
+
+type PilotRuntimePin struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	Generation  int64       `json:"generation"`
+	Model       string      `json:"model"`
 }
 
 type PinnedItem struct {
@@ -2396,6 +2475,27 @@ type RemoteAppOauthClient struct {
 	CreatedAt               pgtype.Timestamptz `json:"created_at"`
 }
 
+type RollupUsageBucket struct {
+	BucketHour               pgtype.Timestamptz `json:"bucket_hour"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	RuntimeID                pgtype.UUID        `json:"runtime_id"`
+	AgentID                  pgtype.UUID        `json:"agent_id"`
+	ProjectID                pgtype.UUID        `json:"project_id"`
+	SquadID                  pgtype.UUID        `json:"squad_id"`
+	Provider                 string             `json:"provider"`
+	Model                    string             `json:"model"`
+	InputTokens              int64              `json:"input_tokens"`
+	OutputTokens             int64              `json:"output_tokens"`
+	CacheReadTokens          int64              `json:"cache_read_tokens"`
+	CacheWriteTokens         int64              `json:"cache_write_tokens"`
+	CostUsdTicks             int64              `json:"cost_usd_ticks"`
+	UncostedInputTokens      pgtype.Int8        `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     pgtype.Int8        `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  pgtype.Int8        `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens pgtype.Int8        `json:"uncosted_cache_write_tokens"`
+	TaskCount                int64              `json:"task_count"`
+}
+
 type RuntimeProfile struct {
 	ID             pgtype.UUID        `json:"id"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
@@ -2647,14 +2747,17 @@ type TaskSupplementCapability struct {
 }
 
 type TaskToken struct {
-	ID          pgtype.UUID        `json:"id"`
-	TokenHash   string             `json:"token_hash"`
-	TaskID      pgtype.UUID        `json:"task_id"`
-	AgentID     pgtype.UUID        `json:"agent_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID              pgtype.UUID        `json:"id"`
+	TokenHash       string             `json:"token_hash"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	UserID          pgtype.UUID        `json:"user_id"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	Purpose         string             `json:"purpose"`
+	PilotRuntimeID  pgtype.UUID        `json:"pilot_runtime_id"`
+	PilotGeneration pgtype.Int8        `json:"pilot_generation"`
 }
 
 type TaskUsage struct {

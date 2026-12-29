@@ -654,6 +654,12 @@ func userMessage(err error, lang Language) string {
 		// raw response at the user.
 		if prefix, ok := serverMessagePrefixes[kind]; ok {
 			if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
+				if httpErr.StatusCode == 422 {
+					var body struct{ Hint string }
+					if json.Unmarshal([]byte(httpErr.Body), &body) == nil && strings.TrimSpace(body.Hint) != "" {
+						serverMsg += "\n" + strings.TrimSpace(body.Hint)
+					}
+				}
 				if lang == LangZH {
 					return prefix[1] + serverMsg
 				}

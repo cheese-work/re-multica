@@ -400,6 +400,7 @@ func (b *codexBackend) spawnCodexProcess(
 	// Codex stderr can contain auth/provider diagnostics. Capture a bounded
 	// tail and emit it only through the sanitizer in the cleanup event.
 	stderrBuf := newStderrTail(io.Discard, codexStderrTailBytes)
+	stderrBuf.signal = codexModelCatalogRefreshFailureSignal
 	cmd.Stderr = stderrBuf
 
 	// Start and take ownership of the process tree in one step. On Windows the
@@ -535,6 +536,8 @@ func (b *codexBackend) warmFingerprint(execPath string, runtimeCmd Command, code
 		ConfigFiles:   configFiles,
 		BriefHash:     opts.WarmPoolBriefHash,
 		Env:           b.cfg.Env,
+
+		PinToolOutputDir: b.cfg.PinWarmToolOutputDir,
 	})
 }
 

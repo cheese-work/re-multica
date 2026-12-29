@@ -332,6 +332,31 @@ func TestDaemonToken_OldOwnersCredentialCannotReachReplacementOwner(t *testing.T
 	}
 }
 
+func TestDaemonRegister_QoderWorkspaceRoles(t *testing.T) {
+	for _, tc := range []struct {
+		role string
+		want int
+	}{
+		{"owner", http.StatusOK},
+		{"admin", http.StatusOK},
+		{"member", http.StatusForbidden},
+		{"guest", http.StatusForbidden},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			daemonID := "qoder-role-" + uuid.NewString()
+			userID := dbfx.User(t, "Qoder "+tc.role, daemonID+"@example.com")
+			dbfx.Member(t, testWorkspaceID, userID, tc.role)
+			dbfx.Cleanup(t, testutil.DeleteRuntimesWhere(`daemon_id = $1`), daemonID)
+			req := newRequestAs(userID, http.MethodPost, "/api/daemon/register", map[string]any{
+				"workspace_id": testWorkspaceID,
+				"daemon_id":    daemonID,
+				"runtimes":     []map[string]any{{"type": "qoder_cloud", "name": "Qoder", "runtime_mode": "cloud", "status": "online"}},
+			})
+			testutil.Call(t, testHandler.DaemonRegister, req).Want(tc.want)
+		})
+	}
+}
+
 func TestDaemonRegister_RefusesReservedQoderDaemonIDForUsers(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

@@ -857,6 +857,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "Ce qui change",
+      "weak_point": "Point faible",
+      "permission_need": "Pourquoi cette autorisation est nécessaire",
+      "permission_risk": "Risque lié à l’autorisation",
+      "without_permission": "Comment procéder sans cette autorisation",
       "holds_step": "Seule cette étape attend : {{step}}",
       "multiple_hint": "Plusieurs choix possibles.",
       "other": "Autre",
@@ -2034,6 +2039,8 @@
       "select_step": "Sélectionnez une colonne pour choisir à qui elle transmet les tickets.",
       "unsaved": "Modifications non enregistrées",
       "not_found": "Ce workflow n’existe plus.",
+      "back_to_list": "Tous les workflows",
+      "load_failed": "Impossible de charger ce workflow.",
       "default_note": "Default est le tableau de tout projet sans workflow choisi, et des vues hors projet.",
       "new_badge": "Nouveau",
       "columns": "Colonnes",

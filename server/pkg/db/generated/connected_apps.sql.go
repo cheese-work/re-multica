@@ -1976,20 +1976,35 @@ func (q *Queries) ListTeamAccountRequestSummaries(ctx context.Context, workspace
 }
 
 const listTeamAppToolCalls = `-- name: ListTeamAppToolCalls :many
-SELECT id, workspace_id, task_id, agent_id, issue_id, chat_session_id, triggered_by, account_scope, account_owner_user_id, toolkit_slug, tool_slug, action_class, outcome, request_id, error, created_at, metered_period_start FROM app_tool_call
-WHERE workspace_id = $1 AND toolkit_slug = $2 AND account_scope = 'team'
-ORDER BY created_at DESC
+SELECT c.id, c.workspace_id, c.task_id, c.agent_id, c.issue_id, c.chat_session_id, c.triggered_by, c.account_scope, c.account_owner_user_id, c.toolkit_slug, c.tool_slug, c.action_class, c.outcome, c.request_id, c.error, c.created_at, c.metered_period_start FROM app_tool_call c
+WHERE c.workspace_id = $1 AND c.toolkit_slug = $2 AND c.account_scope = 'team'
+  AND ($4::uuid[] IS NULL OR (
+      (c.issue_id IS NULL OR EXISTS (
+          SELECT 1 FROM issue i WHERE i.id = c.issue_id AND rollup_project_visible(i.project_id, $4::uuid[])
+      ))
+      AND rollup_chat_visible(c.chat_session_id, $4::uuid[])
+      AND (c.task_id IS NULL OR EXISTS (
+          SELECT 1 FROM agent_task_queue t WHERE t.id = c.task_id AND rollup_task_visible(t, $4::uuid[])
+      ))
+  ))
+ORDER BY c.created_at DESC
 LIMIT $3
 `
 
 type ListTeamAppToolCallsParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	ToolkitSlug string      `json:"toolkit_slug"`
-	Limit       int32       `json:"limit"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	ToolkitSlug      string        `json:"toolkit_slug"`
+	Limit            int32         `json:"limit"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
 }
 
 func (q *Queries) ListTeamAppToolCalls(ctx context.Context, arg ListTeamAppToolCallsParams) ([]AppToolCall, error) {
-	rows, err := q.db.Query(ctx, listTeamAppToolCalls, arg.WorkspaceID, arg.ToolkitSlug, arg.Limit)
+	rows, err := q.db.Query(ctx, listTeamAppToolCalls,
+		arg.WorkspaceID,
+		arg.ToolkitSlug,
+		arg.Limit,
+		arg.HiddenProjectIds,
+	)
 	if err != nil {
 		return nil, err
 	}

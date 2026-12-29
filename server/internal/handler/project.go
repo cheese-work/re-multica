@@ -328,15 +328,16 @@ type CreateProjectResourceRequestPayload struct {
 }
 
 type UpdateProjectRequest struct {
-	Title       *string `json:"title"`
-	Description *string `json:"description"`
-	Icon        *string `json:"icon"`
-	Status      *string `json:"status"`
-	Priority    *string `json:"priority"`
-	LeadType    *string `json:"lead_type"`
-	LeadID      *string `json:"lead_id"`
-	StartDate   *string `json:"start_date"`
-	DueDate     *string `json:"due_date"`
+	ConfirmAudienceExpansion bool    `json:"confirm_audience_expansion"`
+	Title                    *string `json:"title"`
+	Description              *string `json:"description"`
+	Icon                     *string `json:"icon"`
+	Status                   *string `json:"status"`
+	Priority                 *string `json:"priority"`
+	LeadType                 *string `json:"lead_type"`
+	LeadID                   *string `json:"lead_id"`
+	StartDate                *string `json:"start_date"`
+	DueDate                  *string `json:"due_date"`
 	// Visibility switches between "workspace" and "private" (MUL-8472).
 	// MemberIDs adds project members to a project that is or becomes
 	// "private"; see prepareProjectAccessUpdate.
@@ -854,7 +855,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	h.publish(protocol.EventProjectCreated, workspaceID, "member", userID, map[string]any{"project": h.broadcastProject(r.Context(), resp, project)})
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	if req.TriggerLeadKickoff && leadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
-		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *leadAgent, *bindingRes.Session, resourceRows, false)
+		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *leadAgent, *bindingRes.Session, resourceRows, false, requestPreferredLocales(r)...)
 	}
 	for _, rr := range resourceResp {
 		h.publish(protocol.EventProjectResourceCreated, workspaceID, "member", userID, map[string]any{
@@ -1013,6 +1014,11 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if access.visibility == projectaccess.VisibilityWorkspace &&
+		writeAudienceError(w, audienceApproval(r, req.ConfirmAudienceExpansion)) {
+		return
+	}
+
 	var admission featureAdmission
 	if access.privateAddition != "" {
 		if admission, ok = h.requireFeatureAddition(w, r, prevProject.WorkspaceID, entitlement.FeaturePrivateProjects, access.privateAddition); !ok {
@@ -1329,7 +1335,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	if req.TriggerLeadKickoff && newLeadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil && bindingRes.Chat.IsOriginal() {
 		// Only the first chat of a project opens with a status brief. A further
 		// member joins work that is already under way (MUL-12129).
-		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *newLeadAgent, *bindingRes.Session, nil, true)
+		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *newLeadAgent, *bindingRes.Session, nil, true, requestPreferredLocales(r)...)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1367,15 +1373,20 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
-	if _, err := qtx.LockProjectForDelete(r.Context(), db.LockProjectForDeleteParams{
+	visibility, err := qtx.LockProjectForDelete(r.Context(), db.LockProjectForDeleteParams{
 		ID:          project.ID,
 		WorkspaceID: project.WorkspaceID,
-	}); err != nil {
+	})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "project not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to lock project")
+		return
+	}
+	if visibility != project.Visibility {
+		writeError(w, http.StatusConflict, "project visibility changed; reload and try again")
 		return
 	}
 	hasDocs, err := qtx.ProjectHasDocs(r.Context(), db.ProjectHasDocsParams{WorkspaceID: project.WorkspaceID, ProjectID: project.ID})
@@ -1448,6 +1459,31 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project subscribers")
 		return
+	}
+	if visibility == projectaccess.VisibilityPrivate {
+		content, err := qtx.LockProjectDeletionContents(r.Context(), db.LockProjectDeletionContentsParams{
+			WorkspaceID: project.WorkspaceID, ProjectID: project.ID,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check project contents")
+			return
+		}
+		if content.HasBlockingContent {
+			writeErrorCode(w, http.StatusConflict, "project_has_content", "move or delete the project's issues and autopilots first")
+			return
+		}
+		if content.HasAutopilotHistory {
+			approved := r.URL.Query().Get("release_archived_autopilots") == "true"
+			if err := audienceApproval(r, approved); err != nil {
+				denial := audienceError(err)
+				message := denial.message
+				if denial.code == "audience_confirmation_required" {
+					message = "deleting this project makes its archived autopilots and their history visible to the workspace; confirm to continue"
+				}
+				writeErrorCode(w, denial.status, denial.code, message)
+				return
+			}
+		}
 	}
 	// No foreign key detaches issues and autopilots or deletes resources any
 	// more (MUL-11572).

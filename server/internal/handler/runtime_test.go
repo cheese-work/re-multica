@@ -437,7 +437,7 @@ func TestListRuntimeUsageBucketsByViewerTimezone(t *testing.T) {
 	resp, err := testHandler.listRuntimeUsage(ctx, parseUUID(runtimeID), "Asia/Shanghai", pgtype.Timestamptz{
 		Time:  cutoff,
 		Valid: true,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("listRuntimeUsage: %v", err)
 	}

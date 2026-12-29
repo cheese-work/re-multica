@@ -848,11 +848,7 @@ func BenchmarkPerTurnContextBlocks_FreshVsResumedDedup(b *testing.B) {
 	})
 }
 
-func BenchmarkLarkStartup_EagerPerTaskSidecarVsLazyZeroCall(b *testing.B) {
-	fakeBin := filepath.Join(b.TempDir(), "lark-cli")
-	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		b.Fatal(err)
-	}
+func BenchmarkLarkStartup_LazyZeroCallRegistration(b *testing.B) {
 	apps := []runtimeapps.ConnectedApp{{
 		Provider:      connectedapps.CLIProvider,
 		ServerName:    "lark-cli",
@@ -864,34 +860,15 @@ func BenchmarkLarkStartup_EagerPerTaskSidecarVsLazyZeroCall(b *testing.B) {
 		CLIAppID:      "cli_bench",
 		CLIProxyURL:   "https://server.example/api/apps/lark/proxy",
 	}}
-	installer := offlineStubLarkInstaller(fakeBin)
 
-	b.Run("legacy_eager_per_task_sidecar", func(b *testing.B) {
-		tmp := b.TempDir()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			broker, err := startTaskLarkSidecar(b.Context(), "task-bench", apps, "gw-tok", "", nil, nil, larkSidecarOptions{
-				TaskTempDir: tmp,
-				Installer:   installer,
-			})
-			if err != nil {
-				b.Fatal(err)
-			}
-			broker.Close()
-		}
-	})
-
-	b.Run("new_lazy_zero_call_registration", func(b *testing.B) {
-		d := &Daemon{}
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			d.registerActiveRepoCheckoutTask("tok", activeRepoCheckoutTask{
-				TaskID:           "task-bench",
-				TaskCtx:          b.Context(),
-				AppsGatewayToken: "gw-tok",
-				ConnectedApps:    apps,
-			})
-			d.clearActiveRepoCheckoutTask("tok")
-		}
-	})
+	d := &Daemon{}
+	for b.Loop() {
+		d.registerActiveRepoCheckoutTask("tok", activeRepoCheckoutTask{
+			TaskID:           "task-bench",
+			TaskCtx:          b.Context(),
+			AppsGatewayToken: "gw-tok",
+			ConnectedApps:    apps,
+		})
+		d.clearActiveRepoCheckoutTask("tok")
+	}
 }

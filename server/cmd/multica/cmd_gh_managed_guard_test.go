@@ -128,7 +128,8 @@ func TestManagedGHEntryPointsApplyAgentPRRules(t *testing.T) {
 		{"missing marker on edit", "main", true, []string{"pr", "edit", "7", "--title", "fix(x): y"}, "[squash] or [merge]"},
 		{"agent rule added to workflows", "leak", true, []string{"pr", "create", "--title", "ci: x (RC-1) [merge]", "--body", "Closes RC-1"}, "pr-title-strategy.yml"},
 		{"missing close line", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "x"}, "Closes RC-1"},
-		{"valid merge marker", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "Closes RC-1"}, ""},
+		{"ready-on-create", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "Closes RC-1"}, "--draft"},
+		{"valid draft with merge marker", "main", true, []string{"pr", "create", "--draft", "--title", "fix(x): y (RC-1) [merge]", "--body", "Closes RC-1"}, ""},
 		{"guard off on the daemon", "main", false, []string{"pr", "create", "--title", "fix(x): y (RC-1)", "--body", "x"}, ""},
 	}
 	for _, entry := range entries {

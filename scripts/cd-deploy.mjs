@@ -143,6 +143,69 @@ export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Se
   });
 }
 
+// Compare top-level SQL, keeping literal and identifier bytes (including dollar bodies).
+// Unknown quoting fails closed. Comment and whitespace gaps must never join SQL tokens.
+function uncommentedSQL(sql) {
+  if (sql.includes("\uFFFD") || sql.includes("\0")) return null;
+  const token = /--[^\r\n]*|\/\*|[eE]'(?:''|\\[^]|[^'\\])*'|'(?:''|[^'\\])*'|"(?:""|[^"])*"|(\$(?:[a-zA-Z_\u0080-\uFFFF][a-zA-Z_0-9\u0080-\uFFFF]*)?\$)|[a-zA-Z_\u0080-\uFFFF][a-zA-Z_0-9$\u0080-\uFFFF]*|[ \t\n\r\f\v]+|[^]/y;
+  const block = /\/\*|\*\//g;
+  let clean = "", gap = "", blockGap = false;
+  for (let m; (m = token.exec(sql));) {
+    let [part, delimiter] = m;
+    if (part === "/*") {
+      block.lastIndex = token.lastIndex;
+      let depth = 1;
+      while (depth) {
+        const end = block.exec(sql);
+        if (!end) return null;
+        depth += end[0] === "/*" ? 1 : -1;
+      }
+      token.lastIndex = block.lastIndex;
+      blockGap = true;
+      gap ||= " ";
+      continue;
+    }
+    if (part.startsWith("--") || /^[ \t\n\r\f\v]/.test(part)) {
+      gap = /[\r\n]/.test(part) ? "\n" : gap || " ";
+      continue;
+    }
+    if (delimiter) {
+      const end = sql.indexOf(delimiter, token.lastIndex);
+      if (end === -1) return null;
+      token.lastIndex = end + delimiter.length;
+      part = sql.slice(m.index, token.lastIndex);
+    } else if (part === "'" || part === '"') return null;
+    // A block comment interrupts PostgreSQL's newline-based string continuation.
+    if (clean.endsWith("'") && part.startsWith("'") && blockGap) clean += "/* */";
+    clean += (clean ? gap : "") + part;
+    gap = "";
+    blockGap = false;
+  }
+  return clean;
+}
+
+function migrationPlan(git, base, head) {
+  const changes = git("diff", "--name-status", "-z", "--no-renames", base, head, "--", "server/migrations").split("\0");
+  const migrations = [], unsafe = [];
+  for (let i = 0; i + 1 < changes.length; i += 2) {
+    const [status, path] = [changes[i], changes[i + 1]];
+    if (!path.endsWith(".up.sql")) continue;
+    if (status === "A") migrations.push(path);
+    else if (status === "M") {
+      const before = uncommentedSQL(git("show", base + ":" + path));
+      if (before === null || before !== uncommentedSQL(git("show", head + ":" + path))) unsafe.push(path);
+    } else unsafe.push(path);
+  }
+  const sql = migrations.map(path => git("show", head + ":" + path));
+  // Only an unambiguous FK declaration in the old SQL can authorize a drop.
+  const foreignKeys = sql.some(s => /\bdrop\s+constraint\b/i.test(s))
+    ? knownForeignKeys(git("grep", "-h", "-e", "", base, "--", ":(glob)server/migrations/*.up.sql"))
+    : new Set();
+  const created = new Set();
+  unsafe.push(...migrations.filter((_, i) => !additiveSQL(sql[i], foreignKeys, created)));
+  return { migrations, unsafe };
+}
+
 async function api(env, path, fetchImpl) {
   const res = await fetchImpl(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/${path}`, { headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json" } });
   if (!res.ok) throw new GateError(`GitHub API ${path} failed with HTTP ${res.status}`);
@@ -367,20 +430,10 @@ export async function cutover(o, deps = {}) {
   if (o.plan && contains(m.sha, o.sha)) return (log(`E5 already runs ${m.sha}, which contains ${o.sha}`), "current");
   if (!contains(o.sha, m.sha)) fail([`stale candidate: ${o.sha} does not descend from the live ${m.sha}`]);
   if (o.plan && !exec("git", ["diff", "--name-only", m.sha, o.sha, "--", ...IMAGE_INPUTS])) return (log(`nothing between ${m.sha} and ${o.sha} changes an image`), "unchanged");
-  const migrations = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=A", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter((f) => f.endsWith(".up.sql"));
-  const changed = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=MDT", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter(f => f.endsWith(".up.sql"));
-  const sql = migrations.map(f => exec("git", ["show", o.sha + ":" + f], false));
-  let foreignKeys = new Set();
-  // Only recognize an explicitly named FK whose single declaration in the old SQL is
-  // unambiguous. Implicit names, redeclarations and procedural SQL remain manual-only.
-  if (sql.some(s => /\bdrop\s+constraint\b/i.test(s))) {
-    const history = exec("git", ["grep", "-h", "-e", "", m.sha, "--", ":(glob)server/migrations/*.up.sql"]);
-    foreignKeys = knownForeignKeys(history);
-  }
-  const createdTables = new Set();
-  const compatible = !changed.length && sql.every(s => additiveSQL(s, foreignKeys, createdTables));
+  const { migrations, unsafe } = migrationPlan((...args) => exec("git", args, false), m.sha, o.sha);
+  const compatible = !unsafe.length;
   if (o.automatic && !compatible) {
-    log("::notice::" + o.sha + " has destructive or unknown migrations: " + [...changed, ...migrations].join(", ") + ". To deploy it, an allowed actor runs: gh run rerun " + o.run + " -R " + o.repository);
+    log("::notice::" + o.sha + " has destructive or unknown migrations: " + unsafe.join(", ") + ". To deploy it, an allowed actor runs: gh run rerun " + o.run + " -R " + o.repository);
     return "approval";
   }
   const rollback = !migrations.length || (o.slot && compatible);
@@ -445,11 +498,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         if (r.status !== 0) throw new GateError("migration notice could not read git history");
         return r.stdout;
       };
-      const files = git("diff", "--name-only", "--no-renames", "--diff-filter=A", arg, "HEAD", "--", "server/migrations").trim().split("\n").filter(f => f.endsWith(".up.sql"));
-      const sql = files.map(f => git("show", "HEAD:" + f));
-      const foreignKeys = sql.some(s => /\bdrop\s+constraint\b/i.test(s)) ? knownForeignKeys(git("grep", "-h", "-e", "", arg, "--", ":(glob)server/migrations/*.up.sql")) : new Set();
-      const created = new Set();
-      const unsafe = files.filter((f, i) => !additiveSQL(sql[i], foreignKeys, created));
+      const { unsafe } = migrationPlan(git, arg, "HEAD");
       if (unsafe.length) console.log("::notice::Scheduled deploy needs approval for migrations: " + unsafe.join(", "));
       return "migration notice checked";
     },

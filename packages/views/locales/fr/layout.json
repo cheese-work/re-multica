@@ -14,8 +14,60 @@
     "skills": "Skills",
     "apps": "Apps",
     "settings": "Paramètres",
+    "pull_requests": "Pull requests",
     "views": "Vues",
     "docs": "Documents"
+  },
+  "pr_page": {
+    "denied": "Vous n’avez pas accès aux pull requests ici",
+    "load_failed": "Impossible de charger les pull requests",
+    "back_to_issues": "Retour aux tickets",
+    "retry": "Réessayer",
+    "loading": "Chargement des pull requests…",
+    "all_states": "Tous les états",
+    "stale": "Affichage du dernier état connu.",
+    "refresh": "Actualiser",
+    "filtered_empty": "Aucune pull request ne correspond aux filtres",
+    "empty": "Aucune pull request liée pour le moment",
+    "empty_description": "Liez une pull request à un ticket pour la voir ici.",
+    "clear_filters": "Effacer les filtres",
+    "open_issues": "Ouvrir les tickets",
+    "state_label": "État",
+    "dequeue_reason": "Motif du retrait de la file",
+    "ci": "CI",
+    "review_label": "Revue",
+    "branch": "Branche",
+    "author": "Auteur",
+    "linked_issues": "Tickets liés",
+    "open_github": "Ouvrir sur GitHub",
+    "open_repository": "Ouvrir sur l’hébergeur du dépôt",
+    "summary_one": "{{count}} pull request liée · Mis à jour {{time}}",
+    "summary_other": "{{count}} pull requests liées · Mis à jour {{time}}",
+    "state": {
+      "open": "Ouverte",
+      "draft": "Brouillon",
+      "queued": "En file d’attente",
+      "dequeued": "Retirée de la file",
+      "merged": "Fusionnée",
+      "closed": "Fermée"
+    },
+    "group": {
+      "needs_attention": "À traiter",
+      "in_progress": "En cours",
+      "merged": "Fusionnées"
+    },
+    "checks": {
+      "failed": "Échec",
+      "pending": "En cours",
+      "passed": "Réussi",
+      "none": "Aucune vérification",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "Approuvée",
+      "changes_requested": "Modifications demandées",
+      "review_required": "Revue requise"
+    }
   },
   "tab": {
     "issue": "Tâche",

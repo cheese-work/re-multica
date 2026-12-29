@@ -1416,7 +1416,7 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 
 // IssuePullRequestSummaryResponse is one issue -> PR link as an issue card,
 // list row or table cell renders it: enough for a state icon, "#number", and
-// a title tooltip. The CI / mergeability snapshot stays on the per-issue list.
+// a title tooltip. The workspace PR page requests extra detail explicitly.
 type IssuePullRequestSummaryResponse struct {
 	IssueID   string `json:"issue_id"`
 	ID        string `json:"id"`
@@ -1427,6 +1427,24 @@ type IssuePullRequestSummaryResponse struct {
 	Title     string `json:"title"`
 	State     string `json:"state"`
 	HtmlURL   string `json:"html_url"`
+	*WorkspacePullRequestDetails
+}
+
+type WorkspacePullRequestDetails struct {
+	IssueIdentifier   string  `json:"issue_identifier"`
+	ProjectID         string  `json:"project_id"`
+	ProjectName       string  `json:"project_name"`
+	AuthorLogin       *string `json:"author_login"`
+	AuthorAvatarURL   *string `json:"author_avatar_url"`
+	Branch            *string `json:"branch"`
+	PRCreatedAt       string  `json:"pr_created_at"`
+	PRUpdatedAt       string  `json:"pr_updated_at"`
+	QueueState        *string `json:"queue_state"`
+	DequeueReason     *string `json:"dequeue_reason"`
+	ReviewDecision    *string `json:"review_decision"`
+	ChecksRollup      *string `json:"checks_rollup"`
+	SnapshotAvailable bool    `json:"snapshot_available"`
+	SnapshotStale     bool    `json:"snapshot_stale"`
 }
 
 // ListIssuePullRequestSummaries returns every linked PR in the workspace,
@@ -1451,9 +1469,20 @@ func (h *Handler) ListIssuePullRequestSummaries(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
 		return
 	}
+	details := r.URL.Query().Get("details") == "true"
+	prefix := ""
+	refreshes := 0
+	if details {
+		ws, err := h.Queries.GetWorkspace(r.Context(), wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list pull requests")
+			return
+		}
+		prefix = issuePrefixForWorkspace(ws)
+	}
 	out := make([]IssuePullRequestSummaryResponse, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, IssuePullRequestSummaryResponse{
+		summary := IssuePullRequestSummaryResponse{
 			IssueID:   uuidToString(row.IssueID),
 			ID:        uuidToString(row.ID),
 			Provider:  row.Provider,
@@ -1463,7 +1492,37 @@ func (h *Handler) ListIssuePullRequestSummaries(w http.ResponseWriter, r *http.R
 			Title:     row.Title,
 			State:     row.State,
 			HtmlURL:   row.HtmlUrl,
-		})
+		}
+		if details {
+			pr := &WorkspacePullRequestDetails{
+				IssueIdentifier: fmt.Sprintf("%s-%d", prefix, row.IssueNumber),
+				ProjectID:       uuidToString(row.ProjectID),
+				ProjectName:     row.ProjectName,
+				AuthorLogin:     textToPtr(row.AuthorLogin),
+				AuthorAvatarURL: textToPtr(row.AuthorAvatarUrl),
+				Branch:          textToPtr(row.Branch),
+				PRCreatedAt:     timestampToString(row.PrCreatedAt),
+				PRUpdatedAt:     timestampToString(row.PrUpdatedAt),
+				QueueState:      textToPtr(row.QueueState),
+				DequeueReason:   textToPtr(row.DequeueReason),
+			}
+			pr.SnapshotAvailable = currentGitHubSnapshotAvailable(h.PRRefresh.Enabled() || row.InstallationID == 0,
+				row.HeadSha, row.SnapshotHeadSha, row.SnapshotFetchedAt)
+			if pr.SnapshotAvailable {
+				pr.ChecksRollup = lowerTextPtr(row.ChecksRollupState)
+				pr.ReviewDecision = lowerTextPtr(row.ReviewDecision)
+				pr.SnapshotStale = (row.State == "open" || row.State == "draft") &&
+					time.Since(row.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold
+			}
+			if refreshes < 40 && row.Provider == "github" && (row.State == "open" || row.State == "draft") &&
+				h.PRRefresh.MaybeEnqueueOnView(row.InstallationID, row.RepoOwner, row.RepoName, row.PrNumber,
+					row.SnapshotFetchedAt.Time, pr.SnapshotAvailable) {
+				refreshes++
+				h.Metrics.RecordGitHubPRSnapshotViewRefresh()
+			}
+			summary.WorkspacePullRequestDetails = pr
+		}
+		out = append(out, summary)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pull_requests": out,
@@ -1498,6 +1557,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 func (h *Handler) newPRRefresh(client *ghsnapshot.Client) *ghsnapshot.Manager {
 	m := ghsnapshot.NewManager(client, h.Queries, h.TxStarter, h.broadcastPRSnapshotApplied)
 	m.SetOnMerged(h.completeIssuesForSnapshotMerge)
+	m.SetOnRefreshed(h.reviewIssuesForCISnapshot)
 	return m
 }
 
@@ -1723,6 +1783,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 
 type ghPullRequestPayload struct {
 	Action      string `json:"action"`
+	Reason      string `json:"reason"`
 	PullRequest struct {
 		Number         int32  `json:"number"`
 		HTMLURL        string `json:"html_url"`
@@ -2080,6 +2141,16 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	}); err == nil {
 		prevState = prev.State
 	}
+	var queueState, dequeueReason pgtype.Text
+	if state == "open" || state == "draft" {
+		switch p.Action {
+		case "enqueued":
+			queueState = pgtype.Text{String: "queued", Valid: true}
+		case "dequeued":
+			queueState = pgtype.Text{String: "dequeued", Valid: true}
+			dequeueReason = ptrToText(strPtrOrNil(p.Reason))
+		}
+	}
 	pr, err := h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
 		WorkspaceID:         wsID,
 		InstallationID:      installationID,
@@ -2102,6 +2173,8 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		Additions:           p.PullRequest.Additions,
 		Deletions:           p.PullRequest.Deletions,
 		ChangedFiles:        p.PullRequest.ChangedFiles,
+		QueueState:          queueState,
+		DequeueReason:       dequeueReason,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A stale redelivery: the stored row is newer, and the newer event

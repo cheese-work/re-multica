@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -61,7 +60,7 @@ var issueQuestionAskCmd = &cobra.Command{
 		"    ]\n" +
 		"  }\n\n" +
 		fmt.Sprintf("Rules: 1 to %d questions per card; each has an id unique on the card, a title, type \"single\" (default) or \"multiple\", "+
-			"and %d to %d options, each with an id unique within its question and a label (keep labels distinct so answers read clearly). "+
+			"and %d to %d options, each with an id unique within its question and a label (keep labels distinct so answers read clearly). Each option may include description and weak_point. "+
 			"An id is 1 to %d ASCII letters, digits, '_', '.' or '-', starting with a letter or digit. "+
 			"\"recommended\" marks an option you suggest (at most one for a single-choice question). "+
 			"\"allow_other\" (default true) offers a written answer. "+
@@ -81,6 +80,9 @@ func init() {
 
 	f := issueQuestionAskCmd.Flags()
 	f.String("decision-kind", "", "Decision route: gate1_design, gate2_preview or risk (required when parking under the evidence gate)")
+	for _, field := range (&agentquestion.Details{}).Fields() {
+		f.String(strings.ReplaceAll(field.Name, "_", "-"), "", field.Label)
+	}
 	f.String("file", "", "UTF-8 JSON file with the questions (see the format above). The path must be inside the current working directory unless --allow-external-file is set.")
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
@@ -101,6 +103,16 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	payload, err := readQuestionFile(cmd, filePath)
 	if err != nil {
 		return err
+	}
+	details := agentquestion.Details{}
+	if payload.Details != nil {
+		details = *payload.Details
+	}
+	for _, field := range details.Fields() {
+		if flag := strings.ReplaceAll(field.Name, "_", "-"); cmd.Flags().Changed(flag) {
+			*field.Value, _ = cmd.Flags().GetString(flag)
+			payload.Details = &details
+		}
 	}
 	text, _, err := resolveTextFlag(cmd, "content")
 	if err != nil {
@@ -143,11 +155,7 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	timeout := cli.APITimeout()
-	if len(attachments) > 0 {
-		timeout = cli.AtLeastAPITimeout(60 * time.Second)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := issueAttachmentContext(attachments)
 	defer cancel()
 
 	issueRef, err := resolveIssueRef(ctx, client, args[0])
@@ -176,15 +184,8 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	body := map[string]any{
-		"content": content,
-		"question": agentquestion.Payload{
-			DecisionKind: normalized.DecisionKind,
-			Gate:         normalized.Gate,
-			Scope:        normalized.Scope,
-			Questions:    normalized.Questions,
-		},
-	}
+	normalized.Text = ""
+	body := map[string]any{"content": content, "question": normalized}
 	if parentID != "" {
 		body["parent_id"] = parentID
 	}
@@ -231,11 +232,7 @@ func finishIssueQuestionAsk(cmd *cobra.Command, issueDisplay string, result map[
 	// Agents read stdout; the instruction rides along with the result.
 	result["next_action"] = nextAction
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "table" {
-		return nil
-	}
-	return cli.PrintJSON(os.Stdout, result)
+	return printIssueCommentResult(cmd, result)
 }
 
 // What the agent does after a card is posted. A run that answers several

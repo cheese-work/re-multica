@@ -103,6 +103,7 @@ const NOTIFICATION_GROUPS = [
   "reactions",
   "updates",
   "new_issues",
+  "agent_handoffs",
   "agent_activity",
 ] as const;
 

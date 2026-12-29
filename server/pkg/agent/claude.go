@@ -79,7 +79,12 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	if _, err := exec.LookPath(execPath); err != nil {
 		return nil, fmt.Errorf("claude executable not found at %q: %w", execPath, err)
 	}
-	if opts.ClaudeSettingsPath != "" {
+	if opts.ManagedClaude != nil {
+		opts.MaxTurns = managedClaudeMaxTurns(opts.ExtraArgs, opts.MaxTurns)
+		opts.MaxTurns = managedClaudeMaxTurns(opts.CustomArgs, opts.MaxTurns)
+		opts.ExtraArgs, opts.CustomArgs = nil, nil
+	}
+	if opts.ManagedClaude == nil && opts.ClaudeSettingsPath != "" {
 		// Before the warm fingerprint hashes the file: it must hold the agent's
 		// own settings, since buildClaudeArgs drops their --settings flags. A
 		// failed merge would launch without them, so refuse the launch.
@@ -94,7 +99,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// Getting a process is the only step that depends on the warm pool. A
 	// pooled spawn must outlive runCtx so it can be parked after the turn; a
 	// one-shot spawn is bound to it.
-	pooled := b.cfg.WarmPool != nil
+	pooled := b.cfg.WarmPool != nil && opts.ManagedClaude == nil
 	var proc *claudeProcess
 	var fingerprint string
 	if pooled {
@@ -1903,7 +1908,9 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		// clarification belongs in an issue comment instead.
 		"--disallowedTools", "AskUserQuestion",
 	}
-	if hasManagedMcpConfig(opts.McpConfig) && !opts.ClaudeMcpOverlayOnly {
+	if opts.ManagedClaude != nil {
+		args = append(args, "--setting-sources", "user", "--strict-mcp-config")
+	} else if hasManagedMcpConfig(opts.McpConfig) && !opts.ClaudeMcpOverlayOnly {
 		// A saved config is authoritative, including an explicitly empty object.
 		args = append(args, "--strict-mcp-config")
 	}
@@ -2465,6 +2472,33 @@ func versionProbeRejectedArgs(ctx context.Context, err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() > 0
 }
 
+// versionProbeStderrBytes bounds the stderr excerpt in a version probe error,
+// which is read as one log line.
+const versionProbeStderrBytes = 512
+
+// withVersionProbeStderr adds what the CLI printed to stderr to the error of a
+// probe that exited non-zero: "exit status 127" alone does not say what is
+// wrong. Errors of a killed probe stay as they are.
+func withVersionProbeStderr(err error) error {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 {
+		return err
+	}
+	// Redact before cutting, so a cut cannot hide the key that marks a secret.
+	// URL credentials (a proxy address, say) are not covered by the shared rules.
+	// Color codes go first: one inside a URL would hide part of it.
+	stderr := ansiControlSequenceRe.ReplaceAllString(string(exitErr.Stderr), "")
+	stderr = urlUserinfoRe.ReplaceAllString(stderr, "$1[REDACTED]@")
+	excerpt := strings.Join(strings.Fields(sanitizeAgentDiagnostic(stderr)), " ")
+	if excerpt == "" {
+		return err
+	}
+	if len(excerpt) > versionProbeStderrBytes {
+		excerpt = "..." + excerpt[len(excerpt)-versionProbeStderrBytes:]
+	}
+	return fmt.Errorf("%w; stderr: %s", err, strings.ToValidUTF8(excerpt, ""))
+}
+
 // runVersionProbe runs one `<cli> <args>` version probe and returns the
 // recognised version line. detectCLIVersion adds the command and the exec
 // diagnosis to any probe error.
@@ -2488,7 +2522,11 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 	hideAgentWindow(cmd)
 	cmd.WaitDelay = probeWaitDelay
 	data, err := outputOwned(cmd, runtimeCmd.logger)
-	version, recognised := extractVersionLine(string(data))
+	output := string(data)
+	version, recognised := extractVersionLine(output)
+	if recognised {
+		version = traeVersionWithPublicEdition(version, output)
+	}
 	if err != nil {
 		// recognised, not `version != ""`. The two differ exactly where it
 		// matters: extractVersionLine falls back to the trimmed raw output when
@@ -2511,7 +2549,7 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
 		}
-		return "", err
+		return "", withVersionProbeStderr(err)
 	}
 	return version, nil
 }

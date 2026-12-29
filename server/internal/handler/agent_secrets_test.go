@@ -73,7 +73,7 @@ func TestAgentSecrets_CreateAndUpdateStoreOnlyCiphertext(t *testing.T) {
 		t.Skip("database not available")
 	}
 	codec := enableAgentSecretsForTest(t, 0x11)
-	const envSecret, argSecret, mcpSecret = "env-secret-value-0001", "arg-secret-value-0001", "mcp-secret-path-0001"
+	const envSecret, argSecret = "env-secret-value-0001", "arg-secret-value-0001"
 
 	w := httptest.NewRecorder()
 	testHandler.CreateAgent(w, newRequest(http.MethodPost, "/api/agents", map[string]any{
@@ -81,7 +81,6 @@ func TestAgentSecrets_CreateAndUpdateStoreOnlyCiphertext(t *testing.T) {
 		"runtime_id":  testRuntimeID,
 		"custom_env":  map[string]string{"API_KEY": envSecret},
 		"custom_args": []string{"--api-key=" + argSecret, "--verbose"},
-		"mcp_config":  map[string]any{"mcpServers": map[string]any{"x": map[string]any{"url": "https://mcp.example/" + mcpSecret}}},
 	}))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("CreateAgent: %d %s", w.Code, w.Body.String())
@@ -96,11 +95,11 @@ func TestAgentSecrets_CreateAndUpdateStoreOnlyCiphertext(t *testing.T) {
 	if string(stored.env) != "{}" || string(stored.args) != "[]" || stored.mcp != nil {
 		t.Fatalf("plaintext columns = %s / %s / %s; want placeholders", stored.env, stored.args, stored.mcp)
 	}
-	if stored.envSealed == nil || stored.argsSealed == nil || stored.mcpSealed == nil {
+	if stored.envSealed == nil || stored.argsSealed == nil || stored.mcpSealed != nil {
 		t.Fatal("sealed columns are empty")
 	}
-	for _, col := range [][]byte{stored.envSealed, stored.argsSealed, stored.mcpSealed} {
-		assertNoPlaintext(t, "sealed column", col, envSecret, argSecret, mcpSecret)
+	for _, col := range [][]byte{stored.envSealed, stored.argsSealed} {
+		assertNoPlaintext(t, "sealed column", col, envSecret, argSecret)
 	}
 
 	// The API still serves the real values to a caller who may see them.
@@ -115,7 +114,7 @@ func TestAgentSecrets_CreateAndUpdateStoreOnlyCiphertext(t *testing.T) {
 	}
 	if !got.HasCustomEnv || got.CustomEnvKeyCount != 1 ||
 		!reflect.DeepEqual(got.CustomArgs, []string{"--api-key=" + argSecret, "--verbose"}) ||
-		!strings.Contains(string(got.McpConfig), mcpSecret) {
+		hasManagedJSON(got.McpConfig) {
 		t.Fatalf("GetAgent = env %v/%d args %q mcp %s", got.HasCustomEnv, got.CustomEnvKeyCount, got.CustomArgs, got.McpConfig)
 	}
 
@@ -140,20 +139,20 @@ func TestAgentSecrets_CreateAndUpdateStoreOnlyCiphertext(t *testing.T) {
 		t.Fatalf("UpdateAgent(unmatched mask): %d, want 400", w.Code)
 	}
 
-	if w := update(map[string]any{"mcp_config": map[string]any{"preset": "new"}}); w.Code != http.StatusOK {
-		t.Fatalf("UpdateAgent(mcp_config): %d %s", w.Code, w.Body.String())
-	}
-	stored = readStoredAgentSecretColumns(t, created.ID)
-	if stored.mcp != nil {
-		t.Fatalf("mcp_config plaintext column = %s after update", stored.mcp)
-	}
-	assertJSONEqual(t, json.RawMessage(openStored(t, codec, agentsecret.FieldAgentMcpConfig, stored.mcpSealed)), `{"preset":"new"}`)
+}
 
-	if w := update(map[string]any{"mcp_config": nil}); w.Code != http.StatusOK {
-		t.Fatalf("UpdateAgent(clear mcp_config): %d %s", w.Code, w.Body.String())
+func TestAgentSecrets_ClearSealedLegacyMcpConfig(t *testing.T) {
+	codec := enableAgentSecretsForTest(t, 0x11)
+	agentID := createHandlerTestAgent(t, "sealed legacy MCP", nil)
+	_, sealed, err := codec.Write(agentsecret.FieldAgentMcpConfig, parseUUID(testWorkspaceID), []byte(leakedMcpConfig), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if stored = readStoredAgentSecretColumns(t, created.ID); stored.mcp != nil || stored.mcpSealed != nil {
-		t.Fatal("clearing mcp_config left a value behind")
+	dbfx.Exec(t, `UPDATE agent SET mcp_config_sealed = $1 WHERE id = $2`, sealed, agentID)
+	req := newRequest(http.MethodPut, "/api/agents/"+agentID, map[string]any{"mcp_config": nil})
+	testutil.Call(t, testHandler.UpdateAgent, withURLParam(req, "id", agentID)).Want(http.StatusOK)
+	if got := readStoredAgentSecretColumns(t, agentID); got.mcp != nil || got.mcpSealed != nil {
+		t.Fatal("clearing legacy MCP left stored settings")
 	}
 }
 
@@ -265,8 +264,8 @@ func claimTaskForTest(t *testing.T, runtimeID string) (int, *AgentTaskResponse, 
 }
 
 // The backfill seals rows written before encryption, the claim hands the
-// daemon the same settings afterwards, and decrypt restores the original
-// rows for a rollback.
+// daemon its workspace bindings and other run settings. Decrypt restores
+// the original rows for a rollback.
 func TestAgentSecrets_BackfillThenClaim(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -327,7 +326,7 @@ func TestAgentSecrets_BackfillThenClaim(t *testing.T) {
 		t.Fatalf("claim env/args = %v / %q", task.Agent.CustomEnv, task.Agent.CustomArgs)
 	}
 	servers := decodeServers(t, task.Agent.McpConfig)
-	if len(servers) != 2 || servers["shared"] == nil || servers["private"] == nil {
+	if len(servers) != 1 || servers["shared"] == nil {
 		t.Fatalf("claim mcp servers = %v", serverNames(servers))
 	}
 

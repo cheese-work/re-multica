@@ -133,6 +133,11 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	if err := checkManagedGH(args, envLookup(cmdEnv)); err != nil {
 		return err
 	}
+	if getenv := envLookup(cmdEnv); getenv("MULTICA_GH_GUARD_DIR") != "" {
+		if err := checkGHReady(args, getenv, ghReadyReader(realGH, cmdEnv, nil)); err != nil {
+			return err
+		}
+	}
 	execCmd := exec.Command(realGH, args...)
 	execCmd.Env = cmdEnv
 	execCmd.Stdin = os.Stdin

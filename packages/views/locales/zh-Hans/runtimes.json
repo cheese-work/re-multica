@@ -1,4 +1,17 @@
 {
+  "sandbox": {
+    "on": "沙箱已开启",
+    "off": "沙箱已关闭",
+    "inside": "在沙箱内",
+    "outside": "在沙箱外",
+    "maintenance_machine": "沙箱已关闭 · 主机维护",
+    "maintenance": "主机维护，在沙箱外",
+    "unknown": "沙箱状态未知",
+    "mixed": "沙箱状态不一致",
+    "mixed_compact": "混合",
+    "maintenance_compact": "主机维护 · 已关闭",
+    "recovery": "暂停启动新的运行，并在此机器的 rc-run.toml 中设置 sandbox = \"on\"。"
+  },
   "page": {
     "title": "运行时",
     "scope_mine": "我的",
@@ -239,14 +252,15 @@
     "diagnostics_cli": "CLI",
     "diagnostics_visibility": "可见性",
     "concurrency_title": "并发",
+    "runtime_concurrency_label": "运行时并发数",
     "concurrency_none": "不限制",
     "concurrency_hint": "此运行时上所有智能体同时进行的运行总数上限（{{min}}–{{max}}）。留空表示不限制。",
     "toast_concurrency_failed": "更新并发上限失败",
-    "daemon_limit_title": "整机上限",
+    "daemon_limit_title": "守护进程并发数",
     "daemon_slots_usage": "此电脑上正在运行的任务：{{active}} / {{max}}",
     "daemon_limit_hint": "这台电脑上的所有运行时共用（{{min}}–{{max}}）。",
     "daemon_limit_pending": "正在等待守护进程应用 {{value}}。",
-    "daemon_cap_warning": "运行时上限 {{cap}} 高于整机上限 {{max}}，因此最多同时运行 {{max}} 个。",
+    "daemon_cap_warning": "运行时并发数（{{cap}}）高于守护进程并发数（{{max}}），因此最多同时运行 {{max}} 个任务。",
     "visibility_label": {
       "private": "私有",
       "public": "公开",

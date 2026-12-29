@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +29,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/replyaction"
+	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -423,35 +426,12 @@ var issueCommentDeleteCmd = &cobra.Command{
 	RunE: runIssueCommentDelete,
 }
 
-var issueCommentResolveCmd = &cobra.Command{
-	Use:   "resolve <comment-id>",
-	Short: "Resolve a comment thread",
-	Args:  exactArgs(1),
-	RunE:  runIssueCommentResolve,
-}
-
-var issueCommentUnresolveCmd = &cobra.Command{
-	Use:   "unresolve <comment-id>",
-	Short: "Unresolve a comment thread",
-	Args:  exactArgs(1),
-	RunE:  runIssueCommentUnresolve,
-}
-
-var issueCommentPinCmd = &cobra.Command{
-	Use:   "pin <comment-id>",
-	Short: "Pin a comment to the top of its issue",
-	Long: "Pin a comment so it is listed above the issue's activity and returned as pinned_comments " +
-		"by `issue get`. Use it for comments that hold important conclusions or decisions.",
-	Args: exactArgs(1),
-	RunE: runIssueCommentPin,
-}
-
-var issueCommentUnpinCmd = &cobra.Command{
-	Use:   "unpin <comment-id>",
-	Short: "Unpin a comment",
-	Args:  exactArgs(1),
-	RunE:  runIssueCommentUnpin,
-}
+var (
+	issueCommentResolveCmd   = newIssueCommentToggle("resolve", "resolve", "resolved", "Resolve a comment thread", true)
+	issueCommentUnresolveCmd = newIssueCommentToggle("resolve", "unresolve", "unresolved", "Unresolve a comment thread", false)
+	issueCommentPinCmd       = newIssueCommentToggle("pin", "pin", "pinned", "Pin a comment to the top of its issue", true)
+	issueCommentUnpinCmd     = newIssueCommentToggle("pin", "unpin", "unpinned", "Unpin a comment", false)
+)
 
 // Subscriber subcommands.
 
@@ -1789,6 +1769,17 @@ func collectLocalAttachments(cmd *cobra.Command, attachments []string) ([]pendin
 	return pending, nil
 }
 
+// Uploads historically get at least a minute without shortening a configured timeout.
+func issueAttachmentContext(attachments []string) (context.Context, context.CancelFunc) {
+	if len(attachments) == 0 {
+		return cli.APIContext(context.Background())
+	}
+	return context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
+}
+
+// issueAttachmentPaths returns the --attachment values. When there are any, it
+// also makes the process survive a closed output pipe, so every caller must
+// read them before it prints anything.
 func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	flag := cmd.Flags().Lookup("attachment")
 	if flag == nil {
@@ -1800,7 +1791,19 @@ func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	}
 	// GetStringArray round-trips through CSV and loses a single empty string.
 	// Read the stored values so an explicit empty path reaches file validation.
-	return paths.GetSlice(), nil
+	attachments := paths.GetSlice()
+	if len(attachments) > 0 {
+		ignoreClosedOutputPipe()
+	}
+	return attachments, nil
+}
+
+// ignoreClosedOutputPipe ignores SIGPIPE for the rest of the process. Commands
+// with attachments print warnings and upload progress before they send the
+// issue or comment. With `2>&1 | head`, the reader can be gone by then, and
+// SIGPIPE would end the command with nothing posted.
+func ignoreClosedOutputPipe() {
+	signal.Ignore(syscall.SIGPIPE)
 }
 
 // appendAttachmentReferences appends the markdown snippet of every uploaded
@@ -1957,16 +1960,11 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	// Use a longer timeout when attachments are present (file uploads can be slow).
-	timeout := cli.APITimeout()
 	attachments, err := issueAttachmentPaths(cmd)
 	if err != nil {
 		return err
 	}
-	if len(attachments) > 0 {
-		timeout = cli.AtLeastAPITimeout(60 * time.Second)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := issueAttachmentContext(attachments)
 	defer cancel()
 
 	body := map[string]any{"title": title}
@@ -2249,11 +2247,7 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	timeout := cli.APITimeout()
-	if len(attachmentPaths) > 0 {
-		timeout = cli.AtLeastAPITimeout(60 * time.Second)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := issueAttachmentContext(attachmentPaths)
 	defer cancel()
 
 	issueRef, err := resolveIssueRef(ctx, client, args[0])
@@ -3294,14 +3288,13 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Use a longer timeout when attachments are present (file uploads can be slow).
-	timeout := cli.APITimeout()
+	writingWarnings := -1
+	if inAgentExecutionContext() {
+		writingWarnings = warnCommentReadability(cmd.Context(), content)
+	}
 	steerInputs, _ := cmd.Flags().GetStringSlice("steer")
 	steerActive, _ := cmd.Flags().GetBool("steer-active")
-	if len(attachments) > 0 {
-		timeout = cli.AtLeastAPITimeout(60 * time.Second)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := issueAttachmentContext(attachments)
 	defer cancel()
 
 	issueRef, err := resolveIssueRef(ctx, client, args[0])
@@ -3391,7 +3384,11 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		}
 		return fmt.Errorf("add comment: %w", err)
 	}
-	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, respHeaders.Get("Idempotent-Replayed") == "true")
+	replayed := respHeaders.Get("Idempotent-Replayed") == "true"
+	if !replayed && inAgentExecutionContext() {
+		tooloutput.CountCommentPost(os.Getenv(tooloutput.DirEnv), writingWarnings)
+	}
+	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, replayed)
 }
 
 // uploadCommentAttachments uploads the files a new comment carries and points
@@ -3428,8 +3425,11 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 		}
 	}
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "table" {
+	return printIssueCommentResult(cmd, result)
+}
+
+func printIssueCommentResult(cmd *cobra.Command, result map[string]any) error {
+	if output, _ := cmd.Flags().GetString("output"); output == "table" {
 		return nil
 	}
 	return cli.PrintJSON(os.Stdout, result)
@@ -3558,11 +3558,7 @@ func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Comment %s updated.\n", commentID)
-	output, _ := cmd.Flags().GetString("output")
-	if output == "table" {
-		return nil
-	}
-	return cli.PrintJSON(os.Stdout, result)
+	return printIssueCommentResult(cmd, result)
 }
 
 func runIssueCommentDelete(cmd *cobra.Command, args []string) error {
@@ -3591,80 +3587,36 @@ func runIssueCommentDelete(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runIssueCommentResolve(cmd *cobra.Command, args []string) error {
-	return runIssueCommentResolution(cmd, args[0], true)
-}
-
-func runIssueCommentUnresolve(cmd *cobra.Command, args []string) error {
-	return runIssueCommentResolution(cmd, args[0], false)
-}
-
-func runIssueCommentResolution(cmd *cobra.Command, commentID string, resolve bool) error {
-	client, err := newAPIClient(cmd)
-	if err != nil {
-		return err
+func newIssueCommentToggle(route, action, past, short string, enable bool) *cobra.Command {
+	cmd := &cobra.Command{
+		Use: action + " <comment-id>", Short: short, Args: exactArgs(1),
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
-
-	path := "/api/comments/" + url.PathEscape(commentID) + "/resolve"
-	var result map[string]any
-	if resolve {
-		if err := client.PostJSON(ctx, path, nil, &result); err != nil {
-			return fmt.Errorf("resolve comment: %w", err)
+	if action == "pin" {
+		cmd.Long = "Pin a comment so it is listed above the issue's activity and returned as pinned_comments by `issue get`. Use it for comments that hold important conclusions or decisions."
+	}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		client, err := newAPIClient(cmd)
+		if err != nil {
+			return err
 		}
-		fmt.Fprintf(os.Stderr, "Comment %s resolved.\n", commentID)
-	} else {
-		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
-			return fmt.Errorf("unresolve comment: %w", err)
+		ctx, cancel := cli.APIContext(context.Background())
+		defer cancel()
+
+		commentID := args[0]
+		path := "/api/comments/" + url.PathEscape(commentID) + "/" + route
+		var result map[string]any
+		if enable {
+			err = client.PostJSON(ctx, path, nil, &result)
+		} else {
+			err = client.DeleteJSONResponse(ctx, path, &result)
 		}
-		fmt.Fprintf(os.Stderr, "Comment %s unresolved.\n", commentID)
-	}
-
-	output, _ := cmd.Flags().GetString("output")
-	if output == "table" {
-		return nil
-	}
-	return cli.PrintJSON(os.Stdout, result)
-}
-
-func runIssueCommentPin(cmd *cobra.Command, args []string) error {
-	return runIssueCommentPinning(cmd, args[0], true)
-}
-
-func runIssueCommentUnpin(cmd *cobra.Command, args []string) error {
-	return runIssueCommentPinning(cmd, args[0], false)
-}
-
-func runIssueCommentPinning(cmd *cobra.Command, commentID string, pin bool) error {
-	client, err := newAPIClient(cmd)
-	if err != nil {
-		return err
-	}
-
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
-
-	path := "/api/comments/" + url.PathEscape(commentID) + "/pin"
-	var result map[string]any
-	if pin {
-		if err := client.PostJSON(ctx, path, nil, &result); err != nil {
-			return fmt.Errorf("pin comment: %w", err)
+		if err != nil {
+			return fmt.Errorf("%s comment: %w", action, err)
 		}
-		fmt.Fprintf(os.Stderr, "Comment %s pinned.\n", commentID)
-	} else {
-		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
-			return fmt.Errorf("unpin comment: %w", err)
-		}
-		fmt.Fprintf(os.Stderr, "Comment %s unpinned.\n", commentID)
+		fmt.Fprintf(os.Stderr, "Comment %s %s.\n", commentID, past)
+		return printIssueCommentResult(cmd, result)
 	}
-
-	output, _ := cmd.Flags().GetString("output")
-	if output == "table" {
-		return nil
-	}
-	return cli.PrintJSON(os.Stdout, result)
+	return cmd
 }
 
 // Execution history commands

@@ -33,19 +33,19 @@ func computeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return service.ComputeNextRun(cronExpr, timezone)
 }
 
-// nextRunTimestamp maps a computed next run onto the nullable next_run_at
-// column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
-// the cron library reports "no next occurrence" as the zero time: that is
-// stored as NULL, not as a next run in year 0001.
-func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
+func computeNextRunForAutopilot(ctx context.Context, q *db.Queries, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
 	var wsQuiet *service.CheckinQuietHours
-	if ws, err := h.Queries.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
+	if ws, err := q.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
 		wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 	}
 	effQuiet, _ := service.ResolveEffectiveQuietHours(ap.QuietHours, wsQuiet)
 	return service.NextAutopilotRunAtUTC(cronExpr, tz, time.Now(), effQuiet)
 }
 
+// nextRunTimestamp maps a computed next run onto the nullable next_run_at
+// column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
+// the cron library reports "no next occurrence" as the zero time: that is
+// stored as NULL, not as a next run in year 0001.
 func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
@@ -447,16 +447,17 @@ type CreateAutopilotRequest struct {
 }
 
 type UpdateAutopilotRequest struct {
-	Title               *string                    `json:"title"`
-	Description         *string                    `json:"description"`
-	ProjectID           *string                    `json:"project_id"`
-	AssigneeType        *string                    `json:"assignee_type"`
-	AssigneeID          *string                    `json:"assignee_id"`
-	Status              *string                    `json:"status"`
-	ExecutionMode       *string                    `json:"execution_mode"`
-	TargetChatSessionID *string                    `json:"target_chat_session_id"`
-	QuietHours          *service.CheckinQuietHours `json:"quiet_hours"`
-	IssueTitleTemplate  *string                    `json:"issue_title_template"`
+	ConfirmAudienceExpansion bool                       `json:"confirm_audience_expansion"`
+	Title                    *string                    `json:"title"`
+	Description              *string                    `json:"description"`
+	ProjectID                *string                    `json:"project_id"`
+	AssigneeType             *string                    `json:"assignee_type"`
+	AssigneeID               *string                    `json:"assignee_id"`
+	Status                   *string                    `json:"status"`
+	ExecutionMode            *string                    `json:"execution_mode"`
+	TargetChatSessionID      *string                    `json:"target_chat_session_id"`
+	QuietHours               *service.CheckinQuietHours `json:"quiet_hours"`
+	IssueTitleTemplate       *string                    `json:"issue_title_template"`
 	// Wholesale replacement when present; omit to leave subscribers untouched.
 	Subscribers []SubscriberInput `json:"subscribers"`
 }
@@ -1371,6 +1372,16 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// one or resuming one that still targets one is refused. Editing a
 	// paused autopilot in place stays allowed.
 	projectChanged := params.ProjectID != prev.ProjectID
+	if projectChanged {
+		err := checkProjectMove(r.Context(), qtx, prev.WorkspaceID, prev.ProjectID, params.ProjectID,
+			audienceApproval(r, req.ConfirmAudienceExpansion))
+		if err != nil {
+			if !writeAudienceError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to check project audience")
+			}
+			return
+		}
+	}
 	resuming := nextStatus == "active" && prev.Status != "active"
 	if (projectChanged || resuming || nextExecutionMode == "chat_turn") && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
 		return
@@ -1990,7 +2001,7 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		if req.Timezone != nil && *req.Timezone != "" {
 			tz = *req.Timezone
 		}
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz)
+		t, err := computeNextRunForAutopilot(r.Context(), h.Queries, ap, *req.CronExpression, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2373,7 +2384,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		tz = *req.Timezone
 	}
 	if prev.Kind == "schedule" && cronExpr != "" {
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz)
+		t, err := computeNextRunForAutopilot(r.Context(), qtx, ap, cronExpr, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

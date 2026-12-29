@@ -863,25 +863,29 @@ func TestWakeupConditionPullRequestChecksCoversVCSProviders(t *testing.T) {
 	f.Cleanup(t, "DELETE FROM vcs_pull_request WHERE id=$1", pr)
 	f.Cleanup(t, "DELETE FROM issue_vcs_pull_request WHERE pull_request_id=$1", pr)
 	f.Exec(t, "INSERT INTO issue_vcs_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr)
-	f.Exec(t, `INSERT INTO vcs_commit_status(connection_id,sha,context,state) VALUES($1,'aaa','ci/test','pending')`, connection)
+	f.Cleanup(t, "DELETE FROM vcs_commit_status WHERE connection_id=$1", connection)
+	f.Exec(t, `INSERT INTO vcs_commit_status(connection_id,sha,context,state)
+		VALUES($1,'aaa','ci/lint','failed'),($1,'aaa','ci/test','pending')`, connection)
 	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Look at CI",
 		Condition: condition(t, map[string]any{"type": "pull_request", "event": "checks_finished"})})
-	// Pending statuses from before registration are not a finished check.
-	wakeTick(t, f, s, w.ID)
-	if n := wakeRuns(t, f, w.ID); n != 0 {
-		t.Fatalf("pending statuses started %d runs", n)
+	if got := wakeTick(t, f, s, w.ID); !got.Enabled || wakeRuns(t, f, w.ID) != 0 {
+		t.Fatal("failed check fired a wakeup while another check was pending")
 	}
-	f.Exec(t, "UPDATE vcs_pull_request SET head_sha='bbb' WHERE id=$1", pr)
-	f.Exec(t, `INSERT INTO vcs_commit_status(connection_id,sha,context,state) VALUES($1,'bbb','ci/test','failed')`, connection)
+
+	setVCSStatus(t, f, connection, "aaa", "passed")
 	got := wakeTick(t, f, s, w.ID)
+	if n := wakeRuns(t, f, w.ID); n != 1 || got.FireCount != 1 {
+		t.Fatalf("last check finished: runs=%d fires=%d, want 1 each", n, got.FireCount)
+	}
+	wakeTick(t, f, s, w.ID)
 	if n := wakeRuns(t, f, w.ID); n != 1 {
-		t.Fatalf("failed statuses on the new head started %d runs, want 1", n)
+		t.Fatalf("reprocessing the finished checks left %d runs, want 1", n)
 	}
 	task, err := f.q.GetAgentTask(ctx, got.LastTaskID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(task.HandoffNote.String, `"checks":"failure"`) || !strings.Contains(task.HandoffNote.String, `"head_sha":"bbb"`) {
+	if !strings.Contains(task.HandoffNote.String, `"checks":"failure"`) || !strings.Contains(task.HandoffNote.String, `"head_sha":"aaa"`) {
 		t.Fatalf("VCS PR facts missing: %s", task.HandoffNote.String)
 	}
 	if !strings.Contains(task.HandoffNote.String, `"provider":"forgejo"`) {

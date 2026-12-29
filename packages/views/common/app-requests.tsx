@@ -430,10 +430,11 @@ function AppRequestCard({
   // Older servers omit can_decide; the approver answered everything then.
   const canDecide = request.can_decide ?? isApprover;
   const memberAsk = team && !request.agent_id;
-  const addsApp = isConnect && request.adds_app === true;
   const catalog = useQuery({ ...appCatalogOptions(wsId), enabled: isConnect });
-  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: addsApp && pending && isApprover });
   const entry = catalog.data?.apps.find((a) => a.slug === request.toolkit_slug);
+  const invalidPersonal = isConnect && !team && (request.team_only || entry?.team_only);
+  const addsApp = isConnect && !invalidPersonal && request.adds_app === true;
+  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: addsApp && pending && isApprover });
   const app = entry?.name || request.toolkit_slug;
   const hasAccount = appAccountStatus(overview.data, "personal", request.toolkit_slug) === "connected";
   const requestedScopes =
@@ -614,7 +615,7 @@ function AppRequestCard({
             >
               {t(($) => $.connected_apps.request.reject)}
             </Button>
-            {addsApp ? (
+            {invalidPersonal ? null : addsApp ? (
               hasAccount ? (
                 <Button size="xs" disabled={decide.isPending} onClick={approve}>
                   {decide.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" />}
@@ -649,7 +650,7 @@ function AppRequestCard({
           </div>
         </div>
       )}
-      {isConnect && (
+      {isConnect && !invalidPersonal && (
         <ConnectAppDialog
           open={connectOpen}
           onOpenChange={setConnectOpen}

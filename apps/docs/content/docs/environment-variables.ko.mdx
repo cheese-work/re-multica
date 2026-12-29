@@ -186,7 +186,7 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 모든 Redis 기능이 사용하는 유일한 연결 URL |
+| `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 Redis 기능의 기본 연결 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true`로 설정하면 `REDIS_URL`이 단일 구성 엔드포인트여도 Redis Cluster 클라이언트를 사용합니다. 클러스터 모드에서는 데이터베이스 0과 `REALTIME_RELAY_MODE=sharded`가 필요합니다 |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 관리형 Redis가 `CLIENT SETNAME`을 금지하면 `true`로 설정 |
 | `MULTICA_BACKEND_REPLICAS` | `1` | 이 배포에서 실행되는 백엔드 프로세스 수. `1`보다 크면 유효한 `REDIS_URL` 없이 백엔드가 시작을 거부합니다. 그렇지 않으면 각 프로세스가 실시간 이벤트를 자신에게 연결된 클라이언트에만 전달하기 때문입니다. Helm chart는 `backend.replicas`로 자동 설정하며, 다른 방식으로 여러 백엔드를 실행할 때는 직접 설정하세요 |
@@ -196,7 +196,8 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 초대자별 10분 슬라이딩 윈도 내 워크스페이스 초대 생성 횟수. `0`이면 이 제한을 비활성화 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 워크스페이스의 모든 관리자가 24시간 슬라이딩 윈도 내 생성할 수 있는 총 초대 수. `0`이면 이 제한을 비활성화 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 정규화된 동일 수신 이메일이 워크스페이스 전체에서 24시간 슬라이딩 윈도 내 받을 수 있는 초대 수. `0`이면 이 제한을 비활성화 |
-| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 한 사람의 개인 액세스 토큰이 워크스페이스마다 시간당 보낼 수 있는 API 요청 수. 워크스페이스가 없는 요청은 따로 집계. `0`이면 무제한. `REDIS_URL` 필요. [Rate limit](/auth-tokens#rate-limits) 참고 |
+| `RATE_LIMIT_API_REDIS_URL` | 비어 있음 | REST 요청 속도 제한 전용 독립형 Redis URL. 값이 비어 있거나 유효하지 않으면 `REDIS_URL`을 사용합니다. |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 한 사람의 개인 액세스 토큰이 워크스페이스마다 시간당 보낼 수 있는 API 요청 수. 워크스페이스가 없는 요청은 따로 집계. `0`이면 무제한. Redis 필요. [Rate limit](/auth-tokens#rate-limits) 참고 |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 개인 액세스 토큰 한도 `1`단위당 비압축 응답 바이트 수(`0`이면 모든 응답을 `1`회로 계산) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`(PAT 한도가 적용될 때, 그 외 `0`) | 한 사람의 개인 액세스 토큰이 단일 이슈에서 시간당 받을 수 있는 큰(`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` 이상) `GET /api/issues/{id}/comments` 응답 수. `0`이면 비활성화 |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR`의 버스트 크기 |
@@ -213,7 +214,9 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 
 `REDIS_URL`이 비어 있으면 인증 rate limit은 제한된 단일 노드 인메모리 IP별 리미터(IPv6는 `/64` 단위로 집계)로 폴백하며, 초대 제한도 프로세스 메모리에서 동작합니다. `REDIS_URL`을 설정하면 둘 다 여러 replica가 공유하며, 설정된 Redis를 사용할 수 없는 경우 인증 경로와 초대 생성 모두 fail-closed로 동작해 재시도 가능한 `503`을 반환합니다.
 
-시간당 API 요청 한도(`RATE_LIMIT_API_*`)는 `REDIS_URL`을 설정해야 적용됩니다. Redis 조회가 실패하거나 시간이 초과되면 이 제한은 해당 요청을 차단하지 않고 횟수에도 포함하지 않습니다.
+시간당 API 요청 한도(`RATE_LIMIT_API_*`)에는 `RATE_LIMIT_API_REDIS_URL`이 사용되며, 값이 비어 있거나 유효하지 않으면 `REDIS_URL`을 사용합니다. Redis 연결이 필요합니다. Redis 조회가 실패하거나 시간이 초과되면 해당 요청을 차단하거나 횟수에 포함하지 않습니다.
+
+Redis를 사용할 수 있을 때 `RATE_LIMIT_API_ACTION`을 `observe` 또는 `enforce`로 명시하면 인증된 REST 및 MCP 읽기에 대한 서버 경고 `security: anomalous read volume`도 활성화됩니다. 경고는 사용자 ID, 경고를 발생시킨 자격 증명 유형, 읽기 바이트 수를 기록하며 요청을 차단하지 않습니다. 5분 동안 읽기 용량이 200 MiB에 도달하면 응답 수나 기준값 유무와 관계없이 경고가 발생합니다.
 
 ## 문서 실시간 공동 편집 [#live-doc-co-editing]
 
@@ -319,7 +322,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | Linux와 macOS 전용. `run`은 실행이 끝날 때 그 실행이 시작한 모든 프로세스를 중지하고, `group`은 이전 버전처럼 런타임의 프로세스 그룹만 중지합니다. [실행이 시작한 프로세스](/daemon-runtimes#run-processes) 참고 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 전용 무응답 기준값 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle과 tool 예산 중 큰 값. 데몬 watchdog이 꺼져 있으면 `10m` | Codex 의미 활동 없음 기준값. Codex 타이머는 도구가 실행 중인지 알 수 없습니다. `MULTICA_AGENT_IDLE_WATCHDOG`가 `0`이고 이 변수를 설정하지 않으면 Codex는 자체 기본값인 `10m`을 사용합니다. Codex `clock.sleep`(최대 `12h`) 동안에는 선언된 종료 시각에 최대 `1m`을 더한 시점까지 기다리며, sleep 시작부터 최소 이 기준값만큼은 기다립니다. |
-| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 첫 턴 무진행 상한의 명시적 재정의; `0` 은 기본값 유지. 실제 첫 턴 대기는 여전히 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 및 전체 실행 타임아웃으로 제한됨 — `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 을 이 값보다 엄격히 크게(여유를 두고) 설정해야 하며, 그렇지 않으면 대기가 그 값으로 잘리고 모델 카탈로그 시작 재시도가 건너뛰어짐. 값이 같으면 충분하지 않음: 의미 타이머가 먼저 시작되므로 값이 같을 때도 재시도가 손실될 수 있음 |
+| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 첫 턴 무진행 상한의 명시적 재정의; `0` 은 기본 동작 유지: 첫 턴에 출력이 없으면 `60s` 마다 확인하여 Codex가 모델 카탈로그를 불러오지 못했거나 턴을 시작하지 않았거나 오프라인 상태가 `60s` 동안 이어지면 종료하고, 그 외에는 `Reconnecting... 2/5` 처럼 번호가 있는 Codex 재시도 중에도 계속 기다림. 첫 출력을 기다리는 전체 시간은 최대 `6m`. 양수 값은 고정 상한. 실제 첫 턴 대기는 여전히 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 및 전체 실행 타임아웃으로 제한됨 — `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 을 이 값보다 엄격히 크게(여유를 두고) 설정해야 하며, 그렇지 않으면 대기가 그 값으로 잘리고 모델 카탈로그 시작 재시도가 건너뛰어짐. 값이 같으면 충분하지 않음: 의미 타이머가 먼저 시작되므로 값이 같을 때도 재시도가 손실될 수 있음 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`, `thread/start`·`thread/resume`: `60s` | Codex app-server 시작 handshake 상한. 명시적으로 설정한 값은 두 예산을 모두 일괄 재정의합니다 |
 | `MULTICA_CODEX_MEMORY` | 끔 | `1`, `true`, `yes`, `on` 중 하나로 설정하면 데몬이 관리하는 Codex 실행에서 Codex 기본 메모리를 유지합니다. 기본값은 실행마다 끄는 것입니다. [Codex 기본 메모리와 하위 에이전트](/daemon-runtimes#codex-memory) 참고 |
 | `MULTICA_CODEX_MULTI_AGENT` | 끔 | 값은 위와 같으며 Codex 기본 하위 에이전트를 유지합니다. 상위 스레드가 끝나면 실행이 끝난 것으로 처리되므로 하위 에이전트가 아직 돌려주지 않은 결과는 사라집니다 |
@@ -350,7 +353,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | 활성 채팅 세션의 깨끗하고 푸시된 `workdir/<repo>` 체크아웃을 유휴 후 회수하기까지의 시간(채팅 메타데이터와 기록은 유지). `0`이면 유지 |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | 소속을 찾을 수 없는 디렉터리가 변경 없이 얼마나 지나면 삭제할지 |
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 실행이 끝난 뒤 데몬이 다시 만들 수 있는 내용을 정리하기까지의 시간. 다음 행의 패턴은 열린 태스크와 관리 작업 디렉터리를 쓰는 미보관 채팅의 `workdir/` 아래에만 적용됨. 데몬이 관리하는 Codex 캐시에도 같은 시간이 적용됨. `0`이면 이 캐시를 유지함 |
-| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | `workdir/` 아래에서 다시 만들 수 있다고 보는 디렉터리 이름(쉼표로 구분). Git 추적 파일, 중첩 Git 저장소, 링크는 보존되며 `dist`/`build`/`out`/`target`/`venv`/`coverage`는 Git 체크아웃 내에서 `.gitignore` 확인도 필요함. 설정하면 기본 목록을 **대체**하며 `/`나 `\`가 들어간 항목은 무시됨 |
+| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | `workdir/` 아래에서 다시 만들 수 있다고 보는 디렉터리 이름(쉼표로 구분). Git 추적 파일, 중첩 Git 저장소, 링크는 보존되며 `dist`/`build`/`out`/`target`/`venv`/`coverage`는 Git 체크아웃 내에서 `.gitignore` 확인도 필요함. 설정하면 기본 목록을 **대체**하며 `/`나 `\`가 들어간 항목은 무시됨. `.pnpm-store` 패턴은 실행 디렉터리의 루트에도 적용됨. |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | 워크스페이스 루트의 소프트 디스크 상한(바이트 또는 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB` 지원). 초과 시 안전 우선순위(종료된 디렉터리 → 빌드 산출물 → 변경 없는/병합된 깨끗한 체크아웃 → 푸시된 깨끗한 체크아웃)에 따라 오래된 순으로 정리. `0`이면 끔 |
 | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 실행들이 함께 쓰는 Go 빌드 캐시(`~/.multica`의 `cache/go-build`, 실행에는 `GOCACHE`로 전달)의 용량 상한. 초과 시 가장 오래 쓰이지 않은 항목부터 삭제하며, 최근 2시간 안에 쓰인 항목과 프로세스가 실행 중인 실행 파일은 남깁니다. `0`이면 실행은 사용자의 Go 캐시를 그대로 쓰고 데몬은 이를 정리하지 않습니다. 직접 설정한 `GOCACHE`(데몬 환경 변수, `go env -w`, 에이전트의 사용자 지정 환경 변수)는 그대로 사용 |
 | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 워크스페이스 루트가 있는 볼륨의 여유 공간이 이 값보다 적으면 다음 주기를 기다리지 않고 바로 정리. 공유 Go 빌드 캐시를 먼저 정리하고, 부족한 만큼은 `MULTICA_GC_MAX_BYTES`의 우선순위에 따라 회수(해당 상한이 `0`이면 생략). 볼륨 용량의 15%가 상한이지만 `MULTICA_GC_DISK_CRITICAL_WATERMARK`보다 낮아지지는 않음. `0`이면 끔 |

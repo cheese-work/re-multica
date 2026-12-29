@@ -1,0 +1,4 @@
+{
+  "lines": 70,
+  "repayment": "RC-1224: remove this fork-specific close-intent handling when upstream supports branch-only issue tracking without leaking the issue key, or repay through 70 production line deletions."
+}

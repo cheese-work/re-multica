@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/tooloutput"
 )
 
 const (
@@ -388,6 +390,8 @@ type WarmSessionFingerprintInput struct {
 	BriefHash     string
 	Env           map[string]string
 	ExtraFlags    []string
+
+	PinToolOutputDir bool
 }
 
 // HashWarmBrief returns a hex SHA-256 digest of a runtime brief string.
@@ -428,6 +432,11 @@ func computeWarmSessionFingerprint(in WarmSessionFingerprintInput) string {
 	writeField("mcp", strings.TrimSpace(string(in.McpConfig)))
 	writeField("brief", in.BriefHash)
 	writeSlice("extra", in.ExtraFlags)
+	// The path still travels in the task overlay. A sandbox wrapper reads it
+	// once to mount that session's directory, so a path change needs a new process.
+	if in.PinToolOutputDir {
+		writeField("spool", in.Env[tooloutput.DirEnv])
+	}
 
 	for _, path := range in.ConfigFiles {
 		if path == "" {

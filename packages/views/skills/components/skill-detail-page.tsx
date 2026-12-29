@@ -407,16 +407,18 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
+  const [unreadableSkillId, setUnreadableSkillId] = useState<string>();
+  const canQuerySkill = !!skillId && unreadableSkillId !== skillId;
 
   const {
     data: cachedSkill,
     isLoading,
     error,
-  } = useQuery(skillDetailOptions(wsId, skillId));
-  // A 403 means the skill is limited to members this user is not among. A
-  // failed refetch keeps the old data, so a revoked view must not keep
-  // rendering it.
-  const isForbidden = error instanceof ApiError && error.status === 403;
+  } = useQuery({ ...skillDetailOptions(wsId, skillId), enabled: canQuerySkill });
+  // A failed refetch can retain old data. An ID-only access receipt stores
+  // null to signal the same loss of access without another request.
+  const isForbidden = unreadableSkillId === skillId || cachedSkill === null ||
+    (error instanceof ApiError && error.status === 403);
   const skill = isForbidden ? undefined : cachedSkill;
   const { data: agents = [], error: agentsError } = useQuery(
     agentListOptions(wsId),
@@ -429,7 +431,10 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   );
   // Same cache entry as the versions view. Drives the version shown in the
   // properties panel and the Content header, and the save toast.
-  const { data: versions } = useQuery(skillVersionsOptions(wsId, skillId));
+  const { data: versions } = useQuery({
+    ...skillVersionsOptions(wsId, skillId),
+    enabled: canQuerySkill && !isForbidden,
+  });
   // `null`: no history yet (a skill that predates versioning and has not
   // changed since). `undefined`: still loading, or the load failed.
   const latestVersion: number | null | undefined = versions
@@ -677,6 +682,11 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     navigation.push(viewHref("versions"));
   };
 
+  const leaveUnreadableSkill = () => {
+    setUnreadableSkillId(skillId);
+    navigation.replace(paths.skills());
+  };
+
   const handleSave = async () => {
     if (!skill || !canEdit) return;
     const trimmedName = name.trim();
@@ -691,6 +701,12 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         files: files.filter((f) => f.path.trim()),
       };
       const updated = await api.updateSkill(skill.id, payload);
+      if (!("name" in updated)) {
+        toast.success(t(($) => $.detail.toast_saved));
+        leaveUnreadableSkill();
+        qc.removeQueries({ queryKey: skillDetailOptions(wsId, skill.id).queryKey });
+        return;
+      }
       qc.setQueryData(skillDetailOptions(wsId, skill.id).queryKey, updated);
       adoptServerVersion(updated, false, sent);
       qc.invalidateQueries({
@@ -1157,6 +1173,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
           // Adopt explicitly: the user confirmed the restore, so a dirty
           // draft is replaced instead of tripping the conflict banner.
           onRestored={(updated) => adoptServerVersion(updated)}
+          onReceipt={leaveUnreadableSkill}
         />
       </div>
     </div>
@@ -1342,6 +1359,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         wsId={wsId}
         open={confirmRefresh}
         onOpenChange={setConfirmRefresh}
+        onReceipt={leaveUnreadableSkill}
         // Adopt explicitly: the user just confirmed the overwrite, so a dirty
         // draft must be replaced instead of tripping the conflict banner.
         onRefreshed={(updated) => {

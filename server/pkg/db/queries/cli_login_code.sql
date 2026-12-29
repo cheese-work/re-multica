@@ -61,3 +61,28 @@ WHERE consumed_at IS NOT NULL
 -- name: DeleteCLILoginCodesByUser :exec
 DELETE FROM cli_login_code
 WHERE user_id = $1;
+
+-- name: CreateCLIEnrollment :one
+INSERT INTO cli_enrollment (workspace_id, host_label, match_code, secret_hash, expires_at)
+SELECT workspace.id, sqlc.arg(host_label), sqlc.arg(match_code), sqlc.arg(secret_hash),
+       now() + make_interval(secs => sqlc.arg(ttl_seconds)::double precision)
+FROM workspace WHERE workspace.id = sqlc.arg(workspace_id) FOR KEY SHARE
+RETURNING cli_enrollment.id;
+
+-- name: InspectCLIEnrollment :one
+SELECT host_label, match_code FROM cli_enrollment
+WHERE workspace_id = $1 AND id = $2 AND status = 'pending' AND expires_at > statement_timestamp();
+
+-- name: DecideCLIEnrollment :one
+UPDATE cli_enrollment SET status = sqlc.arg(status)
+WHERE workspace_id = $1 AND id = $2 AND match_code = $3
+  AND cli_enrollment.status = 'pending' AND expires_at > clock_timestamp()
+RETURNING cli_enrollment.status;
+
+-- name: GetCLIEnrollmentStatus :one
+SELECT (CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE status END)::text
+FROM cli_enrollment WHERE secret_hash = $1;
+
+-- name: DeleteExpiredCLIEnrollments :exec
+DELETE FROM cli_enrollment
+WHERE expires_at <= now() - make_interval(secs => sqlc.arg(retention_seconds)::double precision);

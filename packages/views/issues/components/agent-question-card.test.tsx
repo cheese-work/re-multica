@@ -76,17 +76,37 @@ function questionEntry(extra: Partial<TimelineEntry> = {}): TimelineEntry {
   };
 }
 
-function render(entry: TimelineEntry, timeline: TimelineEntry[] = [entry], issueId = ISSUE) {
+function render(
+  entry: TimelineEntry,
+  timeline: TimelineEntry[] = [entry],
+  issueId = ISSUE,
+  options?: Parameters<typeof renderWithI18n>[1],
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(issueKeys.timeline(issueId), timeline);
   return renderWithI18n(
     <QueryClientProvider client={qc}>
       <CommentBodyContent issueId={issueId} entry={entry} />
     </QueryClientProvider>,
+    options,
   );
 }
 
 describe("agent question card", () => {
+  it.each([
+    ["en", "Permission risk", "Way forward without the permission", "Weak point"],
+    ["zh-Hans", "权限风险", "无需此权限的做法", "缺点"],
+    ["zh-Hant", "權限風險", "無需此權限的做法", "缺點"],
+  ] as const)("shows decision detail and option labels in %s", (locale, risk, alternative, weakPoint) => {
+    const entry = questionEntry();
+    entry.question!.details = { permission_risk: "Extra writes", without_permission: "Use a manual draft" };
+    entry.question!.questions[0]!.options[1]!.weak_point = "Takes longer";
+    render(entry, [entry], ISSUE, { locale });
+    expect(screen.getByText(risk).parentElement).toHaveTextContent("Extra writes");
+    expect(screen.getByText(alternative).parentElement).toHaveTextContent("Use a manual draft");
+    expect(screen.getByRole("radio", { name: new RegExp(`All orders.*${weakPoint}.*Takes longer`) })).toBeVisible();
+  });
+
   it("shows the step that waits as plain text", () => {
     const entry = questionEntry();
     entry.question!.holds_step = "Preview <script>";

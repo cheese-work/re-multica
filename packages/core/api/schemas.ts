@@ -624,6 +624,28 @@ export const IssuePullRequestSummariesResponseSchema = z.object({
   pull_requests: lenientArray(IssuePullRequestSummarySchema),
 }).loose();
 
+const workspacePullRequestSchema = IssuePullRequestSummarySchema.extend({
+  issue_identifier: z.string(),
+  project_id: z.string(),
+  project_name: z.string(),
+  author_login: z.string().nullish(),
+  author_avatar_url: z.string().nullish(),
+  branch: z.string().nullish(),
+  pr_created_at: z.string(),
+  pr_updated_at: z.string(),
+  queue_state: z.enum(["queued", "dequeued"]).nullable().catch(null),
+  dequeue_reason: z.string().nullish(),
+  review_decision: z.enum(["approved", "changes_requested", "review_required"]).nullable().catch(null),
+  checks_rollup: z.enum(["success", "failure", "error", "pending", "expected"]).nullable().catch(null),
+  snapshot_available: z.boolean().optional(),
+  snapshot_stale: z.boolean().optional(),
+});
+
+export type WorkspacePullRequest = z.infer<typeof workspacePullRequestSchema>;
+export const WorkspacePullRequestsSchema = z.object({
+  pull_requests: lenientArray(workspacePullRequestSchema),
+});
+
 export const EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE: IssuePullRequestSummariesResponse = {
   pull_requests: [],
 };
@@ -1387,6 +1409,7 @@ const AgentQuestionOptionSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
   description: z.string().optional().catch(undefined),
+  weak_point: z.string().optional().catch(undefined),
   recommended: z.boolean().optional().catch(undefined),
 });
 
@@ -1400,6 +1423,7 @@ const AgentQuestionItemSchema = z.object({
 });
 
 const AgentQuestionSchema = z.object({
+  details: z.record(z.string(), z.string()).optional().catch(undefined),
   holds_step: z.string().optional().catch(undefined),
   text: z.string().optional().catch(undefined),
   questions: z.array(AgentQuestionItemSchema).min(1),
@@ -3576,6 +3600,8 @@ export const EMPTY_SQUAD_BRIEFS = { handoff_mode: "leader" as const, briefs: [] 
 //     so a future server-side rename of `status` must not knock this branch
 //     out. `.loose()` lets the field pass through unchanged for any other
 //     consumer.
+//   - The assignee only tells callers whose issue matched, so a missing or
+//     malformed one reads as unassigned rather than failing the body.
 
 export const DuplicateIssueErrorBodySchema = z.object({
   code: z.literal("active_duplicate_issue"),
@@ -3584,6 +3610,8 @@ export const DuplicateIssueErrorBodySchema = z.object({
     id: z.string(),
     identifier: z.string(),
     title: z.string(),
+    assignee_type: z.string().nullable().default(null).catch(null),
+    assignee_id: z.string().nullable().default(null).catch(null),
   }).loose(),
 }).loose();
 
@@ -3605,6 +3633,8 @@ export interface DuplicateIssueErrorBody {
     id: string;
     identifier: string;
     title: string;
+    assignee_type: string | null;
+    assignee_id: string | null;
   };
 }
 
@@ -5813,6 +5843,33 @@ export const SkillSchema = SkillSummarySchema.extend({
   files: z.array(SkillFileSchema).optional().default([]),
 }).loose();
 
+export const SkillWriteReceiptSchema = z.strictObject({
+  id: z.string().min(1),
+  revision: z.number().int().positive(),
+});
+export type SkillWriteReceipt = z.infer<typeof SkillWriteReceiptSchema>;
+
+export const RuntimeLocalSkillImportRequestSchema = z.object({
+  id: z.string().min(1),
+  runtime_id: z.string(),
+  skill_key: z.string(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  action: z.literal("overwrite").optional().catch(undefined),
+  target_skill_id: z.string().optional(),
+  supports_conflict: z.boolean().optional(),
+  status: z.enum(["pending", "running", "completed", "conflict", "failed", "timeout"]).catch("failed"),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
+  conflict: z.object({
+    existing_skill_id: z.string().min(1),
+    existing_created_by: z.string().optional(),
+    can_overwrite: z.boolean(),
+  }).optional(),
+  error: z.string().optional(),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+});
+
 export const EMPTY_SKILL: Skill = {
   ...EMPTY_SKILL_SUMMARY,
   content: "",
@@ -5892,7 +5949,7 @@ export const SkillImportExistingSkillSchema = z.object({
 export const SkillImportResultSchema = z.object({
   status: z.string().default("failed"),
   reason: z.string().optional().default(""),
-  skill: SkillSchema.optional(),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
   existing_skill: SkillImportExistingSkillSchema.optional(),
 }).loose();
 
@@ -6226,6 +6283,7 @@ const AppConnectionSchema = z.object({
 }).loose();
 
 const AgentAppSchema = z.object({
+  team_only: z.boolean().optional().catch(undefined),
   agent_id: z.string(),
   toolkit_slug: z.string(),
   account_scope: AppAccountScopeSchema,
@@ -6234,6 +6292,7 @@ const AgentAppSchema = z.object({
 
 export const AppsOverviewSchema = z.object({
   catalog_mode: AppCatalogModeSchema,
+  team_only_toolkits: z.array(z.string()).optional().catch(undefined),
   allowed_toolkits: z.array(z.string()).default([]).catch([]),
   can_manage: z.boolean().default(false).catch(false),
   team: z.array(AppConnectionSchema).default([]),
@@ -6266,6 +6325,7 @@ const AppCatalogEntrySchema = z.object({
   category_id: z.string().optional().catch(undefined),
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
+  team_only: z.boolean().default(false).catch(false),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
   provider: z.string().optional().catch(undefined),
@@ -6337,6 +6397,7 @@ export const AppRequestSchema = z.object({
   // Withhold the details unless the server said otherwise.
   redacted: z.boolean().default(true).catch(true),
   adds_app: z.boolean().default(false).catch(false),
+  team_only: z.boolean().optional().catch(undefined),
   can_decide: z.boolean().optional().catch(undefined),
   expires_at: z.string(),
   decided_by: appNullableString,
@@ -6462,6 +6523,13 @@ export const WorkspaceListItemSchema = z.object({
   slug: z.string(),
   created_at: z.string(),
   pinned_at: z.iso.datetime({ offset: true }).nullable().optional().catch(null).default(null),
+  action_access: z.object({
+    create_agent: z.boolean().optional().catch(undefined),
+    create_squad: z.boolean().optional().catch(undefined),
+    bulk_export: z.boolean().optional().catch(undefined),
+    connect_app: z.boolean().optional().catch(undefined),
+    create_token: z.boolean().optional().catch(undefined),
+  }).optional().catch(undefined),
 }).loose();
 
 export const WorkspacePinnedSchema = z.object({

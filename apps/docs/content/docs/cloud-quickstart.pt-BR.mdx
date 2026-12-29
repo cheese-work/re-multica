@@ -32,7 +32,7 @@ Os agentes executam o trabalho nos computadores que você conecta. Abra **Runtim
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH:$HOME/.local/bin"
 multica setup
 ```
 
@@ -48,6 +48,8 @@ multica setup
 </Tabs>
 
 O comando `multica setup` abre o navegador para concluir o login e deixa o daemon rodando em segundo plano. Assim que o daemon ficar online, o diálogo geralmente detecta o computador em menos de um minuto.
+
+Se o terminal não encontrar `multica` após a instalação, execute o comando `export PATH` exibido pelo script e depois execute `multica setup` novamente.
 
 Se o computador não tiver navegador, use `multica setup --remote` como segundo comando. Abra a URL exibida em outro dispositivo, aprove o login e cole o código de uso único no terminal original.
 

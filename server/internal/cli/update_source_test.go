@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +51,65 @@ func TestFetchLatestReleaseUsesConfiguredAPI(t *testing.T) {
 	}
 	if got.TagName != "v9.8.7" {
 		t.Fatalf("release tag = %q, want v9.8.7", got.TagName)
+	}
+}
+
+func TestPublicForkReleaseUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("public fork releases target macOS and Linux")
+	}
+	const tag = "v0.17.3-20261228-1500"
+	const path = "/repos/cheese-work/re-multica/releases/"
+	binary := launchable(tag)
+	archive := mirrorTarGz(t, binary)
+	asset := releaseAssetCandidates(tag, runtime.GOOS, runtime.GOARCH)[0]
+
+	exe := withTargetExecutable(t)
+	originalRepo := releaseRepository
+	t.Cleanup(func() { releaseRepository = originalRepo })
+	releaseRepository = "cheese-work/re-multica"
+
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv(releaseAPIBaseURLEnv, srv.URL)
+	t.Setenv(releaseDownloadBaseURLEnv, "")
+	metadata := GitHubRelease{TagName: tag, Assets: []GitHubReleaseAsset{
+		{Name: asset, BrowserDownloadURL: srv.URL + "/archive"},
+		{Name: ChecksumManifestName, BrowserDownloadURL: srv.URL + "/checksums"},
+	}}
+	serveRelease := func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(metadata)
+	}
+	mux.HandleFunc(path+"latest", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(GitHubRelease{TagName: "deploy-123"})
+	})
+	mux.HandleFunc(strings.TrimSuffix(path, "/"), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]GitHubRelease{
+			{TagName: "deploy-123"},
+			{TagName: "v0.17.4-20261228-1600", Assets: metadata.Assets[:1]},
+			metadata,
+		})
+	})
+	mux.HandleFunc(path+"tags/"+tag, serveRelease)
+	mux.HandleFunc("/checksums", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(sha256Hex(archive) + "  " + asset + "\n"))
+	})
+	mux.HandleFunc("/archive", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(archive)
+	})
+
+	release, err := FetchLatestRelease()
+	if err != nil || release.TagName != tag {
+		t.Fatalf("latest fork release = %v, err = %v", release, err)
+	}
+	if _, err := UpdateViaDownload(release.TagName); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, exe); got != string(binary) {
+		t.Fatalf("installed binary = %q", got)
+	}
+	if _, err := UpdateViaDownload("v0.17.4"); err == nil || !strings.Contains(err.Error(), "invalid fork CLI release tag") {
+		t.Fatalf("unstamped release error = %v", err)
 	}
 }

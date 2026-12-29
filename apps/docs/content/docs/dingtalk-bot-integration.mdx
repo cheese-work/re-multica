@@ -83,13 +83,13 @@ In group messages that mix text and images, the text produced by the @-mention i
 
 ### Follow up with a quoted message
 
-Use DingTalk's quote action to select a message, then enter your current input. In groups, you must still @-mention the Bot. Multica prepends supported quoted content supplied by the DingTalk callback to your current message as agent context. An `/issue`, `/new`, or `/clear` inside the quote is quoted content, not a command for the current turn. Quoted files, voice messages, and video are attached when DingTalk supplies them. A quoted merged chat history arrives as its title and summary only.
+Use DingTalk's quote action to select a message, then enter your current input. In groups, you must still @-mention the Bot. Multica prepends supported quoted content supplied by the DingTalk callback to your current message as agent context. An `/issue`, `/new`, or `/clear` inside the quote is quoted content, not a command for the current turn. Quoted files, voice messages, and video are attached when DingTalk supplies them.
 
 ### Forward messages to the Bot
 
-Forwarded messages, merged chat histories, and shared cards reach the agent as context marked as forwarded. A command such as `/issue` inside forwarded content is not run.
+Forwarded messages and shared cards reach the agent as context marked as forwarded. A command such as `/issue` inside forwarded content is not run.
 
-In a merged chat history, the agent receives the text messages and the images embedded in them, in order. DingTalk does not give Bots the standalone images, voice messages, videos, or files of a merged history; the agent sees a marker in their place. Forward those items one by one instead. For a shared document card, the agent receives the link only.
+The agent sees an unavailable notice for forwarded or quoted merged chat histories. Forward individual messages to share them with the agent. For a shared document card, the agent receives the link only.
 
 ### Message processing feedback
 

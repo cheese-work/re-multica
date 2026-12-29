@@ -1,4 +1,32 @@
 {
+  "model_connections": {
+    "key_saved": "Há uma chave salva.",
+    "key_replacement": "Substituir a chave interrompe o acesso ao modelo para as tarefas em andamento.",
+    "save_before_test": "Salve as alterações para testar.",
+    "saved": "Conexão salva.",
+    "runtime_changed_off": "Ambiente salvo. O Multica ficará desativado até que você reative a conexão.",
+    "disable_impact": "As tarefas em andamento perderão o acesso à conexão de modelos do Multica.",
+    "keep_enabled": "Manter ativa",
+    "confirm_disable": "Confirmar desativação",
+    "title": "Conexões de modelos",
+    "loading": "Carregando a conexão do modelo...",
+    "load_failed": "Não foi possível carregar as configurações da conexão do modelo.",
+    "enabled": "O Multica é a fonte padrão no ambiente de execução do Claude selecionado.",
+    "disabled": "O Claude usa as credenciais do ambiente de execução.",
+    "unavailable": "As conexões de modelos não estão disponíveis neste servidor.",
+    "runtime": "Ambiente do Claude",
+    "choose_runtime": "Escolha um ambiente registrado",
+    "key": "Chave do Sub2API",
+    "save": "Salvar",
+    "enable": "Usar como padrão",
+    "test": "Testar",
+    "disable": "Desativar",
+    "save_failed": "Não foi possível salvar. Verifique a chave e o registro do ambiente.",
+    "testing": "Testando a chave salva...",
+    "test_failed": "Não foi possível acessar o modelo do Claude configurado.",
+    "test_passed": "A conexão tem acesso ao modelo do Claude configurado.",
+    "run_source": "Fonte do modelo: Multica"
+  },
   "issue_statuses": {
     "title": "Status de tarefas",
     "loading": "Carregando status...",
@@ -180,7 +208,7 @@
       "title": "Ao responder a um agente em execução",
       "steer": "Adicionar à execução atual",
       "after_run": "Iniciar após esta execução",
-      "hint": "Define apenas o padrão. Você ainda pode alterar isso em qualquer mensagem antes de enviar."
+      "hint": "Você pode mudar essa opção para cada mensagem antes do envio."
     },
     "comment_images": {
       "title": "Imagens nos comentários",
@@ -826,6 +854,7 @@
       "secret_set": "Salvo — digite um novo valor para substituir"
     },
     "scopes": {
+      "metrics_read": "Ler métricas nomeadas do espaço de trabalho disponíveis para o usuário",
       "docs_read": "Ler Docs do espaço de trabalho",
       "private_doc_read": "Ler o Doc privado {{id}}",
       "private_project_read": "Ler tarefas do projeto privado {{id}}",
@@ -992,7 +1021,7 @@
     "click_avatar_hint": "Clique para enviar um avatar",
     "name_label": "Nome",
     "profile_description_label": "Sobre você",
-    "profile_description_hint": "Incluído em todas as execuções realizadas em seu nome.",
+    "profile_description_hint": "Compartilhado automaticamente com os agentes com quem você trabalha.",
     "profile_description_placeholder": "ex.: Engenheiro backend (Go + Postgres). Prefiro PRs concisos e testes junto com a alteração.",
     "profile_description_too_long": "O campo Sobre você está muito longo (máximo de {{max}} caracteres; atualmente {{count}}).",
     "save": "Atualizar perfil",
@@ -1110,6 +1139,7 @@
         "prompt": "Siga as etapas do navegador para criar a chave de acesso.",
         "saving": "Salvando sua chave de acesso...",
         "dismissed": "A chave de acesso não foi criada. Tente novamente quando quiser.",
+        "address_not_configured": "As chaves de acesso não estão configuradas para este endereço ({{host}}).",
         "create_failed": "Não foi possível criar uma chave de acesso neste dispositivo.",
         "try_again": "Tentar novamente",
         "exists": "Esta chave de acesso já está na sua conta.",
@@ -1186,7 +1216,7 @@
   },
   "notifications": {
     "title": "Caixa de entrada",
-    "description": "Escolha quais eventos chegam à Caixa de entrada na barra lateral Trabalho. Um evento desativado não cria notificação, e reativá-lo não recupera o que você perdeu.",
+    "description": "Escolha quais eventos chegam à sua Caixa de entrada.",
     "categories": {
       "direct": "Sobre você",
       "issues": "Tarefas que você acompanha",
@@ -1268,6 +1298,10 @@
         "label": "Novas tarefas",
         "description": "Quando uma tarefa é criada em um projeto que você acompanha"
       },
+      "agent_handoffs": {
+        "label": "Repasses entre agentes",
+        "description": "Quando um agente atribui uma tarefa a outro agente ou a uma equipe"
+      },
       "agent_activity": {
         "label": "Atividade de agentes",
         "description": "Quando uma execução de agente falha, ou uma ação de aplicativo solicitada por um agente é bloqueada ou expira"
@@ -1282,11 +1316,19 @@
     },
     "browser": {
       "label": "Notificações do navegador",
-      "hint": "Permita que este navegador exiba banners para notificações da Caixa de entrada e respostas de chat.",
       "enable": "Ativar",
-      "granted": "Este navegador pode exibir banners de notificação.",
       "denied": "Bloqueado pelo seu navegador. Ative as notificações para este site nas configurações do navegador.",
-      "enabled_badge": "Ativado"
+      "insecure": "Abra este site por HTTPS para ativar as notificações.",
+      "install": "No menu de compartilhamento, escolha \"Adicionar à Tela de Início\" e abra o Multica por lá para ativar as notificações.",
+      "unsupported": "Tente outro navegador que aceite notificações.",
+      "permission": "Receba alertas enquanto a página estiver conectada.",
+      "online": "Só com a página conectada. Este site ou navegador não oferece notificações push.",
+      "available": "Receba alertas mesmo com a página fechada.",
+      "active": "Push ativado. Você pode fechar a página.",
+      "failed": "Não foi possível atualizar os ajustes. Verifique a conexão e tente novamente.",
+      "start": "Ativar push",
+      "stop": "Desativar push",
+      "retry": "Tentar de novo"
     }
   },
   "tokens": {
@@ -1342,12 +1384,12 @@
     "toast_logo_failed": "Falha ao enviar o logo do espaço de trabalho",
     "name_label": "Nome",
     "description_label": "Descrição",
-    "description_placeholder": "Qual é o foco deste espaço de trabalho?",
+    "description_placeholder": "Para que serve este espaço de trabalho",
     "context_label": "Contexto dos agentes",
     "context_placeholder": "Informações de contexto para agentes de IA que trabalham neste espaço de trabalho",
     "slug_label": "Slug",
     "issue_prefix_label": "Prefixo de tarefa",
-    "issue_prefix_hint": "Usado em números de tarefa como {{example}}.",
+    "issue_prefix_hint": "Ex.: {{example}}",
     "save": "Salvar",
     "saving": "Salvando...",
     "toast_save_failed": "Falha ao salvar as configurações do espaço de trabalho",
@@ -1369,8 +1411,8 @@
     "toast_delete_subscription_active": "Cancele a assinatura deste espaço de trabalho em Faturamento antes de excluí-lo",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Sair do espaço de trabalho",
-    "context_hint": "Fornecido a todos os agentes deste espaço de trabalho em cada execução.",
-    "slug_hint": "Parte de todas as URLs do espaço de trabalho. Não pode ser alterado.",
+    "context_hint": "Compartilhado automaticamente com todos os agentes deste espaço de trabalho.",
+    "slug_hint": "Usado nas URLs do espaço de trabalho e nos comandos da CLI.",
     "copy_slug": "Copiar slug",
     "copy_failed": "Não foi possível copiar para a área de transferência",
     "change_prefix": "Alterar prefixo...",
@@ -1404,7 +1446,7 @@
     "disconnect_confirm_description": "Desconectar {{login}} deste espaço de trabalho? As atualizações desta conta serão interrompidas. Registros e vínculos de PR existentes são mantidos; outras conexões não são afetadas.",
     "disconnect_confirm_cancel": "Cancelar",
     "disconnect_confirm_action": "Desconectar",
-    "not_configured": "A integração com o GitHub não está configurada para esta implantação. Os operadores devem definir",
+    "not_configured": "A integração com o GitHub não está configurada nesta implantação.",
     "not_configured_and": "e",
     "contact_admin_to_connect": "O GitHub não está conectado a este espaço de trabalho. Peça a um administrador ou proprietário para configurar o GitHub App.",
     "connected_by": "Conectado por {{name}}",
@@ -2612,7 +2654,7 @@
     "model_hint": "Os modelos rodam neste computador. Baixe um ou alterne entre os que você já tem.",
     "engine_unavailable": "A transcrição local no dispositivo não está disponível neste computador.",
     "enabled": {
-      "title": "Entrada de voz",
+      "title": "Ativar entrada de voz",
       "hint": "Mostrar o microfone no chat, nos comentários e nas respostas, e ativar o atalho de voz."
     },
     "input_title": "Entrada",

@@ -299,6 +299,8 @@ func TestDaemonConnectionPrincipalIsMember(t *testing.T) {
 		t.Skip("database not available")
 	}
 	ctx := context.Background()
+	guestID := dbfx.User(t, "Daemon guest", uuid.NewString()+"@example.com")
+	dbfx.Member(t, testWorkspaceID, guestID, "guest")
 
 	cases := []struct {
 		name     string
@@ -307,8 +309,10 @@ func TestDaemonConnectionPrincipalIsMember(t *testing.T) {
 	}{
 		{"member user", daemonws.ClientIdentity{UserID: testUserID}, true},
 		{"unknown user", daemonws.ClientIdentity{UserID: uuid.NewString()}, false},
+		{"guest user", daemonws.ClientIdentity{UserID: guestID}, false},
 		{"token bound to a member", daemonws.ClientIdentity{DaemonID: "d", DaemonTokenOwnerID: testUserID}, true},
 		{"token bound to a non-member", daemonws.ClientIdentity{DaemonID: "d", DaemonTokenOwnerID: uuid.NewString()}, false},
+		{"token bound to a guest", daemonws.ClientIdentity{DaemonID: "d", DaemonTokenOwnerID: guestID}, false},
 		{"qoder-managed token", daemonws.ClientIdentity{DaemonID: "qoder-managed-x"}, true},
 	}
 	for _, tc := range cases {

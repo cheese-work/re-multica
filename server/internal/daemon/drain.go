@@ -16,6 +16,8 @@ import (
 	"slices"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // DrainOptions connects the drain to the layer that owns the profile lock.
@@ -33,6 +35,7 @@ type DrainResult struct {
 	Status      string `json:"status"` // draining, deferred, resumed or refused
 	ActiveTasks int64  `json:"active_tasks"`
 	Reason      string `json:"reason,omitempty"`
+	DrainID     string `json:"drain_id,omitempty"`
 }
 
 type drainLedger struct {
@@ -76,7 +79,7 @@ func (d *Daemon) BeginDrain() DrainResult {
 	d.drainMu.Lock()
 	defer d.drainMu.Unlock()
 	if d.draining.Load() {
-		return d.drainResult("draining", "")
+		return d.drainResult("refused", "another request owns the drain")
 	}
 	if d.drainOpts.Release == nil || runtime.GOOS == "windows" || d.drainLedgerPath() == "" {
 		return d.drainResult("refused", "rolling drain is not available for this daemon")
@@ -89,7 +92,7 @@ func (d *Daemon) BeginDrain() DrainResult {
 	switch {
 	case len(d.drainPeerTasks()) > 0:
 		reason = "a predecessor is still draining" // one ledger, one drain at a time
-	case d.pauseClaims || d.updating.Load():
+	case d.pauseClaims || d.updating.Load() || d.updateGate.holdReason() != "":
 		reason = "another update owns the claim barrier"
 	case d.claimsInFlight > 0:
 		reason = "a claim is in flight"
@@ -113,6 +116,7 @@ func (d *Daemon) BeginDrain() DrainResult {
 		d.endDrainLocked()
 		return d.drainResult("refused", err.Error())
 	}
+	d.drainID = uuid.NewString()
 	d.drainStop = make(chan struct{})
 	timeout := d.drainOpts.HandoverTimeout
 	if timeout <= 0 {
@@ -120,14 +124,19 @@ func (d *Daemon) BeginDrain() DrainResult {
 	}
 	go d.drainUntilSettled(d.drainStop, timeout)
 	d.logger.Info("draining: claims stopped, waiting for tasks to finish", "active_tasks", d.activeTasks.Load())
-	return d.drainResult("draining", "")
+	res := d.drainResult("draining", "")
+	res.DrainID = d.drainID
+	return res
 }
 
 // CancelDrain restores claiming after a failed handoff; it fails once a
 // successor owns the profile or this daemon is exiting.
-func (d *Daemon) CancelDrain() DrainResult {
+func (d *Daemon) CancelDrain(id string) DrainResult {
 	d.drainMu.Lock()
 	defer d.drainMu.Unlock()
+	if id == "" || id != d.drainID {
+		return d.drainResult("refused", "drain ID does not match")
+	}
 	return d.cancelDrainLocked()
 }
 
@@ -148,6 +157,8 @@ func (d *Daemon) cancelDrainLocked() DrainResult {
 }
 
 func (d *Daemon) endDrainLocked() {
+	d.drainID = ""
+	d.drainStop = nil
 	d.claimMu.Lock()
 	d.pauseClaims = false
 	d.claimMu.Unlock()
@@ -188,6 +199,11 @@ func (d *Daemon) drainUntilSettled(stop <-chan struct{}, timeout time.Duration) 
 			continue
 		case <-t.C:
 		}
+		d.drainMu.Lock()
+		if d.drainStop != stop {
+			d.drainMu.Unlock()
+			return
+		}
 		held := d.heldTaskIDs()
 		if !slices.Equal(held, last) {
 			last = held
@@ -196,17 +212,12 @@ func (d *Daemon) drainUntilSettled(stop <-chan struct{}, timeout time.Duration) 
 			}
 		}
 		if len(held) > 0 || d.activeTasks.Load() > 0 {
+			d.drainMu.Unlock()
 			continue
 		}
 		if stats, err := d.terminalReports.stats(); err != nil || stats.PendingCount > 0 {
-			continue
-		}
-		d.drainMu.Lock()
-		select {
-		case <-stop:
 			d.drainMu.Unlock()
-			return
-		default:
+			continue
 		}
 		d.drainExiting = true
 		d.drainMu.Unlock()
@@ -370,7 +381,7 @@ func (d *Daemon) drainHandler() http.HandlerFunc {
 		case http.MethodPost:
 			res = d.BeginDrain()
 		case http.MethodDelete:
-			res = d.CancelDrain()
+			res = d.CancelDrain(r.Header.Get("X-Multica-Drain-ID"))
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return

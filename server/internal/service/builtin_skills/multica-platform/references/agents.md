@@ -285,34 +285,9 @@ Read-side facts (these are the wrong assumptions to avoid):
 
 ### mcp_config
 
-`mcp_config` is the agent's MCP server configuration (a JSON object such as
-`{"mcpServers": {…}}`). It is also secret material — MCP entries routinely embed
-API tokens — and offers the same three input channels as `custom_env`, on BOTH
-`agent create` and `agent update`:
-
-```bash
-multica agent create --name <name> --runtime-id <runtime-id> --mcp-config-file <0600-json> --output json
-multica agent update <agent-id> --mcp-config-stdin --output json
-multica agent update <agent-id> --mcp-config 'null'   # clears the config
-```
-
-`--mcp-config-stdin` / `--mcp-config-file` keep the value out of shell history
-and `ps`; the inline `--mcp-config <json>` does not. The CLI requires a JSON
-**object** or the literal `null`; a top-level array or primitive is rejected
-client-side, and empty stdin/file input errors rather than silently clearing.
-
-Two ways `mcp_config` differs from `custom_env`:
-
-- **It IS settable through `agent update`.** Unlike `custom_env`, `mcp_config`
-  has no dedicated audited endpoint — the generic `PUT /api/agents/{id}` accepts
-  it. Tri-state per the raw request body: field omitted → no change; `null` →
-  clear; object → replace.
-- **It is serialized on read, but redacted.** `agent get`/`list` return
-  `mcp_config` only to callers allowed to view agent secrets; otherwise the
-  field is `null` and `mcp_config_redacted` is `true`. Agent actors never see
-  it, and a workspace may force redaction for everyone.
-
-Provider support is not uniform: Qwen Code accepts a managed `mcp_config` through a daemon-owned 0600 temporary JSON file passed with `--mcp-config`; it is removed when the run exits. Leave the field unset (`null`) to inherit Qwen Code native settings.
+Legacy per-agent configuration is available to authorized readers for migration.
+`agent update <agent-id> --mcp-config null` clears it. Assign servers through
+the workspace MCP library.
 
 #### Workspace MCP servers
 
@@ -328,19 +303,8 @@ multica agent mcp disable <agent-id> <server-id> # stop sending it, keep the ass
 multica agent mcp remove <agent-id> <server-id>  # take it away
 ```
 
-At claim time the effective set is:
-
-| Layer | Reaches the agent when |
-| --- | --- |
-| runtime-local servers | always (the daemon merges the runtime's own file) |
-| workspace servers | assigned to THIS agent and left enabled |
-| the agent's own `mcp_config` | always; it WINS on a name collision |
-
-Two consequences worth knowing before writing an agent's config: assigning a
-shared server does not require re-listing it in `mcp_config` (they merge), and
-`mcp_config` is now only about servers private to that agent — a
-managed-but-empty `{}` no longer means anything about the workspace layer,
-because nothing is inherited in the first place.
+Multica sends the enabled library servers assigned to the agent. The runtime
+can also load servers configured on its own machine.
 
 The stored entry is **write-only** — reads return the server's name and
 transport, never urls, commands, headers, or env, for any role.
@@ -393,9 +357,6 @@ State-changing (require an explicit instruction — do not run speculatively):
 - "Create binds the agent's skills." It does not; bind explicitly afterward.
 - "`agent update` can rotate env." It cannot — it 400s on `custom_env`; use the
   env endpoint.
-- "`mcp_config` behaves like `custom_env` on update." It does not — `mcp_config`
-  IS settable via `agent update` (`--mcp-config`), with `--mcp-config null` to
-  clear; only `custom_env` is gated behind the dedicated env endpoint.
 - "`agent get` shows env values." It shows only `has_custom_env` and
   `custom_env_key_count`.
 - "`agent copy` can override conversation starters." It cannot — create and

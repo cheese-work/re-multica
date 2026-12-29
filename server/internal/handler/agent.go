@@ -422,10 +422,12 @@ type TaskCancellationActor struct {
 type AgentTaskResponse struct {
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
+	observeDifficulty         func(context.Context, *AgentTaskResponse) error
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
 
+	ModelConnection          bool                   `json:"model_connection,omitempty"`
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
 	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`
@@ -500,17 +502,18 @@ type AgentTaskResponse struct {
 	ConnectedApps         []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	// AppsGatewayToken is minted at claim time only when a connected CLI app
 	// (Provider == "multica_cli") needs a daemon-managed local auth sidecar.
-	AppsGatewayToken   string                `json:"apps_gateway_token,omitempty"`
-	Repos              []RepoData            `json:"repos,omitempty"`
-	ProjectID          string                `json:"project_id,omitempty"`          // issue's project, when present
-	ProjectTitle       string                `json:"project_title,omitempty"`       // for surfacing in agent context
-	ProjectDescription string                `json:"project_description,omitempty"` // durable project-level context injected into the brief
-	ProjectArchived    bool                  `json:"project_archived,omitempty"`    // project is archived: the brief tells the agent not to file new issues into it
-	ProjectResources   []ProjectResourceData `json:"project_resources,omitempty"`   // resources attached to the project
-	CreatedAt          string                `json:"created_at"`
-	PriorSessionID     string                `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
-	IsProjectMainChat  bool                  `json:"is_project_main_chat,omitempty"`
-	PriorWorkDir       string                `json:"prior_work_dir,omitempty"` // work_dir from a previous task on same issue
+	AppsGatewayToken        string                `json:"apps_gateway_token,omitempty"`
+	Repos                   []RepoData            `json:"repos,omitempty"`
+	ProjectID               string                `json:"project_id,omitempty"`          // issue's project, when present
+	ProjectTitle            string                `json:"project_title,omitempty"`       // for surfacing in agent context
+	ProjectDescription      string                `json:"project_description,omitempty"` // durable project-level context injected into the brief
+	ProjectArchived         bool                  `json:"project_archived,omitempty"`    // project is archived: the brief tells the agent not to file new issues into it
+	ProjectResources        []ProjectResourceData `json:"project_resources,omitempty"`   // resources attached to the project
+	CreatedAt               string                `json:"created_at"`
+	PriorSessionID          string                `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
+	IsProjectMainChat       bool                  `json:"is_project_main_chat,omitempty"`
+	ProjectChatMemberLocale string                `json:"project_chat_member_locale,omitempty"` // saved UI locale of this private project chat's member; optional and ignored by installed daemons
+	PriorWorkDir            string                `json:"prior_work_dir,omitempty"`             // work_dir from a previous task on same issue
 	// ModelOverride snapshots the agent's persistent OpenClaw model override at
 	// claim time. Later config edits affect subsequent claims, not this payload.
 	// Mirrors internal/daemon/types.go with the same JSON name; empty for other
@@ -1393,16 +1396,18 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
-	skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
-		return
-	}
 	skillMap := map[string][]AgentSkillSummary{}
-	for _, row := range skillRows {
-		agentID := uuidToString(row.AgentID)
-		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
-		skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
+	if capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
+		skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load agent skills")
+			return
+		}
+		for _, row := range skillRows {
+			agentID := uuidToString(row.AgentID)
+			access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
+			skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
+		}
 	}
 
 	// mcp_config still uses the workspace-level always-redact setting and
@@ -1463,6 +1468,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	canReadAnySetupAgent := capability.Can(setupRole, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true})
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1471,7 +1477,9 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if !setupAll && (setupRole == "" || setupRole == "guest" || !memberAllowedToViewAgent(a, targets, setupUser, setupRole)) {
+		if !setupAll && !capability.Can(setupRole, capability.AgentInstructionsRead, capability.Resource{
+			Visible: canReadAnySetupAgent || memberOwnsAgentOrMatchesTargets(a.OwnerID, a.PermissionMode, targets, setupUser), Listed: true,
+		}) {
 			visible = append(visible, guestAgentView(h.agentToResponse(a)))
 			continue
 		}
@@ -1757,6 +1765,8 @@ func (h *Handler) validateRuntimeSettings(ctx context.Context, runtime db.AgentR
 	return nil
 }
 
+const workspaceMcpConfigRequired = "configure MCP servers in the workspace MCP library and assign them to the agent"
+
 func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 
@@ -1769,6 +1779,20 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+
+	if hasManagedJSON(req.McpConfig) {
+		status := http.StatusBadRequest
+		if isMachineCredentialActor(r) {
+			status = http.StatusForbidden
+		}
+		writeError(w, status, workspaceMcpConfigRequired)
+		return
+	}
+
+	if err := validateAgentMcpEnv(req.CustomEnv); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -1884,21 +1908,12 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 
 	sp, _ := json.Marshal(conversationStarters)
 
-	var mc []byte
-	if rawMcpConfig, ok := rawFields["mcp_config"]; ok && !bytes.Equal(bytes.TrimSpace(rawMcpConfig), []byte("null")) {
-		mc = append([]byte(nil), rawMcpConfig...)
-	}
 	ce, ceSealed, err := h.sealAgentCustomEnv(wsUUID, ce)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
 		return
 	}
 	ca, caSealed, err := h.sealAgentCustomArgs(wsUUID, ca)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
-		return
-	}
-	mc, mcSealed, err := h.sealAgentMcpConfig(wsUUID, mc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
 		return
@@ -1995,10 +2010,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		OwnerID:                  parseUUID(ownerID),
 		CustomEnv:                ce,
 		CustomArgs:               ca,
-		McpConfig:                mc,
 		CustomEnvSealed:          ceSealed,
 		CustomArgsSealed:         caSealed,
-		McpConfigSealed:          mcSealed,
 		Model:                    pgtype.Text{String: req.Model, Valid: req.Model != ""},
 		ThinkingLevel:            pgtype.Text{String: req.ThinkingLevel, Valid: req.ThinkingLevel != ""},
 		ServiceTier:              pgtype.Text{String: req.ServiceTier, Valid: req.ServiceTier != ""},
@@ -2021,7 +2034,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(allowlist) > 0 {
-		if err := syncAgentAppsFromAllowlist(r.Context(), qtx, created, allowlist, parseUUID(ownerID)); err != nil {
+		if err := h.syncAgentAppsFromAllowlist(r.Context(), qtx, created, allowlist, parseUUID(ownerID)); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to save agent apps")
 			return
 		}
@@ -2349,6 +2362,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.McpConfig != nil {
+		writeError(w, http.StatusBadRequest, workspaceMcpConfigRequired)
+		return
+	}
 	if req.Name != nil && *req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
@@ -2435,14 +2452,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	rawMcpConfig, hasMcpConfig := rawFields["mcp_config"]
 	shouldClearMcpConfig := hasMcpConfig && bytes.Equal(bytes.TrimSpace(rawMcpConfig), []byte("null"))
-	if hasMcpConfig && !shouldClearMcpConfig {
-		params.SetMcpConfig = pgtype.Bool{Bool: true, Valid: true}
-		params.McpConfig, params.McpConfigSealed, err = h.sealAgentMcpConfig(existing.WorkspaceID, append([]byte(nil), rawMcpConfig...))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
-			return
-		}
-	}
 
 	// Resolve the runtime that will be in force after this update so the
 	// thinking_level validation hits the right provider enum. When the
@@ -2490,7 +2499,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// fields in the request: a Qoder agent must never be left with settings the
 	// bridge refuses at run time.
 	runtimeChange := req.RuntimeConfig != nil || req.RuntimeID != nil
-	if runtimeChange || req.CustomArgs != nil || req.McpConfig != nil || req.Model != nil || req.ThinkingLevel != nil || req.ServiceTier != nil {
+	if runtimeChange || req.CustomArgs != nil || req.Model != nil || req.ThinkingLevel != nil || req.ServiceTier != nil {
 		provider := targetProvider
 		if provider == "" {
 			var ok bool
@@ -2543,9 +2552,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 			if req.CustomArgs != nil {
 				overrides.customArgs = len(*req.CustomArgs)
-			}
-			if req.McpConfig != nil {
-				overrides.mcpConfig = *req.McpConfig
 			}
 			if req.Model != nil {
 				overrides.model = *req.Model
@@ -2952,7 +2958,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if shouldClearComposioAllowlist || params.ComposioToolkitAllowlist != nil {
-		if err := syncAgentAppsFromAllowlist(r.Context(), h.Queries, updated, params.ComposioToolkitAllowlist, parseUUID(requestUserID(r))); err != nil {
+		if err := h.syncAgentAppsFromAllowlist(r.Context(), h.Queries, updated, params.ComposioToolkitAllowlist, parseUUID(requestUserID(r))); err != nil {
 			slog.Warn("update agent: sync agent apps failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 			writeError(w, http.StatusInternalServerError, "failed to update agent apps")
 			return
@@ -3008,6 +3014,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 // mutation handlers that don't refresh it would otherwise serve a misleading
 // empty array on every successful response (#3459).
 func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentID pgtype.UUID) error {
+	workspaceID := parseUUID(resp.WorkspaceID)
+	if !h.canReadSkillSetup(r, workspaceID) {
+		return nil
+	}
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agentID)
 	if err != nil {
 		return err
@@ -3015,7 +3025,7 @@ func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentI
 	if len(skills) == 0 {
 		return nil
 	}
-	viewer, err := h.skillViewerFor(r, parseUUID(resp.WorkspaceID))
+	viewer, err := h.skillViewerFor(r, workspaceID)
 	if err != nil {
 		return err
 	}
@@ -3757,7 +3767,25 @@ func (h *Handler) GetWorkspaceAgentRunCounts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	rows, err := h.Queries.GetWorkspaceAgentRunCounts(r.Context(), parseUUID(workspaceID))
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	wsID := parseUUID(workspaceID)
+	var rows []db.GetWorkspaceAgentRunCountsRow
+	var err error
+	if hidden.Empty() {
+		rows, err = h.Queries.GetWorkspaceAgentRunCounts(r.Context(), wsID)
+	} else {
+		var scoped []db.GetWorkspaceAgentRunCountsScopedRow
+		scoped, err = h.Queries.GetWorkspaceAgentRunCountsScoped(r.Context(), db.GetWorkspaceAgentRunCountsScopedParams{
+			WorkspaceID: wsID, HiddenProjectIds: hidden.Param(),
+		})
+		rows = make([]db.GetWorkspaceAgentRunCountsRow, len(scoped))
+		for i, row := range scoped {
+			rows[i] = db.GetWorkspaceAgentRunCountsRow(row)
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get agent run counts")
 		return
@@ -3798,7 +3826,25 @@ func (h *Handler) GetWorkspaceAgentActivity30d(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rows, err := h.Queries.GetWorkspaceAgentActivity30d(r.Context(), parseUUID(workspaceID))
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	wsID := parseUUID(workspaceID)
+	var rows []db.GetWorkspaceAgentActivity30dRow
+	var err error
+	if hidden.Empty() {
+		rows, err = h.Queries.GetWorkspaceAgentActivity30d(r.Context(), wsID)
+	} else {
+		var scoped []db.GetWorkspaceAgentActivity30dScopedRow
+		scoped, err = h.Queries.GetWorkspaceAgentActivity30dScoped(r.Context(), db.GetWorkspaceAgentActivity30dScopedParams{
+			WorkspaceID: wsID, HiddenProjectIds: hidden.Param(),
+		})
+		rows = make([]db.GetWorkspaceAgentActivity30dRow, len(scoped))
+		for i, row := range scoped {
+			rows[i] = db.GetWorkspaceAgentActivity30dRow(row)
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get agent activity")
 		return

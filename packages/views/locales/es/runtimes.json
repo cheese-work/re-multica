@@ -1,4 +1,17 @@
 {
+  "sandbox": {
+    "on": "Entorno aislado activado",
+    "off": "Entorno aislado desactivado",
+    "inside": "Dentro del entorno aislado",
+    "outside": "Fuera del entorno aislado",
+    "maintenance_machine": "Entorno aislado desactivado · Mantenimiento del equipo",
+    "maintenance": "Mantenimiento del equipo, fuera del entorno aislado",
+    "unknown": "Estado del entorno aislado desconocido",
+    "mixed": "Estados de aislamiento distintos",
+    "mixed_compact": "Mixto",
+    "maintenance_compact": "Mantenimiento · desactivado",
+    "recovery": "Pausa las nuevas ejecuciones y establece sandbox = \"on\" en el archivo rc-run.toml de este equipo."
+  },
   "page": {
     "title": "Runtimes",
     "scope_mine": "Míos",
@@ -333,14 +346,15 @@
     },
     "usage_title": "Uso",
     "concurrency_title": "Concurrencia",
+    "runtime_concurrency_label": "Concurrencia del runtime",
     "concurrency_none": "Sin límite",
     "concurrency_hint": "Máximo de ejecuciones simultáneas entre todos los agentes de este runtime ({{min}}–{{max}}). Déjalo vacío para no limitarlo.",
     "toast_concurrency_failed": "No se ha podido actualizar el límite de concurrencia",
-    "daemon_limit_title": "Límite de la máquina",
+    "daemon_limit_title": "Concurrencia del daemon",
     "daemon_slots_usage": "{{active}} / {{max}} tareas en ejecución en esta máquina",
     "daemon_limit_hint": "Compartido por todos los runtimes de esta máquina ({{min}}–{{max}}).",
     "daemon_limit_pending": "Esperando a que el daemon aplique {{value}}.",
-    "daemon_cap_warning": "El límite del runtime ({{cap}}) supera el límite de la máquina ({{max}}), así que como máximo se ejecutan {{max}} a la vez.",
+    "daemon_cap_warning": "La concurrencia del runtime ({{cap}}) supera la del daemon ({{max}}), así que como máximo se ejecutan {{max}} tareas a la vez.",
     "backup_title": "Respaldo de"
   },
   "detail_page": {

@@ -95,12 +95,7 @@ func (h *Handler) ApprovePluginMCPTools(w http.ResponseWriter, r *http.Request) 
 		writePluginError(w, err, "failed to approve the MCP tools")
 		return
 	}
-	payload, err := h.pluginInstallationPayload(r.Context(), updated)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load the Plugin")
-		return
-	}
-	writeJSON(w, http.StatusOK, payload)
+	h.writePluginInstallation(w, r, updated, http.StatusOK, "failed to load the Plugin")
 }
 
 // splitPluginContributionID reads back the

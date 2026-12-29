@@ -4,7 +4,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/plugincontract"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 // DashboardMetricPoint is one daily delivery metric (RC-663). A null Value
@@ -62,12 +69,67 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, row := range rows {
-		point := DashboardMetricPoint{Metric: row.Metric, ScopeType: row.ScopeType, ScopeID: row.ScopeID,
-			At: row.At.Time.Format(time.DateOnly), Source: row.Source}
-		if row.Value.Valid {
-			point.Value = &row.Value.Float64
-		}
-		resp = append(resp, point)
+		resp = append(resp, dashboardMetricPoint(row))
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func dashboardMetricPoint(row db.ListMetricPointsRow) DashboardMetricPoint {
+	point := DashboardMetricPoint{Metric: row.Metric, ScopeType: row.ScopeType, ScopeID: row.ScopeID,
+		At: row.At.Time.Format(time.DateOnly), Source: row.Source}
+	if row.Value.Valid {
+		point.Value = &row.Value.Float64
+	}
+	return point
+}
+
+// GetPluginMetric serves a closed list of stored queries through the browser bridge.
+func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !middleware.IsLoginSession(r.Context()) {
+		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "member_required", "metrics require a signed-in viewer")
+		return
+	}
+	caller, actor, ok := h.pluginCaller(w, r, plugincontract.ScopeMetricsRead)
+	if !ok {
+		return
+	}
+
+	name := chi.URLParam(r, "name")
+	scope, source := "maker", ""
+	switch name {
+	case "usd_per_merged_pr", "runs_per_merged_pr", "hours_start_to_merge", "wasted_usd_pct", "reverted_or_reopened_pct":
+	case "sub2api_quota_used_percent_5h", "sub2api_quota_used_percent_7d":
+		scope, source = "sub2api_account", "sub2api.get_account_quota"
+	default:
+		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "", "unknown metric query")
+		return
+	}
+
+	hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+	if err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "", "failed to verify project access")
+		return
+	}
+	connector := source != ""
+	if !hidden.Empty() || (connector && !capability.Can(actor.Member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})) {
+		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "", "metric query is unavailable to this viewer")
+		return
+	}
+	today := time.Now().UTC().Add(7 * time.Hour)
+	rows, err := h.Queries.ListMetricPoints(r.Context(), db.ListMetricPointsParams{
+		WorkspaceID: caller.WorkspaceID, AllScopes: connector,
+		Since: pgtype.Date{Time: today.AddDate(0, 0, -29), Valid: true}, Until: pgtype.Date{Time: today, Valid: true},
+	})
+	if err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "", "failed to list metrics")
+		return
+	}
+	points := []DashboardMetricPoint{}
+	for _, row := range rows {
+		if row.Metric == name && row.ScopeType == scope && (source == "" || row.Source == source) {
+			points = append(points, dashboardMetricPoint(row))
+		}
+	}
+	writeJSON(w, http.StatusOK, points)
 }

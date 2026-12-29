@@ -237,7 +237,7 @@ test("admit refuses tampered, mismatched and untrusted records", () => {
 // ---- cutover against a simulated E5 (fake podman, compose and health at the process and HTTP boundary) ----
 
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-function history(largeHistory = false) {
+function history(largeHistory = false, appliedSQL = "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);") {
   const dir = mkdtempSync(join(tmpdir(), "cd-deploy-git-"));
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@t");
@@ -250,7 +250,7 @@ function history(largeHistory = false) {
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "large history");
   }
-  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);");
+  const live = commit("server/migrations/990050_y.up.sql", appliedSQL);
   const plain = commit("b.txt", "plain");
   const migrating = commit("server/migrations/990100_x.up.sql", "migration");
   git(dir, "checkout", "-q", "-b", "side", base);
@@ -275,8 +275,8 @@ function history(largeHistory = false) {
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
-  const h = history(largeHistory);
+function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+  const h = history(largeHistory, appliedSQL);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
@@ -945,6 +945,30 @@ test("reviewed trigger plans, deploys and rolls back on slots through the real g
   assert.equal(bad.read().state, "suspended");
 });
 
+test("scheduled deploy plans the CLI enrollment migrations only with a reviewed marker", async () => {
+  const e = e5();
+  const table = "server/migrations/990070_cli_enrollment.up.sql";
+  const index = "server/migrations/990071_cli_enrollment_expiry_idx.up.sql";
+  const sql = readFileSync(repoFile(table), "utf8");
+  const commit = (content, msg) => {
+    writeFileSync(join(e.h.dir, table), content);
+    writeFileSync(join(e.h.dir, index), readFileSync(repoFile(index)));
+    git(e.h.dir, "add", table, index);
+    git(e.h.dir, "commit", "-qm", msg);
+    return git(e.h.dir, "rev-parse", "HEAD");
+  };
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  const plan = sha => e.go({ sha, slot: true, automatic: true, plan: true, dryRun: true });
+
+  assert.equal(await plan(commit(sql.replace(/^-- old-version-safe:[^\n]*\n/, ""), "unmarked enrollment")), "approval");
+  assert.match(e.logs.at(-1), /destructive or unknown migrations: server\/migrations\/990070_cli_enrollment\.up\.sql\./);
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  assert.equal(await plan(commit(sql, "reviewed enrollment")), "planned");
+  const result = JSON.parse(e.logs.at(-1));
+  assert.deepEqual(result.migrations, [table, index]);
+  assert.equal(result.rollback, "by digest");
+});
+
 test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {
   const h = history();
   const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
@@ -982,4 +1006,64 @@ test("review P2: migration notice uses the same known foreign keys as slot plann
   git(h.dir, "add", ".");
   git(h.dir, "commit", "-qm", "unknown constraint drop");
   assert.match(notice(), /::notice::.*990501_unknown_fk.up.sql/);
+});
+
+test("comment-only migration modifications pass the slot and CI notice", async () => {
+  const e = e5();
+  const path = "server/migrations/990050_y.up.sql";
+  // Use the already-applied migration as the baseline, as in PR #387.
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  const sql = readFileSync(join(e.h.dir, path), "utf8");
+  writeFileSync(join(e.h.dir, path), "-- old-version-safe: comment only\n" + sql + " -- trailing note\n");
+  git(e.h.dir, "commit", "-qam", "annotate applied migration");
+  assert.equal(await e.go({ sha: git(e.h.dir, "rev-parse", "HEAD"), automatic: true, slot: true, plan: true, dryRun: true }), "planned");
+  assert.deepEqual(JSON.parse(e.logs.at(-1)).migrations, []);
+  const output = execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", e.h.live], { cwd: e.h.dir, encoding: "utf8" });
+  assert.doesNotMatch(output, /::notice::/);
+});
+
+test("slot and CI notice block SQL changes in applied migrations", async () => {
+  const path = "server/migrations/990050_y.up.sql";
+  const notice = e => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", e.h.live], { cwd: e.h.dir, encoding: "utf8" });
+  const check = async (e, expected) => {
+    e.logs.length = 0;
+    const sha = git(e.h.dir, "rev-parse", "HEAD");
+    assert.equal(await e.go({ sha, automatic: true, slot: true, plan: true, dryRun: true }), expected);
+    if (expected === "approval") {
+      assert.ok(e.logs.at(-1).includes(path));
+      assert.match(notice(e), /::notice::.*990050_y\.up\.sql/);
+    } else {
+      assert.doesNotMatch(notice(e), /::notice::/);
+    }
+  };
+
+  const cases = [
+    ["SELECT 'it''s -- keep';", "SELECT 'it''s -- changed';"],
+    ["SELECT \"column--keep\";", "SELECT \"column--changed\";"],
+    ["SELECT $$-- keep\n42$$;", "SELECT $$-- changed\n42$$;"],
+    ["SELECT $Body$-- $body$ keep\n42$Body$;", "SELECT $Body$-- $body$ changed\n42$Body$;"],
+    ["SELECT 1 - /* nested /* note */ comment */ -2;", "SELECT 1 --2;"],
+    ["SELECT 'a'\n'b';", "SELECT 'a' /* note */\n'b';"],
+  ];
+  for (const [before, after] of cases) {
+    const e = e5({ appliedSQL: before + "\n" });
+    git(e.h.dir, "checkout", "-q", e.h.live);
+    const sqlPath = join(e.h.dir, path);
+    writeFileSync(sqlPath, "-- migration note\n" + before + "\n/* outer /* nested */ comment */\n");
+    git(e.h.dir, "commit", "-qam", "annotate SQL");
+    await check(e, "planned");
+    writeFileSync(sqlPath, "-- old-version-safe: SQL changed\n" + after + "\n");
+    git(e.h.dir, "commit", "-qam", "change SQL");
+    await check(e, "approval");
+  }
+
+  const e = e5();
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  git(e.h.dir, "rm", path);
+  git(e.h.dir, "commit", "-qm", "delete migration");
+  await check(e, "approval");
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  git(e.h.dir, "mv", path, "server/migrations/990200_y.up.sql");
+  git(e.h.dir, "commit", "-qm", "rename migration");
+  await check(e, "approval");
 });

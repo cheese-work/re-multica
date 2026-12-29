@@ -318,7 +318,7 @@ function TokenRow({
   );
 }
 
-export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
+export function TokensTab({ embedded = false, canCreateToken = true }: { embedded?: boolean; canCreateToken?: boolean } = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const reduceMotion = useReducedMotion();
@@ -459,7 +459,7 @@ export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
       <SettingsSection description={t(($) => $.tokens.security_note)} anchor="tokens">
         <Card className="py-0 shadow-surface">
           <CardContent className="space-y-2.5 px-4 py-3">
-            <form
+            {canCreateToken && <form
               className="grid gap-2 sm:grid-cols-[1fr_120px_auto]"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -496,7 +496,7 @@ export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
               <Button type="submit" size="sm" className="h-8" disabled={tokenCreating || !tokenName.trim()}>
                 {tokenCreating ? t(($) => $.tokens.creating) : t(($) => $.tokens.create)}
               </Button>
-            </form>
+            </form>}
             <Collapsible>
               <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1 rounded-sm text-caption text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
                 <ChevronRight
