@@ -5797,6 +5797,27 @@ export const SkillWriteReceiptSchema = z.strictObject({
 });
 export type SkillWriteReceipt = z.infer<typeof SkillWriteReceiptSchema>;
 
+export const RuntimeLocalSkillImportRequestSchema = z.object({
+  id: z.string().min(1),
+  runtime_id: z.string(),
+  skill_key: z.string(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  action: z.literal("overwrite").optional().catch(undefined),
+  target_skill_id: z.string().optional(),
+  supports_conflict: z.boolean().optional(),
+  status: z.enum(["pending", "running", "completed", "conflict", "failed", "timeout"]).catch("failed"),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
+  conflict: z.object({
+    existing_skill_id: z.string().min(1),
+    existing_created_by: z.string().optional(),
+    can_overwrite: z.boolean(),
+  }).optional(),
+  error: z.string().optional(),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+});
+
 export const EMPTY_SKILL: Skill = {
   ...EMPTY_SKILL_SUMMARY,
   content: "",
