@@ -134,8 +134,8 @@ func TestDrainKeepsTasksExitsOnceSettledAndKeepsRuntimes(t *testing.T) {
 	if peer := d.drainPeerTasks(); peer != nil {
 		t.Fatalf("a daemon must not count its own ledger, got %v", peer)
 	}
-	if again := d.BeginDrain(); again.Status != "draining" || f.released.Load() != 1 {
-		t.Fatalf("second drain must be idempotent: %+v released=%d", again, f.released.Load())
+	if again := d.BeginDrain(); again.Status != "refused" || f.released.Load() != 1 {
+		t.Fatalf("second drain must be refused: %+v released=%d", again, f.released.Load())
 	}
 
 	time.Sleep(4 * drainPollInterval)
@@ -160,17 +160,18 @@ func TestCancelDrainRestoresClaimingWithoutKillingTasks(t *testing.T) {
 	d := f.d
 	d.activeTasks.Add(1)
 	d.holdTask("long")
-	if res := d.BeginDrain(); res.Status != "draining" {
+	res := d.BeginDrain()
+	if res.Status != "draining" {
 		t.Fatalf("BeginDrain = %+v", res)
 	}
 
 	blocked := errors.New("held by successor")
 	f.reacquire.Store(&blocked)
-	if res := d.CancelDrain(); res.Status != "refused" || !d.Draining() {
+	if res := d.CancelDrain(res.DrainID); res.Status != "refused" || !d.Draining() {
 		t.Fatalf("cancel with a successor holding the lock = %+v draining=%v", res, d.Draining())
 	}
 	f.reacquire.Store(nil)
-	if res := d.CancelDrain(); res.Status != "resumed" {
+	if res := d.CancelDrain(res.DrainID); res.Status != "resumed" {
 		t.Fatalf("CancelDrain = %+v", res)
 	}
 	if d.Draining() || !d.tryEnterClaim() {
@@ -762,4 +763,40 @@ func TestDrainTimeoutContinuousQueueAtDefaultPoll(t *testing.T) {
 		}
 	}
 	t.Logf("30s poll, spare slot: drain-to-resumed-claim=%s; tasks=9, each started/completed once; successor gap=N/A (bounded fallback)", resumedClaim.Sub(drainAt))
+}
+
+func TestDrainCannotBeAdoptedOrCancelledBySecondRequest(t *testing.T) {
+	d := newDrainDaemon(t, t.TempDir(), 2).d
+	d.activeTasks.Store(1)
+	handler := d.drainHandler()
+	call := func(method, id string) (int, map[string]any) {
+		req := httptest.NewRequest(method, "/drain", nil)
+		req.Header.Set("X-Multica-Drain-ID", id)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		var body map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		return w.Code, body
+	}
+	code, first := call(http.MethodPost, "")
+	if code != http.StatusOK {
+		t.Fatalf("first drain: %d %v", code, first)
+	}
+	if code, body := call(http.MethodPost, ""); code != http.StatusConflict {
+		t.Errorf("second request adopted the first drain: %d %v", code, body)
+	}
+	if code, body := call(http.MethodDelete, "foreign"); code != http.StatusConflict {
+		t.Errorf("foreign request cancelled the drain: %d %v", code, body)
+	}
+	if d.tryEnterClaim() {
+		d.exitClaim()
+		t.Error("foreign request reopened claims")
+	}
+	id, _ := first["drain_id"].(string)
+	if id == "" {
+		t.Fatal("drain has no owner ID")
+	}
+	if code, body := call(http.MethodDelete, id); code != http.StatusOK {
+		t.Fatalf("owner could not cancel: %d %v", code, body)
+	}
 }

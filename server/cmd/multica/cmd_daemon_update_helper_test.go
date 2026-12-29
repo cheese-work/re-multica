@@ -46,8 +46,9 @@ type helperHost struct {
 	refusal             error // what Preflight answers
 }
 
-func (h *helperHost) Preflight(context.Context) error { return h.refusal }
-func (h *helperHost) Start(context.Context) error     { return nil }
+func (h *helperHost) Preflight(context.Context) error   { return h.refusal }
+func (*helperHost) Drain(context.Context, string) error { return nil }
+func (h *helperHost) Start(context.Context) error       { return nil }
 
 func (h *helperHost) Stop(context.Context) error {
 	if h.onStop != nil {
