@@ -208,3 +208,18 @@ func TestCIWaitHookEnvDump(t *testing.T) {
 	assertEnvDump("podman inspect backend | cut -d= -f1", true)
 	assertEnvDump("podman inspect --format '{{.State.Status}}' backend", false)
 }
+
+// The hook hands the command's working directory to the simbox guard (RC-971).
+func TestCIWaitHookSimboxCheckout(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	for name, deny := range map[string]bool{"simbox": runtime.GOOS == "linux", "unrelated": false} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[project]\nname = \""+name+"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": "uv sync"}})
+		if out := runCIWaitHook(t, string(data)); strings.Contains(out, `"permissionDecision":"deny"`) != deny {
+			t.Errorf("hook answered %q in a %s checkout, want deny %v", out, name, deny)
+		}
+	}
+}
