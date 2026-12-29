@@ -198,7 +198,7 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
@@ -3376,7 +3376,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // comment file with its comment, independent of the bounded timeline.
   const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
   const { data: commentsTruncated } = useQuery<boolean>({
-    queryKey: issueTimelineTruncationKey(id), enabled: false,
+    queryKey: issueTimelineTruncationKey(id), queryFn: skipToken,
   });
   const referenceIssuePath = paths.issueDetail(issueRouteRef({ id, identifier: issue?.identifier }));
   const resolveReference = useMemo(() => {
