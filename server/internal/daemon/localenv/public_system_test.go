@@ -3,14 +3,19 @@
 package localenv
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +24,15 @@ import (
 )
 
 func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
+	testBridgeReplacement(t, false)
+}
+
+func TestBridgeTLSRefusesReplacementBeforeRescan(t *testing.T) {
+	testBridgeReplacement(t, true)
+}
+
+func testBridgeReplacement(t *testing.T, secure bool) {
+	t.Helper()
 	for _, source := range []string{SourceConfig, SourceDetected} {
 		t.Run(source, func(t *testing.T) {
 			ctx := t.Context()
@@ -75,10 +89,33 @@ func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
 			}
 			b := testBridge(t)
 			targets := []BridgeTarget{{URL: env.URL, Listeners: listeners}}
+			scheme, wsScheme := "http", "ws"
+			var tlsClient *tls.Config
+			var pair tls.Certificate
+			if secure {
+				front := httptest.NewTLSServer(http.NotFoundHandler())
+				t.Cleanup(front.Close)
+				pair = front.TLS.Certificates[0]
+				pair.Leaf = front.Certificate()
+				b.SetCertificate(&pair)
+				roots := x509.NewCertPool()
+				roots.AddCert(front.Certificate())
+				tlsClient = &tls.Config{RootCAs: roots, ServerName: "example.com"}
+				scheme, wsScheme = "https", "wss"
+			}
 			b.Sync(targets)
-			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 3 * time.Second}
+			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: tlsClient}, Timeout: 3 * time.Second}
 			host := net.JoinHostPort(b.ip.String(), strconv.Itoa(port))
-			asset := "http://" + host + "/asset.js"
+			local, err := url.Parse(env.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			local.Path, local.RawPath, local.RawQuery, local.Fragment = "/asset.js", "", "q=1", "test"
+			raw := local.String()
+			if got, want := b.PublicURL(raw, "example.com"), scheme+"://example.com:"+strconv.Itoa(port)+"/asset.js?q=1#test"; got != want {
+				t.Fatalf("reported URL = %q, want %q", got, want)
+			}
+			asset := scheme + "://" + host + "/asset.js"
 			resp, err := client.Get(asset)
 			if err != nil {
 				t.Fatalf("owned asset: %v", err)
@@ -88,8 +125,8 @@ func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
 			if err != nil || string(body) != "ok" {
 				t.Fatalf("owned asset = %q, %v", body, err)
 			}
-			dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
-			ws, _, err := dialer.Dial("ws://"+host+"/ws", nil)
+			dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second, TLSClientConfig: tlsClient}
+			ws, _, err := dialer.Dial(wsScheme+"://"+host+"/ws", nil)
 			if err != nil {
 				t.Fatalf("upgrade through bridge: %v", err)
 			}
@@ -101,6 +138,19 @@ func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
 			ws.Close()
 			if err != nil || string(body) != "preview" {
 				t.Fatalf("WebSocket echo = %q, %v", body, err)
+			}
+
+			if secure {
+				b.SetCertificate(nil)
+				b.Sync(targets)
+				if got := b.PublicURL(raw, "example.com"); !strings.HasPrefix(got, "http://") {
+					t.Fatalf("URL after certificate loss = %q", got)
+				}
+				if err := roundTrip(host); err != nil {
+					t.Fatalf("HTTP fallback: %v", err)
+				}
+				b.SetCertificate(&pair)
+				b.Sync(targets)
 			}
 
 			stop()

@@ -62,6 +62,22 @@ function fork(commit, upstream) {
   return total;
 }
 
+// Compare registration names so a fix can change an existing flag's default or help.
+function addsCLIFlag(base, head) {
+  const patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, head, "--",
+    ":(glob)server/cmd/multica/**/*.go", ":(exclude)*_test.go");
+  const added = new Set();
+  const removed = new Set();
+  const registration = /^([+-])\s*(?:[\w.]+\s*:?=\s*)?(\w+\.(?:Persistent)?Flags\(\))\.(?!Get|Lookup|Set|Changed|Mark|Visit|ShorthandLookup)[A-Z]\w*\(\s*(?:&[\w.]+,\s*)?["`]([\w-]+)["`]\s*,/;
+  for (const line of patch.split("\n")) {
+    const match = registration.exec(line);
+    if (!match) continue;
+    const [, sign, command, name] = match;
+    (sign === "+" ? added : removed).add(`${command}:${name}`);
+  }
+  return [...added].some(flag => !removed.has(flag));
+}
+
 // Legacy branches may predate the script or its budget. Other read errors fail closed.
 function ceiling(commit) {
   if (!git("ls-tree", "--name-only", commit, "--", "scripts/check-fork-size.mjs")) return null;
@@ -299,6 +315,45 @@ try {
     : null;
   const rc356Once = routingPR?.number === 354 && routingPR.base?.ref === "main";
 
+  // A different PR cannot spend a reserved receipt through an ordinary exemption.
+  const singlePRGrants = [
+    {
+      issue: "RC-1141", path: "fork-features/size-exemptions/rc-1141-vault-projects.json",
+      approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305", number: 478, max: 100, scope: "access",
+      feature: "vault-projects",
+    },
+    {
+      issue: "RC-166", path: "fork-features/size-exemptions/rc-166-issue-metadata.json",
+      approval: "01a2c0eb-ae2a-7cf3-8179-47f5dd268cd8", number: 491, max: 150, scope: "issues",
+      feature: "issue metadata",
+    },
+  ];
+  let singlePRGrant;
+  for (const grant of singlePRGrants) {
+    const added = addedReceipts.find(([path, receipt]) =>
+      path === grant.path || receipt.approval === grant.approval);
+    if (!added) continue;
+    const { issue, path, approval, number, max, scope, feature } = grant;
+    const [receiptPath, receipt] = added;
+    const title = new RegExp(`^feat\\(${scope}\\): .+ \\(${issue}\\)(?: \\[(?:squash|merge)\\])?$`);
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    const repo = "cheese-work/re-multica";
+    if (receiptPath !== path || !title.test(process.env.PR_TITLE ?? "") ||
+        pr?.number !== number || pr.base?.ref !== "main" ||
+        pr.base.repo?.full_name !== repo || pr.head?.repo?.full_name !== repo) {
+      throw new Error(`${issue} grant is restricted to ${feature} PR #${number} into cheese-work/re-multica main`);
+    }
+    if (receipt.approval !== approval || addedReceipts.length !== 1 ||
+        receipt.lines !== debtIncrease || size <= 0 || size > max || changed) {
+      throw new Error(`${issue} requires one approved receipt for the measured debt and 1–${max} net production lines at the existing ceiling`);
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", path)) {
+      throw new Error(`${issue} grant is already spent`);
+    }
+    singlePRGrant = grant;
+  }
+
   // Main must receive this policy before PR #414 can spend its grant.
   const questionGrantPath = "fork-features/size-exemptions/rc-1037-question-card-quality.json";
   const questionGrant = receipts.get(questionGrantPath);
@@ -439,14 +494,20 @@ try {
 
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
   const rc1114Grant = customRolesGrant({ main, ancestor, head, addedReceipts, size, debtIncrease, changed });
+  const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
+  if (exemption?.[1] === "fix" && addsCLIFlag(ancestor, head)) {
+    throw new Error("a fix exemption cannot add a CLI flag; remove the exemption and offset the production lines");
+  }
   if (slice1Grant) {
     console.log("RC-422 one-time owner-approved model connections Slice 1 receipt (3,000-line maximum); independent review required.");
   } else if (sandboxGrant) {
     console.log("RC-719 one-time owner-approved receipt for this PR (300-line maximum); independent review required.");
+  } else if (singlePRGrant) {
+    const { issue, number, max } = singlePRGrant;
+    console.log(`${issue} one-time owner-approved PR #${number} receipt (${max}-line maximum); independent review required.`);
   } else if (simboxGrant) {
     console.log("RC-971 one-time owner-approved PR #393 receipt (21-line maximum); independent review required.");
   } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant && !rc1114Grant)) {
-    const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
     if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && !dashboardGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');

@@ -65,6 +65,11 @@ func TestClaimTasksForRuntimesWithRecovery_RedeliversUnheldTasksImmediately(t *t
 		t.Fatalf("plain claim inside the recovery window = %d tasks, err %v; want 0", len(got), err)
 	}
 
+	// An omitted held-task list is not a report that the daemon holds nothing.
+	if got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{RuntimeIDs: ids}); err != nil || len(got) != 0 {
+		t.Fatalf("recovery without a held-task list = %d tasks, err %v; want 0", len(got), err)
+	}
+
 	held := dispatched[0]
 	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,

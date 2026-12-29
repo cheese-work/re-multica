@@ -5791,6 +5791,12 @@ export const SkillSchema = SkillSummarySchema.extend({
   files: z.array(SkillFileSchema).optional().default([]),
 }).loose();
 
+export const SkillWriteReceiptSchema = z.strictObject({
+  id: z.string().min(1),
+  revision: z.number().int().positive(),
+});
+export type SkillWriteReceipt = z.infer<typeof SkillWriteReceiptSchema>;
+
 export const EMPTY_SKILL: Skill = {
   ...EMPTY_SKILL_SUMMARY,
   content: "",

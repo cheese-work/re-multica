@@ -151,11 +151,11 @@ Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Anti
 
 ## 本机 MCP 配置 [#local-mcp]
 
-智能体没有保存 MCP 配置时，Multica 不向工具传任何 MCP 设置，工具照常读取这台电脑上它自己的配置。
+Multica 未为一次运行提供 MCP 配置时，Multica 不向工具传任何 MCP 设置，工具照常读取这台电脑上它自己的配置。
 
-智能体有 MCP 配置后（哪怕是空配置），Multica 会为每次运行生成一份专用配置交给工具，例如 Claude Code 会以严格模式只加载这份配置。为了不让本机已有的服务器因此失效，守护进程会在运行时所在的电脑上读取该工具的用户级 MCP 配置，再和智能体的配置合并。同名服务器按以下顺序取第一个：
+Multica 为一次运行提供 MCP 服务器时，Multica 会为每次运行生成一份专用配置交给工具，例如 Claude Code 会以严格模式只加载这份配置。为了不让本机已有的服务器因此失效，守护进程会在运行时所在的电脑上读取该工具的用户级 MCP 配置，再和智能体的配置合并。同名服务器按以下顺序取第一个：
 
-1. 智能体 **MCP** 标签页中由 Multica 管理或从工作区 MCP 库分配的服务器；
+1. 从工作区 MCP 库分配给智能体的服务器，显示在其 **MCP** 标签页；
 2. 工具的用户级配置文件；
 3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每个插件内按 Claude Code 的顺序读取：先读插件目录下的 `.mcp.json`，再按插件清单 `mcpServers` 的声明顺序读取 MCP 文件或内联的服务器定义，同名时后读到的定义整条替换先读到的。`${CLAUDE_PLUGIN_ROOT}` 会替换为插件的安装目录，其他相对路径保持原样。
 
