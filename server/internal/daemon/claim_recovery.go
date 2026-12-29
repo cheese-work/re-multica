@@ -73,7 +73,7 @@ func (d *Daemon) claimRecoveryHeldTaskIDs() (held []string, ok bool) {
 	// dispatched there when it failed before StartTask; redelivering it would
 	// run it again.
 	if d.terminalReports != nil {
-		pending, err := d.terminalReports.list()
+		pending, _, err := d.terminalReports.scan()
 		if err != nil {
 			d.logger.Debug("claim recovery: terminal report queue unreadable; deferring recovery", "error", err)
 			return nil, false

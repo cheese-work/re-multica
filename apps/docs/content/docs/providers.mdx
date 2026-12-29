@@ -77,7 +77,7 @@ Every tool in the table connects the same way: the Multica daemon on a computer 
 2. On the same computer, open [Multica Desktop](/desktop-app), which connects the computer automatically, or install the CLI and start the daemon:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+   multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH:$HOME/.local/bin"
    multica setup
    ```
 

@@ -4,48 +4,27 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Workspace / Project dashboard
-//
-// Six read endpoints power the workspace dashboard:
-//
-//   GET /api/dashboard/usage/daily        per-(date, model) token rows
-//   GET /api/dashboard/usage/by-agent     per-(agent, model) token rows
-//   GET /api/dashboard/agent-runtime      per-agent run-time + task counts
-//   GET /api/dashboard/runtime/daily      per-date run-time + task counts
-//   GET /api/dashboard/failures/daily     per-(date, failure_reason) counts
-//   GET /api/dashboard/failures/by-agent  per-(agent, failure_reason) counts
-//
-// All of them accept ?days=N (defaults to 30, at most 371 so a 365-day weekly
-// chart can round up to whole weeks) and an optional ?project_id=<uuid> to
-// scope the rollup to a single project. With no project_id the data spans the
-// whole workspace. The workspace's plan may cut the window shorter; see
-// dashboard_history.go.
-//
-// Cutoff convention: the three date-bucketed series use parseSinceParamInTZ
-// (N+1 calendar days, the surplus day trimmed client-side with `-(days-1)`),
-// and the three per-AGENT rollups use parseExactSinceParamInTZ (exactly N).
-// Rows without a date cannot be trimmed client-side, so serving them off the
-// N+1 cutoff makes the leaderboard and the Run time / Tasks KPIs cover one
-// calendar day more than the chart and the Cost / Tokens KPIs beside them —
-// at 1D that let a single agent's row read higher than the workspace total
-// (MUL-5551). Keep the two halves of each pair on matching windows.
-//
-// Cost is computed client-side from a per-model pricing table — the model
-// dimension is intentionally preserved on the wire (same convention as the
-// per-runtime usage endpoints).
-//
-// Access control: the workspace-wide series (usage/daily, runtime/daily,
-// failures/daily) carry no agent dimension and need workspace membership only —
-// token spend / run time / failure volume are workspace-level operational
-// metrics. The three per-AGENT rollups additionally apply per-agent visibility:
-// see foldRestrictedAgents. Runs in private projects (MUL-8472) stay in all six
-// workspace totals, which never shrink for a viewer; only the project_id filter
-// refuses a project the viewer cannot see (dashboardProjectVisible).
+// MountDashboardRoutes registers the workspace dashboard read endpoints.
+// Rollups accept optional project and squad filters within the viewer's scope.
+func (h *Handler) MountDashboardRoutes(r chi.Router) {
+	r.Get("/usage/daily", h.GetDashboardUsageDaily)
+	r.Get("/usage/by-agent", h.GetDashboardUsageByAgent)
+	r.Get("/usage/by-squad", h.GetDashboardUsageBySquad)
+	r.Get("/agent-runtime", h.GetDashboardAgentRunTime)
+	r.Get("/squad-runtime", h.GetDashboardSquadRunTime)
+	r.Get("/runtime/daily", h.GetDashboardRunTimeDaily)
+	r.Get("/delivery/daily", h.GetDashboardDeliveryDaily)
+	r.Get("/failures/daily", h.GetDashboardFailuresDaily)
+	r.Get("/failures/by-agent", h.GetDashboardFailuresByAgent)
+	r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
+	r.Get("/metrics", h.GetDashboardMetrics)
+}
 
 // restrictedAgentsRowID is the synthetic agent_id that every row this response
 // refuses to name is folded onto. Deliberately not a UUID, so it can never
@@ -58,29 +37,9 @@ const restrictedAgentsRowID = "__restricted_agents__"
 // that then collide on whatever dimensions the row has left (provider+model,
 // failure_reason, or nothing at all).
 //
-// "Private" is a promise the rest of the codebase keeps — agent detail 403s,
-// ListAgents filters, even an admin cannot invoke someone else's private agent.
-// These three endpoints used to break it by returning bare agent UUIDs for the
-// whole workspace, which told a plain member that a private agent exists, how
-// much it runs, and what it fails on. The client already collapsed those rows,
-// but client-side filtering is decoration: one curl bypasses it.
-//
-// The same fold covers the hidden `kind = 'system'` builder carriers, which no
-// list endpoint returns to anyone: aggregating over agent_task_queue /
-// task_usage picks them up regardless of kind, so without this they arrive as a
-// bare UUID no client can name.
-//
-// Folding rather than dropping: each of these responses is the per-agent half
-// of a pair whose other half (usage/daily, runtime/daily, failures/daily) is
-// workspace-scoped and unfiltered, so dropping rows would make the per-agent
-// breakdown stop adding up to the totals rendered directly beside it. One
-// merged bucket keeps every sum intact while carrying no real agent id and no
-// per-agent split.
-//
-// The retained dimensions leak nothing new: the workspace-level series already
-// exposes each (provider, model) / failure_reason total for the whole
-// workspace, and every visible agent's rows are returned in full, so the
-// restricted remainder was always one subtraction away.
+// The workspace totals already include all agents within the viewer's project
+// scope. Folding keeps the per-agent breakdown consistent with those totals
+// while withholding restricted agents' identities.
 //
 // `rewrite` stamps the sentinel id and returns the merge key for what remains;
 // `merge` accumulates a later row onto the one already emitted. Row order is
@@ -172,19 +131,33 @@ func parseSquadScopeParam(w http.ResponseWriter, r *http.Request) (string, pgtyp
 	return "squad", u, true
 }
 
-// dashboardProjectVisible guards the project_id filter: a private project
-// (MUL-8472) the request may not see is answered like one that does not exist,
-// with an empty rollup, and false.
-func (h *Handler) dashboardProjectVisible(w http.ResponseWriter, r *http.Request, workspaceID string, projectID pgtype.UUID) bool {
+type dashboardScope struct {
+	projectID        pgtype.UUID
+	squadScope       string
+	squadID          pgtype.UUID
+	hiddenProjectIDs []pgtype.UUID
+}
+
+// resolveDashboardScope applies the viewer's project scope and the requested
+// filters. A hidden project returns the same empty rollup as a missing one.
+func (h *Handler) resolveDashboardScope(w http.ResponseWriter, r *http.Request, workspaceID string) (dashboardScope, bool) {
+	projectID, ok := parseProjectIDParam(w, r)
+	if !ok {
+		return dashboardScope{}, false
+	}
+	squadScope, squadID, ok := parseSquadScopeParam(w, r)
+	if !ok {
+		return dashboardScope{}, false
+	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
 	if !ok {
-		return false
+		return dashboardScope{}, false
 	}
-	if !hidden.CanSeeProject(projectID) {
+	if projectID.Valid && !hidden.CanSeeProject(projectID) {
 		writeJSON(w, http.StatusOK, []struct{}{})
-		return false
+		return dashboardScope{}, false
 	}
-	return true
+	return dashboardScope{projectID, squadScope, squadID, hidden.Param()}, true
 }
 
 // DashboardUsageDailyResponse is one (date, provider, model) bucket. Cost-side
@@ -220,22 +193,15 @@ func (h *Handler) GetDashboardUsageDaily(w http.ResponseWriter, r *http.Request)
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	tz := h.resolveViewingTZ(r)
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 0)
 	since := window.since
 
-	resp, err := h.listDashboardUsageDaily(r.Context(), parseUUID(workspaceID), tz, since, projectID, squadScope, squadID)
+	resp, err := h.listDashboardUsageDaily(r.Context(), parseUUID(workspaceID), tz, since, scope)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list usage")
 		return
@@ -248,17 +214,16 @@ func (h *Handler) listDashboardUsageDaily(
 	workspaceID pgtype.UUID,
 	tz string,
 	since pgtype.Timestamptz,
-	projectID pgtype.UUID,
-	squadScope string,
-	squadID pgtype.UUID,
+	scope dashboardScope,
 ) ([]DashboardUsageDailyResponse, error) {
 	rows, err := h.Queries.ListDashboardUsageDaily(ctx, db.ListDashboardUsageDailyParams{
-		WorkspaceID: workspaceID,
-		Tz:          tz,
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      workspaceID,
+		Tz:               tz,
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		return nil, err
@@ -317,15 +282,8 @@ func (h *Handler) GetDashboardUsageByAgent(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -344,7 +302,7 @@ func (h *Handler) GetDashboardUsageByAgent(w http.ResponseWriter, r *http.Reques
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 	since := window.since
 
-	resp, err := h.listDashboardUsageByAgent(r.Context(), parseUUID(workspaceID), since, projectID, squadScope, squadID)
+	resp, err := h.listDashboardUsageByAgent(r.Context(), parseUUID(workspaceID), since, scope)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list usage by agent")
 		return
@@ -395,16 +353,15 @@ func (h *Handler) listDashboardUsageByAgent(
 	ctx context.Context,
 	workspaceID pgtype.UUID,
 	since pgtype.Timestamptz,
-	projectID pgtype.UUID,
-	squadScope string,
-	squadID pgtype.UUID,
+	scope dashboardScope,
 ) ([]DashboardUsageByAgentResponse, error) {
 	rows, err := h.Queries.ListDashboardUsageByAgent(ctx, db.ListDashboardUsageByAgentParams{
-		WorkspaceID: workspaceID,
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      workspaceID,
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		return nil, err
@@ -459,15 +416,8 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -479,11 +429,12 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 	since := window.since
 
 	rows, err := h.Queries.ListDashboardUsageBySquad(r.Context(), db.ListDashboardUsageBySquadParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list usage by squad")
@@ -567,15 +518,8 @@ func (h *Handler) GetDashboardAgentRunTime(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -594,11 +538,12 @@ func (h *Handler) GetDashboardAgentRunTime(w http.ResponseWriter, r *http.Reques
 	since := window.since
 
 	rows, err := h.Queries.ListDashboardAgentRunTime(r.Context(), db.ListDashboardAgentRunTimeParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent runtime")
@@ -664,15 +609,8 @@ func (h *Handler) GetDashboardSquadRunTime(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -684,11 +622,12 @@ func (h *Handler) GetDashboardSquadRunTime(w http.ResponseWriter, r *http.Reques
 	since := window.since
 
 	rows, err := h.Queries.ListDashboardSquadRunTime(r.Context(), db.ListDashboardSquadRunTimeParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list squad runtime")
@@ -755,15 +694,8 @@ func (h *Handler) GetDashboardRunTimeDaily(w http.ResponseWriter, r *http.Reques
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	// Slice day buckets in the viewer's tz so the Time / Tasks charts cut
@@ -773,12 +705,13 @@ func (h *Handler) GetDashboardRunTimeDaily(w http.ResponseWriter, r *http.Reques
 	since := window.since
 
 	rows, err := h.Queries.ListDashboardRunTimeDaily(r.Context(), db.ListDashboardRunTimeDailyParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Tz:          tz,
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Tz:               tz,
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list daily runtime")
@@ -816,15 +749,8 @@ func (h *Handler) GetDashboardDeliveryDaily(w http.ResponseWriter, r *http.Reque
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	tz := h.resolveViewingTZ(r)
@@ -832,13 +758,14 @@ func (h *Handler) GetDashboardDeliveryDaily(w http.ResponseWriter, r *http.Reque
 	runWindow := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 
 	rows, err := h.Queries.ListDashboardDeliveryDaily(r.Context(), db.ListDashboardDeliveryDailyParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Tz:          tz,
-		Since:       window.since,
-		TaskSince:   runWindow.since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Tz:               tz,
+		Since:            window.since,
+		TaskSince:        runWindow.since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list merged pull requests")
@@ -887,15 +814,8 @@ func (h *Handler) GetDashboardFailuresDaily(w http.ResponseWriter, r *http.Reque
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	// Same viewer-tz day boundary as every other daily series so the Errors
@@ -905,12 +825,13 @@ func (h *Handler) GetDashboardFailuresDaily(w http.ResponseWriter, r *http.Reque
 	since := window.since
 
 	rows, err := h.Queries.ListDashboardFailuresDaily(r.Context(), db.ListDashboardFailuresDailyParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Tz:          tz,
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Tz:               tz,
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list daily failures")
@@ -945,15 +866,8 @@ func (h *Handler) GetDashboardFailuresByAgent(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -971,11 +885,12 @@ func (h *Handler) GetDashboardFailuresByAgent(w http.ResponseWriter, r *http.Req
 	since := window.since
 
 	rows, err := h.Queries.ListDashboardFailuresByAgent(r.Context(), db.ListDashboardFailuresByAgentParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list failures by agent")
@@ -1010,15 +925,8 @@ func (h *Handler) GetDashboardFailuresBySquad(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -1030,11 +938,12 @@ func (h *Handler) GetDashboardFailuresBySquad(w http.ResponseWriter, r *http.Req
 	since := window.since
 
 	rows, err := h.Queries.ListDashboardFailuresBySquad(r.Context(), db.ListDashboardFailuresBySquadParams{
-		WorkspaceID: parseUUID(workspaceID),
-		Since:       since,
-		ProjectID:   projectID,
-		SquadScope:  squadScope,
-		SquadID:     squadID,
+		WorkspaceID:      parseUUID(workspaceID),
+		Since:            since,
+		ProjectID:        scope.projectID,
+		SquadScope:       scope.squadScope,
+		SquadID:          scope.squadID,
+		HiddenProjectIds: scope.hiddenProjectIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list failures by squad")

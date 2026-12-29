@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/squadpack"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -353,8 +354,8 @@ func (h *Handler) GetSquadExportPreview(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if member.Role == "guest" {
-		writeError(w, http.StatusForbidden, "guests cannot export squads")
+	if !capability.Can(member.Role, capability.BulkExport, capability.Resource{Visible: true, Listed: true}) {
+		writeError(w, http.StatusForbidden, workspaceManagerOnlyMessage)
 		return
 	}
 	squad, _, ok := h.loadSquadInWorkspace(w, r)
@@ -437,8 +438,8 @@ func (h *Handler) ExportSquad(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if member.Role == "guest" {
-		writeError(w, http.StatusForbidden, "guests cannot export squads")
+	if !capability.Can(member.Role, capability.BulkExport, capability.Resource{Visible: true, Listed: true}) {
+		writeError(w, http.StatusForbidden, workspaceManagerOnlyMessage)
 		return
 	}
 	squad, _, ok := h.loadSquadInWorkspace(w, r)

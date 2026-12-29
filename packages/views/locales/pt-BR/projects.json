@@ -347,6 +347,8 @@
     "failed": "Não foi possível salvar as alterações de acesso.",
     "load_failed": "Não foi possível carregar os membros do projeto.",
     "publish_title": "Tornar este projeto visível para todo o espaço de trabalho?",
+    "confirm_move": "Mais pessoas poderão ver este conteúdo. Quer continuar?",
+    "release_archived_autopilots": "Excluir este projeto e tornar seus autopilotos arquivados e o histórico deles visíveis para todo o espaço de trabalho?",
     "publish_description": "Todos os membros do espaço de trabalho poderão ver este projeto e suas tarefas, comentários e anexos.",
     "done": "Concluído",
     "retry": "Tentar novamente"

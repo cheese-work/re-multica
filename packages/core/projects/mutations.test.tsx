@@ -13,7 +13,8 @@ import type { ReactNode } from "react";
 import type { ListProjectsResponse, Project } from "../types";
 import { projectKeys } from "./queries";
 import { useRecentContextStore } from "../chat/recent-context-store";
-import { setApiInstance } from "../api";
+import { ApiError, setApiInstance } from "../api";
+import { createI18n } from "../i18n/create-i18n";
 import type { ApiClient } from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 import {
@@ -112,6 +113,32 @@ describe("useDeleteProject", () => {
       ]);
     },
   );
+
+  it.each([true, false])("retries deletion with archived history only when confirmation is %s", async (accepted) => {
+    seed();
+    const message = "Delete the project and share archived autopilot history?";
+    createI18n("en", { en: { projects: { access: { release_archived_autopilots: message } } } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(accepted);
+    const conflict = new ApiError("Confirmation required", 409, "Conflict", { code: "audience_confirmation_required" });
+    deleteProject.mockRejectedValueOnce(conflict).mockResolvedValueOnce(undefined);
+    const { result } = renderHook(() => useDeleteProject(), { wrapper: createWrapper(qc) });
+    try {
+      await act(async () => {
+        const deletion = result.current.mutateAsync("p1");
+        if (accepted) await deletion;
+        else await expect(deletion).rejects.toBe(conflict);
+      });
+      expect(confirm).toHaveBeenCalledWith(message);
+      if (accepted) {
+        expect(deleteProject).toHaveBeenNthCalledWith(2, "p1", true);
+      } else {
+        expect(deleteProject).toHaveBeenCalledOnce();
+        expectRetained();
+      }
+    } finally {
+      confirm.mockRestore();
+    }
+  });
 
   it("rejects offline deletion without queuing it and requires an explicit retry", async () => {
     seed();

@@ -41,20 +41,24 @@ function production(path) {
   return /\.(go|sql)$/.test(path) || /^(apps|packages)\/.*\.(ts|tsx|js|jsx|mjs|css)$/.test(path);
 }
 
-function fork(commit, upstream) {
-  const ancestor = git("merge-base", commit, upstream);
+function* productionDiff(base, head) {
   // NUL records preserve paths containing tabs/newlines; --no-renames makes moves
   // across the production boundary count as a deletion and an addition.
-  const stats = git("diff", "--numstat", "--no-renames", "-z", ancestor, commit, "--");
-  let total = 0;
+  const stats = git("diff", "--numstat", "--no-renames", "-z", base, head, "--");
   for (const row of stats.split("\0").filter(Boolean)) {
     const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(row);
     if (!match) throw new Error("unreadable numstat record");
     const [, added, deleted, path] = match;
     if (!production(path)) continue;
     if (added === "-" || deleted === "-") throw new Error(`cannot count binary production file: ${JSON.stringify(path)}`);
-    total += Number(added) - Number(deleted);
+    yield [Number(added), Number(deleted)];
   }
+}
+
+function fork(commit, upstream) {
+  const ancestor = git("merge-base", commit, upstream);
+  let total = 0;
+  for (const [added, deleted] of productionDiff(ancestor, commit)) total += added - deleted;
   return total;
 }
 
@@ -78,6 +82,136 @@ function debtReceipts(commit) {
         typeof receipt.repayment !== "string" || !receipt.repayment.trim()) throw new Error(`invalid debt receipt: ${path}`);
     return [path, { ...receipt, source }];
   }));
+}
+
+const WORKSPACE_SETUP_APPROVAL = "01a2bbf6-632f-773b-bb7f-fea0665c345e";
+const WORKSPACE_SETUP_RECEIPTS = "fork-features/size-exemptions/rc-768-pr-";
+
+function workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease) {
+  const grant = addedReceipts.find(([path, receipt]) =>
+    path.startsWith(WORKSPACE_SETUP_RECEIPTS) || receipt.approval === WORKSPACE_SETUP_APPROVAL);
+  if (!grant) return false;
+  if (addedReceipts.length !== 1) throw new Error("RC-768 requires exactly one receipt per PR");
+  const [path, receipt] = grant;
+  if (receipt.approval !== WORKSPACE_SETUP_APPROVAL) throw new Error("RC-768 receipt requires the exact approval");
+
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+  if (!Number.isSafeInteger(pr?.number) || pr.number <= 0 || path !== `${WORKSPACE_SETUP_RECEIPTS}${pr.number}.json`) {
+    throw new Error("RC-768 receipt must match the GitHub PR number");
+  }
+  const issue = / \(RC-([1-9]\d*)\) \[(?:squash|merge)\]$/.exec(process.env.PR_TITLE ?? "")?.[1];
+  const linkedParent = /^Part of RC-768[ \t]*\r?$/m.test(process.env.PR_BODY ?? "");
+  // F has a known child issue. Future child scope is checked in independent review.
+  if (pr.base?.ref !== "main" || !linkedParent || !issue || issue === "768" ||
+      receipt.issue !== `RC-${issue}` || typeof receipt.slice !== "string" ||
+      !/^(?:[F-M]|G[12])$/.test(receipt.slice) ||
+      (receipt.slice === "F") !== (issue === "1019")) {
+    throw new Error("RC-768 receipt is outside the approved F–M scope");
+  }
+  if (size <= 0 || size > 300) throw new Error("RC-768 grant is subject to the 300-line PR limit");
+  if (receipt.netLines !== size) throw new Error(`RC-768 receipt must record ${size} net production lines`);
+  if (receipt.lines !== debtIncrease) throw new Error(`RC-768 receipt must record ${debtIncrease} lines of new debt`);
+
+  // Read introduction commits on main, including squash and merge commits.
+  // A revert removes outstanding debt but cannot refund this grant.
+  const history = git("log", "--first-parent", "--diff-merges=first-parent", "--no-renames",
+    "--diff-filter=A", "--format=%H", "--name-only", main, "--", `${WORKSPACE_SETUP_RECEIPTS}*.json`);
+  let spent = 0;
+  let commit;
+  for (const row of history.split("\n").filter(Boolean)) {
+    if (!row.startsWith(WORKSPACE_SETUP_RECEIPTS)) {
+      commit = row;
+      continue;
+    }
+    if (row === path) throw new Error(`RC-768 receipt was already spent: ${path}`);
+    const { netLines } = JSON.parse(git("show", `${commit}:${row}`));
+    if (!Number.isSafeInteger(netLines) || netLines < 1 || netLines > 300) {
+      throw new Error(`invalid RC-768 grant history: ${row}`);
+    }
+    spent += netLines;
+  }
+  if (spent + size > 3000) throw new Error(`RC-768 grant exceeds the 3000-line cumulative limit (${spent} already spent)`);
+  // Parallel grants must edit the same line to different PR numbers, so a
+  // stale passing check cannot let both merge without a conflict and recheck.
+  const budget = git("show", `${head}:fork-features/fork-size-budget.md`);
+  const marker = budget.match(/^- \*\*Last RC-768 grant PR:\*\* (.+)$/gm);
+  if (marker?.length !== 1 || marker[0] !== `- **Last RC-768 grant PR:** #${pr.number}`) {
+    throw new Error("RC-768 update the shared last-grant PR marker to this PR number");
+  }
+  console.log(`RC-768 workspace setup grant: ${spent + size}/3000 net production lines after this PR; independent review required.`);
+  return true;
+}
+
+const CUSTOM_ROLES_APPROVAL = "01a2bfdf-03f8-7ca6-9a78-198a428ef585";
+const CUSTOM_ROLES_RECEIPTS = "fork-features/size-exemptions/rc-1114-pr-";
+const CUSTOM_ROLES_LIMIT = 1200;
+
+function customRolesGrant({ main, ancestor, head, addedReceipts, size, debtIncrease, changed }) {
+  const inScope = / \(RC-1114\)(?: \[(?:squash|merge)\])?$/.test(process.env.PR_TITLE ?? "");
+  const grant = addedReceipts.find(([path, receipt]) =>
+    path.startsWith(CUSTOM_ROLES_RECEIPTS) || receipt.approval === CUSTOM_ROLES_APPROVAL);
+  if (inScope) {
+    let changedLines = 0;
+    for (const [added, deleted] of productionDiff(ancestor, head)) changedLines += added + deleted;
+    if (changedLines > 300) throw new Error("RC-1114 allows at most 300 changed production lines per PR");
+    if (size > 0 && debtIncrease > 0 && !grant) throw new Error("RC-1114 growth above the ceiling requires its approved receipt");
+  }
+  if (!grant) return false;
+
+  const [path, receipt] = grant;
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+  const repo = "cheese-work/re-multica";
+  if (!inScope || pr?.base?.ref !== "main" || pr.base.repo?.full_name !== repo || pr.head?.repo?.full_name !== repo) {
+    throw new Error("RC-1114 receipt is outside the approved scope");
+  }
+  if (!Number.isSafeInteger(pr.number) || pr.number <= 0 || path !== `${CUSTOM_ROLES_RECEIPTS}${pr.number}.json`) {
+    throw new Error("RC-1114 receipt must match the GitHub PR number");
+  }
+  if (receipt.approval !== CUSTOM_ROLES_APPROVAL || addedReceipts.length !== 1 ||
+      size <= 0 || size > 300 || changed || receipt.netLines !== size || receipt.lines !== debtIncrease) {
+    throw new Error("RC-1114 requires one exact approval receipt for measured net growth and new debt at the existing ceiling");
+  }
+
+  const budget = "fork-features/fork-size-budget.md";
+  const marker = /^- \*\*Last RC-1114 grant PR:\*\* (.+)$/gm;
+  const currentMarkers = [...git("show", `${main}:${budget}`).matchAll(marker)];
+  if (currentMarkers.length !== 1 || !/^(?:none|#[1-9]\d*)$/.test(currentMarkers[0][1])) {
+    throw new Error("RC-1114 grant is closed or its policy is missing from main");
+  }
+  const nextMarker = git("show", `${head}:${budget}`).match(marker);
+  if (nextMarker?.length !== 1 || nextMarker[0] !== `- **Last RC-1114 grant PR:** #${pr.number}`) {
+    throw new Error("RC-1114 update the shared last-grant PR marker to this PR number");
+  }
+
+  // Count receipt introductions on main, even when a later commit repaid the debt.
+  const history = git("log", "--first-parent", "--diff-merges=first-parent", "--no-renames",
+    "--diff-filter=A", "--format=%H", "--name-only", main, "--", `${CUSTOM_ROLES_RECEIPTS}*.json`);
+  let spent = 0;
+  let commit;
+  for (const row of history.split("\n").filter(Boolean)) {
+    if (!row.startsWith(CUSTOM_ROLES_RECEIPTS)) {
+      commit = row;
+      continue;
+    }
+    if (row === path) throw new Error(`RC-1114 receipt was already spent: ${path}`);
+    const { netLines } = JSON.parse(git("show", `${commit}:${row}`));
+    if (!Number.isSafeInteger(netLines) || netLines < 1 || netLines > 300) {
+      throw new Error(`invalid RC-1114 grant history: ${row}`);
+    }
+    spent += netLines;
+  }
+  const total = spent + size;
+  if (total > CUSTOM_ROLES_LIMIT) {
+    throw new Error(`RC-1114 grant exceeds the 1200-line cumulative limit (${spent} already spent)`);
+  }
+  const description = `RC-1114 grant used: ${total}/${CUSTOM_ROLES_LIMIT} net production lines`;
+  if (!(process.env.PR_BODY ?? "").split(/\r?\n/).includes(description)) {
+    throw new Error(`RC-1114 PR description must include "${description}"`);
+  }
+  console.log(`${description}. Independent review required.`);
+  return true;
 }
 
 try {
@@ -117,9 +251,11 @@ try {
   // A revert may remove its grant, but only alongside at least that much repayment.
   if (removedDebt > Math.max(0, -size)) throw new Error("deleted debt receipts exceed production repayment");
   let addedDebt = 0;
+  const addedReceipts = [];
   for (const [path, receipt] of receipts) {
     if (originalReceipts.has(path)) continue;
     if (mergedReceipts.has(path)) throw new Error(`debt receipt already exists on main: ${path}`);
+    addedReceipts.push([path, receipt]);
     // Bootstrap only the debt already merged before receipt enforcement.
     if (path === "fork-features/size-exemptions/initial.json" && mergedReceipts.size === 0 && receipt.lines === mergedDebt) continue;
     addedDebt += receipt.lines;
@@ -151,6 +287,18 @@ try {
     && git("log", "-1", "--format=%H", main, "--", capabilityGrantPath) === "";
 
 
+  // Owner-approved once for PR #354's routing observation.
+  const routingGrantPath = "fork-features/size-exemptions/rc-356-difficulty-routing.json";
+  const routingGrant = receipts.get(routingGrantPath);
+  const rc356Receipt = routingGrant && !originalReceipts.has(routingGrantPath) && !mergedReceipts.has(routingGrantPath)
+    && routingGrant.approval === "01a2bc32-0126-73b6-b182-4fe786a000a5"
+    && routingGrant.lines === debtIncrease && addedDebt === routingGrant.lines && size > 0 && size <= 300
+    && git("log", "-1", "--full-history", "--format=%H", main, "--", routingGrantPath) === "";
+  const routingPR = rc356Receipt && process.env.GITHUB_EVENT_PATH
+    ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).pull_request
+    : null;
+  const rc356Once = routingPR?.number === 354 && routingPR.base?.ref === "main";
+
   // Main must receive this policy before PR #414 can spend its grant.
   const questionGrantPath = "fork-features/size-exemptions/rc-1037-question-card-quality.json";
   const questionGrant = receipts.get(questionGrantPath);
@@ -170,13 +318,142 @@ try {
     && discordGrant.lines <= 3700 && size > 0 && size <= 3700 && addedDebt === discordGrant.lines
     && git("log", "-1", "--format=%H", main, "--", discordGrantPath) === "";
 
-  if (size > 300 || (size > 0 && projected > limit)) {
+  // Bind this grant to the Slice 1 branch and its PR before checking the normal exemptions.
+  const slice1Path = "fork-features/size-exemptions/rc-422-model-connections-slice-1.json";
+  const slice1Approval = "01a2bc52-e66c-76f2-a2e0-b9b5be84e93e";
+  const slice1Title = "feat(connections): add model connections for Claude runs (RC-422) [squash]";
+  const slice1Grant = addedReceipts.find(([path, receipt]) => path === slice1Path || receipt.approval === slice1Approval);
+  if (process.env.PR_TITLE === slice1Title && size > 0 && !slice1Grant) {
+    throw new Error("RC-422 Slice 1 requires its approved debt receipt");
+  }
+  if (slice1Grant) {
+    const [path, receipt] = slice1Grant;
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (process.env.PR_TITLE !== slice1Title || pr?.base?.ref !== "main" ||
+        pr.head?.ref !== "agent/devpool/rc-422-model-connections-slice-1" ||
+        pr.head.repo?.full_name !== "cheese-work/re-multica" ||
+        !Number.isSafeInteger(pr.number) || pr.number <= 0 || receipt.pr !== pr.number) {
+      throw new Error("RC-422 grant requires the matching Slice 1 PR into main");
+    }
+    if (path !== slice1Path || receipt.approval !== slice1Approval || addedReceipts.length !== 1 ||
+        receipt.lines !== debtIncrease || size <= 0 || size > 3000 || changed) {
+      throw new Error("RC-422 requires one approved receipt for the measured debt and 1–3,000 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", slice1Path)) {
+      throw new Error("RC-422 grant is already spent");
+    }
+  }
+
+  // Main must receive this policy before the Pull requests feature can spend it.
+  const pullRequestsGrantPath = "fork-features/size-exemptions/rc-1058-pull-requests.json";
+  const pullRequestsGrant = addedReceipts.find(([path]) => path === pullRequestsGrantPath)?.[1];
+  if (pullRequestsGrant) {
+    const title = /^feat\(pull-requests\): .+ \(RC-1058\)(?: \[(?:squash|merge)\])?$/;
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    // Different PR numbers in the same receipt path force concurrent grants to conflict.
+    if (!title.test(process.env.PR_TITLE ?? "") || pr?.base?.ref !== "main" ||
+        !Number.isSafeInteger(pr.number) || pr.number <= 0 || pullRequestsGrant.pr !== pr.number) {
+      throw new Error("RC-1058 receipt requires a matching Pull requests PR into main");
+    }
+    if (pullRequestsGrant.approval !== "01a2bc3c-2ce0-74f2-a9de-23d8ed99280d" ||
+        addedReceipts.length !== 1 || pullRequestsGrant.lines !== debtIncrease || size <= 0 || size > 1000) {
+      throw new Error("RC-1058 requires one approved receipt for the measured debt and 1–1,000 net production lines");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", pullRequestsGrantPath)) {
+      throw new Error("RC-1058 grant is already spent");
+    }
+  }
+
+  // Only the approved workspace dashboard PR can claim this receipt.
+  const dashboardGrantPath = "fork-features/size-exemptions/rc-661-workspace-dashboard.json";
+  const dashboardGrant = addedReceipts.find(([path]) => path === dashboardGrantPath)?.[1];
+  if (dashboardGrant) {
+    const title = /^feat\(dashboards\): .+ \(RC-661\)(?: \[(?:squash|merge)\])?$/;
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (!title.test(process.env.PR_TITLE ?? "") || pr?.number !== 235 || pr.base?.ref !== "main") {
+      throw new Error("RC-661 grant is restricted to dashboard PR #235 into main");
+    }
+    if (dashboardGrant.approval !== "01a2bc4a-df99-77ba-9fdc-3093b6d807bf" ||
+        addedReceipts.length !== 1 || dashboardGrant.lines !== debtIncrease || size <= 0 || size > 300 || changed) {
+      throw new Error("RC-661 requires one approved receipt for the measured debt and 1–300 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", dashboardGrantPath)) {
+      throw new Error("RC-661 grant is already spent");
+    }
+    console.log("RC-661 one-time owner-approved workspace dashboard receipt (300-line maximum); independent review required.");
+  }
+
+  const sandboxVisibilityPath = "fork-features/size-exemptions/rc-719-sandbox-visibility.json";
+  const sandboxHistoryPath = "fork-features/size-exemptions/rc-719-run-history.json";
+  const sandboxApproval = "01a2bd62-8615-7472-bfb4-41f0714d0cba";
+  const sandboxGrant = addedReceipts.find(([path, receipt]) =>
+    path === sandboxVisibilityPath || path === sandboxHistoryPath || receipt.approval === sandboxApproval);
+  if (sandboxGrant) {
+    const [path, receipt] = sandboxGrant;
+    const repo = "cheese-work/re-multica";
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (pr?.base?.ref !== "main" || pr.base.repo?.full_name !== repo || pr.head?.repo?.full_name !== repo ||
+        !Number.isSafeInteger(pr.number) || pr.number <= 0 || receipt.pr !== pr.number) {
+      throw new Error("RC-719 grant requires the matching same-repository PR into main");
+    }
+    const title = process.env.PR_TITLE;
+    const visibility = path === sandboxVisibilityPath && pr.number === 441 &&
+      title === "feat(runtimes): show sandbox state (RC-719) [squash]";
+    // The history PR is opened after the launcher is ready, so reserve its branch in advance.
+    const history = path === sandboxHistoryPath && pr.number !== 441 &&
+      pr.head.ref === "agent/devpool/rc-719-run-history" &&
+      title === "feat(runtimes): show sandbox launch history (RC-719) [squash]";
+    if (!visibility && !history) throw new Error("RC-719 grant is restricted to #441 and the run-history PR");
+    if (receipt.approval !== sandboxApproval || addedReceipts.length !== 1 ||
+        receipt.lines !== debtIncrease || size <= 0 || size > 300 || changed) {
+      throw new Error("RC-719 requires one approved receipt for the measured debt and 1–300 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", path)) {
+      throw new Error("RC-719 grant for this PR is already spent");
+    }
+  }
+
+  // Owner-approved once for PR #393's simbox checkout guard. Any other PR adding
+  // this receipt fails here: an ordinary exemption would otherwise spend the grant.
+  const simboxGrantPath = "fork-features/size-exemptions/rc-971-simbox-guard.json";
+  const simboxGrant = addedReceipts.find(([path]) => path === simboxGrantPath)?.[1];
+  if (simboxGrant) {
+    const title = /^feat\(guards\): .+ \(RC-971\)(?: \[(?:squash|merge)\])?$/;
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (!title.test(process.env.PR_TITLE ?? "") || pr?.number !== 393 || pr.base?.ref !== "main") {
+      throw new Error("RC-971 grant is restricted to simbox guard PR #393 into main");
+    }
+    if (simboxGrant.approval !== "01a2bd7b-c01a-731c-a46b-bc14c0aa12cb" ||
+        addedReceipts.length !== 1 || simboxGrant.lines !== debtIncrease || size <= 0 || size > 21 || changed) {
+      throw new Error("RC-971 requires one approved receipt for the measured debt and 1–21 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", simboxGrantPath)) {
+      throw new Error("RC-971 grant is already spent");
+    }
+  }
+
+  const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
+  const rc1114Grant = customRolesGrant({ main, ancestor, head, addedReceipts, size, debtIncrease, changed });
+  if (slice1Grant) {
+    console.log("RC-422 one-time owner-approved model connections Slice 1 receipt (3,000-line maximum); independent review required.");
+  } else if (sandboxGrant) {
+    console.log("RC-719 one-time owner-approved receipt for this PR (300-line maximum); independent review required.");
+  } else if (simboxGrant) {
+    console.log("RC-971 one-time owner-approved PR #393 receipt (21-line maximum); independent review required.");
+  } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant && !rc1114Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
+    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && !dashboardGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    if (rc1037Once) {
+    if (pullRequestsGrant) console.log("RC-1058 one-time owner-approved Pull requests receipt (1,000-line maximum); independent review required.");
+    else if (rc356Once) console.log("RC-356 one-time owner-approved PR #354 receipt (300-line maximum); independent review required.");
+    else if (rc1037Once) {
       const eventPath = process.env.GITHUB_EVENT_PATH;
       if (eventPath && JSON.parse(readFileSync(eventPath, "utf8")).pull_request?.number !== 414) {
         throw new Error("RC-1037 grant is restricted to GitHub PR #414");
@@ -186,7 +463,7 @@ try {
     else if (rc774Once) console.log("RC-774 one-time owner-approved PR #316 receipt (230-line maximum); independent review required.");
     else if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (750-line maximum); independent review required.");
     else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
-    else console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
+    else if (!dashboardGrant) console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
   if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
 } catch (error) {

@@ -36,7 +36,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { V1_SIDEBAR_AGENTS_ENABLED, getV1LatestChatByAgent } from "@multica/core/navigation";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
@@ -75,6 +75,7 @@ import {
   type CollectionSort,
 } from "../../layout/collection-list";
 import { AgentRowActions } from "./agent-row-actions";
+import { AgentSandboxReading } from "./agent-sandbox-reading";
 import { AgentSetupChecklist } from "./agent-setup-checklist";
 import {
   AgentListFilterMenu,
@@ -231,8 +232,10 @@ function NameCell({
   row,
   names,
   showYouTag,
+  runtimes,
 }: {
   row: AgentListRow;
+  runtimes: ReadonlyMap<string, AgentRuntime>;
   names: RuntimeNames;
   showYouTag: boolean;
 }) {
@@ -240,7 +243,7 @@ function NameCell({
   const place = useDescribeRuntimePlace()(row.agent, names);
   const { t } = useT("agents");
   const { agent, isOwnedByMe } = row;
-  // Tool only: the machine would push the state off a phone's second line.
+  // Give the sandbox reading first use of the second line on phones.
   const here = names.get(agent.runtime_id);
   const phoneLine = isAgentRuntimeBound(agent)
     ? [here && providerDisplayName(here.provider), place?.note].filter(Boolean).join(" · ")
@@ -262,9 +265,7 @@ function NameCell({
       title={
         <span className="flex min-w-0 flex-col leading-4">
           <span className="truncate">{agent.name}</span>
-          {phoneLine && (
-            <span className="truncate text-caption font-normal text-muted-foreground @2xl:hidden" title={phoneLine}>{phoneLine}</span>
-          )}
+          <AgentSandboxReading agent={agent} runtimes={runtimes} phoneContext={phoneLine} />
         </span>
       }
       muted={isArchived}
@@ -506,6 +507,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const { t } = useT("agents");
   const locale = useLocale();
   const wsId = useWorkspaceId();
+  const canCreate = useCurrentWorkspace()?.action_access?.create_agent !== false;
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const currentUser = useAuthStore((s) => s.user);
@@ -521,7 +523,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     refetch: refetchList,
   } = useQuery(agentListOptions(wsId));
   const { data: runtimes = [], isSuccess: runtimesLoaded } = useQuery(
-    runtimeListOptions(wsId),
+    { ...runtimeListOptions(wsId), refetchInterval: 30_000 },
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: runCountsRaw = [], isPending: runCountsPending } = useQuery(
@@ -716,7 +718,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         header: t(($) => $.columns.agent),
         sortKey: "name",
         cell: (row) => (
-          <NameCell row={row} names={names} showYouTag={scope !== "mine"} />
+          <NameCell row={row} names={names} runtimes={runtimesById} showYouTag={scope !== "mine"} />
         ),
       },
       {
@@ -807,7 +809,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           ]
         : []),
     ],
-    [t, locale, starsEnabled, scope, wsId, latestChatByAgent, names, statusColumnHidden],
+    [t, locale, starsEnabled, scope, wsId, latestChatByAgent, names, runtimesById, statusColumnHidden],
   );
 
   const sort: CollectionSort = {
@@ -896,10 +898,9 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
               onToggleColumn={(key) => toggleColumn(key as AgentColumnKey)}
               sort={sort}
             />
-            <CollectionCreateButton
-              label={t(($) => $.page.new_agent)}
-              onClick={openCreate}
-            />
+            {canCreate && (
+              <CollectionCreateButton label={t(($) => $.page.new_agent)} onClick={openCreate} />
+            )}
           </>
         }
       />
@@ -908,7 +909,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         <ListError listError={listError} onRetry={() => refetchList()} />
       ) : showEmpty ? (
         <AgentsIntro
-          onCreate={openCreate}
+          onCreate={canCreate ? openCreate : undefined}
           checklist={
             runtimesLoaded ? (
               <AgentSetupChecklist

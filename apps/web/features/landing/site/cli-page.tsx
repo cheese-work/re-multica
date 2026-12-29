@@ -1,5 +1,6 @@
 "use client";
 
+import { CLI_INSTALL_COMMANDS } from "@multica/views/common/cli-install-command";
 import { ArrowUpRight } from "@multica/ui/icons";
 import { docsHrefForLocale, useLocale } from "../i18n";
 import { ActionLink, Container, Section, SectionHeader } from "./primitives";
@@ -58,11 +59,10 @@ function Hero() {
 const INSTALL: { title: string; body: string; code: CodeVariant[] }[] = [
   {
     title: "Install it",
-    body: "One line in a terminal on macOS and Linux, or in PowerShell on Windows. Homebrew works too.",
+    body: "One line in a terminal on macOS and Linux, or in PowerShell on Windows.",
     code: [
-      { label: "macOS / Linux", code: "curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash" },
-      { label: "Windows", code: "irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex" },
-      { label: "Homebrew", code: "brew install multica-ai/tap/multica" },
+      { label: "macOS / Linux", code: CLI_INSTALL_COMMANDS.macosLinux },
+      { label: "Windows", code: CLI_INSTALL_COMMANDS.windows },
     ],
   },
   {

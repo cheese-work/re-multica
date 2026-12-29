@@ -19,10 +19,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 const guardProfile = "daemon-concurrency-guard"
@@ -53,12 +55,13 @@ func TestPersonChangesDaemonTaskLimit(t *testing.T) {
 	agentToken := mintAgentTaskToken(t, agentID, taskID, testUserID)
 
 	var pat struct {
-		ID    string `json:"id"`
-		Token string `json:"token"`
+		ID          string `json:"id"`
+		Token       string `json:"token"`
+		WorkspaceID string `json:"workspace_id"`
 	}
-	status, raw := call(t, testServer.URL, testToken, http.MethodPost, "/api/tokens", `{"name":"daemon concurrency guard","expires_in_days":1}`)
-	if err := json.Unmarshal(raw, &pat); err != nil || pat.Token == "" {
-		t.Fatalf("create daemon token: %d %s", status, raw)
+	status, raw := call(t, testServer.URL, testToken, http.MethodPost, "/api/tokens", `{"name":"daemon concurrency guard","expires_in_days":1,"workspace_id":"`+testWorkspaceID+`"}`)
+	if err := json.Unmarshal(raw, &pat); err != nil || status != http.StatusCreated || pat.Token == "" || pat.WorkspaceID != testWorkspaceID {
+		t.Fatalf("create workspace token: status=%d, workspace=%q, error=%v", status, pat.WorkspaceID, err)
 	}
 	// New each run: the server remembers a daemon's previous boot for a while.
 	daemonID := uuid.NewString()
@@ -127,6 +130,56 @@ func TestPersonChangesDaemonTaskLimit(t *testing.T) {
 	_, slots = awaitDaemonSlots(t, fresh.URL, daemonID, func(daemonSlots) bool { return true })
 	if slots.Max != 24 || slots.PendingMax != 0 {
 		t.Fatalf("after reloading the profile: slots %+v, want 24 and nothing pending", slots)
+	}
+}
+
+func TestWorkspaceProfileClaimsTask(t *testing.T) {
+	ctx := t.Context()
+	fx := testutil.New(testPool, testWorkspaceID, testUserID)
+	token := mintScopedPATDirect(t, testUserID, []string{auth.PATScopeFull}, testWorkspaceID)
+	client := daemon.NewClient(testServer.URL)
+	client.SetToken(token)
+	t.Cleanup(client.CloseIdleConnections)
+
+	if status, _ := call(t, testServer.URL, token, http.MethodGet, "/api/me", ""); status != http.StatusOK {
+		t.Fatalf("verify profile: status = %d", status)
+	}
+	if _, err := client.RenewToken(ctx); err != nil {
+		t.Fatalf("renew profile: %v", err)
+	}
+	workspaces, err := client.ListWorkspaces(ctx)
+	if err != nil || len(workspaces) != 1 || workspaces[0].ID != testWorkspaceID {
+		t.Fatalf("list daemon workspaces: count = %d, error = %v", len(workspaces), err)
+	}
+	repos, err := client.GetWorkspaceRepos(ctx, testWorkspaceID)
+	if err != nil || repos.WorkspaceID != testWorkspaceID {
+		t.Fatalf("load workspace repositories: %v", err)
+	}
+
+	daemonID := uuid.NewString()
+	fx.Cleanup(t, "DELETE FROM agent_runtime WHERE daemon_id = $1", daemonID)
+	registration, err := client.Register(ctx, map[string]any{
+		"workspace_id": testWorkspaceID,
+		"daemon_id":    daemonID,
+		"runtimes":     []map[string]string{{"name": "Claude", "type": "claude"}},
+	})
+	if err != nil {
+		t.Fatalf("register runtime: %v", err)
+	}
+	if len(registration.Runtimes) != 1 {
+		t.Fatalf("registered %d runtimes, want 1", len(registration.Runtimes))
+	}
+
+	runtimeID := registration.Runtimes[0].ID
+	agentID := fx.Agent(t, "Workspace profile agent", runtimeID, testutil.Cols{"runtime_mode": "local"})
+	issueID := fx.Issue(t, "Workspace profile task", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
+	taskID := fx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID, "originator_user_id": testUserID, "accountable_user_id": testUserID})
+	tasks, err := client.ClaimTasks(ctx, daemonID, []string{runtimeID}, 1)
+	if err != nil {
+		t.Fatalf("claim task: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].ID != taskID || tasks[0].AuthToken == "" {
+		t.Fatalf("expected the queued task and its credential, got %d tasks", len(tasks))
 	}
 }
 

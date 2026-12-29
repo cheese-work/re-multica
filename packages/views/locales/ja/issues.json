@@ -828,6 +828,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "変更内容",
+      "weak_point": "弱点",
+      "permission_need": "権限が必要な理由",
+      "permission_risk": "権限に伴うリスク",
+      "without_permission": "権限なしで進める方法",
       "holds_step": "このステップだけが待機します: {{step}}",
       "multiple_hint": "複数選択できます。",
       "other": "その他",
@@ -1944,6 +1949,8 @@
       "select_step": "列を選択して、課題の引き継ぎ先を設定します。",
       "unsaved": "未保存の変更があります",
       "not_found": "このワークフローはもう存在しません。",
+      "back_to_list": "すべてのワークフロー",
+      "load_failed": "このワークフローを読み込めませんでした。",
       "default_note": "Default は、ワークフローを選んでいないプロジェクトと、プロジェクト外のビューで使うボードです。",
       "new_badge": "新規",
       "columns": "列",

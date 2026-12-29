@@ -145,7 +145,7 @@ func scanServerChecks(t *testing.T, root string, check func(string, int)) {
 					name = f.Sel.Name
 				}
 				switch name {
-				case "roleAllowed", "IsGuestRole", "IsManagerRole", "IsWorkspaceAdmin", "requireWorkspaceRole", "requireWorkspaceCapability", "resolveDeletionActor", "RequireWorkspaceRole", "RequireWorkspaceRoleFromURL":
+				case "roleAllowed", "IsGuestRole", "IsManagerRole", "IsWorkspaceAdmin", "requireWorkspaceRole", "requireWorkspaceCapability", "resolveDeletionActor", "RequireWorkspaceRole", "RequireWorkspaceRoleFromURL", "RequireWorkspaceCapability", "RequireWorkspaceCapabilityFromURL":
 					check(path, fset.Position(node.Pos()).Line)
 				}
 			}
@@ -218,8 +218,8 @@ func TestSquadScopes(t *testing.T) {
 	if Can("member", "squad.manage.any", r) {
 		t.Fatal("member can manage another creator's squad")
 	}
-	if !Can("member", "squad.create", r) {
-		t.Fatal("member cannot create a squad")
+	if Can("member", "squad.create", r) {
+		t.Fatal("member can create a squad")
 	}
 	if !Can("admin", "squad.manage.any", r) {
 		t.Fatal("legacy squad manager refused")

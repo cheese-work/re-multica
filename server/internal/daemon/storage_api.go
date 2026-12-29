@@ -143,6 +143,9 @@ func (d *Daemon) BuildStorageReport(ctx context.Context, opts StorageReportOptio
 			time.Now(),
 		)
 	}
+	managedCount, managedBytes := d.sweepManagedClaudeStores(ctx, true)
+	report.OrphanSessionCount += managedCount
+	report.OrphanSessionBytes += managedBytes
 	report.SafeReclaimableBytes = safeReclaimable + report.TrashSizeBytes + report.OrphanSessionBytes
 
 	d.storageCache.mu.Lock()
@@ -321,6 +324,14 @@ func (d *Daemon) CleanStorage(ctx context.Context, req StorageCleanRequest) (Sto
 				resp.TotalItems += trashCount
 				resp.TotalBytesReclaimed += trashBytes
 			}
+		}
+		if count, bytes := d.sweepManagedClaudeStores(ctx, req.DryRun); count > 0 {
+			resp.Items = append(resp.Items, StorageCleanItemResult{
+				Path: d.claudeStoreRoot(), Action: "prune_claude_sessions",
+				BytesReclaimed: bytes, Removed: !req.DryRun,
+			})
+			resp.TotalItems += count
+			resp.TotalBytesReclaimed += bytes
 		}
 		claudeDir := resolveDefaultClaudeConfigDir()
 		if claudeDir != "" && d.cfg.GCClaudeSessionTTL > 0 {

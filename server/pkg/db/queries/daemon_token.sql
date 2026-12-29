@@ -9,8 +9,20 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY
 RETURNING *;
 
 -- name: GetDaemonTokenByHash :one
-SELECT * FROM daemon_token
-WHERE token_hash = $1 AND expires_at > now();
+SELECT dt.* FROM daemon_token dt
+WHERE dt.token_hash = $1
+  AND dt.expires_at > now()
+  AND (
+    dt.purpose = 'standard'
+    OR (dt.purpose = 'pilot' AND EXISTS (
+        SELECT 1 FROM agent_runtime r
+        WHERE r.id = dt.pilot_runtime_id
+          AND r.workspace_id = dt.workspace_id
+          AND r.owner_id = dt.owner_id
+          AND r.daemon_id = dt.daemon_id
+          AND r.pilot_generation = dt.pilot_generation
+    ))
+  );
 
 -- name: DeleteDaemonTokensByWorkspaceAndDaemons :many
 -- Deletes every daemon_token row matching the (workspace_id, daemon_id)

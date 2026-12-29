@@ -319,7 +319,7 @@ func (d *Daemon) sendWSHeartbeats(ctx context.Context, runtimeIDs []string, writ
 		}
 		frame, err := json.Marshal(protocol.Message{
 			Type:    protocol.EventDaemonHeartbeat,
-			Payload: marshalRaw(protocol.DaemonHeartbeatRequestPayload{RestartInstance: d.restartInstance(), RuntimeID: rid, ProviderHold: &protocol.ProviderHoldReport{Since: d.providerHoldSince(rid)}, SupportsBatchImport: true, SupportsQueuedUpdate: true, Resources: d.client.takeResources()}),
+			Payload: marshalRaw(protocol.DaemonHeartbeatRequestPayload{RestartInstance: d.restartInstance(), RuntimeID: rid, Sandbox: d.runtimeSandboxReport(rid), ProviderHold: &protocol.ProviderHoldReport{Since: d.providerHoldSince(rid)}, SupportsBatchImport: true, SupportsQueuedUpdate: true, Resources: d.client.takeResources()}),
 		})
 		if err != nil {
 			d.logger.Debug("ws heartbeat marshal failed", "error", err, "runtime_id", rid)
@@ -377,6 +377,8 @@ func (d *Daemon) handleWSHeartbeatAckForConnection(ctx context.Context, ack *Hea
 			d.wsRPC.markTaskTerminalHintsSupported(wsRPCGeneration)
 		case protocol.DaemonCapabilityTaskCheckV1:
 			d.wsRPC.markTaskCheckSupported(wsRPCGeneration)
+		case protocol.DaemonCapabilityLocalPRHintV1:
+			d.wsRPC.markLocalPRHintsSupported(wsRPCGeneration)
 		}
 	}
 	d.recordWSHeartbeatAck(ack.RuntimeID)
@@ -452,6 +454,13 @@ func (d *Daemon) readTaskWakeupMessagesForConnection(conn *websocket.Conn, taskW
 			if d.workspaceChanges != nil {
 				d.workspaceChanges.broadcast()
 			}
+		case protocol.EventDaemonLocalPRsChanged:
+			var payload protocol.LocalPRsChangedPayload
+			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+				d.logger.Debug("local PRs hint websocket invalid payload", "error", err)
+				continue
+			}
+			d.resetLocalPRBackoff(payload.WorkspaceID)
 		case protocol.EventDaemonPendingWork:
 			var payload protocol.PendingWorkPayload
 			if err := json.Unmarshal(msg.Payload, &payload); err != nil {

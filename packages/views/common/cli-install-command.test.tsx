@@ -31,9 +31,7 @@ describe("CliInstallCommand", () => {
       "aria-selected",
       "true",
     );
-    expect(
-      screen.getByText(CLI_INSTALL_COMMANDS.macosLinux),
-    ).toBeInTheDocument();
+    expect(screen.getByText(CLI_INSTALL_COMMANDS.macosLinux)).toBeInTheDocument();
     expect(screen.queryByText(CLI_INSTALL_COMMANDS.windows)).toBeNull();
   });
 

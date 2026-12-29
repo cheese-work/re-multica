@@ -63,7 +63,7 @@ import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-editor";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
-import { DaemonSlotsField } from "./runtime-daemon-slots";
+import { useDaemonCapWarning } from "./runtime-daemon-slots";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { runtimeRowLabel } from "./runtime-machines";
 import {
@@ -418,6 +418,7 @@ function RuntimeProperties({
   const { t: tLayout } = useT("layout");
   const healthLabel = useHealthLabel();
   const daemonShort = shortDaemonId(runtime.daemon_id);
+  const capWarning = useDaemonCapWarning(runtime);
 
   return (
     <div className="space-y-5">
@@ -493,8 +494,7 @@ function RuntimeProperties({
       <ObjectPanelSection title={t(($) => $.detail.concurrency_title)}>
         <div className="pr-0.5 pt-1">
           <RuntimeConcurrencyField runtime={runtime} canEdit={canEditRuntime} />
-          {/* Owner only, like sharing: the limit belongs to the machine. */}
-          <DaemonSlotsField runtime={runtime} canEdit={canEditVisibility} />
+          {capWarning && <p role="alert" className="mt-1 text-caption text-warning">{capWarning}</p>}
         </div>
       </ObjectPanelSection>
     </div>

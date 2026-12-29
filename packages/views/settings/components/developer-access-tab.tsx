@@ -1,5 +1,7 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useT } from "../../i18n";
@@ -25,6 +27,8 @@ export function DeveloperAccessTab() {
   const workspace = useCurrentWorkspace();
   const { role } = useCurrentMember(workspace?.id ?? "");
   const navigation = useNavigation();
+  const { data: workspaces } = useQuery(workspaceListOptions());
+  const canCreateToken = !workspaces?.length || workspaces.some((item) => item.action_access?.create_token !== false);
   const hasWorkspace = Boolean(workspace);
   const allowedViews = visibleDeveloperAccessViews(role, hasWorkspace);
   const view = resolveDeveloperAccessView(navigation.searchParams, {
@@ -67,9 +71,9 @@ export function DeveloperAccessTab() {
           />
         ) : null}
         {view === "tokens" ? (
-          <TokensTab embedded />
+          <TokensTab embedded canCreateToken={canCreateToken} />
         ) : (
-          <MulticaMcpTab embeddedView={view === "logs" ? "logs" : "connect"} />
+          <MulticaMcpTab embeddedView={view === "logs" ? "logs" : "connect"} canCreateToken={canCreateToken} />
         )}
       </div>
     </SettingsTab>

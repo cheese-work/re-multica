@@ -1,4 +1,32 @@
 {
+  "model_connections": {
+    "key_saved": "Une clé est enregistrée.",
+    "key_replacement": "Remplacer la clé coupe l’accès au modèle pour les tâches en cours.",
+    "save_before_test": "Enregistrez vos modifications avant de tester.",
+    "saved": "Connexion enregistrée.",
+    "runtime_changed_off": "Environnement enregistré. Multica reste désactivé jusqu’à la réactivation de la connexion.",
+    "disable_impact": "Les tâches en cours perdront l’accès à la connexion aux modèles de Multica.",
+    "keep_enabled": "Garder active",
+    "confirm_disable": "Confirmer la désactivation",
+    "title": "Connexions aux modèles",
+    "loading": "Chargement de la connexion au modèle...",
+    "load_failed": "Impossible de charger les paramètres de connexion au modèle.",
+    "enabled": "Multica est la source par défaut de l’environnement Claude sélectionné.",
+    "disabled": "Claude utilise les identifiants de l’environnement d’exécution.",
+    "unavailable": "Les connexions aux modèles ne sont pas disponibles sur ce serveur.",
+    "runtime": "Environnement Claude",
+    "choose_runtime": "Choisir un environnement inscrit",
+    "key": "Clé Sub2API",
+    "save": "Enregistrer",
+    "enable": "Utiliser par défaut",
+    "test": "Tester",
+    "disable": "Désactiver",
+    "save_failed": "Impossible d’enregistrer. Vérifiez la clé et l’inscription de l’environnement.",
+    "testing": "Test de la clé enregistrée...",
+    "test_failed": "Impossible d’accéder au modèle Claude configuré.",
+    "test_passed": "La connexion donne accès au modèle Claude configuré.",
+    "run_source": "Source du modèle : Multica"
+  },
   "issue_statuses": {
     "title": "États des tâches",
     "loading": "Chargement des états…",
@@ -1284,11 +1312,19 @@
     },
     "browser": {
       "label": "Notifications du navigateur",
-      "hint": "Autorisez ce navigateur à afficher des bannières pour les notifications de la boîte de réception et les réponses du chat.",
       "enable": "Activer",
-      "granted": "Ce navigateur peut afficher des bannières de notification.",
       "denied": "Bloqué par votre navigateur. Activez les notifications pour ce site dans ses réglages.",
-      "enabled_badge": "Activé"
+      "insecure": "Ouvrez ce site en HTTPS pour activer les notifications.",
+      "install": "Dans le menu de partage, choisissez « Sur l’écran d’accueil », puis ouvrez Multica depuis cette icône pour activer les notifications.",
+      "unsupported": "Essayez un navigateur compatible avec les notifications.",
+      "permission": "Recevoir les notifications tant que la page reste connectée.",
+      "online": "Uniquement quand la page est connectée. Le push est indisponible sur ce site ou ce navigateur.",
+      "available": "Recevez des notifications même après avoir fermé la page.",
+      "active": "Push activé. Vous pouvez fermer la page.",
+      "failed": "Échec de la mise à jour. Vérifiez votre connexion et réessayez.",
+      "start": "Activer le push",
+      "stop": "Couper le push",
+      "retry": "Réessayer"
     }
   },
   "tokens": {

@@ -83,6 +83,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a strong random value — generate one with 'openssl rand -hex 32'}
       MULTICA_VERIFICATION_CODE_SECRET: ${MULTICA_VERIFICATION_CODE_SECRET:-}
       MULTICA_DATA_KEY_KMS_KEY_ID: ${MULTICA_DATA_KEY_KMS_KEY_ID:-}
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_CONTACT: ${WEB_PUSH_CONTACT:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
@@ -102,6 +104,7 @@ services:
       S3_REGION: ${S3_REGION:-us-west-2}
       AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL:-}
       S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-}
+      S3_PRESERVE_LOCAL_URLS: ${S3_PRESERVE_LOCAL_URLS:-false}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       ATTACHMENT_DOWNLOAD_MODE: ${ATTACHMENT_DOWNLOAD_MODE:-auto}
@@ -181,7 +184,9 @@ services:
       MULTICA_TRUSTED_PROXIES: ${MULTICA_TRUSTED_PROXIES:-}
       # Deprecated alias of MULTICA_TRUSTED_PROXIES, still honored.
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-}
-      # Hourly API request limits, leaky bucket (needs REDIS_URL). Empty or 0
+      # Optional Redis connection for REST rate limits. Defaults to REDIS_URL.
+      RATE_LIMIT_API_REDIS_URL: ${RATE_LIMIT_API_REDIS_URL:-}
+      # Hourly API request limits, leaky bucket (needs Redis). Empty or 0
       # = unlimited; see .env.example for what each one counts.
       RATE_LIMIT_API_PAT_PER_HOUR: ${RATE_LIMIT_API_PAT_PER_HOUR:-}
       RATE_LIMIT_API_PAT_UNIT_BYTES: ${RATE_LIMIT_API_PAT_UNIT_BYTES:-}

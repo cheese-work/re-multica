@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-func TestFuzzyCommentIndexPreservesResults(t *testing.T) {
+func TestStoredFuzzyCommentsPreserveResults(t *testing.T) {
 	a := dbfx.Issue(t, "plain index holder")
 	b := dbfx.Issue(t, "other index holder")
 	dbfx.Comment(t, a, "kiểm thử hồi quy giao diện")
@@ -34,11 +34,11 @@ func TestFuzzyCommentIndexPreservesResults(t *testing.T) {
     FROM comment c JOIN issue i ON i.id=c.issue_id WHERE %s
     AND %s >= 0.4 ORDER BY i.id, score DESC, comment_id
    )`, fuzzyScore("c.content"), scope, fuzzyScore("c.content")) + tail
-			got, err := readIssueSearchResults(context.Background(), testPool, 10*time.Second, sql, args)
+			got, err := readIssueSearchResults(context.Background(), testPool, 10*time.Second, sql, args, true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := readIssueSearchResults(context.Background(), testPool, 10*time.Second, old, args)
+			want, err := readIssueSearchResults(context.Background(), testPool, 10*time.Second, old, args, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,5 +80,30 @@ func TestSearchCommentProbeDoesNotLimitResults(t *testing.T) {
 	got := runBuiltSearchForParity(t, token, true, nil, 100, 20)
 	if len(got) != 60 {
 		t.Fatalf("offset=20 got=%d want=60", len(got))
+	}
+}
+
+func TestStoredCommentFoldTracksWrites(t *testing.T) {
+	id := dbfx.Issue(t, "fold maintenance holder")
+	commentID := dbfx.Comment(t, id, "Tìm kiếm lần đầu")
+	assertFold := func(want string) {
+		t.Helper()
+		var got string
+		err := testPool.QueryRow(t.Context(),
+			"SELECT folded_content FROM comment_search_body WHERE comment_id = $1 AND workspace_id = $2",
+			commentID, testWorkspaceID).Scan(&got)
+		if err != nil || got != want {
+			t.Fatalf("stored fold = %q, %v; want %q", got, err, want)
+		}
+	}
+	assertFold("tim kiem lan dau")
+	dbfx.Exec(t, "UPDATE comment SET content = 'Đã cập nhật' WHERE id = $1", commentID)
+	assertFold("da cap nhat")
+	dbfx.Exec(t, "DELETE FROM comment WHERE id = $1", commentID)
+	var remaining bool
+	err := testPool.QueryRow(t.Context(),
+		"SELECT EXISTS (SELECT 1 FROM comment_search_body WHERE comment_id = $1)", commentID).Scan(&remaining)
+	if err != nil || remaining {
+		t.Fatalf("deleted comment has stored fold = %t, %v", remaining, err)
 	}
 }

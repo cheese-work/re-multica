@@ -46,17 +46,13 @@ WHERE user_id = $1 AND workspace_id = $2
   AND role IN ('owner', 'admin', 'member', 'guest');
 
 -- name: GetRealtimeMemberships :many
-SELECT m.user_id, m.workspace_id
+SELECT m.user_id, m.workspace_id, m.role
 FROM member m
 JOIN (
     SELECT unnest(sqlc.arg(user_ids)::uuid[]) AS user_id,
            unnest(sqlc.arg(workspace_ids)::uuid[]) AS workspace_id
 ) AS requested
-    ON m.user_id = requested.user_id AND m.workspace_id = requested.workspace_id
--- Guests (MUL-9420) get no realtime stream: workspace fanout is not narrowed
--- to their projects, so a socket that becomes a guest's is closed. Neither
--- does a role this build does not know (see GetMemberByUserAndWorkspace).
-WHERE m.role IN ('owner', 'admin', 'member');
+    ON m.user_id = requested.user_id AND m.workspace_id = requested.workspace_id;
 
 -- name: CreateMember :one
 -- Every way into a workspace ends here. A workspace an account deletion is

@@ -42,7 +42,7 @@ func newAgent(t *testing.T) *agent {
 		"ProgramArguments":     []string{pinned, "daemon", "update-guard", "--journal", root, "--live", live, "--", live, "daemon", "start", "--foreground"},
 		"EnvironmentVariables": map[string]string{"MULTICA_DAEMON_UPDATE_JOURNAL": root},
 	}
-	a.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root}
+	a.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root, "update_work_settled": true}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(a.health)
 	}))

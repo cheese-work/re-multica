@@ -195,3 +195,16 @@ func TestCIWaitHookWholeSuites(t *testing.T) {
 	t.Setenv(cli.TaskConfigRootEnv, "")
 	assertHookDenies(t, runCIWaitHook(t, bashHookInput("go test ./...")), false)
 }
+
+func TestCIWaitHookEnvDump(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	assertEnvDump := func(command string, deny bool) {
+		t.Helper()
+		out := runCIWaitHook(t, bashHookInput(command))
+		if strings.Contains(out, `"permissionDecision":"deny"`) != deny {
+			t.Errorf("hook answered %q for %q, want deny %v", out, command, deny)
+		}
+	}
+	assertEnvDump("podman inspect backend | cut -d= -f1", true)
+	assertEnvDump("podman inspect --format '{{.State.Status}}' backend", false)
+}

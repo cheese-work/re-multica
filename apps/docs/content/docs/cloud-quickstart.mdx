@@ -32,7 +32,7 @@ Agents execute work on the computers you connect. Open **Runtimes** under **Team
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH:$HOME/.local/bin"
 multica setup
 ```
 
@@ -48,6 +48,8 @@ multica setup
 </Tabs>
 
 `multica setup` opens a browser to complete sign-in, then leaves the daemon running in the background. Once the daemon is online, the dialog usually detects the computer within a minute.
+
+If the terminal cannot find `multica` after installing, run the `export PATH` command the script printed, then run `multica setup` again.
 
 If the computer has no browser, use `multica setup --remote` for the second command. Open the printed URL on another device, approve sign-in, and paste the one-time code into the original terminal.
 

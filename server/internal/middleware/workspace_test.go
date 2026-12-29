@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -211,10 +212,10 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 		t.Fatalf("insert member: %v", err)
 	}
 
-	gate := RequireWorkspaceRole(queries, "owner", "admin")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	gate := RequireWorkspaceCapability(queries, capability.BillingManage)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("capped credential must not pass an owner/admin gate")
 	}))
-	call := func(machine bool) *httptest.ResponseRecorder {
+	call := func(gate http.Handler, machine bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/anything", nil)
 		req.Header.Set("X-User-ID", userID)
 		req.Header.Set("X-Workspace-ID", workspaceID)
@@ -229,7 +230,14 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 		return w
 	}
 
-	w := call(true)
+	emptyGate := RequireWorkspaceCapability(queries, "")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("an empty required capability must be refused")
+	}))
+	if w := call(emptyGate, false); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "insufficient permissions") {
+		t.Fatalf("empty required capability = %d %s, want 403 insufficient permissions", w.Code, w.Body.String())
+	}
+
+	w := call(gate, true)
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "limited to the member role") ||
 		!strings.Contains(w.Body.String(), "owner or admin") {
 		t.Fatalf("capped refusal = %d %s, want 403 naming the cap and the required roles", w.Code, w.Body.String())
@@ -238,7 +246,30 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE member SET role = 'member' WHERE user_id = $1`, userID); err != nil {
 		t.Fatalf("demote member: %v", err)
 	}
-	if w := call(false); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "insufficient permissions") {
+	if w := call(gate, false); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "insufficient permissions") {
 		t.Fatalf("own-role refusal = %d %s, want the plain insufficient permissions", w.Code, w.Body.String())
+	}
+}
+
+func TestWorkspaceMiddlewareMissingURLParam(t *testing.T) {
+	for _, gate := range []struct {
+		name string
+		wrap func(http.Handler) http.Handler
+	}{
+		{"member", RequireWorkspaceMemberFromURL(nil, "id")},
+		{"role", RequireWorkspaceCapabilityFromURL(nil, "id", capability.WorkspaceUpdate)},
+	} {
+		t.Run(gate.name, func(t *testing.T) {
+			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Fatal("the handler ran without a workspace URL parameter")
+			})
+			req := httptest.NewRequest(http.MethodGet, "/api/workspaces", nil)
+			req.Header.Set("X-Workspace-ID", "00000000-0000-0000-0000-000000000001")
+			response := httptest.NewRecorder()
+			gate.wrap(next).ServeHTTP(response, req)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "workspace_id or workspace_slug is required") {
+				t.Fatalf("missing workspace parameter = %d %s, want 400", response.Code, response.Body.String())
+			}
+		})
 	}
 }

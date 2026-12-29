@@ -253,7 +253,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return written{}, err
 		}
-		if payload.Scope != nil && (len(answers) > 0 || note != "") {
+		if payload.Scope != nil && len(answers) > 0 {
 			if err := q.CreateConfirmedAnswer(r.Context(), db.CreateConfirmedAnswerParams{
 				WorkspaceID:     issue.WorkspaceID,
 				ScopeRepo:       payload.Scope.Repo,
