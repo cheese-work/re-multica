@@ -5876,7 +5876,7 @@ export const SkillImportExistingSkillSchema = z.object({
 export const SkillImportResultSchema = z.object({
   status: z.string().default("failed"),
   reason: z.string().optional().default(""),
-  skill: SkillSchema.optional(),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
   existing_skill: SkillImportExistingSkillSchema.optional(),
 }).loose();
 

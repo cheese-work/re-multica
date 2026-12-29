@@ -386,7 +386,27 @@ func (h *Handler) writeSkillMutationResponse(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, status, resp)
 		return
 	}
-	writeJSON(w, status, map[string]any{"id": resp.ID, "revision": resp.Revision})
+	writeJSON(w, status, skillWriteReceipt(resp))
+}
+
+func skillWriteReceipt(skill SkillWithFilesResponse) map[string]any {
+	return map[string]any{"id": skill.ID, "revision": skill.Revision}
+}
+
+func (h *Handler) writeSkillImportResult(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, status int, result SkillImportResult) {
+	if h.canReadSkillSetup(r, workspaceID) {
+		writeJSON(w, status, result)
+		return
+	}
+	result.ExistingSkill = nil
+	var skill map[string]any
+	if result.Skill != nil {
+		skill = skillWriteReceipt(*result.Skill)
+	}
+	writeJSON(w, status, struct {
+		SkillImportResult
+		Skill map[string]any `json:"skill,omitempty"`
+	}{result, skill})
 }
 
 // RequireSkillRead uses the effective membership resolved by the workspace
