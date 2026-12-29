@@ -190,3 +190,91 @@ func TestIssueQuestionLifecycleConcurrentCloses(t *testing.T) {
 		t.Fatal("card must reopen after concurrent closes")
 	}
 }
+
+func TestQuestionAskedAfterIssueCloses(t *testing.T) {
+	dbfx.Exec(t, "INSERT INTO issue_status (workspace_id,key,name,category,color,position) VALUES ($1,'rc1118_closed','Closed','closed','#888888',99)", testWorkspaceID)
+	dbfx.Cleanup(t, "DELETE FROM issue_status WHERE workspace_id=$1 AND key='rc1118_closed'", testWorkspaceID)
+	for _, status := range []string{"done", "cancelled", "rc1118_closed"} {
+		t.Run(status, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+			dbfx.Exec(t, "UPDATE issue SET status=$2 WHERE id=$1", f.issueID, status)
+
+			question := askExportQuestion(t, f)
+			if !question.QuestionClosedByIssue || question.QuestionDismissed {
+				t.Fatal("a new question on a closed issue must be system-closed")
+			}
+			if got := issueStatusOf(t, f.issueID); got != status {
+				t.Fatalf("issue status = %q, want %q", got, status)
+			}
+			assertQuestionReopensWithIssue(t, f.issueID, question.ID)
+		})
+	}
+}
+
+func TestAnswerRemovalAfterIssueCloses(t *testing.T) {
+	for _, mode := range []string{"delete", "withdraw"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+			dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE issue_id = $1", f.issueID)
+			question := askExportQuestion(t, f)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", f.taskID)
+
+			var answered AnswerCommentQuestionResponse
+			answerExportQuestion(t, question.ID).Want(http.StatusCreated).JSON(&answered)
+			issue, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(f.issueID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Withdrawal runs with the state observed before the issue closed.
+			answer, err := testHandler.Queries.GetComment(t.Context(), parseUUID(answered.Answer.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", f.issueID)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='cancelled', completed_at=now() WHERE trigger_comment_id=$1", answer.ID)
+
+			// An answer can leave an archived reminder or, before its start
+			// succeeds, a reminder that has never been retired.
+			dbfx.Exec(t, "INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details, archived) VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text), $7)",
+				uuidToString(dbid.NewV7()), testWorkspaceID, testUserID, f.issueID, f.agentID, question.ID, mode == "delete")
+			if mode == "delete" {
+				req := newRequest(http.MethodDelete, "/api/comments/"+answered.Answer.ID, nil)
+				testutil.Call(t, testHandler.DeleteComment, withURLParam(req, "commentId", answered.Answer.ID)).Want(http.StatusNoContent)
+			} else if _, err := testHandler.withdrawQuestionAnswer(t.Context(), issue, questionAgent(t, f.agentID), answer, reparkGuard(t.Context(), issue, &parkedAgain{})); err != nil {
+				t.Fatal(err)
+			}
+
+			row, err := testHandler.Queries.GetComment(t.Context(), parseUUID(question.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !questionClosedByIssue(row) || row.QuestionAnswerCommentID.Valid {
+				t.Fatal("removing the answer must leave a system-closed question without an answer")
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM inbox_item WHERE issue_id=$1 AND type='agent_question' AND NOT archived", f.issueID); n != 0 {
+				t.Fatalf("a closed issue has %d active question reminders", n)
+			}
+			if got := issueStatusOf(t, f.issueID); got != "done" {
+				t.Fatalf("issue status = %q, want done", got)
+			}
+			assertQuestionReopensWithIssue(t, f.issueID, question.ID)
+			if n := dbfx.Count(t, "SELECT count(*) FROM inbox_item WHERE issue_id=$1 AND type='agent_question' AND NOT archived", f.issueID); n != 1 {
+				t.Fatalf("reopened issue has %d active question reminders, want 1", n)
+			}
+		})
+	}
+}
+
+func assertQuestionReopensWithIssue(t *testing.T, issueID, questionID string) {
+	t.Helper()
+	dbfx.Exec(t, "UPDATE issue SET status='in_progress' WHERE id=$1", issueID)
+	row, err := testHandler.Queries.GetComment(t.Context(), parseUUID(questionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.QuestionAnsweredAt.Valid || row.QuestionAnswerCommentID.Valid || questionClosedByIssue(row) {
+		t.Fatal("reopening the issue must restore its system-closed question")
+	}
+}

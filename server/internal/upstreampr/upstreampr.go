@@ -78,61 +78,7 @@ func Target(args []string, getenv func(string) string, current func() string) st
 		}
 		return current()
 	}
-	if len(args) == 0 || args[0] != "api" {
-		return ""
-	}
-	method, endpoint, hostname, params := "", "", "", false
-	for i := 1; i < len(args); i++ {
-		a := args[i]
-		name, v, hasValue := "", "", false
-		switch {
-		case a == "--":
-			if endpoint == "" && i+1 < len(args) {
-				endpoint = args[i+1]
-			}
-			i = len(args)
-			continue
-		case strings.HasPrefix(a, "--"):
-			name, v, hasValue = strings.Cut(a[2:], "=")
-		case len(a) > 1 && a[0] == '-':
-			// A cluster such as -iX: bools, then one value flag (rest or next).
-			for j := 1; j < len(a); j++ {
-				name = a[j : j+1]
-				rest := a[j+1:]
-				if _, ok := apiValueFlags[name]; ok {
-					v, hasValue = strings.TrimPrefix(rest, "="), rest != ""
-					break
-				}
-				if strings.HasPrefix(rest, "=") {
-					break // a bool with an explicit value
-				}
-			}
-		default:
-			if endpoint == "" {
-				endpoint = a
-			}
-			continue
-		}
-		long, takesValue := apiValueFlags[name]
-		if !takesValue {
-			continue
-		}
-		if !hasValue && i+1 < len(args) {
-			i++
-			v = args[i]
-		}
-		switch long {
-		case "method":
-			method = v
-		case "hostname":
-			hostname = v
-		case "field", "raw-field", "input":
-			params = true
-		}
-	}
-	if method == "" && params {
-		method = "POST"
-	}
+	method, endpoint, hostname := ParseAPI(args)
 	m := pullsEndpoint.FindStringSubmatch(endpoint)
 	if !strings.EqualFold(method, "POST") || m == nil {
 		return ""
@@ -220,4 +166,67 @@ func Check(target string, repos []string, ghHost string) error {
 		}
 	}
 	return nil
+}
+
+// ParseAPI returns the HTTP method, endpoint and host from a gh api invocation.
+func ParseAPI(args []string) (method, endpoint, hostname string) {
+	if len(args) == 0 || args[0] != "api" {
+		return "", "", ""
+	}
+	params := false
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		name, v, hasValue := "", "", false
+		switch {
+		case a == "--":
+			if endpoint == "" && i+1 < len(args) {
+				endpoint = args[i+1]
+			}
+			i = len(args)
+			continue
+		case strings.HasPrefix(a, "--"):
+			name, v, hasValue = strings.Cut(a[2:], "=")
+		case len(a) > 1 && a[0] == '-':
+			// A cluster such as -iX: bools, then one value flag (rest or next).
+			for j := 1; j < len(a); j++ {
+				name = a[j : j+1]
+				rest := a[j+1:]
+				if _, ok := apiValueFlags[name]; ok {
+					v, hasValue = strings.TrimPrefix(rest, "="), rest != ""
+					break
+				}
+				if strings.HasPrefix(rest, "=") {
+					break // a bool with an explicit value
+				}
+			}
+		default:
+			if endpoint == "" {
+				endpoint = a
+			}
+			continue
+		}
+		long, takesValue := apiValueFlags[name]
+		if !takesValue {
+			continue
+		}
+		if !hasValue && i+1 < len(args) {
+			i++
+			v = args[i]
+		}
+		switch long {
+		case "method":
+			method = v
+		case "hostname":
+			hostname = v
+		case "field", "raw-field", "input":
+			params = true
+		}
+	}
+	if method == "" {
+		method = "GET"
+		if params {
+			method = "POST"
+		}
+	}
+	return strings.ToUpper(method), endpoint, hostname
 }

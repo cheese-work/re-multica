@@ -1,0 +1,263 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/agentreview"
+	"github.com/multica-ai/multica/server/internal/prtitle"
+	"github.com/multica-ai/multica/server/internal/upstreampr"
+)
+
+const readyCommand = "gh pr ready <number> -R <owner>/<repo>"
+
+func checkDraftCommand(call prtitle.Call, args []string) error {
+	draft, _ := call.Flag("draft")
+	if on, _ := strconv.ParseBool(draft); call.Command == "create" && !call.Help && !on {
+		return errors.New("agents must open pull requests in draft with gh pr create --draft")
+	}
+	method, endpoint, _ := upstreampr.ParseAPI(args)
+	parsed, err := url.Parse(endpoint)
+	if endpoint == "" || err != nil {
+		return nil
+	}
+	apiPath := path.Clean("/" + strings.ToLower(parsed.Path))
+	switch {
+	case method != "GET" && method != "HEAD" && (path.Base(apiPath) == "ready_for_review" || path.Base(apiPath) == "ready-for-review"):
+		return fmt.Errorf("use %s for the readiness check", readyCommand)
+	case method == "POST" && strings.HasSuffix(apiPath, "/pulls") && strings.Contains(apiPath, "/repos/"):
+		return errors.New("open draft pull requests with gh pr create --draft")
+	case apiPath == "/graphql" || apiPath == "/api/graphql" || apiPath == "/api/v3/graphql":
+		fields, ok := ghGraphQLFields(args)
+		query := fields["query"]
+		if !ok || query == "" || strings.HasPrefix(query, "@") {
+			return errors.New("write the GraphQL query inline so Multica can check the requested operation")
+		}
+		for _, token := range graphQLToken.FindAllString(query, -1) {
+			switch token {
+			case "markPullRequestReadyForReview", "ready_for_review":
+				return fmt.Errorf("use %s for the readiness check", readyCommand)
+			case "createPullRequest":
+				return errors.New("open draft pull requests with gh pr create --draft")
+			}
+		}
+	}
+	return nil
+}
+
+func ghReadyReader(gh string, env, prefix []string) func([]string) ([]byte, error) {
+	return func(args []string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, gh, append(prefix, args...)...)
+		cmd.Env = env
+		return cmd.Output()
+	}
+}
+
+func checkManagedGHReady(args []string, prefix ...string) error {
+	if os.Getenv("MULTICA_GH_GUARD_DIR") == "" {
+		return nil
+	}
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	executable, err := os.Executable()
+	return checkGHReady(args, os.Getenv, func(readArgs []string) ([]byte, error) {
+		if err != nil {
+			return nil, err
+		}
+		return ghReadyReader(executable, nil, prefix)(readArgs)
+	})
+}
+
+var readyRepo = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
+var readySHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
+
+// Recognize revocations by SHA prefix before requiring the full head for PASS.
+var readyVerdict = regexp.MustCompile(`^(.+) reviewed (\x60[a-f0-9]{4,40}\x60|[a-f0-9]{4,40}\b)(.*)$`)
+var readyReviewer = regexp.MustCompile(`^(ReviewMan|Captain Lead|DevPool) \(([^)]+)\)$`)
+var readyBase = regexp.MustCompile(`(?m)^Base: \x60?([a-f0-9]{40})\b`)
+var readyAttribution = regexp.MustCompile(`Reviewer: ([^\n(·]+) \(([^\n)]+)\) · Author: ([^\n(·]+) \(([^\n)]+)\)`)
+var readyLab = regexp.MustCompile(`(?i)\b(?:OpenAI|Anthropic|Google)\b`)
+var readyCleanSession = regexp.MustCompile(`(?im)(?:^| · )same lab, clean session\b`)
+
+const readyQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
+ nameWithOwner pullRequest(number:$n){number isDraft state headRefOid baseRefOid mergeable
+ labels(first:100){pageInfo{hasNextPage} nodes{name}}
+ reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
+ comments(last:100){nodes{author{login __typename} body createdAt}}
+ timelineItems(last:1,itemTypes:[CONVERT_TO_DRAFT_EVENT]){nodes{... on ConvertToDraftEvent{createdAt}}}
+ commits(first:100){pageInfo{hasNextPage} nodes{commit{author{name}}}}
+ head:commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}
+}}}`
+
+type readyPage[T any] struct {
+	PageInfo struct{ HasNextPage *bool }
+	Nodes    []T
+}
+
+func (p readyPage[T]) complete() bool {
+	return p.PageInfo.HasNextPage != nil && !*p.PageInfo.HasNextPage && p.Nodes != nil
+}
+
+type readyComment struct {
+	Author struct {
+		Login    string
+		Typename string `json:"__typename"`
+	}
+	Body      string
+	CreatedAt time.Time
+}
+
+type readyPR struct {
+	Number                        int
+	IsDraft                       bool
+	State, HeadRefOid, BaseRefOid string
+	Mergeable                     string
+	Labels                        readyPage[struct{ Name string }]
+	ReviewThreads                 readyPage[struct{ IsResolved *bool }]
+	Comments                      readyPage[readyComment]
+	TimelineItems                 readyPage[struct{ CreatedAt time.Time }]
+	Commits                       readyPage[struct {
+		Commit struct{ Author struct{ Name string } }
+	}]
+	Head readyPage[struct {
+		Commit struct {
+			OID               string
+			StatusCheckRollup struct{ State string }
+		}
+	}]
+}
+
+func checkGHReady(args []string, getenv func(string) string, read func([]string) ([]byte, error)) error {
+	call, err := prtitle.ParseGH(args)
+	if call.Command != "ready" || call.Help {
+		return nil
+	}
+	undo, _ := call.Flag("undo")
+	if on, _ := strconv.ParseBool(undo); on && err == nil {
+		return nil
+	}
+	repo, _ := call.Flag("repo")
+	number := 0
+	if len(call.Args) == 1 {
+		number, _ = strconv.Atoi(call.Args[0])
+	}
+	host := ghDefaultHost(getenv)
+	if err != nil || number <= 0 || call.Args[0] != strconv.Itoa(number) || !readyRepo.MatchString(repo) ||
+		(host != "" && !strings.EqualFold(host, "github.com")) {
+		return fmt.Errorf("Multica could not identify the pull request to check. Use %s", readyCommand)
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	if strings.EqualFold(owner, "tevo-studio") && !strings.EqualFold(name, "fc001-ai-video") {
+		return errors.New("a human must mark this tevo-studio pull request ready in GitHub")
+	}
+	raw, err := read([]string{"api", "graphql", "--hostname", "github.com", "-f", "query=" + readyQuery,
+		"-f", "owner=" + owner, "-f", "name=" + name, "-F", "n=" + strconv.Itoa(number)})
+	var response struct {
+		Errors []json.RawMessage
+		Data   struct {
+			Repository struct {
+				NameWithOwner string
+				PullRequest   readyPR
+			}
+		}
+	}
+	result := &response.Data.Repository
+	if err != nil || json.Unmarshal(raw, &response) != nil || len(response.Errors) != 0 ||
+		!strings.EqualFold(result.NameWithOwner, repo) || result.PullRequest.Number != number {
+		return errors.New("Multica could not read readiness evidence from GitHub")
+	}
+	return result.PullRequest.readiness()
+}
+
+func (p readyPR) readiness() error {
+	if p.State != "OPEN" || !p.IsDraft || !readySHA.MatchString(p.HeadRefOid) || !readySHA.MatchString(p.BaseRefOid) {
+		return errors.New("Multica requires an open draft with a readable head and base")
+	}
+	if p.Mergeable != "MERGEABLE" || !p.Labels.complete() || !p.ReviewThreads.complete() {
+		return errors.New("Multica requires a conflict-free PR and a complete list of labels and review threads")
+	}
+	for _, label := range p.Labels.Nodes {
+		if label.Name == "" || strings.EqualFold(label.Name, "hold") {
+			return errors.New("Multica requires readable labels and no hold label")
+		}
+	}
+	for _, thread := range p.ReviewThreads.Nodes {
+		if thread.IsResolved == nil || !*thread.IsResolved {
+			return errors.New("Multica requires all review threads to be resolved")
+		}
+	}
+	if !p.Commits.complete() || len(p.Commits.Nodes) == 0 {
+		return errors.New("Multica requires the complete pull request commit list")
+	}
+	if len(p.Head.Nodes) != 1 || p.Head.Nodes[0].Commit.OID != p.HeadRefOid ||
+		p.Head.Nodes[0].Commit.StatusCheckRollup.State != "SUCCESS" {
+		return errors.New("Multica requires green CI on the current head")
+	}
+	if !p.passed() {
+		return errors.New("Multica requires a current cross-lab PASS or a same-lab clean-session PASS on this head and base")
+	}
+	return nil
+}
+
+func (p readyPR) passed() bool {
+	if p.TimelineItems.Nodes == nil {
+		return false
+	}
+	for i := len(p.Comments.Nodes) - 1; i >= 0; i-- {
+		comment := p.Comments.Nodes[i]
+		login := comment.Author.Login
+		if !(login == "congvc-dev" && comment.Author.Typename == "User" ||
+			login == "re-cheese-dev" && comment.Author.Typename == "Bot") {
+			continue
+		}
+		header, body, _ := strings.Cut(comment.Body, "\n")
+		verdict := readyVerdict.FindStringSubmatch(strings.TrimSpace(header))
+		if verdict == nil || !strings.HasPrefix(p.HeadRefOid, strings.Trim(verdict[2], "`")) {
+			continue
+		}
+		reviewer := readyReviewer.FindStringSubmatch(verdict[1])
+		base := readyBase.FindAllStringSubmatch(body, 2)
+		if verdict[2] != p.HeadRefOid || strings.TrimSpace(verdict[3]) != ": PASS" || reviewer == nil ||
+			len(base) != 1 || base[0][1] != p.BaseRefOid || comment.CreatedAt.IsZero() {
+			return false
+		}
+		for _, event := range p.TimelineItems.Nodes {
+			if event.CreatedAt.IsZero() || !comment.CreatedAt.After(event.CreatedAt) {
+				return false
+			}
+		}
+		attribution := readyAttribution.FindStringSubmatch(body)
+		app, _, _ := strings.Cut(reviewer[2], " ")
+		if app == "agy" {
+			app = "antigravity"
+		}
+		if attribution == nil || strings.TrimSpace(attribution[1]) != reviewer[1] || strings.TrimSpace(attribution[3]) == reviewer[1] {
+			return false
+		}
+		reviewerLabs, authorLabs := readyLab.FindAllString(attribution[2], 2), readyLab.FindAllString(attribution[4], 2)
+		if len(reviewerLabs) != 1 || len(authorLabs) != 1 || agentreview.LabForProvider(app) != strings.ToLower(reviewerLabs[0]) ||
+			(strings.EqualFold(reviewerLabs[0], authorLabs[0]) && !readyCleanSession.MatchString(body)) {
+			return false
+		}
+		for _, node := range p.Commits.Nodes {
+			if node.Commit.Author.Name != strings.TrimSpace(attribution[3])+" (Multica)" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
