@@ -1,8 +1,8 @@
 ### agent-report-threading · Group agent reports in an existing issue thread
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #536
 - **Gap:** A run without a triggering comment opens another top-level thread even when its report refers to an earlier hand-off.
 - **Reproduce:** Start a run without a triggering comment after a PR hand-off. Post a report citing the same PR and inspect the issue timeline.
 - **Retire when:** Upstream groups these reports under one unambiguous thread while preserving dispatch.
