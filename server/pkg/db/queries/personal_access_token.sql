@@ -24,7 +24,8 @@ RETURNING token_hash;
 -- name: UpdatePersonalAccessTokenLastUsed :exec
 UPDATE personal_access_token
 SET last_used_at = now()
-WHERE id = $1;
+WHERE id = $1
+  AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute');
 
 -- name: ExtendPersonalAccessTokenExpiry :one
 -- In-place renew: only bumps expires_at when the token is still valid

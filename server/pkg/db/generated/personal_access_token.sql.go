@@ -177,6 +177,7 @@ const updatePersonalAccessTokenLastUsed = `-- name: UpdatePersonalAccessTokenLas
 UPDATE personal_access_token
 SET last_used_at = now()
 WHERE id = $1
+  AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
 `
 
 func (q *Queries) UpdatePersonalAccessTokenLastUsed(ctx context.Context, id pgtype.UUID) error {
