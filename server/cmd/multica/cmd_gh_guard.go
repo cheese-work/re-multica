@@ -298,7 +298,13 @@ func tevoPRDestination(c prtitle.Call, getenv func(string) string) bool {
 	if host != "" && !strings.EqualFold(host, "github.com") && strings.Count(repo, "/") == 1 && !strings.Contains(repo, ":") {
 		return false
 	}
-	return strings.HasPrefix(normalizeGHRepoSpec(repo), "https://github.com/tevo-studio/")
+	spec := normalizeGHRepoSpec(repo)
+	if spec == "" {
+		if host, name := upstreampr.Split(repo); host == "github.com" {
+			spec = normalizeGHRepoSpec(name)
+		}
+	}
+	return strings.HasPrefix(spec, "https://github.com/tevo-studio/")
 }
 
 var tevoTrackingKey = regexp.MustCompile(`(?i)\b(?:RC|MUL|CHE)-[0-9]+\b`)

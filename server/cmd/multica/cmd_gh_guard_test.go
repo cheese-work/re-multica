@@ -614,7 +614,8 @@ func TestGHGuardTevoBranchOnlyIntent(t *testing.T) {
 	}
 	root := t.TempDir()
 	git := newProductRepo(t, filepath.Join(root, "repo"))
-	git("remote", "add", "origin", "https://github.com/tevo-studio/widget.git")
+	const origin = "https://github.com/tevo-studio/widget.git"
+	git("remote", "add", "origin", origin)
 	git("checkout", "-qb", "fix/rc-315-login")
 	git("branch", "fix/rc-315-rc-316-login")
 	git("branch", "fix/rc-3150-login")
@@ -623,20 +624,30 @@ func TestGHGuardTevoBranchOnlyIntent(t *testing.T) {
 	const title = "fix(login): restore login [squash]"
 	const body = "The AI agent can retry."
 	for _, tc := range []struct {
-		name string
-		edit []string
-		want string
+		name   string
+		edit   []string
+		want   string
+		origin string
 	}{
-		{"local branch", nil, ""},
-		{"explicit head", []string{"--head", "fix/rc-315-login"}, ""},
-		{"wrong branch", []string{"--head", "main"}, "head branch"},
-		{"different issue", []string{"--head", "fix/rc-3150-login"}, "head branch"},
-		{"ambiguous branch", []string{"--head", "fix/rc-315-rc-316-login"}, "head branch"},
-		{"internal title", []string{"--title", "fix(login): RC-315 login [squash]"}, "tracking key"},
-		{"internal body", []string{"--body", "Closes RC-315"}, "tracking key"},
-		{"different repo keeps default", []string{"--repo", "cheese-work/widget"}, "Part of RC-315"},
+		{"local branch", nil, "", ""},
+		{"explicit head", []string{"--head", "fix/rc-315-login"}, "", ""},
+		{"wrong branch", []string{"--head", "main"}, "head branch", ""},
+		{"different issue", []string{"--head", "fix/rc-3150-login"}, "head branch", ""},
+		{"ambiguous branch", []string{"--head", "fix/rc-315-rc-316-login"}, "head branch", ""},
+		{"internal title", []string{"--title", "fix(login): RC-315 login [squash]"}, "tracking key", ""},
+		{"internal body", []string{"--body", "Closes RC-315"}, "tracking key", ""},
+		{"different repo keeps default", []string{"--repo", "cheese-work/widget"}, "Part of RC-315", ""},
+		{"SSH alias", nil, "", "git@github.com-account:tevo-studio/widget.git"},
+		{"SSH on port 443", nil, "", "ssh://git@ssh.github.com:443/tevo-studio/widget.git"},
+		{"www host", nil, "", "https://www.github.com/tevo-studio/widget.git"},
+		{"mixed-case host", nil, "", "GitHub.com/tevo-studio/widget"},
+		{"unrelated host keeps default", nil, "Part of RC-315", "https://git.example.net/tevo-studio/widget.git"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.origin != "" {
+				git("remote", "set-url", "origin", tc.origin)
+				t.Cleanup(func() { git("remote", "set-url", "origin", origin) })
+			}
 			args := append([]string{"pr", "create", "--draft", "--title", title, "--body", body}, tc.edit...)
 			var stdout, stderr strings.Builder
 			code, err := ghGuard(args, env, nil, &stdout, &stderr)
