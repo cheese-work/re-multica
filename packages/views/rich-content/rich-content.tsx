@@ -80,7 +80,7 @@ import {
 } from "../editor/utils/link-handler";
 import { preprocessMarkdown } from "../editor/utils/preprocess";
 import { highlightToHtml } from "../editor/utils/highlight-markdown";
-import { RICH_LINK_TARGET_ATTRIBUTE, RichLinkContext } from "./link-context";
+import { IssueReferenceActivateContext, RICH_LINK_TARGET_ATTRIBUTE, RichLinkContext } from "./link-context";
 import { rehypeHeadingSlugs } from "./heading-slugs";
 import { rehypeIssueReferences, type IssueReferenceHref } from "./issue-reference-links";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
@@ -302,6 +302,7 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
   // real background tab.
   const desktopTabs = !!useOptionalNavigation()?.openInNewTab;
   const resolveRichLink = useContext(RichLinkContext);
+  const activateReference = useContext(IssueReferenceActivateContext);
   const onActivate = href ? resolveRichLink?.(href) : null;
   if (onActivate) {
     return (
@@ -391,6 +392,10 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
         // background tab" and the raw URL remains the durable reference.
         // Desktop has no such tab to give, so every click opens in the app.
         const modified = e.metaKey || e.ctrlKey || e.shiftKey;
+        if (reference && !modified && activateReference?.(href)) {
+          e.preventDefault();
+          return;
+        }
         if (isAttachmentLink && (desktopTabs || !modified)) {
           e.preventDefault();
           attachmentLink.open(href);

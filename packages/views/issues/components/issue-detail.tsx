@@ -89,6 +89,7 @@ import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, Time
 import { contentReferencesAttachment } from "@multica/core/types";
 import { attachmentDownloadPath } from "@multica/core/types/attachment-url";
 import { createIssueReferenceResolver } from "../../rich-content/issue-reference-links";
+import { IssueReferenceActivateContext } from "../../rich-content/link-context";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
 import { issueTimelineIndex, type IssueTimelineIndex } from "./issue-timeline-index";
@@ -3852,24 +3853,29 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [deliverableSources],
   );
 
-  // File origins use the deep-link landing path: load missing thread context,
-  // unfold it and wait for virtual rows and their measured heights to settle.
-  const locateOrigin = useCallback(
-    (origin: DeliverableOrigin) => {
-      if (origin.kind === "description") {
-        scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
-        return;
-      }
-      setDeliverableJump((previous) => ({
-        issueId: id,
-        linkedCommentId,
-        linkedRequestToken,
-        commentId: origin.commentId,
-        token: Math.max(previous?.token ?? 0, linkedRequestToken ?? 0) + 1,
-      }));
-    },
-    [scrollContainerEl, id, linkedCommentId, linkedRequestToken],
-  );
+  // Use the existing landing effect to unfold and highlight a target in place.
+  const requestIssueHighlight = useCallback((targetId: string) => {
+    setDeliverableJump((previous) => ({
+      issueId: id,
+      linkedCommentId,
+      linkedRequestToken,
+      commentId: targetId,
+      token: Math.max(previous?.token ?? 0, linkedRequestToken ?? 0) + 1,
+    }));
+  }, [id, linkedCommentId, linkedRequestToken]);
+  const activateIssueReference = useCallback((href: string) => {
+    const anchor = `${referenceIssuePath}#comment-`;
+    if (!href.startsWith(anchor)) return false;
+    requestIssueHighlight(decodeURIComponent(href.slice(anchor.length)));
+    return true;
+  }, [referenceIssuePath, requestIssueHighlight]);
+  const locateOrigin = useCallback((origin: DeliverableOrigin) => {
+    if (origin.kind === "description") {
+      scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    requestIssueHighlight(origin.commentId);
+  }, [scrollContainerEl, requestIssueHighlight]);
 
   // Identifier form, like the issue's own copy link: a pasted link should say
   // which issue it points at.
@@ -5876,7 +5882,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onClosed={deliverableLink.onViewerClosed}
       >
         <AttachmentVersionsProvider files={deliverableFiles}>
-          <IssueCommentReferenceContext.Provider value={referenceHref}>{layout}</IssueCommentReferenceContext.Provider>
+          <IssueReferenceActivateContext.Provider value={activateIssueReference}>
+            <IssueCommentReferenceContext.Provider value={referenceHref}>{layout}</IssueCommentReferenceContext.Provider>
+          </IssueReferenceActivateContext.Provider>
         </AttachmentVersionsProvider>
         {outerPeekOpen && outerPeek && (
           <IssuePeekMentionPublisher
