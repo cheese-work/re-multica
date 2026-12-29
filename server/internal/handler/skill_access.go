@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -363,6 +364,19 @@ func (h *Handler) agentRunSkillViewer(ctx context.Context, workspaceID pgtype.UU
 	}
 	v.principals = principals
 	return v, nil
+}
+
+// RequireSkillRead uses the effective membership resolved by the workspace
+// middleware, including its cap for agent credentials.
+func RequireSkillRead(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		member, ok := ctxMember(r.Context())
+		if !ok || !capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
+			writeSkillAccessDenied(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requireSkillVisible writes 403 skill_access_denied when r may not view

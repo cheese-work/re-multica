@@ -5,6 +5,7 @@ package ciguard
 import (
 	"cmp"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,6 +31,13 @@ var (
 	sleepRedirect   = regexp.MustCompile(`^\d*(?:>>?|<)`)
 	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 	commandPrefixes = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
+	// A simple command that fetches, installs or starts simbox or x86sim (RC-971).
+	appleSim = regexp.MustCompile(`(?:^|\x00)\s*(?:(?:ba|z)?sh -l?c\s+["'$(]*|(?:sudo|env|nohup|exec|timeout \S+|python[0-9.]* -m|\w+=\S*)\s+)*(?:\S*/)?` +
+		`(?:(?:simbox(?:-v2)?|x86sim(?:-[^\s/]*AppImage)?)(?:[\s"'\x00]|$)|(?:uvx?|pipx?|pip3|cargo|brew|curl|wget|git(?: -C \S+)? clone|gh (?:repo clone|release download))\s[^\x00]*(?:simbox|x86sim))`)
+	// A command that installs the project it runs in.
+	projectSync     = regexp.MustCompile(`^(?:python[0-9.]* -m )?(?:\S*/)?(?:uv(?: -\S+(?: [^-\s]\S*)?)* (?:sync|run)|(?:uv pip|pip3?) install(?: \S+)*? \.(?:/|\[\S*\])?)(?: |$)`)
+	projectFlag     = regexp.MustCompile(` --(?:project|directory)[= ](\S+)`)
+	appleSimProject = regexp.MustCompile(`(?m)^name\s*=\s*["'](?:simbox|x86sim)["']`)
 )
 
 // WaitInstead tells a run how to wait without holding its slot. A checks wakeup
@@ -51,6 +59,41 @@ func CheckCommand(command string) string {
 		wait = "a shell loop that sleeps between checks"
 	}
 	return refusal(wait)
+}
+
+// CheckAppleSim keeps a Linux run from installing simbox out of habit: it breaks the Apple licence. Not a sandbox.
+func CheckAppleSim(command, cwd, goos string) string {
+	command = strings.ReplaceAll(command, "\\\n", " ")
+	if goos == "linux" && (appleSim.MatchString(strings.Join(segments(command), "\x00")) || syncsAppleSim(command, cwd)) {
+		return "Refused on Linux: simbox and x86sim run the Apple simulator outside Apple hardware, against the Apple licence. Build iOS with xcodebuild on a Mac. Only reading or naming it? Use gh api, or put the text in a file."
+	}
+	return ""
+}
+
+// syncsAppleSim reports a uv or pip command that installs a simbox checkout already on disk.
+func syncsAppleSim(command, cwd string) bool {
+	for _, segment := range segments(command) {
+		words, _ := commandWords(segment)
+		if _, args := gradleShellWords(segment); gradleNestedScript(args) != "" && syncsAppleSim(gradleNestedScript(args), cwd) {
+			return true
+		}
+		if len(words) > 1 && words[0] == "cd" {
+			cwd = gradlePath(words[1], cwd, "", "")
+		}
+		line, dir := strings.Join(words, " "), cwd
+		if m := projectFlag.FindStringSubmatch(line); m != nil {
+			dir = gradlePath(m[1], cwd, "", "")
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "pyproject.toml"))
+		for os.IsNotExist(err) && dir != filepath.Dir(dir) {
+			dir = filepath.Dir(dir)
+			data, err = os.ReadFile(filepath.Join(dir, "pyproject.toml"))
+		}
+		if projectSync.MatchString(line) && appleSimProject.Match(data) {
+			return true
+		}
+	}
+	return false
 }
 
 // ShellLoopSleeps reports a sleep command inside a do … done block, wherever
