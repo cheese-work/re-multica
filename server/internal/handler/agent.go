@@ -1390,12 +1390,23 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var skillMap map[string][]AgentSkillSummary
+	// Batch-load skills for all agents to avoid N+1.
+	skillRows, err := h.Queries.ListAgentSkillsByWorkspace(r.Context(), parseUUID(workspaceID))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
+		return
+	}
+	skillMap := map[string][]AgentSkillSummary{}
 	if capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
-		skillMap, err = h.listAgentSkillSummaries(r, member.WorkspaceID)
+		skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 			return
+		}
+		for _, row := range skillRows {
+			agentID := uuidToString(row.AgentID)
+			access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
+			skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
 		}
 	}
 
@@ -2997,25 +3008,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		redactComposioToolkitAllowlist(&resp)
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// listAgentSkillSummaries batch-loads the summaries for the agent list.
-func (h *Handler) listAgentSkillSummaries(r *http.Request, workspaceID pgtype.UUID) (map[string][]AgentSkillSummary, error) {
-	skillRows, err := h.Queries.ListAgentSkillsByWorkspace(r.Context(), workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	viewer, err := h.skillViewerFor(r, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	skills := make(map[string][]AgentSkillSummary)
-	for _, row := range skillRows {
-		agentID := uuidToString(row.AgentID)
-		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
-		skills[agentID] = append(skills[agentID], agentSkillSummaryFor(viewer, access, row.Name, row.Description, row.Enabled))
-	}
-	return skills, nil
 }
 
 // attachAgentSkills populates resp.Skills from the agent_skill junction
