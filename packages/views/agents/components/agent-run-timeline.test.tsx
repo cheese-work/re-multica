@@ -127,6 +127,26 @@ describe("AgentRunTimeline", () => {
     expect(row("removed-skill").getByText("1")).toBeInTheDocument();
   });
 
+  it("keeps recorded usage of a disabled skill for the agent owner", async () => {
+    api.listTaskMessages.mockImplementation(async (id: string) => id === FIRST ? [
+      call(FIRST, 1, "Skill", 9, { input: { skill: "release-checklist-multica" } }),
+    ] : [
+      call(SECOND, 1, "mcp__github__list_pulls", 1),
+    ]);
+    renderTimeline(SECOND, "issue-1", {
+      ...agent,
+      owner_id: "u-1",
+      skills: [
+        { id: "s1", name: "Release checklist", enabled: false },
+        { id: "s2", name: "Unused checklist", enabled: false },
+      ],
+    });
+    expect(await screen.findByText("Release checklist")).toBeInTheDocument();
+    expect(row("Release checklist").getByText("1")).toBeInTheDocument();
+    expect(screen.queryByText("Unused checklist")).toBeNull();
+    expect(screen.getByText(/Using GitHub\./)).toBeInTheDocument();
+  });
+
   it("keeps unassigned usage and omits restricted skill rows and the live caption", async () => {
     api.listTaskMessages.mockImplementation(async (id: string) => id === FIRST ? [
       call(FIRST, 1, "Skill", 9, { input: { skill: "changelog" } }),
@@ -135,7 +155,7 @@ describe("AgentRunTimeline", () => {
       call(SECOND, 1, "mcp__github__list_pulls", 2),
       call(SECOND, 2, "Skill", 1, { input: { skill: "proofread-multica" } }),
     ]);
-    const viewingAgent = { ...agent, skills: [agent.skills[0]!, { ...agent.skills[1]!, restricted: true }] };
+    const viewingAgent = { ...agent, skills: [agent.skills[0]!, { ...agent.skills[1]!, enabled: false, restricted: true }] };
     renderTimeline(SECOND, "issue-1", viewingAgent, false);
     await screen.findByText("changelog");
     expect(row("changelog").getByText("1")).toBeInTheDocument();
