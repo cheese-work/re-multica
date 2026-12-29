@@ -74,12 +74,25 @@ func (c *Connector) verifyRead(ctx context.Context, now time.Time) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, connectorHTTP.Timeout)
 	defer cancel()
-	_, err := c.run(ctx, c.Queries[0], now)
-	if errors.Is(err, ConnectorKeyRejected) {
-		return ConnectorKeyRejected
+	ctx, reject := context.WithCancelCause(ctx)
+	defer reject(nil)
+	// During Connect, an authorization failure is fatal even when the
+	// query normally treats one unreadable account as missing data.
+	get := func(ctx context.Context, path string, query url.Values, out any) error {
+		err := c.get(ctx, path, query, out)
+		if errors.Is(err, ConnectorKeyRejected) {
+			reject(ConnectorKeyRejected)
+		}
+		return err
 	}
-	if err != nil {
-		return ConnectorReadFailed
+	for _, q := range c.Queries {
+		_, err := c.runWithGet(ctx, q, now, get)
+		if errors.Is(err, ConnectorKeyRejected) || errors.Is(context.Cause(ctx), ConnectorKeyRejected) {
+			return ConnectorKeyRejected
+		}
+		if err != nil {
+			return ConnectorReadFailed
+		}
 	}
 	return nil
 }
@@ -162,7 +175,11 @@ func (c *Connector) get(ctx context.Context, path string, query url.Values, out 
 // run executes a query and refuses a result that breaks its schema or carries
 // a credential.
 func (c *Connector) run(ctx context.Context, q Query, now time.Time) ([]Row, error) {
-	rows, err := q.Run(ctx, c.get, now)
+	return c.runWithGet(ctx, q, now, c.get)
+}
+
+func (c *Connector) runWithGet(ctx context.Context, q Query, now time.Time, get Get) ([]Row, error) {
+	rows, err := q.Run(ctx, get, now)
 	if err != nil {
 		return nil, err
 	}

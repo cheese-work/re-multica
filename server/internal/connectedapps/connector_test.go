@@ -3,6 +3,7 @@ package connectedapps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -274,6 +275,38 @@ func TestConnectorContract_ConnectRejectsInvalidKey(t *testing.T) {
 			c.BaseURL = upstream.URL
 			if err := connect(); err != nil || writes.active != 1 {
 				t.Fatalf("valid key did not connect on retry: err=%v, active writes=%d", err, writes.active)
+			}
+		})
+	}
+}
+
+func TestSub2APIConnectRejectsMissingReadPermissions(t *testing.T) {
+	fixture := connectorFixtures["sub2api"]
+	for _, denied := range []string{
+		"/api/v1/admin/accounts/5/usage",
+		"/api/v1/admin/dashboard/api-keys-trend",
+	} {
+		t.Run(denied, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == denied {
+					http.Error(w, "fixture rejection", http.StatusForbidden)
+					return
+				}
+				body := fixture.answer(r.URL.Path, r.URL.Query())
+				if body == "" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = fmt.Fprint(w, body)
+			}))
+			t.Cleanup(upstream.Close)
+			env := fixture.env(upstream.URL)
+			c, ok := Sub2APIConnector(func(key string) string { return env[key] })
+			if !ok {
+				t.Fatal("fixture connector is disabled")
+			}
+			if err := c.verifyRead(t.Context(), contractNow); !errors.Is(err, ConnectorKeyRejected) {
+				t.Fatalf("verification with a missing permission: %v; want key rejection", err)
 			}
 		})
 	}

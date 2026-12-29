@@ -106,15 +106,12 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
           description={categoryLabel.entry(entry)}
         />
         {entry?.server_configured && (
-          <div className="space-y-1 text-body text-muted-foreground">
-            <p>{t(($) => $.connected_apps.connector_server_key)}</p>
-            <p>
-              {t(($) => $.connected_apps.connector_last_read)}{" "}
-              {lastRead
-                ? <time dateTime={lastRead}>{formatExactTime(lastRead, locale, formattableTimeZone(timeZone))}</time>
-                : t(($) => $.connected_apps.connector_no_read)}
-            </p>
-          </div>
+          <p className="text-body text-muted-foreground">
+            {t(($) => $.connected_apps.connector_last_read)}{" "}
+            {lastRead
+              ? <time dateTime={lastRead}>{formatExactTime(lastRead, locale, formattableTimeZone(timeZone))}</time>
+              : t(($) => $.connected_apps.connector_no_read)}
+          </p>
         )}
         {data ? (
           <>

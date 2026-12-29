@@ -160,7 +160,7 @@ function StandardConnectAppDialog({
           </DialogTitle>
           <DialogDescription>
             {serverConfigured
-              ? t(($) => $.connected_apps.connector_server_key)
+              ? t(($) => $.connected_apps.levels.read)
               : scope === "team"
                 ? t(($) => $.connected_apps.disclosure.team_subtitle)
                 : t(($) => $.connected_apps.disclosure.personal_subtitle)}
