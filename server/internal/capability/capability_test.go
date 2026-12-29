@@ -11,7 +11,7 @@ func TestBuiltInParity(t *testing.T) {
 		"agent.read.any":         "OA",
 		"storage.quota.read":     "OAM",
 		"repository.read":        "OAM",
-		"plugin.action.read":     "OAM",
+		"plugin.action.use":      "OAM",
 		"app.usage.read.any":     "OA",
 		"run.read.any":           "OA",
 		"attachment.delete.any":  "OA",
