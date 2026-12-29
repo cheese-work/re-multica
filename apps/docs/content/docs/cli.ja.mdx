@@ -35,6 +35,10 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+## ローカルのエージェント設定
+
+設定の管理者が提供する `multica-agent-bootstrap` プラグインをインストールし、PATH に追加します。設定の差分を確認するには `multica bootstrap --check`、設定を適用するには `multica bootstrap`、以前の設定に戻すには `multica bootstrap --undo` を実行します。ローカルで編集した項目の上書きを許可するには、適用時に `--force` を付けます。
+
 ## 初回接続
 
 接続先のサービスを選びます:

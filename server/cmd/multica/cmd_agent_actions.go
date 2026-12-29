@@ -13,7 +13,7 @@ func init() { addAgentActions(agentCmd, agentSkillsCmd) }
 func addAgentActions(agent, skills *cobra.Command) {
 	order := &cobra.Command{Use: "runtime-order", Short: "Manage the ordered list of runtimes an agent falls back to"}
 	agent.AddCommand(order)
-	addAction(order, "get <agent-id>", "Show an agent's runtime order", 1, getAction("/api/agents/%s/runtime-order"))
+	addAction(order, "get <agent-id>", "Show an agent's runtime order", 1, requestAction(http.MethodGet, "/api/agents/%s/runtime-order", ""))
 	set := addRemovalAction(order, "set <agent-id>", "Replace or clear an agent's runtime order", 1, runAgentRuntimeOrderSet)
 	set.Flags().StringSlice("runtime-ids", nil, "Runtime IDs, first choice first; must include the runtime in use")
 	set.Flags().Bool("clear", false, "Remove the whole order and the settings saved with it")

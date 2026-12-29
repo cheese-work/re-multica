@@ -14,11 +14,7 @@ func init() { addIssueActions(issueCmd) }
 func addIssueActions(issue *cobra.Command) {
 	for _, verb := range []string{"read", "unread"} {
 		addAction(issue, verb+" <id>", "Mark an issue "+verb+" for you", 1,
-			func(cmd *cobra.Command, args []string) error {
-				return issueAction(cmd, args[0], func(s issueSession) error {
-					return sendAndPrint(s.ctx, cmd, s.client, http.MethodPost, apiPath("/api/issues/%s/"+verb, s.issueID), nil, "Marked "+verb+".")
-				})
-			})
+			resolvedRequest("issue", resolveIssueRef, http.MethodPost, "/api/issues/%s/"+verb, "Marked "+verb+"."))
 	}
 
 	reassign := addAction(issue, "reassign-task <task-id>", "Move a queued run to another agent", 1, runIssueReassignTask)
@@ -30,54 +26,32 @@ func addIssueActions(issue *cobra.Command) {
 	env := &cobra.Command{Use: "environment", Short: "See and control an issue's environments"}
 	issue.AddCommand(env)
 	addAction(env, "list <issue-id>", "List an issue's environments", 1,
-		func(cmd *cobra.Command, args []string) error {
-			return issueAction(cmd, args[0], func(s issueSession) error {
-				return sendAndPrint(s.ctx, cmd, s.client, http.MethodGet, apiPath("/api/issues/%s/environments", s.issueID), nil, "")
-			})
-		})
+		resolvedRequest("issue", resolveIssueRef, http.MethodGet, "/api/issues/%s/environments", ""))
 	addAction(env, "restart <issue-id> <environment-id>", "Restart an environment", 2,
-		func(cmd *cobra.Command, args []string) error {
-			return issueAction(cmd, args[0], func(s issueSession) error {
-				return sendAndPrint(s.ctx, cmd, s.client, http.MethodPost, apiPath("/api/issues/%s/environments/%s/restart", s.issueID, args[1]), nil, "")
-			})
-		})
+		resolvedRequest("issue", resolveIssueRef, http.MethodPost, "/api/issues/%s/environments/%s/restart", ""))
 	addAction(env, "logs <issue-id> <environment-id>", "Read an environment's log", 2, runIssueEnvironmentLogs)
 }
 
-type issueSession struct {
-	apiRun
-	issueID string
-}
-
-// issueAction resolves an issue key or UUID before running the command.
-func issueAction(cmd *cobra.Command, ref string, run func(issueSession) error) error {
+// issueTaskAction resolves the run ID, using --issue for a short one.
+func issueTaskAction(cmd *cobra.Command, input string, run func(apiRun, string) error) error {
 	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
 	defer cancel()
-	issue, err := resolveIssueRef(ctx, client, ref)
-	if err != nil {
-		return fmt.Errorf("resolve issue: %w", err)
-	}
-	return run(issueSession{apiRun{client, ctx}, issue.ID})
-}
-
-// taskRef resolves the run ID argument, using --issue for a short one.
-func taskRef(cmd *cobra.Command, s apiRun, input string) (string, error) {
 	issueID := ""
 	if ref, _ := cmd.Flags().GetString("issue"); ref != "" {
-		issue, err := resolveIssueRef(s.ctx, s.client, ref)
+		issue, err := resolveIssueRef(ctx, client, ref)
 		if err != nil {
-			return "", fmt.Errorf("resolve issue: %w", err)
+			return fmt.Errorf("resolve issue: %w", err)
 		}
 		issueID = issue.ID
 	}
-	task, err := resolveTaskRunID(s.ctx, s.client, issueID, input)
+	task, err := resolveTaskRunID(ctx, client, issueID, input)
 	if err != nil {
-		return "", fmt.Errorf("resolve task run: %w", err)
+		return fmt.Errorf("resolve task run: %w", err)
 	}
-	return task.ID, nil
+	return run(apiRun{client, ctx}, task.ID)
 }
 
 func runIssueReassignTask(cmd *cobra.Command, args []string) error {
@@ -85,47 +59,33 @@ func runIssueReassignTask(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(to) == "" {
 		return fmt.Errorf("--to is required")
 	}
-	client, ctx, cancel, err := apiSession(cmd)
-	if err != nil {
-		return err
-	}
-	defer cancel()
-	taskID, err := taskRef(cmd, apiRun{client, ctx}, args[0])
-	if err != nil {
-		return err
-	}
-	_, agentID, err := resolveAssignee(ctx, client, to, agentOnlyKinds)
-	if err != nil {
-		return fmt.Errorf("resolve agent: %w", err)
-	}
-	return sendAndPrint(ctx, cmd, client, http.MethodPost, apiPath("/api/tasks/%s/reassign", taskID), map[string]string{"agent_id": agentID}, "")
+	return issueTaskAction(cmd, args[0], func(s apiRun, taskID string) error {
+		_, agentID, err := resolveAssignee(s.ctx, s.client, to, agentOnlyKinds)
+		if err != nil {
+			return fmt.Errorf("resolve agent: %w", err)
+		}
+		return sendAndPrint(s.ctx, cmd, s.client, http.MethodPost, apiPath("/api/tasks/%s/reassign", taskID), map[string]string{"agent_id": agentID}, "")
+	})
 }
 
 func runIssueTaskUsage(cmd *cobra.Command, args []string) error {
-	client, ctx, cancel, err := apiSession(cmd)
-	if err != nil {
-		return err
-	}
-	defer cancel()
-	taskID, err := taskRef(cmd, apiRun{client, ctx}, args[0])
-	if err != nil {
-		return err
-	}
-	return sendAndPrint(ctx, cmd, client, http.MethodGet, apiPath("/api/tasks/%s/usage", taskID), nil, "")
+	return issueTaskAction(cmd, args[0], func(s apiRun, taskID string) error {
+		return sendAndPrint(s.ctx, cmd, s.client, http.MethodGet, apiPath("/api/tasks/%s/usage", taskID), nil, "")
+	})
 }
 
 var environmentLogPoll = time.Second
 
 // The server only queues a log read; the machine answers it later.
 func runIssueEnvironmentLogs(cmd *cobra.Command, args []string) error {
-	return issueAction(cmd, args[0], func(s issueSession) error {
+	return resolveAction(cmd, args[0], "issue", resolveIssueRef, func(s apiRun, issueID string) error {
 		var command struct {
 			ID     string  `json:"id"`
 			Status string  `json:"status"`
 			Error  string  `json:"error"`
 			Output *string `json:"output"`
 		}
-		if err := s.client.PostJSON(s.ctx, apiPath("/api/issues/%s/environments/%s/logs", s.issueID, args[1]), nil, &command); err != nil {
+		if err := s.client.PostJSON(s.ctx, apiPath("/api/issues/%s/environments/%s/logs", issueID, args[1]), nil, &command); err != nil {
 			return fmt.Errorf("request log: %w", err)
 		}
 		id := command.ID
@@ -135,7 +95,7 @@ func runIssueEnvironmentLogs(cmd *cobra.Command, args []string) error {
 				return fmt.Errorf("the machine has not sent the log yet: %w", s.ctx.Err())
 			case <-time.After(environmentLogPoll):
 			}
-			if err := s.client.GetJSON(s.ctx, apiPath("/api/issues/%s/environment-commands/%s", s.issueID, id), &command); err != nil {
+			if err := s.client.GetJSON(s.ctx, apiPath("/api/issues/%s/environment-commands/%s", issueID, id), &command); err != nil {
 				return fmt.Errorf("read log: %w", err)
 			}
 		}
