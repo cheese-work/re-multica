@@ -67,7 +67,8 @@ func deliverAgentQuestion(
 // writeAgentQuestionCards writes one question's cards together, holding the
 // question so it cannot close halfway through: an answer or a dismissal either
 // waits and updates existing rows, or came first and is seen here. In the
-// second case the cards are written already archived and nobody is told, which
+// second case system closures get a follow-up. For answers and dismissals,
+// cards are written already archived and nobody is told, which
 // avoids creating a follow-up for a card nobody received. A card to bring back
 // if the answer is deleted names that answer, because an answer can
 // also be taken back before anyone hears of it, and then these recipients are
@@ -88,10 +89,25 @@ func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *event
 	if err != nil {
 		return nil, err
 	}
+	var payload agentquestion.Payload
+	_ = json.Unmarshal(question.Question, &payload)
+	closedByIssue := question.QuestionAnsweredAt.Valid && !question.QuestionAnswerCommentID.Valid && payload.ClosedByIssue
+
 	delivered := map[string]bool{}
 	var announce inbox.Deferred
 	for _, card := range cards {
 		card.Params.Details = agentQuestionPreviewDetails(card.Params.Details, question.Question)
+		if closedByIssue {
+			prefs := card.Preferences
+			if prefs == nil {
+				prefs = inbox.LoadPreferences(ctx, q, workspaceID, []pgtype.UUID{card.Params.RecipientID})
+			}
+			if !card.IgnorePreferences && inbox.Muted(prefs[util.UUIDToString(card.Params.RecipientID)], agentQuestionInboxType) {
+				continue
+			}
+			card.Params.Type = "question_follow_up"
+			card.Params.Details = withDetail(card.Params.Details, "issue_closed_question", "true")
+		}
 		if question.QuestionAnswerCommentID.Valid {
 			card.Params.Details = withDetail(card.Params.Details, inbox.ClosedByAnswerDetail, util.UUIDToString(question.QuestionAnswerCommentID))
 		}
@@ -103,7 +119,7 @@ func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *event
 			delivered[util.UUIDToString(card.Params.RecipientID)] = true
 		}
 	}
-	if question.QuestionAnsweredAt.Valid {
+	if question.QuestionAnsweredAt.Valid && !closedByIssue {
 		if _, err := q.ArchiveInboxByIssueTypeAndComment(ctx, db.ArchiveInboxByIssueTypeAndCommentParams{
 			WorkspaceID: workspaceID,
 			IssueID:     issueID,
