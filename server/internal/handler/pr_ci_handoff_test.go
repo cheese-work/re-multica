@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -16,6 +17,12 @@ import (
 )
 
 func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
+	for _, terminal := range []string{"fresh", "completed", "failed", "cancelled"} {
+		t.Run(terminal, func(t *testing.T) { testPRCIHandoff(t, terminal) })
+	}
+}
+
+func testPRCIHandoff(t *testing.T, terminal string) {
 	ctx := t.Context()
 	review := createTestCustomStatus(t, "agent_review", "started").Key
 	project := createWorkflowTestProject(t, "CI handoff "+workflowTestSuffix())
@@ -76,6 +83,7 @@ func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
 	}
 	clean := githubState{head: head, labels: "[]", verdict: "[]", conclusion: "success", mergeable: true}
 	var state atomic.Value
+	var reviewReads atomic.Int64
 	state.Store(clean)
 	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		current := state.Load().(githubState)
@@ -92,6 +100,7 @@ func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/comments"):
 			fmt.Fprint(w, current.verdict)
 		case strings.HasSuffix(r.URL.Path, "/reviews"):
+			reviewReads.Add(1)
 			fmt.Fprint(w, `[]`)
 		default:
 			http.NotFound(w, r)
@@ -102,38 +111,61 @@ func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
 	manager := testHandler.newPRRefresh(ghsnapshot.NewClient("424242", key, "https://api.github.com", fixture))
 	testHandler.PRRefresh = manager
 	t.Cleanup(func() { testHandler.PRRefresh = oldRefresh })
+	refreshed := make(chan struct{}, 1)
+	manager.SetOnRefreshed(func(ctx context.Context, id pgtype.UUID) {
+		testHandler.reviewIssuesForCISnapshot(ctx, id)
+		if id == pr.ID {
+			select {
+			case refreshed <- struct{}{}:
+			case <-ctx.Done():
+			}
+		}
+	})
 	manager.Start(ctx)
-
-	refresh := func(head string, after time.Time) time.Time {
+	waitForHandoff := func() {
+		t.Helper()
+		select {
+		case <-refreshed:
+		case <-time.After(time.Minute):
+			t.Fatal("PR refresh did not finish the handoff callback")
+		}
+	}
+	refresh := func(head string) {
 		t.Helper()
 		testHandler.triggerPRRefreshFromCIEvent(ctx, []byte(fmt.Sprintf(
 			`{"installation":{"id":%d},"repository":{"name":"ci-handoff","owner":{"login":"acme"}},"check_run":{"head_sha":%q,"pull_requests":[{"number":1}]}}`, inst, head)))
-		deadline := time.Now().Add(time.Minute)
-		for time.Now().Before(deadline) {
-			row, err := testHandler.Queries.GetGitHubPullRequestByID(ctx, pr.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if row.SnapshotFetchedAt.Time.After(after) {
-				return row.SnapshotFetchedAt.Time
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		t.Fatal("check webhook did not refresh snapshot")
-		return time.Time{}
+		waitForHandoff()
 	}
-	first := refresh(head, time.Time{})
+	refresh(head)
 	if got := issueStatusForTest(t, issue); got != "in_progress" {
 		t.Fatalf("with wakeup still live, status = %s", got)
 	}
-	if reply := completeTaskViaHandler(t, run, "CI finished, but the old workflow step refused my update."); reply.Code != http.StatusOK {
-		t.Fatalf("complete wakeup: HTTP %d %s", reply.Code, reply.Body)
+	if terminal != "fresh" {
+		dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_fetched_at=now() - interval '31 minutes' WHERE id=$1", pr.ID)
+	}
+	wantTerminal := terminal
+	switch terminal {
+	case "failed":
+		req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+run+"/fail", map[string]any{
+			"error": "build agent failed", "failure_reason": "test_failure",
+		}), "taskId", run)
+		testutil.Call(t, testHandler.FailTask, req).Want(http.StatusOK)
+	case "cancelled":
+		req := withURLParams(newRequest("POST", "/api/issues/"+issue+"/tasks/"+run+"/cancel", nil), "id", issue, "taskId", run)
+		testutil.Call(t, testHandler.CancelTask, req).Want(http.StatusOK)
+	default:
+		wantTerminal = "completed"
+		if reply := completeTaskViaHandler(t, run, "The old workflow step refused my update."); reply.Code != http.StatusOK {
+			t.Fatalf("complete wakeup: HTTP %d %s", reply.Code, reply.Body)
+		}
 	}
 	ended, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(run))
-	if err != nil || ended.Status != "completed" {
-		t.Fatalf("wakeup status = %s, err = %v", ended.Status, err)
+	if err != nil || ended.Status != wantTerminal {
+		t.Fatalf("wakeup status = %s, want %s, err = %v", ended.Status, wantTerminal, err)
 	}
-	last := refresh(head, first)
+	if terminal != "fresh" {
+		waitForHandoff() // No webhook after the run ended.
+	}
 	if got := issueStatusForTest(t, issue); got != review {
 		t.Fatalf("after green CI and refused wakeup, status = %s, want %s", got, review)
 	}
@@ -144,14 +176,22 @@ func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
 		t.Fatalf("queued %d reviews for the head, want 1", count)
 	}
 
+	if terminal != "fresh" {
+		return
+	}
+
 	// Return the issue to build after the review. Duplicate webhooks for its
 	// previous submission must not start a second reviewer.
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE issue_id=$1 AND agent_id=$2", issue, reviewer)
 	updateIssueForTest(t, issue, map[string]any{
 		"status": "in_progress", "assignee_type": "agent", "assignee_id": worker, "suppress_run": true,
 	}).Want(http.StatusOK)
-	last = refresh(head, last)
-	last = refresh(head, last)
+	reads := reviewReads.Load()
+	refresh(head)
+	refresh(head)
+	if reviewReads.Load() != reads {
+		t.Fatal("replayed head reread GitHub reviews despite an existing handoff receipt")
+	}
 	if got := issueStatusForTest(t, issue); got != "in_progress" {
 		t.Fatalf("replayed reviewed head: status = %s", got)
 	}
@@ -174,8 +214,7 @@ func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
 		current := clean
 		tc.change(&current)
 		state.Store(current)
-		last = refresh(newHead, last)
-		last = refresh(newHead, last)
+		refresh(newHead)
 		if got := issueStatusForTest(t, issue); got != "in_progress" {
 			t.Fatalf("%s: moved issue to %s", tc.name, got)
 		}
@@ -183,15 +222,15 @@ func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
 	for _, status := range []string{"blocked", "cheese_decision", "done", "cancelled"} {
 		dbfx.Exec(t, "UPDATE issue SET status=$2, revision=revision+1 WHERE id=$1", issue, status)
 		state.Store(clean)
-		last = refresh(newHead, last)
-		last = refresh(newHead, last)
+		refresh(newHead)
 		if got := issueStatusForTest(t, issue); got != status {
 			t.Fatalf("protected status %s moved to %s", status, got)
 		}
 	}
 	dbfx.Exec(t, "UPDATE issue SET status='in_progress', revision=revision+1 WHERE id=$1", issue)
-	last = refresh(newHead, last)
-	refresh(newHead, last)
+	clean.body = "Use `<!-- multica:review-wip -->` to opt out."
+	state.Store(clean)
+	refresh(newHead)
 	if got := issueStatusForTest(t, issue); got != review {
 		t.Fatalf("new eligible head: status = %s, want %s", got, review)
 	}

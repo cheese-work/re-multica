@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,19 +35,25 @@ func (h *Handler) reviewIssuesForCISnapshot(ctx context.Context, prID pgtype.UUI
 	}
 }
 
-// CI can go green while a wakeup still owns the issue. Check again after its
-// run finishes, before the finished-issue recovery would dispatch the worker.
-func (h *Handler) reviewIssueAfterCompletion(ctx context.Context, task db.AgentTaskQueue) {
-	if !task.IssueID.Valid || task.Status != "completed" || !h.PRRefresh.Enabled() {
+// A long run can outlive the stored snapshot. Request a new one in that case
+// and after interruptions. The refresh callback checks that the issue is idle.
+func (h *Handler) recheckCIReview(ctx context.Context, issueID pgtype.UUID, completed bool) {
+	if !issueID.Valid || !h.PRRefresh.Enabled() {
 		return
 	}
-	prs, err := h.Queries.ListIssueLinkedPullRequestStates(ctx, task.IssueID)
+	prs, err := h.Queries.ListPullRequestsByIssue(ctx, issueID)
 	if err != nil {
 		return
 	}
 	for _, pr := range prs {
-		if pr.Provider == "github" && (pr.State == "draft" || pr.State == "open") {
-			h.tryCIReviewHandoff(ctx, task.IssueID, pr.ID)
+		if pr.State != "open" && pr.State != "draft" {
+			continue
+		}
+		if completed && pr.SnapshotHeadSha == pr.HeadSha && pr.SnapshotFetchedAt.Valid &&
+			time.Since(pr.SnapshotFetchedAt.Time) <= ghsnapshot.StaleThreshold {
+			h.tryCIReviewHandoff(ctx, issueID, pr.ID)
+		} else {
+			h.PRRefresh.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
 		}
 	}
 }
@@ -92,7 +97,10 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 		return err
 	}
 	ws, err := h.Queries.GetWorkspace(ctx, issue.WorkspaceID)
-	if err != nil || !githubFeaturesEnabled(ws) || !ciReviewChecksGreen(ctx, h.Queries, pr) {
+	if err != nil || !githubFeaturesEnabled(ws) {
+		return err
+	}
+	if ready, err := ciReviewAvailable(ctx, h.DB, h.Queries, issue, pr); err != nil || !ready {
 		return err
 	}
 	if ready, err := h.livePRAllowsCIReview(ctx, pr); err != nil || !ready {
@@ -122,36 +130,8 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 		snapshot.SnapshotFetchedAt != pr.SnapshotFetchedAt || snapshot.ApiMergeable.String != "MERGEABLE" {
 		return err
 	}
-	var idle bool
-	// An existing review run is a durable receipt for this head, even if the
-	// reviewer already sent the issue back to build. Ignore dormant PR watches.
-	err = tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM issue_pull_request WHERE issue_id=$1 AND pull_request_id=$2
-	) AND NOT EXISTS (
-		SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND (
-			status IN ('queued','dispatched','running','waiting_local_directory','deferred')
-			OR ((workflow_step=$4 OR handoff_note=$6) AND context->>'head_sha'=$3)
-		)
-	) AND NOT EXISTS (
-		SELECT 1 FROM agent_review_pass WHERE pull_request_id=$2 AND head_sha=$3
-	) AND NOT EXISTS (
-		SELECT 1 FROM comment WHERE issue_id=$1 AND question IS NOT NULL
-			AND question_answered_at IS NULL AND deleted_at IS NULL
-	) AND NOT issue_has_open_blockers($5::uuid, $1::uuid)`,
-		issue.ID, pr.ID, pr.HeadSha, ciReviewStep, issue.WorkspaceID, ciReviewHandoffNote).Scan(&idle)
-	if err != nil || !idle {
+	if ready, err := ciReviewAvailable(ctx, tx, q, current, pr); err != nil || !ready {
 		return err
-	}
-	head, err := q.GetIssueReviewHeadSha(ctx, issueID)
-	if err != nil || head != pr.HeadSha {
-		return err
-	}
-	var review struct {
-		Head    string `json:"head_sha"`
-		Verdict string `json:"review_verdict"`
-	}
-	if json.Unmarshal(current.Metadata, &review) == nil && review.Head == head && review.Verdict != "" {
-		return nil
 	}
 
 	updated, err := q.UpdateIssue(ctx, params)
@@ -184,19 +164,33 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 	return nil
 }
 
-func ciReviewChecksGreen(ctx context.Context, q *db.Queries, pr db.GithubPullRequest) bool {
-	checks, err := q.ListGitHubPRCheckRunsForCompare(ctx, pr.ID)
-	if err != nil {
-		return false
+// Check receipts and idle state before GitHub reads and repeat under the issue lock.
+func ciReviewAvailable(ctx context.Context, conn dbExecutor, q *db.Queries, issue db.Issue, pr db.GithubPullRequest) (bool, error) {
+	head, err := q.GetIssueReviewHeadSha(ctx, issue.ID)
+	if err != nil || head != pr.HeadSha {
+		return false, err
 	}
-	contexts := make([]ghsnapshot.CheckContext, 0, len(checks))
-	for _, check := range checks {
-		if check.HeadSha != pr.HeadSha {
-			return false
-		}
-		contexts = append(contexts, ghsnapshot.CheckContext{Name: check.Name, Status: check.Status, Conclusion: check.Conclusion.String})
-	}
-	return greenCIForReview(contexts)
+	var idle bool
+	err = conn.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM issue_pull_request l JOIN issue i ON i.id=l.issue_id
+		WHERE l.issue_id=$1 AND l.pull_request_id=$2
+		AND (i.metadata->>'head_sha' IS DISTINCT FROM $3 OR COALESCE(i.metadata->>'review_verdict','')='')
+	) AND NOT EXISTS (
+		SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND (
+			status IN ('queued','dispatched','running','waiting_local_directory','deferred')
+			OR ((workflow_step=$4 OR handoff_note=$6) AND context->>'head_sha'=$3)
+		)
+	) AND NOT EXISTS (SELECT 1 FROM agent_review_pass WHERE pull_request_id=$2 AND head_sha=$3)
+	AND NOT EXISTS (
+		SELECT 1 FROM comment WHERE issue_id=$1 AND question IS NOT NULL
+			AND question_answered_at IS NULL AND deleted_at IS NULL
+	) AND EXISTS (
+		SELECT 1 FROM github_pull_request_check_run WHERE pr_id=$2 AND head_sha=$3
+		HAVING bool_or(name<>'no-hold') AND bool_and(status='completed' AND COALESCE(
+			conclusion IN ('success','neutral','skipped') OR (name='no-hold' AND conclusion='failure'), false))
+	) AND NOT issue_has_open_blockers($5::uuid, $1::uuid)`,
+		issue.ID, pr.ID, pr.HeadSha, ciReviewStep, issue.WorkspaceID, ciReviewHandoffNote).Scan(&idle)
+	return idle, err
 }
 
 func greenCIForReview(checks []ghsnapshot.CheckContext) bool {
@@ -267,9 +261,10 @@ func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequ
 	if err := client.GetFreshJSON(ctx, pr.InstallationID, path, &live); err != nil {
 		return false, err
 	}
+	firstLine, _, _ := strings.Cut(live.Body, "\n")
 	if fresh.HeadSHA != pr.HeadSha || !greenCIForReview(fresh.Contexts) ||
 		live.Head.SHA != pr.HeadSha || live.State != "open" || live.Mergeable == nil || !*live.Mergeable || live.Labels == nil ||
-		strings.Contains(live.Body, "<!-- multica:review-wip -->") || slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
+		strings.TrimSpace(firstLine) == "<!-- multica:review-wip -->" || slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
 		return strings.EqualFold(label.Name, "hold")
 	}) {
 		return false, nil

@@ -669,6 +669,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		h.DeployAncestry = ghClient
 	}
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
+	taskSvc.OnInterruptedIssueRun = func(ctx context.Context, issueID pgtype.UUID) { h.recheckCIReview(ctx, issueID, false) }
 
 	return h
 }
