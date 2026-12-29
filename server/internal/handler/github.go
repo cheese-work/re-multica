@@ -1557,6 +1557,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 func (h *Handler) newPRRefresh(client *ghsnapshot.Client) *ghsnapshot.Manager {
 	m := ghsnapshot.NewManager(client, h.Queries, h.TxStarter, h.broadcastPRSnapshotApplied)
 	m.SetOnMerged(h.completeIssuesForSnapshotMerge)
+	m.SetOnRefreshed(h.reviewIssuesForCISnapshot)
 	return m
 }
 
