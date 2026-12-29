@@ -107,6 +107,32 @@ export function judge(measured) {
   return errors;
 }
 
+// Podman timestamps both entrypoint and server output. Retain only startup
+// milestones and known failure classes, without raw messages or credentials.
+export function startupTimeline(logs) {
+  const milestones = [
+    [/^Running database migrations\.\.\.$/, "migration started"],
+    [/^Starting server\.\.\.$/, "server process started"],
+    [/^\S+ WRN database unavailable (?:before migrations; retrying|during migration retry)\b/, "migration database retry"],
+    [/^\S+ WRN database unavailable during server startup; retrying\b/, "server database retry"],
+    [/^\S+ INF connected to database\b/, "database connected"],
+    [/^\S+ INF server starting\b/, "HTTP server starting"],
+  ];
+  return logs.split("\n").flatMap((line) => {
+    const space = line.indexOf(" ");
+    const at = line.slice(0, space);
+    if (!Number.isFinite(Date.parse(at))) return [];
+    const message = line.slice(space + 1);
+    const label = milestones.find(([pattern]) => pattern.test(message))?.[1];
+    if (!label) return [];
+    const reason = label.endsWith("retry")
+      ? [/\blookup\b/, /connection refused/, /(?:deadline exceeded|i\/o timeout)/].find((pattern) => pattern.test(message))
+      : null;
+    const kind = reason && message.match(reason)[0];
+    return [`${at} ${label}${kind ? ` (${kind})` : ""}`];
+  });
+}
+
 const answers = async (url) => (await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null))?.ok ?? false;
 const serving = async () => (await answers(`${API}/readyz`)) && (await answers(`${WEB}/api/config`));
 async function until(what, check, seconds = 180) {
@@ -185,6 +211,7 @@ async function main() {
       assert((await deploy({ ...FROM, adopt: true })) === "current", "the first release was not adopted again");
     }
     const before = ids();
+    const loadStartedAt = new Date().toISOString();
     const stop = measure([
       ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`],
       ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`], ["Proxy: web to API", `${PROXY_WEB}/api/config`]]);
@@ -192,10 +219,22 @@ async function main() {
     const outcome = await deploy(TO).catch((err) => err.message);
     const measured = await stop();
     console.log(JSON.stringify(measured));
+    const failures = judge(measured);
+    // Capture the failed round before the next compose up replaces this
+    // container. Its last 60 lines usually consist only of load requests.
+    if (outcome !== "deployed" || failures.length) {
+      try {
+        const startedAt = sh("podman", ["inspect", CONTAINERS[0], "--format", "{{.State.StartedAt}}"]);
+        const logs = sh("sh", ["-c", 'exec podman logs --timestamps "$1" 2>&1', "sh", CONTAINERS[0]]);
+        console.log(JSON.stringify({ round, loadStartedAt, backendStartedAt: startedAt, startup: startupTimeline(logs) }));
+      } catch {
+        console.log(`cutover ${round}: backend startup diagnostics unavailable`);
+      }
+    }
     assert(outcome === "deployed", `cutover ${round} ended as ${outcome}`);
     const after = ids();
     assert(before.every((id, i) => id !== after[i]), "a container was not replaced, so there was no cutover to measure");
-    errors.push(...judge(measured).map((e) => `cutover ${round}: ${e}`));
+    errors.push(...failures.map((e) => `cutover ${round}: ${e}`));
     const proxied = Object.entries(measured).filter(([n]) => n.startsWith("Proxy")).map(([, m]) => m);
     const sum = (k) => proxied.reduce((n, m) => n + m[k], 0);
     const s = (ms) => `${(ms / 1000).toFixed(1)} s`;

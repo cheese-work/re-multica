@@ -83,6 +83,51 @@ func TestCreateCommentIdempotencyKeyReplaysSavedComment(t *testing.T) {
 	}
 }
 
+func TestReviewRecoveryCommentQueuesOnceForStatusLockedSubmission(t *testing.T) {
+	seedTestCatalog(t)
+	project := createWorkflowTestProject(t, "Review recovery "+workflowTestSuffix())
+	review := createTestCustomStatus(t, "agent_review", "started").Key
+	workflow := createTestWorkflow(t, "Review recovery "+workflowTestSuffix(), "in_progress", "in_review", review)
+	setProjectWorkflow(t, project, map[string]any{"workflow_id": workflow.ID}).Want(http.StatusOK)
+
+	runtime := dbfx.Runtime(t, "review recovery")
+	worker := dbfx.Agent(t, "recovery author", runtime)
+	reviewer := dbfx.Agent(t, "recovery reviewer", runtime)
+	issue := dbfx.Issue(t, "recorded review submission", testutil.Cols{
+		"project_id": project, "status": "in_progress", "assignee_type": "agent", "assignee_id": worker,
+	})
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), issue)
+	authorRun := dbfx.Task(t, worker, testutil.Cols{
+		"issue_id": issue, "runtime_id": runtime, "status": "running", "workflow_step": "in_review",
+	})
+	refused := agentUpdateIssue(t, issue, worker, authorRun, map[string]any{"status": review})
+	if code := refused.Want(http.StatusConflict).Map()["code"]; code != "workflow_step_moved" {
+		t.Fatalf("status write refused with %v, want workflow_step_moved", code)
+	}
+
+	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for key, value := range map[string]string{"submission_id": "submitted", "submission_revision": head} {
+		req := withURLParams(newRequest(http.MethodPut, "/api/issues/"+issue+"/metadata/"+key,
+			map[string]any{"value": value}), "id", issue, "key", key)
+		req.Header.Set("X-Actor-Source", "task_token")
+		req.Header.Set("X-Agent-ID", worker)
+		req.Header.Set("X-Task-ID", authorRun)
+		testutil.Call(t, testHandler.SetIssueMetadataKey, req).Want(http.StatusOK)
+	}
+
+	req := map[string]any{"content": "Review recovery for `" + head + "`. [@Reviewer](mention://agent/" + reviewer + ") review this head."}
+	key := newCommentIdempotencyKey(t)
+	for _, status := range []int{http.StatusCreated, http.StatusOK} {
+		testutil.Call(t, testHandler.CreateComment, idempotentCommentRequest(issue, key, req)).Want(status)
+	}
+	if n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2", issue, reviewer); n != 1 {
+		t.Fatalf("queued review runs = %d, want one", n)
+	}
+	if status, _, _ := issueStatusAndAssignee(t, issue); status != "in_progress" {
+		t.Fatalf("issue status = %s, want in_progress", status)
+	}
+}
+
 func TestCreateCommentIdempotencyKeyRejectsDifferentTarget(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

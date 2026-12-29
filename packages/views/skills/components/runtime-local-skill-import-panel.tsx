@@ -734,12 +734,13 @@ export function RuntimeLocalSkillImportPanel({
             conflict: result.conflict,
           });
         } else {
+          const importedSkill = result.skill && "content" in result.skill ? result.skill : undefined;
           results.push({
             key: skill.key,
-            name: result.skill?.name ?? importName,
+            name: importedSkill?.name ?? importName,
             description: importDescription,
             status: result.status,
-            skill: result.skill,
+            skill: importedSkill,
           });
         }
       } catch (error) {
@@ -875,10 +876,11 @@ export function RuntimeLocalSkillImportPanel({
             });
           }
         } else {
+          const importedSkill = result.skill && "content" in result.skill ? result.skill : undefined;
           applyResult(r.key, {
-            name: result.skill?.name ?? r.name,
+            name: importedSkill?.name ?? r.name,
             status: result.status,
-            skill: result.skill,
+            skill: importedSkill,
             conflict: undefined,
             error: undefined,
           });

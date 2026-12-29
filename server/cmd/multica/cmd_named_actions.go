@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -100,8 +99,33 @@ func oneRequest(cmd *cobra.Command, method, path string, body any, done string) 
 	return sendAndPrint(ctx, cmd, client, method, path, body, done)
 }
 
-func getAction(format string) func(*cobra.Command, []string) error {
+func requestAction(method, format, done string) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
-		return oneRequest(cmd, http.MethodGet, apiPath(format, args...), nil, "")
+		return oneRequest(cmd, method, apiPath(format, args...), nil, done)
+	}
+}
+
+type actionResolver func(context.Context, *cli.APIClient, string) (resolvedID, error)
+
+// resolveAction opens one session for resolving the first argument and sending
+// the request that uses it, including commands with follow-up reads or writes.
+func resolveAction(cmd *cobra.Command, ref, kind string, resolve actionResolver, run func(apiRun, string) error) error {
+	client, ctx, cancel, err := apiSession(cmd)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	id, err := resolve(ctx, client, ref)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", kind, err)
+	}
+	return run(apiRun{client, ctx}, id.ID)
+}
+
+func resolvedRequest(kind string, resolve actionResolver, method, format, done string) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, args []string) error {
+		return resolveAction(cmd, args[0], kind, resolve, func(s apiRun, id string) error {
+			return sendAndPrint(s.ctx, cmd, s.client, method, apiPath(format, append([]string{id}, args[1:]...)...), nil, done)
+		})
 	}
 }

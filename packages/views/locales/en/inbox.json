@@ -106,6 +106,7 @@
     "open_doc": "Open doc"
   },
   "types": {
+    "read_volume_alert": "Anomalous read volume",
     "issue_assigned": "Assigned",
     "issue_subscribed": "Subscribed",
     "issue_created": "New issue",
@@ -132,6 +133,7 @@
     "autopilot_quota_exceeded": "Autopilot run limit reached",
     "app_tool_calls_quota_exceeded": "App call limit reached",
     "agent_cache_alarm": "Prompt cache lost",
+    "managed_github_revocation_failed": "GitHub credential revocation failed",
     "app_action_requested": "Needs your confirmation",
     "agent_question": "Waiting for your answer",
     "question_follow_up": "Follow up",

@@ -44,9 +44,7 @@ import (
 //   - Once a login through a link succeeds, the link mints no more codes for
 //     cliLoginLinkUsedRetention: the page says it was used instead of showing
 //     a code that no CLI holds the verifier for.
-//   - Only a person's own session can mint a code — never an agent or machine
-//     credential, nor a workspace-scoped token — the same rule as
-//     IssueCliToken.
+//   - Minting requires a primary sign-in session, as does IssueCliToken.
 
 // cliLoginCodeTTL bounds how long a minted code stays redeemable. The user
 // copies it right after authorizing, so a few minutes is plenty.
@@ -90,7 +88,7 @@ type ExchangeCLILoginCodeRequest struct {
 // CreateCLILoginCode mints a one-time code for `multica login --remote`,
 // bound to the signed-in user and the CLI's PKCE challenge.
 func (h *Handler) CreateCLILoginCode(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireSessionMintingUser(w, r)
+	userID, ok := requirePrimarySessionMintingUser(w, r)
 	if !ok {
 		return
 	}
@@ -208,9 +206,19 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// The legacy CLI flow exchanges a signed-in session for a PAT while the
+// configuration write gate is off or logging.
 func requireSessionMintingUser(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if !middleware.IsLoginSession(r.Context()) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return "", false
+	}
+	return requireUserID(w, r)
+}
+
+func requirePrimarySessionMintingUser(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !middleware.IsPrimaryLoginSession(r.Context()) {
+		writeError(w, http.StatusForbidden, "sign in to Multica in your browser before connecting the CLI")
 		return "", false
 	}
 	return requireUserID(w, r)
@@ -301,51 +309,56 @@ func (h *Handler) StartCLIEnrollment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// CLIEnrollmentReview inspects a pending request or records an explicit
-// decision. The router supplies the workspace and requires runtime management
-// permission there. The request is bound again to that workspace in SQL.
-func (h *Handler) CLIEnrollmentReview(decide bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := requireSessionMintingUser(w, r); !ok {
-			return
-		}
-		var req struct {
-			RequestID string `json:"request_id"`
-			MatchCode string `json:"match_code"`
-			Decision  string `json:"decision"`
-		}
-		if !decodeCLILoginRequest(w, r, &req) {
-			return
-		}
-		id, ok := parseUUIDOrBadRequest(w, req.RequestID, "request_id")
-		if !ok {
-			return
-		}
-		ctx := r.Context()
-		ws := parseUUID(middleware.WorkspaceIDFromContext(ctx))
-		w.Header().Set("Cache-Control", "no-store")
-		if !decide {
-			view, err := h.Queries.InspectCLIEnrollment(ctx, db.InspectCLIEnrollmentParams{ID: id, WorkspaceID: ws})
-			if err != nil {
-				writeCLIEnrollmentError(w, err, http.StatusNotFound)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]string{"host_label": view.HostLabel, "match_code": view.MatchCode})
-			return
-		}
-		if req.Decision != "approved" && req.Decision != "denied" {
-			writeError(w, http.StatusBadRequest, "decision must be approved or denied")
-			return
-		}
-		status, err := h.Queries.DecideCLIEnrollment(ctx, db.DecideCLIEnrollmentParams{
-			ID: id, WorkspaceID: ws, MatchCode: normalizeCLILoginCode(req.MatchCode), Status: req.Decision,
-		})
-		if err != nil {
-			writeCLIEnrollmentError(w, err, http.StatusConflict)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": status})
+func (h *Handler) InspectCLIEnrollment(w http.ResponseWriter, r *http.Request) {
+	h.reviewCLIEnrollment(w, r, false)
+}
+
+func (h *Handler) DecideCLIEnrollment(w http.ResponseWriter, r *http.Request) {
+	h.reviewCLIEnrollment(w, r, true)
+}
+
+// The router supplies the workspace and requires runtime management
+// permission. The request is bound again to that workspace in SQL.
+func (h *Handler) reviewCLIEnrollment(w http.ResponseWriter, r *http.Request, decide bool) {
+	if _, ok := requirePrimarySessionMintingUser(w, r); !ok {
+		return
 	}
+	var req struct {
+		RequestID string `json:"request_id"`
+		MatchCode string `json:"match_code"`
+		Decision  string `json:"decision"`
+	}
+	if !decodeCLILoginRequest(w, r, &req) {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, req.RequestID, "request_id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	ws := parseUUID(middleware.WorkspaceIDFromContext(ctx))
+	w.Header().Set("Cache-Control", "no-store")
+	if !decide {
+		view, err := h.Queries.InspectCLIEnrollment(ctx, db.InspectCLIEnrollmentParams{ID: id, WorkspaceID: ws})
+		if err != nil {
+			writeCLIEnrollmentError(w, err, http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"host_label": view.HostLabel, "match_code": view.MatchCode})
+		return
+	}
+	if req.Decision != "approved" && req.Decision != "denied" {
+		writeError(w, http.StatusBadRequest, "decision must be approved or denied")
+		return
+	}
+	status, err := h.Queries.DecideCLIEnrollment(ctx, db.DecideCLIEnrollmentParams{
+		ID: id, WorkspaceID: ws, MatchCode: normalizeCLILoginCode(req.MatchCode), Status: req.Decision,
+	})
+	if err != nil {
+		writeCLIEnrollmentError(w, err, http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": status})
 }
 
 func (h *Handler) PollCLIEnrollment(w http.ResponseWriter, r *http.Request) {

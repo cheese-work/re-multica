@@ -106,6 +106,7 @@
     "open_doc": "Abrir documento"
   },
   "types": {
+    "read_volume_alert": "Volumen de lectura anómalo",
     "issue_assigned": "Asignada",
     "issue_subscribed": "Suscrito",
     "issue_created": "Nueva tarea",
@@ -132,6 +133,7 @@
     "autopilot_quota_exceeded": "Límite de ejecuciones de automatizaciones alcanzado",
     "app_tool_calls_quota_exceeded": "Límite de llamadas a aplicaciones alcanzado",
     "agent_cache_alarm": "Caché de prompts perdida",
+    "managed_github_revocation_failed": "Error al revocar la credencial de GitHub",
     "app_action_requested": "Necesita tu confirmación",
     "agent_question": "Espera tu respuesta",
     "question_follow_up": "Pendiente de seguimiento",

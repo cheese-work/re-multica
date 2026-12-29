@@ -1,0 +1,4 @@
+{
+  "lines": 169,
+  "repayment": "RC-881: retire the owner inbox delivery and its visibility checks once upstream provides an equivalent workspace-scoped alert, or repay the fork delta through production deletions."
+}

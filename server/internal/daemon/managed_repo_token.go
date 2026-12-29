@@ -55,21 +55,24 @@ func (t *managedRepoToken) failure() error {
 // refreshed the workspace settings, so a just-switched mode applies here too.
 func (d *Daemon) managedCacheRemoteAuth(token *managedRepoToken, task activeRepoCheckoutTask, requestedURL string) repocache.RemoteAuthFunc {
 	workspaceID := task.WorkspaceID
-	return func(ctx context.Context, remoteURL string) (string, string, bool) {
+	return func(ctx context.Context, remoteURL string) (string, string, bool, error) {
 		if !isManagedGitHubRemote(remoteURL) || d.checkoutGitIdentityMode(task) != "bot" {
-			return "", "", false
+			return "", "", false, nil
 		}
 		registeredURL := d.resolveWorkspaceRepoURL(workspaceID, requestedURL)
 		registeredRemoteURL := d.resolveWorkspaceRepoURL(workspaceID, remoteURL)
 		if registeredURL == "" || registeredRemoteURL == "" ||
 			strings.TrimSuffix(registeredRemoteURL, ".git") != strings.TrimSuffix(registeredURL, ".git") {
-			return "", "", false
+			return "", "", false, nil
 		}
 		resp, err := token.get(ctx, registeredURL)
-		if err != nil || resp == nil || !resp.Managed || resp.Token == "" {
-			return "", "", false
+		if err != nil {
+			return "", "", false, err
 		}
-		return "x-access-token", resp.Token, true
+		if resp == nil || !resp.Managed || resp.Token == "" {
+			return "", "", false, nil
+		}
+		return "x-access-token", resp.Token, true, nil
 	}
 }
 
