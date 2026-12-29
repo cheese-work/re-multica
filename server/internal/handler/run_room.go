@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -30,11 +31,17 @@ func runRoomTaskID(r *http.Request) pgtype.UUID {
 	return id
 }
 
+type runRoomRead struct {
+	task    db.AgentTaskQueue
+	private []pgtype.UUID
+}
+
 // observeRunRoom records a decision at an existing resource lookup. Its
 // result is independent of the caller's existing authorization decision.
 func (h *Handler) observeRunRoom(r *http.Request, workspaceID string, target pgtype.UUID) {
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	taskID := runRoomTaskID(r)
-	if !taskID.Valid {
+	if !taskID.Valid || (read && !target.Valid) {
 		return
 	}
 	ws, err := util.ParseUUID(workspaceID)
@@ -42,11 +49,27 @@ func (h *Handler) observeRunRoom(r *http.Request, workspaceID string, target pgt
 		return
 	}
 	ctx := r.Context()
-	scope, err := h.Queries.GetRunRoomAuditScope(ctx, db.GetRunRoomAuditScopeParams{
-		TaskID: taskID, WorkspaceID: ws, TargetProjectID: target,
-	})
+	var scope db.GetRunRoomAuditScopeRow
+	cached := false
+	if reads := requestReadsFrom(ctx); read && reads != nil {
+		if snapshot, ok := reads.runRoomByWorkspace.get(ws); ok {
+			if !slices.Contains(snapshot.private, target) {
+				return
+			}
+			if snapshot.task.ID == taskID {
+				scope.RunProjectID, scope.RunProjectResolved = snapshot.task.RunProjectID, snapshot.task.RunProjectResolved
+				scope.TargetVisibility = projectaccess.VisibilityPrivate
+				cached = true
+			}
+		}
+	}
+	if !cached {
+		scope, err = h.Queries.GetRunRoomAuditScope(ctx, db.GetRunRoomAuditScopeParams{
+			TaskID: taskID, WorkspaceID: ws, TargetProjectID: target,
+		})
+	}
 	if err != nil || !scope.RunProjectResolved ||
-		(scope.RunProjectID.Valid && scope.SourceVisibility == "") ||
+		(!read && scope.RunProjectID.Valid && scope.SourceVisibility == "") ||
 		(target.Valid && scope.TargetVisibility == "") {
 		slog.WarnContext(ctx, "run room audit unresolved",
 			"task_id", uuidToString(taskID), "target_project_id", uuidToString(target))
@@ -55,7 +78,6 @@ func (h *Handler) observeRunRoom(r *http.Request, workspaceID string, target pgt
 	if scope.RunProjectID == target {
 		return
 	}
-	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	message := "run room audit would refuse write"
 	wouldRefuse := scope.SourceVisibility == projectaccess.VisibilityPrivate
 	if read {

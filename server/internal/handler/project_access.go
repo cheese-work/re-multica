@@ -58,7 +58,12 @@ func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, wor
 
 func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
 	// Most workspaces have no private project; skip the run lookups there.
-	if private, err := h.Queries.ListPrivateProjectIDs(ctx, workspaceID); err != nil || len(private) == 0 {
+	private, err := h.Queries.ListPrivateProjectIDs(ctx, workspaceID)
+	reads := requestReadsFrom(ctx)
+	if err != nil || len(private) == 0 {
+		if err == nil && reads != nil {
+			reads.runRoomByWorkspace.set(workspaceID, runRoomRead{})
+		}
 		return projectaccess.Hidden{}, err
 	}
 	agentUUID, agentErr := util.ParseUUID(agentID)
@@ -79,6 +84,9 @@ func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgt
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
+	}
+	if reads != nil {
+		reads.runRoomByWorkspace.set(workspaceID, runRoomRead{task: task, private: private})
 	}
 	return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
 }

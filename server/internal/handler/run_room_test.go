@@ -79,6 +79,7 @@ func TestRunRoomAuditIssueCalls(t *testing.T) {
 		"runtime_id": handlerTestRuntimeID(t), "issue_id": source, "status": "running", "originator_source": "direct_human",
 		"originator_user_id": testUserID, "accountable_user_id": testUserID,
 	})
+	token := inboxTaskCredential(t, task, agent, testWorkspaceID, testUserID)
 	for _, id := range []string{private, workspace, unscoped} {
 		dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", id)
 	}
@@ -101,15 +102,14 @@ func TestRunRoomAuditIssueCalls(t *testing.T) {
 	} {
 		t.Run(tc.method+"/"+tc.issue, func(t *testing.T) {
 			logs.Reset()
-			req := asRun(newRequest(tc.method, "/api/issues/"+tc.issue, map[string]any{"content": marker}), agent, task)
-			req = req.WithContext(middleware.WithPrincipal(req.Context(), middleware.Principal{
-				CredentialType: middleware.CredentialTaskToken, TaskID: task, AgentID: agent,
-			}))
-			req = withURLParam(req, "id", tc.issue)
 			if tc.method == http.MethodGet {
-				testutil.Call(t, testHandler.GetIssue, req).Want(http.StatusOK)
+				getIssueThroughMiddleware(t, testHandler, testHandler.Queries, tc.issue, token).Want(http.StatusOK)
 			} else {
-				testutil.Call(t, testHandler.CreateComment, req).Want(http.StatusCreated)
+				req := asRun(newRequest(tc.method, "/api/issues/"+tc.issue, map[string]any{"content": marker}), agent, task)
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), middleware.Principal{
+					CredentialType: middleware.CredentialTaskToken, TaskID: task, AgentID: agent,
+				}))
+				testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", tc.issue)).Want(http.StatusCreated)
 			}
 			out := logs.String()
 			const event = "run room audit would refuse"
