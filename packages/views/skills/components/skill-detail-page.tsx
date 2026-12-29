@@ -415,10 +415,9 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     isLoading,
     error,
   } = useQuery({ ...skillDetailOptions(wsId, skillId), enabled: canQuerySkill });
-  // A 403 means the skill is limited to members this user is not among. A
-  // failed refetch keeps the old data, so a revoked view must not keep
-  // rendering it.
-  const isForbidden = unreadableSkillId === skillId ||
+  // A failed refetch can retain old data. An ID-only access receipt stores
+  // null to signal the same loss of access without another request.
+  const isForbidden = unreadableSkillId === skillId || cachedSkill === null ||
     (error instanceof ApiError && error.status === 403);
   const skill = isForbidden ? undefined : cachedSkill;
   const { data: agents = [], error: agentsError } = useQuery(
@@ -434,7 +433,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   // properties panel and the Content header, and the save toast.
   const { data: versions } = useQuery({
     ...skillVersionsOptions(wsId, skillId),
-    enabled: canQuerySkill,
+    enabled: canQuerySkill && !isForbidden,
   });
   // `null`: no history yet (a skill that predates versioning and has not
   // changed since). `undefined`: still loading, or the load failed.
