@@ -4390,16 +4390,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			outcome = "no_runtime"
 			return nil
 		}
-		// A daemon may still hold a stale candidate after the agent is rebound.
-		// Reject it before doing capacity work. ClaimAgentTask repeats the fence
-		// before its state transition; the claim handler then rechecks the freshly
-		// loaded Agent before returning any payload. Runtime mutation paths settle
-		// the remaining queued rows: teardown and revocation cancel them, and
-		// UpdateAgent re-stamps them to the new runtime.
-		if runtimeID.Valid && agent.RuntimeID != runtimeID {
-			outcome = "runtime_mismatch"
-			return nil
-		}
+		// The queue claim checks the binding or pilot pin on the selected row.
 
 		t0 = time.Now()
 		running, err := qtx.CountRunningTasks(ctx, agentID)
@@ -4814,6 +4805,13 @@ func (s *TaskService) FinalizeTaskClaim(
 		// task row, the order the comment-receipt CAS below already uses.
 		if err := lockClaimGeneration(ctx, qtx, task.ID, claimGenerationOf(task)); err != nil {
 			return err
+		}
+		allowed, err := qtx.CheckTaskPilotRouteForDelivery(ctx, task.ID)
+		if err != nil {
+			return fmt.Errorf("check claim route: %w", err)
+		}
+		if !allowed {
+			return &ClaimDeliveryAuthzError{Reason: "error_pilot_route_ineligible", Detail: "task runtime route no longer permits delivery"}
 		}
 		if _, err := qtx.CreateTaskToken(ctx, token); err != nil {
 			return fmt.Errorf("create task token: %w", err)

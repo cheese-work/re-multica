@@ -1095,6 +1095,7 @@ reassigned AS (
     SET runtime_id = @new_runtime_id
     WHERE agent_id = @agent_id
       AND status IN ('queued', 'deferred')
+      AND pilot_runtime_id IS NULL
       AND runtime_id IS DISTINCT FROM @new_runtime_id
       AND (SELECT ok FROM fence)
     RETURNING id
@@ -1375,8 +1376,9 @@ WHERE id = (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            -- A task's persisted runtime is not authority after an agent rebind.
-            AND a.runtime_id = atq.runtime_id
+            -- Only a current pilot pin can override the agent binding.
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
+            AND pilot_route_allows(atq, r)
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -1389,7 +1391,8 @@ WHERE id = (
             AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
             -- A paused runtime finishes what it holds and takes nothing new.
             AND r.paused_at IS NULL
-            AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
+            AND (atq.pilot_runtime_id IS NOT NULL OR NOT runtime_fallback_holds_task(
+                atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id))
       )
       -- An earlier run's daemon is still checking that run's leftover
       -- processes: leave later automatic work queued, holding no capacity,
@@ -1511,6 +1514,12 @@ WHERE id = @task_id
   AND dispatched_at = @dispatched_at
 FOR SHARE;
 
+-- name: CheckTaskPilotRouteForDelivery :one
+SELECT pilot_route_allows(t, r, true)::boolean
+FROM agent_task_queue t
+JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE t.id = @task_id;
+
 -- name: RequeueAgentTaskAfterClaimFailure :one
 -- Claim finalization (task token + optional comment receipt) failed before any
 -- response bytes were written. Return only that exact claim generation to the
@@ -1527,7 +1536,7 @@ WITH enqueue_agent AS MATERIALIZED (
 )
 UPDATE agent_task_queue AS task
 SET status = 'queued',
-    runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
+    runtime_id = COALESCE(task.pilot_runtime_id, enqueue_agent.runtime_id, task.runtime_id),
     dispatched_at = NULL,
     first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
@@ -1539,7 +1548,7 @@ WHERE task.id = @task_id
   AND task.status = 'dispatched'
   AND task.started_at IS NULL
   AND task.dispatched_at = @dispatched_at
-  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(enqueue_agent.runtime_id, task.runtime_id))
+  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, enqueue_agent.runtime_id, task.runtime_id))
 RETURNING task.*;
 
 -- name: ReclaimStaleDispatchedTaskForRuntime :one
@@ -1570,7 +1579,9 @@ WHERE id = (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
+            AND pilot_route_allows(atq, r)
+            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
                 OR (
@@ -1622,7 +1633,9 @@ WITH candidates AS MATERIALIZED (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
+            AND pilot_route_allows(atq, r)
+            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
                 OR (
@@ -1674,7 +1687,9 @@ WITH candidates AS MATERIALIZED (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
+            AND pilot_route_allows(atq, r)
+            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
                 OR (
@@ -3239,14 +3254,20 @@ RETURNING *;
 -- a join, so neither can become a semi-join that matches the runtime list
 -- against every queued run on the server, which an EXISTS here did.
 SELECT a.id AS agent_id, r.id AS runtime_id
-FROM agent a
-JOIN agent_runtime r ON r.id = a.runtime_id
+FROM agent_runtime r
+JOIN LATERAL (
+    SELECT a.id FROM agent a WHERE a.runtime_id = r.id AND r.pilot_generation IS NULL
+    UNION
+    SELECT p.agent_id FROM pilot_runtime_pin p
+    WHERE p.runtime_id = r.id AND p.workspace_id = r.workspace_id AND p.generation = r.pilot_generation
+) a ON TRUE
 JOIN LATERAL (
     SELECT 1
     FROM agent_task_queue atq
     WHERE atq.agent_id = a.id
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
+      AND pilot_route_allows(atq, r)
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
     LIMIT 1
 ) queued ON TRUE
@@ -3256,11 +3277,13 @@ LEFT JOIN LATERAL (
     WHERE atq.agent_id = a.id
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
+      AND pilot_route_allows(atq, r)
       AND r.status = 'online'
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
       AND r.paused_at IS NULL
-      AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
+      AND (atq.pilot_runtime_id IS NOT NULL OR NOT runtime_fallback_holds_task(
+          atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id))
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue checking
