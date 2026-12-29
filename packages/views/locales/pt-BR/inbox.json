@@ -133,6 +133,7 @@
     "autopilot_quota_exceeded": "Limite de execuções de automação atingido",
     "app_tool_calls_quota_exceeded": "Limite de chamadas de apps atingido",
     "agent_cache_alarm": "Cache de prompt perdido",
+    "managed_github_revocation_failed": "Falha ao revogar a credencial do GitHub",
     "app_action_requested": "Precisa da sua confirmação",
     "agent_question": "Aguarda sua resposta",
     "question_follow_up": "Acompanhar",

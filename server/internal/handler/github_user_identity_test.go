@@ -860,9 +860,9 @@ func TestCreateRepositoriesInstallationToken_MultiRepo(t *testing.T) {
 	githubAPIBase = srv.URL
 	t.Cleanup(func() { githubAPIBase = prevBase })
 
-	tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"}, managedAgentTokenOptionalPermissions)
-	if err != nil || tok != "ghs_multi_repo_token" {
-		t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", tok, err)
+	grant, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"}, managedAgentTokenOptionalPermissions)
+	if err != nil || grant.Token != "ghs_multi_repo_token" {
+		t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", grant.Token, err)
 	}
 }
 
@@ -959,9 +959,9 @@ func TestCreateRepositoriesInstallationToken_RequestsGrantedPermissions(t *testi
 			githubAPIBase = srv.URL
 			t.Cleanup(func() { githubAPIBase = prevBase })
 
-			tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"}, managedAgentTokenOptionalPermissions)
-			if err != nil || tok != "ghs_multi" {
-				t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", tok, err)
+			grant, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"}, managedAgentTokenOptionalPermissions)
+			if err != nil || grant.Token != "ghs_multi" {
+				t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", grant.Token, err)
 			}
 			if !reflect.DeepEqual(requested, tc.want) {
 				t.Fatalf("token requests: got %v want %v", requested, tc.want)

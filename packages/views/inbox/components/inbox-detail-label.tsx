@@ -149,6 +149,7 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
     case "agent_blocked":
     case "agent_completed":
     case "autopilot_paused":
+    case "managed_github_revocation_failed":
     case "agent_cache_alarm":
     case "read_volume_alert":
     case "blockers_done":
