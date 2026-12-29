@@ -745,6 +745,36 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 	return changed, cancelled, nil
 }
 
+// workflowBoardSteps keeps the stored handoffs when a board editor cannot
+// read them. A removed column would also remove its handoff.
+func workflowBoardSteps(steps, previous []issueworkflow.Step) ([]issueworkflow.Step, bool) {
+	stored := make(map[string]issueworkflow.Step, len(previous))
+	for _, step := range previous {
+		stored[step.StatusKey] = step
+	}
+	retained := make(map[string]bool, len(steps))
+	for i, step := range steps {
+		key := strings.TrimSpace(step.StatusKey)
+		if saved, ok := stored[key]; ok {
+			steps[i] = saved
+		} else {
+			steps[i] = issueworkflow.Step{StatusKey: key}
+		}
+		retained[key] = true
+	}
+	for _, step := range previous {
+		if !step.HandsOff() || retained[step.StatusKey] {
+			continue
+		}
+		if !issueworkflow.IsRequired(step.StatusKey) {
+			return nil, false
+		}
+		// Required columns remain on the board even if the client omits them.
+		steps = append(steps, step)
+	}
+	return steps, true
+}
+
 func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -811,6 +841,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	if req.Description != nil {
 		description = *req.Description
 	}
+	canReadSetup := canReadWorkflowSetup(r.Context(), member)
 	var createdStatuses []db.IssueStatus
 	if req.Steps != nil {
 		var msg string
@@ -828,6 +859,13 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to save workflow")
 			return
 		}
+		if !canReadSetup {
+			steps, ok = workflowBoardSteps(steps, currentSteps)
+			if !ok {
+				writeError(w, http.StatusForbidden, "workflow.read is required to remove a handoff")
+				return
+			}
+		}
 	}
 	name, description, steps = issueworkflow.Normalize(name, description, steps)
 	catalog, err := h.workflowStatusCatalog(ctx, qtx, wsUUID)
@@ -836,7 +874,11 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := issueworkflow.ValidateUpdate(name, description, steps, currentSteps, current.IsDefault, catalog); err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", err.Error())
+		message := "invalid workflow edit"
+		if canReadSetup {
+			message = err.Error()
+		}
+		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", message)
 		return
 	}
 	if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, steps, currentSteps); status != 0 {
@@ -1206,6 +1248,10 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if !canReadWorkflowSetup(r.Context(), member) {
+		writeError(w, http.StatusForbidden, "workflow.read is required to edit a handoff")
+		return
+	}
 	var req SetIssueWorkflowHandoffRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1394,7 +1440,12 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return
+	}
+	if !canReadWorkflowSetup(r.Context(), member) {
+		writeError(w, http.StatusForbidden, "workflow.read is required to preview a brief")
 		return
 	}
 	idUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workflow id")
@@ -1586,12 +1637,17 @@ func (h *Handler) PreviewWorkflowHandoff(w http.ResponseWriter, r *http.Request)
 	resp.Handoff = true
 	resp.HandlerType = params.AssigneeType.String
 	resp.HandlerID = uuidToString(params.AssigneeID)
-	next := issue
-	next.Status = status
-	next.ProjectID = params.ProjectID
-	next.AssigneeType = params.AssigneeType
-	next.AssigneeID = params.AssigneeID
-	resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	// Confirming a move needs the resulting assignee even when the caller
+	// cannot read the instructions that will be sent to that assignee.
+	member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(issue.WorkspaceID))
+	if err == nil && canReadWorkflowSetup(r.Context(), member) {
+		next := issue
+		next.Status = status
+		next.ProjectID = params.ProjectID
+		next.AssigneeType = params.AssigneeType
+		next.AssigneeID = params.AssigneeID
+		resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	}
 	if issue.AssigneeType != params.AssigneeType || issue.AssigneeID != params.AssigneeID {
 		for _, task := range h.assigneeActiveRuns(r.Context(), issue) {
 			started := task.StartedAt
