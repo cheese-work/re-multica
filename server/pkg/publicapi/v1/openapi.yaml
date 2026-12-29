@@ -252,8 +252,8 @@ paths:
       description: >-
         Requires an installation token (mpi_) and uses the installation's
         workspace. Returns explicit project memberships across all project
-        visibilities. The specified user must have vault.connect and pass
-        the account allowlist.
+        visibilities. The user must have vault.connect and an active account
+        that passes the account allowlist. Ineligible users receive 404.
       x-multica-contract: plugin_extension
       x-multica-scope: members:read
       parameters:

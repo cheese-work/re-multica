@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -114,6 +115,47 @@ func TestPluginVaultProjects(t *testing.T) {
 			t.Fatalf("project_ids = %v, want %v", body.ProjectIDs, want)
 		}
 	}
+	wantNotFound := func(t *testing.T, user string) {
+		t.Helper()
+		rec := call(token, user)
+		var problem publicapiv1.Problem
+		if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusNotFound ||
+			problem.Code != "not_found" || problem.Detail != "member not found" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("want uniform, uncached 404, got %d: %s", rec.Code, rec.Body)
+		}
+	}
+	auth.SetAccessAllowlist(nil)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	t.Run("deleted", func(t *testing.T) {
+		user, _ := addUser("admin", "allowed.example")
+		wantProjects(t, user, private)
+		id, err := util.ParseUUID(user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Tombstone the account while both memberships still exist.
+		if _, err := f.h.Queries.TombstoneUser(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		wantNotFound(t, user)
+	})
+	t.Run("disabled", func(t *testing.T) {
+		// Use the existing denylist policy without copying an account identifier into the fixture.
+		source, err := os.ReadFile("../../internal/auth/temporary_disabled_users.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := regexp.MustCompile(`[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}`).FindString(string(source))
+		if !auth.IsTemporarilyDisabledUserID(id) {
+			t.Fatal("expected a disabled account ID in the temporary denylist")
+		}
+		user := f.db.User(t, "Disabled fixture", uuid.NewString()+"@allowed.example", dbfx.Cols{"id": id})
+		f.db.Member(t, f.db.WorkspaceID, user, "admin")
+		f.db.InsertNoID(t, "project_member", dbfx.Cols{
+			"workspace_id": f.db.WorkspaceID, "project_id": private, "user_id": user,
+		}, "project_id = $1 AND user_id = $2", private, user)
+		wantNotFound(t, user)
+	})
 	t.Run("owner_only_named_projects", func(t *testing.T) {
 		wantProjects(t, f.db.UserID, private, shared)
 	})
@@ -143,7 +185,6 @@ func TestPluginVaultProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	auth.SetAccessAllowlist(allowlist)
-	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
 	wantProjects(t, admin, private)
 	if _, err := testPool.Exec(ctx, "DELETE FROM project_member WHERE project_id = $1 AND user_id = $2", private, admin); err != nil {
 		t.Fatal(err)
@@ -153,12 +194,7 @@ func TestPluginVaultProjects(t *testing.T) {
 		"unknown": uuid.NewString(), "removed": removed, "member": member, "guest": guest, "allowlist": denied,
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec := call(token, user)
-			var problem publicapiv1.Problem
-			if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusNotFound ||
-				problem.Code != "not_found" || problem.Detail != "member not found" || rec.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("want uniform, uncached 404, got %d: %s", rec.Code, rec.Body)
-			}
+			wantNotFound(t, user)
 		})
 	}
 }

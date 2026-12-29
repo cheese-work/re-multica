@@ -284,6 +284,7 @@ SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, u.ema
 FROM member m
 JOIN "user" u ON u.id = m.user_id
 WHERE m.workspace_id = $1 AND m.user_id = $2
+  AND u.deleted_at IS NULL
 `
 
 type GetVaultProjectMembershipParams struct {
