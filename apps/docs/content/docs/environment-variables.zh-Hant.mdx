@@ -186,7 +186,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|
-| `REDIS_URL` | 空 | 所有 Redis 功能共用的唯一連線地址，包括共享限流、實時事件、頻道 WebSocket 租約和 token cache |
+| `REDIS_URL` | 空 | Redis 功能的預設連線地址，包括共享限流、實時事件、頻道 WebSocket 租約和 token cache |
 | `REDIS_CLUSTER_MODE` | `false` | 設為 `true` 後強制使用 Redis Cluster 客戶端，單配置地址也適用；叢集模式只能使用資料庫 0，且要求 `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 託管 Redis 禁止 `CLIENT SETNAME` 時設為 `true` |
 | `MULTICA_BACKEND_REPLICAS` | `1` | 本部署執行的後端程序數。大於 `1` 時，沒有有效的 `REDIS_URL` 後端會拒絕啟動，否則每個程序只會把即時事件發給連到自己的客戶端。Helm chart 會依 `backend.replicas` 自動設定；用其他方式執行多個後端時請自行設定 |
@@ -196,7 +196,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀請人在 10 分鐘滑動視窗內可建立的工作區邀請數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 同一工作區內所有管理員在 24 小時滑動視窗內可建立的邀請總數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一規範化收件信箱跨工作區在 24 小時滑動視窗內可收到的邀請數；設為 `0` 可關閉此項限流 |
-| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的個人訪問令牌在每個工作區每小時可發出的 API 請求數，不帶工作區的請求另計一份；`0` 為不限。需要 `REDIS_URL`。見[限流](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_REDIS_URL` | 空 | 僅供 REST 限流使用的選填獨立 Redis 連線地址。留空或無效時使用 `REDIS_URL`。 |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的個人訪問令牌在每個工作區每小時可發出的 API 請求數，不帶工作區的請求另計一份；`0` 為不限。需要 Redis。見[限流](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 個人訪問令牌每消耗 `1` 個額度單位對應的未壓縮回應位元組數（`0` 表示每次回應固定算 `1` 次） |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`（啟用 PAT 限流時，否則 `0`） | 同一人的個人訪問令牌對單個 issue 每小時允許的大體積（不少於 `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES`）`GET /api/issues/{id}/comments` 回應次數；`0` 為關閉 |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` 允許的突發次數 |
@@ -213,7 +214,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 
 未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
 
-每小時的 API 限流（`RATE_LIMIT_API_*`）需要 `REDIS_URL`。未設定時，這些限制不會生效。查詢 Redis 發生錯誤或逾時時，限流器會放行這次請求且不計數。
+每小時的 API 限流（`RATE_LIMIT_API_*`）使用 `RATE_LIMIT_API_REDIS_URL`，留空或無效時使用 `REDIS_URL`。限流器需要 Redis 連線。查詢 Redis 發生錯誤或逾時時，限流器會放行這次請求且不計數。
 
 ## 文件即時協同編輯 [#live-doc-co-editing]
 

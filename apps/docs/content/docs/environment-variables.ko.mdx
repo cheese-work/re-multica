@@ -186,7 +186,7 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 모든 Redis 기능이 사용하는 유일한 연결 URL |
+| `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 Redis 기능의 기본 연결 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true`로 설정하면 `REDIS_URL`이 단일 구성 엔드포인트여도 Redis Cluster 클라이언트를 사용합니다. 클러스터 모드에서는 데이터베이스 0과 `REALTIME_RELAY_MODE=sharded`가 필요합니다 |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 관리형 Redis가 `CLIENT SETNAME`을 금지하면 `true`로 설정 |
 | `MULTICA_BACKEND_REPLICAS` | `1` | 이 배포에서 실행되는 백엔드 프로세스 수. `1`보다 크면 유효한 `REDIS_URL` 없이 백엔드가 시작을 거부합니다. 그렇지 않으면 각 프로세스가 실시간 이벤트를 자신에게 연결된 클라이언트에만 전달하기 때문입니다. Helm chart는 `backend.replicas`로 자동 설정하며, 다른 방식으로 여러 백엔드를 실행할 때는 직접 설정하세요 |
@@ -196,7 +196,8 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 초대자별 10분 슬라이딩 윈도 내 워크스페이스 초대 생성 횟수. `0`이면 이 제한을 비활성화 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 워크스페이스의 모든 관리자가 24시간 슬라이딩 윈도 내 생성할 수 있는 총 초대 수. `0`이면 이 제한을 비활성화 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 정규화된 동일 수신 이메일이 워크스페이스 전체에서 24시간 슬라이딩 윈도 내 받을 수 있는 초대 수. `0`이면 이 제한을 비활성화 |
-| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 한 사람의 개인 액세스 토큰이 워크스페이스마다 시간당 보낼 수 있는 API 요청 수. 워크스페이스가 없는 요청은 따로 집계. `0`이면 무제한. `REDIS_URL` 필요. [Rate limit](/auth-tokens#rate-limits) 참고 |
+| `RATE_LIMIT_API_REDIS_URL` | 비어 있음 | REST 요청 속도 제한 전용 독립형 Redis URL. 값이 비어 있거나 유효하지 않으면 `REDIS_URL`을 사용합니다. |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 한 사람의 개인 액세스 토큰이 워크스페이스마다 시간당 보낼 수 있는 API 요청 수. 워크스페이스가 없는 요청은 따로 집계. `0`이면 무제한. Redis 필요. [Rate limit](/auth-tokens#rate-limits) 참고 |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 개인 액세스 토큰 한도 `1`단위당 비압축 응답 바이트 수(`0`이면 모든 응답을 `1`회로 계산) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`(PAT 한도가 적용될 때, 그 외 `0`) | 한 사람의 개인 액세스 토큰이 단일 이슈에서 시간당 받을 수 있는 큰(`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` 이상) `GET /api/issues/{id}/comments` 응답 수. `0`이면 비활성화 |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR`의 버스트 크기 |
@@ -213,7 +214,7 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 
 `REDIS_URL`이 비어 있으면 인증 rate limit은 제한된 단일 노드 인메모리 IP별 리미터(IPv6는 `/64` 단위로 집계)로 폴백하며, 초대 제한도 프로세스 메모리에서 동작합니다. `REDIS_URL`을 설정하면 둘 다 여러 replica가 공유하며, 설정된 Redis를 사용할 수 없는 경우 인증 경로와 초대 생성 모두 fail-closed로 동작해 재시도 가능한 `503`을 반환합니다.
 
-시간당 API 요청 한도(`RATE_LIMIT_API_*`)는 `REDIS_URL`을 설정해야 적용됩니다. Redis 조회가 실패하거나 시간이 초과되면 이 제한은 해당 요청을 차단하지 않고 횟수에도 포함하지 않습니다.
+시간당 API 요청 한도(`RATE_LIMIT_API_*`)에는 `RATE_LIMIT_API_REDIS_URL`이 사용되며, 값이 비어 있거나 유효하지 않으면 `REDIS_URL`을 사용합니다. Redis 연결이 필요합니다. Redis 조회가 실패하거나 시간이 초과되면 해당 요청을 차단하거나 횟수에 포함하지 않습니다.
 
 ## 문서 실시간 공동 편집 [#live-doc-co-editing]
 
