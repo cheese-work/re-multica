@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import pg from "pg";
 import { createTestApi, loginAsDefault } from "./helpers";
 
-test("issue comment chips highlight a comment and preview a new attachment by hash", async ({ page, baseURL }) => {
+test("issue comment chips highlight a comment, open a run, and preview a new attachment by hash", async ({ page, baseURL }) => {
   const apiBase = process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`;
   const local = (value: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(value).hostname);
   test.skip(!baseURL || !local(baseURL) || !local(apiBase), "Isolated local fixtures only");
@@ -68,7 +68,10 @@ test("issue comment chips highlight a comment and preview a new attachment by ha
     await commentChip.click();
     await expect(page.locator(`#comment-${target.id} [data-comment-highlighted=true], #comment-${target.id}[data-comment-highlighted=true]`)).toBeVisible();
     await runChip.click();
-    await expect(page.locator(`[data-run-id="${runId}"][data-comment-highlighted=true]`)).toBeVisible();
+    const transcript = page.getByRole("dialog", { name: "Agent execution transcript" });
+    await expect(transcript).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(transcript).toBeHidden();
     await fileChip.click();
     await expect(page.getByText("Proof from a newly uploaded file.", { exact: true })).toBeVisible();
     if (proofDir) await page.screenshot({ ...capture, path: `${proofDir}/attachment-preview.png` });

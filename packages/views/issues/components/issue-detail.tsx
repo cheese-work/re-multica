@@ -85,6 +85,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
+import { TranscriptButton } from "../../common/task-transcript";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { attachmentDownloadPath } from "@multica/core/types/attachment-url";
@@ -2156,6 +2157,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useIssueRealtimeFallbackPolling(wsId, id, !guest && !!issue);
   // A disabled observer can still return earlier member data from Query.
   const commentTasks = guest ? undefined : fetchedTasks;
+  const [referenceRunId, setReferenceRunId] = useState<string>();
+  const referenceRun = referenceRunId ? commentTasks?.find((task) => task.id === referenceRunId) : undefined;
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
   // Web needs the controls while the timeline loads. Desktop already has
   // them, so a pending request shouldn't expose the top before a deep jump.
@@ -3866,9 +3869,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const activateIssueReference = useCallback((href: string) => {
     const anchor = `${referenceIssuePath}#comment-`;
     if (!href.startsWith(anchor)) return false;
-    requestIssueHighlight(decodeURIComponent(href.slice(anchor.length)));
+    const targetId = decodeURIComponent(href.slice(anchor.length));
+    const run = commentTasks?.find((task) => task.id === targetId);
+    if (!run) requestIssueHighlight(targetId);
+    else if (run.status === "queued" || run.status === "dispatched" || run.status === "waiting_local_directory") jumpToRun(targetId);
+    else setReferenceRunId(targetId);
     return true;
-  }, [referenceIssuePath, requestIssueHighlight]);
+  }, [referenceIssuePath, requestIssueHighlight, commentTasks, jumpToRun]);
   const locateOrigin = useCallback((origin: DeliverableOrigin) => {
     if (origin.kind === "description") {
       scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
@@ -5886,6 +5893,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <IssueCommentReferenceContext.Provider value={referenceHref}>{layout}</IssueCommentReferenceContext.Provider>
           </IssueReferenceActivateContext.Provider>
         </AttachmentVersionsProvider>
+        {referenceRun && (
+          <TranscriptButton
+            task={referenceRun}
+            agentName=""
+            isLive={referenceRun.status === "running"}
+            renderButton={false}
+            open
+            onOpenChange={(open) => { if (!open) setReferenceRunId(undefined); }}
+          />
+        )}
         {outerPeekOpen && outerPeek && (
           <IssuePeekMentionPublisher
             issueId={id}
