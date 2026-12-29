@@ -3597,6 +3597,8 @@ export const EMPTY_SQUAD_BRIEFS = { handoff_mode: "leader" as const, briefs: [] 
 //     so a future server-side rename of `status` must not knock this branch
 //     out. `.loose()` lets the field pass through unchanged for any other
 //     consumer.
+//   - The assignee only tells callers whose issue matched, so a missing or
+//     malformed one reads as unassigned rather than failing the body.
 
 export const DuplicateIssueErrorBodySchema = z.object({
   code: z.literal("active_duplicate_issue"),
@@ -3605,6 +3607,8 @@ export const DuplicateIssueErrorBodySchema = z.object({
     id: z.string(),
     identifier: z.string(),
     title: z.string(),
+    assignee_type: z.string().nullable().default(null).catch(null),
+    assignee_id: z.string().nullable().default(null).catch(null),
   }).loose(),
 }).loose();
 
@@ -3626,6 +3630,8 @@ export interface DuplicateIssueErrorBody {
     id: string;
     identifier: string;
     title: string;
+    assignee_type: string | null;
+    assignee_id: string | null;
   };
 }
 

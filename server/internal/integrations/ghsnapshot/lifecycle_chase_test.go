@@ -43,7 +43,7 @@ func TestProcessKeepsChaseWhenClosedReadIsRejected(t *testing.T) {
 			}
 			addr := address{InstallationID: pr.InstallationID, Owner: pr.RepoOwner, Repo: pr.RepoName, Number: pr.PrNumber}
 
-			m.process(ctx, addr)
+			m.finish(addr, m.process(ctx, addr))
 
 			got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
 			if err != nil {
@@ -51,6 +51,7 @@ func TestProcessKeepsChaseWhenClosedReadIsRejected(t *testing.T) {
 			}
 			m.mu.Lock()
 			attempts := m.attempts[addr]
+			m.cancelChaseLocked(addr)
 			m.mu.Unlock()
 			if got.State != "open" || attempts != 1 {
 				t.Fatalf("state=%q chase attempts=%d, want open and 1", got.State, attempts)

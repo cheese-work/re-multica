@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -28,6 +29,17 @@ func RequireHumanActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isMachineCredentialActor(r) {
 			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireLoginSession refuses every credential but a signed-in session.
+func RequireLoginSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !middleware.IsLoginSession(r.Context()) {
+			writeError(w, http.StatusForbidden, "this needs a signed-in session")
 			return
 		}
 		next.ServeHTTP(w, r)
