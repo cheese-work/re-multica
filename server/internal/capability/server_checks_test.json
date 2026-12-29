@@ -1,4 +1,8 @@
 [
+  {"path":"server/internal/handler/job_roles.go","source":"if key != \"\" && !roleAllowed(action, \"ask\", \"notify\", \"handover\", \"approve\") {","invariant":"Validates resolver action names. The workspace membership middleware controls caller access.","occurrence":1},
+  {"path":"server/pkg/db/queries/job_roles.sql","source":"AND m.role IN ('owner', 'admin', 'member')","invariant":"Directory recipient selection excludes project-scoped guests.","occurrence":1},
+  {"path":"server/pkg/db/queries/job_roles.sql","source":"WHERE m.workspace_id = $1 AND m.role = 'owner' ORDER BY m.created_at, m.id LIMIT 1;","invariant":"Selects an owner as the recipient for an empty job role. This grants no approval authority.","occurrence":1},
+  {"path":"server/pkg/db/queries/job_roles.sql","source":"WHERE m.workspace_id = sqlc.arg(workspace_id) AND m.role IN ('owner', 'admin', 'member')","invariant":"Validates that proposed holders are full workspace members. The router authorizes role edits.","occurrence":1},
   {"path":"server/cmd/server/router.go","source":"r.With(handler.RequireWorkspaceAction(capability.AgentCreate)).Post(\"/\", h.CreateAgent)","capability":"agent.create","roles":"OA","occurrence":1},
   {"path":"server/cmd/server/router.go","source":"r.Use(handler.RequireWorkspaceAction(capability.AgentCreate))","capability":"agent.create","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/mika_agent.go","source":"if !capability.Can(member.Role, capability.AgentCreate, capability.Resource{Visible: true}) {","capability":"agent.create","roles":"OA","occurrence":1},
