@@ -14,14 +14,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// MUL-11360: ListTaskUsageByIDs and ListIssueTaskUsage read every matching
-// task_usage row from the heap and sorted by model on top of the task_id
-// index. Migration 838 adds a covering (task_id, model) index so both become
-// index-only scans in their ORDER BY order. The fixture keeps the task_id
-// index, as production has it when 838 lands, so the planner must prefer the
-// new index over it. The test explains the real query text, bound and as the
-// generic plan a cached prepared statement reuses, so a column added to either
-// select list without extending the INCLUDE list fails here.
+// MUL-11360: ListTaskUsageByIDs read every matching task_usage row from the
+// heap and sorted by model on top of the task_id index. Migration 838 adds a
+// covering (task_id, model) index so the query uses an index-only scan in its
+// requested order. The fixture keeps the existing task_id index and checks
+// that the bound and generic plans prefer the covering index. Adding a column
+// to the SELECT list without extending the INCLUDE list fails this check.
 func TestTaskUsageCoveringIndexMigrationAndPlans(t *testing.T) {
 	adminPool := openTestPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -92,7 +90,6 @@ func TestTaskUsageCoveringIndexMigrationAndPlans(t *testing.T) {
 		return query
 	}
 	byIDs := readQuery("ListTaskUsageByIDs")
-	byIssue := readQuery("ListIssueTaskUsage")
 
 	// One page of run history: 50 tasks taken across the whole table.
 	var taskIDs string
@@ -112,12 +109,6 @@ func TestTaskUsageCoveringIndexMigrationAndPlans(t *testing.T) {
 			bound:    strings.ReplaceAll(byIDs, "sqlc.arg(task_ids)", "'"+taskIDs+"'"),
 			generic:  strings.ReplaceAll(byIDs, "sqlc.arg(task_ids)", "$1"),
 			wantRows: 50 * 3,
-		},
-		{
-			name:     "ListIssueTaskUsage",
-			bound:    strings.ReplaceAll(byIssue, "$1", "md5('issue-7')::uuid"),
-			generic:  byIssue,
-			wantRows: 20 * 3,
 		},
 	}
 	before := make([][]string, len(queries))

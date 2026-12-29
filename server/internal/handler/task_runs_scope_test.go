@@ -495,11 +495,9 @@ func TestListTasksByIssueRejectsUnknownScope(t *testing.T) {
 	).Want(http.StatusBadRequest)
 }
 
-// The whole point of --active is a cheap read. ListIssueTaskUsage returns a row
-// per (task, provider, model) for EVERY task the issue ever ran, so hydrating
-// it here would keep paying the full-history cost the filter exists to remove.
-// Usage is an execution-log concern; a coordination read must not carry it even
-// when the active task happens to have some recorded.
+// Keep --active cheap by skipping usage hydration, which loads a row per
+// (task, provider, model) for the selected runs. A coordination read omits
+// usage even when the active task has recorded it.
 func TestListTasksByIssueActiveOmitsUsage(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
