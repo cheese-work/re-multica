@@ -1069,6 +1069,14 @@ type WorkspaceScope = string | { workspaceId: string };
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
+const ModelConnectionSchema = z.object({
+  can_manage: z.boolean().catch(false),
+  available: z.boolean().catch(false),
+  configured: z.boolean().catch(false),
+  enabled: z.boolean().catch(false),
+  runtime_id: z.string().catch(""),
+});
+
 function workspaceHeader(
   scope?: WorkspaceScope,
 ): Record<string, string> | undefined {
@@ -4406,6 +4414,31 @@ export class ApiClient {
       { receipt: null },
       { endpoint: "GET /api/tasks/:id/context-receipt" },
     );
+  }
+
+  async getModelConnection(workspaceId: string) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`));
+  }
+
+  async saveModelConnection(workspaceId: string, input: {
+    enabled: boolean;
+    runtime_id?: string;
+    credential?: string;
+  }) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }));
+  }
+
+  async testModelConnection(workspaceId: string): Promise<boolean> {
+    const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
+    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+  }
+
+  async getTaskModelSource(taskId: string): Promise<string> {
+    const raw = await this.fetch(`/api/tasks/${taskId}/model-source`);
+    return z.object({ source: z.string().catch("") }).parse(raw).source;
   }
 
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {

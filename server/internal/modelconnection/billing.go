@@ -1,0 +1,170 @@
+package modelconnection
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+)
+
+const maxResponse = 16 << 20
+
+type tokenUsage struct {
+	Input         *int64 `json:"input_tokens"`
+	Output        *int64 `json:"output_tokens"`
+	CacheWrite    *int64 `json:"cache_creation_input_tokens"`
+	CacheRead     *int64 `json:"cache_read_input_tokens"`
+	CacheCreation *struct {
+		FiveMinutes int64 `json:"ephemeral_5m_input_tokens"`
+		OneHour     int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+}
+
+func (u tokenUsage) charge() int {
+	if u.Input == nil || u.Output == nil {
+		return Reservation
+	}
+	var cacheWrite, cacheRead int64
+	if u.CacheWrite != nil {
+		cacheWrite = *u.CacheWrite
+		if cacheWrite < 0 {
+			return Reservation
+		}
+	}
+	if detail := u.CacheCreation; detail != nil {
+		if detail.FiveMinutes < 0 || detail.FiveMinutes > 200000 || detail.OneHour < 0 || detail.OneHour > 200000 {
+			return Reservation
+		}
+		cacheWrite = max(cacheWrite, detail.FiveMinutes+detail.OneHour)
+	}
+	if u.CacheRead != nil {
+		cacheRead = *u.CacheRead
+	}
+	input, output := *u.Input, *u.Output
+	if input < 0 || input > 200000 || cacheWrite > 200000 ||
+		cacheRead < 0 || cacheRead > 200000 || input+cacheWrite+cacheRead > 200000 ||
+		output < 0 || output > 64000 || input+output+cacheWrite+cacheRead == 0 {
+		return Reservation
+	}
+	// Haiku 4.5 standard, conservatively valuing cache writes at the
+	// verified one-hour rate. Round cache reads up to a whole microusd.
+	return int(input + 5*output + 2*cacheWrite + (cacheRead+9)/10)
+}
+
+type modelMessage struct {
+	Type       string     `json:"type"`
+	Model      string     `json:"model"`
+	StopReason string     `json:"stop_reason"`
+	Usage      tokenUsage `json:"usage"`
+}
+
+type modelStreamUsage struct {
+	usage                   tokenUsage
+	started, final, stopped bool
+	invalid, inEvent        bool
+}
+
+func (s *modelStreamUsage) observe(line []byte) {
+	line = bytes.TrimRight(line, "\r\n")
+	if len(line) == 0 {
+		s.inEvent = false
+		return
+	}
+	data, ok := bytes.CutPrefix(line, []byte("data:"))
+	if !ok || s.invalid {
+		return
+	}
+	var event struct {
+		Type    string       `json:"type"`
+		Message modelMessage `json:"message"`
+		Usage   tokenUsage   `json:"usage"`
+		Delta   struct {
+			StopReason string `json:"stop_reason"`
+		} `json:"delta"`
+	}
+	if s.inEvent || s.stopped || json.Unmarshal(data, &event) != nil {
+		s.invalid = true
+		return
+	}
+	s.inEvent = true
+	switch event.Type {
+	case "message_start":
+		s.invalid = s.started || event.Message.Model != Model
+		s.started = true
+		s.usage = event.Message.Usage
+	case "message_delta":
+		s.invalid = !s.started || s.final
+		for _, field := range []struct {
+			total   **int64
+			current *int64
+		}{
+			{&s.usage.Input, event.Usage.Input}, {&s.usage.Output, event.Usage.Output},
+			{&s.usage.CacheWrite, event.Usage.CacheWrite}, {&s.usage.CacheRead, event.Usage.CacheRead},
+		} {
+			if field.current != nil {
+				if *field.current < 0 || (*field.total != nil && *field.current < **field.total) {
+					s.invalid = true
+				}
+				*field.total = field.current
+			}
+		}
+		if event.Usage.CacheCreation != nil {
+			// A final snapshot must not discard a larger breakdown from the start.
+			detail := event.Usage.CacheCreation
+			if previous := s.usage.CacheCreation; previous != nil &&
+				(detail.FiveMinutes < previous.FiveMinutes || detail.OneHour < previous.OneHour) {
+				s.invalid = true
+			}
+			s.usage.CacheCreation = detail
+		}
+		if event.Delta.StopReason != "" {
+			s.final = event.Usage.Output != nil
+			s.invalid = s.invalid || !s.final
+		}
+	case "message_stop":
+		s.invalid = !s.final
+		s.stopped = true
+	case "", "error":
+		s.invalid = true
+	}
+}
+
+// Relay the complete upstream response with bounded buffering. Only a clean
+// completion with trustworthy usage can lower the original reservation.
+func relayModelResponse(body io.Reader, stream bool, write func([]byte) error) int {
+	limited := &io.LimitedReader{R: body, N: maxResponse}
+	if !stream {
+		raw, err := io.ReadAll(limited)
+		if err != nil || limited.N == 0 || write(raw) != nil {
+			return Reservation
+		}
+		var message modelMessage
+		if json.Unmarshal(raw, &message) != nil || message.Type != "message" ||
+			message.Model != Model || message.StopReason == "" {
+			return Reservation
+		}
+		return message.Usage.charge()
+	}
+
+	reader := bufio.NewReaderSize(limited, 32<<10)
+	var meter modelStreamUsage
+	for {
+		part, err := reader.ReadSlice('\n')
+		if len(part) != 0 && write(part) != nil {
+			return Reservation
+		}
+		switch err {
+		case nil:
+			meter.observe(part)
+		case bufio.ErrBufferFull:
+			meter.invalid = true
+		case io.EOF:
+			if limited.N > 0 && len(part) == 0 && !meter.inEvent && !meter.invalid && meter.stopped {
+				return meter.usage.charge()
+			}
+			return Reservation
+		default:
+			return Reservation
+		}
+	}
+}
