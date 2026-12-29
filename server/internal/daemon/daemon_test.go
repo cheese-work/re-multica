@@ -5120,7 +5120,7 @@ func TestEnsureRepoReadyCachedRepoStillRefreshesSettings(t *testing.T) {
 		t.Fatalf("precondition: expected co-author hook enabled before checkout")
 	}
 
-	if _, err := d.ensureRepoReady(context.Background(), "ws-1", sourceRepo); err != nil {
+	if _, err := d.ensureRepoReady(context.Background(), "ws-1", sourceRepo, false); err != nil {
 		t.Fatalf("ensureRepoReady: %v", err)
 	}
 	if got := refreshCalls.Load(); got != 1 {
@@ -5154,7 +5154,7 @@ func TestEnsureRepoReadyTrimsURL(t *testing.T) {
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{{URL: sourceRepo}}, nil)
 
 	// URL with trailing whitespace should still resolve to the cached repo.
-	if _, err := d.ensureRepoReady(context.Background(), "ws-1", "  "+sourceRepo+"  "); err != nil {
+	if _, err := d.ensureRepoReady(context.Background(), "ws-1", "  "+sourceRepo+"  ", false); err != nil {
 		t.Fatalf("ensureRepoReady with padded URL: %v", err)
 	}
 	// Even on cache hit we refresh settings once so toggle flips feel live.
@@ -5182,7 +5182,7 @@ func TestEnsureRepoReadyRefreshesOnMiss(t *testing.T) {
 	})
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "", nil, nil)
 
-	if _, err := d.ensureRepoReady(context.Background(), "ws-1", sourceRepo); err != nil {
+	if _, err := d.ensureRepoReady(context.Background(), "ws-1", sourceRepo, false); err != nil {
 		t.Fatalf("ensureRepoReady: %v", err)
 	}
 	if got := refreshCalls.Load(); got != 1 {
@@ -5216,7 +5216,7 @@ func TestRegisterTaskReposAllowsProjectOnlyURL(t *testing.T) {
 	// the only repo URL the agent should be able to check out.
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "", nil, nil)
 
-	d.registerTaskRepos("ws-1", "task-project-only", []RepoData{{URL: sourceRepo}})
+	d.registerTaskRepos("ws-1", "task-project-only", []RepoData{{URL: sourceRepo}}, false)
 
 	// The async clone goroutine in registerTaskRepos may not have finished;
 	// poll briefly until the cache is populated so the test isn't racy.
@@ -5235,7 +5235,7 @@ func TestRegisterTaskReposAllowsProjectOnlyURL(t *testing.T) {
 		t.Fatal("expected project repo to resolve to its registered URL")
 	}
 
-	if _, err := d.ensureRepoReady(context.Background(), "ws-1", sourceRepo); err != nil {
+	if _, err := d.ensureRepoReady(context.Background(), "ws-1", sourceRepo, false); err != nil {
 		t.Fatalf("ensureRepoReady: %v", err)
 	}
 	// ensureRepoReady refreshes settings on every call (RFC MUL-2414 §4.8; PR
@@ -5263,7 +5263,7 @@ func TestRegisterTaskReposSurvivesWorkspaceRefresh(t *testing.T) {
 		})
 	})
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "", nil, nil)
-	d.registerTaskRepos("ws-1", "task-refresh", []RepoData{{URL: sourceRepo}})
+	d.registerTaskRepos("ws-1", "task-refresh", []RepoData{{URL: sourceRepo}}, false)
 
 	// Wait for the registration to populate the cache.
 	deadline := time.Now().Add(5 * time.Second)
@@ -5293,8 +5293,8 @@ func TestTaskRepoDefaultRefScopedByTask(t *testing.T) {
 	d.registerTaskRepos("ws-1", "task-a", []RepoData{
 		{URL: repoURL, Ref: "release/a"},
 		{URL: repoURL, Ref: "late-duplicate"},
-	})
-	d.registerTaskRepos("ws-1", "task-b", []RepoData{{URL: repoURL, Ref: "release/b"}})
+	}, false)
+	d.registerTaskRepos("ws-1", "task-b", []RepoData{{URL: repoURL, Ref: "release/b"}}, false)
 
 	if got := d.taskRepoDefaultRef("ws-1", "task-a", repoURL); got != "release/a" {
 		t.Fatalf("task-a default ref = %q, want release/a", got)
@@ -5325,7 +5325,7 @@ func TestEnsureRepoReadyReturnsNotConfigured(t *testing.T) {
 	})
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "", nil, nil)
 
-	_, err := d.ensureRepoReady(context.Background(), "ws-1", "git@example.com:team/api.git")
+	_, err := d.ensureRepoReady(context.Background(), "ws-1", "git@example.com:team/api.git", false)
 	if !errors.Is(err, ErrRepoNotConfigured) {
 		t.Fatalf("expected ErrRepoNotConfigured, got %v", err)
 	}
@@ -5344,7 +5344,7 @@ func TestEnsureRepoReadyReportsSyncFailure(t *testing.T) {
 	})
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "", nil, nil)
 
-	_, err := d.ensureRepoReady(context.Background(), "ws-1", missingRepo)
+	_, err := d.ensureRepoReady(context.Background(), "ws-1", missingRepo, false)
 	if err == nil || !strings.Contains(err.Error(), "repo is configured but not synced: git clone --bare:") {
 		t.Fatalf("expected sync failure error with git's output, got %v", err)
 	}
@@ -5403,7 +5403,7 @@ func TestEnsureRepoReadyKeepsSyncFailureDespiteConcurrentSuccess(t *testing.T) {
 	d.repoCache = cache
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "", nil, nil)
 
-	_, err := d.ensureRepoReady(context.Background(), "ws-1", repoURL)
+	_, err := d.ensureRepoReady(context.Background(), "ws-1", repoURL, false)
 	if !cache.raced {
 		t.Fatal("test did not exercise the concurrent sync")
 	}
@@ -5468,7 +5468,7 @@ func TestEnsureRepoReadyConcurrentMissRefreshesOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			waitCtx := &repoRefreshWaitContext{Context: ctx, waiting: waiting}
-			_, err := d.ensureRepoReady(waitCtx, "ws-1", sourceRepo)
+			_, err := d.ensureRepoReady(waitCtx, "ws-1", sourceRepo, false)
 			errCh <- err
 		}()
 	}

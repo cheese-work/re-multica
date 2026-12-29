@@ -1625,6 +1625,7 @@ type GitHubRepoTokenResponse struct {
 	Attestation        string `json:"attestation,omitempty"`
 	ExpiresAt          string `json:"expires_at,omitempty"`
 	Managed            bool   `json:"managed"`
+	ReadGrant          bool   `json:"read_grant,omitempty"`
 	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
 	Token              string `json:"token,omitempty"`
 	BotLogin           string `json:"bot_login,omitempty"`
@@ -1643,8 +1644,18 @@ func (c *Client) IssueGitHubRepoToken(ctx context.Context, workspaceID, taskID, 
 // IssueGitHubReposToken requests a short-lived GitHub App installation token
 // scoped to one or more repositories sharing the same workspace installation.
 func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID, taskID string, repoURLs []string) (*GitHubRepoTokenResponse, error) {
+	return c.issueGitHubReposToken(ctx, workspaceID, taskID, repoURLs, false)
+}
+
+func (c *Client) issueGitHubReposToken(ctx context.Context, workspaceID, taskID string, repoURLs []string, readGrant bool) (*GitHubRepoTokenResponse, error) {
 	var resp GitHubRepoTokenResponse
 	body := map[string]any{"task_id": taskID}
+	if readGrant {
+		if len(repoURLs) != 1 || taskID == "" {
+			return nil, errors.New("GitHub read grants require a task and one repository")
+		}
+		body["read_grant"] = true
+	}
 	if len(repoURLs) == 1 {
 		body["repo_url"] = repoURLs[0]
 	} else {
@@ -1653,10 +1664,14 @@ func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID, taskID 
 	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-token", workspaceID), body, &resp)
 	if err != nil {
 		var reqErr *requestError
-		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+		if !readGrant && errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
 			return &GitHubRepoTokenResponse{Managed: false}, nil
 		}
 		return nil, err
+	}
+	if readGrant && (!resp.ReadGrant || !resp.Managed || resp.Token == "" ||
+		!strings.EqualFold("github.com/"+resp.Owner+"/"+resp.Repo, repoIdentity(repoURLs[0]))) {
+		return nil, errors.New("server did not return the requested GitHub read grant")
 	}
 	return &resp, nil
 }

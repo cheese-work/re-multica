@@ -199,7 +199,8 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			return
 		}
 
-		if len(req.ReviewThreadIDs) > 0 {
+		activeTask.GitHubReadGrant = activeTask.GitHubReadGrant || d.workspaceGitHubReadGrant(activeTask.WorkspaceID)
+		if len(req.ReviewThreadIDs) > 0 && !activeTask.GitHubReadGrant {
 			if resp, ok := d.reviewThreadAuth(r.Context(), bearerToken, activeTask, req.ReviewThreadIDs); ok {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(resp)
@@ -212,6 +213,12 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if activeTask.GitHubReadGrant {
+			w.Header().Set("Cache-Control", "no-store")
+			if resp.Mode != "bot" {
+				w.WriteHeader(http.StatusForbidden)
+			}
+		}
 		_ = json.NewEncoder(w).Encode(resp)
 	}
 }
@@ -230,6 +237,22 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 	}
 	if !checkActive() {
 		return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+	}
+
+	if task.GitHubReadGrant || d.workspaceGitHubReadGrant(task.WorkspaceID) {
+		task.GitHubReadGrant = true
+		if d.client == nil || strings.TrimSpace(req.RepoURL) == "" || len(req.ReviewThreadIDs) != 0 ||
+			(req.OperationKind != "" && req.OperationKind != "repo") {
+			return ghAuthResponse{Mode: "blocked", Reason: "GitHub read grants require one repository"}, true
+		}
+		token, err := d.client.issueGitHubRepoTokenWithRetry(ctx, task, req.RepoURL, ghRepoTokenLimits)
+		if !checkActive() {
+			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+		}
+		if err != nil {
+			return ghAuthResponse{Mode: "blocked", Reason: "GitHub read grant unavailable"}, true
+		}
+		return ghAuthResponse{Mode: "bot", Token: token.Token}, true
 	}
 
 	// Respect explicit host compatibility mode, but never let pausing GitHub

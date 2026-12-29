@@ -3,6 +3,9 @@ package repocache
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"os"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +16,7 @@ type RemoteAuthFunc func(ctx context.Context, remoteURL string) (username, passw
 
 type remoteAuthFuncKey struct{}
 type remoteAuthEnvKey struct{}
+type remoteAuthRequiredKey struct{}
 
 // remoteAuthEnv is what a context carries once credentials were resolved for
 // one remote: the per-command Git config that sends them, and the secret
@@ -33,6 +37,11 @@ func WithRemoteAuth(ctx context.Context, fn RemoteAuthFunc) context.Context {
 	return context.WithValue(ctx, remoteAuthFuncKey{}, fn)
 }
 
+// WithRequiredRemoteAuth makes a scoped checkout refuse host Git credentials.
+func WithRequiredRemoteAuth(ctx context.Context, fn RemoteAuthFunc) context.Context {
+	return context.WithValue(WithRemoteAuth(ctx, fn), remoteAuthRequiredKey{}, true)
+}
+
 // withRemoteAuthFor resolves credentials for remoteURL and returns a context
 // whose Git commands send them only to that URL. The credentials travel as
 // per-command GIT_CONFIG_* environment entries: never in the URL, never in a
@@ -40,7 +49,11 @@ func WithRemoteAuth(ctx context.Context, fn RemoteAuthFunc) context.Context {
 func withRemoteAuthFor(ctx context.Context, remoteURL string) (context.Context, error) {
 	fn, _ := ctx.Value(remoteAuthFuncKey{}).(RemoteAuthFunc)
 	remoteURL = strings.TrimSpace(remoteURL)
+	required, _ := ctx.Value(remoteAuthRequiredKey{}).(bool)
 	if fn == nil || remoteURL == "" {
+		if required {
+			return ctx, errors.New("repository remote credentials are required")
+		}
 		return ctx, nil
 	}
 	username, password, ok, err := fn(ctx, remoteURL)
@@ -48,6 +61,9 @@ func withRemoteAuthFor(ctx context.Context, remoteURL string) (context.Context, 
 		return ctx, err
 	}
 	if !ok || password == "" {
+		if required {
+			return ctx, errors.New("repository remote credentials are required")
+		}
 		return ctx, nil
 	}
 	basic := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
@@ -103,7 +119,18 @@ func gitEnvForContext(ctx context.Context) []string {
 	if !ok {
 		env = gitEnv()
 	} else {
-		inherited := gitEnvWithConfig(auth.config)
+		base := os.Environ()
+		config := auth.config
+		if required, _ := ctx.Value(remoteAuthRequiredKey{}).(bool); required {
+			base = slices.DeleteFunc(base, func(kv string) bool {
+				name, _, _ := strings.Cut(kv, "=")
+				name = strings.ToUpper(name)
+				return strings.HasPrefix(name, "GIT_CONFIG") || name == "GIT_ASKPASS" || name == "SSH_ASKPASS"
+			})
+			base = append(base, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+			config = append(slices.Clone(config), [2]string{"credential.helper", ""}, [2]string{"core.askPass", ""})
+		}
+		inherited := gitEnvWithBaseConfig(base, config)
 		env = inherited[:0:0]
 		for _, kv := range inherited {
 			name, _, _ := strings.Cut(kv, "=")

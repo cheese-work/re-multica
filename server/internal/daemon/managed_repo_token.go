@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"sync"
@@ -28,11 +29,14 @@ type managedRepoToken struct {
 func (t *managedRepoToken) get(ctx context.Context, repoURL string) (*GitHubRepoTokenResponse, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.resp != nil && t.repoURL == repoURL {
+	if !t.task.GitHubReadGrant && t.resp != nil && t.repoURL == repoURL {
 		return t.resp, nil
 	}
 	resp, err := t.client.issueGitHubRepoTokenWithRetry(ctx, t.task, repoURL, checkoutRepoTokenLimits)
-	t.repoURL, t.resp, t.lastErr = repoURL, resp, err
+	t.lastErr = err
+	if !t.task.GitHubReadGrant {
+		t.repoURL, t.resp = repoURL, resp
+	}
 	return resp, err
 }
 
@@ -56,6 +60,16 @@ func (t *managedRepoToken) failure() error {
 func (d *Daemon) managedCacheRemoteAuth(token *managedRepoToken, task activeRepoCheckoutTask, requestedURL string) repocache.RemoteAuthFunc {
 	workspaceID := task.WorkspaceID
 	return func(ctx context.Context, remoteURL string) (string, string, bool, error) {
+		if task.GitHubReadGrant {
+			if !isManagedGitHubRemote(remoteURL) || !strings.EqualFold(repoIdentity(remoteURL), repoIdentity(requestedURL)) {
+				return "", "", false, errors.New("remote is outside the task GitHub read grant")
+			}
+			resp, err := token.get(ctx, remoteURL)
+			if err != nil {
+				return "", "", false, err
+			}
+			return "x-access-token", resp.Token, true, nil
+		}
 		if !isManagedGitHubRemote(remoteURL) || d.checkoutGitIdentityMode(task) != "bot" {
 			return "", "", false, nil
 		}

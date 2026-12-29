@@ -75,7 +75,7 @@ func TestRepoCheckoutEquivalentURLsUseRegisteredRepo(t *testing.T) {
 				}
 			}
 			if tc.projectURL != "" {
-				d.registerTaskRepos(wsID, "task-1", []RepoData{{URL: tc.projectURL, Ref: "release/v2"}})
+				d.registerTaskRepos(wsID, "task-1", []RepoData{{URL: tc.projectURL, Ref: "release/v2"}}, false)
 				d.waitBackgroundSyncs()
 			}
 			mode := ""

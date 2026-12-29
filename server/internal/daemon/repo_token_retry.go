@@ -45,7 +45,7 @@ func (c *Client) issueGitHubRepoTokenWithRetry(ctx context.Context, task activeR
 		}
 
 		attemptCtx, cancelAttempt := context.WithTimeout(ctx, limits.attemptTimeout)
-		resp, err := c.IssueGitHubRepoToken(attemptCtx, task.WorkspaceID, task.TaskID, repoURL)
+		resp, err := c.issueGitHubReposToken(attemptCtx, task.WorkspaceID, task.TaskID, []string{repoURL}, task.GitHubReadGrant)
 		cancelAttempt()
 
 		if task.TaskCtx != nil && task.TaskCtx.Err() != nil {
