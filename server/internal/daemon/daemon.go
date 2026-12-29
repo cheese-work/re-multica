@@ -10040,7 +10040,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		var proposalTools []PluginHookTool
 		if d.cfg.AgentProposalMCP && loadsManagedMcp {
 			var proposalErr error
-			proposalHandler, proposalTools, proposalErr = newTaskAgentProposalMCPHandler(task, d.cfg.ServerBaseURL, taskLog)
+			proposalHandler, proposalTools, proposalErr = NewTaskAgentProposalMCPHandler(task, d.cfg.ServerBaseURL, taskLog)
 			if proposalErr != nil {
 				taskLog.Warn("propose_agent_update tool unavailable", "error", proposalErr)
 			}

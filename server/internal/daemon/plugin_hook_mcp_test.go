@@ -25,21 +25,26 @@ func testHookTools() []PluginHookTool {
 	}
 }
 
-func startTestHookMCP(t *testing.T, invoke pluginHookInvoker) (*pluginHookMCPServer, string) {
+func bindTestLocalMCP(t *testing.T, taskID, serverName, route string, handler http.Handler) (string, func()) {
 	t.Helper()
-	tools := testHookTools()
-	byName := map[string]PluginHookTool{}
-	for _, tool := range tools {
-		byName[tool.Name] = tool
+	proxy := newDaemonSessionMCPProxy(true, nil)
+	t.Cleanup(proxy.Close)
+	addr, slot, err := proxy.AcquireFreshSlot()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return &pluginHookMCPServer{
-		taskID: "task-1", tools: tools, byName: byName, invoke: invoke, path: "/token",
-	}, "/token"
+	unbind, err := proxy.BindTurn(t.Context(), slot, taskID, map[string]sessionMCPRoute{
+		route: {kind: sessionMCPRouteHandler, serverName: serverName, handler: handler},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "http://" + addr + "/s/" + slot + "/" + route, unbind
 }
 
-func callMCP(t *testing.T, server *pluginHookMCPServer, path, body string) map[string]any {
+func callMCP(t *testing.T, server *pluginHookMCPServer, body string) map[string]any {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("build request: %v", err)
 	}
@@ -57,11 +62,11 @@ func callMCP(t *testing.T, server *pluginHookMCPServer, path, body string) map[s
 // not as a protocol error, which would look to the agent like its tooling is
 // broken.
 func TestPluginHookToolFailureIsAToolErrorNotATransportError(t *testing.T) {
-	server, path := startTestHookMCP(t, func(context.Context, string, string, string, json.RawMessage) (json.RawMessage, error) {
+	server, _ := newPluginHookMCPHandler("task-1", testHookTools(), func(context.Context, string, string, string, json.RawMessage) (json.RawMessage, error) {
 		return nil, errors.New("hook endpoint did not answer")
-	})
+	}, nil)
 
-	response := callMCP(t, server, path,
+	response := callMCP(t, server,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triage_a1b2__summarize","arguments":{}}}`)
 
 	if _, isProtocolError := response["error"]; isProtocolError {
@@ -78,8 +83,11 @@ func TestPluginHookToolFailureIsAToolErrorNotATransportError(t *testing.T) {
 
 // Both plugins' hooks are offered, under their distinct names.
 func TestPluginHookToolsListIsWhatTheServerSent(t *testing.T) {
-	server, path := startTestHookMCP(t, nil)
-	response := callMCP(t, server, path, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	server, _ := newPluginHookMCPHandler("task-1", testHookTools(), func(context.Context, string, string, string, json.RawMessage) (json.RawMessage, error) {
+		t.Fatal("listing tools must not invoke a hook")
+		return nil, nil
+	}, nil)
+	response := callMCP(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 
 	result, ok := response["result"].(map[string]any)
 	if !ok {
@@ -118,18 +126,14 @@ func TestPluginHookDuplicateNamesKeepTheFirstDescriptorAndRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls []string
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	_, set, err := startTaskPluginHookMCP(ctx, "task-1", tools,
+	server, _ := newPluginHookMCPHandler("task-1", tools,
 		func(_ context.Context, taskID, installationID, hookKey string, _ json.RawMessage) (json.RawMessage, error) {
 			calls = append(calls, taskID+"/"+installationID+"/"+hookKey)
 			return json.RawMessage(`{"ok":true}`), nil
 		}, nil)
-	if err != nil {
-		t.Fatalf("start hook MCP: %v", err)
+	if server == nil {
+		t.Fatal("no hook MCP handler")
 	}
-	t.Cleanup(set.Close)
-	server := set.server.Handler.(*pluginHookMCPServer)
 	unchanged, err := json.Marshal(tools)
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +142,7 @@ func TestPluginHookDuplicateNamesKeepTheFirstDescriptorAndRoute(t *testing.T) {
 		t.Fatalf("starting the server mutated the caller's tools: got %s, want %s", unchanged, original)
 	}
 
-	response := callMCP(t, server, server.path, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	response := callMCP(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	result, ok := response["result"].(map[string]any)
 	if !ok {
 		t.Fatalf("no result in %v", response)
@@ -165,7 +169,7 @@ func TestPluginHookDuplicateNamesKeepTheFirstDescriptorAndRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response := callMCP(t, server, server.path, string(request))
+		response := callMCP(t, server, string(request))
 		result, ok := response["result"].(map[string]any)
 		if !ok || result["isError"] == true {
 			t.Fatalf("call %q failed: %v", want.Name, response)
@@ -179,11 +183,11 @@ func TestPluginHookDuplicateNamesKeepTheFirstDescriptorAndRoute(t *testing.T) {
 // A name the server did not send is not callable, however plausible it looks.
 func TestPluginHookToolRefusesAnUnknownTool(t *testing.T) {
 	called := false
-	server, path := startTestHookMCP(t, func(context.Context, string, string, string, json.RawMessage) (json.RawMessage, error) {
+	server, _ := newPluginHookMCPHandler("task-1", testHookTools(), func(context.Context, string, string, string, json.RawMessage) (json.RawMessage, error) {
 		called = true
 		return nil, nil
-	})
-	response := callMCP(t, server, path,
+	}, nil)
+	response := callMCP(t, server,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"something__else","arguments":{}}}`)
 
 	if _, isError := response["error"]; !isError {
@@ -194,13 +198,18 @@ func TestPluginHookToolRefusesAnUnknownTool(t *testing.T) {
 	}
 }
 
-// The path is a per-task random token, so knowing the port is not enough.
 func TestPluginHookMCPRefusesTheWrongPath(t *testing.T) {
-	server, _ := startTestHookMCP(t, nil)
-	request, _ := http.NewRequest(http.MethodPost, "/guessed", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	recorder := httptest.NewRecorder()
-	server.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 for an unknown path", recorder.Code)
+	server, tools := newPluginHookMCPHandler("task-1", testHookTools(), func(context.Context, string, string, string, json.RawMessage) (json.RawMessage, error) {
+		t.Fatal("listing tools must not invoke a hook")
+		return nil, nil
+	}, nil)
+	url, _ := bindTestLocalMCP(t, "task-1", pluginHookMCPServerName, "plugins/"+pluginHookToolsDigest(tools), server)
+	resp, err := http.Post(url+"/unknown", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 for an unknown route", resp.StatusCode)
 	}
 }

@@ -4,13 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"sync"
 	"time"
 )
 
@@ -44,30 +40,7 @@ type pluginHookMCPServer struct {
 	tools  []PluginHookTool
 	byName map[string]PluginHookTool
 	invoke pluginHookInvoker
-	path   string
 	logger *slog.Logger
-}
-
-type pluginHookMCPSet struct {
-	server   *http.Server
-	listener net.Listener
-	once     sync.Once
-}
-
-func (set *pluginHookMCPSet) Close() {
-	if set == nil {
-		return
-	}
-	set.once.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if set.server != nil {
-			_ = set.server.Shutdown(ctx)
-		}
-		if set.listener != nil {
-			_ = set.listener.Close()
-		}
-	})
 }
 
 // newPluginHookMCPHandler builds the JSON-RPC handler for one task's plugin
@@ -108,58 +81,6 @@ func newLocalMCPHandler(name, taskID string, tools []PluginHookTool, invoke plug
 	}, acceptedTools
 }
 
-// startTaskPluginHookMCP starts the tool server for one task, if it has tools.
-//
-// Returns the MCP config fragment to merge into the agent's, exactly like the
-// Remote MCP broker, so the two arrive at the agent through one path.
-func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
-	handler, _ := newPluginHookMCPHandler(taskID, tools, invoke, logger)
-	return serveTaskLocalMCP(lifetimeCtx, handler, logger)
-}
-
-// serveTaskLocalMCP mounts one handler on a standalone loopback listener.
-func serveTaskLocalMCP(lifetimeCtx context.Context, handler *pluginHookMCPServer, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
-	if handler == nil {
-		return nil, nil, nil
-	}
-
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, nil, fmt.Errorf("listen for plugin hook MCP server: %w", err)
-	}
-	pathToken, err := randomBrokerToken()
-	if err != nil {
-		_ = listener.Close()
-		return nil, nil, err
-	}
-
-	handler.path = "/" + pathToken
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	set := &pluginHookMCPSet{server: server, listener: listener}
-
-	go func() {
-		if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && logger != nil {
-			logger.Warn("plugin hook MCP server stopped unexpectedly", "task_id", handler.taskID, "error", serveErr)
-		}
-	}()
-	go func() {
-		<-lifetimeCtx.Done()
-		set.Close()
-	}()
-
-	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		handler.name: map[string]any{
-			"type": "http",
-			"url":  "http://" + listener.Addr().String() + handler.path,
-		},
-	}})
-	if err != nil {
-		set.Close()
-		return nil, nil, err
-	}
-	return raw, set, nil
-}
-
 type pluginHookMCPRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -168,10 +89,7 @@ type pluginHookMCPRequest struct {
 }
 
 func (s *pluginHookMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// The path is a per-task random token when mounted standalone; when routed
-	// through daemonSessionMCPProxy, s.path is empty because the proxy already
-	// authenticated the session slot token and route path.
-	if (s.path != "" && r.URL.Path != s.path) || r.Method != http.MethodPost {
+	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

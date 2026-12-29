@@ -89,20 +89,13 @@ func newProposalOrigins(t *testing.T, f proposalFixture, bin string) proposalOri
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	config, set, err := daemon.StartTaskAgentProposalMCP(ctx, daemon.Task{ID: f.taskID, AgentID: f.requesterID, WorkspaceID: testWorkspaceID, AuthToken: token}, srv.URL, nil)
+	mcpHandler, _, err := daemon.NewTaskAgentProposalMCPHandler(daemon.Task{ID: f.taskID, AgentID: f.requesterID, WorkspaceID: testWorkspaceID, AuthToken: token}, srv.URL, nil)
 	if err != nil {
-		t.Fatalf("start propose_agent_update: %v", err)
+		t.Fatalf("build propose_agent_update handler: %v", err)
 	}
-	t.Cleanup(set.Close)
-	var doc struct {
-		MCPServers map[string]struct{ URL string } `json:"mcpServers"`
-	}
-	if err := json.Unmarshal(config, &doc); err != nil {
-		t.Fatal(err)
-	}
-	return proposalOrigins{f: f, bin: bin, api: srv.URL, mcp: doc.MCPServers["multica-task"].URL, token: token}
+	mcp := httptest.NewServer(mcpHandler)
+	t.Cleanup(mcp.Close)
+	return proposalOrigins{f: f, bin: bin, api: srv.URL, mcp: mcp.URL, token: token}
 }
 
 // viaCLI runs `multica agent propose-update` as an agent run would, and returns
