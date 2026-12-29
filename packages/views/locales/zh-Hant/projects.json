@@ -345,6 +345,8 @@
     "failed": "無法儲存存取權限。",
     "load_failed": "無法載入專案成員。",
     "publish_title": "讓整個工作區都能看到專案？",
+    "confirm_move": "將有更多人可以看到這些內容。要繼續嗎？",
+    "release_archived_autopilots": "刪除此專案，並讓工作區所有成員都能查看其中已封存的自動化及其歷史記錄嗎？",
     "publish_description": "工作區所有成員都將能查看這個專案及其中的任務、評論和附件。",
     "done": "完成",
     "retry": "重試"

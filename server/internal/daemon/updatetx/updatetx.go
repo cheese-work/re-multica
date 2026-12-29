@@ -100,7 +100,8 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		if err := cfg.dir().save(j, phaseSwap); err != nil {
 			return err
 		}
-		// A task may have started before the journal held claiming.
+		// The journal keeps new claims out until the transaction ends. Recheck
+		// work here for claims that passed the gate before the journal was saved.
 		if err := cfg.Supervisor.Preflight(ctx); err != nil {
 			if cerr := cfg.dir().clear(); cerr != nil { // then this is not merely a busy daemon
 				return fmt.Errorf("update: journal not cleared after %v: %w", err, cerr)

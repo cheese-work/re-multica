@@ -5939,6 +5939,72 @@ func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, workspaceID 
 	return items, nil
 }
 
+const getWorkspaceAgentActivity30dScoped = `-- name: GetWorkspaceAgentActivity30dScoped :many
+SELECT
+    atq.agent_id,
+    DATE_TRUNC('day', atq.completed_at)::timestamptz AS bucket,
+    COUNT(*)::int AS task_count,
+    COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'completed')::int AS completed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count,
+    COALESCE(SUM(EXTRACT(EPOCH FROM (atq.completed_at - atq.started_at)) * 1000)
+        FILTER (WHERE atq.completed_at > atq.started_at), 0)::float8 AS duration_ms,
+    COUNT(*) FILTER (WHERE atq.completed_at > atq.started_at)::int AS duration_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, $2::uuid[])
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id, bucket
+ORDER BY atq.agent_id, bucket
+`
+
+type GetWorkspaceAgentActivity30dScopedParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type GetWorkspaceAgentActivity30dScopedRow struct {
+	AgentID        pgtype.UUID        `json:"agent_id"`
+	Bucket         pgtype.Timestamptz `json:"bucket"`
+	TaskCount      int32              `json:"task_count"`
+	FailedCount    int32              `json:"failed_count"`
+	CompletedCount int32              `json:"completed_count"`
+	CancelledCount int32              `json:"cancelled_count"`
+	DurationMs     float64            `json:"duration_ms"`
+	DurationCount  int32              `json:"duration_count"`
+}
+
+func (q *Queries) GetWorkspaceAgentActivity30dScoped(ctx context.Context, arg GetWorkspaceAgentActivity30dScopedParams) ([]GetWorkspaceAgentActivity30dScopedRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30dScoped, arg.WorkspaceID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetWorkspaceAgentActivity30dScopedRow{}
+	for rows.Next() {
+		var i GetWorkspaceAgentActivity30dScopedRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.Bucket,
+			&i.TaskCount,
+			&i.FailedCount,
+			&i.CompletedCount,
+			&i.CancelledCount,
+			&i.DurationMs,
+			&i.DurationCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getWorkspaceAgentRunCounts = `-- name: GetWorkspaceAgentRunCounts :many
 SELECT
     atq.agent_id,
@@ -5975,6 +6041,50 @@ func (q *Queries) GetWorkspaceAgentRunCounts(ctx context.Context, workspaceID pg
 	items := []GetWorkspaceAgentRunCountsRow{}
 	for rows.Next() {
 		var i GetWorkspaceAgentRunCountsRow
+		if err := rows.Scan(&i.AgentID, &i.RunCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getWorkspaceAgentRunCountsScoped = `-- name: GetWorkspaceAgentRunCountsScoped :many
+SELECT
+    atq.agent_id,
+    COUNT(*)::int AS run_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, $2::uuid[])
+  AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
+           AND atq.status IN ('deferred', 'cancelled'))
+  AND atq.created_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id
+`
+
+type GetWorkspaceAgentRunCountsScopedParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type GetWorkspaceAgentRunCountsScopedRow struct {
+	AgentID  pgtype.UUID `json:"agent_id"`
+	RunCount int32       `json:"run_count"`
+}
+
+func (q *Queries) GetWorkspaceAgentRunCountsScoped(ctx context.Context, arg GetWorkspaceAgentRunCountsScopedParams) ([]GetWorkspaceAgentRunCountsScopedRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentRunCountsScoped, arg.WorkspaceID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetWorkspaceAgentRunCountsScopedRow{}
+	for rows.Next() {
+		var i GetWorkspaceAgentRunCountsScopedRow
 		if err := rows.Scan(&i.AgentID, &i.RunCount); err != nil {
 			return nil, err
 		}
@@ -6724,6 +6834,92 @@ func (q *Queries) ListActiveTasksByIssueFamily(ctx context.Context, arg ListActi
 	return items, nil
 }
 
+const listAgentAccessRows = `-- name: ListAgentAccessRows :many
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+ORDER BY created_at ASC
+`
+
+type ListAgentAccessRowsRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	OwnerID        pgtype.UUID        `json:"owner_id"`
+	PermissionMode string             `json:"permission_mode"`
+	Kind           string             `json:"kind"`
+	ArchivedAt     pgtype.Timestamptz `json:"archived_at"`
+}
+
+// Visibility-only projection for ListAllAgents callers. `instructions`,
+// `mcp_config` and `custom_env` live in TOAST and are discarded by every
+// visibility check; selecting only the fields the predicate reads avoids
+// de-TOASTing every agent row on chat / wakeup / aggregation request paths.
+func (q *Queries) ListAgentAccessRows(ctx context.Context, workspaceID pgtype.UUID) ([]ListAgentAccessRowsRow, error) {
+	rows, err := q.db.Query(ctx, listAgentAccessRows, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentAccessRowsRow{}
+	for rows.Next() {
+		var i ListAgentAccessRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.PermissionMode,
+			&i.Kind,
+			&i.ArchivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentAccessRowsAnyKind = `-- name: ListAgentAccessRowsAnyKind :many
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1
+ORDER BY created_at ASC
+`
+
+type ListAgentAccessRowsAnyKindRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	OwnerID        pgtype.UUID        `json:"owner_id"`
+	PermissionMode string             `json:"permission_mode"`
+	Kind           string             `json:"kind"`
+	ArchivedAt     pgtype.Timestamptz `json:"archived_at"`
+}
+
+// Visibility-only projection including system execution carriers, matching
+// ListAllAgentsAnyKind for restrictedAgentIDs.
+func (q *Queries) ListAgentAccessRowsAnyKind(ctx context.Context, workspaceID pgtype.UUID) ([]ListAgentAccessRowsAnyKindRow, error) {
+	rows, err := q.db.Query(ctx, listAgentAccessRowsAnyKind, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentAccessRowsAnyKindRow{}
+	for rows.Next() {
+		var i ListAgentAccessRowsAnyKindRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.PermissionMode,
+			&i.Kind,
+			&i.ArchivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentTaskCheckStates = `-- name: ListAgentTaskCheckStates :many
 SELECT atq.id, atq.status, a.workspace_id, atq.runtime_id,
        rt.workspace_id AS runtime_workspace_id,
@@ -7396,6 +7592,53 @@ func (q *Queries) ListClaimCandidateAgents(ctx context.Context, runtimeIds []pgt
 	for rows.Next() {
 		var i ListClaimCandidateAgentsRow
 		if err := rows.Scan(&i.AgentID, &i.RuntimeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueHandoffTasks = `-- name: ListIssueHandoffTasks :many
+SELECT id, agent_id, status, trigger_comment_id, coalesced_comment_ids, delivered_comment_ids
+FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC
+`
+
+type ListIssueHandoffTasksRow struct {
+	ID                  pgtype.UUID   `json:"id"`
+	AgentID             pgtype.UUID   `json:"agent_id"`
+	Status              string        `json:"status"`
+	TriggerCommentID    pgtype.UUID   `json:"trigger_comment_id"`
+	CoalescedCommentIds []pgtype.UUID `json:"coalesced_comment_ids"`
+	DeliveredCommentIds []pgtype.UUID `json:"delivered_comment_ids"`
+}
+
+// The issue timeline only classifies handoff_foldable from a task's identity,
+// status and planned/delivered comment links. The full task row also carries
+// result/context/issue_snapshot JSONB, which the timeline never reads; keep this
+// projection narrow so opening a long issue does not load its whole run history.
+func (q *Queries) ListIssueHandoffTasks(ctx context.Context, issueID pgtype.UUID) ([]ListIssueHandoffTasksRow, error) {
+	rows, err := q.db.Query(ctx, listIssueHandoffTasks, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueHandoffTasksRow{}
+	for rows.Next() {
+		var i ListIssueHandoffTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.Status,
+			&i.TriggerCommentID,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

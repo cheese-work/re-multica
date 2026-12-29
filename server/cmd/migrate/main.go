@@ -170,6 +170,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1062_browser_push_expires_idx":                             "idx_browser_push_expires",
+	"1061_browser_push_user_idx":                                "idx_browser_push_user",
 	"1059_comment_source_task_id_idx":                           "idx_comment_source_task_id",
 	"1054_project_member_chat_workspace_idx":                    "idx_project_member_chat_workspace",
 	"1051_agent_task_queue_claim_rank_idx":                      "idx_agent_task_queue_claim_rank",
@@ -179,6 +181,7 @@ var concurrentIndexCleanups = map[string]string{
 	"990026_preview_proof_issue_index":                          "idx_preview_proof_issue",
 	"990032_workspace_setup_target_index":                       "workspace_setup_target_idx",
 	"990030_workspace_setup_source_index":                       "workspace_setup_source_idx",
+	"990052_comment_search_body_index":                          "idx_comment_search_body_fold",
 	"990036_comment_search_fold_index":                          "idx_comment_search_fold",
 	"990041_doc_project_idx":                                    "doc_project_idx",
 	"990044_doc_attachment_idx":                                 "doc_attachment_idx",
@@ -639,6 +642,13 @@ var preMigrationHooks = func() map[string]preMigrationHook {
 	}
 	for version, index := range concurrentIndexCleanups {
 		hooks[version] = cleanupInvalidConcurrentIndexHook(index)
+	}
+	prepareCommentSearchIndex := hooks["990052_comment_search_body_index"]
+	hooks["990052_comment_search_body_index"] = func(ctx context.Context, pool *pgxpool.Pool) error {
+		if err := backfillCommentSearchBody(ctx, pool); err != nil {
+			return err
+		}
+		return prepareCommentSearchIndex(ctx, pool)
 	}
 	return hooks
 }()

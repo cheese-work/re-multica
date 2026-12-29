@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/yuin/goldmark/util"
 
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -31,6 +32,8 @@ func (h *Handler) claimConfirmedAnswers(ctx context.Context, task db.AgentTaskQu
 		return nil
 	}
 	named := issue.Title + "\n" + issue.Description.String + "\n" + trigger
+	// Question replies escape Markdown punctuation in paths such as order_export.go.
+	named = string(util.UnescapePunctuations([]byte(named)))
 	rows, err := h.Queries.ListConfirmedAnswersNamedIn(ctx, db.ListConfirmedAnswersNamedInParams{WorkspaceID: workspaceID, Named: named})
 	if err != nil {
 		slog.Warn("claim: confirmed answers unavailable", "issue_id", uuidToString(task.IssueID), "error", err)

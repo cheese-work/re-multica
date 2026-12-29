@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { autopilotKeys, autopilotRunsOptions } from "./queries";
 import { useWorkspaceId } from "../hooks";
+import { retryWithAudienceConfirmation } from "../projects/audience";
 import type {
   CreateAutopilotRequest,
   UpdateAutopilotRequest,
@@ -34,7 +35,7 @@ export function useUpdateAutopilot() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: ({ id, ...data }: { id: string } & UpdateAutopilotRequest) =>
-      api.updateAutopilot(id, data),
+      retryWithAudienceConfirmation(data, (patch) => api.updateAutopilot(id, patch)),
     onMutate: ({ id, ...data }) => {
       qc.cancelQueries({ queryKey: autopilotKeys.list(wsId) });
       const prevList = qc.getQueryData<ListAutopilotsResponse>(autopilotKeys.list(wsId));

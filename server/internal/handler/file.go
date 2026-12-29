@@ -190,7 +190,11 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 	}
 	// Installed clients recognize this API shape and fetch private image bytes
 	// with credentials. Keep unbound upload URLs intact for avatar setters.
-	if _, local := h.Storage.(*storage.LocalStorage); a.DocID.Valid || (local && attachmentIsBound(a)) {
+	_, local := h.Storage.(*storage.LocalStorage)
+	if store, ok := h.Storage.(*storage.S3Storage); ok {
+		_, local = store.LocalURLKey(a.Url)
+	}
+	if a.DocID.Valid || (local && attachmentIsBound(a)) {
 		resp.URL = resp.MarkdownURL
 	}
 	// Only CloudFront mode overrides the stable path here; the presign and proxy
@@ -1123,6 +1127,11 @@ func (h *Handler) resolveAttachmentDownloadMode(rawURL string) attachmentDownloa
 	}
 	if h.CFSigner != nil {
 		return attachmentDownloadModeCloudFront
+	}
+	if store, ok := h.Storage.(*storage.S3Storage); ok {
+		if _, local := store.LocalURLKey(rawURL); local {
+			rawURL = store.EndpointURL()
+		}
 	}
 	if shouldProxyAttachmentURL(rawURL) {
 		return attachmentDownloadModeProxy

@@ -330,3 +330,69 @@ func TestClaimIsCountedBeforeTheJournalIsRead(t *testing.T) {
 		t.Fatalf("claims in flight after the refusal = %d", got)
 	}
 }
+
+// The helper needs to distinguish a confirmed idle daemon from one with
+// unsettled work even if both its task and claim counts are zero.
+func TestHealthReportsWorkSettled(t *testing.T) {
+	cases := []struct {
+		name    string
+		pending func(*testing.T, *Daemon) func()
+	}{
+		{"claim recovery", func(_ *testing.T, d *Daemon) func() {
+			d.markClaimRecoveryPending()
+			return d.finishClaimRecovery
+		}},
+		{"pending terminal report", func(t *testing.T, d *Daemon) func() {
+			if err := d.terminalReports.enqueue(terminalTaskReport{
+				kind: terminalTaskReportComplete, taskID: "finished", output: "done",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			d.terminalReportSend = func(context.Context, terminalTaskReport, []time.Duration) error { return nil }
+			return func() {
+				if pending, delivered := d.replayPendingTerminalReports(t.Context()); pending != 0 || delivered != 1 {
+					t.Fatalf("replay: pending=%d, delivered=%d", pending, delivered)
+				}
+			}
+		}},
+		{"unreadable terminal queue", func(t *testing.T, d *Daemon) func() {
+			dir := d.terminalReports.dir
+			if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dir, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDrainDaemon(t, t.TempDir(), 1).d
+			d.terminalReports = newTerminalReportStore(Config{WorkspacesRoot: t.TempDir()})
+			d.updateGate = newUpdateGate(t.TempDir())
+			clear := tc.pending(t, d)
+			check := func(want bool) {
+				t.Helper()
+				w := httptest.NewRecorder()
+				d.healthHandler(time.Now()).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+				var h struct {
+					Settled *bool `json:"update_work_settled"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &h); err != nil {
+					t.Fatal(err)
+				}
+				if h.Settled == nil || *h.Settled != want {
+					t.Errorf("health = %s, want update_work_settled=%t", w.Body.Bytes(), want)
+				}
+			}
+			check(false)
+			clear()
+			check(true)
+		})
+	}
+}

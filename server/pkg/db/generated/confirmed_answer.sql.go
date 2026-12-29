@@ -60,6 +60,7 @@ FROM confirmed_answer ca
 JOIN comment c ON c.id = ca.source_comment_id AND c.workspace_id = ca.workspace_id
 JOIN issue i ON i.id = c.issue_id AND i.workspace_id = ca.workspace_id
 WHERE ca.workspace_id = $1 AND strpos($2::text, ca.scope_path) > 0
+  AND c.question_answer->'answers'->0 IS NOT NULL
 ORDER BY ca.created_at DESC
 LIMIT 50
 `
@@ -79,7 +80,8 @@ type ListConfirmedAnswersNamedInRow struct {
 }
 
 // answer is empty once the row is revoked or its comment edited. project_id is
-// the source issue's, for the reader's access check.
+// the source issue's, for the reader's access check. Older servers could keep
+// note-only replies. The structured answer must contain a choice or written answer.
 func (q *Queries) ListConfirmedAnswersNamedIn(ctx context.Context, arg ListConfirmedAnswersNamedInParams) ([]ListConfirmedAnswersNamedInRow, error) {
 	rows, err := q.db.Query(ctx, listConfirmedAnswersNamedIn, arg.WorkspaceID, arg.Named)
 	if err != nil {

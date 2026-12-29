@@ -14,13 +14,7 @@ Multica CLI 既负责连接本机运行时，也可以在终端中管理工作�
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-安装了 Homebrew 时也可以运行：
-
-```bash
-brew install multica-ai/tap/multica
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>
@@ -189,6 +183,14 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
+
+当 `ask_guard_mode` 为 `block` 时，卡片的必填内容由顶层 `gate` 决定。
+
+- `preview` 需要通过 `--attachment` 附上一张图片，并提供 `--change-summary` 和 `--weak-point`。
+- `design` 和 `product` 要求在 `--file` 中为每个选项填写说明做法的 `description` 和说明缺点的 `weak_point`。每个问题必须有且仅有一个选项设为 `recommended: true`。
+- `permissions`、`access` 和 `secrets` 需要 `--permission-need`、`--permission-risk` 和 `--without-permission`。每个问题必须有且仅有一个选项设为 `recommended: true`。
+
+这五个 flag 分别对应 `--file` 中的 `details.change_summary`、`details.weak_point`、`details.permission_need`、`details.permission_risk` 和 `details.without_permission`。flag 会覆盖对应的 JSON 字段。缺少必填内容时，服务器会返回 HTTP 422，并列出缺少的内容。
 
 同一项目、同一父任务下已有标题相同（不区分大小写，忽略多余空格）且未关闭的任务时，`issue create` 会拒绝创建并给出那个任务。确实要再建一个，加 `--allow-duplicate`；要把一个任务标为另一个的重复，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
 
@@ -396,6 +398,7 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
@@ -681,7 +684,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `history/restore <doc-id>` | 列出版本或查看某个版本；把早先的版本恢复为一个新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（均必填） |
 | | `comment list/add <doc-id>` | 读取文档讨论并在其中回复。开始、解决和删除讨论留给人来做。针对整篇文档的首条评论在表格的 `QUOTE` 列显示 `-`，JSON 中的 `anchor_quote` 为空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文档文件夹；`update` 用于重命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（文件夹 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，仅成员可用） |
-| `agent` | `list/get/create/update/archive/restore` | 管理智能体 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（仅 `create`）、`--custom-args`、`--mcp-config null` (`update`)、`--permission-mode`、`--visibility`（旧写法）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | 管理智能体 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（仅 `create`）、`--custom-args`、`--mcp-config null` (`update`)、`--permission-mode`、`--visibility`（旧写法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 复制为新智能体，原智能体不受影响 | `--name`（默认为原名加 ` (copy)`）、`--runtime-id`（复制到其他运行时时必须同时指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等机密配置不会复制，需用与 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 查看智能体的运行 | |
 | | `avatar <id>` | 上传头像 | |
@@ -730,7 +733,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `gc` | 手动清理守护进程工作区与仓库缓存（守护进程托管任务内不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |
 | | `concurrency <max-tasks>` | 无需重启即可修改运行中守护进程的最大并发任务数（1–100）并保存到配置档；运行中的任务不会被停止，调低的上限在任务结束后生效（在守护进程管理的任务内不可用） | — |
 | | `autostart enable/disable/status` | 登记或取消当前 profile 的开机自启 | `status`：`--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | 查看和管理运行时 | `usage`：`--days`（默认 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade` 解绑智能体、保留其数据并取消其运行。现有自定义配置的实例不支持此选项。 |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | 查看和管理运行时 | `usage`：`--days`（默认 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`rename`：`--machine`（在当前工作区内，普通成员只批量改名同机上自己拥有的运行时，工作区所有者或管理员可改同机全部运行时）；`concurrency <runtime-id> <limit\|none>`：为绑定到该运行时的所有智能体设置（1–50）或清除（`none`）总并发上限；`delete`：`--cascade` 解绑智能体、保留其数据并取消其运行（现有自定义配置的实例不支持此选项）。 |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | 无需重启即可修改任意机器上某个运行时所属守护进程的最大并发任务数（1–100），守护进程会保存到配置档。该值作用于这台机器上的所有运行时。仅运行时所有者本人可以操作（工作区管理员不可以），且守护进程必须在线 | `--output` |
 | | `pause/resume/drain <runtime-id>` | 暂停运行时所在的整台机器（`--reason` 添加备注）、让它重新接收运行，或在关机前把运行移到备用机器。参见[暂停与腾空电脑](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | 管理自定义运行时 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或旧的 `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 数组）；`update`：`--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` 清空） |

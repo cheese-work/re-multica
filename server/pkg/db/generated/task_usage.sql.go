@@ -173,21 +173,23 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= $2::timestamptz
   AND ($3::uuid IS NULL OR i.project_id = $3)
+  AND ($4::uuid[] IS NULL OR rollup_task_visible(atq, $4::uuid[]))
   AND (
-      $4::text = ''
-      OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-      OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+      $5::text = ''
+      OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
   )
 GROUP BY atq.agent_id
 ORDER BY total_seconds DESC
 `
 
 type ListDashboardAgentRunTimeParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardAgentRunTimeRow struct {
@@ -220,6 +222,7 @@ func (q *Queries) ListDashboardAgentRunTime(ctx context.Context, arg ListDashboa
 		arg.WorkspaceID,
 		arg.Since,
 		arg.ProjectID,
+		arg.HiddenProjectIds,
 		arg.SquadScope,
 		arg.SquadID,
 	)
@@ -255,14 +258,14 @@ WITH merged AS (
     JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
     WHERE pr.workspace_id = $1
       AND pr.state = 'merged'
-      AND pr.merged_at >= $7::timestamptz
+      AND pr.merged_at >= $8::timestamptz
     UNION ALL
     SELECT ivpr.issue_id, vpr.id AS pr_id, vpr.merged_at
     FROM vcs_pull_request vpr
     JOIN issue_vcs_pull_request ivpr ON ivpr.pull_request_id = vpr.id
     WHERE vpr.workspace_id = $1
       AND vpr.state = 'merged'
-      AND vpr.merged_at >= $7::timestamptz
+      AND vpr.merged_at >= $8::timestamptz
 )
 SELECT
     DATE(m.merged_at AT TIME ZONE $2::text) AS date,
@@ -270,19 +273,21 @@ SELECT
 FROM merged m
 JOIN issue i ON i.id = m.issue_id AND i.workspace_id = $1
 WHERE ($3::uuid IS NULL OR i.project_id = $3)
+  AND rollup_project_visible(i.project_id, $4::uuid[])
   AND EXISTS (
       SELECT 1
       FROM agent_task_queue atq
       JOIN agent a ON a.id = atq.agent_id AND a.workspace_id = $1
       WHERE atq.issue_id = i.id
+        AND ($4::uuid[] IS NULL OR rollup_task_visible(atq, $4::uuid[]))
         AND atq.status IN ('completed', 'failed', 'cancelled')
         AND atq.started_at IS NOT NULL
         AND atq.completed_at IS NOT NULL
-        AND atq.completed_at >= $4::timestamptz
+        AND atq.completed_at >= $5::timestamptz
         AND (
-            $5::text = ''
-            OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-            OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
+            $6::text = ''
+            OR ($6::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+            OR ($6::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $7::uuid)
         )
   )
 GROUP BY DATE(m.merged_at AT TIME ZONE $2::text)
@@ -290,13 +295,14 @@ ORDER BY DATE(m.merged_at AT TIME ZONE $2::text) DESC
 `
 
 type ListDashboardDeliveryDailyParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Tz          string             `json:"tz"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	TaskSince   pgtype.Timestamptz `json:"task_since"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
-	Since       pgtype.Timestamptz `json:"since"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Tz               string             `json:"tz"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	TaskSince        pgtype.Timestamptz `json:"task_since"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
+	Since            pgtype.Timestamptz `json:"since"`
 }
 
 type ListDashboardDeliveryDailyRow struct {
@@ -323,6 +329,7 @@ func (q *Queries) ListDashboardDeliveryDaily(ctx context.Context, arg ListDashbo
 		arg.WorkspaceID,
 		arg.Tz,
 		arg.ProjectID,
+		arg.HiddenProjectIds,
 		arg.TaskSince,
 		arg.SquadScope,
 		arg.SquadID,
@@ -363,21 +370,23 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= $2::timestamptz
   AND ($3::uuid IS NULL OR i.project_id = $3)
+  AND ($4::uuid[] IS NULL OR rollup_task_visible(atq, $4::uuid[]))
   AND (
-      $4::text = ''
-      OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-      OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+      $5::text = ''
+      OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
   )
 GROUP BY atq.agent_id, 2
 ORDER BY atq.agent_id, 2
 `
 
 type ListDashboardFailuresByAgentParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardFailuresByAgentRow struct {
@@ -398,6 +407,7 @@ func (q *Queries) ListDashboardFailuresByAgent(ctx context.Context, arg ListDash
 		arg.WorkspaceID,
 		arg.Since,
 		arg.ProjectID,
+		arg.HiddenProjectIds,
 		arg.SquadScope,
 		arg.SquadID,
 	)
@@ -437,21 +447,23 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= $2::timestamptz
   AND ($3::uuid IS NULL OR i.project_id = $3)
+  AND ($4::uuid[] IS NULL OR rollup_task_visible(atq, $4::uuid[]))
   AND (
-      $4::text = ''
-      OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-      OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+      $5::text = ''
+      OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
   )
 GROUP BY COALESCE(atq.usage_squad_id, atq.squad_id), atq.agent_id, 3
 ORDER BY 1 NULLS LAST, atq.agent_id, 3
 `
 
 type ListDashboardFailuresBySquadParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardFailuresBySquadRow struct {
@@ -468,6 +480,7 @@ func (q *Queries) ListDashboardFailuresBySquad(ctx context.Context, arg ListDash
 		arg.WorkspaceID,
 		arg.Since,
 		arg.ProjectID,
+		arg.HiddenProjectIds,
 		arg.SquadScope,
 		arg.SquadID,
 	)
@@ -511,22 +524,24 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= $3::timestamptz
   AND ($4::uuid IS NULL OR i.project_id = $4)
+  AND ($5::uuid[] IS NULL OR rollup_task_visible(atq, $5::uuid[]))
   AND (
-      $5::text = ''
-      OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-      OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
+      $6::text = ''
+      OR ($6::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($6::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $7::uuid)
   )
 GROUP BY 1, 2
 ORDER BY 1 DESC, 2
 `
 
 type ListDashboardFailuresDailyParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Tz          string             `json:"tz"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Tz               string             `json:"tz"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardFailuresDailyRow struct {
@@ -562,6 +577,7 @@ func (q *Queries) ListDashboardFailuresDaily(ctx context.Context, arg ListDashbo
 		arg.Tz,
 		arg.Since,
 		arg.ProjectID,
+		arg.HiddenProjectIds,
 		arg.SquadScope,
 		arg.SquadID,
 	)
@@ -602,22 +618,24 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= $3::timestamptz
   AND ($4::uuid IS NULL OR i.project_id = $4)
+  AND ($5::uuid[] IS NULL OR rollup_task_visible(atq, $5::uuid[]))
   AND (
-      $5::text = ''
-      OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-      OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
+      $6::text = ''
+      OR ($6::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($6::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $7::uuid)
   )
 GROUP BY DATE(atq.completed_at AT TIME ZONE $2::text)
 ORDER BY DATE(atq.completed_at AT TIME ZONE $2::text) DESC
 `
 
 type ListDashboardRunTimeDailyParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Tz          string             `json:"tz"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Tz               string             `json:"tz"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardRunTimeDailyRow struct {
@@ -654,6 +672,7 @@ func (q *Queries) ListDashboardRunTimeDaily(ctx context.Context, arg ListDashboa
 		arg.Tz,
 		arg.Since,
 		arg.ProjectID,
+		arg.HiddenProjectIds,
 		arg.SquadScope,
 		arg.SquadID,
 	)
@@ -704,21 +723,23 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= $2::timestamptz
   AND ($3::uuid IS NULL OR i.project_id = $3)
+  AND ($4::uuid[] IS NULL OR rollup_task_visible(atq, $4::uuid[]))
   AND (
-      $4::text = ''
-      OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-      OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+      $5::text = ''
+      OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
   )
 GROUP BY COALESCE(atq.usage_squad_id, atq.squad_id), atq.agent_id
 ORDER BY total_seconds DESC
 `
 
 type ListDashboardSquadRunTimeParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardSquadRunTimeRow struct {
@@ -738,6 +759,7 @@ func (q *Queries) ListDashboardSquadRunTime(ctx context.Context, arg ListDashboa
 		arg.WorkspaceID,
 		arg.Since,
 		arg.ProjectID,
+		arg.HiddenProjectIds,
 		arg.SquadScope,
 		arg.SquadID,
 	)
@@ -782,25 +804,24 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= $2::timestamptz
-  AND ($3::uuid IS NULL OR project_id = $3)
+FROM rollup_usage_hourly($1::uuid, NULL, $2::timestamptz, $3::uuid[]) AS u
+WHERE ($4::uuid IS NULL OR project_id = $4)
   AND (
-      $4::text = ''
-      OR ($4::text = 'standalone' AND squad_id IS NULL)
-      OR ($4::text = 'squad' AND squad_id = $5::uuid)
+      $5::text = ''
+      OR ($5::text = 'standalone' AND squad_id IS NULL)
+      OR ($5::text = 'squad' AND squad_id = $6::uuid)
   )
 GROUP BY agent_id, LOWER(provider), model
 ORDER BY agent_id, LOWER(provider), model
 `
 
 type ListDashboardUsageByAgentParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardUsageByAgentRow struct {
@@ -837,6 +858,7 @@ func (q *Queries) ListDashboardUsageByAgent(ctx context.Context, arg ListDashboa
 	rows, err := q.db.Query(ctx, listDashboardUsageByAgent,
 		arg.WorkspaceID,
 		arg.Since,
+		arg.HiddenProjectIds,
 		arg.ProjectID,
 		arg.SquadScope,
 		arg.SquadID,
@@ -889,25 +911,24 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= $2::timestamptz
-  AND ($3::uuid IS NULL OR project_id = $3)
+FROM rollup_usage_hourly($1::uuid, NULL, $2::timestamptz, $3::uuid[]) AS u
+WHERE ($4::uuid IS NULL OR project_id = $4)
   AND (
-      $4::text = ''
-      OR ($4::text = 'standalone' AND squad_id IS NULL)
-      OR ($4::text = 'squad' AND squad_id = $5::uuid)
+      $5::text = ''
+      OR ($5::text = 'standalone' AND squad_id IS NULL)
+      OR ($5::text = 'squad' AND squad_id = $6::uuid)
   )
 GROUP BY squad_id, agent_id, LOWER(provider), model
 ORDER BY squad_id NULLS LAST, agent_id, LOWER(provider), model
 `
 
 type ListDashboardUsageBySquadParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardUsageBySquadRow struct {
@@ -935,6 +956,7 @@ func (q *Queries) ListDashboardUsageBySquad(ctx context.Context, arg ListDashboa
 	rows, err := q.db.Query(ctx, listDashboardUsageBySquad,
 		arg.WorkspaceID,
 		arg.Since,
+		arg.HiddenProjectIds,
 		arg.ProjectID,
 		arg.SquadScope,
 		arg.SquadID,
@@ -974,7 +996,7 @@ func (q *Queries) ListDashboardUsageBySquad(ctx context.Context, arg ListDashboa
 
 const listDashboardUsageDaily = `-- name: ListDashboardUsageDaily :many
 SELECT
-    DATE(bucket_hour AT TIME ZONE $2::text) AS date,
+    DATE(bucket_hour AT TIME ZONE $1::text) AS date,
     LOWER(provider) AS provider,
     model,
     SUM(input_tokens)::bigint        AS input_tokens,
@@ -987,26 +1009,25 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= $3::timestamptz
-  AND ($4::uuid IS NULL OR project_id = $4)
+FROM rollup_usage_hourly($2::uuid, NULL, $3::timestamptz, $4::uuid[]) AS u
+WHERE ($5::uuid IS NULL OR project_id = $5)
   AND (
-      $5::text = ''
-      OR ($5::text = 'standalone' AND squad_id IS NULL)
-      OR ($5::text = 'squad' AND squad_id = $6::uuid)
+      $6::text = ''
+      OR ($6::text = 'standalone' AND squad_id IS NULL)
+      OR ($6::text = 'squad' AND squad_id = $7::uuid)
   )
-GROUP BY DATE(bucket_hour AT TIME ZONE $2::text), LOWER(provider), model
-ORDER BY DATE(bucket_hour AT TIME ZONE $2::text) DESC, LOWER(provider), model
+GROUP BY DATE(bucket_hour AT TIME ZONE $1::text), LOWER(provider), model
+ORDER BY DATE(bucket_hour AT TIME ZONE $1::text) DESC, LOWER(provider), model
 `
 
 type ListDashboardUsageDailyParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Tz          string             `json:"tz"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	SquadScope  string             `json:"squad_scope"`
-	SquadID     pgtype.UUID        `json:"squad_id"`
+	Tz               string             `json:"tz"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	SquadScope       string             `json:"squad_scope"`
+	SquadID          pgtype.UUID        `json:"squad_id"`
 }
 
 type ListDashboardUsageDailyRow struct {
@@ -1044,9 +1065,10 @@ type ListDashboardUsageDailyRow struct {
 // instead of forming a separate case-variant bucket.
 func (q *Queries) ListDashboardUsageDaily(ctx context.Context, arg ListDashboardUsageDailyParams) ([]ListDashboardUsageDailyRow, error) {
 	rows, err := q.db.Query(ctx, listDashboardUsageDaily,
-		arg.WorkspaceID,
 		arg.Tz,
+		arg.WorkspaceID,
 		arg.Since,
+		arg.HiddenProjectIds,
 		arg.ProjectID,
 		arg.SquadScope,
 		arg.SquadID,

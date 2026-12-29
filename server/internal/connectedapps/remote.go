@@ -125,13 +125,14 @@ func (remotemcpUpstream) CallTool(ctx context.Context, endpoint, accessToken, na
 // remoteSupport is the Service state remote apps need. It is nil when the
 // deployment has no MCP apps secret key.
 type remoteSupport struct {
-	apps        map[string]RemoteApp
-	order       []string
-	box         Sealer
-	db          TxStarter
-	upstream    RemoteUpstream
-	redirectURI string
-	teamGate    composiointeg.TeamConnectGate
+	apps         map[string]RemoteApp
+	order        []string
+	box          Sealer
+	db           TxStarter
+	upstream     RemoteUpstream
+	redirectURI  string
+	personalGate composiointeg.PersonalConnectGate
+	teamGate     composiointeg.TeamConnectGate
 
 	mu    sync.Mutex
 	tools map[string]remoteToolCache
@@ -207,11 +208,26 @@ func IsBuiltinRemoteApp(slug string) bool {
 
 // RemoteApp returns the remote app for slug when remote apps are enabled.
 func (s *Service) RemoteApp(slug string) (RemoteApp, bool) {
-	if s.remote == nil {
+	if s == nil || s.remote == nil {
 		return RemoteApp{}, false
 	}
 	app, ok := s.remote.apps[NormalizeSlug(slug)]
 	return app, ok
+}
+
+// TeamOnlyApp reports whether the app requires a workspace account, including
+// saved grants and requests for built-ins that are currently disabled.
+func (s *Service) TeamOnlyApp(slug string) bool {
+	if app, ok := s.RemoteApp(slug); ok {
+		return app.TeamOnly()
+	}
+	slug = NormalizeSlug(slug)
+	for _, app := range BuiltinRemoteApps {
+		if app.Slug == slug {
+			return app.TeamOnly()
+		}
+	}
+	return false
 }
 
 // RemoteApps lists the enabled remote apps in catalog order.
@@ -313,6 +329,12 @@ func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, wo
 	)
 }
 
+func (s *Service) SetPersonalConnectGate(gate composiointeg.PersonalConnectGate) {
+	if s.remote != nil {
+		s.remote.personalGate = gate
+	}
+}
+
 // CompleteRemoteConnect finishes the handshake the authorization server
 // redirected back with, storing the account's tokens. The result names the
 // app and owner whenever the state was valid, so a failure can still be shown
@@ -346,6 +368,11 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	var tokens remotemcp.OAuthTokenResponse
 	if app.connector == nil {
 		if tokens, err = s.exchangeRemoteCode(ctx, app, clientID, code, st.Verifier); err != nil {
+			return result, err
+		}
+	}
+	if st.Scope == ScopePersonal && s.remote.personalGate != nil {
+		if err := s.remote.personalGate(ctx, owner, workspace); err != nil {
 			return result, err
 		}
 	}

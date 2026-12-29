@@ -199,6 +199,7 @@
     "toast_failed": "匯出小隊失敗"
   },
   "import_dialog": {
+    "manager_creation_required": "AI 代理執行期間無法匯入小隊。請工作區擁有者或管理員根據歸檔檔案建立小隊。",
     "title": "匯入小隊",
     "description": "將 .squad 套件、資料夾或 GitHub 連結交給 AI 代理，在目前工作區按需重建並客製化小隊。",
     "source_label": "小隊來源",

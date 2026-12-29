@@ -58,6 +58,13 @@ const (
 	// recording and every GitHub App call it makes. Off unless a static rule or
 	// FF_AGENT_REVIEW_STATUS turns it on explicitly; any other value stays off.
 	AgentReviewStatus = "agent_review_status"
+
+	// NewProject gates the standalone Projects workbench rollout (personal
+	// Lead Agent chat, project check-ins, project chat activity, and project
+	// chat wakeups/autopilots) independently of the Multica 1.0 layout, inbox,
+	// automation, and tour rollout (MUL-12443). Off by default; FF_NEW_PROJECT
+	// overrides globally.
+	NewProject = "new_project"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -117,13 +124,29 @@ func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, MulticaV1, false)
 }
 
+func NewProjectEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, NewProject, false)
+}
+
+// ProjectWorkbenchEnabled reports whether the workspace has the new Projects
+// workbench capability enabled — either standalone via `new_project` or as part
+// of the full `multica_v1` rollout.
+func ProjectWorkbenchEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return NewProjectEnabled(ctx, flags) || MulticaV1Enabled(ctx, flags)
+}
+
 // EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
 // workspace/user EvalContext on ctx. Clients read these from WorkspaceResponse
 // so workspace-targeted rollouts (e.g. allow_by: workspace_id) work without
 // exposing internal rollout rules on the unauthenticated /api/config endpoint.
+//
+// Keep `multica_v1` and `new_project` independent on the wire — never fold
+// `new_project` into `multica_v1`, so unupgraded clients never open the 1.0
+// layout when only `new_project` is enabled.
 func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
 	return map[string]bool{
-		MulticaV1: MulticaV1Enabled(ctx, flags),
+		MulticaV1:  MulticaV1Enabled(ctx, flags),
+		NewProject: NewProjectEnabled(ctx, flags),
 	}
 }
 

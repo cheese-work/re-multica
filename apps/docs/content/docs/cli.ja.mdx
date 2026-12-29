@@ -14,13 +14,7 @@ Multica CLI は、ローカルのランタイムを接続する役割と、タ�
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-Homebrew がインストールされていれば、次のコマンドでもインストールできます:
-
-```bash
-brew install multica-ai/tap/multica
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>
@@ -396,6 +390,7 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
@@ -681,7 +676,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `history/restore <doc-id>` | バージョンを一覧または 1 つを表示、以前のバージョンを新しいバージョンとして復元 | `history`: `--version`；`restore`: `--version`、`--base-revision`（どちらも必須） |
 | | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う。文書全体への親コメントでは、表の `QUOTE` は `-`、JSON の `anchor_quote` は空になります。 | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | ドキュメントのフォルダを管理。`update` で名前を変更 | `list`: `--scope`（`workspace`、`private`、`all`）；`create`: `--title`、`--parent`、`--visibility`（`workspace` または `private`）；`update`: `--title`；`move`: `--parent`（フォルダ ID または `root`）、`--visibility`（`workspace` または `private`、人のみ） |
-| `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config null` (`update`)、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config null` (`update`)、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 新しいエージェントとして複製。元のエージェントは変更されません | `--name`（デフォルトは元の名前 + ` (copy)`）、`--runtime-id`（別のランタイムへ複製する場合は `--model` の同時指定が必須）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` などの機密設定は複製されないため、`create` と同じフラグで再指定してください |
 | | `tasks <id>` | エージェントの実行を表示 | |
 | | `avatar <id>` | アバターをアップロード | |
@@ -730,7 +725,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `gc` | デーモンのワークスペースとリポジトリキャッシュを手動クリーンアップ（デーモン管理タスク内では利用不可） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` または `json`） |
 | | `concurrency <max-tasks>` | 実行中のデーモンの最大同時タスク数（1–100）を再起動なしで変更し、プロファイルに保存。実行中のタスクは停止されず、下げた上限はタスク終了に合わせて適用（デーモン管理タスク内では使用不可） | — |
 | | `autostart enable/disable/status` | 現在のプロファイルのログイン時自動起動を登録・解除 | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`delete`: `--cascade` はエージェントの紐付けを解除し、データを保持して実行をキャンセルします。既存のカスタムプロファイルのインスタンスには使えません。 |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`rename`: `--machine`（現在のワークスペース内で、一般メンバーは同じマシン上の自分のランタイムのみ一括変更でき、ワークスペースのオーナー・管理者は同じマシン上のすべてのランタイムを変更可能）；`concurrency <runtime-id> <limit\|none>`: そのランタイムに紐づくすべてのエージェント合計の同時実行上限を設定（1〜50）または解除（`none`）；`delete`: `--cascade` はエージェントの紐付けを解除し、データを保持して実行をキャンセルします（既存のカスタムプロファイルのインスタンスには使えません）。 |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | 任意のマシンにあるランタイムのデーモンの最大同時タスク数（1–100）を再起動なしで変更し、デーモンがプロファイルに保存します。そのマシンのすべてのランタイムに適用されます。実行できるのはランタイムの所有者（本人としてのサインイン）のみで（ワークスペース管理者は不可）、デーモンがオンラインである必要があります | `--output` |
 | | `pause/resume/drain <runtime-id>` | ランタイムのマシン全体を一時停止する（`--reason` でメモを追加）、実行の受け付けを再開する、または電源を切る前に実行を予備のマシンへ移します。[マシンの一時停止とドレイン](/fork-runtimes#pause-and-drain)を参照 | `--output` |
 | | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 配列）；`update`: `--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` で消去） |

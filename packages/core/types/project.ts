@@ -214,6 +214,7 @@ export interface CreateProjectRequest {
 }
 
 export interface UpdateProjectRequest {
+  confirm_audience_expansion?: boolean;
   title?: string;
   visibility?: ProjectVisibility;
   member_ids?: string[];

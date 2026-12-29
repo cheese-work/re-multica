@@ -23,7 +23,11 @@ func (s *Service) ServeRemoteApp(w http.ResponseWriter, r *http.Request, slug st
 		http.NotFound(w, r)
 		return
 	}
-	s.serveRPC(w, r, func(ctx context.Context, rn *run, req rpcRequest) (rpcResponse, bool) {
+	var connectorSlug string
+	if app.connector != nil {
+		connectorSlug = app.Slug
+	}
+	s.serveRPC(w, r, connectorSlug, func(ctx context.Context, rn *run, req rpcRequest) (rpcResponse, bool) {
 		return s.dispatchRemote(ctx, rn, app, req)
 	})
 }
