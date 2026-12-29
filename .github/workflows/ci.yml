@@ -15,11 +15,8 @@ on:
 permissions:
   contents: read
 
-# Only a PR's runs supersede each other. A push filters paths against the
-# commit just before it, so a cancelled main run's scope is never re-checked
-# and a breaking commit lands green (MUL-8798). A shared group is not enough
-# either: with cancel-in-progress off, a new run still cancels a pending one,
-# so every non-PR run gets its own group.
+# PR updates supersede their previous run. Main batches queue at the changes
+# job, leaving admitted tests free to finish while the next batch forms.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -34,11 +31,16 @@ jobs:
   # Turbo cache replay without charging every merge for them.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 140
+    concurrency:
+      group: ci-changes-${{ github.event_name == 'push' && 'main-push' || github.run_id }}
+      queue: max
     permissions:
       actions: read
       contents: read
       pull-requests: read
     outputs:
+      deferred: ${{ steps.batch.outputs.deferred }}
       frontend: ${{ steps.decide.outputs.frontend }}
       docs: ${{ steps.decide.outputs.docs }}
       backend: ${{ steps.decide.outputs.backend }}
@@ -65,23 +67,51 @@ jobs:
         with:
           node-version: 22
 
+      - name: Admit the newest main push at the batch cutoff
+        id: batch
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-scope.mjs prepare-main
+
+      - name: Record the main batch and verify its base
+        id: green
+        if: github.event_name == 'push' && steps.batch.outputs.deferred == 'false'
+        env:
+          GREEN_SHA: ${{ steps.batch.outputs.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+            git fetch --no-tags --unshallow origin main
+          fi
+          base="$GREEN_SHA"
+          if [[ -z "$base" ]] || ! git merge-base --is-ancestor "$base" HEAD; then
+            base=""
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          {
+            printf '### Main CI batch\n\nHead `%s`\n\n' "$GITHUB_SHA"
+            if [[ -n "$base" ]]; then
+              printf 'Commits since validated base `%s`\n\n' "$base"
+              git log --first-parent --format='    %H %s' "$base..HEAD"
+            elif [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
+              printf 'No validated base. All scopes run. Commits in the triggering push.\n\n'
+              git log --first-parent --format='    %H %s' "$PUSH_BEFORE..HEAD"
+            else
+              printf 'No validated base or push range. All scopes run.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # Path selection must be proven before it skips anything. Every other
       # scripts/**/*.test.mjs suite runs through `pnpm test:scripts` in the
       # frontend-quality action.
       - name: Test CI selection
+        if: steps.batch.outputs.deferred != 'true'
         run: node --test scripts/ci-scope.test.mjs scripts/go-test-scope.test.mjs scripts/go-affected-packages.test.mjs scripts/cd-deploy.test.mjs && if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then node scripts/cd-deploy.mjs migrations HEAD^1; fi
 
       - name: Check verification feature map
+        if: steps.batch.outputs.deferred != 'true'
         run: node scripts/check-verification-map.mjs
-
-      - name: Find the last green main commit
-        id: green
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Filter paths
         id: filter
@@ -97,6 +127,7 @@ jobs:
 
       - name: Decide
         id: decide
+        if: steps.batch.outputs.deferred != 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           NO_BASELINE: ${{ github.event_name == 'push' && steps.green.outputs.sha == '' }}
@@ -628,7 +659,7 @@ jobs:
   # Preserve the aggregate check names while validating intentional skips.
   frontend:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, docs-test, e2e]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.1.0
@@ -1158,7 +1189,7 @@ jobs:
   # SQL verification, and the vulnerability scan to run independently.
   backend:
     needs: [changes, backend-tests, backend-agent-tests, backend-handler-tests, backend-migrate-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.1.0

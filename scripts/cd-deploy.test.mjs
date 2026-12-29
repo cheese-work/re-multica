@@ -102,12 +102,21 @@ test("a slot starts at 06:17, 14:17 and 22:17 ICT, however late the run is", () 
 const MAIN_CI = "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100";
 // Serves cd-deploy.yml runs by their `created` filter, like GitHub.
 const slotApi = (created_at, ci, earlier = []) => async (url) => {
+  const attempt = url.match(/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?per_page=100$/);
+  const run = ci.find((entry) => entry.id === Number(attempt?.[1]));
+  if (run) {
+    const names = run.gatesByAttempt?.[attempt[2]] ?? ["backend", "frontend"];
+    const jobs = names.map((name) => ({
+      name, head_sha: run.head_sha, conclusion: run.light ? "skipped" : "success",
+    }));
+    return { ok: true, json: async () => ({ jobs }) };
+  }
   const since = url.match(/cd-deploy\.yml\/runs\?branch=main&per_page=100&created=%3E%3D(.+)$/)?.[1];
   if (since) return { ok: true, json: async () => ({ workflow_runs: earlier.filter((r) => Date.parse(r.created_at) >= Date.parse(since)) }) };
   return api({ "actions/runs/77": { created_at }, [MAIN_CI]: { workflow_runs: ci } })(url);
 };
 test("every run of one slot takes the same commit: the newest one green when the slot started", async () => {
-  const ci = (n, updated_at) => ({ run_number: n, head_sha: String(n).repeat(40), updated_at });
+  const ci = (n, updated_at) => ({ id: n, run_attempt: 1, run_number: n, head_sha: String(n).repeat(40), updated_at });
   const runs = [ci(4, "2026-12-24T07:18:00Z"), ci(2, "2026-12-24T07:16:00Z"), ci(3, "2026-12-24T07:10:00Z"), ci(1, "2026-12-24T01:00:00Z")];
   const take = async (created_at, workflow_runs = runs) => (await candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi(created_at, workflow_runs))).sha;
   assert.equal(await take("2026-12-24T07:17:30Z"), "3".repeat(40), "the newest commit, not the last CI run to finish");
@@ -116,8 +125,30 @@ test("every run of one slot takes the same commit: the newest one green when the
   await assert.rejects(take("2026-12-24T07:17:30Z", [runs[0]]), /no main commit had green CI/);
 });
 
+test("a newer successful push with skipped gates is not green for deployment", async () => {
+  const updated_at = "2026-12-24T07:10:00Z";
+  const runs = [
+    { id: 2, run_attempt: 1, run_number: 2, head_sha: "2".repeat(40), updated_at, light: true },
+    { id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at },
+  ];
+  const take = (ci) => candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi("2026-12-24T07:20:00Z", ci));
+  assert.equal((await take(runs)).sha, SHA);
+  await assert.rejects(take(runs.slice(0, 1)), /no main commit had green CI/);
+});
+
+test("a failed-job rerun reuses validation from the same push and SHA", async () => {
+  const ci = [{
+    id: 1, run_attempt: 2, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z",
+    gatesByAttempt: { 1: ["frontend"], 2: ["backend"] },
+  }];
+  const take = () => candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi("2026-12-24T07:20:00Z", ci));
+  assert.equal((await take()).sha, SHA);
+  ci[0].gatesByAttempt[1] = [];
+  await assert.rejects(take(), /no main commit had green CI/);
+});
+
 test("a commit is tried once: any earlier run that could choose it counts, unless it never ran", async () => {
-  const ci = [{ run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
   const tried = async (...earlier) => (await candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi("2026-12-24T16:00:00Z", ci, earlier))).tried;
   const run = { id: 50, event: "workflow_run", conclusion: "failure", created_at: "2026-12-24T07:20:00Z" };
   assert.equal(await tried(), false);
@@ -128,7 +159,7 @@ test("a commit is tried once: any earlier run that could choose it counts, unles
 
 test("the authorize command serves a slot once, asks for approval once, and rechecks a later job's candidate", async (t) => {
   let earlier = [];
-  const ci = [{ run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
   const pulls = { [`commits/${SHA}/pulls`]: [{ number: 8, merged_at: "x", base: { ref: "main" }, merge_commit_sha: SHA }], "pulls/8": { merged_by: { login: "agent" } } };
   const server = createServer(async (req, res) => {
     const url = `https://api.test${req.url}`;
