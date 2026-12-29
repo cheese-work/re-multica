@@ -131,6 +131,7 @@
     "app_tool_calls_quota_exceeded": "應用呼叫次數已用完",
     "agent_cache_alarm": "提示快取失效",
     "storage_quota_exceeded": "附件儲存空間已達上限",
+    "managed_github_revocation_failed": "GitHub 憑證撤銷失敗",
     "app_action_requested": "等待你確認",
     "agent_question": "等你回答",
     "question_follow_up": "待跟進",

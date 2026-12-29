@@ -61,6 +61,7 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   autopilot_paused: "type.autopilot_paused",
   autopilot_quota_exceeded: "type.autopilot_quota_exceeded",
   app_tool_calls_quota_exceeded: "type.app_tool_calls_quota_exceeded",
+  managed_github_revocation_failed: "type.managed_github_revocation_failed",
   agent_cache_alarm: "type.agent_cache_alarm",
   read_volume_alert: "type.read_volume_alert",
   storage_quota_exceeded: "type.storage_quota_exceeded",

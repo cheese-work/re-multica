@@ -205,6 +205,16 @@ it("localizes the suggested answer label in Chinese", () => {
 });
 
 describe("inbox label refactor compatibility", () => {
+  it("shows the translated label for a Managed Bot revocation alert", () => {
+    questionLocale.chinese = true;
+    try {
+      const { container } = render(<InboxDetailLabel item={item({ type: "managed_github_revocation_failed" })} />);
+      expect(container.textContent).toBe(zhHansInbox.types.managed_github_revocation_failed);
+    } finally {
+      questionLocale.chinese = false;
+    }
+  });
+
   it("keeps the complete localized type map", () => {
     expect(renderHook(() => useTypeLabels()).result.current).toEqual(en.types);
     questionLocale.chinese = true;

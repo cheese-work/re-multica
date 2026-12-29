@@ -6,18 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // The stopped-issue check (RC-494) finds issues in progress or Cheese Decision
-// with no unfinished run, no armed wakeup and no open question card. It wakes
+// with no unfinished run, no effective wakeup and no open question card. It wakes
 // the responsible agent once; an issue still stopped after that, or with no
 // agent to wake, carries StoppedIssueLabel until it moves again. No model call
 // and no inbox notice.
@@ -32,10 +34,10 @@ const (
 	stoppedIssueLabelColor = "#dc2626"
 	// stoppedIssueNotePrefix identifies the check's own runs.
 	stoppedIssueNotePrefix = "Stopped-issue check:"
-	stoppedIssueNote       = stoppedIssueNotePrefix + " this issue is in progress with no run, no armed wakeup and no open question. " +
+	stoppedIssueNote       = stoppedIssueNotePrefix + " this issue is in progress with no run, no effective wakeup and no open question. " +
 		"Continue the work, arm a wakeup for what you are waiting on, ask a person with a question card, or move the status. " +
 		"A comment that only says you are waiting does not count."
-	stoppedDecisionNote = stoppedIssueNotePrefix + " this issue is in Cheese Decision with no run, no armed wakeup and no open question. " +
+	stoppedDecisionNote = stoppedIssueNotePrefix + " this issue is in Cheese Decision with no run, no effective wakeup and no open question. " +
 		"Ask with a question card if a decision is still needed, or move the issue to its next workflow status."
 	// stoppedIssueQuiet is how long nothing may happen before an issue counts:
 	// the stranded-wait idle window. Work done outside the server only shows as
@@ -67,26 +69,13 @@ func (s *IssueWakeupService) CheckStoppedIssues(ctx context.Context) (int, error
 // checkStoppedIssues wakes or marks the workspace's stopped issues and unmarks
 // the rest. With the check off nothing is stopped, so every mark goes.
 func (s *IssueWakeupService) checkStoppedIssues(ctx context.Context, workspaceID pgtype.UUID, enabled bool, quietSince time.Time) (int, error) {
-	q := s.Tasks.Queries
 	var stopped []db.ListStoppedIssuesRow
-	waiting := map[pgtype.UUID]bool{}
+	var stranded map[pgtype.UUID][]string
 	if enabled {
 		var err error
-		stopped, err = q.ListStoppedIssues(ctx, db.ListStoppedIssuesParams{
-			WorkspaceID: workspaceID, NotePrefix: stoppedIssueNotePrefix,
-			QuietSince: pgtype.Timestamptz{Time: quietSince, Valid: true},
-		})
+		stopped, stranded, err = s.listStoppedIssues(ctx, workspaceID, quietSince)
 		if err != nil {
 			return 0, err
-		}
-		// A parent or a blocked issue whose sub-issue or blocker has active
-		// work is waiting on it, as the board already shows.
-		rules, err := listWaitingSystemRules(ctx, q, workspaceID, nil)
-		if err != nil {
-			return 0, err
-		}
-		for _, rule := range rules {
-			waiting[rule.IssueID] = true
 		}
 	}
 
@@ -94,14 +83,15 @@ func (s *IssueWakeupService) checkStoppedIssues(ctx context.Context, workspaceID
 	var errs []error
 	mark := map[pgtype.UUID]bool{}
 	for _, row := range stopped {
-		if waiting[row.ID] {
+		reasons, isStranded := stranded[row.ID]
+		if !isStranded {
 			continue
 		}
 		if row.Signalled {
 			mark[row.ID] = true
 			continue
 		}
-		outcome, err := s.wakeStoppedIssue(ctx, row)
+		outcome, err := s.wakeStoppedIssue(ctx, row, reasons)
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("issue %s: %w", util.UUIDToString(row.ID), err))
@@ -117,6 +107,43 @@ func (s *IssueWakeupService) checkStoppedIssues(ctx context.Context, workspaceID
 	return woken, errors.Join(errs...)
 }
 
+func (s *IssueWakeupService) listStoppedIssues(ctx context.Context, workspaceID pgtype.UUID, quietSince time.Time) ([]db.ListStoppedIssuesRow, map[pgtype.UUID][]string, error) {
+	tx, err := s.Tasks.TxStarter.Begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); err != nil {
+		return nil, nil, err
+	}
+	q := db.New(tx)
+	rows, err := q.ListStoppedIssues(ctx, db.ListStoppedIssuesParams{
+		WorkspaceID: workspaceID, NotePrefix: stoppedIssueNotePrefix,
+		QuietSince: pgtype.Timestamptz{Time: quietSince, Valid: true},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	ids := make([]pgtype.UUID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	stranded, err := s.StrandedWaitReasons(ctx, tx, workspaceID, ids, projectaccess.Hidden{})
+	if err != nil {
+		return nil, nil, err
+	}
+	// A parent or a blocked issue also waits when its sub-issue or blocker
+	// has active work, as the board already shows.
+	rules, err := listWaitingSystemRules(ctx, q, workspaceID, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, rule := range rules {
+		delete(stranded, rule.IssueID)
+	}
+	return rows, stranded, nil
+}
+
 type stoppedOutcome int
 
 const (
@@ -127,7 +154,7 @@ const (
 
 // wakeStoppedIssue queues one run of the responsible agent through the ordinary
 // assignment path, so run admission, project access and Triage still apply.
-func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, listed db.ListStoppedIssuesRow) (stoppedOutcome, error) {
+func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, listed db.ListStoppedIssuesRow, reasons []string) (stoppedOutcome, error) {
 	q := s.Tasks.Queries
 	issue, err := q.GetIssue(ctx, listed.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -147,6 +174,9 @@ func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, listed db.Lis
 			return stoppedHeld, err
 		}
 		note = stoppedDecisionNote
+	}
+	if len(reasons) > 0 {
+		note += " Wait details: " + strings.Join(reasons, ". ") + "."
 	}
 	target, err := resolveWakeTarget(ctx, q, issue)
 	if err != nil {

@@ -156,6 +156,16 @@ func TestStorageCleanupKeepsAttachmentsInUse(t *testing.T) {
 		f.Insert(t, "doc", testutil.Cols{"workspace_id": f.WorkspaceID, "title": "Guide", "content": link(id), "created_by_type": "member", "created_by_id": f.UserID, "updated_by_type": "member", "updated_by_id": f.UserID})
 	})
 	keep("project", func(id string) { f.Project(t, "Launch", testutil.Cols{"description": link(id)}) })
+	kept["preview proof step"] = f.upload(t)
+	kept["preview proof attachment"] = f.upload(t)
+	f.Insert(t, "preview_proof", testutil.Cols{
+		"workspace_id": f.WorkspaceID, "issue_id": f.openIssue,
+		"pull_request_id": uuid.NewString(), "pull_request_url": "https://example.test/pr/1",
+		"head_sha": strings.Repeat("a", 40), "preview_url": "https://example.test/preview",
+		"steps":          testutil.Raw(`'[{"observed":"` + link(kept["preview proof step"]) + `"}]'::jsonb`),
+		"attachment_ids": testutil.Raw(`ARRAY['` + kept["preview proof attachment"] + `']::uuid[]`),
+		"writer_type":    "member", "writer_id": f.UserID,
+	})
 	keep("agent avatar", func(id string) { f.Agent(t, "with-avatar", runtimeID, testutil.Cols{"avatar_url": f.storageURL(id)}) })
 	keep("workspace avatar", func(id string) {
 		f.Exec(t, `UPDATE workspace SET avatar_url = $2 WHERE id = $1`, f.WorkspaceID, f.storageURL(id))
@@ -378,6 +388,7 @@ var storageCleanupIgnoredColumns = map[string]string{
 	"channel_typing_reaction.installation_snapshot":  "connection settings",
 	"chat_session.rolling_summary":                   "summary of chat_message, which is read",
 	"client_usage_daily.provider_summary":            "usage figures",
+	"comment_search_body.folded_content":             "derived from comment.content, which is read",
 	"comment_delivery_obligation.comment_content":    "copy of comment.content, which is read",
 	"doc_revision.content":                           "merge base of a live edit, not shown",
 	"github_installation.account_avatar_url":         "GitHub address",

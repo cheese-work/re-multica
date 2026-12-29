@@ -405,6 +405,11 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		if _, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: memberID, Role: projectaccess.RoleGuest}); err != nil {
 			return empty, err
 		}
+		if err := qtx.MarkUserManagedGitHubGrantsForRevocation(ctx, db.MarkUserManagedGitHubGrantsForRevocationParams{
+			WorkspaceID: workspaceID, UserID: userID,
+		}); err != nil {
+			return empty, err
+		}
 		// The new guest no longer sees most of what its local search copy
 		// holds; make that copy rebuild.
 		if err := markSearchAccessChanged(ctx, qtx, workspaceID, userID); err != nil {

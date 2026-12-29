@@ -505,7 +505,11 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 			// Already cached — fetch latest.
 			c.logger.Info("repo cache: fetching", "url", repo.URL, "path", barePath)
 			c.configureRepoCABundleLogged(ctx, barePath)
-			if err := gitFetchContext(withRemoteAuthForCache(ctx, barePath), barePath); err != nil {
+			authCtx, err := withRemoteAuthForCache(ctx, barePath)
+			if err == nil {
+				err = gitFetchContext(authCtx, barePath)
+			}
+			if err != nil {
 				c.logger.Warn("repo cache: fetch failed", "url", repo.URL, "error", err)
 				if firstErr == nil {
 					firstErr = err
@@ -521,7 +525,11 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 				return err
 			}
 			c.logger.Info("repo cache: cloning", "url", repo.URL, "path", barePath, "partial_clone", c.partialClone.Load())
-			if err := gitCloneBareWithOptionsContext(withRemoteAuthFor(ctx, repo.URL), repo.URL, barePath, c.partialClone.Load(), c.logger); err != nil {
+			authCtx, err := withRemoteAuthFor(ctx, repo.URL)
+			if err == nil {
+				err = gitCloneBareWithOptionsContext(authCtx, repo.URL, barePath, c.partialClone.Load(), c.logger)
+			}
+			if err != nil {
 				c.logger.Error("repo cache: clone failed", "url", repo.URL, "error", err)
 				if firstErr == nil {
 					firstErr = err
@@ -1140,7 +1148,10 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// Every Git command below may contact the remote — the refresh fetch, and
 	// on a partial-clone cache the on-demand blob fetches of `worktree add`
 	// and `checkout` — so all of them carry the remote credentials, if any.
-	ctx = withRemoteAuthForCache(ctx, barePath)
+	ctx, err = withRemoteAuthForCache(ctx, barePath)
+	if err != nil {
+		return nil, err
+	}
 
 	// Derive directory name from repo URL early so we know whether an existing
 	// checkout will be inspected against remote-tracking refs. Reused checkouts

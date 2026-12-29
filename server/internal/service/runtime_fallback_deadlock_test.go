@@ -116,12 +116,12 @@ func TestRuntimeFallbackDoesNotDeadlock(t *testing.T) {
 			},
 		},
 		"removal of the target": {
-			bound: 1, before: "ListUserAgentsByRuntimeForUpdate", waits: true, want: ErrSwitchRuntimeInvalid, at: -1,
+			bound: 1, before: "LockRuntimeTeardownAgents", waits: true, want: ErrSwitchRuntimeInvalid, at: -1,
 			other: func(f *fallbackFixture, svc *TaskService, _ pgtype.UUID) error { return f.removeRuntime(svc, 1) },
 		},
 		// The sweep holds no lock the removal needs, so it finishes first.
 		"removal of the runtime being left": {
-			before: "ListUserAgentsByRuntimeForUpdate", at: 1,
+			before: "LockRuntimeTeardownAgents", at: 1,
 			other: func(f *fallbackFixture, svc *TaskService, _ pgtype.UUID) error { return f.removeRuntime(svc, 0) },
 		},
 		// Pause locks runtimes only, so it cannot deadlock with a sweep that

@@ -883,6 +883,7 @@ func main() {
 	// backlog, and a departed one retires everything it owned at once.
 	go h.RunQoderConnections(sweepCtx, pool, "http://localhost:"+port)
 	go runRuntimeSweeper(sweepCtx, queries, liveness, taskSvc, bus, runtimeReconnectGrace, h.ObserveRuntimeCapacity)
+	go h.RunManagedGitHubGrantRevocations(sweepCtx)
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}

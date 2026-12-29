@@ -78,6 +78,7 @@
     "app_tool_calls_quota_exceeded": "App call limit reached",
     "agent_cache_alarm": "Prompt cache lost",
     "storage_quota_exceeded": "Attachment storage limit reached",
+    "managed_github_revocation_failed": "GitHub credential revocation failed",
     "set_status": "Set status to",
     "set_priority": "Set priority to",
     "assigned_to": "Assigned to {{name}}",

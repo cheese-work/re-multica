@@ -84,6 +84,7 @@ WITH body AS (
   UNION ALL SELECT concat_ws(' ', doc_comment.content) FROM doc_comment WHERE doc_comment.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', project.icon, project.description, project.checkin_instructions, project.checkin_last_note) FROM project WHERE project.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', project_member_chat.checkin_instructions, project_member_chat.checkin_last_note) FROM project_member_chat WHERE project_member_chat.workspace_id = sqlc.arg(workspace_id)
+  UNION ALL SELECT concat_ws(' ', preview_proof.steps, preview_proof.attachment_ids, preview_proof.preview_url) FROM preview_proof WHERE preview_proof.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', project_resource.resource_ref) FROM project_resource WHERE project_resource.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', project_channel_post.body) FROM project_channel_post WHERE project_channel_post.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', agent.avatar_url, agent.description, agent.instructions, agent.conversation_starters) FROM agent WHERE agent.workspace_id = sqlc.arg(workspace_id)

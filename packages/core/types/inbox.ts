@@ -41,6 +41,7 @@ export type InboxItemType =
   | "autopilot_quota_exceeded"
   // The workspace used its monthly app tool calls; sent to owners and admins.
   | "app_tool_calls_quota_exceeded"
+  | "managed_github_revocation_failed"
   | "agent_cache_alarm"
   | "read_volume_alert"
   // An upload was refused at the storage limit; sent to owners and admins.

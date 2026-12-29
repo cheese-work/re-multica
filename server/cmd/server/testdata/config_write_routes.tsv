@@ -249,7 +249,6 @@ http	POST	/api/docs/{id}/comments/{docCommentId}/resolve	non-config	ResolveDocCo
 http	POST	/api/docs/{id}/edits	non-config	EditDoc
 http	POST	/api/docs/{id}/move	non-config	MoveDoc
 http	POST	/api/feedback	non-config	CreateFeedback
-http	POST	/api/github/setup/bind	protocol	GitHubBindExistingConfirm
 http	POST	/api/inbox/archive-all	non-config	ArchiveAllInbox
 http	POST	/api/inbox/archive-all-read	non-config	ArchiveAllReadInbox
 http	POST	/api/inbox/archive-completed	non-config	ArchiveCompletedInbox
@@ -340,7 +339,7 @@ http	POST	/api/me/two-factor/totp/setup	non-config	StartTOTPSetup
 http	POST	/api/me/whats-new/seen	non-config	MarkWhatsNewSeen
 http	POST	/api/model-connection/claude/v1/messages	protocol	ServeHTTP
 http	POST	/api/model-connection/claude/v1/messages/count_tokens	protocol	ServeHTTP
-http	POST	/api/notification-preferences/auto-archive-prompt	non-config	ResolveAutoArchivePrompt
+http	POST	/api/notification-preferences/auto-archive-prompt	gated	ResolveAutoArchivePrompt
 http	POST	/api/oauth/mcp/authorize	gated	HandleAuthorize
 http	POST	/api/pins/	non-config	CreatePin
 http	POST	/api/plugin-bridge/v1/github/repository-token	non-config	IssuePluginRepositoryToken
@@ -411,6 +410,7 @@ http	POST	/api/workspaces/{id}/discord/install	gated	RegisterDiscordBot
 http	POST	/api/workspaces/{id}/lark/install/begin	gated	BeginLarkInstall
 http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer
+http	POST	/api/workspaces/{id}/github/installations	gated	BindGitHubInstallation
 http	POST	/api/workspaces/{id}/members	gated	CreateInvitation
 http	POST	/api/workspaces/{id}/model-connection/test	gated	TestModelConnection
 http	POST	/api/workspaces/{id}/plugins	gated	InstallPlugin
@@ -424,6 +424,7 @@ http	POST	/api/workspaces/{id}/qoder/check	non-config	CheckQoderConnection
 http	POST	/api/workspaces/{id}/qoder/environments	non-config	ListQoderEnvironments
 http	POST	/api/workspaces/{id}/qoder/resume	gated	ResumeQoderConnection
 http	POST	/api/workspaces/{id}/qoder/stop	gated	StopQoderConnection
+http	POST	/api/workspaces/{id}/repo-add-proposals	non-config	CreateRepoAddProposal
 http	POST	/api/workspaces/{id}/runtime-profiles	gated	CreateRuntimeProfile
 http	POST	/api/workspaces/{id}/setup-plans	non-config	PlanWorkspaceSetup
 http	POST	/api/workspaces/{id}/setups	gated	ApplyWorkspaceSetup
