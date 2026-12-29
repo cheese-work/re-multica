@@ -5,13 +5,13 @@ import { taskMessagesOptions, useTaskMessages } from "@multica/core/chat/queries
 import type { AgentTask } from "@multica/core/types";
 import { buildTimeline, type TimelineItem } from "../common/task-transcript";
 import { useMinuteTick } from "../runtimes/components/rate-limit-section";
-import { runSegments, timelineRows } from "./run-timeline";
+import { runSegments, timelineRows, type TimelineAssignments } from "./run-timeline";
 
 /**
  * What the runs of one piece of work used, kept up to date while the last one
- * works. The timeline and the agent map both read it, so their counts agree.
+ * works. The timeline and the agent map share the same counting rules.
  */
-export function useRunLog(chain: AgentTask[], assigned: { skills: string[]; servers: string[] }) {
+export function useRunLog(chain: AgentTask[], assigned: TimelineAssignments) {
   const last = chain.at(-1);
   const live = last?.status === "running";
   const lastLog = useTaskMessages(last ?? { id: "", completed_at: null }, live, !!last && !last.transcript_purged_at);

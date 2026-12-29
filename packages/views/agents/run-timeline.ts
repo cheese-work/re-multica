@@ -134,11 +134,18 @@ export interface TimelineRows {
   hidden: boolean;
 }
 
+export interface TimelineAssignments {
+  skills: string[];
+  servers: string[];
+  /** Limit skill rows and the in-flight label to the supplied skill names. */
+  assignedSkillsOnly?: boolean;
+}
+
 /** One row per assigned skill and server, used or not, and per other one the runs used. */
 export function timelineRows(
   segments: RunSegment[],
   itemsByRun: ReadonlyMap<string, TimelineItem[]>,
-  assigned: { skills: string[]; servers: string[] },
+  assigned: TimelineAssignments,
 ): TimelineRows {
   const rowsOf = (names: string[]) =>
     new Map(names.map((name): [string, TimelineRow] => [slugOf(name), { key: slugOf(name), name, bars: [] }]));
@@ -168,7 +175,9 @@ export function timelineRows(
       const end = inFlight ? segment.left + segment.width : at(startedMs + (step.durationMs ?? 0)) || start;
       const { skills: usedSkills, server } = callUses(step);
       const used = [
-        ...usedSkills.map((name) => add(skills, name, { start, width: end - start })),
+        ...usedSkills
+          .filter((name) => !assigned.assignedSkillsOnly || skills.has(slugOf(name)))
+          .map((name) => add(skills, name, { start, width: end - start })),
         add(servers, server, { start, width: end - start }),
       ].filter((row) => row !== null);
       if (inFlight) current = used;

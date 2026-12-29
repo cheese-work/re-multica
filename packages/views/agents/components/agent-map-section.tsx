@@ -17,7 +17,7 @@ import { ObjectPanelShownContext, ObjectSection } from "../../layout/object-page
 import { AppLink } from "../../navigation";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import { availabilityConfig } from "../presence";
-import { runChain, runTimelineSearch, slugOf, type TimelineRow } from "../run-timeline";
+import { runChain, runTimelineSearch, slugOf, type TimelineAssignments, type TimelineRow } from "../run-timeline";
 import { useRunLog } from "../use-run-log";
 import { useListedOrder } from "./agent-runtime-place";
 import { AgentSkillsSection } from "./agent-skills-section";
@@ -34,11 +34,13 @@ const LINE_WIDTH = 48;
 type Item = { key: string; name: string; paused: boolean; restricted?: boolean; uses: number | null; now?: boolean };
 
 /** Swaps the counts for those of a live run, and adds what else it used. */
-function liveItems(items: Item[], rows: TimelineRow[], hidden: boolean): Item[] {
+function liveItems(items: Item[], rows: TimelineRow[], hidden: boolean, assignedOnly = false): Item[] {
   const left = new Map(rows.map((row) => [row.key, row]));
   const listed = items.map((item) => {
-    const row = left.get(slugOf(item.name));
-    left.delete(slugOf(item.name));
+    const key = slugOf(item.name);
+    const row = left.get(key);
+    if (assignedOnly && !row) return { ...item, uses: null };
+    left.delete(key);
     const uses = row?.bars.length || (hidden ? null : 0);
     return { ...item, paused: item.paused && !uses, uses, now: row?.now };
   });
@@ -49,7 +51,7 @@ function liveItems(items: Item[], rows: TimelineRow[], hidden: boolean): Item[] 
 }
 
 /** The agent's newest running issue run, with the runs it took over from. */
-function useLiveRun(agent: Agent, assigned: { skills: string[]; servers: string[] }) {
+function useLiveRun(agent: Agent, assigned: TimelineAssignments) {
   const wsId = useWorkspaceId();
   const { data: tasks } = useQuery(agentTaskSnapshotOptions(wsId));
   const run = (tasks ?? [])
@@ -101,7 +103,7 @@ export function AgentMapSection({
   const runsOf = (list: { id: string; runs: number }[] | undefined, id: string) =>
     finished > 0 ? (list?.find((item) => item.id === id)?.runs ?? null) : null;
   const assignedSkills = agent.skills.map(({ id, name, enabled, restricted }): Item =>
-    ({ key: id, name, restricted, paused: enabled === false, uses: runsOf(use?.skills, id) }));
+    ({ key: id, name, restricted, paused: enabled === false, uses: restricted ? null : runsOf(use?.skills, id) }));
   const assignedTools = [
     ...assigned.map(({ id, name, enabled }): Item =>
       ({ key: id, name, paused: enabled === false, uses: runsOf(use?.servers, id) })),
@@ -109,9 +111,20 @@ export function AgentMapSection({
       .filter((server) => !server.id && !assigned.some(({ name }) => name === server.name))
       .map(({ name, runs }): Item => ({ key: `name:${name}`, name, paused: false, uses: runs })),
   ];
-  const activeNames = (items: Item[]) => items.filter(({ paused }) => !paused).map(({ name }) => name);
-  const live = useLiveRun(agent, { skills: activeNames(assignedSkills), servers: activeNames(assignedTools) });
-  const skills = live ? liveItems(assignedSkills, live.rows.skills, live.rows.hidden) : assignedSkills;
+  // The tool-use response lists readable assignments even before the first completed run.
+  const readableSkills = new Map((isError ? [] : use?.skills ?? []).map(({ id, name }) => [id, name]));
+  const liveSkillNames = assignedSkills.filter((item) => {
+    if (item.paused || item.restricted || readableSkills.get(item.key) !== item.name) return false;
+    // A trace identifies skills by slug. A shared slug cannot identify one assignment.
+    const slug = slugOf(item.name);
+    return !!slug && !assignedSkills.some((other) => other !== item && slugOf(other.name) === slug);
+  }).map(({ name }) => name);
+  const live = useLiveRun(agent, {
+    skills: liveSkillNames,
+    servers: assignedTools.filter(({ paused }) => !paused).map(({ name }) => name),
+    assignedSkillsOnly: true,
+  });
+  const skills = live ? liveItems(assignedSkills, live.rows.skills, live.rows.hidden, true) : assignedSkills;
   const tools = live ? liveItems(assignedTools, live.rows.servers, live.rows.hidden) : assignedTools;
   // The widest line: every finished run, or the most calls in the live one.
   const total = live ? Math.max(1, ...[...skills, ...tools].map(({ uses }) => uses ?? 0)) : finished;

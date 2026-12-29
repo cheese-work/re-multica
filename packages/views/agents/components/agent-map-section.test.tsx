@@ -128,6 +128,38 @@ describe("AgentMapSection", () => {
       expect(screen.getByText(enAgents.run_timeline.link)).toHaveAttribute("href", `/ws/agents/a-1?run=${SECOND}&issue=issue-1`);
     });
 
+    it("counts only readable assigned skills in the live map and its caption", async () => {
+      getUse.mockResolvedValue({ runs: 0, skills: [{ id: "a", name: "skill a", runs: 0 }], servers: [] });
+      listMessages.mockImplementation(async (id: string) => id === FIRST ? [] : [
+        call(SECOND, 1, "Skill", { input: { skill: "skill-a-multica" } }), answer(SECOND, 1, "Skill"),
+        call(SECOND, 3, "Skill", { input: { skill: "skill-b" } }), answer(SECOND, 3, "Skill"),
+        call(SECOND, 5, "mcp__github__get"), answer(SECOND, 5, "mcp__github__get"),
+        call(SECOND, 7, "Skill", { input: { skill: "unlisted-skill" } }),
+      ]);
+      const container = renderMap([skill("a"), skill("b", { restricted: true })]);
+      await screen.findByText(text.live_caption);
+      expect(rows("Skills")).toEqual(["skill a1 call", "skill b"]);
+      expect(rows(text.tools)).toEqual(["github1 call"]);
+      expect(screen.getByLabelText(enAgents.tab_body.skills.restricted_hint)).toBeInTheDocument();
+      expect(screen.queryByText(/Using /)).toBeNull();
+      expect(screen.queryByText("unlisted-skill")).toBeNull();
+      expect(container.querySelectorAll('path[stroke-dasharray="8 6"]')).toHaveLength(0);
+    });
+
+    it("keeps live tool usage when the skill projection fails", async () => {
+      getUse.mockRejectedValue(new Error("no"));
+      renderMap();
+      await screen.findByText("2 calls, now");
+      expect(rows("Skills")).toEqual(["skill a", "skill b", `skill off${text.paused}`]);
+      expect(screen.getByText(/Using github\./)).toBeInTheDocument();
+    });
+
+    it("avoids crediting a restricted assignment's ambiguous name to a readable skill", async () => {
+      renderMap([skill("a"), skill("b", { name: "skill a-multica", restricted: true })]);
+      await screen.findByText("2 calls, now");
+      expect(rows("Skills")).toEqual(["skill a", "skill a-multica"]);
+    });
+
     it("keeps a row for the running tool when eight others come first", async () => {
       const names = Array.from({ length: 9 }, (_, index) => `tool-${index + 1}`);
       listServers.mockResolvedValue(names.map((name) => ({ id: name, name, enabled: true })));
