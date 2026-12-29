@@ -1288,6 +1288,10 @@
         "label": "新任务",
         "description": "你订阅的项目中有新任务创建时"
       },
+      "agent_handoffs": {
+        "label": "智能体交接",
+        "description": "智能体将任务分配给其他智能体或小队时"
+      },
       "agent_activity": {
         "label": "智能体活动",
         "description": "智能体运行失败，或智能体请求的应用操作被拦截、过期时"

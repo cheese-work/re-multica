@@ -1298,6 +1298,10 @@
         "label": "Tareas nuevas",
         "description": "Cuando se crea una tarea en un proyecto al que estás suscrito"
       },
+      "agent_handoffs": {
+        "label": "Traspasos entre agentes",
+        "description": "Cuando un agente asigna una tarea a otro agente o a un equipo"
+      },
       "agent_activity": {
         "label": "Actividad de agentes",
         "description": "Cuando falla una ejecución de agente, o una acción de app que pidió un agente se bloquea o caduca"

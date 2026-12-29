@@ -19,6 +19,7 @@ const PREFERENCE_DEFAULTS: { [K in PreferenceKey]-?: NonNullable<NotificationPre
   reactions: "all",
   updates: "all",
   new_issues: "all",
+  agent_handoffs: "all",
   agent_activity: "all",
   system_notifications: "all",
   auto_archive_completed: "all",

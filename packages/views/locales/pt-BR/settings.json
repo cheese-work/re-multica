@@ -1298,6 +1298,10 @@
         "label": "Novas tarefas",
         "description": "Quando uma tarefa é criada em um projeto que você acompanha"
       },
+      "agent_handoffs": {
+        "label": "Repasses entre agentes",
+        "description": "Quando um agente atribui uma tarefa a outro agente ou a uma equipe"
+      },
       "agent_activity": {
         "label": "Atividade de agentes",
         "description": "Quando uma execução de agente falha, ou uma ação de aplicativo solicitada por um agente é bloqueada ou expira"
