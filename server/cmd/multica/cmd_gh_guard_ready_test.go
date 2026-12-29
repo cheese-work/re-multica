@@ -59,6 +59,9 @@ esac
 		"head":{"nodes":[{"commit":{"oid":"` + head + `","statusCheckRollup":{"state":"SUCCESS"}}}]}
 	}}}}`
 	ready := []string{"pr", "ready", "7", "-R", "acme/app"}
+	changes := func(sha string) string {
+		return pass + "," + strings.Replace(pass, "reviewed "+head+": PASS", "reviewed "+sha+": CHANGES NEEDED", 1)
+	}
 	for _, tc := range []struct {
 		name, before, after, wantErr, wantCalls string
 		args                                    []string
@@ -85,6 +88,11 @@ esac
 		{name: "superseded", before: pass, after: pass + "," + strings.Replace(pass, ": PASS", ": CHANGES NEEDED", 1), wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "superseded by annotated changes", before: pass, after: pass + "," + strings.Replace(pass, ": PASS", ": CHANGES NEEDED (P1)", 1), wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "superseded by another trusted verdict", before: pass, after: pass + "," + strings.Replace(pass, "ReviewMan (Claude) reviewed "+head+": PASS", "DevPool (Codex) reviewed "+head+": CHANGES NEEDED", 1), wantErr: "cross-lab PASS", wantCalls: "read\n"},
+		{name: "superseded by changes with short head", before: pass, after: changes(head[:8]), wantErr: "cross-lab PASS", wantCalls: "read\n"},
+		{name: "superseded by changes with backticked head", before: pass, after: changes("`" + head + "`"), wantErr: "cross-lab PASS", wantCalls: "read\n"},
+		{name: "superseded by changes with backticked short head", before: pass, after: changes("`" + head[:8] + "`"), wantErr: "cross-lab PASS", wantCalls: "read\n"},
+		{name: "changes with unrelated short head", before: pass, after: changes(base[:8]), wantCalls: "read\nmutate\n"},
+		{name: "short head cannot grant PASS", before: "reviewed " + head, after: "reviewed " + head[:8], wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "changes on another head", before: pass, after: pass + "," + strings.Replace(pass, "reviewed "+head+": PASS", "reviewed "+base+": CHANGES NEEDED", 1), wantCalls: "read\nmutate\n"},
 		{name: "redrafted", before: `"timelineItems":{"nodes":[]}`, after: `"timelineItems":{"nodes":[{"createdAt":"2026-12-29T00:01:00Z"}]}`, wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "pending CI", before: "SUCCESS", after: "PENDING", wantErr: "green CI", wantCalls: "read\n"},
