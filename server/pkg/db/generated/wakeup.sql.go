@@ -920,6 +920,87 @@ func (q *Queries) IssueWakeupHasCyberRefusal(ctx context.Context, arg IssueWakeu
 	return exists, err
 }
 
+const listArmedWakeupsForStrandedCheck = `-- name: ListArmedWakeupsForStrandedCheck :many
+SELECT w.id, w.workspace_id, w.issue_id, w.agent_id, w.created_by, w.source_task_id, w.parent_comment_id, w.instruction, w.kind, w.mode, w.event_types, w.filter_agent_id, w.filter_task_id, w.interval_seconds, w.cron_expression, w.timezone, w.next_fire_at, w.enabled, w.disabled_at, w.revision, w.last_task_id, w.last_error, w.created_at, w.updated_at, w.filter_actor_type, w.filter_actor_id, w.expires_at, w.expiry_seconds, w.on_timeout, w.timed_out_at, w.system_rule, w.customized_at, w.condition, w.condition_state, w.max_fires, w.fire_count, w.paused_reason, w.instruction_updated_by FROM issue_wakeup w
+WHERE w.workspace_id = $1 AND w.issue_id = ANY($2::uuid[])
+  AND w.enabled AND w.paused_reason IS NULL
+  AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
+      SELECT 1 FROM issue c
+      WHERE c.workspace_id = w.workspace_id AND c.parent_issue_id = w.issue_id
+        AND c.status NOT IN ('done', 'cancelled')
+        AND NOT EXISTS (
+            SELECT 1 FROM issue_status s
+            WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
+        )
+  )))
+ORDER BY (w.condition IS NOT NULL AND w.system_rule IS NULL), w.id
+`
+
+type ListArmedWakeupsForStrandedCheckParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	IssueIds    []pgtype.UUID `json:"issue_ids"`
+}
+
+// System rules count while delivery is pending or a child is still open.
+func (q *Queries) ListArmedWakeupsForStrandedCheck(ctx context.Context, arg ListArmedWakeupsForStrandedCheckParams) ([]IssueWakeup, error) {
+	rows, err := q.db.Query(ctx, listArmedWakeupsForStrandedCheck, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueWakeup{}
+	for rows.Next() {
+		var i IssueWakeup
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.CreatedBy,
+			&i.SourceTaskID,
+			&i.ParentCommentID,
+			&i.Instruction,
+			&i.Kind,
+			&i.Mode,
+			&i.EventTypes,
+			&i.FilterAgentID,
+			&i.FilterTaskID,
+			&i.IntervalSeconds,
+			&i.CronExpression,
+			&i.Timezone,
+			&i.NextFireAt,
+			&i.Enabled,
+			&i.DisabledAt,
+			&i.Revision,
+			&i.LastTaskID,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FilterActorType,
+			&i.FilterActorID,
+			&i.ExpiresAt,
+			&i.ExpirySeconds,
+			&i.OnTimeout,
+			&i.TimedOutAt,
+			&i.SystemRule,
+			&i.CustomizedAt,
+			&i.Condition,
+			&i.ConditionState,
+			&i.MaxFires,
+			&i.FireCount,
+			&i.PausedReason,
+			&i.InstructionUpdatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDueWakeups = `-- name: ListDueWakeups :many
 WITH due AS (
  SELECT id, updated_at FROM issue_wakeup
