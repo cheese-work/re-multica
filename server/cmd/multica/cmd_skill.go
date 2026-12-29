@@ -427,12 +427,22 @@ func runSkillCreate(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("create skill: %w", err)
 	}
 
+	return printSkillWriteResult(cmd, result, "Skill created", "name")
+}
+
+func printSkillWriteResult(cmd *cobra.Command, result map[string]any, label, detailKey string) error {
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, result)
 	}
 
-	fmt.Printf("Skill created: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
+	id := strVal(result, "id")
+	detail := strVal(result, detailKey)
+	if detail == "" {
+		fmt.Printf("%s: %s\n", label, id)
+		return nil
+	}
+	fmt.Printf("%s: %s (%s)\n", label, detail, id)
 	return nil
 }
 
@@ -489,13 +499,7 @@ func runSkillUpdate(cmd *cobra.Command, args []string) error {
 		return skillWriteError("update skill", base, err)
 	}
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
-	}
-
-	fmt.Printf("Skill updated: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
-	return nil
+	return printSkillWriteResult(cmd, result, "Skill updated", "name")
 }
 
 // addSkillVisibilityFlags copies --visibility and --visible-to into a create
@@ -577,13 +581,7 @@ func runSkillRefresh(cmd *cobra.Command, args []string) error {
 		return withSkillSourceMessage("Skill refresh failed: ", fmt.Errorf("refresh skill: %w", err))
 	}
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
-	}
-
-	fmt.Printf("Skill updated from source: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
-	return nil
+	return printSkillWriteResult(cmd, result, "Skill updated from source", "name")
 }
 
 func packSkillDirToZip(dirPath string) ([]byte, string, error) {
@@ -990,13 +988,7 @@ func runSkillFilesUpsert(cmd *cobra.Command, args []string) error {
 		return skillWriteError("upsert skill file", base, err)
 	}
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
-	}
-
-	fmt.Printf("Skill file upserted: %s (%s)\n", strVal(result, "path"), strVal(result, "id"))
-	return nil
+	return printSkillWriteResult(cmd, result, "Skill file upserted", "path")
 }
 
 func runSkillFilesDelete(cmd *cobra.Command, args []string) error {
