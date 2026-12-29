@@ -593,6 +593,17 @@ describe("CreateSkillDialog local import", () => {
     fireEvent.change(folder, { target: { files: [] } });
     expect(screen.getByRole("button", { name: /^Import$/ })).toBeEnabled();
   });
+  it("acknowledges an archive receipt without seeding or opening a skill", async () => {
+    mockImportSkillArchive.mockResolvedValueOnce({ id: "alpha", revision: 1 });
+    const { queryClient, onCreated } = pickBatch(["alpha", "beta"]);
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByRole("button", { name: "Import 2" }));
+    await screen.findByText("Imported: 2 · Failed or uncertain: 0");
+    expect(queryClient.getQueryData(skillDetailOptions("ws-1", "alpha").queryKey))
+      .toBeUndefined();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   it("keeps uncertain names locked when a refreshed list contains the same name", async () => {
     pickBatch(["alpha", "beta"]);
     await screen.findByText("alpha");

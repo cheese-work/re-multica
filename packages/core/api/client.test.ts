@@ -3355,6 +3355,16 @@ describe("ApiClient workspace MCP servers", () => {
 });
 
 describe("importSkillArchive", () => {
+  it("keeps the receipt for a successful import without skill details", async () => {
+    const receipt = { id: "imported", revision: 2 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ status: "updated", skill: receipt }), { status: 200 }),
+    ));
+    await expect(new ApiClient("https://api.example.test").importSkillArchive(
+      new File(["zip"], "fixture.skill"),
+    )).resolves.toEqual(receipt);
+  });
+
   it("pins archive upload and CSRF retry headers to the original workspace", async () => {
     setCurrentWorkspace("workspace-a", "ws-1");
     const fetchMock = vi.fn()
@@ -3368,7 +3378,7 @@ describe("importSkillArchive", () => {
       const result = await new ApiClient("https://api.example.test").importSkillArchive(
         new File(["zip"], "alpha.skill"), "fail", { workspaceSlug: "workspace-a" },
       );
-      expect(result.workspace_id).toBe("ws-1");
+      expect(result).toMatchObject({ workspace_id: "ws-1" });
       expect(fetchMock.mock.calls.map((call) => call[1].headers["X-Workspace-Slug"])).toEqual(["workspace-a", "workspace-a"]);
     } finally {
       setCurrentWorkspace(null, null);

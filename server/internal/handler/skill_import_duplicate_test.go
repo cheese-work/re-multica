@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestExistingSkillIdentityByNameReturnsIDAndName(t *testing.T) {
@@ -146,4 +149,91 @@ func TestImportSkillOnConflictRenameCreatesSuffixedSkill(t *testing.T) {
 	if body.Skill.Name != skillName+"-2" {
 		t.Fatalf("created skill name = %q, want %q", body.Skill.Name, skillName+"-2")
 	}
+}
+
+func TestSkillImportWriteProjection(t *testing.T) {
+	user := skillAccessMember(t, "import-receipt")
+	const name = "skill-import-projection"
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteSkillsWhere("workspace_id = $1 AND name IN ($2, $3, $4)"), testWorkspaceID, name, name+"-2", name+"-url")
+	})
+	projected := func(req *http.Request) *http.Request {
+		req = withMemberEvalCtx(t, req, user)
+		member, _ := ctxMember(req.Context())
+		member.Role = "test-no-skill-read"
+		return req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, member))
+	}
+	archive := buildTestZip(t, map[string]string{
+		name + "/SKILL.md":     skillMdWithName(name, "Imported summary"),
+		name + "/reference.md": "Imported reference",
+	})
+	importArchive := func(t *testing.T, strategy string, status int) map[string]any {
+		t.Helper()
+		req := projected(newSkillArchiveImportRequest(user, archive, name+".zip", strategy))
+		var body map[string]any
+		testutil.Call(t, testHandler.ImportSkill, req).Want(status).JSON(&body)
+		return body
+	}
+	wantReceipt := func(t *testing.T, value any) string {
+		t.Helper()
+		receipt, _ := value.(map[string]any)
+		id, _ := receipt["id"].(string)
+		revision, _ := receipt["revision"].(float64)
+		if len(receipt) != 2 || id == "" || revision < 1 {
+			t.Fatalf("expected id and revision, got %v", value)
+		}
+		return id
+	}
+	var createdID string
+	t.Run("archive create", func(t *testing.T) {
+		body := importArchive(t, "fail", http.StatusCreated)
+		createdID = wantReceipt(t, body["skill"])
+		if body["status"] != "created" {
+			t.Fatalf("import status = %v, want created", body["status"])
+		}
+	})
+	t.Run("archive overwrite", func(t *testing.T) {
+		body := importArchive(t, "overwrite", http.StatusOK)
+		if id := wantReceipt(t, body["skill"]); id != createdID || body["status"] != "updated" || body["existing_skill"] != nil {
+			t.Fatalf("unexpected overwrite response: %v", body)
+		}
+	})
+	t.Run("archive duplicate", func(t *testing.T) {
+		for _, strategy := range []string{"fail", "skip"} {
+			status := http.StatusConflict
+			if strategy == "skip" {
+				status = http.StatusOK
+			}
+			body := importArchive(t, strategy, status)
+			if body["reason"] == nil || body["existing_skill"] != nil {
+				t.Fatalf("%s: unexpected duplicate response: %v", strategy, body)
+			}
+		}
+	})
+	t.Run("archive rename", func(t *testing.T) {
+		body := importArchive(t, "rename", http.StatusCreated)
+		if id := wantReceipt(t, body["skill"]); id == createdID || body["existing_skill"] != nil {
+			t.Fatalf("unexpected rename response: %v", body)
+		}
+	})
+	t.Run("url create and duplicate", func(t *testing.T) {
+		url := withMockClawHubImport(t, name+"-url")
+		request := func() *http.Request {
+			return projected(newRequestAs(user, http.MethodPost, "/api/skills/import", map[string]any{"url": url}))
+		}
+		var body map[string]any
+		testutil.Call(t, testHandler.ImportSkill, request()).Want(http.StatusCreated).JSON(&body)
+		id := wantReceipt(t, body)
+		req := withURLParam(newRequestAs(user, http.MethodGet, "/api/skills/"+id, nil), "id", id)
+		var skill SkillWithFilesResponse
+		testutil.Call(t, testHandler.GetSkill, req).Want(http.StatusOK).JSON(&skill)
+		if skill.Content == "" || skill.Name != name+"-url" {
+			t.Fatalf("import did not preserve skill details: %+v", skill)
+		}
+		var conflict map[string]any
+		testutil.Call(t, testHandler.ImportSkill, request()).Want(http.StatusConflict).JSON(&conflict)
+		if conflict["error"] == nil || conflict["existing_skill"] != nil {
+			t.Fatalf("unexpected legacy duplicate response: %v", conflict)
+		}
+	})
 }
