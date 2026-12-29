@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	reviewVerdictLine = regexp.MustCompile(`^\s*(?:[-#]+\s+)?(?:[[:alnum:]_-]+(?: \([^)]*\))? reviewed [a-f0-9]{7,40}\s*:\s*|[Vv]erdict:\s*)?(PASS|CHANGES NEEDED)(?:\s*(?:$|[.,:!–—])|\s+(?:on|for|at|cho|tại|[a-f0-9]{7,40})\b)`)
+	reviewVerdictLine = regexp.MustCompile(`^\s*(?:[-#]+\s+)?(?:ReviewMan(?: \([^)]*\))?\s*[:·]\s*|[[:alnum:]_-]+(?: \([^)]*\))? reviewed [a-f0-9]{7,40}\s*:\s*|[Vv]erdict:\s*)?(PASS|CHANGES NEEDED)(?:\s*(?:$|[.,:!–—·(])|\s+(?:on|for|at|cho|tại|[a-f0-9]{7,40})\b)`)
 	reviewHeadPrefix  = regexp.MustCompile(`\b[a-f0-9]{7,40}\b`)
 	reviewBaseSHA     = regexp.MustCompile(`(?i)\bbase(?:\s+sha)?[\s:=]+[a-f0-9]{7,40}\b`)
 	reviewLink        = regexp.MustCompile(`https://[^[:space:]<>()\[\]"'\x60*]+`)
