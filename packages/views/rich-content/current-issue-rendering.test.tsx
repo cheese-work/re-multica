@@ -25,6 +25,7 @@ vi.mock("../issues/hooks", () => ({
 
 vi.mock("../issues/components/issue-chip", () => ({
   useChipIssue: () => undefined,
+  ISSUE_CHIP_CLASS: "issue-mention",
   IssueChip: ({
     issueId,
     children,
@@ -197,7 +198,7 @@ describe("RichContent current-issue rendering", () => {
 
 it("links unique issue references in prose and inline code, skipping fenced code and links", () => {
   const content = [
-    "See 11111111, `499f152f`, 22222222, deadbeef, and abcdef99.",
+    "See 11111111, `499f152f`, 22222222, deadbeef, abcdef99, and f2222222.",
     "",
     "[11111111](/existing) https://example.com/11111111",
     "",
@@ -205,21 +206,23 @@ it("links unique issue references in prose and inline code, skipping fenced code
     "11111111",
     "```",
   ].join("\n");
-  const referenceHref = createIssueReferenceResolver([
-    { keys: ["11111111-1111-4111-8111-111111111111"], href: "/acme/issues/MUL-7#comment-11111111-1111-4111-8111-111111111111" },
-    { keys: ["499f152f-0000", "499f152fabc"], href: "/api/attachments/499f152f-0000/download" },
-    { keys: ["22222222-0000"], href: "/acme/issues/MUL-7#comment-22222222-0000" },
-    { keys: ["22222222-1111"], href: "/acme/issues/MUL-7#comment-22222222-1111" },
-    { keys: ["abcdef99-0000"], href: "/acme/issues/MUL-7#comment-abcdef99-0000" },
+  const resolveReference = createIssueReferenceResolver([
+    { id: "11111111-1111-4111-8111-111111111111", kind: "comment", label: "Ada · Earlier comment", href: "/acme/issues/MUL-7#comment-11111111-1111-4111-8111-111111111111" },
+    { id: "f1111111-0000", sha256: "499f152fabc", kind: "file", label: "release-plan.md", href: "/api/attachments/f1111111-0000/download" },
+    { id: "f2222222-0000", sha256: "499f152fabc", kind: "file", label: "old-plan.md", href: "/api/attachments/f2222222-0000/download" },
+    { id: "22222222-0000", kind: "comment", href: "/acme/issues/MUL-7#comment-22222222-0000" },
+    { id: "22222222-1111", kind: "comment", href: "/acme/issues/MUL-7#comment-22222222-1111" },
+    { id: "abcdef99-0000", kind: "run", href: "/acme/issues/MUL-7#comment-abcdef99-0000" },
   ]);
   const { container } = renderWithI18n(
     <NavigationProvider value={adapter()}>
-      <RichContent content={content} referenceHref={referenceHref} />
+      <RichContent content={content} resolveReference={resolveReference} />
     </NavigationProvider>,
   );
   expect(Array.from(container.querySelectorAll("a[data-issue-reference]"), (link) => link.textContent))
-    .toEqual(["11111111", "499f152f", "abcdef99"]);
-  expect(screen.getByRole("link", { name: "499f152f" })).toHaveAttribute("href", "/api/attachments/499f152f-0000/download");
+    .toEqual(["Ada · Earlier comment", "release-plan.md", "abcdef99", "old-plan.md"]);
+  expect(screen.getByRole("link", { name: "release-plan.md" })).toHaveAttribute("href", "/api/attachments/f1111111-0000/download");
+  expect(screen.getByRole("link", { name: "old-plan.md" })).toHaveAttribute("href", "/api/attachments/f2222222-0000/download");
   expect(container.querySelector("pre")).toHaveTextContent("11111111");
   expect(container.querySelector('a[href="/existing"]')).toHaveTextContent("11111111");
   expect(container.querySelector('a[href="https://example.com/11111111"]')).toBeInTheDocument();

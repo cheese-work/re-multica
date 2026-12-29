@@ -166,6 +166,7 @@ import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
 import { PinnedComments } from "./pinned-comments";
+import { descriptionPreview } from "./description-preview";
 import { ThreadMinimap, ThreadOutlineButton, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
@@ -3378,22 +3379,30 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     queryKey: issueTimelineTruncationKey(id), enabled: false,
   });
   const referenceIssuePath = paths.issueDetail(issueRouteRef({ id, identifier: issue?.identifier }));
-  const referenceHref = useMemo(() => {
+  const resolveReference = useMemo(() => {
     // Never claim uniqueness against a partial comment history.
-    if (isMobile || commentsTruncated !== false || !issueAttachments || timelineLoading || timelineError || (!guest && !commentTasks)) return undefined;
-    const jumpTarget = ({ id: targetId }: { id: string }) => ({
-      keys: [targetId],
-      href: `${referenceIssuePath}#comment-${encodeURIComponent(targetId)}`,
-    });
+    if (commentsTruncated !== false || !issueAttachments || timelineLoading || timelineError || (!guest && !commentTasks)) return undefined;
+    const jumpHref = (targetId: string) => `${referenceIssuePath}#comment-${encodeURIComponent(targetId)}`;
+    const agentNames = new Map(agents.map(({ id, name }) => [id, name]));
     return createIssueReferenceResolver([
-      ...normalizedTimeline.filter((entry) => entry.type === "comment" && !isDeletedComment(entry)).map(jumpTarget),
-      ...(commentTasks ?? []).map(jumpTarget),
-      ...issueAttachments.map((file) => ({
-        keys: file.sha256 ? [file.id, file.sha256] : [file.id],
+      ...normalizedTimeline.filter((entry) => entry.type === "comment" && !isDeletedComment(entry)).map((entry) => {
+        const author = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
+        const snippet = descriptionPreview(entry.content ?? "");
+        return {
+          id: entry.id, kind: "comment" as const, href: jumpHref(entry.id),
+          label: snippet ? `${author} · ${snippet}` : entry.actor_name,
+        };
+      }),
+      ...(commentTasks ?? []).map((task) => ({
+        id: task.id, kind: "run" as const, href: jumpHref(task.id), label: agentNames.get(task.agent_id),
+      })),
+      // The issue attachment API returns files in ascending upload order.
+      ...issueAttachments.toReversed().map((file) => ({
+        id: file.id, sha256: file.sha256, kind: "file" as const, label: file.filename,
         href: attachmentDownloadPath(file.id),
       })),
     ]);
-  }, [referenceIssuePath, isMobile, guest, issueAttachments, normalizedTimeline, timelineLoading, timelineError, commentTasks, commentsTruncated]);
+  }, [referenceIssuePath, guest, issueAttachments, normalizedTimeline, timelineLoading, timelineError, commentTasks, commentsTruncated, agents, getActorName]);
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -5890,7 +5899,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       >
         <AttachmentVersionsProvider files={deliverableFiles}>
           <IssueReferenceActivateContext.Provider value={activateIssueReference}>
-            <IssueCommentReferenceContext.Provider value={referenceHref}>{layout}</IssueCommentReferenceContext.Provider>
+            <IssueCommentReferenceContext.Provider value={resolveReference}>{layout}</IssueCommentReferenceContext.Provider>
           </IssueReferenceActivateContext.Provider>
         </AttachmentVersionsProvider>
         {referenceRun && (

@@ -1,27 +1,37 @@
 import type { Element, Root } from "hast";
 import { detectLinks, rangesOverlap } from "@multica/ui/markdown/linkify";
 
-export type IssueReferenceHref = (prefix: string) => string | undefined;
+interface IssueReference {
+  kind: "comment" | "file" | "run";
+  href: string;
+  label?: string;
+}
 
-export function createIssueReferenceResolver(targets: readonly { keys: string[]; href: string }[]): IssueReferenceHref {
-  const normalized = targets.map(({ keys, href }) => ({
-    keys: keys.map((key) => key.replaceAll("-", "").toLowerCase()),
-    href,
+export type IssueReferenceResolver = (prefix: string) => IssueReference | undefined;
+
+/** Attachment targets come newest first so identical files resolve to the newest match. */
+export function createIssueReferenceResolver(
+  targets: readonly (IssueReference & { id: string; sha256?: string })[],
+): IssueReferenceResolver {
+  const normalized = targets.map(({ id, sha256, ...target }) => ({
+    id: id.replaceAll("-", "").toLowerCase(),
+    sha256: sha256?.toLowerCase(),
+    target,
   }));
-  const cache = new Map<string, string | undefined>();
+  const cache = new Map<string, IssueReference | undefined>();
   return (rawPrefix) => {
     const prefix = rawPrefix.toLowerCase();
     if (!cache.has(prefix)) {
-      let unique: string | undefined;
-      for (const { keys, href } of normalized) {
-        if (!keys.some((key) => key.startsWith(prefix))) continue;
-        if (unique !== undefined) {
+      let unique: (typeof normalized)[number] | undefined;
+      for (const entry of normalized) {
+        if (!entry.id.startsWith(prefix) && !entry.sha256?.startsWith(prefix)) continue;
+        if (!unique) unique = entry;
+        else if (!entry.sha256 || unique.sha256 !== entry.sha256) {
           unique = undefined;
           break;
         }
-        unique = href;
       }
-      cache.set(prefix, unique);
+      cache.set(prefix, unique?.target);
     }
     return cache.get(prefix);
   };
@@ -31,17 +41,17 @@ const prefixPattern = /(?<![\p{L}\p{N}_./-])[a-f\d]{8,64}(?![\p{L}\p{N}_/-]|\.[\
 const inlinePrefix = /^[a-f\d]{8,64}$/i;
 const blocked = new Set(["a", "pre", "math", "button", "textarea"]);
 
-function chip(value: string, href: string): Element {
+function chip(value: string, { href, kind, label }: IssueReference): Element {
   return {
     type: "element",
     tagName: "a",
-    properties: { href, dataIssueReference: true },
-    children: [{ type: "text", value }],
+    properties: { href, dataIssueReference: kind, title: value },
+    children: [{ type: "text", value: label || value }],
   };
 }
 
 /** Run on sanitized HTML so Markdown and raw HTML links, URLs and fences are already structural. */
-export function rehypeIssueReferences(resolve: IssueReferenceHref) {
+export function rehypeIssueReferences(resolve: IssueReferenceResolver) {
   function visit(parent: Element | Root): void {
     parent.children = parent.children.flatMap((child): typeof parent.children => {
       if (child.type === "element") {
@@ -52,10 +62,10 @@ export function rehypeIssueReferences(resolve: IssueReferenceHref) {
           return [child];
         }
         const text = child.children[0];
-        const href = child.children.length === 1 && text?.type === "text" && inlinePrefix.test(text.value)
+        const reference = child.children.length === 1 && text?.type === "text" && inlinePrefix.test(text.value)
           ? resolve(text.value)
           : undefined;
-        return href && text?.type === "text" ? [chip(text.value, href)] : [child];
+        return reference && text?.type === "text" ? [chip(text.value, reference)] : [child];
       }
       if (child.type !== "text") return [child];
       const matches = [...child.value.matchAll(prefixPattern)];
@@ -68,10 +78,10 @@ export function rehypeIssueReferences(resolve: IssueReferenceHref) {
         const start = match.index;
         const end = start + value.length;
         if (links.some((link) => rangesOverlap({ start, end }, link))) continue;
-        const href = resolve(value);
-        if (!href) continue;
+        const reference = resolve(value);
+        if (!reference) continue;
         if (start > offset) parts.push({ type: "text", value: child.value.slice(offset, start) });
-        parts.push(chip(value, href));
+        parts.push(chip(value, reference));
         offset = end;
       }
       if (!offset) return [child];

@@ -26,7 +26,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ReadonlyContent } from "../../editor";
-import type { IssueReferenceHref } from "../../rich-content/issue-reference-links";
+import type { IssueReferenceResolver } from "../../rich-content/issue-reference-links";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-question";
@@ -93,11 +93,11 @@ export function commentVisibleText(entry: TimelineEntry): string {
   return entry.content ?? "";
 }
 
-export const IssueCommentReferenceContext = createContext<IssueReferenceHref | undefined>(undefined);
+export const IssueCommentReferenceContext = createContext<IssueReferenceResolver | undefined>(undefined);
 
 function CommentMarkdown({ content, attachments }: Pick<ComponentProps<typeof ReadonlyContent>, "content" | "attachments">) {
-  const referenceHref = useContext(IssueCommentReferenceContext);
-  return <ReadonlyContent content={content} attachments={attachments} referenceHref={referenceHref} />;
+  const resolveReference = useContext(IssueCommentReferenceContext);
+  return <ReadonlyContent content={content} attachments={attachments} resolveReference={resolveReference} />;
 }
 
 /**

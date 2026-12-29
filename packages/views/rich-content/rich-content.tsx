@@ -67,6 +67,7 @@ import {
   useAppOrigin,
   useOptionalNavigation,
 } from "../navigation";
+import { ISSUE_CHIP_CLASS } from "../issues/components/issue-chip";
 import { IssueMentionCard } from "../issues/components/issue-mention-card";
 import { useResolveIssueIdentifier } from "../issues/hooks";
 import { ProjectMentionCard } from "../projects/components/project-mention-card";
@@ -82,7 +83,7 @@ import { preprocessMarkdown } from "../editor/utils/preprocess";
 import { highlightToHtml } from "../editor/utils/highlight-markdown";
 import { IssueReferenceActivateContext, RICH_LINK_TARGET_ATTRIBUTE, RichLinkContext } from "./link-context";
 import { rehypeHeadingSlugs } from "./heading-slugs";
-import { rehypeIssueReferences, type IssueReferenceHref } from "./issue-reference-links";
+import { rehypeIssueReferences, type IssueReferenceResolver } from "./issue-reference-links";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
 import { useOpenAttachmentLink } from "../editor/use-open-attachment-link";
 import { Attachment as AttachmentRenderer } from "../editor/attachment";
@@ -106,7 +107,7 @@ import { getTextContent } from "./rich-table-model";
 import { rendersAsPlainText } from "./markdown-limit";
 import { downloadBlob } from "../editor/utils/mermaid-export";
 import { useT } from "../i18n";
-import { Download, ChevronRight } from "@multica/ui/icons";
+import { Bot, ChevronRight, Download, FileText, MessageSquare } from "@multica/ui/icons";
 import { CALLOUT_TONE_ICONS } from "../editor/extensions/callout";
 import { isCalloutTone, type CalloutTone } from "../editor/schema/callout";
 import { remarkCallout } from "./remark-callout";
@@ -378,11 +379,17 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
   // deployment routes in-app rather than out to the browser. Built first
   // because it is also what an unfurl falls back to when the entity behind the
   // URL cannot be resolved.
-  const reference = node?.properties.dataIssueReference === true;
+  const reference = node?.properties.dataIssueReference;
+  const ReferenceIcon = reference === "comment" ? MessageSquare
+    : reference === "file" ? FileText
+    : reference === "run" ? Bot
+    : undefined;
   const plainLink = (
     <a
       href={href}
-      data-issue-reference={reference || undefined}
+      className={ReferenceIcon ? cn(ISSUE_CHIP_CLASS, "hover:bg-accent") : undefined}
+      data-issue-reference={ReferenceIcon ? reference : undefined}
+      title={ReferenceIcon && typeof node?.properties.title === "string" ? node.properties.title : undefined}
       onClick={(e) => {
         if (!href) {
           e.preventDefault();
@@ -392,7 +399,7 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
         // background tab" and the raw URL remains the durable reference.
         // Desktop has no such tab to give, so every click opens in the app.
         const modified = e.metaKey || e.ctrlKey || e.shiftKey;
-        if (reference && !modified && activateReference?.(href)) {
+        if (ReferenceIcon && !modified && activateReference?.(href)) {
           e.preventDefault();
           return;
         }
@@ -416,7 +423,12 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
         openLink(href, slug, appOrigin, "background-tab");
       }}
     >
-      {children}
+      {ReferenceIcon ? (
+        <>
+          <ReferenceIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="min-w-0 truncate">{children}</span>
+        </>
+      ) : children}
     </a>
   );
 
@@ -808,7 +820,7 @@ function renderMarkdown(
   content: string,
   cdnDomain: string,
   streaming = false,
-  referenceHref?: IssueReferenceHref,
+  resolveReference?: IssueReferenceResolver,
 ): RenderedMarkdown {
   const visibleContent = streaming
     ? trimTrailingPendingFenceOpener(content)
@@ -826,8 +838,8 @@ function renderMarkdown(
     element: ReactMarkdown({
       children: processed,
       remarkPlugins: REMARK_PLUGINS,
-      rehypePlugins: referenceHref
-        ? [...REHYPE_PLUGINS, [rehypeIssueReferences, referenceHref]]
+      rehypePlugins: resolveReference
+        ? [...REHYPE_PLUGINS, [rehypeIssueReferences, resolveReference]]
         : REHYPE_PLUGINS,
       urlTransform: markdownUrlTransform,
       components: COMPONENTS,
@@ -856,7 +868,7 @@ function cachedRenderMarkdown(content: string, cdnDomain: string): RenderedMarkd
 
 export interface RichContentProps {
   content: string;
-  referenceHref?: IssueReferenceHref;
+  resolveReference?: IssueReferenceResolver;
   /**
    * Attachments associated with the surrounding entity (comment / issue body /
    * chat message). Inline `<img>` and file-card URLs matching one of these get
@@ -962,7 +974,7 @@ const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
 });
 
 function MarkdownContent(props: RichContentProps) {
-  const { content, attachments, attachmentsLoading = false, phase = "settled", referenceHref } = props;
+  const { content, attachments, attachmentsLoading = false, phase = "settled", resolveReference } = props;
   // Subscribed, not read once. The CDN config is fetched asynchronously after
   // auth, so content that renders first would otherwise keep its legacy CDN
   // links as plain anchors permanently — the preprocess step that turns them
@@ -990,10 +1002,10 @@ function MarkdownContent(props: RichContentProps) {
     () =>
       useBlockMode
         ? null
-        : settled && (!referenceHref || !/[a-f\d]{8}/i.test(content))
+        : settled && (!resolveReference || !/[a-f\d]{8}/i.test(content))
           ? cachedRenderMarkdown(content, cdnDomain)
-          : renderMarkdown(content, cdnDomain, !settled, referenceHref),
-    [content, cdnDomain, settled, useBlockMode, referenceHref],
+          : renderMarkdown(content, cdnDomain, !settled, resolveReference),
+    [content, cdnDomain, settled, useBlockMode, resolveReference],
   );
   const tableSource = useMemo(
     () => (singlePass ? { source: content, rendered: singlePass.processed } : null),

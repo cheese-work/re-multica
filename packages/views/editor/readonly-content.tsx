@@ -17,7 +17,7 @@
 import { memo } from "react";
 import type { Attachment } from "@multica/core/types";
 import { RichContent } from "../rich-content";
-import type { IssueReferenceHref } from "../rich-content/issue-reference-links";
+import type { IssueReferenceResolver } from "../rich-content/issue-reference-links";
 
 interface ReadonlyContentProps {
   content: string;
@@ -29,7 +29,7 @@ interface ReadonlyContentProps {
    */
   attachments?: Attachment[];
   attachmentsLoading?: boolean;
-  referenceHref?: IssueReferenceHref;
+  resolveReference?: IssueReferenceResolver;
 }
 
 export const ReadonlyContent = memo(function ReadonlyContent({
@@ -37,14 +37,14 @@ export const ReadonlyContent = memo(function ReadonlyContent({
   className,
   attachments,
   attachmentsLoading,
-  referenceHref,
+  resolveReference,
 }: ReadonlyContentProps) {
   return (
     <RichContent
       content={content}
       attachments={attachments}
       attachmentsLoading={attachmentsLoading}
-      referenceHref={referenceHref}
+      resolveReference={resolveReference}
       density="document"
       phase="settled"
       className={className}
