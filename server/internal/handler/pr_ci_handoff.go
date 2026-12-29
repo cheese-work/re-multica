@@ -141,9 +141,9 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 	tasks := h.TaskService.ForIssueHandoffTransaction(tx)
 	var task db.AgentTaskQueue
 	if trigger.AssigneeType == "squad" {
-		task, err = tasks.EnqueueTaskForWorkflowSquadLeader(ctx, updated, trigger.AgentID, updated.AssigneeID, ciReviewHandoffNote, pgtype.UUID{})
+		task, err = tasks.EnqueueTaskForWorkflowSquadLeader(ctx, updated, trigger.AgentID, updated.AssigneeID, ciReviewHandoffNote, service.RunActor{})
 	} else {
-		task, err = tasks.EnqueueTaskForWorkflowHandoff(ctx, updated, ciReviewHandoffNote, pgtype.UUID{})
+		task, err = tasks.EnqueueTaskForWorkflowHandoff(ctx, updated, ciReviewHandoffNote, service.RunActor{})
 	}
 	if err != nil {
 		return err

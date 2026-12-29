@@ -1388,6 +1388,14 @@ func firstTurnPackPrompt(task Task) string {
 	return "The server assembled this issue start pack at claim time. It answers workflow steps 1 and 2 for the included content.\n\n```json\n" + string(task.FirstTurnIssue) + "\n```\n\nStart at step 3. Do not repeat issue, comment, PR-list, wakeup-list or active-run reads unless new activity arrives or dropped_comments is nonzero and the omitted discussion is needed. PR snapshots are observations, not merge authorization: verify the live head, labels, checks and exact-head review before any PR mutation. Unknown snapshot fields are not PASS.\n"
 }
 
+func freshFallbackTask(task Task) Task {
+	task.PriorSessionID = ""
+	if isExpandedFirstTurnPack(task) {
+		task.FirstTurnIssue = nil
+	}
+	return task
+}
+
 // A delta is only complete together with the adopted provider conversation.
 func usableFirstTurnPack(task Task) bool {
 	if len(task.FirstTurnIssue) == 0 {

@@ -193,7 +193,7 @@ func TestFreshOpeningGuidanceGating(t *testing.T) {
 
 func TestStartPackFreshFallbackRestoresReads(t *testing.T) {
 	task := Task{IssueID: "i", TriggerCommentID: "c", PriorSessionID: "prior", FirstTurnIssue: json.RawMessage(`{"issue":{"id":"i"},"comments":[]}`)}
-	got := BuildPrompt(task, "codex", WithFreshFallbackContext())
+	got := BuildPrompt(freshFallbackTask(task), "codex")
 	if !strings.Contains(got, "multica issue comment list") || strings.Contains(got, "Do not repeat issue") {
 		t.Fatalf("fallback waived cold reads: %s", got)
 	}

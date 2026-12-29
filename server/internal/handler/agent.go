@@ -1585,14 +1585,15 @@ func (h *Handler) ListAgentNames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agents := agentAccessFromUserRows(access)
-	targets, ok := h.loadVisibilityTargets(r.Context(), agents, actorID, member.Role)
+	canReadAll := capability.Can(member.Role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true})
+	targets, ok := h.loadVisibilityTargets(r.Context(), agents, actorID, canReadAll)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "failed to list agent names")
 		return
 	}
 	var unlisted []pgtype.UUID
 	for _, a := range agents {
-		if !memberAllowedToViewAgentAccess(a, targets[uuidToString(a.ID)], actorID, member.Role) {
+		if !memberAllowedToViewAgentAccess(a, targets[uuidToString(a.ID)], actorID, canReadAll) {
 			unlisted = append(unlisted, a.ID)
 		}
 	}

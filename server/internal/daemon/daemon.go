@@ -11826,8 +11826,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// missed, so a stored prompt also means the initial receipt is wrong.
 	var fallbackPrompt atomic.Pointer[string]
 	if execOpts.ResumeExpected {
-		cold := task
-		cold.PriorSessionID = ""
+		cold := freshFallbackTask(task)
 		execOpts.FreshFallbackPrompt = func() (string, *agent.SkillInvocation) {
 			text, skills := buildRuntimePrompt(cold, provider, env.SkillDirectories, promptOptions...)
 			fallbackPrompt.Store(&text)
