@@ -289,17 +289,19 @@ type AgentTaskQueue struct {
 	IssueSnapshot             []byte      `json:"issue_snapshot"`
 	WorkflowStep              pgtype.Text `json:"workflow_step"`
 	// Squad UUID for usage attribution and unified execution avatar grouping. Separate from squad_id (which carries leader/worker routing authority). NULL for standalone non-squad runs.
-	UsageSquadID       pgtype.UUID        `json:"usage_squad_id"`
-	DocID              pgtype.UUID        `json:"doc_id"`
-	DocThreadID        pgtype.UUID        `json:"doc_thread_id"`
-	DocCommentID       pgtype.UUID        `json:"doc_comment_id"`
-	TranscriptPurgedAt pgtype.Timestamptz `json:"transcript_purged_at"`
-	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
-	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
-	NotBefore          pgtype.Timestamptz `json:"not_before"`
-	PilotRuntimeID     pgtype.UUID        `json:"pilot_runtime_id"`
-	PilotGeneration    pgtype.Int8        `json:"pilot_generation"`
-	PilotModel         pgtype.Text        `json:"pilot_model"`
+	UsageSquadID         pgtype.UUID        `json:"usage_squad_id"`
+	DocID                pgtype.UUID        `json:"doc_id"`
+	DocThreadID          pgtype.UUID        `json:"doc_thread_id"`
+	DocCommentID         pgtype.UUID        `json:"doc_comment_id"`
+	TranscriptPurgedAt   pgtype.Timestamptz `json:"transcript_purged_at"`
+	TranscriptPurgedBy   pgtype.UUID        `json:"transcript_purged_by"`
+	FirstDispatchedAt    pgtype.Timestamptz `json:"first_dispatched_at"`
+	NotBefore            pgtype.Timestamptz `json:"not_before"`
+	PilotRuntimeID       pgtype.UUID        `json:"pilot_runtime_id"`
+	PilotGeneration      pgtype.Int8        `json:"pilot_generation"`
+	PilotModel           pgtype.Text        `json:"pilot_model"`
+	ClaimedProjectID     pgtype.UUID        `json:"claimed_project_id"`
+	IssueProjectCaptured bool               `json:"issue_project_captured"`
 }
 
 type AgentTaskRunPreset struct {
@@ -1973,6 +1975,21 @@ type MaintenanceJob struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+}
+
+type ManagedGithubGrant struct {
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	ProjectID          pgtype.UUID        `json:"project_id"`
+	RuntimeID          pgtype.UUID        `json:"runtime_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	Principals         []pgtype.UUID      `json:"principals"`
+	SealedToken        []byte             `json:"sealed_token"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	PendingRevoke      bool               `json:"pending_revoke"`
+	RevocationNotified bool               `json:"revocation_notified"`
+	NextAttemptAt      pgtype.Timestamptz `json:"next_attempt_at"`
 }
 
 type McpCallLog struct {
