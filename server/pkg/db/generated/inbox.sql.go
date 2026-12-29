@@ -851,6 +851,55 @@ func (q *Queries) FollowUpDismissedQuestion(ctx context.Context, arg FollowUpDis
 	return items, nil
 }
 
+const followUpQuestionAfterAnswerRemovalOnClosedIssue = `-- name: FollowUpQuestionAfterAnswerRemovalOnClosedIssue :many
+UPDATE inbox_item
+SET type = 'question_follow_up',
+    details = details || '{"issue_closed_question":true}'::jsonb,
+    archived = false,
+    returned_at = CASE WHEN archived THEN now() ELSE returned_at END
+WHERE workspace_id = $1 AND issue_id = $2
+  AND recipient_type = 'member' AND type = 'agent_question'
+  AND details->>'comment_id' = $3::text
+  AND (NOT archived OR NOT $4::bool OR details->>'closed_by_answer' = $5::text)
+RETURNING recipient_id
+`
+
+type FollowUpQuestionAfterAnswerRemovalOnClosedIssueParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	CommentID       string      `json:"comment_id"`
+	Unannounced     bool        `json:"unannounced"`
+	AnswerCommentID string      `json:"answer_comment_id"`
+}
+
+// Use the issue-closure marker so reopening the issue restores these reminders.
+// A withdrawn answer only restores rows that were archived because of it.
+func (q *Queries) FollowUpQuestionAfterAnswerRemovalOnClosedIssue(ctx context.Context, arg FollowUpQuestionAfterAnswerRemovalOnClosedIssueParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, followUpQuestionAfterAnswerRemovalOnClosedIssue,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.Unannounced,
+		arg.AnswerCommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var recipient_id pgtype.UUID
+		if err := rows.Scan(&recipient_id); err != nil {
+			return nil, err
+		}
+		items = append(items, recipient_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at FROM inbox_item i
 WHERE i.id = $1 AND i.workspace_id = $2

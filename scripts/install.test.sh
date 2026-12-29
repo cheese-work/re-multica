@@ -47,6 +47,7 @@ printf '#!/bin/sh\necho "%s version fixture"\n' "$agent" >"$target/$agent"
 chmod +x "$target/$agent"
 VENDOR
     ;;
+  http://localhost:*/health) exit 0 ;;
   "$repo/releases/latest")
     printf 'HTTP/2 302\r\nlocation: %s/releases/tag/%s\r\n' "$repo" "${MULTICA_TEST_LATEST:-$tag}"
     ;;
@@ -195,11 +196,15 @@ test_copied_command_agent_install() (
     "$ROOT_DIR/packages/views/common/cli-install-command.tsx")"
   [ -n "$copied" ]
 
-  for scenario in found skip claude codex no-terminal ci failed-download; do
+  for scenario in found skip claude claude-upgrade codex no-terminal ci failed-download with-server; do
     fixture="$tmp/$scenario"
+    if [ "$scenario" = with-server ]; then
+      _setup_server_sandbox "$fixture"
+      cp "$fixture/server/.env.example" "$fixture/server/.env"
+    fi
     _setup_mac_sandbox "$fixture"
     # Exclude any agent CLIs installed on the test runner.
-    for tool in awk bash cat chmod cp grep gzip mkdir mktemp mv rm sed sh shasum tar; do
+    for tool in awk bash cat chmod cp grep gzip mkdir mktemp mv rm sed seq sh shasum tail tar; do
       ln -s "$(command -v "$tool")" "$fixture/stub-bin/$tool"
     done
 
@@ -211,12 +216,20 @@ test_copied_command_agent_install() (
         chmod +x "$fixture/stub-bin/opencode"
         ;;
       claude) choice=1 installed=claude login=claude ;;
+      claude-upgrade)
+        choice=1 installed=claude login=claude
+        bin_dir="$fixture/system-bin"
+        mkdir -p "$fixture/.local/bin"
+        cp "$fixture/homebrew-bin/multica" "$bin_dir/multica"
+        cp "$fixture/homebrew-bin/multica" "$fixture/.local/bin/multica"
+        ;;
       codex)
         choice=2 installed=codex login='codex login'
         bin_dir="$fixture/system-bin"
         cp "$fixture/homebrew-bin/multica" "$bin_dir/multica"
         ;;
       failed-download) choice=1 ;;
+      with-server) choice=1 installed=claude login=claude ;;
     esac
 
     python3 - "$fixture" "$copied" "$scenario" "$choice" "$bin_dir" "$installed" \
@@ -249,6 +262,11 @@ command = copied + r""" && [ "$multica_bin_dir" = "$MULTICA_TEST_EXPECTED_BIN" ]
   && multica version \
   && { [ -z "$MULTICA_TEST_INSTALLED" ] || "$MULTICA_TEST_INSTALLED" --version; }
 """
+if scenario == "with-server":
+    env.update(MULTICA_INSTALL_DIR=f"{fixture}/server", MULTICA_SELFHOST_REF="main")
+    command = r"""bash "$MULTICA_TEST_FIXTURE/install.sh" --with-server &&
+      "$MULTICA_TEST_EXPECTED_BIN/multica" version
+    """
 args = ["/bin/bash", "-c", command]
 
 if scenario == "no-terminal":
@@ -296,12 +314,18 @@ PYTHON
           return 1
         fi
         ;;
-      *) grep -Fq 'Install an agent CLI?' "$fixture/transcript" ;;
+      *)
+        grep -Fq 'Install an agent CLI?' "$fixture/transcript" ||
+          { echo "$scenario: installer did not offer an agent CLI" >&2; return 1; }
+        ;;
     esac
     case "$scenario" in
-      claude|codex)
+      claude|claude-upgrade|codex|with-server)
         [ "$(cat "$fixture/vendor-called")" = "$installed" ]
-        grep -Fq "$installed version fixture" "$fixture/transcript"
+        [ -x "$fixture/.local/bin/$installed" ]
+        if [ "$scenario" != with-server ]; then
+          grep -Fq "$installed version fixture" "$fixture/transcript"
+        fi
         grep -Fq "Run '$login' to sign in" "$fixture/transcript"
         ;;
       failed-download)
@@ -320,7 +344,17 @@ PYTHON
     if [ "$scenario" != found ]; then
       grep -Fq 'multica daemon start' "$fixture/transcript"
     fi
-    printf 'Copied installer (%s): passed\n' "$scenario"
+    if [ "$scenario" = claude-upgrade ]; then
+      # Start with the original PATH and load only the installer-written profile.
+      HOME="$fixture" PATH="$fixture/stub-bin:$fixture/system-bin" \
+        /bin/bash -c '. "$HOME/.zshrc" && claude --version && [ "$(command -v multica)" = "$1" ]' \
+        _ "$bin_dir/multica" >/dev/null ||
+        { echo 'A fresh shell did not find Claude Code and the upgraded Multica' >&2; return 1; }
+    fi
+    if [ "$scenario" = with-server ]; then
+      [ -f "$fixture/server/.stub-stack-up" ]
+    fi
+    printf 'Agent CLI installer (%s): passed\n' "$scenario"
   done
 )
 
