@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rena
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GateError, verify } from "./cd-qualify.mjs";
+import { latestGreenMain } from "./ci-scope.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const QUALIFY = ".github/workflows/cd-qualification.yml";
@@ -220,8 +221,7 @@ export const slot = (ms, period = 8 * 3600e3, start = (7 * 60 + 17) * 60e3) => M
 // `tried` says that an earlier run already chose it: a slot repeats neither a failure nor a skip.
 export async function candidate(env, fetchImpl = fetch) {
   const start = slot(Date.parse((await api(env, `actions/runs/${env.GITHUB_RUN_ID}`, fetchImpl)).created_at));
-  const { workflow_runs: ci } = await api(env, "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100", fetchImpl);
-  const best = ci.filter((r) => Date.parse(r.updated_at) <= start).sort((a, b) => b.run_number - a.run_number)[0];
+  const best = await latestGreenMain((path) => api(env, path, fetchImpl), start);
   if (!best) throw new GateError(`no main commit had green CI at ${new Date(start).toISOString()}`);
   const first = slot(Date.parse(best.updated_at) - 1) + 8 * 3600e3; // the first slot that could choose it
   const { workflow_runs: runs } = await api(env, `actions/workflows/cd-deploy.yml/runs?branch=main&per_page=100&created=%3E%3D${new Date(first).toISOString().slice(0, 19)}Z`, fetchImpl);
