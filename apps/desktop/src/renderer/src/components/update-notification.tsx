@@ -107,8 +107,8 @@ export function useUpdatePromptSafe(): UpdatePromptContextValue {
 // Stage 2: deferring or closing folds the update into a persistent green-dot
 // entry in AppRail across all windows (and into the compact nav drawer below
 // md). Clicking the rail icon opens a local confirmation popover beside it.
-function changelogPath(version: string): string {
-  return `/changelog#release-${version.replace(/\./g, "-")}`;
+function changelogUrl(version: string): string {
+  return `https://multica.ai/changelog#release-${version.replace(/\./g, "-")}`;
 }
 
 export function UpdatePromptProvider({ children }: { children: ReactNode }) {
@@ -246,7 +246,6 @@ function UpdatePromptCardBody({
   onInstall: () => void;
 }) {
   const { t } = useT("settings");
-  const { getShareableUrl } = useNavigation();
 
   return (
     <>
@@ -290,7 +289,7 @@ function UpdatePromptCardBody({
           variant="link"
           size="sm"
           className="h-auto px-0 text-caption font-normal text-muted-foreground hover:text-foreground"
-          onClick={() => window.desktopAPI.openExternal(getShareableUrl(changelogPath(version)))}
+          onClick={() => window.desktopAPI.openExternal(changelogUrl(version))}
         >
           {t(($) => $.desktop.updates.banner_changelog)}
           <ArrowUpRight aria-hidden="true" className="size-3" />
@@ -328,7 +327,6 @@ function CornerUpdateCardSurface({
   onInstall: () => void;
 }) {
   const { t } = useT("settings");
-  const { getShareableUrl } = useNavigation();
   const isPresent = useIsPresent();
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
@@ -420,7 +418,7 @@ function CornerUpdateCardSurface({
             variant="link"
             size="sm"
             className="h-auto px-0 text-caption font-normal text-muted-foreground hover:text-foreground"
-            onClick={() => window.desktopAPI.openExternal(getShareableUrl(changelogPath(version)))}
+            onClick={() => window.desktopAPI.openExternal(changelogUrl(version))}
           >
             {t(($) => $.desktop.updates.banner_changelog)}
             <ArrowUpRight aria-hidden="true" className="size-3" />
