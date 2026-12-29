@@ -1690,6 +1690,11 @@
     "scan_error_rate_limited": "尝试次数过多，请几分钟后再试。",
     "byo_failed_toast": "无法连接企业微信机器人"
   },
+    "discord": {
+      "page_description": "在 Discord 中与智能体对话，或用 /issue 创建任务。",
+      "section_title": "Discord",
+      "bot_token_label": "机器人 token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "在 Telegram 中与智能体对话，或用 /issue 创建任务。",
