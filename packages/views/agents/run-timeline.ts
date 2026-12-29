@@ -103,12 +103,12 @@ export const slugOf = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/-multica(-\d+)?$/, "");
 
 /** The trace names skills by slug, so a shared slug cannot identify one assignment. */
-export function readableAssignedSkillNames(skills: readonly AgentSkillRef[], projection?: ReadonlyMap<string, string>): string[] {
+export function readableAssignedSkills(skills: readonly AgentSkillRef[], projection?: ReadonlyMap<string, string>): AgentSkillRef[] {
   return skills.filter((skill) => {
-    if (skill.enabled === false || skill.restricted || (projection && projection.get(skill.id) !== skill.name)) return false;
+    if (skill.restricted || (projection && projection.get(skill.id) !== skill.name)) return false;
     const slug = slugOf(skill.name);
     return !!slug && !skills.some((other) => other !== skill && slugOf(other.name) === slug);
-  }).map(({ name }) => name);
+  });
 }
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -148,6 +148,8 @@ export interface TimelineAssignments {
   servers: string[];
   /** When supplied, the run timeline also shows usage outside the current assignments. */
   assignedSkillKeys?: ReadonlySet<string>;
+  /** Disabled assignments appear only when the run recorded usage. */
+  usedOnlySkillKeys?: ReadonlySet<string>;
 }
 
 /** Rows for readable assignments and eligible usage recorded in the runs. */
@@ -196,7 +198,8 @@ export function timelineRows(
     }
   }
   for (const row of current) row.now = true;
-  return { skills: [...skills.values()], servers: [...servers.values()], current: current[0]?.name ?? null, hidden };
+  const skillRows = [...skills.values()].filter(({ key, bars }) => bars.length > 0 || !assigned.usedOnlySkillKeys?.has(key));
+  return { skills: skillRows, servers: [...servers.values()], current: current[0]?.name ?? null, hidden };
 }
 
 export interface HandoffNote {

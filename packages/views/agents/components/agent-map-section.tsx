@@ -17,7 +17,7 @@ import { ObjectPanelShownContext, ObjectSection } from "../../layout/object-page
 import { AppLink } from "../../navigation";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import { availabilityConfig } from "../presence";
-import { readableAssignedSkillNames, runChain, runTimelineSearch, slugOf, type TimelineAssignments, type TimelineRow } from "../run-timeline";
+import { readableAssignedSkills, runChain, runTimelineSearch, slugOf, type TimelineAssignments, type TimelineRow } from "../run-timeline";
 import { useRunLog } from "../use-run-log";
 import { useListedOrder } from "./agent-runtime-place";
 import { AgentSkillsSection } from "./agent-skills-section";
@@ -114,7 +114,7 @@ export function AgentMapSection({
   // The tool-use response lists readable assignments even before the first completed run.
   const readableSkills = new Map((isError ? [] : use?.skills ?? []).map(({ id, name }) => [id, name]));
   const live = useLiveRun(agent, {
-    skills: readableAssignedSkillNames(agent.skills, readableSkills),
+    skills: readableAssignedSkills(agent.skills, readableSkills).filter(({ enabled }) => enabled !== false).map(({ name }) => name),
     servers: assignedTools.filter(({ paused }) => !paused).map(({ name }) => name),
   });
   const skills = live ? liveItems(assignedSkills, live.rows.skills, live.rows.hidden, true) : assignedSkills;
