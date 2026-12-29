@@ -1,6 +1,25 @@
 #!/usr/bin/env bash
 # Provider launch wrapper for a Linux systemd user daemon (for example,
-# MULTICA_CLAUDE_PATH). Set MULTICA_SCOPED_CLI to the real provider executable.
+# MULTICA_CLAUDE_PATH). Set AGENT_SCOPE_CLI to the real provider executable.
+has_uid_memory_headroom() {
+  local uid_cgroup=$1 ceiling=$2 limit used key bytes reclaimable=0
+  read -r limit <"$uid_cgroup/memory.max" || return 1
+  [[ $limit != max ]] || return 0
+  read -r used <"$uid_cgroup/memory.current" || return 1
+  # Build cache can stay charged after exit. Estimate pressure after the
+  # kernel reclaims inactive file pages and reclaimable slab objects.
+  while read -r key bytes; do
+    case "$key" in
+      inactive_file|slab_reclaimable) reclaimable=$((reclaimable + bytes)) ;;
+    esac
+  done <"$uid_cgroup/memory.stat" || return 1
+  # The two reads can straddle a change in usage.
+  used=$(( used > reclaimable ? used - reclaimable : 0 ))
+  (( used + ceiling + 512 * 1024 * 1024 <= limit ))
+}
+
+# Allow deterministic tests of accounting with cgroup file fixtures.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 set -euo pipefail
 
 refuse() {
@@ -8,19 +27,19 @@ refuse() {
   exit 1
 }
 
-cli=${MULTICA_SCOPED_CLI:-}
+cli=${AGENT_SCOPE_CLI:-}
 [[ $cli = /* && -x $cli && ! $cli -ef $0 ]] ||
-  refuse 'MULTICA_SCOPED_CLI must point to the real provider executable'
+  refuse 'AGENT_SCOPE_CLI must point to the real provider executable'
 
 # The daemon also uses this executable for its lightweight version probe.
 if [[ $# == 1 && $1 == --version ]]; then
   exec "$cli" "$@"
 fi
 
-memory=${MULTICA_RUN_MEMORY_BYTES-1610612736}
+memory=${AGENT_SCOPE_MEMORY_BYTES-1610612736}
 [[ $memory =~ ^[1-9][0-9]{7,9}$ ]] &&
   (( memory >= 32 * 1024 * 1024 && memory % (1024 * 1024) == 0 )) ||
-  refuse 'MULTICA_RUN_MEMORY_BYTES must be a whole number of MiB in bytes (at least 32 MiB)'
+  refuse 'AGENT_SCOPE_MEMORY_BYTES must be a whole number of MiB in bytes (at least 32 MiB)'
 shm=$(( memory / 2 < 536870912 ? memory / 2 : 536870912 ))
 
 IFS= read -r cgroup </proc/self/cgroup
@@ -33,12 +52,8 @@ read -r controllers <"/sys/fs/cgroup$user_group/cgroup.controllers"
 [[ " $controllers " == *' memory '* ]] || refuse 'the user manager lacks the memory controller'
 # A per-run limit cannot prevent an OOM in the shared UID slice if other
 # processes already use its budget. Preserve some headroom for the daemon.
-uid_cgroup="/sys/fs/cgroup${user_group%/*}"
-read -r uid_limit <"$uid_cgroup/memory.max"
-read -r uid_used <"$uid_cgroup/memory.current"
-if [[ $uid_limit != max ]] && (( uid_used + memory + 512 * 1024 * 1024 > uid_limit )); then
+has_uid_memory_headroom "/sys/fs/cgroup${user_group%/*}" "$memory" ||
   refuse 'the UID slice lacks headroom for this run and the daemon'
-fi
 daemon_unit=${cgroup##*/}
 IFS= read -r scope_id </proc/sys/kernel/random/uuid
 scope="multica-run-$scope_id.scope"
