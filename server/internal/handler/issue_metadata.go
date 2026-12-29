@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -194,14 +195,21 @@ func (h *Handler) SetIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 	// Enforce the key-count cap in the handler. The DB only guards size,
 	// and a clear 4xx for "too many keys" beats a CHECK violation that
 	// happens to fire on the size cap once enough keys accumulate.
-	existing := parseIssueMetadata(issue.Metadata)
-	if _, present := existing[key]; !present && len(existing) >= maxIssueMetadataKeys {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("metadata cannot exceed %d keys", maxIssueMetadataKeys))
-		return
+	pointersOnly := h.FeatureFlags.IsEnabled(r.Context(), featureflags.IssueMetadataPointers, false)
+	if !pointersOnly {
+		existing := parseIssueMetadata(issue.Metadata)
+		if _, present := existing[key]; !present && len(existing) >= maxIssueMetadataKeys {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("metadata cannot exceed %d keys", maxIssueMetadataKeys))
+			return
+		}
 	}
-
 	queryStarted := time.Now()
 	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.SetIssueMetadataKeyRow, error) {
+		if pointersOnly {
+			if err := validateLockedIssueMetadataWrite(r.Context(), q, issue, key, req.Value); err != nil {
+				return db.SetIssueMetadataKeyRow{}, err
+			}
+		}
 		return q.SetIssueMetadataKey(r.Context(), db.SetIssueMetadataKeyParams{
 			ID:          issue.ID,
 			WorkspaceID: issue.WorkspaceID,
@@ -237,6 +245,11 @@ func (h *Handler) SetIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.recordIssueMetadataMutation(r, "set", "error", issueID, key, queryDuration)
+		var validationErr issueMetadataPointerError
+		if errors.As(err, &validationErr) {
+			writeError(w, http.StatusBadRequest, string(validationErr))
+			return
+		}
 		if isCheckViolation(err) {
 			writeError(w, http.StatusBadRequest, "metadata exceeds the 8KB size limit")
 			return
