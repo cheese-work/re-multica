@@ -48,8 +48,9 @@ endpoint-specific concurrency rules.
 ## Rollout ledger
 
 The migrated slice is Issue read/content update and Comment read/create. Context
-and Storage remain Plugin extensions; Hook and invocation delivery remain on
-the bridge. Projects, Members, Issue search/create/transition, Agents, Squads,
+and Storage remain Plugin extensions. The vault project route uses an
+installation token to return one member's complete set of project IDs.
+Hook and invocation delivery remain on the bridge. Projects, Members, Issue search/create/transition, Agents, Squads,
 Skills, Tasks/Runs, and Autopilots are subsequent vertical slices. Each slice
 adds its Public contract first, then explicitly opts the safe Plugin subset into
 the capability ledger.

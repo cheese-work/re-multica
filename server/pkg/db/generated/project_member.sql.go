@@ -274,6 +274,45 @@ func (q *Queries) GetProjectAccessManager(ctx context.Context, arg GetProjectAcc
 	return user_id, err
 }
 
+const getVaultProjectMembership = `-- name: GetVaultProjectMembership :one
+SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, u.email, ARRAY(
+    SELECT p.id FROM project_member pm
+    JOIN project p ON p.id = pm.project_id AND p.workspace_id = pm.workspace_id
+    WHERE pm.workspace_id = m.workspace_id AND pm.user_id = m.user_id
+    ORDER BY p.id
+)::uuid[] AS project_ids
+FROM member m
+JOIN "user" u ON u.id = m.user_id
+WHERE m.workspace_id = $1 AND m.user_id = $2
+`
+
+type GetVaultProjectMembershipParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
+type GetVaultProjectMembershipRow struct {
+	Member     Member        `json:"member"`
+	Email      string        `json:"email"`
+	ProjectIds []pgtype.UUID `json:"project_ids"`
+}
+
+func (q *Queries) GetVaultProjectMembership(ctx context.Context, arg GetVaultProjectMembershipParams) (GetVaultProjectMembershipRow, error) {
+	row := q.db.QueryRow(ctx, getVaultProjectMembership, arg.WorkspaceID, arg.UserID)
+	var i GetVaultProjectMembershipRow
+	err := row.Scan(
+		&i.Member.ID,
+		&i.Member.WorkspaceID,
+		&i.Member.UserID,
+		&i.Member.Role,
+		&i.Member.CreatedAt,
+		&i.Member.PinnedAt,
+		&i.Email,
+		&i.ProjectIds,
+	)
+	return i, err
+}
+
 const listAgentIDsSeenByGuest = `-- name: ListAgentIDsSeenByGuest :many
 WITH visible_issue AS (
     SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id

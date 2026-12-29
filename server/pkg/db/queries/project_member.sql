@@ -33,6 +33,17 @@ FROM project p
 LEFT JOIN project_member pm ON pm.project_id = p.id
 WHERE p.workspace_id = $1 AND p.visibility = 'private';
 
+-- name: GetVaultProjectMembership :one
+SELECT sqlc.embed(m), u.email, ARRAY(
+    SELECT p.id FROM project_member pm
+    JOIN project p ON p.id = pm.project_id AND p.workspace_id = pm.workspace_id
+    WHERE pm.workspace_id = m.workspace_id AND pm.user_id = m.user_id
+    ORDER BY p.id
+)::uuid[] AS project_ids
+FROM member m
+JOIN "user" u ON u.id = m.user_id
+WHERE m.workspace_id = sqlc.arg('workspace_id') AND m.user_id = sqlc.arg('user_id');
+
 -- name: ListProjectMembers :many
 SELECT pm.workspace_id, pm.project_id, pm.user_id, pm.added_by, pm.created_at,
        u.name AS user_name, u.email AS user_email, u.avatar_url AS user_avatar_url

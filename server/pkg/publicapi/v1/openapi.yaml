@@ -245,6 +245,38 @@ paths:
           description: Deleted
         default:
           $ref: "#/components/responses/Problem"
+  /members/{user_id}/vault-projects:
+    get:
+      operationId: listPluginVaultProjects
+      summary: List the projects that name a vault member
+      description: >-
+        Requires an installation token (mpi_) and uses the installation's
+        workspace. Returns explicit project memberships across all project
+        visibilities. The specified user must have vault.connect and pass
+        the account allowlist.
+      x-multica-contract: plugin_extension
+      x-multica-scope: members:read
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Project IDs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project_ids]
+                properties:
+                  project_ids:
+                    type: array
+                    items: { type: string, format: uuid }
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /github/repository-token:
     post:
       operationId: createPluginRepositoryToken
