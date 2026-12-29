@@ -2256,6 +2256,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
+					nonConfigWrite(r).Post("/repo-add-proposals", h.CreateRepoAddProposal)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
 					r.With(handler.RequireHumanActor).Post("/setups", h.ApplyWorkspaceSetup)
@@ -3358,7 +3359,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.GetNotificationPreferences)
 				r.Patch("/", h.PatchNotificationPreferences)
 				r.Put("/", h.UpdateNotificationPreferences)
-				nonConfigWrite(r).Post("/auto-archive-prompt", h.ResolveAutoArchivePrompt)
+				r.Post("/auto-archive-prompt", h.ResolveAutoArchivePrompt)
 			})
 		})
 	})
