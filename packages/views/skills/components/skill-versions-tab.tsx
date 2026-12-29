@@ -73,6 +73,7 @@ export function SkillVersionsTab({
   hasUnsavedChanges,
   members,
   onRestored,
+  onReceipt,
 }: {
   skill: Skill;
   wsId: string;
@@ -81,6 +82,7 @@ export function SkillVersionsTab({
   members: MemberWithUser[];
   /** Fired after caches are updated; the detail page adopts the result. */
   onRestored: (updated: Skill) => void;
+  onReceipt?: () => void;
 }) {
   const { t } = useT("skills");
   const timeAgo = useTimeAgo();
@@ -134,6 +136,14 @@ export function SkillVersionsTab({
     setRestoring(true);
     try {
       const updated = await api.restoreSkillVersion(skill.id, selectedVersion);
+      if (!("name" in updated)) {
+        toast.success(t(($) => $.detail.versions.toast_restored, { version: selectedVersion }));
+        setConfirmOpen(false);
+        setSelected(null);
+        qc.removeQueries({ queryKey: skillDetailOptions(wsId, skill.id).queryKey });
+        onReceipt?.();
+        return;
+      }
       if (updated.id === skill.id) {
         qc.setQueryData(skillDetailOptions(wsId, skill.id).queryKey, updated);
       } else {

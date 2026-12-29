@@ -177,7 +177,7 @@ function renderPage(searchParams = new URLSearchParams()) {
       </QueryClientProvider>
     </NavigationProvider>,
   );
-  return { push, queryClient };
+  return { push, replace: navigation.replace, queryClient };
 }
 
 /** Publishes a new server version of the skill, as a `skill:updated` event would. */
@@ -493,6 +493,18 @@ describe("SkillDetailPage version entry points", () => {
     };
     options.action.onClick();
     expect(push).toHaveBeenLastCalledWith("/acme/skills/skill-1?view=versions");
+  });
+
+  it("acknowledges a receipt without caching it as skill content", async () => {
+    vi.mocked(api.updateSkill).mockResolvedValueOnce({ id: "skill-1", revision: 2 });
+    const { replace, queryClient } = renderPage();
+    fireEvent.change(await openDescription(), { target: { value: "changed" } });
+    await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/acme/skills"));
+    expect(toast.success).toHaveBeenCalledWith("Skill saved");
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(["skill", "ws-1", "skill-1"])).toBeUndefined();
   });
 
   it("does not claim a new version when the save recorded none", async () => {

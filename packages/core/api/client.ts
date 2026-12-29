@@ -694,6 +694,8 @@ import {
   RuntimeModelListRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
+  SkillWriteReceiptSchema,
+  type SkillWriteReceipt,
   EMPTY_SKILL,
   SkillSummaryListSchema,
   EMPTY_SKILL_SUMMARY_LIST,
@@ -1010,6 +1012,13 @@ function requireSkill(raw: unknown, endpoint: string): Skill {
   const skill = parseWithFallback<Skill | null>(raw, SkillSchema, null, { endpoint });
   if (!skill) throw new Error(`${endpoint} returned a malformed skill`);
   return skill;
+}
+
+function parseSkillWrite(raw: unknown, endpoint: string, fallback?: Skill): Skill | SkillWriteReceipt {
+  const receipt = SkillWriteReceiptSchema.safeParse(raw);
+  if (receipt.success) return receipt.data;
+  if (fallback) return parseWithFallback(raw, SkillSchema, fallback, { endpoint });
+  return requireSkill(raw, endpoint);
 }
 
 /**
@@ -5326,19 +5335,20 @@ export class ApiClient {
     return requireSkill(raw, "GET /api/skills/:id");
   }
 
-  async createSkill(data: CreateSkillRequest): Promise<Skill> {
-    return this.fetch("/api/skills", {
+  async createSkill(data: CreateSkillRequest): Promise<Skill | SkillWriteReceipt> {
+    const raw = await this.fetch<unknown>("/api/skills", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseSkillWrite(raw, "POST /api/skills");
   }
 
-  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill> {
+  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
-    return requireSkill(raw, "PUT /api/skills/:id");
+    return parseSkillWrite(raw, "PUT /api/skills/:id");
   }
 
   async deleteSkill(id: string): Promise<void> {
@@ -5388,13 +5398,11 @@ export class ApiClient {
   // Re-downloads the skill from its stored config.origin source, replacing
   // name/description/content/files in place while preserving the skill id and
   // its agent bindings.
-  async refreshSkill(id: string): Promise<Skill> {
+  async refreshSkill(id: string): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}/refresh`, {
       method: "POST",
     });
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/refresh",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/refresh", EMPTY_SKILL);
   }
 
   // Content history, newest first. Metadata only; fetch one version for its
@@ -5420,14 +5428,12 @@ export class ApiClient {
 
   // Writes the version's snapshot back to the skill. The server records the
   // result as a new latest version.
-  async restoreSkillVersion(skillId: string, version: number): Promise<Skill> {
+  async restoreSkillVersion(skillId: string, version: number): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(
       `/api/skills/${skillId}/versions/${version}/restore`,
       { method: "POST" },
     );
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/versions/:version/restore",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/versions/:version/restore", EMPTY_SKILL);
   }
 
   async setAgentSkills(agentId: string, data: SetAgentSkillsRequest): Promise<void> {
