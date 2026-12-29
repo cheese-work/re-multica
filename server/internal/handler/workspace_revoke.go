@@ -401,6 +401,13 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	}); err != nil {
 		return empty, err
 	}
+	if err := qtx.LockJobRoles(ctx, workspaceID); err != nil {
+		return empty, err
+	}
+	result.EmptyJobRoles, err = qtx.RemoveMemberFromJobRoles(ctx, db.RemoveMemberFromJobRolesParams{WorkspaceID: workspaceID, MemberID: memberID})
+	if err != nil {
+		return empty, err
+	}
 	if demote {
 		if _, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: memberID, Role: projectaccess.RoleGuest}); err != nil {
 			return empty, err
@@ -457,6 +464,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 // Publishing inside the transaction would let subscribers observe a state the
 // tx might still roll back (see TaskService.BroadcastCancelledTasks docstring).
 type revocationResult struct {
+	EmptyJobRoles      []string
 	Runtimes           []db.AgentRuntime
 	ArchivedAgents     []db.Agent
 	CancelledTasks     []db.AgentTaskQueue

@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	JobRoleDirectory = "job_role_directory"
 	// DocsProjectScope enables project writes only after all replicas enforce their reads.
 	DocsProjectScope = "docs_project_scope"
 	// IssueStartPack gates expanded claim-time issue context. Off by default.
