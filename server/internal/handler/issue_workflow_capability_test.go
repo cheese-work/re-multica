@@ -110,6 +110,8 @@ func TestWorkflowListCapabilityParity(t *testing.T) {
 func TestWorkflowSetupProjectionOnDetailAndWrite(t *testing.T) {
 	seedTestCatalog(t)
 	wf := createTestWorkflow(t, "Setup projection "+workflowTestSuffix(), "in_progress", "in_review")
+	workflowOwner := createTestUserAndMember(t, "member")
+	dbfx.Exec(t, "UPDATE issue_workflow SET owner_id = $1 WHERE id = $2", workflowOwner, wf.ID)
 	agentID := seededReadyAgentID(t)
 	const instructions = "Review the draft before moving it."
 	handoff := handToAgent(agentID, instructions)
@@ -121,6 +123,7 @@ func TestWorkflowSetupProjectionOnDetailAndWrite(t *testing.T) {
 	request := func(method string, body any, restricted bool) *http.Request {
 		req := withURLParam(workflowRequest(method, path, body), "id", wf.ID)
 		if restricted {
+			req.Header.Set("X-User-ID", workflowOwner)
 			req = withoutWorkflowRead(t, req)
 		}
 		return req
@@ -166,6 +169,7 @@ func TestWorkflowSetupProjectionOnDetailAndWrite(t *testing.T) {
 	handoffPath := path + "/handoffs/in_review"
 	clear := map[string]any{"handler": map[string]any{"type": "none"}}
 	clearReq := withURLParams(workflowRequest(http.MethodPut, handoffPath, clear), "id", wf.ID, "status", "in_review")
+	clearReq.Header.Set("X-User-ID", workflowOwner)
 	testutil.Call(t, testHandler.SetIssueWorkflowHandoff, withoutWorkflowRead(t, clearReq)).Want(http.StatusForbidden)
 
 	testutil.Call(t, testHandler.GetIssueWorkflow, request(http.MethodGet, nil, false)).Want(http.StatusOK).JSON(&owner)
@@ -189,7 +193,7 @@ func TestWorkflowSetupProjectionOnDetailAndWrite(t *testing.T) {
 
 func withoutWorkflowRead(t *testing.T, r *http.Request) *http.Request {
 	t.Helper()
-	r = withMemberEvalCtx(t, r, testUserID)
+	r = withMemberEvalCtx(t, r, requestUserID(r))
 	member, _ := ctxMember(r.Context())
 	member.Role = "test-no-workflow-read"
 	return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
