@@ -415,7 +415,7 @@ func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
 	cancel()
 	ctx, stop := context.WithTimeout(context.WithoutCancel(gone), questionFollowUpTimeout)
 	defer stop()
-	if err := testHandler.withdrawQuestionAnswer(ctx, issue, questionAgent(t, f.agentID), answer); err != nil {
+	if _, err := testHandler.withdrawQuestionAnswer(ctx, issue, questionAgent(t, f.agentID), answer); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
@@ -453,7 +453,7 @@ func TestWithdrawQuestionAnswerLeavesAManuallyArchivedReminder(t *testing.T) {
 	}
 	// The start failed: no run carries the answer.
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE trigger_comment_id = $1`, answer.ID)
-	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); err != nil {
+	if _, err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
@@ -509,7 +509,7 @@ func TestWithdrawQuestionAnswerKeepsAnAnswerARunTook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
+	if _, err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
 		t.Fatalf("withdraw must yield to the run carrying the answer, got %v", err)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
@@ -553,7 +553,7 @@ func TestWithdrawQuestionAnswerKeepsAnAnswerAFinishedRunReceived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
+	if _, err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
 		t.Fatalf("an answer a finished run received must stand, got %v", err)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
@@ -749,9 +749,9 @@ func TestAgentQuestionDismissAfterAnswerDeleteKeepsFollowUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("delete answer: %v", err)
 	}
-	if len(deleted.ReopenedQuestions) != 1 || len(deleted.RestoredReminders) != 1 {
+	if len(deleted.QuestionsAfterAnswerRemoval) != 1 || len(deleted.RestoredReminders) != 1 {
 		t.Fatalf("the delete should reopen the question and restore its reminder, got %d questions, %d reminders",
-			len(deleted.ReopenedQuestions), len(deleted.RestoredReminders))
+			len(deleted.QuestionsAfterAnswerRemoval), len(deleted.RestoredReminders))
 	}
 	if n := openReminders(); n != 1 {
 		t.Fatalf("the reminder should be restored with the reopen, %d open", n)
@@ -765,7 +765,7 @@ func TestAgentQuestionDismissAfterAnswerDeleteKeepsFollowUp(t *testing.T) {
 
 	// The delete request's notification step runs last.
 	del := newRequest(http.MethodDelete, "/api/comments/"+answered.Answer.ID, nil)
-	testHandler.announceReopenedQuestions(del, deleted, "member", testUserID)
+	testHandler.announceAnswerRemoval(del, deleted, "member", testUserID)
 	if n := openReminders(); n != 0 {
 		t.Fatalf("a closed question cannot ask for answers again, %d open", n)
 	}
