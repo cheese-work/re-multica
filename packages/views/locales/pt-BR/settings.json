@@ -2498,6 +2498,11 @@
       }
     },
     "app_page": {
+      "project_access": "Acesso do projeto",
+      "project_access_hint": "As execuções no projeto vinculado podem ler este conector.",
+      "project_link": "Vincular projeto",
+      "project_unlink": "Desvincular projeto",
+      "project_error": "Não foi possível carregar ou alterar o vínculo do projeto.",
       "agents_title": "Agentes",
       "agents_empty": "Este espaço de trabalho ainda não tem agentes.",
       "source_label": "Conta que {{agent}} usa para {{app}}",

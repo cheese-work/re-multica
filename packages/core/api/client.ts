@@ -7461,6 +7461,20 @@ export class ApiClient {
     return parseWithFallback(raw, AppCatalogResponseSchema, EMPTY_APP_CATALOG, { endpoint: "GET /api/apps/catalog" });
   }
 
+  async getConnectorProject(workspaceId: string, slug: string) {
+    const raw = await this.fetch<unknown>(`/api/apps/connectors/${encodeURIComponent(slug)}/project`, {
+      headers: { "X-Workspace-ID": workspaceId },
+    });
+    return z.object({ project_id: z.uuid().nullable() }).parse(raw);
+  }
+
+  async setConnectorProject(workspaceId: string, slug: string, projectId: string, linked: boolean) {
+    await this.fetch(`/api/apps/connectors/${encodeURIComponent(slug)}/project/${encodeURIComponent(projectId)}`, {
+      method: linked ? "PUT" : "DELETE",
+      headers: { "X-Workspace-ID": workspaceId },
+    });
+  }
+
   /** Starts connecting an account; the browser is sent to the returned URL
    * and comes back to `returnTo` (an app path) when given. When `options.desktop`
    * is true, the callback hands off back to Desktop instead of the web app. */

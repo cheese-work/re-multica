@@ -6247,6 +6247,7 @@ const AppCatalogEntrySchema = z.object({
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
   team_only: z.boolean().default(false).catch(false),
+  project_linkable: z.boolean().optional().catch(undefined),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
   provider: z.string().optional().catch(undefined),

@@ -2476,6 +2476,11 @@
       }
     },
     "app_page": {
+      "project_access": "プロジェクトのアクセス",
+      "project_access_hint": "リンクしたプロジェクトの実行はこのコネクタを読み取れます。",
+      "project_link": "プロジェクトをリンク",
+      "project_unlink": "プロジェクトのリンクを解除",
+      "project_error": "プロジェクトのリンクを読み込むか変更できませんでした。",
       "agents_title": "エージェント",
       "agents_empty": "このワークスペースにはまだエージェントがいません。",
       "source_label": "{{agent}} が {{app}} で使うアカウント",

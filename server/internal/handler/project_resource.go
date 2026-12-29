@@ -701,7 +701,7 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}
-	if uuidToString(existing.ProjectID) != uuidToString(project.ID) {
+	if existing.ProjectID != project.ID || existing.ResourceType == "connector" {
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}
@@ -947,7 +947,7 @@ func (h *Handler) DeleteProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}
-	if uuidToString(resource.ProjectID) != uuidToString(project.ID) {
+	if resource.ProjectID != project.ID || resource.ResourceType == "connector" {
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}

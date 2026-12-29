@@ -82,6 +82,7 @@ type AppCatalogEntry struct {
 	Category         string `json:"category,omitempty"`
 	CategoryID       string `json:"category_id,omitempty"`
 	Curated          bool   `json:"curated"`
+	ProjectLinkable  bool   `json:"project_linkable,omitempty"`
 	TeamOnly         bool   `json:"team_only,omitempty"`
 	RecommendedScope string `json:"recommended_scope,omitempty"`
 	// ConnectMethod is "oauth" or "key" (the member enters an API key or
@@ -412,6 +413,7 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 			entry.Curated, entry.RecommendedScope = true, curated.Scope
 		}
 		entry.TeamOnly = app.TeamOnly()
+		entry.ProjectLinkable = app.CanLinkProject()
 		if entry.TeamOnly {
 			entry.RecommendedScope = connectedapps.ScopeTeam
 		}

@@ -2498,6 +2498,11 @@
       }
     },
     "app_page": {
+      "project_access": "Project access",
+      "project_access_hint": "Runs in the linked project can read this connector.",
+      "project_link": "Link project",
+      "project_unlink": "Unlink project",
+      "project_error": "Could not load or change the project link.",
       "agents_title": "Agents",
       "agents_empty": "This workspace has no agents yet.",
       "source_label": "Account {{agent}} uses for {{app}}",
