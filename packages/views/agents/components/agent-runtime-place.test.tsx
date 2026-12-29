@@ -142,6 +142,13 @@ describe("AgentRuntimePicker", () => {
     expect(dialog).not.toHaveTextContent("--backup-only");
   });
 
+  it("focuses Cancel when opening the provider switch dialog with saved arguments", async () => {
+    await pick(order({ entries: [] }), ["--verbose"], "codex");
+    const dialog = await screen.findByRole("alertdialog");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+  });
+
   it("keeps arguments out of the runtime picker for viewers who cannot change it", () => {
     show(
       <AgentRuntimePicker

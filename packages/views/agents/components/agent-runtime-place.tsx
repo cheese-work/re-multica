@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type ComponentProps } from "react";
+import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listedRuntimeOrder, runtimeOrderOptions, runtimePlace } from "@multica/core/agents/runtime-order";
 import { providerDisplayName, runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
@@ -205,6 +205,7 @@ export function AgentRuntimePicker({
   const { t } = useT("agents");
   const qc = useQueryClient();
   const { data: order, isLoading, isError } = useRuntimeOrder(agent, !!canEdit);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const [picked, setPicked] = useState<{
     from: string;
     to: string;
@@ -250,7 +251,7 @@ export function AgentRuntimePicker({
         }}
       />
       <AlertDialog open={open} onOpenChange={(next) => !next && close()}>
-        <AlertDialogContent>
+        <AlertDialogContent initialFocus={cancelRef}>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.runtime_order.place.confirm_title)}</AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
@@ -279,7 +280,7 @@ export function AgentRuntimePicker({
             </div>
           )}
           <AlertDialogFooter className="sm:flex-wrap">
-            <AlertDialogCancel>{t(($) => $.inspector.cancel)}</AlertDialogCancel>
+            <AlertDialogCancel ref={cancelRef}>{t(($) => $.inspector.cancel)}</AlertDialogCancel>
             {picked?.warnAboutArgs ? (
               <>
                 <Button variant="outline" onClick={() => confirm()}>{t(($) => $.runtime_order.place.switch_keep_args)}</Button>
