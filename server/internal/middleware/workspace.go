@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -172,10 +171,9 @@ func RequireWorkspaceMember(queries *db.Queries) func(http.Handler) http.Handler
 	return buildMiddleware(queries, resolveWorkspaceUUID(queries), nil)
 }
 
-// RequireWorkspaceRole is like RequireWorkspaceMember but additionally checks
-// that the member has one of the specified roles.
-func RequireWorkspaceRole(queries *db.Queries, roles ...string) func(http.Handler) http.Handler {
-	return buildMiddleware(queries, resolveWorkspaceUUID(queries), roles)
+// RequireWorkspaceCapability resolves membership and checks the workspace action.
+func RequireWorkspaceCapability(queries *db.Queries, action capability.Capability) func(http.Handler) http.Handler {
+	return buildMiddleware(queries, resolveWorkspaceUUID(queries), &action)
 }
 
 // RequireWorkspaceMemberFromURL resolves the workspace ID from a chi URL
@@ -186,15 +184,14 @@ func RequireWorkspaceMemberFromURL(queries *db.Queries, param string) func(http.
 	}, nil)
 }
 
-// RequireWorkspaceRoleFromURL is like RequireWorkspaceMemberFromURL but
-// additionally checks that the member has one of the specified roles.
-func RequireWorkspaceRoleFromURL(queries *db.Queries, param string, roles ...string) func(http.Handler) http.Handler {
+// RequireWorkspaceCapabilityFromURL checks a workspace action using the URL parameter.
+func RequireWorkspaceCapabilityFromURL(queries *db.Queries, param string, action capability.Capability) func(http.Handler) http.Handler {
 	return buildMiddleware(queries, func(r *http.Request) (string, error) {
 		return chi.URLParam(r, param), nil
-	}, roles)
+	}, &action)
 }
 
-func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []string) func(http.Handler) http.Handler {
+func buildMiddleware(queries *db.Queries, resolve workspaceResolver, action *capability.Capability) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			workspaceID, resolveErr := resolve(r)
@@ -259,27 +256,19 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 				writeError(w, http.StatusInternalServerError, "failed to resolve workspace role")
 				return
 			}
-			if !capability.Can(member.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true}) && !GuestMayRequest(r) {
+			access := capability.Resource{Visible: true, Listed: true}
+			if !capability.Can(member.Role, capability.WorkspaceReadFull, access) && !GuestMayRequest(r) {
 				RefuseGuest(w, r)
 				return
 			}
 
-			if len(roles) > 0 {
-				allowed := false
-				for _, role := range roles {
-					if member.Role == role {
-						allowed = true
-						break
-					}
+			if action != nil && !capability.Can(member.Role, *action, access) {
+				message := "insufficient permissions"
+				if capability.Can(ownRole, *action, access) {
+					message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))
 				}
-				if !allowed {
-					if slices.Contains(roles, ownRole) {
-						writeError(w, http.StatusForbidden, cappedRoleMessage(member.Role, roles))
-						return
-					}
-					writeError(w, http.StatusForbidden, "insufficient permissions")
-					return
-				}
+				writeError(w, http.StatusForbidden, message)
+				return
 			}
 
 			ctx := SetMemberContext(r.Context(), workspaceID, member)
