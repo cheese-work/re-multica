@@ -29,6 +29,8 @@ description: 此分支在上游 Multica 之上新增的运行行为。
 
 由守护进程管理的 MCP 服务器（已连接应用、远程 MCP、插件钩子）返回的结果，对所有运行时都按同样方式限制，错误结果也一样。
 
+运行用量及议题的运行记录会显示已记录的 `tool_output_counts`。字段包括 `results_cut`、`characters_removed`、`characters_read_back` 和 `repeated_calls`。文本大小以字符计量。较早的运行可能没有此字段。
+
 ## 共享工具缓存 (`multica daemon gc --dry-run`) [#shared-tool-caches]
 
 预览（`--dry-run`）还会列出运行过程中填充的共享工具缓存（Go 构建缓存和模块、npm、pnpm store、uv、Gradle），显示大小、最后写入时间和针对所列目录的清理命令；这些缓存永远不会被删除。主目录以外的缓存只显示为 `custom location`，不显示路径和命令。

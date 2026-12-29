@@ -471,7 +471,7 @@ SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        channel_context_revision, comment_thread_id, cancelled_by_type,
        cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
        usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
-       transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before
+       transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, tool_output_counts
 FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
@@ -3772,7 +3772,7 @@ SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
        CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
             THEN jsonb_build_object('comment', atq.result->'comment')
        END::jsonb AS result,
-       atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
+       atq.tool_output_counts, atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
        atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
        atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
        atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,

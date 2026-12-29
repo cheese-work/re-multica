@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -65,4 +67,68 @@ func TestGetTaskUsageByUser_FollowsRunVisibility(t *testing.T) {
 	secretTask := dbfx.Task(t, agentID, testutil.Cols{"issue_id": f.secretIssue, "runtime_id": testRuntimeID})
 	getTaskUsageByUser(t, secretTask, f.outsider, testWorkspaceID).Want(http.StatusNotFound)
 	getTaskUsageByUser(t, secretTask, f.insider, testWorkspaceID).Want(http.StatusOK)
+}
+
+func TestTaskUsageIncludesToolOutputCounts(t *testing.T) {
+	issueID, taskID := contextReceiptFixture(t, "tool output usage")
+	_, otherID := contextReceiptFixture(t, "other tool output usage")
+	dbfx.Cleanup(t, "DELETE FROM task_usage WHERE task_id = $1", taskID)
+
+	report := func(id, body string) {
+		t.Helper()
+		req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+id+"/usage",
+			json.RawMessage(body)), "taskId", id)
+		testutil.Call(t, testHandler.ReportTaskUsage, req).Want(http.StatusOK)
+	}
+	read := func(id string) map[string]json.RawMessage {
+		t.Helper()
+		var got map[string]json.RawMessage
+		getTaskUsageByUser(t, id, testUserID, testWorkspaceID).Want(http.StatusOK).JSON(&got)
+		return got
+	}
+	counts := func(id string) map[string]int {
+		t.Helper()
+		var got map[string]int
+		if raw := read(id)["tool_output_counts"]; raw == nil || json.Unmarshal(raw, &got) != nil {
+			t.Fatalf("tool_output_counts = %s, want numeric counters", raw)
+		}
+		return got
+	}
+
+	report(taskID, `{"usage":[{"provider":"openai","model":"m","input_tokens":123}]}`)
+	const terminal = `{"tool_output_counts":{"results_cut":2,"characters_removed":22100,"characters_read_back":140,"repeated_calls":1,"payload":"must not be stored"}}`
+	report(taskID, terminal)
+	report(taskID, terminal) // Replaying a report cannot add the same counts twice.
+	report(taskID, `{"snapshot":true,"tool_output_counts":{"results_cut":99}}`)
+	want := map[string]int{"results_cut": 2, "characters_removed": 22100, "characters_read_back": 140, "repeated_calls": 1}
+	if got := counts(taskID); !reflect.DeepEqual(got, want) {
+		t.Fatalf("tool_output_counts = %v, want %v", got, want)
+	}
+	for _, query := range []string{"", "?view=timeline"} {
+		path := "/api/issues/" + issueID + "/task-runs" + query
+		req := withURLParam(asUser(newRequest(http.MethodGet, path, nil), testUserID), "id", issueID)
+		var runs []AgentTaskResponse
+		testutil.Call(t, testHandler.ListTasksByIssue, req).Want(http.StatusOK).JSON(&runs)
+		if len(runs) != 1 || runs[0].ID != taskID {
+			t.Fatalf("runs%s = %+v, want %s", query, runs, taskID)
+		}
+		var listed map[string]int
+		if err := json.Unmarshal(runs[0].ToolOutputCounts, &listed); err != nil || !reflect.DeepEqual(listed, want) {
+			t.Fatalf("runs%s tool_output_counts = %v, err = %v, want %v", query, listed, err, want)
+		}
+	}
+	data := read(taskID)
+	var usage []TaskUsageData
+	if err := json.Unmarshal(data["usage"], &usage); err != nil || len(usage) != 1 || usage[0].InputTokens != 123 {
+		t.Fatalf("provider usage = %s, err = %v", data["usage"], err)
+	}
+
+	if got := read(otherID)["tool_output_counts"]; got != nil {
+		t.Fatalf("unreported tool_output_counts = %s, want absent", got)
+	}
+	report(otherID, `{"tool_output_counts":{}}`)
+	wantZero := map[string]int{"results_cut": 0, "characters_removed": 0, "characters_read_back": 0, "repeated_calls": 0}
+	if got := counts(otherID); !reflect.DeepEqual(got, wantZero) {
+		t.Fatalf("zero tool_output_counts = %v, want %v", got, wantZero)
+	}
 }

@@ -29,6 +29,8 @@ Antigravity 작업에서는 명령, 백그라운드 작업, 웹 검색, MCP 결�
 
 데몬이 관리하는 MCP 서버(연결된 앱, 원격 MCP, 플러그인 훅)의 결과는 오류 결과를 포함해 모든 런타임에서 같은 방식으로 제한됩니다.
 
+실행 사용량과 이슈 실행 기록에는 수집된 `tool_output_counts`가 표시됩니다. 필드는 `results_cut`, `characters_removed`, `characters_read_back`, `repeated_calls`입니다. 텍스트 크기는 문자 수로 표시됩니다. 이전 실행에는 이 필드가 없을 수 있습니다.
+
 ## 공유 도구 캐시 (`multica daemon gc --dry-run`) [#shared-tool-caches]
 
 미리 보기(`--dry-run`)는 실행이 채우는 공유 도구 캐시(Go 빌드 캐시와 모듈, npm, pnpm store, uv, Gradle)도 크기, 마지막 쓰기 시각, 표시된 폴더를 정리하는 명령과 함께 보여 주며, 이 캐시는 삭제하지 않습니다. 홈 폴더 밖의 캐시는 경로와 명령 없이 `custom location`으로 표시됩니다.

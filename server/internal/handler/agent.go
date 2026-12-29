@@ -695,7 +695,8 @@ type AgentTaskResponse struct {
 	// them — a run that predates usage reporting, or one that died before any
 	// model call, genuinely has no number, and showing 0 would assert it was
 	// free. omitempty keeps both off the wire.
-	Usage []TaskUsageData `json:"usage,omitempty"`
+	Usage            []TaskUsageData `json:"usage,omitempty"`
+	ToolOutputCounts json.RawMessage `json:"tool_output_counts,omitempty"`
 	// Preset is set on the issue task list for runs claimed with a run preset.
 	Preset *TaskPresetData `json:"preset,omitempty"`
 	// stepPreset is claim-local input, persisted only if delivery commits.
@@ -1075,6 +1076,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		TranscriptPurgedAt:     timestampToPtr(t.TranscriptPurgedAt),
 		TranscriptPurgedBy:     uuidToString(t.TranscriptPurgedBy),
 		Result:                 result,
+		ToolOutputCounts:       t.ToolOutputCounts,
 		Error:                  textToPtr(t.Error),
 		FailureReason:          failureReason,
 		BranchName:             branchName,

@@ -40,6 +40,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -6742,7 +6743,8 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Usage []TaskUsagePayload `json:"usage"`
+		Usage            []TaskUsagePayload `json:"usage"`
+		ToolOutputCounts *tooloutput.Counts `json:"tool_output_counts"`
 		// Snapshot marks a mid-run cumulative report from a daemon that meters
 		// while its agent works (STOE-30). The rows are upserted identically —
 		// UpsertTaskUsage overwrites per (task_id, provider, model), so a
@@ -6755,6 +6757,23 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+
+	var countsUpdated bool
+	if c := req.ToolOutputCounts; c != nil && !req.Snapshot {
+		if min(c.Cut, c.Removed, c.Read, c.Repeated) < 0 {
+			writeError(w, http.StatusBadRequest, "invalid tool output counts")
+			return
+		}
+		counts, _ := json.Marshal(c) // The wire type contains only integer counters.
+		n, err := h.Queries.SetTaskToolOutputCounts(r.Context(), db.SetTaskToolOutputCountsParams{
+			ID: task.ID, ToolOutputCounts: counts,
+		})
+		if err != nil {
+			slog.Warn("recording tool output counts failed", "task_id", taskID, "error", err)
+		} else {
+			countsUpdated = n != 0
+		}
 	}
 
 	// Provider is lowercased on write so client-side pricing lookups tolerate
@@ -6851,7 +6870,7 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if updated {
+	if updated || countsUpdated {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
@@ -7798,16 +7817,8 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	// one batch) — otherwise the badge falls back to "someone" on issue detail.
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 	// Usage belongs to the execution log, not to a coordination read.
-	// ListIssueTaskUsage returns a row per (task, provider, model) for EVERY
-	// task the issue ever ran, so hydrating it on the active path would keep
-	// paying the full-history cost this filter exists to remove — and pay it
-	// for a column that is near-empty on runs that have not finished.
 	if !activeOnly {
-		if scope == "subtree" {
-			h.hydrateSubtreeTaskUsage(r.Context(), tasks, resp)
-		} else {
-			h.hydrateTaskUsage(r.Context(), issue.ID, resp)
-		}
+		h.hydrateIssueTaskUsage(r.Context(), tasks, resp)
 		h.hydrateWorkflowStepPresets(r.Context(), tasks, resp)
 	}
 
@@ -7826,8 +7837,8 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Usage is fetched only for the authorized, visible subtree runs in one batch.
-func (h *Handler) hydrateSubtreeTaskUsage(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+// Usage is fetched for the selected issue or subtree runs in one batch.
+func (h *Handler) hydrateIssueTaskUsage(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
 	if len(tasks) == 0 {
 		return
 	}
@@ -7839,13 +7850,7 @@ func (h *Handler) hydrateSubtreeTaskUsage(ctx context.Context, tasks []db.AgentT
 	if err != nil {
 		return
 	}
-	byTask := make(map[string][]TaskUsageData, len(resp))
-	for _, row := range rows {
-		appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
-			row.InputTokens, row.OutputTokens, row.CacheReadTokens,
-			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
-	}
-	attachTaskUsage(resp, byTask)
+	attachTaskUsage(resp, rows)
 }
 
 // issueTimelineTaskResponse keeps inline replies, lineage, controls and pricing.
@@ -7858,32 +7863,6 @@ func issueTimelineTaskResponse(task AgentTaskResponse) AgentTaskResponse {
 		task.Result = map[string]any{"comment": comment}
 	}
 	return task
-}
-
-// hydrateTaskUsage attaches each run's own token usage to the execution-log
-// rows. One query for the whole issue, then a map join — not one query per
-// task, which would be an N+1 over a list the UI always renders in full.
-//
-// Usage is display metadata: a failure here must not take the execution log
-// down with it, so the error is swallowed and every row keeps its nil Usage,
-// which the UI already renders as "no usage recorded".
-func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, resp []AgentTaskResponse) {
-	if len(resp) == 0 {
-		return
-	}
-
-	rows, err := h.Queries.ListIssueTaskUsage(ctx, issueID)
-	if err != nil || len(rows) == 0 {
-		return
-	}
-
-	byTask := make(map[string][]TaskUsageData, len(resp))
-	for _, row := range rows {
-		appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
-			row.InputTokens, row.OutputTokens, row.CacheReadTokens,
-			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
-	}
-	attachTaskUsage(resp, byTask)
 }
 
 // hydrateAgentTaskUsage attaches the same per-run accounting shape used by the
@@ -7913,13 +7892,7 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, taskIDs []pgtype.UU
 		return nil
 	}
 
-	byTask := make(map[string][]TaskUsageData, len(resp))
-	for _, row := range rows {
-		appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
-			row.InputTokens, row.OutputTokens, row.CacheReadTokens,
-			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
-	}
-	attachTaskUsage(resp, byTask)
+	attachTaskUsage(resp, rows)
 	return nil
 }
 
@@ -7958,7 +7931,13 @@ func appendTaskUsage(
 	})
 }
 
-func attachTaskUsage(resp []AgentTaskResponse, byTask map[string][]TaskUsageData) {
+func attachTaskUsage(resp []AgentTaskResponse, rows []db.ListTaskUsageByIDsRow) {
+	byTask := make(map[string][]TaskUsageData, len(resp))
+	for _, row := range rows {
+		appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
+			row.InputTokens, row.OutputTokens, row.CacheReadTokens,
+			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
+	}
 	for i := range resp {
 		if usage, ok := byTask[resp[i].ID]; ok {
 			resp[i].Usage = usage

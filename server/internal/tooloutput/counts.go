@@ -10,8 +10,13 @@ import (
 
 // Counts is what the spool did in one run. Sizes are in characters.
 type Counts struct {
-	Cut, Removed, Read, Repeated                   int
-	CommentPosts, CommentsChecked, CommentWarnings int
+	Cut             int `json:"results_cut"`
+	Removed         int `json:"characters_removed"`
+	Read            int `json:"characters_read_back"`
+	Repeated        int `json:"repeated_calls"`
+	CommentPosts    int `json:"-"`
+	CommentsChecked int `json:"-"`
+	CommentWarnings int `json:"-"`
 }
 
 // countsFile is next to the spool directory, not in it, so that directory holds

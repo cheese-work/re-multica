@@ -29,6 +29,8 @@ Antigravity のタスクでは、コマンド、バックグラウンドタス�
 
 デーモンが管理する MCP サーバー（接続済みアプリ、リモート MCP、プラグインフック）の結果は、エラー結果を含め、すべてのランタイムで同じように制限されます。
 
+実行の使用量とイシューの実行履歴には、記録済みの `tool_output_counts` が表示されます。フィールドは `results_cut`、`characters_removed`、`characters_read_back`、`repeated_calls` です。テキストの長さは文字数です。過去の実行ではこのフィールドがない場合があります。
+
 ## 共有ツールキャッシュ (`multica daemon gc --dry-run`) [#shared-tool-caches]
 
 プレビュー（`--dry-run`）では、実行で蓄積される共有ツールキャッシュ（Go のビルドキャッシュとモジュール、npm、pnpm store、uv、Gradle）も、サイズ、最終書き込み日時、表示されたフォルダーを対象とする削除コマンドとともに表示されます。これらが削除されることはありません。ホームフォルダー外のキャッシュは `custom location` と表示され、パスもコマンドも表示されません。

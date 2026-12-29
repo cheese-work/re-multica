@@ -7168,10 +7168,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// goroutine. Both claude.go and codex.go populate result.Usage even when
 	// runCtx is cancelled, so dropping this on the cancelled path silently
 	// under-reports billing.
-	if len(result.Usage) > 0 {
-		if usageErr := d.client.ReportTaskUsage(finalCtx, task.ID, result.Usage); usageErr != nil {
-			taskLog.Warn("report task usage failed", "error", usageErr)
-		}
+	if usageErr := d.client.ReportTaskUsage(finalCtx, task.ID, result.Usage, result.ToolOutputCounts); usageErr != nil {
+		taskLog.Warn("report task usage failed", "error", usageErr)
 	}
 
 	// Check if we were cancelled by the polling goroutine.
@@ -11058,6 +11056,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	tooloutput.TakeCounts(toolOutputs.dir) // left by a run that did not end
 	defer func() {
 		c := tooloutput.TakeCounts(toolOutputs.dir)
+		taskResult.ToolOutputCounts = &c
 		if c.CommentPosts > 0 {
 			taskLog.Info("task comment readability", "posts", c.CommentPosts, "checked", c.CommentsChecked, "warnings", c.CommentWarnings)
 		}

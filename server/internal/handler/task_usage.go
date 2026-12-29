@@ -1,11 +1,12 @@
 package handler
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 )
 
-// GetTaskUsageByUser returns one run's token usage to a member who may read
+// GetTaskUsageByUser returns one run's usage and spool counts to a member who may read
 // the run, in the same per-(provider, model) shape the issue execution log
 // hydrates. The transcript dialog asks for it when the surface that opened it
 // did not carry usage (Recent work, Now, Autopilot, Wakeups), so list
@@ -35,5 +36,8 @@ func (h *Handler) GetTaskUsageByUser(w http.ResponseWriter, r *http.Request) {
 	if usage == nil {
 		usage = []TaskUsageData{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"usage": usage})
+	writeJSON(w, http.StatusOK, struct {
+		Usage            []TaskUsageData `json:"usage"`
+		ToolOutputCounts json.RawMessage `json:"tool_output_counts,omitempty"`
+	}{Usage: usage, ToolOutputCounts: task.ToolOutputCounts})
 }

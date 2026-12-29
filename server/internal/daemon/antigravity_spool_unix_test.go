@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -37,14 +38,24 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 ls "$MULTICA_TOOL_OUTPUT_DIR" > "$AGY_REPLY.before"
-curl -sS --max-time 20 -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dump"}}' "$url" > "$AGY_REPLY" 2>&1
+if [ -z "$AGY_SKIP_MCP" ]; then
+  curl -sS --max-time 20 -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dump"}}' "$url" > "$AGY_REPLY" 2>&1
+fi
 printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done"}}'
 `))
+	usageReports := make(chan map[string]json.RawMessage, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/apps/mcp" {
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"%s %s"}]}}`, token, strings.Repeat("z", 30000))
 			return
+		}
+		if r.URL.Path == "/api/daemon/tasks/task-agy/usage" {
+			var payload map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode usage report: %v", err)
+			}
+			usageReports <- payload
 		}
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -77,6 +88,24 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
 		t.Errorf("no savings in the log: %s", logs.String())
 	}
 
+	if result.ToolOutputCounts == nil || result.ToolOutputCounts.Cut != 1 || result.ToolOutputCounts.Removed < 20000 {
+		t.Fatalf("run tool output counts = %+v", result.ToolOutputCounts)
+	}
+	if err := d.client.ReportTaskUsage(t.Context(), task.ID, nil, result.ToolOutputCounts); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case payload := <-usageReports:
+		var counts map[string]int
+		if err := json.Unmarshal(payload["tool_output_counts"], &counts); err != nil || len(counts) != 4 ||
+			counts["results_cut"] != 1 || counts["characters_removed"] != result.ToolOutputCounts.Removed ||
+			counts["characters_read_back"] != 0 || counts["repeated_calls"] != 0 {
+			t.Fatalf("usage report counters = %v, err = %v", counts, err)
+		}
+	default:
+		t.Fatal("counts-only report was not sent")
+	}
+
 	// The next run of the conversation still finds the saved text, and another
 	// agent's run does not.
 	_, rest, _ := strings.Cut(string(got), "tool-output read ")
@@ -85,7 +114,12 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
 		change func(*Task)
 		want   bool
 	}{
-		"resumed": {func(next *Task) { next.PriorSessionID, next.PriorWorkDir = result.SessionID, result.WorkDir }, true},
+		"resumed": {func(next *Task) {
+			next.PriorSessionID, next.PriorWorkDir = result.SessionID, result.WorkDir
+			other := *next.Agent
+			other.CustomEnv = map[string]string{"AGY_REPLY": reply, "AGY_SKIP_MCP": "1"}
+			next.Agent = &other
+		}, true},
 		"another agent": {func(next *Task) {
 			other := *next.Agent
 			other.ID = "agent-other"
@@ -95,8 +129,12 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
 		next := task
 		next.ID = "task-" + strings.ReplaceAll(name, " ", "-")
 		tc.change(&next)
-		if got, err := d.runTask(context.Background(), next, "antigravity", 0, d.logger); err != nil || got.Status != "completed" {
+		got, err := d.runTask(context.Background(), next, "antigravity", 0, d.logger)
+		if err != nil || got.Status != "completed" {
 			t.Fatalf("%s: status %q %q, %v", name, got.Status, got.Comment, err)
+		}
+		if name == "resumed" && (got.ToolOutputCounts == nil || got.ToolOutputCounts.Cut != 0 || got.ToolOutputCounts.Removed != 0) {
+			t.Fatalf("resumed run inherited counts: %+v", got.ToolOutputCounts)
 		}
 		before, err := os.ReadFile(reply + ".before")
 		if err != nil || strings.Contains(string(before), handle) != tc.want {

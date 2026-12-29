@@ -4,7 +4,8 @@
 - **Verdict:** public
 - **PR:** #126
 - **Gap:** `tool-output-spool` and the entries built on it cut tool results, but nothing shows whether a run saved text or read most of it back.
-- **Reproduce:** Without this change, `TestToolOutputCountsWhatARunSaved` gets zero counts and the daemon log has no "task tool output savings" line.
-- **Scope:** At the end of a run the daemon logs the results cut, characters removed, characters read back, the difference, and how many cut calls had the same input as an earlier cut call. It is a log line and not a usage row, because usage is stored per model and a run's counts have no place there without a migration. Calls to managed MCP servers are not checked for repeats. An event that a sandbox does not let the reader write is not counted.
+- **Reproduce:** Run `TestTaskUsageIncludesToolOutputCounts`. An authorized run read shows four counters alongside provider usage.
+- **Scope:** The daemon logs the spool counters at the end of a run and reports results cut, characters removed, characters read back, and repeated cut calls through task usage. The server stores one snapshot per run. Old daemons and runs that never finish reporting omit the field. Calls to managed MCP servers are not checked for repeats. Events the spool cannot record are outside this measurement.
 - **Retire when:** Upstream reports the size of tool results per run.
-- **Rollback:** Revert the PR. Nothing reads the counts.
+- **Rollback:** Revert the read and report changes. The nullable column can stay during an application rollback.
+- **Upstream checked:** 032c517c3afb5dcfbcc3b1aa3de9e6292e2db22f 2026-12-29; nearest: none (searched: tool output spool, tool output metrics); lacks: run-level spool counts on the usage read.

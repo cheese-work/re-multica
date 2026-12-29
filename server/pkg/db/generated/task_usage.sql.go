@@ -1105,78 +1105,6 @@ func (q *Queries) ListDashboardUsageDaily(ctx context.Context, arg ListDashboard
 	return items, nil
 }
 
-const listIssueTaskUsage = `-- name: ListIssueTaskUsage :many
-SELECT
-    tu.task_id,
-    tu.provider,
-    tu.model,
-    tu.input_tokens,
-    tu.output_tokens,
-    tu.cache_read_tokens,
-    tu.cache_write_tokens,
-    tu.cost_usd_ticks,
-    tu.credits_micros
-FROM task_usage tu
-JOIN agent_task_queue atq ON atq.id = tu.task_id
-WHERE atq.issue_id = $1
-ORDER BY tu.task_id, tu.model
-`
-
-type ListIssueTaskUsageRow struct {
-	TaskID           pgtype.UUID `json:"task_id"`
-	Provider         string      `json:"provider"`
-	Model            string      `json:"model"`
-	InputTokens      int64       `json:"input_tokens"`
-	OutputTokens     int64       `json:"output_tokens"`
-	CacheReadTokens  int64       `json:"cache_read_tokens"`
-	CacheWriteTokens int64       `json:"cache_write_tokens"`
-	CostUsdTicks     pgtype.Int8 `json:"cost_usd_ticks"`
-	CreditsMicros    pgtype.Int8 `json:"credits_micros"`
-}
-
-// Per-(task, provider, model) usage rows for every task on one issue — the
-// per-run half of GetIssueUsageSummary's issue-wide total.
-//
-// The model dimension stays on the wire for the same reason the runtime and
-// dashboard usage rows keep it: cost is priced client-side from a per-model
-// rate table, and a row that has collapsed two models into one sum can no
-// longer be priced at all. The execution log sums the rows per task; the usage
-// panel shows them split.
-//
-// Ordering is by task then model so the client can group by task_id in one
-// pass. Uses idx_agent_task_queue_issue_id_keyset (migration 279), then reads
-// task_usage index-only through idx_task_usage_task_covering (migration 838),
-// whose INCLUDE list must keep covering this select list.
-func (q *Queries) ListIssueTaskUsage(ctx context.Context, issueID pgtype.UUID) ([]ListIssueTaskUsageRow, error) {
-	rows, err := q.db.Query(ctx, listIssueTaskUsage, issueID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListIssueTaskUsageRow{}
-	for rows.Next() {
-		var i ListIssueTaskUsageRow
-		if err := rows.Scan(
-			&i.TaskID,
-			&i.Provider,
-			&i.Model,
-			&i.InputTokens,
-			&i.OutputTokens,
-			&i.CacheReadTokens,
-			&i.CacheWriteTokens,
-			&i.CostUsdTicks,
-			&i.CreditsMicros,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listTaskUsageByIDs = `-- name: ListTaskUsageByIDs :many
 SELECT task_id, provider, model, input_tokens, output_tokens,
        cache_read_tokens, cache_write_tokens, cost_usd_ticks, credits_micros
@@ -1198,7 +1126,7 @@ type ListTaskUsageByIDsRow struct {
 }
 
 // Only called with task IDs the caller already selected through an authorized
-// scope (an issue subtree, or one page of an agent's run history).
+// scope (an issue history or one page of an agent's run history).
 // An index-only scan of idx_task_usage_task_covering (migration 838), whose
 // INCLUDE list must keep covering this select list.
 func (q *Queries) ListTaskUsageByIDs(ctx context.Context, taskIds []pgtype.UUID) ([]ListTaskUsageByIDsRow, error) {
@@ -1229,6 +1157,24 @@ func (q *Queries) ListTaskUsageByIDs(ctx context.Context, taskIds []pgtype.UUID)
 		return nil, err
 	}
 	return items, nil
+}
+
+const setTaskToolOutputCounts = `-- name: SetTaskToolOutputCounts :execrows
+UPDATE agent_task_queue SET tool_output_counts = $2
+WHERE id = $1 AND tool_output_counts IS DISTINCT FROM $2
+`
+
+type SetTaskToolOutputCountsParams struct {
+	ID               pgtype.UUID `json:"id"`
+	ToolOutputCounts []byte      `json:"tool_output_counts"`
+}
+
+func (q *Queries) SetTaskToolOutputCounts(ctx context.Context, arg SetTaskToolOutputCountsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setTaskToolOutputCounts, arg.ID, arg.ToolOutputCounts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertTaskUsage = `-- name: UpsertTaskUsage :execrows

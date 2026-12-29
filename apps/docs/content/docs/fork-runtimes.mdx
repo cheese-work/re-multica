@@ -29,6 +29,8 @@ In an Antigravity task, command, background task, web search and MCP results are
 
 Results from MCP servers that the daemon manages (connected apps, remote MCP, plugin hooks) are bounded the same way for every runtime, including error results.
 
+Run usage and issue run history expose `tool_output_counts` when recorded. The fields are `results_cut`, `characters_removed`, `characters_read_back`, and `repeated_calls`. Text sizes are in characters. Older runs may omit this field.
+
 ## Shared tool caches (`multica daemon gc --dry-run`) [#shared-tool-caches]
 
 A dry run also lists the shared tool caches that runs fill (Go build cache and modules, npm, pnpm store, uv, Gradle) with their size, last write and a command that prunes the listed folder; it never deletes them. A cache outside the home folder is shown as `custom location`, without a path or command.

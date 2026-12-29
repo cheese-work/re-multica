@@ -29,6 +29,8 @@ description: 此分支在上游 Multica 之上新增的執行行為。
 
 由守護程序管理的 MCP 伺服器（已連接應用程式、遠端 MCP、外掛掛鉤）傳回的結果，對所有執行環境都以同樣方式限制，錯誤結果也一樣。
 
+執行用量及議題的執行記錄會顯示已記錄的 `tool_output_counts`。欄位包括 `results_cut`、`characters_removed`、`characters_read_back` 和 `repeated_calls`。文字大小以字元計算。較早的執行可能沒有這個欄位。
+
 ## 共用工具快取 (`multica daemon gc --dry-run`) [#shared-tool-caches]
 
 預覽（`--dry-run`）還會列出執行過程中填充的共享工具快取（Go 建置快取和模組、npm、pnpm store、uv、Gradle），顯示大小、最後寫入時間和針對所列目錄的清理指令；這些快取永遠不會被刪除。主目錄以外的快取只顯示為 `custom location`，不顯示路徑和指令。

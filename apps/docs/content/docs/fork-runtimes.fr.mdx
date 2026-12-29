@@ -29,6 +29,8 @@ Dans une tâche Antigravity, les résultats de commande, de tâche en arrière-p
 
 Les résultats des serveurs MCP gérés par le daemon (applications connectées, MCP distant, hooks de plugin) sont limités de la même façon pour tous les environnements d'exécution, y compris les résultats d'erreur.
 
+L’usage et l’historique des exécutions affichent `tool_output_counts` lorsque ces mesures sont enregistrées. Les champs sont `results_cut`, `characters_removed`, `characters_read_back` et `repeated_calls`. Les tailles de texte sont exprimées en caractères. Le champ peut être absent pour les anciennes exécutions.
+
 ## Caches d’outils partagés (`multica daemon gc --dry-run`) [#shared-tool-caches]
 
 L'aperçu (`--dry-run`) liste aussi les caches d'outils partagés que les exécutions remplissent (cache de build et modules Go, npm, pnpm store, uv, Gradle) avec leur taille, leur dernière écriture et une commande de purge du dossier affiché ; il ne les supprime jamais. Un cache situé hors du dossier personnel est affiché comme `custom location`, sans chemin ni commande.
