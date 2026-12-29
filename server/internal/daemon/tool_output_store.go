@@ -70,7 +70,11 @@ func (s *toolOutputSession) lookup(session string) string {
 	if err != nil || len(name) == 0 || filepath.Base(string(name)) != string(name) || name[0] == '.' {
 		return ""
 	}
-	return filepath.Join(s.store, string(name))
+	dir := filepath.Join(s.store, string(name))
+	if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+		return dir
+	}
+	return ""
 }
 
 // settle ties what the run saved to the session it ended on, for the next run
@@ -87,11 +91,13 @@ func (s *toolOutputSession) settle(session string) error {
 			return err
 		}
 	}
-	if os.Remove(s.dir) == nil { // empty
-		return nil
-	}
 	if dir := s.lookup(session); dir != "" && dir != s.dir {
 		return nil // the session has its own directory
+	}
+	// Keep the mount path stable through empty turns and renew its age for GC.
+	now := time.Now()
+	if err := os.Chtimes(s.dir, now, now); err != nil {
+		return err
 	}
 	return os.WriteFile(s.pointer(session), []byte(filepath.Base(s.dir)), 0o600)
 }

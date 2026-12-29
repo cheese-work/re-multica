@@ -816,6 +816,25 @@ describe("SkillDetailPage draft baseline (MUL-5645)", () => {
 });
 
 describe("SkillDetailPage no access", () => {
+  it("hides loaded content when changing access returns an ID-only receipt", async () => {
+    skillRef.current = { ...baseSkill, visibility: "members", visible_to: [] };
+    vi.mocked(api.updateSkill).mockResolvedValueOnce({ id: "skill-1", revision: 2 });
+    renderPage();
+
+    const skillHeading = { name: baseSkill.name, level: 1 };
+    expect(await screen.findByRole("heading", skillHeading)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Everyone" }));
+
+    expect(api.updateSkill).toHaveBeenCalledWith("skill-1", {
+      visibility: "workspace",
+      visible_to: [],
+    });
+    expect(
+      await screen.findByRole("heading", { name: "You don't have access to this skill" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", skillHeading)).toBeNull();
+  });
+
   it("shows the no-access state instead of not-found when the skill is limited to other members", async () => {
     skillRef.current = {
       then: (_resolve: unknown, reject: (reason: unknown) => void) =>

@@ -216,6 +216,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 
 每小时的 API 限流（`RATE_LIMIT_API_*`）使用 `RATE_LIMIT_API_REDIS_URL`，留空或无效时使用 `REDIS_URL`。限流器需要 Redis 连接。查询 Redis 出错或超时时，限流器放行本次请求且不计数。
 
+Redis 可用时，将 `RATE_LIMIT_API_ACTION` 显式设为 `observe` 或 `enforce`，也会启用已认证 REST 和 MCP 读取的服务器警告 `security: anomalous read volume`。警告会记录用户 ID、触发警告的凭据类型及读取字节数，且不会阻止请求。五分钟内的读取量达到 200 MiB 时，无论响应次数或是否已有基准值，都会触发警告。
+
 ## 文档实时协同编辑 [#live-doc-co-editing]
 
 [知识库](/workspace-docs)默认通过 API 自动保存。部署可选的 `collab` 服务后，多位成员可以实时共同编辑同一篇文档。

@@ -56,7 +56,8 @@ import {
 } from "./runtime-machines";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
-import { DaemonSlotsField, machineSlotsRuntime } from "./runtime-daemon-slots";
+import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { machineSlotsRuntime } from "./runtime-daemon-slots";
 import { MachinePauseSection } from "./machine-pause-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
@@ -593,7 +594,9 @@ function MachineProperties({
           <span className="truncate font-mono">{daemonShort}</span>
         </ObjectProperty>
       )}
-      {slotsRuntime && <DaemonSlotsField key={slotsRuntime.id} runtime={slotsRuntime} canEdit={!!editableSlotsRuntime} />}
+      {slotsRuntime && (
+        <RuntimeConcurrencyField key={slotsRuntime.id} runtime={slotsRuntime} canEdit={!!editableSlotsRuntime} target="daemon" />
+      )}
     </ObjectPanelSection>
   );
 }

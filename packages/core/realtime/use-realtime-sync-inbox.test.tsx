@@ -662,6 +662,13 @@ describe("a write and its own event (MUL-12320)", () => {
     Object.assign(requests, { list: 0, summary: 0, snoozed: 0 });
     return { requests, server, writes: result.current, emit: (type: string, payload: unknown) => act(() => emit({ type, payload })) };
   }
+  it("refetches the open inbox and unread summary from a content-free refresh", async () => {
+    const { requests, emit } = await mount();
+    emit("inbox:batch-read", { recipient_id: "u1", count: 0 });
+    await advance(INBOX_REFRESH_DEBOUNCE_MS * 3);
+    expect(requests).toEqual({ list: 1, summary: 1, snoozed: 0 });
+  });
+
   type Writes = Awaited<ReturnType<typeof mount>>["writes"];
 
   const cases: { name: string; write: (writes: Writes) => void; events: [string, unknown][]; snoozed: number }[] = [

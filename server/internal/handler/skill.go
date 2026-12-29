@@ -2542,14 +2542,14 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 	existingInfo := existingSkillIdentity(existing, creatorID)
 	switch strategy {
 	case importOnConflictSkip:
-		writeJSON(w, http.StatusOK, SkillImportResult{
+		h.writeSkillImportResult(w, r, workspaceUUID, http.StatusOK, SkillImportResult{
 			Status:        "skipped",
 			Reason:        "a skill with this name already exists",
 			ExistingSkill: &existingInfo,
 		})
 	case importOnConflictOverwrite:
 		if !canOverwriteSkillByLocalImport(creatorID, existing) || !h.requestIsUser(r, existing.CreatedBy) {
-			writeJSON(w, http.StatusForbidden, SkillImportResult{
+			h.writeSkillImportResult(w, r, workspaceUUID, http.StatusForbidden, SkillImportResult{
 				Status:        "failed",
 				Reason:        "only the skill creator can overwrite this skill",
 				ExistingSkill: &existingInfo,
@@ -2571,7 +2571,7 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			if status == http.StatusInternalServerError {
 				slog.Warn("overwrite imported skill failed", append(logger.RequestAttrs(r), "error", err)...)
 			}
-			writeJSON(w, status, SkillImportResult{
+			h.writeSkillImportResult(w, r, workspaceUUID, status, SkillImportResult{
 				Status:        "failed",
 				Reason:        reason,
 				ExistingSkill: &existingInfo,
@@ -2580,7 +2580,7 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 		}
 		actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
 		h.publishSkillChanged(protocol.EventSkillUpdated, workspaceID, actorType, actorID, resp.SkillResponse)
-		writeJSON(w, http.StatusOK, SkillImportResult{Status: "updated", Skill: &resp})
+		h.writeSkillImportResult(w, r, workspaceUUID, http.StatusOK, SkillImportResult{Status: "updated", Skill: &resp})
 	case importOnConflictRename:
 		admission, ok := h.admitNewSkillAccess(w, r, workspaceUUID, access)
 		if !ok {
@@ -2589,7 +2589,7 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 		resp, err := h.createRenamedImportedSkill(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files, access)
 		if err != nil {
 			slog.Warn("create renamed skill failed", append(logger.RequestAttrs(r), "error", err)...)
-			writeJSON(w, http.StatusInternalServerError, SkillImportResult{
+			h.writeSkillImportResult(w, r, workspaceUUID, http.StatusInternalServerError, SkillImportResult{
 				Status:        "failed",
 				Reason:        "failed to create renamed skill",
 				ExistingSkill: &existingInfo,
@@ -2599,14 +2599,14 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 		admission.admitted(r.Context())
 		actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
 		h.publishSkillChanged(protocol.EventSkillCreated, workspaceID, actorType, actorID, resp.SkillResponse)
-		writeJSON(w, http.StatusCreated, SkillImportResult{
+		h.writeSkillImportResult(w, r, workspaceUUID, http.StatusCreated, SkillImportResult{
 			Status:        "created",
 			Reason:        "renamed to avoid an existing skill",
 			Skill:         &resp,
 			ExistingSkill: &existingInfo,
 		})
 	default:
-		writeJSON(w, http.StatusConflict, SkillImportResult{
+		h.writeSkillImportResult(w, r, workspaceUUID, http.StatusConflict, SkillImportResult{
 			Status:        "conflict",
 			Reason:        skillImportConflictReason(),
 			ExistingSkill: &existingInfo,
@@ -2787,7 +2787,9 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 					return
 				}
 			}
-			if existing, found, findErr := h.existingSkillIdentityByName(r.Context(), workspaceUUID, name); findErr == nil && found {
+			if !h.canReadSkillSetup(r, workspaceUUID) {
+				writeError(w, http.StatusConflict, "a skill with this name already exists")
+			} else if existing, found, findErr := h.existingSkillIdentityByName(r.Context(), workspaceUUID, name); findErr == nil && found {
 				writeSkillImportDuplicateConflict(w, existing)
 			} else {
 				writeError(w, http.StatusConflict, "a skill with this name already exists")
@@ -2802,10 +2804,10 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 	actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
 	h.publishSkillChanged(protocol.EventSkillCreated, workspaceID, actorType, actorID, resp.SkillResponse)
 	if structuredResult {
-		writeJSON(w, http.StatusCreated, SkillImportResult{Status: "created", Skill: &resp})
+		h.writeSkillImportResult(w, r, workspaceUUID, http.StatusCreated, SkillImportResult{Status: "created", Skill: &resp})
 		return
 	}
-	writeJSON(w, http.StatusCreated, resp)
+	h.writeSkillMutationResponse(w, r, http.StatusCreated, resp)
 }
 
 // --- Skill File endpoints ---

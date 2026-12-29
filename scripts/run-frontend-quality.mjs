@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 // Ordered longest-first (LPT) so slow checks start immediately and short
 // scripts fill the remaining worker slots.
 export const CHECKS = [
+  { name: "Replay deadline tests with a later clock", command: process.execPath, args: ["scripts/check-test-clock.mjs"] },
   { name: "Test repository scripts", command: "pnpm", args: ["test:scripts"] },
   { name: "Check UI focus outlines", command: process.execPath, args: ["scripts/check-ui-focus-outlines.mjs"] },
   { name: "Check UI transition properties", command: process.execPath, args: ["scripts/check-ui-transition-properties.mjs"] },

@@ -692,6 +692,7 @@ import {
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
+  RuntimeLocalSkillImportRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
   SkillWriteReceiptSchema,
@@ -985,7 +986,7 @@ function remapSkillImportError(err: unknown): unknown {
   return new ApiError(message, err.status, err.statusText, err.body);
 }
 
-function skillFromImportResult(raw: unknown, endpoint: string): Skill {
+function skillFromImportResult(raw: unknown, endpoint: string): Skill | SkillWriteReceipt {
   const result = parseWithFallback(
     raw,
     SkillImportResultSchema,
@@ -994,12 +995,9 @@ function skillFromImportResult(raw: unknown, endpoint: string): Skill {
   );
   if (
     (result.status === "created" || result.status === "updated") &&
-    result.skill
+    result.skill?.id
   ) {
-    const skill = parseWithFallback(result.skill, SkillSchema, EMPTY_SKILL, {
-      endpoint,
-    });
-    if (skill.id) return skill;
+    return result.skill;
   }
   throw new Error(result.reason || "Import failed");
 }
@@ -4309,7 +4307,7 @@ export class ApiClient {
     runtimeId: string,
     data: CreateRuntimeLocalSkillImportRequest,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import`, {
+    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import?supports_receipt=true`, {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -4319,7 +4317,23 @@ export class ApiClient {
     runtimeId: string,
     requestId: string,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import/${requestId}`);
+    const raw: unknown = await this.fetch(
+      `/api/runtimes/${runtimeId}/local-skills/import/${requestId}?supports_receipt=true`,
+    );
+    return parseWithFallback<RuntimeLocalSkillImportRequest>(
+      raw,
+      RuntimeLocalSkillImportRequestSchema,
+      {
+        id: requestId,
+        runtime_id: runtimeId,
+        skill_key: "",
+        status: "failed",
+        error: "Malformed runtime local skill import response",
+        created_at: "",
+        updated_at: "",
+      },
+      { endpoint: "GET /api/runtimes/{id}/local-skills/import/{requestId}" },
+    );
   }
 
   async listAgentTasksPage(
@@ -5355,11 +5369,12 @@ export class ApiClient {
     await this.fetch(`/api/skills/${id}`, { method: "DELETE" });
   }
 
-  async importSkill(data: { url: string }): Promise<Skill> {
-    return this.fetch("/api/skills/import", {
+  async importSkill(data: { url: string }): Promise<Skill | SkillWriteReceipt> {
+    const raw = await this.fetch<unknown>("/api/skills/import", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseSkillWrite(raw, "POST /api/skills/import");
   }
 
   /**
@@ -5367,14 +5382,14 @@ export class ApiClient {
    * `this.fetch`: the browser has to set the multipart boundary itself.
    *
    * The archive path always returns a structured `{ status, skill, reason }`
-   * body. Created/updated responses yield the skill; anything else throws
-   * with the server's reason (or `error`) so the dialog can show it.
+   * body. Created/updated responses yield the skill or a write receipt.
+   * Other statuses throw with the server's reason (or `error`).
    */
   async importSkillArchive(
     file: File,
     onConflict?: "fail" | "overwrite" | "rename" | "skip",
     options?: { workspaceSlug: string },
-  ): Promise<Skill> {
+  ): Promise<Skill | SkillWriteReceipt> {
     const formData = new FormData();
     formData.append("file", file, file.name || "skill.zip");
     if (onConflict) formData.append("on_conflict", onConflict);

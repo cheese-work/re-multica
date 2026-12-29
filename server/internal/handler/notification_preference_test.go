@@ -292,6 +292,49 @@ func TestLegacyPutKeepsOmittedStatusChangesOn(t *testing.T) {
 	}
 }
 
+func TestNotificationPreferencesPreserveAgentHandoffsAcrossOlderWrites(t *testing.T) {
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `
+			DELETE FROM notification_preference WHERE workspace_id = $1 AND user_id = $2
+		`, testWorkspaceID, testUserID)
+	})
+
+	write := func(method string, prefs map[string]string) map[string]string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := notificationPreferenceRequest(t, method, prefs)
+		if method == http.MethodPut {
+			testHandler.UpdateNotificationPreferences(rec, req)
+		} else {
+			testHandler.PatchNotificationPreferences(rec, req)
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status=%d body=%s", method, rec.Code, rec.Body.String())
+		}
+		var response struct {
+			Preferences map[string]string `json:"preferences"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+			t.Fatalf("decode %s: %v", method, err)
+		}
+		return response.Preferences
+	}
+
+	assertMuted := func(prefs map[string]string) {
+		t.Helper()
+		if prefs[inbox.AgentHandoffsPref] != "muted" || prefs["comments"] != "muted" {
+			t.Fatalf("preferences = %v, want agent_handoffs and comments muted", prefs)
+		}
+	}
+	assertMuted(write(http.MethodPatch, map[string]string{inbox.AgentHandoffsPref: "muted", "comments": "muted"}))
+	assertMuted(write(http.MethodPatch, map[string]string{"updates": "muted"}))
+	assertMuted(write(http.MethodPut, map[string]string{"comments": "muted"}))
+	assertMuted(write(http.MethodPut, map[string]string{"comments": "muted", inbox.AgentHandoffsPref: "all"}))
+	if got := write(http.MethodPatch, map[string]string{inbox.AgentHandoffsPref: "all"}); got[inbox.AgentHandoffsPref] != "all" {
+		t.Fatalf("PATCH to turn handoffs back on = %v", got)
+	}
+}
+
 // TestPatchNotificationPreferencesAcceptsAddedGroups covers groups added after
 // the original set: mentions (#6468), reactions (MUL-9328),
 // auto_archive_completed (MUL-9336) and the per-action auto_archive_on_*

@@ -37,6 +37,7 @@ type HealthResponse struct {
 	// UpdateWorkSettled is the managed updater's work check. A false value
 	// is explicit, and an absent field means the daemon cannot confirm it.
 	UpdateWorkSettled *bool `json:"update_work_settled,omitempty"`
+	UpdateDrain       bool  `json:"update_drain,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -713,6 +714,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			UpdateAck:           d.updateGate.ack(d.allRuntimeIDs()),
 			UpdateReady:         d.updateGate.ready(d.allRuntimeIDs(), d.wsHeartbeatFreshness()),
 			UpdateWorkSettled:   updateWorkSettled,
+			UpdateDrain:         d.updateGate != nil,
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,
@@ -797,6 +799,7 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/health", d.healthHandler(startedAt))
 	mux.HandleFunc("/shutdown", d.shutdownHandler())
 	mux.HandleFunc("/drain", d.drainHandler())
+	mux.HandleFunc("/update-drain", d.managedDrainHandler)
 	mux.HandleFunc("/gc", d.gcHandler())
 	mux.HandleFunc("/config/max-concurrent-tasks", d.maxConcurrentTasksHandler())
 	mux.HandleFunc("/disk-usage", d.diskUsageHandler())

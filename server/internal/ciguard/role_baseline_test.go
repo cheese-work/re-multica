@@ -29,27 +29,45 @@ func roleLines(data string) map[string]int {
 		line = strings.TrimSpace(line)
 		// JSX accessibility roles are unrelated to workspace authorization.
 		// Remove only literal attributes; expressions still get scanned.
-		line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
-			value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
-			if value == "owner" || value == "admin" || value == "member" || value == "guest" {
-				return attribute
-			}
-			return ""
-		})
+		if strings.Contains(line, "role") && strings.ContainsAny(line, "\"'") {
+			line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
+				value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
+				if value == "owner" || value == "admin" || value == "member" || value == "guest" {
+					return attribute
+				}
+				return ""
+			})
+		}
 		// The push query returns only the membership value. Its consumer uses capability.Can.
 		if line == "m.role AS membership" {
 			continue
 		}
 		original := line
-		line = memberActorComparison.ReplaceAllString(line, "")
-		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
-		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
+		// Both forms of the provenance comparison require a quoted member
+		// literal. The capability expression starts with this exact call.
+		if strings.Contains(strings.ToLower(line), "member") && strings.ContainsAny(line, "\"'") {
+			line = memberActorComparison.ReplaceAllString(line, "")
+		}
+		if strings.Contains(line, "capability.Can(") {
+			line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
+		}
+		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !hasRoleSource(line) {
 			continue
 		}
 		sum := sha256.Sum256([]byte(strings.Join(strings.Fields(original), " ")))
 		out[hex.EncodeToString(sum[:])]++
 	}
 	return out
+}
+
+// Each roleSource alternative contains one of these ASCII fragments.
+// Use "gue" so the prefilter also accepts the Unicode fold of s in guest.
+func hasRoleSource(line string) bool {
+	lower := strings.ToLower(line)
+	return (strings.Contains(lower, "role") ||
+		strings.Contains(lower, "owner") || strings.Contains(lower, "admin") ||
+		strings.Contains(lower, "member") || strings.Contains(lower, "gue")) &&
+		roleSource.MatchString(line)
 }
 
 // Baseline maintenance after merging current main:
@@ -111,6 +129,13 @@ var roleDataLines = map[string]string{
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// Inbox queries apply capability.BuiltInGrantees to the current database
+	// snapshot. The bound sets come from Go's policy, including after demotion.
+	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
+AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+	// This is the inbox recipient discriminator, which is separate from its grants.
+	"server/cmd/server/read_volume_inbox.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
@@ -253,7 +278,7 @@ func TestRoleScanner(t *testing.T) {
 	if len(roleLines(`<span role="status" hidden={myRole === "member"} />`)) == 0 {
 		t.Fatal("ARIA filtering hid a membership expression")
 	}
-	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`} {
+	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`, `myROLEName`, `外role部`, `IsWorkspaceAdmin(viewer)`, `case "gueſt":`} {
 		if len(roleLines(source)) == 0 {
 			t.Errorf("missed %s", source)
 		}

@@ -49,6 +49,8 @@ func (s service) Preflight(context.Context) error {
 	return nil
 }
 
+func (service) Drain(context.Context, string) error { return nil }
+
 func (s service) Stop(ctx context.Context) error {
 	pgid := s.pgid()
 	if pgid == 0 {

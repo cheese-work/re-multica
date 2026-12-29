@@ -27,7 +27,8 @@ type issueFixture struct {
 	thread      []map[string]any // root, then replies oldest first
 	rootCap     int              // thread summaries per backend window; 0 for all
 	source      map[string]any   // a large issue field, when set
-	prs         map[string]any   // GET /api/issues/{id}/pull-requests, when set
+	metadata    map[string]any
+	prs         map[string]any // GET /api/issues/{id}/pull-requests, when set
 	prReads     int
 	rootReads   []int
 	tails       []int // tail of every thread read, in order
@@ -73,6 +74,9 @@ func (f *issueFixture) service(t *testing.T) *Service {
 			"revision":             9,
 			"description":          f.description,
 			"description_revision": 4,
+		}
+		if f.metadata != nil {
+			issue["metadata"] = f.metadata
 		}
 		if f.source != nil {
 			issue["source_context"] = f.source
@@ -831,5 +835,34 @@ func TestGetIssueBoundsLinkedPRs(t *testing.T) {
 				t.Fatalf("comment threads = %v", ids)
 			}
 		}
+	}
+}
+
+func TestGetIssueMetadataBudgetAndRecovery(t *testing.T) {
+	f := &issueFixture{metadata: map[string]any{"plan": strings.Repeat("x", 2048-len(`{"plan":""}`))}}
+	svc := f.service(t)
+	for _, comments := range []bool{true, false} {
+		args := map[string]any{"issue": "ACM-42", "include_comments": comments}
+		if got := mustGetIssue(t, svc, args)["issue"].(map[string]any)["metadata"]; got == nil {
+			t.Fatal("metadata at 2048 bytes was omitted")
+		}
+	}
+	f.metadata["plan"] = f.metadata["plan"].(string) + "x"
+	for _, comments := range []bool{true, false} {
+		args := map[string]any{"issue": "ACM-42", "include_comments": comments}
+		page := mustGetIssue(t, svc, args)
+		if _, ok := page["issue"].(map[string]any)["metadata"]; ok {
+			t.Fatalf("comments=%v: oversized metadata returned inline", comments)
+		}
+		if omitted, _ := page["omitted_issue_fields"].([]any); len(omitted) != 1 || omitted[0] != "metadata" {
+			t.Fatalf("comments=%v: missing recovery marker: %v", comments, omitted)
+		}
+	}
+	want, err := marshalToolJSON(f.metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, svc, "metadata", 9); got != string(want) {
+		t.Fatal("content_of did not recover the full metadata")
 	}
 }

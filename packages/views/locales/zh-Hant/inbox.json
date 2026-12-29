@@ -103,6 +103,7 @@
     "open_doc": "開啟文件"
   },
   "types": {
+    "read_volume_alert": "讀取量異常",
     "issue_assigned": "已分配",
     "issue_subscribed": "已訂閱",
     "issue_created": "新任務",

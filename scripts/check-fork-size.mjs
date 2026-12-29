@@ -57,9 +57,13 @@ function* productionDiff(base, head) {
 
 function fork(commit, upstream) {
   const ancestor = git("merge-base", commit, upstream);
-  let total = 0;
-  for (const [added, deleted] of productionDiff(ancestor, commit)) total += added - deleted;
-  return total;
+  let additions = 0;
+  let deletions = 0;
+  for (const [added, deleted] of productionDiff(ancestor, commit)) {
+    additions += added;
+    deletions += deleted;
+  }
+  return { additions, net: additions - deletions };
 }
 
 // Compare registration names so a fix can change an existing flag's default or help.
@@ -232,13 +236,20 @@ function customRolesGrant({ main, ancestor, head, addedReceipts, size, debtIncre
 
 try {
   const { head, base, upstream, main } = options();
-  const total = fork(head, upstream);
+  const proposedFork = fork(head, upstream);
   const ancestor = git("merge-base", head, base);
-  const size = total - fork(ancestor, upstream);
-  const mainTotal = fork(main, upstream);
+  const baseFork = fork(ancestor, upstream);
+  const mainTotal = fork(main, upstream).net;
+  const total = proposedFork.net;
+  const net = total - baseFork.net;
+  // A PR can repay growth by removing additions made by the fork. New
+  // upstream deletions reduce the checkout's footprint but earn no PR credit.
+  const size = Math.max(net, proposedFork.additions - baseFork.additions);
   const change = total - mainTotal;
-  const projected = mainTotal + size;
+  const projected = mainTotal + net;
+  const budgetProjection = mainTotal + size;
   console.log(`PR size: ${size} production lines (limit 300)`);
+  if (size > net) console.log(`Excluded ${size - net} upstream deletions from PR credit`);
   console.log(`Fork total: ${total} production lines`);
   console.log(`Change against main: ${change} production lines`);
   const previous = ceiling(main) ?? FORK_TOTAL_CEILING; // first rollout
@@ -507,10 +518,11 @@ try {
     console.log(`${issue} one-time owner-approved PR #${number} receipt (${max}-line maximum); independent review required.`);
   } else if (simboxGrant) {
     console.log("RC-971 one-time owner-approved PR #393 receipt (21-line maximum); independent review required.");
-  } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant && !rc1114Grant)) {
+  } else if (size > 300 || (size > 0 && budgetProjection > limit && !rc768Grant && !rc1114Grant)) {
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
     if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && !dashboardGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
-      throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
+      const reason = size > net ? "New upstream deletions cannot offset fork growth. " : "";
+      throw new Error(reason + 'PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
     if (pullRequestsGrant) console.log("RC-1058 one-time owner-approved Pull requests receipt (1,000-line maximum); independent review required.");
     else if (rc356Once) console.log("RC-356 one-time owner-approved PR #354 receipt (300-line maximum); independent review required.");
