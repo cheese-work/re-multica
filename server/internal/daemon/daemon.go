@@ -7507,6 +7507,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
 		return nil, false
 	}
+	task.GitHubReadGrant = task.GitHubReadGrant || d.workspaceGitHubReadGrant(task.WorkspaceID)
 	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 	if err != nil {
 		taskLog.Error("local_directory: resolve resource failed", "error", err)
@@ -9752,6 +9753,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.GitHubReadGrant {
 		task.PriorWorkDir, task.PriorSessionID = "", ""
 	}
+	// Recheck before preparation in case the workspace policy changed while
+	// handleTask was waiting for the local directory lock.
+	localAssignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	if err != nil {
+		return TaskResult{}, err
+	}
 	d.registerTaskRepos(task.WorkspaceID, task.ID, task.Repos, task.GitHubReadGrant)
 	defer d.clearTaskRepoRefs(task.WorkspaceID, task.ID)
 
@@ -9959,16 +9966,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if priorRoot != "" && priorRoot != resolvedRoot {
 			defer d.markActiveEnvRoot(priorRoot)()
 		}
-	}
-
-	// Resolve any local_directory assignment here so runTask knows whether
-	// this run uses worktree mode (which may reuse a prior conversation env
-	// root without creating an empty task directory under resolvedRoot).
-	// handleTask already validated + locked the path for worker tasks; leader
-	// tasks intentionally skip the assignment.
-	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
-	if task.GitHubReadGrant {
-		localAssignment = nil
 	}
 
 	// Claim the env root HERE, in the daemon parent, and hold it for the whole
