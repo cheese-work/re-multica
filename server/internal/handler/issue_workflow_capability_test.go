@@ -2,10 +2,12 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -103,4 +105,140 @@ func TestWorkflowListCapabilityParity(t *testing.T) {
 			t.Fatal("workflow step missing from the list")
 		})
 	}
+}
+
+func TestWorkflowSetupProjectionOnDetailAndWrite(t *testing.T) {
+	seedTestCatalog(t)
+	wf := createTestWorkflow(t, "Setup projection "+workflowTestSuffix(), "in_progress", "in_review")
+	workflowOwner := createTestUserAndMember(t, "member")
+	dbfx.Exec(t, "UPDATE issue_workflow SET owner_id = $1 WHERE id = $2", workflowOwner, wf.ID)
+	agentID := seededReadyAgentID(t)
+	const instructions = "Review the draft before moving it."
+	handoff := handToAgent(agentID, instructions)
+	handoff["route_by_instructions"] = true
+	handoff["preset"] = "balanced"
+	setWorkflowHandoff(t, wf.ID, "in_review", handoff).Want(http.StatusOK)
+
+	path := "/api/issue-workflows/" + wf.ID
+	request := func(method string, body any, restricted bool) *http.Request {
+		req := withURLParam(workflowRequest(method, path, body), "id", wf.ID)
+		if restricted {
+			req.Header.Set("X-User-ID", workflowOwner)
+			req = withoutWorkflowRead(t, req)
+		}
+		return req
+	}
+	reviewStep := func(resp IssueWorkflowResponse) IssueWorkflowStepPayload {
+		t.Helper()
+		if resp.ID != wf.ID || resp.Name != wf.Name {
+			t.Fatal("response should retain workflow metadata")
+		}
+		for _, step := range resp.Steps {
+			if step.StatusKey == "in_review" {
+				return step
+			}
+		}
+		t.Fatal("response should retain the board step")
+		return IssueWorkflowStepPayload{}
+	}
+
+	var read, written, owner IssueWorkflowResponse
+	testutil.Call(t, testHandler.GetIssueWorkflow, request(http.MethodGet, nil, true)).Want(http.StatusOK).JSON(&read)
+	// The editor resends the projected steps when it saves a board edit.
+	var steps []IssueWorkflowStepPayload
+	for _, step := range read.Steps {
+		if step.StatusKey != "blocked" {
+			steps = append(steps, step)
+		}
+	}
+	testutil.Call(t, testHandler.UpdateIssueWorkflow, request(http.MethodPatch, map[string]any{
+		"description": "Updated description", "steps": steps,
+	}, true)).Want(http.StatusOK).JSON(&written)
+	for _, resp := range []IssueWorkflowResponse{read, written} {
+		step := reviewStep(resp)
+		if step.Instructions != "" || step.Handler.Type != "none" || step.Handler.ID != "" ||
+			step.RouteByInstructions != nil || step.Preset != nil {
+			t.Fatal("response should redact the workflow handoff setup")
+		}
+	}
+	// The caller can remove a plain column, but removing the review column
+	// or saving a dedicated handoff would discard setup they cannot read.
+	testutil.Call(t, testHandler.UpdateIssueWorkflow, request(http.MethodPatch, map[string]any{
+		"steps": statusSteps("in_progress"),
+	}, true)).Want(http.StatusForbidden)
+	handoffPath := path + "/handoffs/in_review"
+	clear := map[string]any{"handler": map[string]any{"type": "none"}}
+	clearReq := withURLParams(workflowRequest(http.MethodPut, handoffPath, clear), "id", wf.ID, "status", "in_review")
+	clearReq.Header.Set("X-User-ID", workflowOwner)
+	testutil.Call(t, testHandler.SetIssueWorkflowHandoff, withoutWorkflowRead(t, clearReq)).Want(http.StatusForbidden)
+
+	testutil.Call(t, testHandler.GetIssueWorkflow, request(http.MethodGet, nil, false)).Want(http.StatusOK).JSON(&owner)
+	step := reviewStep(owner)
+	if owner.Description != "Updated description" || step.Instructions != instructions ||
+		step.Handler.Type != "agent" || step.Handler.ID != agentID ||
+		step.RouteByInstructions == nil || !*step.RouteByInstructions || step.Preset == nil || *step.Preset != "balanced" {
+		t.Fatal("authorized read should retain the updated description and handoff setup")
+	}
+	for _, step := range owner.Steps {
+		if step.StatusKey == "blocked" {
+			t.Fatal("the board edit should remove the plain column")
+		}
+	}
+
+	setWorkflowHandoff(t, wf.ID, "in_review", clear).Want(http.StatusOK).JSON(&owner)
+	if step := reviewStep(owner); step.Instructions != "" || step.Handler.Type != "none" {
+		t.Fatal("an authorized edit should still be able to clear setup")
+	}
+}
+
+func withoutWorkflowRead(t *testing.T, r *http.Request) *http.Request {
+	t.Helper()
+	r = withMemberEvalCtx(t, r, requestUserID(r))
+	member, _ := ctxMember(r.Context())
+	member.Role = "test-no-workflow-read"
+	return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
+}
+
+func TestWorkflowBriefPreviewsRespectReadCapability(t *testing.T) {
+	seedTestCatalog(t)
+	const instructions = "Review the draft before moving it."
+	agentID := seededReadyAgentID(t)
+	wf := createTestWorkflow(t, "Brief projection "+workflowTestSuffix(), "in_progress", "in_review")
+	setWorkflowHandoff(t, wf.ID, "in_review", handToAgent(agentID, instructions)).Want(http.StatusOK)
+	projectID := createWorkflowTestProject(t, "Brief projection")
+	setProjectWorkflow(t, projectID, map[string]any{"workflow_id": wf.ID}).Want(http.StatusOK)
+	issueID := dbfx.Issue(t, "Preview issue", testutil.Cols{"project_id": projectID, "status": "todo"})
+
+	t.Run("workflow editor", func(t *testing.T) {
+		const draft = "Review this draft."
+		request := func() *http.Request {
+			return withURLParam(workflowRequest(http.MethodPost, "/api/issue-workflows/"+wf.ID+"/brief", map[string]any{
+				"status_key": "in_review", "handler": map[string]any{"type": "agent", "id": agentID}, "instructions": draft,
+			}), "id", wf.ID)
+		}
+		var preview struct{ Brief string }
+		testutil.Call(t, testHandler.PreviewIssueWorkflowBrief, request()).Want(http.StatusOK).JSON(&preview)
+		if !strings.Contains(preview.Brief, draft) {
+			t.Fatal("authorized preview should show the draft instructions")
+		}
+		testutil.Call(t, testHandler.PreviewIssueWorkflowBrief, withoutWorkflowRead(t, request())).Want(http.StatusForbidden)
+	})
+
+	t.Run("issue move confirmation", func(t *testing.T) {
+		request := func() *http.Request {
+			return withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/workflow-handoff?status=in_review", nil), "id", issueID)
+		}
+		var authorized, restricted WorkflowHandoffPreviewResponse
+		testutil.Call(t, testHandler.PreviewWorkflowHandoff, request()).Want(http.StatusOK).JSON(&authorized)
+		if !strings.Contains(authorized.Brief, instructions) {
+			t.Fatal("authorized preview should show the saved instructions")
+		}
+		testutil.Call(t, testHandler.PreviewWorkflowHandoff, withoutWorkflowRead(t, request())).Want(http.StatusOK).JSON(&restricted)
+		if restricted.Brief != "" {
+			t.Fatal("restricted preview should omit the handoff brief")
+		}
+		if !restricted.Handoff || restricted.ToStatus != "in_review" || restricted.HandlerID != agentID {
+			t.Fatal("restricted preview should retain the details needed to confirm the move")
+		}
+	})
 }

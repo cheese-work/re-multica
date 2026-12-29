@@ -188,13 +188,30 @@ func routesByInstructions(s issueworkflow.Step, sent *bool, prev []issueworkflow
 	return false
 }
 
-func issueWorkflowToResponse(row db.IssueWorkflow, def issueworkflow.Definition, projectIDs []string) IssueWorkflowResponse {
+func canReadWorkflowSetup(ctx context.Context, member db.Member) bool {
+	effective, ok := ctxMember(ctx)
+	if ok {
+		if effective.WorkspaceID != member.WorkspaceID || effective.UserID != member.UserID {
+			return false
+		}
+		member = effective
+	}
+	return capability.Can(member.Role, capability.WorkflowRead, capability.Resource{Visible: true, Listed: true})
+}
+
+func issueWorkflowToResponse(row db.IssueWorkflow, def issueworkflow.Definition, projectIDs []string, canReadSetup bool) IssueWorkflowResponse {
 	if projectIDs == nil {
 		projectIDs = []string{}
 	}
 	steps := make([]IssueWorkflowStepPayload, len(def.Steps))
 	for i, s := range def.Steps {
 		steps[i] = stepToPayload(s)
+		if !canReadSetup {
+			steps[i].Instructions = ""
+			steps[i].Handler = IssueWorkflowHandlerPayload{Type: "none"}
+			steps[i].RouteByInstructions = nil
+			steps[i].Preset = nil
+		}
 	}
 	return IssueWorkflowResponse{
 		ID:          uuidToString(row.ID),
@@ -303,6 +320,7 @@ func (h *Handler) ListIssueWorkflows(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list workflows")
 		return
 	}
+	canReadSetup := canReadWorkflowSetup(r.Context(), member)
 	resp := make([]IssueWorkflowResponse, 0, len(rows))
 	for _, row := range rows {
 		def, err := issueworkflow.Decode(row)
@@ -310,16 +328,7 @@ func (h *Handler) ListIssueWorkflows(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("ListIssueWorkflows decode failed", append(logger.RequestAttrs(r), "workflow_id", uuidToString(row.ID), "error", err)...)
 			continue
 		}
-		view := issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)])
-		if !capability.Can(member.Role, capability.WorkflowRead, capability.Resource{Visible: true, Listed: true}) {
-			for i := range view.Steps {
-				view.Steps[i].Instructions = ""
-				view.Steps[i].Handler = IssueWorkflowHandlerPayload{Type: "none"}
-				view.Steps[i].RouteByInstructions = nil
-				view.Steps[i].Preset = nil
-			}
-		}
-		resp = append(resp, view)
+		resp = append(resp, issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)], canReadSetup))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"workflows": resp, "total": len(resp)})
 }
@@ -330,7 +339,8 @@ func (h *Handler) GetIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
 		return
 	}
 	idUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workflow id")
@@ -342,20 +352,21 @@ func (h *Handler) GetIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "workflow not found")
 		return
 	}
-	h.writeIssueWorkflow(w, r, http.StatusOK, row)
+	h.writeIssueWorkflow(w, r, http.StatusOK, row, member)
 }
 
-func (h *Handler) writeIssueWorkflow(w http.ResponseWriter, r *http.Request, status int, row db.IssueWorkflow) {
+func (h *Handler) writeIssueWorkflow(w http.ResponseWriter, r *http.Request, status int, row db.IssueWorkflow, member db.Member) {
 	// Writes reach here after committing, so a failed access lookup lists no
 	// private project rather than failing the response.
 	visible := func(p db.Project) bool { return p.Visibility != projectaccess.VisibilityPrivate }
 	if hidden, err := h.hiddenProjects(r, uuidToString(row.WorkspaceID)); err == nil {
 		visible = func(p db.Project) bool { return hidden.CanSeeProject(p.ID) }
 	}
-	writeJSON(w, status, h.issueWorkflowResponse(r.Context(), row, visible))
+	ctx := r.Context()
+	writeJSON(w, status, h.issueWorkflowResponse(ctx, row, visible, canReadWorkflowSetup(ctx, member)))
 }
 
-func (h *Handler) issueWorkflowResponse(ctx context.Context, row db.IssueWorkflow, visible func(db.Project) bool) IssueWorkflowResponse {
+func (h *Handler) issueWorkflowResponse(ctx context.Context, row db.IssueWorkflow, visible func(db.Project) bool, canReadSetup bool) IssueWorkflowResponse {
 	def, err := issueworkflow.Decode(row)
 	if err != nil {
 		def = issueworkflow.Definition{}
@@ -368,7 +379,7 @@ func (h *Handler) issueWorkflowResponse(ctx context.Context, row db.IssueWorkflo
 	if err != nil {
 		byWorkflow = map[string][]string{}
 	}
-	return issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)])
+	return issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)], canReadSetup)
 }
 
 // NewWorkflowStatus creates a catalog status as part of a workflow write, so
@@ -655,7 +666,7 @@ func (h *Handler) CreateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		h.publishIssueStatusChanged(workspaceID, member, "created")
 	}
 	h.publishIssueWorkflowChanged(workspaceID, member, "created")
-	h.writeIssueWorkflow(w, r, http.StatusCreated, row)
+	h.writeIssueWorkflow(w, r, http.StatusCreated, row, member)
 }
 
 // mappingPlan computes which statuses issues of projectIDs are on that
@@ -734,6 +745,36 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 	return changed, cancelled, nil
 }
 
+// workflowBoardSteps keeps the stored handoffs when a board editor cannot
+// read them. A removed column would also remove its handoff.
+func workflowBoardSteps(steps, previous []issueworkflow.Step) ([]issueworkflow.Step, bool) {
+	stored := make(map[string]issueworkflow.Step, len(previous))
+	for _, step := range previous {
+		stored[step.StatusKey] = step
+	}
+	retained := make(map[string]bool, len(steps))
+	for i, step := range steps {
+		key := strings.TrimSpace(step.StatusKey)
+		if saved, ok := stored[key]; ok {
+			steps[i] = saved
+		} else {
+			steps[i] = issueworkflow.Step{StatusKey: key}
+		}
+		retained[key] = true
+	}
+	for _, step := range previous {
+		if !step.HandsOff() || retained[step.StatusKey] {
+			continue
+		}
+		if !issueworkflow.IsRequired(step.StatusKey) {
+			return nil, false
+		}
+		// Required columns remain on the board even if the client omits them.
+		steps = append(steps, step)
+	}
+	return steps, true
+}
+
 func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -800,6 +841,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	if req.Description != nil {
 		description = *req.Description
 	}
+	canReadSetup := canReadWorkflowSetup(r.Context(), member)
 	var createdStatuses []db.IssueStatus
 	if req.Steps != nil {
 		var msg string
@@ -817,6 +859,13 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to save workflow")
 			return
 		}
+		if !canReadSetup {
+			steps, ok = workflowBoardSteps(steps, currentSteps)
+			if !ok {
+				writeError(w, http.StatusForbidden, "workflow.read is required to remove a handoff")
+				return
+			}
+		}
 	}
 	name, description, steps = issueworkflow.Normalize(name, description, steps)
 	catalog, err := h.workflowStatusCatalog(ctx, qtx, wsUUID)
@@ -825,7 +874,11 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := issueworkflow.ValidateUpdate(name, description, steps, currentSteps, current.IsDefault, catalog); err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", err.Error())
+		message := "invalid workflow edit"
+		if canReadSetup {
+			message = err.Error()
+		}
+		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", message)
 		return
 	}
 	if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, steps, currentSteps); status != 0 {
@@ -904,7 +957,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		h.publishIssueStatusChanged(workspaceID, member, "created")
 	}
 	h.publishIssueWorkflowChanged(workspaceID, member, "updated")
-	h.writeIssueWorkflow(w, r, http.StatusOK, row)
+	h.writeIssueWorkflow(w, r, http.StatusOK, row, member)
 }
 
 func (h *Handler) DeleteIssueWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -1195,6 +1248,10 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if !canReadWorkflowSetup(r.Context(), member) {
+		writeError(w, http.StatusForbidden, "workflow.read is required to edit a handoff")
+		return
+	}
 	var req SetIssueWorkflowHandoffRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1278,7 +1335,7 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.publishIssueWorkflowChanged(workspaceID, member, "updated")
-	h.writeIssueWorkflow(w, r, http.StatusOK, row)
+	h.writeIssueWorkflow(w, r, http.StatusOK, row, member)
 }
 
 // saveHandoffOnProjectCopy finishes SetIssueWorkflowHandoff for a copy:
@@ -1338,7 +1395,7 @@ func (h *Handler) saveHandoffOnProjectCopy(w http.ResponseWriter, r *http.Reques
 	}
 	h.publishIssueWorkflowChanged(workspaceID, member, "created")
 	h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)
-	h.writeIssueWorkflow(w, r, http.StatusCreated, row)
+	h.writeIssueWorkflow(w, r, http.StatusCreated, row, member)
 }
 
 // projectCopyName names a workflow copied for one project, "Workflow
@@ -1383,7 +1440,12 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return
+	}
+	if !canReadWorkflowSetup(r.Context(), member) {
+		writeError(w, http.StatusForbidden, "workflow.read is required to preview a brief")
 		return
 	}
 	idUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workflow id")
@@ -1575,12 +1637,17 @@ func (h *Handler) PreviewWorkflowHandoff(w http.ResponseWriter, r *http.Request)
 	resp.Handoff = true
 	resp.HandlerType = params.AssigneeType.String
 	resp.HandlerID = uuidToString(params.AssigneeID)
-	next := issue
-	next.Status = status
-	next.ProjectID = params.ProjectID
-	next.AssigneeType = params.AssigneeType
-	next.AssigneeID = params.AssigneeID
-	resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	// Confirming a move needs the resulting assignee even when the caller
+	// cannot read the instructions that will be sent to that assignee.
+	member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(issue.WorkspaceID))
+	if err == nil && canReadWorkflowSetup(r.Context(), member) {
+		next := issue
+		next.Status = status
+		next.ProjectID = params.ProjectID
+		next.AssigneeType = params.AssigneeType
+		next.AssigneeID = params.AssigneeID
+		resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	}
 	if issue.AssigneeType != params.AssigneeType || issue.AssigneeID != params.AssigneeID {
 		for _, task := range h.assigneeActiveRuns(r.Context(), issue) {
 			started := task.StartedAt

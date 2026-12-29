@@ -271,6 +271,9 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, action *cap
 				return
 			}
 
+			if scope, ok := r.Context().Value(readVolumeWorkspaceKey{}).(*string); ok {
+				*scope = util.UUIDToString(wsUUID)
+			}
 			ctx := SetMemberContext(r.Context(), workspaceID, member)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

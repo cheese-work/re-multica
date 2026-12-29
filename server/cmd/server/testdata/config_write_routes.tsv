@@ -64,6 +64,7 @@ http	DELETE	/api/w/{slug}/mcp	protocol	*publicmcp.Service
 http	DELETE	/api/workspaces/{id}/	gated	DeleteWorkspace
 http	DELETE	/api/workspaces/{id}/dingtalk/installations/{installationId}	gated	RevokeDingTalkInstallation
 http	DELETE	/api/workspaces/{id}/dingtalk/installations/{installationId}/groups/{conversationId}	gated	ForgetDingTalkGroup
+http	DELETE	/api/workspaces/{id}/discord/installations/{installationId}	gated	RevokeDiscordInstallation
 http	DELETE	/api/workspaces/{id}/github/installations/{installationId}	gated	DeleteGitHubInstallation
 http	DELETE	/api/workspaces/{id}/invitations/{invitationId}	gated	RevokeInvitation
 http	DELETE	/api/workspaces/{id}/lark/installations/{installationId}	gated	RevokeLarkInstallation
@@ -236,6 +237,7 @@ http	POST	/api/daemon/workspaces/{workspaceId}/github/sync-prs	protocol	SyncDaem
 http	POST	/api/daemon/workspaces/{workspaceId}/issues/gc-check	protocol	BatchIssueGCCheck
 http	POST	/api/deployments/record	non-config	RecordDeployment
 http	POST	/api/dingtalk/binding/redeem	gated	RedeemDingTalkBindingToken
+http	POST	/api/discord/binding/redeem	gated	RedeemDiscordBindingToken
 http	POST	/api/doc-folders/	non-config	CreateDocFolder
 http	POST	/api/doc-folders/{id}/move	non-config	MoveDocFolder
 http	POST	/api/docs/	non-config	CreateDoc
@@ -405,6 +407,7 @@ http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	DecideCLIE
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	InspectCLIEnrollment
 http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
 http	POST	/api/workspaces/{id}/dingtalk/install/byo	gated	RegisterDingTalkBYO
+http	POST	/api/workspaces/{id}/discord/install	gated	RegisterDiscordBot
 http	POST	/api/workspaces/{id}/lark/install/begin	gated	BeginLarkInstall
 http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer

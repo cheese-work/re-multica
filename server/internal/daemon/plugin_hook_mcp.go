@@ -114,11 +114,6 @@ func newLocalMCPHandler(name, taskID string, tools []PluginHookTool, invoke plug
 // Remote MCP broker, so the two arrive at the agent through one path.
 func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
 	handler, _ := newPluginHookMCPHandler(taskID, tools, invoke, logger)
-	return serveTaskLocalMCP(lifetimeCtx, handler, logger)
-}
-
-// serveTaskLocalMCP mounts one handler on a standalone loopback listener.
-func serveTaskLocalMCP(lifetimeCtx context.Context, handler *pluginHookMCPServer, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
 	if handler == nil {
 		return nil, nil, nil
 	}

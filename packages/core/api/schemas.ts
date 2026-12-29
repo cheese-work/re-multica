@@ -80,6 +80,9 @@ import type {
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RedeemTelegramBindingTokenResponse,
+  DiscordInstallation,
+  ListDiscordInstallationsResponse,
+  RedeemDiscordBindingTokenResponse,
   GitHubConnectResponse,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
@@ -5737,6 +5740,55 @@ export const EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE: RedeemTelegramBinding
   telegram_user_id: "",
 };
 
+export const DiscordInstallationSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  agent_id: z.string().default(""),
+  bot_id: z.string().default(""),
+  bot_username: z.string().default(""),
+  installer_user_id: z.string().default(""),
+  status: z.string().default("revoked"),
+  installed_at: z.string().default(""),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+}).loose();
+
+export const EMPTY_DISCORD_INSTALLATION: DiscordInstallation = {
+  id: "",
+  workspace_id: "",
+  agent_id: "",
+  bot_id: "",
+  bot_username: "",
+  installer_user_id: "",
+  status: "revoked",
+  installed_at: "",
+  created_at: "",
+  updated_at: "",
+};
+
+export const ListDiscordInstallationsResponseSchema = z.object({
+  installations: z.array(DiscordInstallationSchema).default([]),
+  configured: z.boolean().default(false),
+  install_supported: z.boolean().optional(),
+}).loose();
+
+export const EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE: ListDiscordInstallationsResponse = {
+  installations: [],
+  configured: false,
+};
+
+export const RedeemDiscordBindingTokenResponseSchema = z.object({
+  workspace_id: z.string().default(""),
+  installation_id: z.string().default(""),
+  discord_user_id: z.string().default(""),
+}).loose();
+
+export const EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE: RedeemDiscordBindingTokenResponse = {
+  workspace_id: "",
+  installation_id: "",
+  discord_user_id: "",
+};
+
 // Skills. Introduced for `POST /api/skills/:id/refresh` (update a skill from
 // its imported source). `config` stays a loose record: the server owns the
 // `origin` provenance shape and may extend it freely.
@@ -5796,6 +5848,27 @@ export const SkillWriteReceiptSchema = z.strictObject({
   revision: z.number().int().positive(),
 });
 export type SkillWriteReceipt = z.infer<typeof SkillWriteReceiptSchema>;
+
+export const RuntimeLocalSkillImportRequestSchema = z.object({
+  id: z.string().min(1),
+  runtime_id: z.string(),
+  skill_key: z.string(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  action: z.literal("overwrite").optional().catch(undefined),
+  target_skill_id: z.string().optional(),
+  supports_conflict: z.boolean().optional(),
+  status: z.enum(["pending", "running", "completed", "conflict", "failed", "timeout"]).catch("failed"),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
+  conflict: z.object({
+    existing_skill_id: z.string().min(1),
+    existing_created_by: z.string().optional(),
+    can_overwrite: z.boolean(),
+  }).optional(),
+  error: z.string().optional(),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+});
 
 export const EMPTY_SKILL: Skill = {
   ...EMPTY_SKILL_SUMMARY,

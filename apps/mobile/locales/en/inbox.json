@@ -45,6 +45,7 @@
     "buy_runs_web": "Open Multica on the web to buy more runs."
   },
   "type": {
+    "read_volume_alert": "Anomalous read volume",
     "assigned": "Assigned",
     "subscribed": "Subscribed",
     "issue_created": "New issue",

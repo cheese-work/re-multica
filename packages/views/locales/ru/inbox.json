@@ -112,6 +112,7 @@
     "open_doc": "Открыть документ"
   },
   "types": {
+    "read_volume_alert": "Аномальный объём чтения",
     "issue_assigned": "Назначено",
     "issue_subscribed": "Подписка оформлена",
     "issue_created": "Новая задача",
