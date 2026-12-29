@@ -11,13 +11,12 @@ import {
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useModalStore } from "@multica/core/modals";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
-import { useCurrentMember } from "@multica/core/permissions";
+import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import {
   isStandaloneNewProjectWorkspace,
   useProjectsFeatureIntroSeen,
 } from "@multica/core/projects/feature-intro-store";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
-import type { MemberRole } from "@multica/core/types";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -82,11 +81,6 @@ export function isProjectsListPath(
   return normalizeRoutePath(pathname) === normalizeRoutePath(projectsPath);
 }
 
-/** Mirrors existing project creation access: owners, admins, and members. */
-export function canCreateProjectRole(role: MemberRole | null): boolean {
-  return role === "owner" || role === "admin" || role === "member";
-}
-
 const PREVIEW_AGENT_NAME = "Nova";
 const PREVIEW_DONE_COUNT = 1;
 const PREVIEW_TOTAL_COUNT = 3;
@@ -131,7 +125,9 @@ export function ProjectsFeatureIntroModal({
   const wsId = workspace?.id ?? "";
   const wsSlug = workspace?.slug ?? "";
   const standaloneNewProject = isStandaloneNewProjectWorkspace(workspace);
-  const { role, isLoading: memberLoading } = useCurrentMember(wsId);
+  const { member, isLoading: memberLoading } = useCurrentMember(wsId);
+  const isGuest = useIsGuest(wsId);
+  const canCreateProject = !!member && !isGuest;
   const { userId, seen, markSeen } = useProjectsFeatureIntroSeen();
   const navigation = useOptionalNavigation();
 
@@ -147,8 +143,7 @@ export function ProjectsFeatureIntroModal({
     Boolean(wsId) &&
     Boolean(userId) &&
     !memberLoading &&
-    role !== null &&
-    role !== "guest" &&
+    canCreateProject &&
     !seen;
 
   const blocked = surveyPending || otherSessionDialogOpen || modalOpen;
@@ -158,7 +153,6 @@ export function ProjectsFeatureIntroModal({
     navigation?.pathname,
     projectsPath,
   );
-  const canCreateProject = canCreateProjectRole(role);
   const livePrimaryAction: ProjectsFeatureIntroPrimaryAction = onProjectsListPage
     ? canCreateProject
       ? "create"

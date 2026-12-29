@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// PR delivery classes describe the evidence an issue needs after its PR merges.
+const (
+	PRDeliveryNone     = "none"
+	PRDeliveryPipeline = "pipeline"
+	PRDeliveryLive     = "live"
+)
+
 const (
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
 	DaemonCapabilityCoalescedCommentsV1 = "coalesced-comments-v1"

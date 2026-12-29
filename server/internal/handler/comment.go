@@ -25,7 +25,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
-	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
@@ -3480,7 +3479,7 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 // on every one of them.
 func (h *Handler) implicitRefusalTargets(ctx context.Context, issue db.Issue, agentID pgtype.UUID, source commentAgentTriggerSource, memberID string) []commentMentionTarget {
 	member, err := h.getWorkspaceMember(ctx, memberID, uuidToString(issue.WorkspaceID))
-	if err != nil || projectaccess.IsGuestRole(member.Role) {
+	if err != nil || !capability.Can(member.Role, capability.AgentRun, capability.Resource{Visible: true, Listed: true}) {
 		return nil
 	}
 	return []commentMentionTarget{{

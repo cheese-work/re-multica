@@ -16,7 +16,6 @@ import {
   PROJECTS_FEATURE_INTRO_RETRY_MS,
   ProjectsFeatureIntroDialog,
   ProjectsFeatureIntroModal,
-  canCreateProjectRole,
   isProjectsListPath,
 } from "./projects-feature-intro-modal";
 
@@ -60,9 +59,10 @@ vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({
     userId: h.auth.getState().user?.id ?? null,
     role: h.role,
-    member: null,
+    member: h.role ? { role: h.role } : null,
     isLoading: h.memberLoading,
   }),
+  useIsGuest: () => h.role === "guest",
 }));
 
 const USER_A = {
@@ -203,13 +203,6 @@ describe("ProjectsFeatureIntroModal helpers", () => {
     expect(isProjectsListPath("", projectsPath)).toBe(false);
   });
 
-  it("enforces existing project creation role permissions", () => {
-    expect(canCreateProjectRole("owner")).toBe(true);
-    expect(canCreateProjectRole("admin")).toBe(true);
-    expect(canCreateProjectRole("member")).toBe(true);
-    expect(canCreateProjectRole("guest")).toBe(false);
-    expect(canCreateProjectRole(null)).toBe(false);
-  });
 });
 
 describe("ProjectsFeatureIntroModal", () => {

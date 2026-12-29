@@ -651,7 +651,7 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentIssues) {
 				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentIssues, filteredQuery[commentCTEStart:])
 			}
-			if strings.Count(filteredQuery, wantCommentExists) != 3 {
+			if strings.Count(filteredQuery, wantCommentIssues) != 3 {
 				t.Fatalf("project and terminal-status filters should cover the probe, broad scan and final projection:\n%s", filteredQuery)
 			}
 

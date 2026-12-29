@@ -420,7 +420,11 @@ func TestPartialCloneIsolatedCheckoutUncachedCommitFetchesCleanly(t *testing.T) 
 		t.Fatalf("bare refs/remotes/origin/main = %s, want %s after fetching uncached commit", got, newSHA)
 	}
 
-	// Cached commit on a partial clone should still skip remote refresh when offline.
+	// Cached commits skip network refresh only on Git with a no-lazy-fetch probe.
+	if err := exec.Command("git", "--no-lazy-fetch", "--version").Run(); err != nil {
+		t.Log("Git lacks --no-lazy-fetch; the offline optimization is disabled")
+		return
+	}
 	if err := os.Rename(dir, dir+"-offline"); err != nil {
 		t.Fatal(err)
 	}

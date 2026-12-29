@@ -937,12 +937,8 @@ func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.R
 	if att.DocID.Valid {
 		resp.URL = resp.DownloadURL
 		resp.MarkdownURL = resp.DownloadURL
-		resp.DownloadURL = h.docAttachmentCapability(r, att, false)
-		resp.AttachmentDownloadURL = h.docAttachmentCapability(r, att, true)
-		writeJSON(w, 200, resp)
-		return
 	}
-	if projectChat {
+	if att.DocID.Valid || projectChat {
 		// Project-chat attachments never emit direct CloudFront/S3 presigned
 		// storage URLs: every download and native preview routes through an
 		// actor-bound proxy capability whose redemption re-verifies live

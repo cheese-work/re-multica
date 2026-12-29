@@ -298,22 +298,25 @@ func (h *Handler) DownloadAttachmentWithCapability(w http.ResponseWriter, r *htt
 		return
 	}
 	if att.DocID.Valid {
-		if query.Get("doc_user") == "" && query.Get("doc_task") == "" {
+		if !hasActor {
+			actorUserID, actorTaskID = query.Get("doc_user"), query.Get("doc_task")
+			hasActor = actorUserID != "" || actorTaskID != ""
+		}
+		if !hasActor {
 			writeError(w, 404, "attachment not found")
 			return
 		}
 		// Use a separate request so callers cannot inject authenticated actor headers.
 		actor := r.Clone(r.Context())
 		actor.Header = make(http.Header)
-		actor.Header.Set("X-User-ID", query.Get("doc_user"))
-		if query.Get("doc_task") != "" {
+		actor.Header.Set("X-User-ID", actorUserID)
+		if actorTaskID != "" {
 			actor.Header.Set("X-Actor-Source", "task_token")
-			actor.Header.Set("X-Task-ID", query.Get("doc_task"))
+			actor.Header.Set("X-Task-ID", actorTaskID)
 		}
 		if !h.requireAttachmentVisible(w, actor, uuidToString(att.WorkspaceID), att) {
 			return
 		}
-		actorUserID, actorTaskID, hasActor = query.Get("doc_user"), query.Get("doc_task"), true
 	}
 	projectChat, err := h.isProjectMainChatAttachment(r.Context(), att)
 	if err != nil {
@@ -358,26 +361,10 @@ func (h *Handler) DownloadAttachmentWithCapability(w http.ResponseWriter, r *htt
 	h.proxyAttachmentDownload(w, r, att, h.Storage.KeyFromURL(att.Url), intent == attachmentCapabilityDownloadIntent)
 }
 
-// A doc capability names the authenticated human or run and rechecks current access.
+// docCapabilityIntent verifies Docs links minted before actor capabilities were shared.
 func docCapabilityIntent(intent string, query url.Values) string {
 	if query.Get("doc_user") == "" && query.Get("doc_task") == "" {
 		return intent
 	}
 	return intent + "|doc_user:" + query.Get("doc_user") + "|doc_task:" + query.Get("doc_task")
-}
-
-func (h *Handler) docAttachmentCapability(r *http.Request, att db.Attachment, download bool) string {
-	query := url.Values{"doc_user": {requestUserID(r)}}
-	if isTaskTokenRequest(r) {
-		query.Set("doc_task", r.Header.Get("X-Task-ID"))
-	}
-	intent := ""
-	if download {
-		intent = attachmentCapabilityDownloadIntent
-		query.Set("dl", "1")
-	}
-	exp := time.Now().Add(attachmentCapabilityTTL).Unix()
-	query.Set("exp", strconv.FormatInt(exp, 10))
-	query.Set("sig", signAttachmentCapabilityIntent(uuidToString(att.ID), exp, docCapabilityIntent(intent, query)))
-	return "/api/attachments/" + uuidToString(att.ID) + "/signed-download?" + query.Encode()
 }

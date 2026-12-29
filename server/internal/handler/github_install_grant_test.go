@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -50,7 +51,7 @@ func confirmGitHubGrant(t *testing.T, workspaceID, userID, grant string, install
 	t.Helper()
 	router := chi.NewRouter()
 	router.Route("/api/workspaces/{id}", func(r chi.Router) {
-		r.Use(middleware.RequireWorkspaceRoleFromURL(testHandler.Queries, "id", "owner", "admin"))
+		r.Use(middleware.RequireWorkspaceCapabilityFromURL(testHandler.Queries, "id", capability.RepositoryManage))
 		r.Use(RequireHumanActor)
 		r.Post("/github/installations", testHandler.BindGitHubInstallation)
 	})

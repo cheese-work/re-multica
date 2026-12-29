@@ -1575,7 +1575,9 @@ func (h *Handler) ListAgentNames(w http.ResponseWriter, r *http.Request) {
 	}
 	names := []AgentNameResponse{}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-	if actorType != "member" || roleAllowed(member.Role, "owner", "admin") || projectaccess.IsGuestRole(member.Role) {
+	resource := capability.Resource{Visible: true, Listed: true}
+	if actorType != "member" || capability.Can(member.Role, capability.AgentReadAny, resource) ||
+		!capability.Can(member.Role, capability.WorkspaceReadFull, resource) {
 		writeJSON(w, http.StatusOK, names)
 		return
 	}
@@ -1585,15 +1587,14 @@ func (h *Handler) ListAgentNames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agents := agentAccessFromUserRows(access)
-	canReadAll := capability.Can(member.Role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true})
-	targets, ok := h.loadVisibilityTargets(r.Context(), agents, actorID, canReadAll)
+	targets, ok := h.loadVisibilityTargets(r.Context(), agents, actorID, false)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "failed to list agent names")
 		return
 	}
 	var unlisted []pgtype.UUID
 	for _, a := range agents {
-		if !memberAllowedToViewAgentAccess(a, targets[uuidToString(a.ID)], actorID, canReadAll) {
+		if !memberAllowedToViewAgentAccess(a, targets[uuidToString(a.ID)], actorID, false) {
 			unlisted = append(unlisted, a.ID)
 		}
 	}

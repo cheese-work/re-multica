@@ -125,10 +125,23 @@ func TestRoleBaseline(t *testing.T) {
 // labels are free text. The realtime membership query projects the role
 // for the capability check in Go.
 var roleDataLines = map[string]string{
-	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
-	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
-	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
-	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// These literals identify who authored an event or uploaded content.
+	"server/internal/handler/github_install_grant.go": `h.publish(protocol.EventGitHubInstallationCreated, workspaceID, "member", userID, map[string]any{`,
+	"server/internal/handler/account_suspension.go":   `h.publish(protocol.EventAccountSuspended, "", "member", userID, map[string]any{`,
+	"server/pkg/db/queries/storage_cleanup.sql":       `UNION SELECT a.uploader_id FROM attachment a WHERE a.id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND a.uploader_type = 'member'`,
+	"server/pkg/db/queries/supplement.sql":            `'member', c.author_id, c.author_id`,
+	"server/internal/handler/project_workbench.go":    `if row.Role == "assistant" {`,
+	// An invite carries the assigned role as data. The handler checks the already
+	// authorized actor's membership under its row lock before writing the link.
+	"server/pkg/db/queries/share_link.sql": `INSERT INTO workspace_share_link (workspace_id, code, code_sealed, code_hash, created_by, role, expires_at, max_uses)
+VALUES (@workspace_id, @code, @code_sealed, @code_hash, @created_by, @role, @expires_at, @max_uses)`,
+	"server/internal/handler/share_link.go": `if _, err := lockMemberRole(r.Context(), qtx, requester.ID, requester.Role); err != nil {
+if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errMemberRoleChanged) {`,
+	"packages/views/settings/components/members-tab.tsx": `role: shareLinkRole,`,
+	"server/internal/middleware/workspace.go":            "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
+	"server/internal/modelconnection/proxy.go":           anthropicMessageField,
+	"server/pkg/db/queries/member.sql":                   "SELECT m.user_id, m.workspace_id, m.role",
+	"server/internal/handler/workspace_setup_plan.go":    "COALESCE(sm.role,'') FROM (",
 	// Inbox queries apply capability.BuiltInGrantees to the current database
 	// snapshot. The bound sets come from Go's policy, including after demotion.
 	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
