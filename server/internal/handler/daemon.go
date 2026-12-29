@@ -36,6 +36,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -5861,6 +5862,15 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 			DispatchedAt: pgtype.Timestamptz{Time: generation, Valid: true},
 		}
 	}
+	selected, selectionErr := h.ModelConnections.Selected(r.Context(), parseUUID(workspaceID), startTask.RuntimeID)
+	if selectionErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "model connection selection unavailable")
+		return
+	}
+	if selected && (legacy || !slices.Contains(req.Capabilities, modelconnection.Capability)) {
+		writeError(w, http.StatusPreconditionFailed, "this runtime requires daemon support for model leases")
+		return
+	}
 	// Check the requested generation before a cleanup guard can mutate a claim.
 	waiting, waitErr := h.Queries.TaskWaitingForProcessCleanup(r.Context(), startTask.ID)
 	if waitErr != nil {
@@ -5945,6 +5955,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	resp := taskToResponse(*task, workspaceID)
 	// Also true for a replayed start: the first one published it.
 	resp.StartProgressPublished = true
+	resp.ModelConnection = selected
 	var result struct {
 		ProcessCleanupCapability string `json:"process_cleanup_capability"`
 	}

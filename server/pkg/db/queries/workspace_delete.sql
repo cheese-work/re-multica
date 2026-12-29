@@ -236,6 +236,12 @@ batch AS MATERIALIZED (
 deleted_task_usage AS (
     DELETE FROM task_usage WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_model_run_leases AS (
+    DELETE FROM model_run_lease WHERE task_id IN (SELECT id FROM batch)
+),
+deleted_model_run_budgets AS (
+    DELETE FROM model_run_budget WHERE run_id IN (SELECT id FROM batch)
+),
 deleted_task_messages AS (
     DELETE FROM task_message WHERE task_id IN (SELECT id FROM batch)
 ),
