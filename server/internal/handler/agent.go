@@ -1391,7 +1391,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var skillMap map[string][]AgentSkillSummary
-	if skillReadAllowed(member.Role) {
+	if capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
 		skillMap, err = h.listAgentSkillSummaries(r, member.WorkspaceID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to load agent skills")

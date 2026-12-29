@@ -366,16 +366,17 @@ func (h *Handler) agentRunSkillViewer(ctx context.Context, workspaceID pgtype.UU
 	return v, nil
 }
 
-func skillReadAllowed(role string) bool {
-	return capability.Can(role, capability.SkillRead, capability.Resource{Visible: true, Listed: true})
-}
-
 func (h *Handler) canReadSkillSetup(r *http.Request, workspaceID pgtype.UUID) bool {
-	if member, ok := ctxMember(r.Context()); ok {
-		return member.WorkspaceID == workspaceID && skillReadAllowed(member.Role)
+	member, ok := ctxMember(r.Context())
+	if !ok {
+		var err error
+		member, err = h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
+		if err != nil {
+			return false
+		}
 	}
-	member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
-	return err == nil && skillReadAllowed(member.Role)
+	return member.WorkspaceID == workspaceID &&
+		capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true})
 }
 
 // RequireSkillRead uses the effective membership resolved by the workspace
@@ -383,7 +384,7 @@ func (h *Handler) canReadSkillSetup(r *http.Request, workspaceID pgtype.UUID) bo
 func RequireSkillRead(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		member, ok := ctxMember(r.Context())
-		if !ok || !skillReadAllowed(member.Role) {
+		if !ok || !capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
 			writeSkillAccessDenied(w)
 			return
 		}
