@@ -21,6 +21,9 @@ var ghCmd = &cobra.Command{
 		if err := checkManagedGH(args, os.Getenv); err != nil {
 			return err
 		}
+		if err := checkManagedGHReady(args, "gh"); err != nil {
+			return err
+		}
 		if code := agent.RunManagedGH(args); code != 0 {
 			return &childExitError{code: code}
 		}

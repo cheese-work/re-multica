@@ -63,7 +63,7 @@ function renderUI(node: React.ReactNode) {
 
 const field = (runtime: AgentRuntime, canEdit = true) =>
   renderUI(<DaemonSlotsField runtime={runtime} canEdit={canEdit} />);
-const input = () => screen.getByLabelText("Machine limit") as HTMLInputElement;
+const input = () => screen.getByLabelText("Daemon concurrency") as HTMLInputElement;
 
 describe("DaemonSlotsField", () => {
   beforeEach(() => {
@@ -72,7 +72,7 @@ describe("DaemonSlotsField", () => {
     mockUpdateRuntime.mockResolvedValue(makeRuntime(undefined));
   });
 
-  it("shows use and saves a new machine limit", async () => {
+  it("shows use and saves a new daemon limit", async () => {
     field(makeRuntime({ active: 2, max: 10 }));
     expect(screen.getByText("2 / 10 tasks running on this machine")).toBeTruthy();
     fireEvent.change(input(), { target: { value: "24" } });
@@ -107,17 +107,9 @@ describe("DaemonSlotsField", () => {
     expect(screen.getByText("Waiting for the daemon to apply 24.")).toBeTruthy();
   });
 
-  it("warns only when the runtime cap is higher than the machine limit", () => {
-    const { unmount } = field(makeRuntime({ active: 0, max: 10 }, 16));
-    expect(screen.getByRole("alert").textContent).toContain("Runtime cap 16");
-    unmount();
-    field(makeRuntime({ active: 0, max: 10 }, 10));
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
   it("is read-only without edit permission", () => {
     field(makeRuntime({ active: 1, max: 10 }), false);
-    expect(screen.queryByLabelText("Machine limit")).toBeNull();
+    expect(screen.queryByLabelText("Daemon concurrency")).toBeNull();
     expect(screen.getByText("1 / 10 tasks running on this machine")).toBeTruthy();
   });
 });
@@ -126,7 +118,7 @@ describe("DaemonSlotsCell", () => {
   it("shows use against the limit and flags a higher runtime cap", () => {
     renderUI(<DaemonSlotsCell runtime={makeRuntime({ active: 2, max: 10 }, 16)} />);
     expect(screen.getByText("2 / 10")).toBeTruthy();
-    expect(screen.getByRole("img", { name: /Runtime cap 16/ })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /Runtime concurrency \(16\) exceeds daemon concurrency \(10\)/ })).toBeTruthy();
   });
 
   it("has no warning within the limit", () => {

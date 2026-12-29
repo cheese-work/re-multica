@@ -267,7 +267,7 @@ func TestWithdrawalKeepsAChangeMadeAfterTheAnswer(t *testing.T) {
 
 			var again parkedAgain
 			answer := db.Comment{ID: parseUUID(answered.Answer.ID)}
-			if err := testHandler.withdrawQuestionAnswer(ctx, restored, questionAgent(t, f.agentID), answer, reparkGuard(ctx, restored, &again)); err != nil {
+			if _, err := testHandler.withdrawQuestionAnswer(ctx, restored, questionAgent(t, f.agentID), answer, reparkGuard(ctx, restored, &again)); err != nil {
 				t.Fatalf("withdraw: %v", err)
 			}
 			if got := issueStatusOf(t, f.issueID); got != tc.want {
