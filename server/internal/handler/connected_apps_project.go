@@ -13,6 +13,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+const connectorProjectNotFound = "connector project not found"
+
 func (h *Handler) ConnectorProject(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
@@ -35,7 +37,7 @@ func (h *Handler) ConnectorProject(w http.ResponseWriter, r *http.Request) {
 	}
 	app, found := h.ConnectedApps.RemoteApp(chi.URLParam(r, "slug"))
 	if !found || !app.CanLinkProject() || !app.ServesWorkspace(workspaceID) {
-		writeError(w, http.StatusNotFound, "connector not found")
+		writeError(w, http.StatusNotFound, connectorProjectNotFound)
 		return
 	}
 	ctx := r.Context()
@@ -113,13 +115,13 @@ func (h *Handler) canManageConnectorProject(w http.ResponseWriter, r *http.Reque
 	project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: workspace})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		writeError(w, http.StatusNotFound, "project not found")
+		writeError(w, http.StatusNotFound, connectorProjectNotFound)
 		return false
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "could not read project")
 		return false
 	}
-	if !h.requireProjectVisible(w, r, uuidToString(workspace), projectID, http.StatusNotFound, "project not found") ||
+	if !h.requireProjectVisible(w, r, uuidToString(workspace), projectID, http.StatusNotFound, connectorProjectNotFound) ||
 		!h.requireProjectAccessManager(w, r, member, project, "project management is required") {
 		return false
 	}

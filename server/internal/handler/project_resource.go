@@ -560,9 +560,11 @@ func (h *Handler) ListProjectResources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list project resources")
 		return
 	}
-	resp := make([]ProjectResourceResponse, len(resources))
-	for i, res := range resources {
-		resp[i] = projectResourceToResponse(res)
+	resp := make([]ProjectResourceResponse, 0, len(resources))
+	for _, res := range resources {
+		if res.ResourceType != "connector" {
+			resp = append(resp, projectResourceToResponse(res))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"resources": resp, "total": len(resp)})
 }

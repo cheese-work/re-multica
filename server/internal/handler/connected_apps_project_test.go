@@ -107,6 +107,15 @@ func TestConnectorProject_Management(t *testing.T) {
 	genericReq := withURLParams(appsReqAs(t, testUserID, http.MethodDelete, "/api/projects/"+project+"/resources", nil),
 		"id", project, "resourceId", uuidToString(links[0].ID))
 	testutil.Call(t, f.h.DeleteProjectResource, genericReq).Want(http.StatusNotFound)
+	listReq := withURLParam(appsReqAs(t, testUserID, http.MethodGet, "/api/projects/"+project+"/resources", nil),
+		"id", project)
+	var resources struct {
+		Resources []ProjectResourceResponse `json:"resources"`
+	}
+	testutil.Call(t, f.h.ListProjectResources, listReq).Want(http.StatusOK).JSON(&resources)
+	if len(resources.Resources) != 0 {
+		t.Fatalf("connector link appeared in project resources: %v", resources.Resources)
+	}
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
 		testutil.Call(t, f.h.ConnectorProject, connectorProjectRequest(t, testUserID, method, slug, other, true)).Want(http.StatusConflict)
 	}

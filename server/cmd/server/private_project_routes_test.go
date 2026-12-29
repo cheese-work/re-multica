@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -40,6 +41,7 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // caller's own, like a notification. Every route declaring one of these is
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
+	"project/{projectId}":              func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
@@ -73,7 +75,10 @@ type outsideProjectParam struct {
 // routeParamsOutsideProjects lists every other route parameter with the reason
 // it cannot name a private project's object. A route declaring only these is
 // not probed.
+const privateRouteConnectorSlug = "sub2api"
+
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
+	"connectors/{slug}":              {why: "a workspace connector slug; only the link lookup resolves a project from it", value: func(*privateRouteFixture) string { return privateRouteConnectorSlug }},
 	"setups/{setupID}":               {why: "an owner-scoped workspace setup receipt, not a project object"},
 	"workspaces/{id}":                {why: "the workspace itself"},
 	"members/{memberId}":             {why: "a workspace membership"},
@@ -171,6 +176,15 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"GET /api/apps/connectors/{slug}/project": {params: map[string]privateRouteResolver{
+		"connectors/{slug}": func(f *privateRouteFixture, _ string) string { return f.connectorLink() },
+	}},
+	"DELETE /api/apps/connectors/{slug}/project/{projectId}": {params: map[string]privateRouteResolver{
+		"project/{projectId}": func(f *privateRouteFixture, _ string) string {
+			f.connectorLink()
+			return f.projectID
+		},
+	}},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},
@@ -355,6 +369,16 @@ func (f *privateRouteFixture) projectResource() string {
 	})
 }
 
+func (f *privateRouteFixture) connectorLink() string {
+	return f.once("connectorLink", func() string {
+		f.fx.Insert(f.t, "project_resource", dbfx.Cols{
+			"project_id": f.projectID, "workspace_id": f.fx.WorkspaceID, "resource_type": "connector",
+			"resource_ref": dbfx.Raw(`'{"slug":"sub2api"}'::jsonb`),
+		})
+		return privateRouteConnectorSlug
+	})
+}
+
 func (f *privateRouteFixture) projectView() string {
 	return f.once("projectView", func() string {
 		return f.fx.Insert(f.t, "issue_view", dbfx.Cols{
@@ -508,7 +532,15 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
+	t.Setenv("MULTICA_APPS_SECRET_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("MULTICA_APPS_SECRET_KEY_PREVIOUS", "")
+	t.Setenv("MULTICA_SUB2API_URL", "https://sub2api.example.test")
+	t.Setenv("MULTICA_SUB2API_READ_KEY", "fixture-key")
+	t.Setenv("MULTICA_SUB2API_WORKSPACE_ID", fx.WorkspaceID)
+	t.Setenv("COMPOSIO_API_KEY", "")
+	t.Setenv("COMPOSIO_CALLBACK_BASE_URL", "https://multica.example.test")
 	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set(featureflags.ComposioMCPApps, featureflag.Rule{Default: true})
 	flagProvider.Set(featureflags.MulticaV1, featureflag.Rule{
 		Default: false,
 		AllowBy: "workspace_id",
@@ -607,7 +639,9 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		scoped := false
 		for _, p := range params {
 			usedParams[p.key()] = true
-			if _, ok := projectScopedRouteParams[p.key()]; ok {
+			if _, ok := privateProjectRouteRequests[key].params[p.key()]; ok {
+				scoped = true
+			} else if _, ok := projectScopedRouteParams[p.key()]; ok {
 				scoped = true
 			} else if _, ok := routeParamsOutsideProjects[p.key()]; !ok {
 				t.Errorf("%s declares %s: add it to projectScopedRouteParams with a fixture object if it can name an object inside a project, or to routeParamsOutsideProjects with the reason it cannot", key, p.key())
