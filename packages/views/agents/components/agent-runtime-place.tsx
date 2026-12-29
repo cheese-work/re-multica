@@ -228,6 +228,7 @@ export function AgentRuntimePicker({
     close();
     void apply(picked.to, clearArgs);
   };
+  const customArgs = agent.custom_args ?? [];
   // An order that failed to load may exist, so that asks too.
   const holds = order ? order.entries.length > 0 && !order.held : isError;
   return (
@@ -240,7 +241,7 @@ export function AgentRuntimePicker({
           if (id === agent.runtime_id) return;
           const fromProvider = props.runtimes.find((runtime) => runtime.id === agent.runtime_id)?.provider;
           const toProvider = props.runtimes.find((runtime) => runtime.id === id)?.provider;
-          const warnAboutArgs = !!agent.custom_args?.length && fromProvider !== toProvider;
+          const warnAboutArgs = customArgs.length > 0 && fromProvider !== toProvider;
           if (holds || warnAboutArgs) {
             setPicked({ from: agent.runtime_id, to: id, holds, warnAboutArgs, open: true });
           } else {
@@ -261,12 +262,28 @@ export function AgentRuntimePicker({
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {canEdit && picked?.warnAboutArgs && customArgs.length > 0 && (
+            <div
+              role="region"
+              aria-label={t(($) => $.tab_body.custom_args.arguments_label)}
+              tabIndex={0}
+              className="max-h-32 overflow-y-auto overscroll-contain rounded-md bg-muted px-3 py-2"
+            >
+              <ol className="list-decimal space-y-1 ps-5 text-caption">
+                {customArgs.map((arg, index) => (
+                  <li key={index}>
+                    <code className="whitespace-pre-wrap break-all font-mono" translate="no">{arg}</code>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
           <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel>{t(($) => $.inspector.cancel)}</AlertDialogCancel>
             {picked?.warnAboutArgs ? (
               <>
-                <Button variant="outline" onClick={() => confirm()}>{t(($) => $.runtime_order.place.keep_args)}</Button>
-                <Button onClick={() => confirm(true)}>{t(($) => $.runtime_order.place.clear_args)}</Button>
+                <Button variant="outline" onClick={() => confirm()}>{t(($) => $.runtime_order.place.switch_keep_args)}</Button>
+                <Button onClick={() => confirm(true)}>{t(($) => $.runtime_order.place.switch_clear_args)}</Button>
               </>
             ) : (
               <Button onClick={() => confirm()}>{t(($) => $.runtime_order.place.confirm)}</Button>

@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { runtimePlace, type RuntimeOrder } from "@multica/core/agents/runtime-order";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -130,16 +130,46 @@ describe("AgentRuntimePicker", () => {
     expect(onChange).toHaveBeenCalledWith("rt-b");
   });
 
+  it("lists the saved arguments as supplied to the settings, including masks", async () => {
+    const current = order({
+      entries: [entry("rt-a"), { ...entry("rt-b"), custom_args: ["--backup-only"] }],
+    });
+    const customArgs = ["--token", "****", "--label", "<sample> with spaces", "--label"];
+    await pick(current, customArgs, "codex");
+    const dialog = await screen.findByRole("alertdialog");
+    const items = within(dialog).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual(customArgs);
+    expect(dialog).not.toHaveTextContent("--backup-only");
+  });
+
+  it("keeps arguments out of the runtime picker for viewers who cannot change it", () => {
+    show(
+      <AgentRuntimePicker
+        agent={{ ...agent, custom_args: ["--sample"] }}
+        canEdit={false}
+        runtimes={runtimes}
+        members={[]}
+        currentUserId={null}
+        onChange={vi.fn()}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "pick" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("--sample")).not.toBeInTheDocument();
+    expect(api.getAgentRuntimeOrder).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ["Keep arguments", ["rt-b"]],
-    ["Clear arguments", ["rt-b", []]],
+    ["Switch and keep", ["rt-b"]],
+    ["Switch and clear", ["rt-b", []]],
     ["Cancel", null],
   ] as const)("waits for %s when moving to a different provider with custom arguments", async (choice, args) => {
     const onChange = await pick(order({ entries: [] }), ["--token", "****"], "codex");
     expect(onChange).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("may not work");
-    expect(dialog).not.toHaveTextContent("****");
     fireEvent.click(screen.getByRole("button", { name: choice }));
     expect(onChange.mock.calls).toEqual(args ? [args] : []);
   });
