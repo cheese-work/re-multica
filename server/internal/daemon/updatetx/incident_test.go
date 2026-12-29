@@ -82,8 +82,10 @@ func TestRecoverIgnoresCancellation(t *testing.T) {
 type ackingSupervisor struct{ ack Ack }
 
 func (ackingSupervisor) Preflight(context.Context) error { return nil }
-func (ackingSupervisor) Stop(context.Context) error      { return nil }
-func (ackingSupervisor) Start(context.Context) error     { return nil }
+
+func (ackingSupervisor) Drain(context.Context, string) error { return nil }
+func (ackingSupervisor) Stop(context.Context) error          { return nil }
+func (ackingSupervisor) Start(context.Context) error         { return nil }
 func (s ackingSupervisor) Healthy(ctx context.Context, _ string) (Ack, error) {
 	return s.ack, ctx.Err()
 }
@@ -126,7 +128,7 @@ func TestRunDoesNotHideAFailedJournalClear(t *testing.T) {
 		Alert:      func(context.Context, Incident) error { return nil },
 		Quarantine: func(string) error { return nil }},
 		Attempt{ID: "a1", Staged: path("staged"), SHA256: sha})
-	if busy.looks != 2 || err == nil || errors.Is(err, ErrNotIdle) {
+	if busy.looks != 1 || err == nil || errors.Is(err, ErrNotIdle) {
 		t.Fatalf("Run = %v", err)
 	}
 }
@@ -137,10 +139,8 @@ type busyOnSecondLook struct {
 	looks   int
 }
 
-func (b *busyOnSecondLook) Preflight(context.Context) error {
-	if b.looks++; b.looks == 1 {
-		return nil
-	}
+func (b *busyOnSecondLook) Drain(context.Context, string) error {
+	b.looks++
 	if err := os.Chmod(b.journal, 0o500); err != nil { // the journal cannot be removed
 		return err
 	}

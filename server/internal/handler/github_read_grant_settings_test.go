@@ -14,16 +14,23 @@ func TestGitHubReadGrantGenericSettings(t *testing.T) {
 	dbfx.Member(t, wsID, testUserID, "owner")
 	dbfx.Exec(t, `UPDATE workspace SET settings = '{"github_read_grants":{"revision":1,"enabled":true}}' WHERE id=$1`, wsID)
 
-	patch := func(settings map[string]any) int {
-		r := withURLParam(newRequest(http.MethodPatch, "/api/workspaces/"+wsID, map[string]any{"settings": settings}), "id", wsID)
+	patch := func(body map[string]any) int {
+		r := withURLParam(newRequest(http.MethodPatch, "/api/workspaces/"+wsID, body), "id", wsID)
 		w := httptest.NewRecorder()
 		testHandler.UpdateWorkspace(w, r)
 		return w.Code
 	}
-	if status := patch(map[string]any{"github_read_grants": nil}); status != http.StatusForbidden {
+	if status := patch(map[string]any{"settings": map[string]any{"github_read_grants": nil}}); status != http.StatusForbidden {
 		t.Errorf("generic policy change: HTTP %d, want 403", status)
 	}
-	if status := patch(map[string]any{"github_pr_sidebar_enabled": false}); status != http.StatusOK {
+	if status := patch(map[string]any{
+		"settings": map[string]any{
+			"github_pr_sidebar_enabled": false,
+			"transition_evidence_gate":  map[string]any{"acceptance_statuses": []string{"done"}},
+		},
+		"transition_evidence_gate":       map[string]any{"enabled": true, "repository": "example/repo"},
+		"runtime_capacity_spill_observe": false,
+	}); status != http.StatusOK {
 		t.Fatalf("unrelated settings: HTTP %d, want 200", status)
 	}
 	ws, err := testHandler.Queries.GetWorkspace(t.Context(), parseUUID(wsID))
@@ -34,6 +41,17 @@ func TestGitHubReadGrantGenericSettings(t *testing.T) {
 	if err := json.Unmarshal(ws.Settings, &settings); err != nil ||
 		len(settings["github_read_grants"]) == 0 || string(settings["github_pr_sidebar_enabled"]) != "false" {
 		t.Fatal("generic settings update must preserve the grant alongside the other edit")
+	}
+	var gate struct {
+		Enabled            bool     `json:"enabled"`
+		Repository         string   `json:"repository"`
+		AcceptanceStatuses []string `json:"acceptance_statuses"`
+	}
+	if err := json.Unmarshal(settings["transition_evidence_gate"], &gate); err != nil ||
+		!gate.Enabled || gate.Repository != "example/repo" ||
+		len(gate.AcceptanceStatuses) != 1 || gate.AcceptanceStatuses[0] != "done" ||
+		string(settings["runtime_capacity_spill_observe"]) != "false" {
+		t.Fatalf("generic settings update lost a targeted patch: %s", ws.Settings)
 	}
 }
 

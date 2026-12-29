@@ -550,8 +550,8 @@
       "save_failed_toast": "保存自定义参数失败"
     },
     "mcp_config": {
-      "managed_title": "由 Multica 管理",
-      "managed_empty": "暂无由 Multica 管理的 MCP 服务器。",
+      "managed_title": "旧版 MCP 服务器",
+      "legacy_hint": "要在运行中使用这些服务器，请将它们添加到工作区库并分配给智能体。",
       "add_action": "添加 MCP 服务器",
       "agent_disabled_badge": "已对该智能体关闭",
       "runtime_disabled_badge": "已在运行时中关闭",
@@ -1196,7 +1196,7 @@
     "now": "现在",
     "handoff": "{{time}} 交接",
     "no_note": "{{name}} 没有留下交接说明。",
-    "empty": "本次运行没有使用 Skill、工具或插件。",
+    "empty": "没有可显示的 Skill、工具或插件使用记录。",
     "not_started": "本次运行尚未开始",
     "not_found": "找不到这次运行",
     "not_found_hint": "它可能已不存在，或者你无权访问它的任务。",

@@ -110,11 +110,11 @@ func TestRequestDaemonDrainSpeaksTheHealthProtocol(t *testing.T) {
 	if _, err := fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port); err != nil {
 		t.Fatal(err)
 	}
-	res, code, err := requestDaemonDrain(http.MethodPost, port)
+	res, code, err := requestDaemonDrain(http.MethodPost, port, "")
 	if err != nil || code != http.StatusConflict || res.Status != "deferred" {
 		t.Fatalf("first = %+v %d %v", res, code, err)
 	}
-	res, code, err = requestDaemonDrain(http.MethodPost, port)
+	res, code, err = requestDaemonDrain(http.MethodPost, port, "")
 	if err != nil || code != http.StatusOK || res != (daemon.DrainResult{Status: "draining", ActiveTasks: 2}) {
 		t.Fatalf("second = %+v %d %v", res, code, err)
 	}

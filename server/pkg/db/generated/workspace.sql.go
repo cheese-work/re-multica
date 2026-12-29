@@ -591,23 +591,29 @@ UPDATE workspace SET
     name = COALESCE($2, name),
     description = COALESCE($3, description),
     context = COALESCE($4, context),
-    settings = CASE WHEN workspace.settings->'github_read_grants' IS NULL THEN
-        CASE WHEN $5::bool IS NULL
-            THEN COALESCE($6::jsonb, workspace.settings)
-            ELSE jsonb_set(COALESCE($6::jsonb, workspace.settings, '{}'::jsonb),
-                           '{runtime_capacity_spill_observe}', to_jsonb($5::bool))
-        END
-    ELSE
-        -- Preserve the policy on the row even when settings are replaced concurrently.
-        (CASE WHEN jsonb_typeof($6::jsonb) = 'object' THEN $6::jsonb
-              ELSE workspace.settings END)
-        || jsonb_build_object('github_read_grants', workspace.settings->'github_read_grants')
-        || CASE WHEN $5::bool IS NULL THEN '{}'::jsonb
+    settings = CASE WHEN settings->'github_read_grants' IS NULL
+                         AND $5::bool IS NULL
+                         AND $6::jsonb IS NULL
+        THEN COALESCE($7::jsonb, settings)
+        ELSE COALESCE(CASE WHEN settings->'github_read_grants' IS NULL
+                            OR jsonb_typeof($7::jsonb) = 'object'
+                            THEN $7::jsonb END, settings, '{}'::jsonb)
+            -- Preserve the policy on the row even when settings are replaced concurrently.
+            || CASE WHEN settings->'github_read_grants' IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('github_read_grants', settings->'github_read_grants') END
+            || CASE WHEN $5::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_observe', $5::bool) END
+            || CASE WHEN $6::jsonb IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('transition_evidence_gate',
+                    COALESCE(NULLIF((CASE WHEN settings->'github_read_grants' IS NULL
+                                          OR jsonb_typeof($7::jsonb) = 'object'
+                                          THEN COALESCE($7::jsonb, settings)
+                                          ELSE settings END) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    || $6::jsonb) END
     END,
-    repos = COALESCE($7, repos),
-    issue_prefix = COALESCE($8, issue_prefix),
-    avatar_url = COALESCE($9, avatar_url),
+    repos = COALESCE($8, repos),
+    issue_prefix = COALESCE($9, issue_prefix),
+    avatar_url = COALESCE($10, avatar_url),
     updated_at = now()
 WHERE id = $1
 RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
@@ -619,6 +625,7 @@ type UpdateWorkspaceParams struct {
 	Description                 pgtype.Text `json:"description"`
 	Context                     pgtype.Text `json:"context"`
 	RuntimeCapacitySpillObserve pgtype.Bool `json:"runtime_capacity_spill_observe"`
+	TransitionEvidenceGate      []byte      `json:"transition_evidence_gate"`
 	Settings                    []byte      `json:"settings"`
 	Repos                       []byte      `json:"repos"`
 	IssuePrefix                 pgtype.Text `json:"issue_prefix"`
@@ -632,6 +639,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		arg.Description,
 		arg.Context,
 		arg.RuntimeCapacitySpillObserve,
+		arg.TransitionEvidenceGate,
 		arg.Settings,
 		arg.Repos,
 		arg.IssuePrefix,

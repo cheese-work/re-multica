@@ -540,8 +540,8 @@
       "save_failed_toast": "No se han podido guardar los argumentos personalizados"
     },
     "mcp_config": {
-      "managed_title": "Gestionado por Multica",
-      "managed_empty": "Todavía no hay servidores MCP gestionados por Multica.",
+      "managed_title": "Servidores MCP anteriores",
+      "legacy_hint": "Para usar estos servidores en las ejecuciones, añádelos a la biblioteca del espacio de trabajo y asígnalos al agente.",
       "add_action": "Añadir MCP",
       "agent_disabled_badge": "Desactivado para el agente",
       "runtime_disabled_badge": "Desactivado en el runtime",
@@ -1242,7 +1242,7 @@
     "now": "Ahora",
     "handoff": "Relevo a las {{time}}",
     "no_note": "{{name}} no dejó ninguna nota.",
-    "empty": "Esta ejecución no usó skills, herramientas ni plugins.",
+    "empty": "No hay uso de skills, herramientas ni plugins que mostrar.",
     "not_started": "Esta ejecución aún no ha empezado",
     "not_found": "Ejecución no encontrada",
     "not_found_hint": "Puede que ya no exista o que no tengas acceso a su tarea.",

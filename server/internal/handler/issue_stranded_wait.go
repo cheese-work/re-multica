@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -50,8 +51,19 @@ func (h *Handler) ListStrandedWaitIssues(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list stranded wait issues")
+		return
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list stranded wait issues")
+		return
+	}
 	idleBefore := time.Now().Add(-idle)
-	rows, err := h.Queries.ListStrandedWaitIssues(r.Context(), db.ListStrandedWaitIssuesParams{
+	rows, err := db.New(tx).ListStrandedWaitIssues(ctx, db.ListStrandedWaitIssuesParams{
 		WorkspaceID:      wsUUID,
 		Statuses:         statuses,
 		IdleBefore:       pgtype.Timestamptz{Time: idleBefore, Valid: true},
@@ -62,19 +74,39 @@ func (h *Handler) ListStrandedWaitIssues(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	ids := make([]pgtype.UUID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	wakeups := service.IssueWakeupService{Tasks: h.TaskService}
+	stranded, err := wakeups.StrandedWaitReasons(ctx, tx, wsUUID, ids, hidden)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to evaluate stranded wait wakeups")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list stranded wait issues")
+		return
+	}
+
 	type strandedIssue struct {
-		ID           string  `json:"id"`
-		Identifier   string  `json:"identifier"`
-		Title        string  `json:"title"`
-		Status       string  `json:"status"`
-		AssigneeType *string `json:"assignee_type"`
-		AssigneeID   *string `json:"assignee_id"`
-		IdleSince    string  `json:"idle_since"`
+		ID           string   `json:"id"`
+		Identifier   string   `json:"identifier"`
+		Title        string   `json:"title"`
+		Status       string   `json:"status"`
+		AssigneeType *string  `json:"assignee_type"`
+		AssigneeID   *string  `json:"assignee_id"`
+		IdleSince    string   `json:"idle_since"`
+		Reasons      []string `json:"reasons,omitempty"`
 	}
 	prefix := h.getIssuePrefix(r.Context(), wsUUID)
-	out := make([]strandedIssue, len(rows))
-	for i, row := range rows {
-		out[i] = strandedIssue{
+	out := make([]strandedIssue, 0, len(stranded))
+	for _, row := range rows {
+		reasons, ok := stranded[row.ID]
+		if !ok {
+			continue
+		}
+		out = append(out, strandedIssue{
 			ID:           uuidToString(row.ID),
 			Identifier:   prefix + "-" + strconv.Itoa(int(row.Number)),
 			Title:        row.Title,
@@ -82,7 +114,8 @@ func (h *Handler) ListStrandedWaitIssues(w http.ResponseWriter, r *http.Request)
 			AssigneeType: textToPtr(row.AssigneeType),
 			AssigneeID:   uuidToPtr(row.AssigneeID),
 			IdleSince:    timestampToString(row.IdleSince),
-		}
+			Reasons:      reasons,
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues":      out,

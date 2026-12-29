@@ -26,7 +26,9 @@ type hostGoingDown struct {
 }
 
 func (h *hostGoingDown) Preflight(context.Context) error { return nil }
-func (h *hostGoingDown) Stop(context.Context) error      { h.running = false; return nil }
+
+func (*hostGoingDown) Drain(context.Context, string) error { return nil }
+func (h *hostGoingDown) Stop(context.Context) error        { h.running = false; return nil }
 
 func (h *hostGoingDown) Start(context.Context) error {
 	data, err := os.ReadFile(h.live)
