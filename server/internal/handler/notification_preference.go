@@ -38,6 +38,7 @@ var validNotifGroups = map[string]bool{
 	"reactions":                     true,
 	"updates":                       true,
 	"agent_activity":                true,
+	inbox.AgentHandoffsPref:         true,
 	"new_issues":                    true,
 	"system_notifications":          true,
 	"auto_archive_completed":        true,
@@ -189,7 +190,9 @@ func (h *Handler) UpdateNotificationPreferences(w http.ResponseWriter, r *http.R
 		return
 	}
 	// Only clients built before PATCH existed send this full replacement, and
-	// they leave a group out to mean "on".
+	// they leave a group out to mean "on". Keep the PATCH-only preference even
+	// when an old client echoes a stale copy of it.
+	delete(prefs, inbox.AgentHandoffsPref)
 	prefsJSON, ok := marshalNotificationPreferences(w, inbox.WithLegacyDefaults(prefs))
 	if !ok {
 		return

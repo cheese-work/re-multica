@@ -1539,7 +1539,8 @@ func (h *Handler) loadInboxItemForUser(w http.ResponseWriter, r *http.Request, i
 		return db.InboxItem{}, false
 	}
 
-	if item.RecipientType != "member" || uuidToString(item.RecipientID) != userID {
+	if item.RecipientType != "member" || uuidToString(item.RecipientID) != userID ||
+		(item.Type == inbox.TypeReadVolumeAlert && !canReadVolumeAlerts(r)) {
 		writeError(w, http.StatusNotFound, "inbox item not found")
 		return db.InboxItem{}, false
 	}

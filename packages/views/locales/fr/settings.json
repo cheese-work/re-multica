@@ -1298,6 +1298,10 @@
         "label": "Nouvelles tâches",
         "description": "Quand une tâche est créée dans un projet auquel vous êtes abonné"
       },
+      "agent_handoffs": {
+        "label": "Relais entre agents",
+        "description": "Quand un agent attribue une tâche à un autre agent ou à une équipe"
+      },
       "agent_activity": {
         "label": "Activité des agents",
         "description": "Lorsqu'une exécution d'agent échoue, ou qu'une action d'app demandée par un agent est bloquée ou expire"

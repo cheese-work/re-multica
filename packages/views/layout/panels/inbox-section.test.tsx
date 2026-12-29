@@ -191,6 +191,7 @@ function renderSection(
 }
 
 const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-inbox-row]"));
+const tomorrow = () => new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
 beforeEach(() => {
   state.unread = 0;
@@ -733,7 +734,7 @@ describe("InboxSection", () => {
       // Duplicate notification for issue-c should not double-count.
       item({ id: "n4", issue_id: "issue-c", read: true, created_at: "2026-11-10T07:00:00Z" }),
       // Snoozed issue is left untouched by archive-all and must not be counted.
-      item({ id: "n5", issue_id: "issue-d", read: false, snoozed_until: "2099-01-01T09:00:00Z" }),
+      item({ id: "n5", issue_id: "issue-d", read: false, snoozed_until: tomorrow() }),
     ]);
 
     expect(rows()).toHaveLength(1);
@@ -930,7 +931,7 @@ describe("InboxSection", () => {
   });
 
   it("puts the snoozed issues in a tab of their own, with their count, each opening on the Inbox page", async () => {
-    const until = "2099-01-01T09:00:00Z";
+    const until = tomorrow();
     renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
       { issue_id: "issue-z", issue_identifier: "MUL-26", item_id: "z1", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
     ]);
@@ -956,7 +957,7 @@ describe("InboxSection", () => {
         issue_title: "Ship the release notes",
         issue_status: "todo",
         item_id: "z1",
-        snoozed_until: "2099-01-01T09:00:00Z",
+        snoozed_until: tomorrow(),
         snoozed_at: "2026-11-10T09:00:00Z",
         updates: 0,
       },
@@ -1018,7 +1019,7 @@ describe("InboxSection", () => {
   it("swaps the lists at once with reduced motion", () => {
     useAppearanceStore.getState().set({ reduceMotion: true });
     renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
-      { issue_id: "issue-z", issue_identifier: "MUL-26", item_id: "z1", snoozed_until: "2099-01-01T09:00:00Z", snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+      { issue_id: "issue-z", issue_identifier: "MUL-26", item_id: "z1", snoozed_until: tomorrow(), snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
     ]);
     try {
       fireEvent.click(screen.getByRole("tab", { name: /^Snoozed/ }));
@@ -1032,7 +1033,7 @@ describe("InboxSection", () => {
   it("lets go of the list's height when another tab opens while the archive is still loading", async () => {
     apiMock.listArchivedInboxPage.mockReturnValue(new Promise(() => {}));
     renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
-      { issue_id: "issue-z", issue_identifier: "MUL-26", item_id: "z1", snoozed_until: "2099-01-01T09:00:00Z", snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+      { issue_id: "issue-z", issue_identifier: "MUL-26", item_id: "z1", snoozed_until: tomorrow(), snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
     ]);
     const body = () => document.querySelector<HTMLElement>("[data-inbox-body]")!;
 
@@ -1172,7 +1173,7 @@ describe("InboxSection", () => {
             issue_id: "issue-z",
             issue_identifier: "MUL-26",
             item_id: "z1",
-            snoozed_until: "2099-01-01T09:00:00Z",
+            snoozed_until: tomorrow(),
             snoozed_at: "2026-11-10T09:00:00Z",
             updates: 0,
           },
@@ -1269,7 +1270,7 @@ describe("InboxSection", () => {
   });
 
   it("marks snoozed rows an agent is working on or queued for while keeping the return time beside the avatar", async () => {
-    const until = "2099-01-01T09:00:00Z";
+    const until = tomorrow();
     renderSection(
       [],
       null,

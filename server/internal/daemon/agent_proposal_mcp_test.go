@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 const proposalMCPTestAgent = "6f1c3a52-6a42-4c8e-9a7e-0d2f4b8c1e11"
@@ -31,23 +30,30 @@ func startProposalMCP(t *testing.T, task Task, status int, reply string) (string
 	}))
 	t.Cleanup(api.Close)
 	var logs bytes.Buffer
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	config, set, err := StartTaskAgentProposalMCP(ctx, task, api.URL, slog.New(slog.NewTextHandler(&logs, nil)))
-	if err != nil || set == nil {
-		t.Fatalf("start: set=%v err=%v", set, err)
+	handler, tools, err := NewTaskAgentProposalMCPHandler(task, api.URL, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatalf("build proposal tool: %v", err)
 	}
-	t.Cleanup(set.Close)
-	var doc struct {
-		MCPServers map[string]struct{ Type, URL string } `json:"mcpServers"`
+	url, unbind := bindTestProposalMCP(t, task.ID, tools, handler)
+	return url, &got, &logs, unbind
+}
+
+func bindTestProposalMCP(t *testing.T, taskID string, tools []PluginHookTool, handler http.Handler) (string, func()) {
+	t.Helper()
+	proxy := newDaemonSessionMCPProxy(true, nil)
+	t.Cleanup(proxy.Close)
+	addr, slot, err := proxy.AcquireFreshSlot()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(config, &doc); err != nil || len(doc.MCPServers) != 1 || doc.MCPServers["multica-task"].Type != "http" {
-		t.Fatalf("config = %s (%v)", config, err)
+	route := "task/" + pluginHookToolsDigest(tools)
+	unbind, err := proxy.BindTurn(t.Context(), slot, taskID, map[string]sessionMCPRoute{
+		route: {kind: sessionMCPRouteHandler, serverName: agentProposalMCPServer, handler: handler},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(string(config), task.AuthToken) {
-		t.Fatalf("config exposes the task token: %s", config)
-	}
-	return doc.MCPServers["multica-task"].URL, &got, &logs, cancel
+	return "http://" + addr + "/s/" + slot + "/" + route, unbind
 }
 
 func postMCP(t *testing.T, url, body string) map[string]any {
@@ -156,31 +162,26 @@ func TestProposeAgentUpdateToolIsBoundToTheRun(t *testing.T) {
 	for _, token := range []string{"", "mdt_daemon_token", "mul_personal_token"} {
 		task := proposalTask()
 		task.AuthToken = token
-		if config, set, err := StartTaskAgentProposalMCP(context.Background(), task, "http://127.0.0.1:1", nil); err == nil || set != nil || config != nil {
-			t.Fatalf("token %q: started a tool server", token)
+		if handler, _, err := NewTaskAgentProposalMCPHandler(task, "http://127.0.0.1:1", nil); err == nil || handler != nil {
+			t.Fatalf("token %q: built a proposal tool", token)
 		}
 	}
 
-	url, _, _, cancel := startProposalMCP(t, proposalTask(), http.StatusCreated, `{}`)
-	cancel()
-	for i := 0; ; i++ {
-		resp, err := http.Post(url, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-		if err != nil {
-			return
-		}
-		resp.Body.Close()
-		if i == 200 {
-			t.Fatal("tool server still answers after the task ended")
-		}
-		// Shutdown runs on another goroutine; give it a moment.
-		<-time.After(10 * time.Millisecond)
+	url, _, _, unbind := startProposalMCP(t, proposalTask(), http.StatusCreated, `{}`)
+	unbind()
+	resp, err := http.Post(url, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("unbound tool status = %d, want 503", resp.StatusCode)
 	}
 }
 
 // runTask mounts the tool on the daemon session MCP proxy (upstream v0.17.1)
-// rather than its own listener. Without a listener the handler has no path
-// token, as for a proxy route, and still names itself multica-task and submits
-// with the run's identity. Without a task-scoped token no handler is built.
+// and the tool names itself multica-task and submits with the run's identity.
+// Without a task-scoped token no handler is built.
 func TestProposeAgentUpdateHandlerServesASessionProxyRoute(t *testing.T) {
 	var got []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,16 +191,11 @@ func TestProposeAgentUpdateHandlerServesASessionProxyRoute(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 
-	handler, tools, err := newTaskAgentProposalMCPHandler(proposalTask(), api.URL, nil)
+	handler, tools, err := NewTaskAgentProposalMCPHandler(proposalTask(), api.URL, nil)
 	if err != nil || handler == nil || len(tools) != 1 || tools[0].Name != proposeAgentUpdateTool {
 		t.Fatalf("handler=%v tools=%v err=%v", handler, tools, err)
 	}
-	if handler.path != "" {
-		t.Fatalf("a proxy route handler must not require its own path token, got %q", handler.path)
-	}
-	route := httptest.NewServer(handler)
-	t.Cleanup(route.Close)
-	url := route.URL + "/s/slot-token/task/" + pluginHookToolsDigest(tools)
+	url, _ := bindTestProposalMCP(t, proposalTask().ID, tools, handler)
 
 	initialize := postMCP(t, url, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
 	info, _ := initialize["result"].(map[string]any)["serverInfo"].(map[string]any)
@@ -216,7 +212,7 @@ func TestProposeAgentUpdateHandlerServesASessionProxyRoute(t *testing.T) {
 
 	task := proposalTask()
 	task.AuthToken = "mdt_daemon_token"
-	if handler, _, err := newTaskAgentProposalMCPHandler(task, api.URL, nil); err == nil || handler != nil {
+	if handler, _, err := NewTaskAgentProposalMCPHandler(task, api.URL, nil); err == nil || handler != nil {
 		t.Fatalf("built a handler without a task-scoped token: %v", err)
 	}
 }

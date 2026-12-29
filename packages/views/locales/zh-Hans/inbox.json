@@ -103,6 +103,7 @@
     "open_doc": "打开文档"
   },
   "types": {
+    "read_volume_alert": "读取量异常",
     "issue_assigned": "已分配",
     "issue_subscribed": "已订阅",
     "issue_created": "新任务",

@@ -24,6 +24,7 @@ const (
 	ChannelUse           Capability = "channel.use"
 	ProjectChatRead      Capability = "project.chat.read"
 	InboxRead            Capability = "inbox.read"
+	InboxSecurityRead    Capability = "inbox.read.security_alerts"
 	AgentManageOwn       Capability = "agent.manage.own"
 
 	WorkflowRead        Capability = "workflow.read"
@@ -127,6 +128,7 @@ var definitions = map[Capability]definition{
 	ChannelUse:           {"OAM", true},
 	ProjectChatRead:      {"OAM", true},
 	InboxRead:            {"OAMG", true},
+	InboxSecurityRead:    {"O", false},
 	AgentManageOwn:       {"OAM", true},
 
 	WorkflowRead:        {"OAM", true},
