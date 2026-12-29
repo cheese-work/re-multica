@@ -3379,7 +3379,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (isMobile || commentsTruncated !== false || !issueAttachments || timelineLoading || timelineError || (!guest && !commentTasks)) return undefined;
     const jumpTarget = ({ id: targetId }: { id: string }) => ({
       keys: [targetId],
-      href: `${referenceIssuePath}?comment=${encodeURIComponent(targetId)}`,
+      href: `${referenceIssuePath}#comment-${encodeURIComponent(targetId)}`,
     });
     return createIssueReferenceResolver([
       ...normalizedTimeline.filter((entry) => entry.type === "comment" && !isDeletedComment(entry)).map(jumpTarget),

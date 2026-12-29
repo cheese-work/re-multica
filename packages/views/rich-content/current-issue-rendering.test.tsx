@@ -206,11 +206,11 @@ it("links unique issue references in prose and inline code, skipping fenced code
     "```",
   ].join("\n");
   const referenceHref = createIssueReferenceResolver([
-    { keys: ["11111111-1111-4111-8111-111111111111"], href: "/acme/issues/MUL-7?comment=11111111-1111-4111-8111-111111111111" },
+    { keys: ["11111111-1111-4111-8111-111111111111"], href: "/acme/issues/MUL-7#comment-11111111-1111-4111-8111-111111111111" },
     { keys: ["499f152f-0000", "499f152fabc"], href: "/api/attachments/499f152f-0000/download" },
-    { keys: ["22222222-0000"], href: "/acme/issues/MUL-7?comment=22222222-0000" },
-    { keys: ["22222222-1111"], href: "/acme/issues/MUL-7?comment=22222222-1111" },
-    { keys: ["abcdef99-0000"], href: "/acme/issues/MUL-7?comment=abcdef99-0000" },
+    { keys: ["22222222-0000"], href: "/acme/issues/MUL-7#comment-22222222-0000" },
+    { keys: ["22222222-1111"], href: "/acme/issues/MUL-7#comment-22222222-1111" },
+    { keys: ["abcdef99-0000"], href: "/acme/issues/MUL-7#comment-abcdef99-0000" },
   ]);
   const { container } = renderWithI18n(
     <NavigationProvider value={adapter()}>

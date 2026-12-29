@@ -32,7 +32,7 @@ test("issue comment chips highlight a comment and preview a new attachment by ha
     await page.goto(issueURL);
     const commentChip = page.getByRole("link", { name: commentPrefix, exact: true });
     const fileChip = page.getByRole("link", { name: filePrefix, exact: true });
-    await expect(commentChip).toHaveAttribute("href", `${issueURL}?comment=${target.id}`);
+    await expect(commentChip).toHaveAttribute("href", `${issueURL}#comment-${target.id}`);
     await expect(fileChip).toBeVisible();
     const proofDir = process.env.RC1214_SCREENSHOT_DIR;
     if (proofDir) {
