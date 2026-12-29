@@ -35,6 +35,10 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+## 本地智能体配置
+
+安装由配置维护者提供的 `multica-agent-bootstrap` 插件，并将其加入 PATH。运行 `multica bootstrap --check` 检查配置差异、`multica bootstrap` 应用配置，或 `multica bootstrap --undo` 恢复之前的配置。应用时可加上 `--force`，允许覆盖在本地编辑过的条目。
+
 ## 第一次连接
 
 按连接的服务选择：
@@ -750,7 +754,6 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `auth` | `status` / `logout` | 查看认证状态；`logout` 只删除本地保存的令牌，不吊销服务端令牌 | |
 | `user` | `profile get/update` | 查看或更新当前用户资料 | |
 | `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入）；`--remote`（在另一台设备的浏览器中授权，粘贴登录码完成登录） |
-| `bootstrap` | — | 通过 PATH 中已安装的 `multica-agent-bootstrap` 插件检查、应用或撤销本地智能体配置 | `--check`, `--undo`, `--force` |
 | `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下载附件或给对话回复附加本地文件 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 查看或修改当前 profile 的本地配置 | 优先级：命令行 flag > 环境变量 > `config.json` > 内置默认；设为空串可清除 |
