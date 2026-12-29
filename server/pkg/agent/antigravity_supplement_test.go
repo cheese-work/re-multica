@@ -393,7 +393,7 @@ func TestAntigravitySupplementKeepsUnmanagedHooksFile(t *testing.T) {
 		t.Fatalf("user hooks.json changed: %s", data)
 	}
 
-	stale, err := antigravityHooksFileData(hookShellCommand([]string{"/old/multica", AntigravityHookHelperArg}), false)
+	stale, err := antigravityHooksFileData(hookShellCommand([]string{"/old/multica", AntigravityHookHelperArg}), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestAntigravitySupplementKeepsUnmanagedHooksFile(t *testing.T) {
 	}
 	s.close()
 	// The Stop handler a run that expects a reply adds is still Multica's file.
-	if generated, err := antigravityHooksFileData(hookShellCommand(testAntigravityHookCommand), true); err != nil || !antigravityManagedHooks(generated) {
+	if generated, err := antigravityHooksFileData(hookShellCommand(testAntigravityHookCommand), true, true); err != nil || !antigravityManagedHooks(generated) {
 		t.Fatalf("generated hooks.json with a Stop handler not recognised as managed: %v", err)
 	}
 

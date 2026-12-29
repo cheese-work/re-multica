@@ -137,7 +137,7 @@ func startAntigravitySupplementSession(ctx context.Context, cwd string, hookComm
 	if err != nil {
 		return nil, err
 	}
-	hooksData, err := antigravityHooksFileData(hookShellCommand(hookCommand), expectTextReply)
+	hooksData, err := antigravityHooksFileData(hookShellCommand(hookCommand), expectTextReply, true)
 	if err != nil {
 		return nil, err
 	}
@@ -201,15 +201,7 @@ func antigravityManagedHooks(data []byte) bool {
 		return false
 	}
 	config := file[antigravityHookName]
-	withStop := len(config.Stop) > 0
-	generated, err := antigravityHooksFileData(hooks[0].Command, withStop)
-	if err == nil && len(config.PostToolUse) == 0 {
-		legacy := antigravityHookConfig{PreInvocation: hooks}
-		if withStop {
-			legacy.Stop = hooks
-		}
-		generated, err = marshalAntigravityHooks(legacy)
-	}
+	generated, err := antigravityHooksFileData(hooks[0].Command, len(config.Stop) > 0, len(config.PostToolUse) > 0)
 	return err == nil && bytes.Equal(data, generated)
 }
 
@@ -752,22 +744,17 @@ type antigravityToolHooks struct {
 	Hooks   []antigravityHookEntry `json:"hooks"`
 }
 
-func antigravityHooksFileData(command string, withStop bool) ([]byte, error) {
-	config := antigravityHookConfig{
-		PreInvocation: []antigravityHookEntry{{
-			Type: "command", Command: command, Timeout: antigravityHookTimeoutSeconds,
-		}},
-		PostToolUse: []antigravityToolHooks{{Matcher: antigravitySpoolMatcher, Hooks: []antigravityHookEntry{{
-			Type: "command", Command: antigravitySpoolCommand, Timeout: antigravitySpoolTimeoutSeconds,
-		}}}},
-	}
+func antigravityHooksFileData(command string, withStop, withSpool bool) ([]byte, error) {
+	entry := antigravityHookEntry{Type: "command", Command: command, Timeout: antigravityHookTimeoutSeconds}
+	config := antigravityHookConfig{PreInvocation: []antigravityHookEntry{entry}}
 	if withStop {
 		config.Stop = config.PreInvocation
 	}
-	return marshalAntigravityHooks(config)
-}
-
-func marshalAntigravityHooks(config antigravityHookConfig) ([]byte, error) {
+	if withSpool {
+		config.PostToolUse = []antigravityToolHooks{{Matcher: antigravitySpoolMatcher, Hooks: []antigravityHookEntry{{
+			Type: "command", Command: antigravitySpoolCommand, Timeout: antigravitySpoolTimeoutSeconds,
+		}}}}
+	}
 	data, err := json.MarshalIndent(map[string]antigravityHookConfig{antigravityHookName: config}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("marshal antigravity hooks: %w", err)
