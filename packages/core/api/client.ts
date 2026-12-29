@@ -4307,7 +4307,7 @@ export class ApiClient {
     runtimeId: string,
     data: CreateRuntimeLocalSkillImportRequest,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import`, {
+    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import?supports_receipt=true`, {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -4317,7 +4317,9 @@ export class ApiClient {
     runtimeId: string,
     requestId: string,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    const raw: unknown = await this.fetch(`/api/runtimes/${runtimeId}/local-skills/import/${requestId}`);
+    const raw: unknown = await this.fetch(
+      `/api/runtimes/${runtimeId}/local-skills/import/${requestId}?supports_receipt=true`,
+    );
     return parseWithFallback<RuntimeLocalSkillImportRequest>(
       raw,
       RuntimeLocalSkillImportRequestSchema,

@@ -3154,6 +3154,25 @@ describe("ApiClient skill mutation receipts", () => {
 });
 
 describe("ApiClient runtime-local skill import polling", () => {
+  it("opts in to receipts on both the import request and its poll", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      id: "request-1",
+      runtime_id: "runtime-1",
+      skill_key: "sample",
+      status: "pending",
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = new ApiClient("https://api.example.test");
+    await api.initiateImportLocalSkill("runtime-1", { skill_key: "sample" });
+    await api.getImportLocalSkillResult("runtime-1", "request-1");
+
+    const base = "https://api.example.test/api/runtimes/runtime-1/local-skills/import";
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${base}?supports_receipt=true`,
+      `${base}/request-1?supports_receipt=true`,
+    ]);
+  });
+
   it("preserves a completed import receipt", async () => {
     const skill = { id: "skill-1", revision: 2 };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
