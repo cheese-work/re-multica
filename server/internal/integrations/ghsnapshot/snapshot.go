@@ -31,6 +31,9 @@ type CheckContext struct {
 // PRSnapshot is the atomic unit written per fetch. It mirrors exactly what the
 // API returned — no incremental inference from webhook events.
 type PRSnapshot struct {
+	BaseRef          string
+	Body             string
+	Labels           []struct{ Name string }
 	HeadSHA          string
 	Mergeable        string  // MERGEABLE / CONFLICTING / UNKNOWN (raw enum)
 	MergeStateStatus string  // CLEAN / DIRTY / BLOCKED / BEHIND / UNSTABLE / ... (raw enum)
@@ -87,6 +90,9 @@ type restPullRequest struct {
 	Head struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
+	Base           struct{ Ref string }
+	Body           string
+	Labels         []struct{ Name string }
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
 	State          string `json:"state"`
@@ -239,6 +245,7 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 	if latest.Head.SHA != snap.HeadSHA {
 		return nil, errors.New("ghsnapshot: pull request head changed during fetch")
 	}
+	snap.BaseRef, snap.Body, snap.Labels = latest.Base.Ref, latest.Body, latest.Labels
 	snap.Mergeable = "UNKNOWN"
 	if latest.Mergeable != nil {
 		if *latest.Mergeable {

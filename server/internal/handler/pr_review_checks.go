@@ -9,7 +9,6 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type reviewCheck struct {
@@ -21,38 +20,19 @@ func isReviewInput(name string) bool {
 	return name != agentreview.Context && name != "no-hold"
 }
 
-type liveReviewPR struct {
-	Head      struct{ SHA string }
-	Base      struct{ Ref string }
-	State     string
-	Body      string
-	Mergeable *bool
-	Labels    []struct{ Name string }
-}
-
-func (h *Handler) liveReviewCI(ctx context.Context, pr db.GithubPullRequest) (liveReviewPR, bool, error) {
-	var live liveReviewPR
+func (h *Handler) liveReviewCI(ctx context.Context, installation int64, owner, name string, number int32, head string) (*ghsnapshot.PRSnapshot, bool, error) {
 	if !h.PRRefresh.Enabled() {
-		return live, false, errors.New("GitHub checks are unavailable")
+		return nil, false, errors.New("GitHub checks are unavailable")
 	}
 	client := h.PRRefresh.Client()
-	repo := fmt.Sprintf("/repos/%s/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName))
-	path := fmt.Sprintf("%s/pulls/%d", repo, pr.PrNumber)
-	if err := client.GetFreshJSON(ctx, pr.InstallationID, path, &live); err != nil {
-		return live, false, err
+	snapshot, err := ghsnapshot.FetchPRSnapshot(ctx, client, installation, owner, name, number)
+	if err != nil || snapshot.HeadSHA != head || snapshot.BaseRef == "" || snapshot.Mergeable != "MERGEABLE" ||
+		snapshot.Lifecycle == nil || (snapshot.Lifecycle.State != "open" && snapshot.Lifecycle.State != "draft") {
+		return snapshot, false, err
 	}
-	if live.Head.SHA != pr.HeadSha || live.State != "open" || live.Base.Ref == "" || live.Mergeable == nil || !*live.Mergeable {
-		return live, false, nil
-	}
-	required, err := requiredReviewChecks(ctx, client, pr.InstallationID, repo, live.Base.Ref)
-	if err != nil {
-		return live, false, err
-	}
-	// Fetch again after reading policy. A check rerun or push can invalidate
-	// the stored result while review history and branch rules are being read.
-	fresh, err := ghsnapshot.FetchPRSnapshot(ctx, client, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
-	return live, err == nil && fresh.HeadSHA == pr.HeadSha && fresh.Mergeable == "MERGEABLE" &&
-		greenCIForReview(fresh.Contexts, required), err
+	repo := fmt.Sprintf("/repos/%s/%s", url.PathEscape(owner), url.PathEscape(name))
+	required, err := requiredReviewChecks(ctx, client, installation, repo, snapshot.BaseRef)
+	return snapshot, err == nil && greenCIForReview(snapshot.Contexts, required), err
 }
 
 func requiredReviewChecks(ctx context.Context, client *ghsnapshot.Client, installationID int64, repo, branch string) ([]reviewCheck, error) {
@@ -89,35 +69,28 @@ func requiredReviewChecks(ctx context.Context, client *ghsnapshot.Client, instal
 }
 
 func greenCIForReview(checks []ghsnapshot.CheckContext, required []reviewCheck) bool {
-	if len(required) != 0 {
-		for _, check := range required {
-			found := false
-			for _, observed := range checks {
-				if observed.Name != check.Name || (check.AppID > 0 && check.AppID != observed.AppID) {
-					continue
-				}
+	if len(required) == 0 {
+		for _, check := range checks {
+			if isReviewInput(check.Name) {
+				required = append(required, reviewCheck{Name: check.Name})
+			}
+		}
+	}
+	for _, check := range required {
+		found := false
+		for _, observed := range checks {
+			if observed.Name == check.Name && (check.AppID <= 0 || check.AppID == observed.AppID) {
 				if !passingReviewCheck(observed) {
 					return false
 				}
 				found = true
 			}
-			if !found {
-				return false
-			}
 		}
-		return true
-	}
-	hasCI := false
-	for _, check := range checks {
-		if !isReviewInput(check.Name) {
-			continue
-		}
-		if !passingReviewCheck(check) {
+		if !found {
 			return false
 		}
-		hasCI = true
 	}
-	return hasCI
+	return len(required) != 0
 }
 
 func passingReviewCheck(check ghsnapshot.CheckContext) bool {

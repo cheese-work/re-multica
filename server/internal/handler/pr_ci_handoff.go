@@ -225,7 +225,7 @@ func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequ
 			}
 		}
 	}
-	live, ready, err := h.liveReviewCI(ctx, pr)
+	live, ready, err := h.liveReviewCI(ctx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
 	if err != nil || !ready {
 		return false, err
 	}

@@ -46,11 +46,7 @@ func (h *Handler) checkPRReviewClaim(ctx context.Context, issue db.Issue, task *
 	}
 	for _, pr := range prs {
 		if pr.HeadSha == head && (pr.State == "open" || pr.State == "draft") {
-			row, err := h.Queries.GetGitHubPullRequestByID(ctx, pr.ID)
-			if err != nil {
-				return h.rejectClaimSourceLoad(ctx, task, err, "review pull request", uuidToString(pr.ID))
-			}
-			return h.checkGitHubReviewClaim(ctx, issue, row, task)
+			return h.checkGitHubReviewClaim(ctx, issue, pr, task)
 		}
 	}
 	return nil
@@ -79,7 +75,7 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 	return kind == "agent" && id == task.AgentID, nil
 }
 
-func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.GithubPullRequest, task *db.AgentTaskQueue) *claimBuildFailure {
+func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue) *claimBuildFailure {
 	var input struct {
 		Delayed  bool `json:"review_ci_delayed"`
 		Notified bool `json:"review_ci_timeout_notified"`
@@ -113,7 +109,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		return nil
 	}
 
-	_, ready, err := h.liveReviewCI(ctx, pr)
+	_, ready, err := h.liveReviewCI(ctx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
 	if err != nil {
 		slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "error", err)
 	}
@@ -151,7 +147,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
 }
 
-func (h *Handler) reserveReviewHead(ctx context.Context, pr db.GithubPullRequest, task *db.AgentTaskQueue) (bool, bool, error) {
+func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue) (bool, bool, error) {
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		return false, false, err
@@ -187,7 +183,7 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.GithubPullRequest
 	return true, false, tx.Commit(ctx)
 }
 
-func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr db.GithubPullRequest, review db.AgentTaskQueue) bool {
+func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) bool {
 	worker := issue.AssigneeID
 	if issue.AssigneeType.String != "agent" || worker == review.AgentID {
 		if err := h.DB.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue
