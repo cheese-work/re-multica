@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -316,4 +317,47 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	if _, exists := filteredFiles["export-test-squad/skills/export-local-guardrails/SKILL.md"]; exists {
 		t.Fatalf("excluded local skill must not appear in filtered export")
 	}
+
+	t.Run("skill read capability", func(t *testing.T) {
+		// Inject the effective skill role while the fixture owner can export
+		// the squad. This isolates the skill projection from the export gate.
+		request := func(method, path string, body any) *http.Request {
+			r := squadScopeReq("", method, path, body, map[string]string{"id": squad.ID})
+			r = withMemberEvalCtx(t, r, testUserID)
+			member, _ := ctxMember(r.Context())
+			member.Role = "test-no-skill-read"
+			return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
+		}
+
+		var preview SquadExportPreviewResponse
+		testutil.Call(t, testHandler.GetSquadExportPreview, request("GET", "/api/squads/export-preview", nil)).
+			Want(http.StatusOK).JSON(&preview)
+		if len(preview.Members) != len(ownerPreview.Members) || preview.Skills == nil || len(preview.Skills) != 0 {
+			t.Fatal("preview should retain members and return an empty skills list")
+		}
+		for _, member := range preview.Members {
+			if member.SkillIDs == nil || len(member.SkillIDs) != 0 {
+				t.Fatal("preview should return an empty skills list for each member")
+			}
+		}
+
+		archive := httptest.NewRecorder()
+		testHandler.ExportSquad(archive, request("POST", "/api/squads/export", nil))
+		if archive.Code != http.StatusOK {
+			t.Fatalf("archive status = %d, want 200", archive.Code)
+		}
+		files := readZipMap(t, archive.Body.Bytes())
+		if _, ok := files["export-test-squad/SQUAD.md"]; !ok {
+			t.Fatal("archive should retain the squad")
+		}
+		for path, contents := range files {
+			if strings.Contains(path, "/skills/") || strings.Contains(contents, "skills/demo") {
+				t.Fatal("archive should omit bundled skills and external skill links")
+			}
+		}
+
+		testutil.Call(t, testHandler.ExportSquad, request("POST", "/api/squads/export", map[string]any{
+			"include_skill_ids": []string{uuidToString(localSkill.ID)},
+		})).Want(http.StatusForbidden)
+	})
 }
