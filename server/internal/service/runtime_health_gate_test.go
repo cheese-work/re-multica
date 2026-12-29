@@ -59,14 +59,14 @@ func TestStaleDispatchRecoveryHonorsBatchLimitWithStaleStatistics(t *testing.T) 
 				t.Fatal(err)
 			}
 			queries := db.New(tx)
-			params := db.ReclaimStaleDispatchedTasksForRuntimesParams{
+			params := db.ReclaimDispatchedTasksParams{
 				RuntimeIds: []pgtype.UUID{runtimeID}, PrepareLeaseSecs: 60,
 				ClaimRecoverySecs: 30, DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
 				MaxTasks: limit,
 			}
 			claimed := 0
 			for {
-				batch, err := queries.ReclaimStaleDispatchedTasksForRuntimes(ctx, params)
+				batch, err := queries.ReclaimDispatchedTasks(ctx, params)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -176,12 +176,20 @@ func TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 		}
 	}
 	reclaimOne := func() (db.AgentTaskQueue, error) {
-		return q.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-			RuntimeID:          util.MustParseUUID(runtimeID),
+		tasks, err := q.ReclaimDispatchedTasks(ctx, db.ReclaimDispatchedTasksParams{
+			RuntimeIds:         []pgtype.UUID{util.MustParseUUID(runtimeID)},
+			MaxTasks:           1,
 			PrepareLeaseSecs:   60,
 			ClaimRecoverySecs:  30,
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
 		})
+		if err != nil {
+			return db.AgentTaskQueue{}, err
+		}
+		if len(tasks) == 0 {
+			return db.AgentTaskQueue{}, pgx.ErrNoRows
+		}
+		return tasks[0], nil
 	}
 
 	resetStaleDispatch()
@@ -206,14 +214,14 @@ func TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'offline', last_seen_at = now() WHERE id = $1`, runtimeID); err != nil {
 		t.Fatalf("mark runtime offline before batch reclaim: %v", err)
 	}
-	batchParams := db.ReclaimStaleDispatchedTasksForRuntimesParams{
+	batchParams := db.ReclaimDispatchedTasksParams{
 		RuntimeIds:         []pgtype.UUID{util.MustParseUUID(runtimeID)},
 		PrepareLeaseSecs:   60,
 		ClaimRecoverySecs:  30,
 		DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
 		MaxTasks:           10,
 	}
-	batch, err := q.ReclaimStaleDispatchedTasksForRuntimes(ctx, batchParams)
+	batch, err := q.ReclaimDispatchedTasks(ctx, batchParams)
 	if err != nil {
 		t.Fatalf("offline batch reclaim: %v", err)
 	}
@@ -223,7 +231,7 @@ func TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() - interval '10 days' WHERE id = $1`, runtimeID); err != nil {
 		t.Fatalf("mark runtime online before batch reclaim: %v", err)
 	}
-	batch, err = q.ReclaimStaleDispatchedTasksForRuntimes(ctx, batchParams)
+	batch, err = q.ReclaimDispatchedTasks(ctx, batchParams)
 	if err != nil {
 		t.Fatalf("online batch reclaim: %v", err)
 	}

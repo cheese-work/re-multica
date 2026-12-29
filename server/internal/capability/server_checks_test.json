@@ -126,6 +126,7 @@
   {"path":"server/internal/handler/share_link.go","source":"role = \"admin\"","invariant":"Share-link synthetic principal; link ACL remains required.","occurrence":1},
   {"path":"server/internal/handler/skill.go","source":"member, ok := h.requireWorkspaceRole(w, r, wsID, \"skill not found\", \"owner\", \"admin\", \"member\")","capability":"skill.read","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/skill.go","source":"isAdmin := roleAllowed(member.Role, \"owner\", \"admin\")","capability":"skill.manage.any","roles":"OA","occurrence":1},
+  {"path":"server/internal/handler/skill_access.go","source":"if !ok || !capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {","occurrence":1,"capability":"skill.read","roles":"OAM"},
   {"path":"server/internal/handler/skill_access.go","source":"return skillViewer{userID: userUUID, admin: roleAllowed(m.Role, \"owner\", \"admin\")}, nil","capability":"skill.manage.any","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/skill_access.go","source":"return skillViewer{userID: userUUID, admin: roleAllowed(m.Role, \"owner\", \"admin\")}, nil","capability":"skill.manage.any","roles":"OA","occurrence":2},
   {"path":"server/internal/handler/skill_access.go","source":"principals = append(principals, skillPrincipal{userID: p, admin: roleAllowed(m.Role, \"owner\", \"admin\")})","capability":"skill.manage.any","roles":"OA","occurrence":1},

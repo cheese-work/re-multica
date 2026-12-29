@@ -427,6 +427,19 @@ func TestAgentQuestionRecipient_ClosedAroundDelivery(t *testing.T) {
 		}
 	})
 
+	t.Run("issue closed before delivery", func(t *testing.T) {
+		question := setup(t)
+		fx.f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", question.IssueID)
+		fx.publish(question)
+
+		want := map[string][]string{fx.ann: {"question_follow_up"}, fx.ben: {"question_follow_up"}}
+		if got := fx.rows(t, question.IssueID, false); !reflect.DeepEqual(got, want) {
+			t.Fatalf("closed issue reminders = %v, want %v", got, want)
+		}
+		fx.f.Exec(t, "UPDATE issue SET status='in_progress' WHERE id=$1", question.IssueID)
+		fx.wantOnlyQuestion(t, question.IssueID, fx.ann, fx.ben)
+	})
+
 	// A workspace delete locks the workspace, then its issues. Delivery takes
 	// them in the same order, so the two cannot deadlock.
 	t.Run("workspace delete in progress", func(t *testing.T) {

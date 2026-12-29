@@ -77,13 +77,14 @@ var (
 		'd': "draft", 'e': "editor", 'f': "fill", 'w': "web", 'h': "help"}
 	valueFlags = strings.Fields(`assignee attach base body body-file head label milestone project recover reviewer
 		template title repo add-assignee add-label add-project add-reviewer remove-assignee remove-label remove-project remove-reviewer`)
-	boolFlags = strings.Fields("draft dry-run editor fill fill-first fill-verbose no-maintainer-edit web remove-milestone help")
+	boolFlags = strings.Fields("draft dry-run editor fill fill-first fill-verbose no-maintainer-edit web remove-milestone help undo")
 )
 
 // Call is a parsed gh command line (the arguments after `gh`).
 type Call struct {
-	Command string // "create" (gh pr create|new), "edit" (gh pr edit) or ""
-	Help    bool   // last -h/--help value; waives only the missing-title rule
+	Command string   // "create" (gh pr create|new), "edit", "ready" or ""
+	Args    []string // arguments after the subcommand, excluding flags
+	Help    bool     // last -h/--help value; waives only the missing-title rule
 	flags   map[string]string
 }
 
@@ -94,7 +95,7 @@ func (c Call) Flag(name string) (string, bool) {
 }
 
 // ParseGH reads flags anywhere, also before or between `pr` and its
-// subcommand; missing values and unknown flags fail only pr create/edit.
+// subcommand; missing values and unknown flags fail only pr create/edit/ready.
 func ParseGH(args []string) (Call, error) {
 	c := Call{flags: map[string]string{}}
 	var words []string
@@ -110,7 +111,7 @@ func ParseGH(args []string) (Call, error) {
 				v = "true"
 			}
 		default:
-			bad = fmt.Errorf("gh flag %q is unknown to Multica's guard for gh pr create/edit: drop it; %s", name, hint)
+			bad = fmt.Errorf("gh flag %q is unknown to Multica's guard for gh pr create/edit/ready: drop it; %s", name, hint)
 		}
 		c.flags[name] = v
 	}
@@ -151,11 +152,12 @@ func ParseGH(args []string) (Call, error) {
 	}
 	c.Help, _ = strconv.ParseBool(c.flags["help"]) // as gh reads it; only true waives
 	if len(words) >= 2 && words[0] == "pr" {
+		c.Args = words[2:]
 		switch words[1] {
 		case "create", "new":
 			c.Command = "create"
-		case "edit":
-			c.Command = "edit"
+		case "edit", "ready":
+			c.Command = words[1]
 		}
 	}
 	if c.Command == "" {
@@ -167,7 +169,7 @@ func ParseGH(args []string) (Call, error) {
 // CheckGH: valid --title on create (help aside), no --editor/--web/--recover.
 func CheckGH(args []string) error {
 	c, err := ParseGH(args)
-	if err != nil || c.Command == "" {
+	if err != nil || c.Command == "" || c.Command == "ready" {
 		return err
 	}
 	for _, f := range []string{"editor", "web", "recover"} {
