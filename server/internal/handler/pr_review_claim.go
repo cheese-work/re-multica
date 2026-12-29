@@ -53,9 +53,6 @@ func (h *Handler) checkPRReviewClaim(ctx context.Context, issue db.Issue, task *
 }
 
 func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task db.AgentTaskQueue) (bool, error) {
-	if !issue.ProjectID.Valid {
-		return false, nil
-	}
 	def, project, err := issueworkflow.ForProject(ctx, h.Queries, issue.WorkspaceID, issue.ProjectID)
 	if err != nil || def == nil {
 		return false, err
@@ -64,10 +61,7 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 	if !ok {
 		return false, nil
 	}
-	kind, id, ok := issueworkflow.ResolveHandler(step, project, issue.CreatorType, issue.CreatorID)
-	if !ok {
-		return false, nil
-	}
+	kind, id, _ := issueworkflow.ResolveHandler(step, project, issue.CreatorType, issue.CreatorID)
 	if kind == "squad" {
 		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: id, WorkspaceID: issue.WorkspaceID})
 		return err == nil && squad.LeaderID == task.AgentID, err
@@ -184,18 +178,13 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 }
 
 func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) bool {
-	worker := issue.AssigneeID
-	if issue.AssigneeType.String != "agent" || worker == review.AgentID {
+	if issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid || issue.AssigneeID == review.AgentID {
 		if err := h.DB.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue
 			WHERE issue_id=$1 AND workflow_step='in_progress' AND started_at IS NOT NULL AND agent_id<>$2
-			ORDER BY started_at DESC LIMIT 1`, issue.ID, review.AgentID).Scan(&worker); err != nil {
+			ORDER BY started_at DESC LIMIT 1`, issue.ID, review.AgentID).Scan(&issue.AssigneeID); err != nil {
 			return false
 		}
 	}
-	if !worker.Valid {
-		return false
-	}
-	issue.AssigneeID = worker
 	note := fmt.Sprintf("Review is waiting for green CI and a conflict-free head. Pull request #%d, commit %s. Inspect required checks and fix missing or failing checks or conflicts, then let review resume.", pr.PrNumber, pr.HeadSha)
 	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, review.OriginatorUserID)
 	return err == nil || errors.Is(err, service.ErrDuplicatePendingTask)
