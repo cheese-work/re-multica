@@ -1396,16 +1396,18 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
-	skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
-		return
-	}
 	skillMap := map[string][]AgentSkillSummary{}
-	for _, row := range skillRows {
-		agentID := uuidToString(row.AgentID)
-		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
-		skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
+	if capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
+		skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load agent skills")
+			return
+		}
+		for _, row := range skillRows {
+			agentID := uuidToString(row.AgentID)
+			access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
+			skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
+		}
 	}
 
 	// mcp_config still uses the workspace-level always-redact setting and
@@ -3014,6 +3016,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 // mutation handlers that don't refresh it would otherwise serve a misleading
 // empty array on every successful response (#3459).
 func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentID pgtype.UUID) error {
+	workspaceID := parseUUID(resp.WorkspaceID)
+	if !h.canReadSkillSetup(r, workspaceID) {
+		return nil
+	}
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agentID)
 	if err != nil {
 		return err
@@ -3021,7 +3027,7 @@ func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentI
 	if len(skills) == 0 {
 		return nil
 	}
-	viewer, err := h.skillViewerFor(r, parseUUID(resp.WorkspaceID))
+	viewer, err := h.skillViewerFor(r, workspaceID)
 	if err != nil {
 		return err
 	}

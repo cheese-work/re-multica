@@ -6,9 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -101,5 +106,40 @@ func TestSkillReadCredentialParity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSkillReadRoutesUseCapabilityMiddleware(t *testing.T) {
+	router, _ := NewRouterWithOptions(nil, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	expected := map[string]bool{
+		"/api/agents/{id}/skills":             false,
+		"/api/skills":                         false,
+		"/api/skills/{id}":                    false,
+		"/api/skills/{id}/files":              false,
+		"/api/skills/{id}/versions":           false,
+		"/api/skills/{id}/versions/{version}": false,
+	}
+	required := middlewareName(handler.RequireSkillRead)
+	err := chi.Walk(router, func(method, path string, _ http.Handler, stack ...func(http.Handler) http.Handler) error {
+		path = strings.TrimSuffix(path, "/")
+		if _, tracked := expected[path]; !tracked || method != http.MethodGet {
+			return nil
+		}
+		expected[path] = true
+		for _, middleware := range stack {
+			if middlewareName(middleware) == required {
+				return nil
+			}
+		}
+		t.Errorf("GET %s is missing RequireSkillRead", path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, found := range expected {
+		if !found {
+			t.Errorf("GET %s was not registered", path)
+		}
 	}
 }
