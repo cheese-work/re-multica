@@ -13,8 +13,20 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const names = (files) => selectChecks(root, files, "base").checks.map((check) => check.name);
 
 test("guards run even when nothing they own changed", () => {
+  const namedGuards = [
+    ["./cmd/multica", "TestRootHelpListsEveryCommand"],
+    ["./internal/capability", "TestServerCheckCoverage"],
+    ["./cmd/migrate", "TestEveryConcurrentUpBuildHasCleanup"],
+  ];
   for (const files of [[], ["README.md"], ["apps/web/app/layout.tsx"]]) {
-    assert.equal(names(files).filter((name) => name.startsWith("Guard ")).length, GUARDS.length);
+    const guards = selectChecks(root, files, "base").checks.filter((check) => check.name.startsWith("Guard "));
+    for (const [pkg, name] of namedGuards) {
+      const check = guards.find(({ args }) => args.includes(pkg));
+      assert.ok(check, `missing guard for ${pkg}`);
+      assert.ok(check.args.includes("-run"), `missing test selector for ${pkg}`);
+      assert.equal(check.args[check.args.indexOf("-run") + 1], `^${name}$`);
+    }
+    assert.equal(guards.length, GUARDS.length + namedGuards.length);
   }
 });
 
