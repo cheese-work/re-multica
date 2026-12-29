@@ -212,7 +212,11 @@ func (f *fallbackFixture) bind(i int) {
 func (f *fallbackFixture) removeRuntime(svc *TaskService, i int) error {
 	return svc.runInTx(f.t.Context(), func(q *db.Queries) error {
 		id := util.MustParseUUID(f.runtimes[i])
-		if _, err := TeardownRuntime(f.t.Context(), q, id, RuntimeTeardownOptions{CancelNonTerminalTasks: true}); err != nil {
+		target, err := LockRuntimeTeardown(f.t.Context(), q, id)
+		if err != nil {
+			return err
+		}
+		if _, err := TeardownRuntime(f.t.Context(), q, target, RuntimeTeardownOptions{CancelNonTerminalTasks: true}); err != nil {
 			return err
 		}
 		return DeleteAgentRuntime(f.t.Context(), q, id)
