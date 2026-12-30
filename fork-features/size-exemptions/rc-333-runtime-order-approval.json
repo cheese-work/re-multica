@@ -1,4 +1,0 @@
-{
-  "lines": 300,
-  "repayment": "RC-333: remove fork runtime-order approval and fallback provenance when upstream can enforce an owner-approved order revision, or repay through equivalent production deletions."
-}
