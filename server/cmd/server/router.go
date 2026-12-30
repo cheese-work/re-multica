@@ -2578,6 +2578,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Use(handler.RequireHumanActor)
 			r.With(handler.RequireLoginSession).Get("/", h.ListPersonalAccessTokens)
 			r.Post("/", h.CreatePersonalAccessToken)
+			r.Post("/workspace-limit", h.ChangePersonalAccessTokenWorkspaceLimit)
 			nonConfigWrite(r).Post("/current/renew", h.RenewCurrentPersonalAccessToken)
 			nonConfigWrite(r).With(handler.RequireLoginSession).Delete("/{id}", h.RevokePersonalAccessToken)
 		})

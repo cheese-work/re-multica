@@ -1334,7 +1334,7 @@
   "tokens": {
     "title": "Tokens de API",
     "description": "Os tokens de acesso pessoal permitem que a CLI e integrações externas se autentiquem na sua conta. Use um via multica login --token ou como token Bearer ao chamar a API.",
-    "security_note": "Um token concede acesso total à sua conta — trate-o como uma senha.",
+    "security_note": "Proteja os tokens de API como senhas.",
     "empty": "Nenhum token de API ainda.",
     "load_failed": "Não foi possível carregar seus tokens de API. Recarregue a página para tentar novamente.",
     "name_placeholder": "Nome do token (ex.: Minha CLI)",

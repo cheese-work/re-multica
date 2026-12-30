@@ -5513,6 +5513,13 @@ export class ApiClient {
     });
   }
 
+  async changePersonalAccessTokenWorkspaceLimit(workspaceId: string, tokenIds: string[], undo: boolean): Promise<void> {
+    await this.fetch("/api/tokens/workspace-limit", {
+      method: "POST",
+      body: JSON.stringify({ workspace_id: workspaceId, token_ids: tokenIds, undo }),
+    });
+  }
+
   async revokePersonalAccessToken(id: string): Promise<void> {
     await this.fetch(`/api/tokens/${id}`, { method: "DELETE" });
   }
