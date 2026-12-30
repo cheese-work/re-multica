@@ -126,6 +126,7 @@ test("an approved phone request delivers a code once to the initiating browser",
   const request = await get();
   assert.equal(request.statusCode, 200);
   assert.match(request.headers["cache-control"], /no-store/);
+  assert.equal(request.headers["referrer-policy"], "same-origin");
   assert.match(request.headers["content-security-policy"], /frame-ancestors 'none'/);
   assert.ok(!request.body.includes(`<code>${code}</code>`));
   const id = /<code>([a-f0-9]{32})<\/code>/.exec(request.body)?.[1];

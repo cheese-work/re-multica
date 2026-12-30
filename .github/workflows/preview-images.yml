@@ -34,7 +34,7 @@ jobs:
               apps/web packages apps/mobile/patches patches Dockerfile.web .dockerignore \
               package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json .npmrc LICENSE NOTICE \
               .github/workflows/preview-images.yml .multica/environments.toml \
-              scripts/preview-environment.sh scripts/preview-gateway.mjs; then
+              scripts/preview-environment.sh scripts/preview-gateway.mjs scripts/cd-qualify.mjs; then
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             status=$?
