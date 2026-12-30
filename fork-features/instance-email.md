@@ -1,8 +1,8 @@
 ### instance-email · Keep self-hosted email on the instance
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #642
 - **Gap:** Account emails and settings name upstream support, and missing mail settings can send from or link to the upstream domain.
 - **Reproduce:** Render a recovery-code-used notice on self-host with no support setting. Its help text points to upstream.
 - **Retire when:** Upstream supports instance-local senders, links and support, workspace-owner guidance when support is empty, and a direct link to the authenticated recovery-code controls.
