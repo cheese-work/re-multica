@@ -69,6 +69,7 @@ type TimelineEntry struct {
 	PinnedByType     *string              `json:"pinned_by_type,omitempty"`
 	PinnedByID       *string              `json:"pinned_by_id,omitempty"`
 	SourceTaskID     *string              `json:"source_task_id,omitempty"`
+	RunLocked        bool                 `json:"run_locked,omitempty"`
 	// Set only on a tombstone: a comment deleted while it still had replies.
 	DeletedAt *string `json:"deleted_at,omitempty"`
 	// Supplements lists every running turn this comment steered; the single
@@ -347,6 +348,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 	reactions := h.groupReactions(r, ids)
 	attachments := h.groupAttachments(r, ids)
 	supplements := h.listCommentSupplements(r.Context(), comments[0].WorkspaceID, ids)
+	locked := h.lockedRunComments(r.Context(), comments[0].WorkspaceID, ids)
 
 	out := make([]TimelineEntry, len(comments))
 	for i, c := range comments {
@@ -384,6 +386,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			PinnedByType:            textToPtr(c.PinnedByType),
 			PinnedByID:              uuidToPtr(c.PinnedByID),
 			SourceTaskID:            uuidToPtr(c.SourceTaskID),
+			RunLocked:               locked[c.ID],
 			DeletedAt:               timestampToPtr(c.DeletedAt),
 		}
 		if receipts := supplements[cid]; len(receipts) > 0 {

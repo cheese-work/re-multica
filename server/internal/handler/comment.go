@@ -55,6 +55,7 @@ type CommentResponse struct {
 	PinnedByType   *string `json:"pinned_by_type"`
 	PinnedByID     *string `json:"pinned_by_id"`
 	SourceTaskID   *string `json:"source_task_id,omitempty"`
+	RunLocked      bool    `json:"run_locked,omitempty"`
 	// DeletedAt marks a tombstone: a comment deleted while it still had
 	// replies (#8296). Its content is empty and it carries no attachments or
 	// reactions; it stays only so the replies keep their direct parent.
@@ -733,11 +734,13 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	}
 	grouped := h.groupReactions(r, commentIDs)
 	groupedAtt := h.groupAttachments(r, commentIDs)
+	locked := h.lockedRunComments(r.Context(), issue.WorkspaceID, commentIDs)
 
 	resp := make([]CommentResponse, len(result.Comments))
 	for i, c := range result.Comments {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, grouped[cid], groupedAtt[cid])
+		resp[i].RunLocked = locked[c.ID]
 		if rootLimit > 0 {
 			resp[i].RootCursorAt = c.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
 		}
@@ -4402,6 +4405,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 			updated, err = qtx.UpdateComment(r.Context(), updateParams)
 		}
 		if err == nil {
+			err = guardCommentRunMutation(r.Context(), qtx, commentUUID, wsUUID)
+		}
+		if err == nil {
 			comment = updated.Comment()
 			issueRevision = updated.IssueRevision
 			issueUpdatedAt, issueLastActivityAt = updated.IssueUpdatedAt, updated.IssueLastActivityAt
@@ -4475,7 +4481,11 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var updated db.UpdateCommentRow
 		updated, err = wakeupWrite(h, r, func(q *db.Queries) (db.UpdateCommentRow, error) {
-			return q.UpdateComment(r.Context(), updateParams)
+			updated, err := q.UpdateComment(r.Context(), updateParams)
+			if err == nil {
+				err = guardCommentRunMutation(r.Context(), q, commentUUID, wsUUID)
+			}
+			return updated, err
 		})
 		if err == nil {
 			comment = updated.Comment()
@@ -4484,6 +4494,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		if WriteCommentRunLockError(w, err) {
+			return
+		}
 		slog.Warn("update comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", commentId)...)
 		var unavailable commentAttachmentUnavailableError
 		if errors.As(err, &unavailable) {
@@ -4635,13 +4648,17 @@ func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.
 		return existing, false, nil
 	}
 	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.RewriteCommentRow, error) {
-		return q.RewriteComment(r.Context(), db.RewriteCommentParams{
+		updated, err := q.RewriteComment(r.Context(), db.RewriteCommentParams{
 			ID:               commentID,
 			Content:          content,
 			Question:         questionJSON,
 			QuestionAnswer:   answerJSON,
 			ExpectedRevision: existing.Revision,
 		})
+		if err == nil {
+			err = guardCommentRunMutation(r.Context(), q, commentID, workspaceID)
+		}
+		return updated, err
 	})
 	if err != nil {
 		return db.Comment{}, false, err
@@ -4736,6 +4753,9 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	}
 	deleted, err := h.deleteComment(opCtx, comment.ID, comment.WorkspaceID)
 	if err != nil {
+		if WriteCommentRunLockError(w, err) {
+			return
+		}
 		slog.Warn("delete comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", commentId)...)
 		if errors.Is(err, errTaskSupplementInFlight) {
 			writeError(w, http.StatusConflict, "additional message is still being delivered")
@@ -4944,6 +4964,9 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		WorkspaceID: workspaceID,
 	})
 	if err != nil {
+		return out, err
+	}
+	if err := guardCommentRunMutation(ctx, qtx, target.ID, target.WorkspaceID); err != nil {
 		return out, err
 	}
 	for _, guard := range opts.guards {

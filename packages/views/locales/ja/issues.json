@@ -887,6 +887,7 @@
     "link_copy_failed": "リンクをコピーできませんでした",
     "copied_toast": "コピーしました",
     "more_actions": "コメントの操作",
+    "run_locked": "実行は終了しました。訂正するには返信してください。",
     "edit_action": "編集",
     "update_failed": "コメントを更新できませんでした",
     "send_failed": "コメントを送信できませんでした",

@@ -119,10 +119,12 @@ func (h *Handler) pinnedCommentResponses(r *http.Request, issue db.Issue) ([]Com
 	}
 	reactions := h.groupReactions(r, ids)
 	attachments := h.groupAttachmentsForWorkspace(r, ids, issue.WorkspaceID)
+	locked := h.lockedRunComments(r.Context(), issue.WorkspaceID, ids)
 	resp := make([]CommentResponse, len(rows))
 	for i, c := range rows {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, reactions[cid], attachments[cid])
+		resp[i].RunLocked = locked[c.ID]
 	}
 	if len(rows) > 0 {
 		h.decorateCommentReplyActions(r, uuidToString(rows[0].WorkspaceID), resp)
@@ -135,6 +137,7 @@ func (h *Handler) commentResponseWithExtras(r *http.Request, c db.Comment) Comme
 	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
 	resp := commentToResponse(c, reactions[cid], attachments[cid])
+	resp.RunLocked = h.lockedRunComments(r.Context(), c.WorkspaceID, []pgtype.UUID{c.ID})[c.ID]
 	h.decorateCommentReplyAction(r, uuidToString(c.WorkspaceID), &resp)
 	return resp
 }

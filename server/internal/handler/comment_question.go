@@ -344,7 +344,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			}
 			writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
 			return
-		case errors.Is(err, errAnswerTaken):
+		case errors.Is(err, errAnswerTaken), errors.Is(err, errCommentRunLocked):
 			// A run took the answer after all: the agent has started.
 			started = true
 		default:
@@ -690,7 +690,7 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 		if errors.Is(err, pgx.ErrNoRows) {
 			return commentDeletion{}, nil
 		}
-		if errors.Is(err, errAnswerTaken) {
+		if errors.Is(err, errAnswerTaken) || errors.Is(err, errCommentRunLocked) {
 			return commentDeletion{}, err
 		}
 	}

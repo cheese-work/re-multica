@@ -674,10 +674,17 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			// delete that commits while the object uploaded cannot leave it on
 			// a tombstone. A refused upload takes its stored object with it.
 			err = h.withLiveCommentLock(r.Context(), params.CommentID, params.WorkspaceID, func(qtx *db.Queries) error {
+				if err := guardCommentRunMutation(r.Context(), qtx, params.CommentID, params.WorkspaceID); err != nil {
+					return err
+				}
 				var createErr error
 				att, createErr = qtx.CreateAttachment(r.Context(), params)
 				return createErr
 			})
+			if WriteCommentRunLockError(w, err) {
+				h.deleteS3Objects(r.Context(), []string{link})
+				return
+			}
 			if errors.Is(err, pgx.ErrNoRows) {
 				h.deleteS3Objects(r.Context(), []string{link})
 				writeError(w, http.StatusForbidden, "invalid comment_id")
@@ -1727,7 +1734,12 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 
 	var deleted db.DeleteAttachmentRow
 	deleteParams := db.DeleteAttachmentParams{ID: att.ID, WorkspaceID: att.WorkspaceID}
-	err = h.withAttachmentOwnerLock(r.Context(), att, func(qtx *db.Queries) error {
+	err = h.withAttachmentOwnerLock(r.Context(), att, func(qtx *db.Queries, fresh db.Attachment) error {
+		if fresh.CommentID.Valid {
+			if err := guardCommentRunMutation(r.Context(), qtx, fresh.CommentID, fresh.WorkspaceID); err != nil {
+				return err
+			}
+		}
 		var deleteErr error
 		deleted, deleteErr = qtx.DeleteAttachment(r.Context(), deleteParams)
 		return deleteErr
@@ -1739,6 +1751,9 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if WriteCommentRunLockError(w, err) {
+			return
+		}
 		slog.Error("failed to delete attachment", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete attachment")
 		return
@@ -1787,7 +1802,7 @@ const attachmentOwnerLockAttempts = 3
 // waited is seen before the write; an attachment that gained an owner is
 // retried with that owner locked. Returns pgx.ErrNoRows when the attachment,
 // or the comment owning it, is gone.
-func (h *Handler) withAttachmentOwnerLock(ctx context.Context, att db.Attachment, write func(*db.Queries) error) error {
+func (h *Handler) withAttachmentOwnerLock(ctx context.Context, att db.Attachment, write func(*db.Queries, db.Attachment) error) error {
 	for attempt := 0; ; attempt++ {
 		fresh, err := h.attachmentOwnerLockAttempt(ctx, att, write)
 		if !errors.Is(err, errAttachmentOwnerChanged) {
@@ -1805,7 +1820,7 @@ func (h *Handler) withAttachmentOwnerLock(ctx context.Context, att db.Attachment
 // ones and the attempt must be retried against the new owner.
 var errAttachmentOwnerChanged = errors.New("attachment owner changed")
 
-func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachment, write func(*db.Queries) error) (db.Attachment, error) {
+func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachment, write func(*db.Queries, db.Attachment) error) (db.Attachment, error) {
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		return db.Attachment{}, err
@@ -1844,7 +1859,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	if fresh.IssueID != att.IssueID || fresh.CommentID != att.CommentID {
 		return fresh, errAttachmentOwnerChanged
 	}
-	if err := write(qtx); err != nil {
+	if err := write(qtx, fresh); err != nil {
 		return db.Attachment{}, err
 	}
 	return fresh, tx.Commit(ctx)

@@ -1008,6 +1008,7 @@ type Comment struct {
 	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
 	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
 	ReplyActions            []byte             `json:"reply_actions"`
+	PostingTaskID           pgtype.UUID        `json:"posting_task_id"`
 }
 
 type CommentDeliveryObligation struct {

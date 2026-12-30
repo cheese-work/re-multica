@@ -120,6 +120,34 @@ describe("CommentCard lazy edit form", () => {
     expect(renderReadonlyContent).not.toHaveBeenCalledWith(reply.content);
   });
 
+  it("disables edit and delete for a finished-run comment", async () => {
+    const onDelete = vi.fn();
+    renderWithI18n(
+      <QueryClientProvider client={new QueryClient()}>
+        <CommentCard
+          issueId="issue-1"
+          entry={{ ...makeComment("root-1"), run_locked: true }}
+          replies={[]}
+          currentUserId="user-1"
+          onReply={vi.fn(async () => true)}
+          onEdit={vi.fn(async () => {})}
+          onDelete={onDelete}
+          onToggleReaction={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /comment actions/i }));
+    const edit = await screen.findByRole("menuitem", { name: /^edit$/i });
+    const remove = screen.getByRole("menuitem", { name: /^delete$/i });
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(remove).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Run finished. Reply to make a correction.")).toBeInTheDocument();
+    fireEvent.click(edit);
+    fireEvent.click(remove);
+    expect(screen.queryByLabelText("Edit comment editor")).not.toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
   it("does not mount edit hooks for read-only root or replies until Edit is clicked", async () => {
     const client = new QueryClient();
     const root = makeComment("root-1");

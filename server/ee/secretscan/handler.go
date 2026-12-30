@@ -508,6 +508,9 @@ func (s *Service) Redact(w http.ResponseWriter, r *http.Request) {
 		g := groups[commentID]
 		rewrite := stripByFingerprints(setting.Salt, g.fps)
 		comment, commentChanged, err := s.h.RewriteComment(r, c.workspace, commentID, rewrite, actorType, actorID)
+		if handler.WriteCommentRunLockError(w, err) {
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			handler.WriteError(w, http.StatusConflict, "the comment changed; reload and try again")
 			return

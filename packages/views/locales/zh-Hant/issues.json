@@ -887,6 +887,7 @@
     "link_copy_failed": "複製連結失敗",
     "copied_toast": "已複製",
     "more_actions": "評論操作",
+    "run_locked": "執行已結束。如需更正，請回覆此留言。",
     "edit_action": "編輯",
     "update_failed": "更新評論失敗",
     "send_failed": "傳送評論失敗",

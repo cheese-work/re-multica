@@ -905,7 +905,7 @@ function useCommentMenuGroups({
     respond.push({ key: "react", icon: <SmilePlus className="h-3.5 w-3.5" />, label: t(($) => $.comment.add_reaction), onSelect: onAddReaction });
   }
   if (canEdit) {
-    respond.push({ key: "edit", icon: <Pencil className="h-3.5 w-3.5" />, label: t(($) => $.comment.edit_action), onSelect: onStartEdit });
+    respond.push({ key: "edit", icon: <Pencil className="h-3.5 w-3.5" />, label: t(($) => $.comment.edit_action), disabled: entry.run_locked, onSelect: onStartEdit });
   }
   const act: RowActionItem[] = [];
   if (resolve) act.push({ key: "resolve", ...resolve });
@@ -941,8 +941,11 @@ function useCommentMenuGroups({
     share.push({ key: "copy-link", icon: <Link2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.copy_link_action), onSelect: () => onCopyLink(entry.id) });
   }
   const remove: RowActionItem[] = canDelete
-    ? [{ key: "delete", icon: <Trash2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.delete_action), danger: true, onSelect: onDelete }]
+    ? [{ key: "delete", icon: <Trash2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.delete_action), danger: true, disabled: entry.run_locked, onSelect: onDelete }]
     : [];
+  if (entry.run_locked && (canEdit || canDelete)) {
+    remove.push({ key: "run-locked", icon: null, label: t(($) => $.comment.run_locked), disabled: true, onSelect: () => {} });
+  }
   return [respond, act, share, remove];
 }
 

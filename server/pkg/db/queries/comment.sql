@@ -741,6 +741,7 @@ WITH locked_issue AS MATERIALIZED (
 ), updated_comment AS (
     UPDATE comment SET
         content = $2,
+        posting_task_id = COALESCE(comment.posting_task_id, comment.source_task_id),
         source_task_id = sqlc.narg(source_task_id)::uuid,
         -- New text re-decides which agents it must not start, under the same
         -- revision check as the text itself.

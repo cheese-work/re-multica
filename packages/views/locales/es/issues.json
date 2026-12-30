@@ -896,6 +896,7 @@
     "link_copy_failed": "No se ha podido copiar el enlace",
     "copied_toast": "Copiado",
     "more_actions": "Acciones del comentario",
+    "run_locked": "La ejecución terminó. Responde para corregir el comentario.",
     "edit_action": "Editar",
     "update_failed": "No se ha podido actualizar el comentario",
     "send_failed": "No se ha podido enviar el comentario",

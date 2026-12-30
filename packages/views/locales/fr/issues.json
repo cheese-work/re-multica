@@ -918,6 +918,7 @@
     "link_copy_failed": "Échec de la copie du lien",
     "copied_toast": "Copié",
     "more_actions": "Actions du commentaire",
+    "run_locked": "L’exécution est terminée. Répondez pour apporter une correction.",
     "edit_action": "Modifier",
     "update_failed": "Échec de la mise à jour du commentaire",
     "send_failed": "Échec de l'envoi du commentaire",

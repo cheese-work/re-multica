@@ -125,6 +125,7 @@ export interface Comment extends AgentQuestionFields, CommentReplyActionFields {
   pinned_by_type?: CommentAuthorType | null;
   pinned_by_id?: string | null;
   source_task_id?: string | null;
+  run_locked?: boolean;
   // The quick action that produced this comment (MUL-5465). A quick action
   // posts an ORDINARY comment and marks it with this id; the collapsed card
   // keys off the id rather than a dedicated `type`, because `type` is

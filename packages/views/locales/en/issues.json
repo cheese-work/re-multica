@@ -918,6 +918,7 @@
     "link_copy_failed": "Failed to copy link",
     "copied_toast": "Copied",
     "more_actions": "Comment actions",
+    "run_locked": "Run finished. Reply to make a correction.",
     "edit_action": "Edit",
     "update_failed": "Failed to update comment",
     "send_failed": "Failed to send comment",
