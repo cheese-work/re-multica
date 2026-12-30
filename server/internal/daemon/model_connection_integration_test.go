@@ -41,7 +41,7 @@ func replayManagedClaude(t *testing.T, model string) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "x-host-fixture: never")
 	const token = "loopback-daemon-model-fixture"
-	var opens, closes, repoCalls atomic.Int32
+	var opens, closes, repoCalls, modelCalls atomic.Int32
 	requests := make(chan []byte, 8)
 	repoEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// An ephemeral loopback listener can receive local health and browser
@@ -121,25 +121,34 @@ func replayManagedClaude(t *testing.T, model string) {
 				t.Error("too many requests")
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
+			messageID, stop := "msg_fixture", "end_turn"
+			block, delta := `{"type":"text","text":""}`, `{"type":"text_delta","text":"OK"}`
+			if modelCalls.Add(1) == 1 {
+				// The narrower context can omit skill descriptions. Invoke the
+				// assigned skill to verify the CLI actually loaded its content.
+				messageID, stop = "msg_skill", "tool_use"
+				block = `{"type":"tool_use","id":"toolu_skill","name":"Skill","input":{}}`
+				delta = `{"type":"input_json_delta","partial_json":"{\"skill\":\"fixture-skill\"}"}`
+			}
 			fmt.Fprintf(w, `event: message_start
-data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","content":[],"model":%q,"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}
+data: {"type":"message_start","message":{"id":%q,"type":"message","role":"assistant","content":[],"model":%q,"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}
 
 event: content_block_start
-data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_start","index":0,"content_block":%s}
 
 event: content_block_delta
-data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}
+data: {"type":"content_block_delta","index":0,"delta":%s}
 
 event: content_block_stop
 data: {"type":"content_block_stop","index":0}
 
 event: message_delta
-data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}
+data: {"type":"message_delta","delta":{"stop_reason":%q,"stop_sequence":null},"usage":{"output_tokens":1}}
 
 event: message_stop
 data: {"type":"message_stop"}
 
-`, model)
+`, messageID, model, block, delta, stop)
 		default:
 			fmt.Fprint(w, "{}")
 		}
@@ -180,7 +189,7 @@ data: {"type":"message_stop"}
 		RuntimeID: uuid.NewString(), AgentID: uuid.NewString(), AuthToken: "mat_task_fixture",
 		DispatchedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		Agent: &AgentData{Name: "fixture", Model: model, Instructions: "FIXTURE_BRIEF_MARKER",
-			Skills:     []SkillData{{ID: uuid.NewString(), Name: "fixture-skill", Description: "FIXTURE_SKILL_MARKER", Content: "Fixture skill."}},
+			Skills:     []SkillData{{ID: uuid.NewString(), Name: "fixture-skill", Description: "FIXTURE_SKILL_MARKER", Content: "FIXTURE_SKILL_CONTENT"}},
 			CustomArgs: []string{"--settings", override, "--setting-sources", "project"},
 			CustomEnv:  map[string]string{"ANTHROPIC_BASE_URL": repoEndpoint.URL},
 		},
@@ -209,15 +218,15 @@ data: {"type":"message_stop"}
 	if second.SessionID != first.SessionID {
 		t.Fatalf("expected to resume %q, got %q", first.SessionID, second.SessionID)
 	}
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(requests))
 	}
-	firstBody, secondBody := <-requests, <-requests
+	firstBody, skillBody, resumedBody := <-requests, <-requests, <-requests
 	if !bytes.Contains(firstBody, []byte("FIXTURE_BRIEF_MARKER")) ||
-		!bytes.Contains(firstBody, []byte("FIXTURE_SKILL_MARKER")) ||
-		!bytes.Contains(secondBody, []byte("FIXTURE_FIRST_PROMPT")) ||
-		!bytes.Contains(secondBody, []byte("FIXTURE_SECOND_PROMPT")) {
-		t.Fatal("managed brief or resumed prompts missing from loopback requests")
+		!bytes.Contains(skillBody, []byte("FIXTURE_SKILL_CONTENT")) ||
+		!bytes.Contains(resumedBody, []byte("FIXTURE_FIRST_PROMPT")) ||
+		!bytes.Contains(resumedBody, []byte("FIXTURE_SECOND_PROMPT")) {
+		t.Fatal("managed brief, invoked skill, or resumed prompts missing from loopback requests")
 	}
 	if opens.Load() != 2 || closes.Load() != 2 || repoCalls.Load() != 0 || strings.Contains(logs.String(), token) {
 		t.Fatalf("lease lifecycle/endpoint mismatch: opens=%d closes=%d wrong endpoint=%d", opens.Load(), closes.Load(), repoCalls.Load())
