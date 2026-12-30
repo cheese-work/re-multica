@@ -1871,22 +1871,29 @@
     "change_role": "역할 변경",
     "remove_action": "워크스페이스에서 제거",
     "cannot_demote_last_owner_title": "먼저 다른 멤버를 소유자로 승격하세요. 워크스페이스에는 최소 한 명의 소유자가 필요합니다.",
+    "role_facts": {
+      "open_any": "모든 에이전트의 비밀 값을 열 수 있습니다",
+      "open_own": "본인 에이전트의 비밀 값만 열 수 있습니다",
+      "open_none": "에이전트의 비밀 값을 열 수 없습니다",
+      "edit_any": "모든 에이전트를 편집할 수 있습니다",
+      "edit_restricted": "다른 사람의 에이전트는 편집할 수 없습니다",
+      "manage_members": "멤버를 관리할 수 있습니다",
+      "no_manage_members": "멤버를 관리할 수 없습니다",
+      "delete_any": "모든 프로젝트를 삭제할 수 있습니다",
+      "delete_restricted": "다른 사람이 만든 프로젝트는 삭제할 수 없습니다"
+    },
     "roles": {
       "owner": {
-        "label": "소유자",
-        "description": "전체 접근 권한, 모든 설정 관리"
+        "label": "소유자"
       },
       "admin": {
-        "label": "관리자",
-        "description": "멤버와 설정 관리"
+        "label": "관리자"
       },
       "member": {
-        "label": "멤버",
-        "description": "태스크 생성 및 작업"
+        "label": "멤버"
       },
       "guest": {
-        "label": "게스트",
-        "description": "공유된 프로젝트만 보고 댓글을 남길 수 있습니다. 에이전트는 실행할 수 없습니다."
+        "label": "게스트"
       }
     },
     "share_links_create_title": "공용 링크 만들기",

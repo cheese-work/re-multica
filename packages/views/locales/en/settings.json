@@ -2054,22 +2054,29 @@
     "change_role": "Change role",
     "remove_action": "Remove from workspace",
     "cannot_demote_last_owner_title": "Promote another member to owner first — a workspace must keep at least one owner.",
+    "role_facts": {
+      "open_any": "Can open secrets on any agent",
+      "open_own": "Can open secrets only on their own agents",
+      "open_none": "Cannot open agent secrets",
+      "edit_any": "Can edit any agent",
+      "edit_restricted": "Cannot edit other people’s agents",
+      "manage_members": "Can manage members",
+      "no_manage_members": "Cannot manage members",
+      "delete_any": "Can delete any project",
+      "delete_restricted": "Cannot delete projects created by others"
+    },
     "roles": {
       "owner": {
-        "label": "Owner",
-        "description": "Full access, manage all settings"
+        "label": "Owner"
       },
       "admin": {
-        "label": "Admin",
-        "description": "Manage members and settings"
+        "label": "Admin"
       },
       "member": {
-        "label": "Member",
-        "description": "Create and work on issues"
+        "label": "Member"
       },
       "guest": {
-        "label": "Guest",
-        "description": "Views and comments on the projects shared with them. Can't run agents."
+        "label": "Guest"
       }
     },
     "share_links_create_title": "Create general link",

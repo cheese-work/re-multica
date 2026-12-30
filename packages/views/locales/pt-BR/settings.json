@@ -2054,22 +2054,29 @@
     "change_role": "Alterar função",
     "remove_action": "Remover do espaço de trabalho",
     "cannot_demote_last_owner_title": "Promova outro membro a proprietário primeiro — um espaço de trabalho precisa manter pelo menos um proprietário.",
+    "role_facts": {
+      "open_any": "Pode abrir os segredos de qualquer agente",
+      "open_own": "Só pode abrir os segredos dos próprios agentes",
+      "open_none": "Não pode abrir segredos de agentes",
+      "edit_any": "Pode editar qualquer agente",
+      "edit_restricted": "Não pode editar os agentes de outras pessoas",
+      "manage_members": "Pode gerenciar membros",
+      "no_manage_members": "Não pode gerenciar membros",
+      "delete_any": "Pode excluir qualquer projeto",
+      "delete_restricted": "Não pode excluir projetos criados por outras pessoas"
+    },
     "roles": {
       "owner": {
-        "label": "Proprietário",
-        "description": "Acesso total, gerencia todas as configurações"
+        "label": "Proprietário"
       },
       "admin": {
-        "label": "Administrador",
-        "description": "Gerencia membros e configurações"
+        "label": "Administrador"
       },
       "member": {
-        "label": "Membro",
-        "description": "Cria e trabalha em tarefas"
+        "label": "Membro"
       },
       "guest": {
-        "label": "Convidado",
-        "description": "Visualiza e comenta nos projetos compartilhados com ele. Não pode executar agentes."
+        "label": "Convidado"
       }
     },
     "share_links_create_title": "Criar link geral",
