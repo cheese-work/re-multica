@@ -383,12 +383,20 @@ END, ''))`,
 			activeOptions: map[string]struct{}{},
 		}
 		switch property.Type {
-		case "select":
+		case "select", "multi_select":
+			if property.Type == "multi_select" && property.Name != "Milestone" {
+				writeIssueTableUnsupportedGroup(w, "property_type_unsupported", "This property type cannot be used for grouping.")
+				return resolvedIssueTableGroup{}, false
+			}
 			config := parsePropertyConfig(property.Config)
 			resolved.activeOptionOrder = make([]string, 0, len(config.Options))
 			for _, option := range config.Options {
 				resolved.activeOptions[option.ID] = struct{}{}
 				resolved.activeOptionOrder = append(resolved.activeOptionOrder, "value:"+option.ID)
+			}
+			if property.Type == "multi_select" {
+				resolved.groupExpr = fmt.Sprintf(`jsonb_array_elements_text(CASE WHEN i.properties ? %[1]s THEN (SELECT jsonb_agg('value:' || opt) FROM jsonb_array_elements_text(i.properties -> %[1]s) opt) ELSE '["unset:"]'::jsonb END)`, quotedKey)
+				break
 			}
 			resolved.groupExpr = fmt.Sprintf(`CASE
   WHEN NOT (i.properties ? %s) THEN 'unset:'
@@ -519,7 +527,7 @@ func (group resolvedIssueTableGroup) orderExpression(addArg func(any) string) st
 	case "parent":
 		return "CASE WHEN group_value = '__no_parent__' THEN 0 ELSE 1 END"
 	case "property":
-		if group.propertyType == "select" {
+		if group.propertyType != "checkbox" {
 			ref := addArg(group.activeOptionOrder)
 			return fmt.Sprintf("CASE WHEN group_value LIKE 'value:%%' THEN COALESCE(array_position(%s::text[], group_value), 100000) WHEN group_value LIKE 'unavailable:%%' THEN 100001 ELSE 100002 END", ref)
 		}
@@ -869,10 +877,13 @@ func (group resolvedIssueTableGroup) predicate(w http.ResponseWriter, key string
 			}
 			return fmt.Sprintf("NOT (i.properties ? %s)", keySQL), true
 		case "value":
-			if group.propertyType == "select" {
+			if group.propertyType != "checkbox" {
 				if _, exists := group.activeOptions[value]; !exists {
 					writeError(w, http.StatusBadRequest, "invalid group_key")
 					return "", false
+				}
+				if group.propertyType == "multi_select" {
+					return fmt.Sprintf("(i.properties -> %s) ? %s::text", keySQL, addArg(value)), true
 				}
 				return fmt.Sprintf("jsonb_typeof(i.properties -> %s) = 'string' AND i.properties ->> %s = %s::text", keySQL, keySQL, addArg(value)), true
 			}
@@ -971,7 +982,7 @@ func (h *Handler) ListIssueTableGroups(w http.ResponseWriter, r *http.Request) {
 )`, groupExpr, compiled.where)
 	if request.Group.IncludeEmpty && group.kind == "property" {
 		expectedValues := []string{"unset:"}
-		if group.propertyType == "select" {
+		if group.propertyType != "checkbox" {
 			expectedValues = append(append([]string(nil), group.activeOptionOrder...), "unset:")
 		} else {
 			expectedValues = []string{"value:false", "value:true", "unset:"}

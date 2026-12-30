@@ -3952,6 +3952,15 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if status == "in_progress" {
+		values, _ := json.Marshal(req.Properties)
+		if err := h.startMilestone(r.Context(), wsUUID, workflowProjectID, values); err != nil {
+			if !writeTransitionGateError(w, err) {
+				writeError(w, 503, "Milestone unavailable")
+			}
+			return
+		}
+	}
 	properties, ok := parseIssueCreateProperties(w, req.Properties)
 	if !ok {
 		return

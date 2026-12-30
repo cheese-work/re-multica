@@ -75,7 +75,7 @@ func (q *Queries) GetGitHubPRForRefresh(ctx context.Context, arg GetGitHubPRForR
 }
 
 const getGitHubPRSnapshotForUpdate = `-- name: GetGitHubPRSnapshotForUpdate :one
-SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
+SELECT base_ref, head_sha, snapshot_head_sha, snapshot_fetched_at,
        api_mergeable, api_merge_state_status, checks_rollup_state, review_decision,
        state, pr_updated_at
 FROM github_pull_request
@@ -84,6 +84,7 @@ FOR NO KEY UPDATE
 `
 
 type GetGitHubPRSnapshotForUpdateRow struct {
+	BaseRef             string             `json:"base_ref"`
 	HeadSha             string             `json:"head_sha"`
 	SnapshotHeadSha     string             `json:"snapshot_head_sha"`
 	SnapshotFetchedAt   pgtype.Timestamptz `json:"snapshot_fetched_at"`
@@ -103,6 +104,7 @@ func (q *Queries) GetGitHubPRSnapshotForUpdate(ctx context.Context, id pgtype.UU
 	row := q.db.QueryRow(ctx, getGitHubPRSnapshotForUpdate, id)
 	var i GetGitHubPRSnapshotForUpdateRow
 	err := row.Scan(
+		&i.BaseRef,
 		&i.HeadSha,
 		&i.SnapshotHeadSha,
 		&i.SnapshotFetchedAt,
@@ -117,7 +119,7 @@ func (q *Queries) GetGitHubPRSnapshotForUpdate(ctx context.Context, id pgtype.UU
 }
 
 const getGitHubPullRequestByID = `-- name: GetGitHubPullRequestByID :one
-SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision FROM github_pull_request WHERE id = $1
+SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision, base_ref FROM github_pull_request WHERE id = $1
 `
 
 func (q *Queries) GetGitHubPullRequestByID(ctx context.Context, id pgtype.UUID) (GithubPullRequest, error) {
@@ -158,6 +160,7 @@ func (q *Queries) GetGitHubPullRequestByID(ctx context.Context, id pgtype.UUID) 
 		&i.QueueState,
 		&i.DequeueReason,
 		&i.ReviewDecision,
+		&i.BaseRef,
 	)
 	return i, err
 }
@@ -857,17 +860,19 @@ func (q *Queries) TouchGitHubPRSnapshot(ctx context.Context, arg TouchGitHubPRSn
 
 const updateGitHubPRSnapshot = `-- name: UpdateGitHubPRSnapshot :execrows
 UPDATE github_pull_request
-SET api_mergeable          = $1,
-    api_merge_state_status = $2,
-    checks_rollup_state    = $3,
-    review_decision        = $4,
-    snapshot_head_sha      = $5,
-    snapshot_fetched_at    = $6,
+SET base_ref = COALESCE(NULLIF($1::text,''),base_ref),
+    api_mergeable          = $2,
+    api_merge_state_status = $3,
+    checks_rollup_state    = $4,
+    review_decision        = $5,
+    snapshot_head_sha      = $6,
+    snapshot_fetched_at    = $7,
     updated_at             = now()
-WHERE id = $7 AND head_sha = $5
+WHERE id = $8 AND head_sha = $6
 `
 
 type UpdateGitHubPRSnapshotParams struct {
+	BaseRef             string             `json:"base_ref"`
 	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
 	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
 	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
@@ -884,6 +889,7 @@ type UpdateGitHubPRSnapshotParams struct {
 // caller discards the whole response — the per-check replace is skipped too.
 func (q *Queries) UpdateGitHubPRSnapshot(ctx context.Context, arg UpdateGitHubPRSnapshotParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateGitHubPRSnapshot,
+		arg.BaseRef,
 		arg.ApiMergeable,
 		arg.ApiMergeStateStatus,
 		arg.ChecksRollupState,

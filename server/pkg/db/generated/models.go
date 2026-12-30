@@ -1394,6 +1394,7 @@ type GithubPullRequest struct {
 	QueueState               pgtype.Text        `json:"queue_state"`
 	DequeueReason            pgtype.Text        `json:"dequeue_reason"`
 	ReviewDecision           pgtype.Text        `json:"review_decision"`
+	BaseRef                  string             `json:"base_ref"`
 }
 
 type GithubPullRequestCheckRun struct {
