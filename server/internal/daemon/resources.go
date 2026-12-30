@@ -18,7 +18,7 @@ import (
 
 // sampleDisk is nil on Windows.
 var sampleDisk func(s protocol.Resources, root string)
-var sampleDarwinMemory = func(context.Context, protocol.Resources) {}
+var sampleDarwinResources = func(context.Context, protocol.Resources) {}
 
 // resourceLoop leaves a sample for the next heartbeat every minute, and sizes
 // the daemon's folders in the background every six hours.
@@ -46,7 +46,7 @@ func (d *Daemon) resourceLoop(ctx context.Context) {
 		if gpuExecutable != "" {
 			sampleGPU(ctx, s, gpuExecutable)
 		}
-		sampleDarwinMemory(ctx, s)
+		sampleDarwinResources(ctx, s)
 		d.client.resources.Store(&s)
 		_ = sleepWithContext(ctx, time.Minute)
 	}
@@ -136,4 +136,20 @@ func parseProc(s protocol.Resources, read func(name string) string) float64 {
 		s["host_swap_total_bytes"], s["host_swap_used_bytes"] = mem["SwapTotal:"], mem["SwapTotal:"]-mem["SwapFree:"]
 	}
 	return cpuTotal
+}
+
+// darwinCPUUsage reads the second summary from top's interval samples.
+func darwinCPUUsage(output string) (float64, bool) {
+	var summaries int
+	var idle float64
+	var valid bool
+	for line := range strings.Lines(output) {
+		if strings.HasPrefix(line, "CPU usage: ") {
+			summaries++
+			var user, system float64
+			_, err := fmt.Sscanf(strings.TrimSpace(line), "CPU usage: %f%% user, %f%% sys, %f%% idle", &user, &system, &idle)
+			valid = err == nil && idle >= 0 && idle <= 100
+		}
+	}
+	return 100 - idle, summaries == 2 && valid
 }

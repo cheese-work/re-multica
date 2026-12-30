@@ -170,3 +170,16 @@ func BenchmarkSampleResources(b *testing.B) {
 		d.sampleResources()
 	}
 }
+
+func TestDarwinCPUUsage(t *testing.T) {
+	first := "CPU usage: 1.5% user, 3.0% sys, 95.5% idle\n"
+	second := "CPU usage: 20.0% user, 12.0% sys, 68.0% idle\n"
+	if usage, ok := darwinCPUUsage(first + second); !ok || usage != 32 {
+		t.Fatalf("usage = %v, measured = %v", usage, ok)
+	}
+	for _, output := range []string{first, first + "CPU usage: unavailable\n"} {
+		if usage, ok := darwinCPUUsage(output); ok {
+			t.Fatalf("incomplete or invalid input reported %v", usage)
+		}
+	}
+}
