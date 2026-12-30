@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { SettingsCard, SettingsReadOnlyNotice, SettingsTab } from "./settings-layout";
 
 export function ModelConnectionTab() {
@@ -19,25 +19,33 @@ export function ModelConnectionTab() {
 
 function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: string } }) {
   const { t } = useT("settings");
+  const locale = useLocale();
   const queryClient = useQueryClient();
   const [runtimeChoice, setRuntimeChoice] = useState<string>();
   const [keyEntry, setKeyEntry] = useState("");
+  const [draftRevision, setDraftRevision] = useState<number>();
   const queryKey = ["model-connection", workspace.id];
   const connection = useQuery({
     queryKey,
     queryFn: () => api.getModelConnection(workspace.id),
+    refetchInterval: 30_000,
   });
   const runtimes = useQuery({
     queryKey: ["model-connection-runtimes", workspace.id],
     queryFn: () => api.listRuntimes({ workspace_id: workspace.id }, workspace.slug),
     enabled: connection.data?.available === true,
+    refetchInterval: 30_000,
   });
   const [saving, setSaving] = useState(false);
-  const [saveFeedback, setSaveFeedback] = useState<"saved" | "runtimeChanged" | "failed">();
+  const [saveFeedback, setSaveFeedback] = useState<"saved" | "changed" | "failed">();
   const [confirmDisable, setConfirmDisable] = useState(false);
   const disableButton = useRef<HTMLButtonElement>(null);
   const cancelDisableButton = useRef<HTMLButtonElement>(null);
-  const test = useMutation({ mutationFn: () => api.testModelConnection(workspace.id) });
+  const test = useMutation({
+    mutationFn: () => api.testModelConnection(workspace.id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    onError: () => queryClient.invalidateQueries({ queryKey }),
+  });
   const busy = saving || test.isPending;
   const current = connection.data;
   const runtimeId = runtimeChoice ?? current?.runtime_id ?? "";
@@ -45,7 +53,24 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   const runtimeChanged = runtimeId !== (current?.runtime_id ?? "");
   const dirty = runtimeChanged || credential !== "";
   const needsKey = !current?.configured || runtimeChanged;
-  const canSave = current?.available && !busy && dirty && runtimeId !== "" && (!needsKey || credential !== "");
+  const machines = runtimes.data ?? [];
+  const selected = machines.find((runtime) => runtime.id === current?.runtime_id);
+  const eligible = new Set(current?.eligible_runtime_ids ?? []);
+  const draftChanged = draftRevision !== undefined && draftRevision !== current?.revision;
+  const canSave = current?.available && !busy && dirty && !draftChanged &&
+    eligible.has(runtimeId) && (!needsKey || credential !== "");
+  const checked = current?.sonnet_check === "passed" && current?.opus_check === "passed";
+  const currency = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  const dateTime = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const date = (value?: string) => value && Number.isFinite(Date.parse(value)) ? dateTime.format(Date.parse(value)) : "";
+  const machineName = (runtime: (typeof machines)[number]) => runtime.custom_name || runtime.name || runtime.id;
+  function machineLabel(runtime: (typeof machines)[number]) {
+    const label = t(($) => $.model_connections.machine_option, {
+      machine: machineName(runtime),
+      status: runtime.status === "online" ? t(($) => $.model_connections.online) : t(($) => $.model_connections.offline),
+    });
+    return eligible.has(runtime.id) ? label : `${label} · ${t(($) => $.model_connections.machine_unavailable)}`;
+  }
 
   useEffect(() => {
     if (confirmDisable) cancelDisableButton.current?.focus();
@@ -54,6 +79,13 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   function clearFeedback() {
     setSaveFeedback(undefined);
     test.reset();
+  }
+
+  function discardDraft() {
+    setKeyEntry("");
+    setRuntimeChoice(undefined);
+    setDraftRevision(undefined);
+    clearFeedback();
   }
 
   function cancelDisable() {
@@ -65,18 +97,20 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
     setSaving(true);
     clearFeedback();
     try {
-      const saved = await api.saveModelConnection(workspace.id, input);
+      const saved = await api.saveModelConnection(workspace.id, { ...input, revision: current?.revision });
       queryClient.setQueryData(queryKey, saved);
       setConfirmDisable(false);
       if (saveDraft) {
-        setKeyEntry("");
-        setRuntimeChoice(undefined);
-        setSaveFeedback(current?.enabled && current.runtime_id !== saved.runtime_id && !saved.enabled
-          ? "runtimeChanged"
-          : "saved");
+        discardDraft();
+        setSaveFeedback("saved");
       }
-    } catch {
-      setSaveFeedback("failed");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setSaveFeedback("changed");
+        await queryClient.invalidateQueries({ queryKey });
+      } else {
+        setSaveFeedback("failed");
+      }
     } finally {
       setSaving(false);
     }
@@ -100,9 +134,20 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
               event.preventDefault();
               if (canSave) void save({ enabled: current.enabled && !needsKey, runtime_id: runtimeId, credential }, true);
             }}>
-              <p>{current.enabled
-                ? t(($) => $.model_connections.enabled)
-                : t(($) => $.model_connections.disabled)}</p>
+              <section aria-labelledby="model-connection-status" className="space-y-2 border-b border-border pb-4">
+                <h2 id="model-connection-status" className="font-medium">
+                  {current.enabled ? t(($) => $.model_connections.on) : t(($) => $.model_connections.off)}
+                </h2>
+                <p>{current.enabled
+                  ? t(($) => $.model_connections.enabled, { machine: selected ? machineName(selected) : t(($) => $.model_connections.selected_machine) })
+                  : t(($) => $.model_connections.disabled)}</p>
+                <p className="text-caption text-muted-foreground">
+                  {t(($) => $.model_connections.models_budget, { amount: currency.format(5) })}
+                </p>
+                {current.enabled && date(current.enabled_at) && <p>{t(($) => $.model_connections.on_since, { time: date(current.enabled_at) })}</p>}
+                {current.enabled && selected && selected.status !== "online" && <p role="status">{t(($) => $.model_connections.machine_offline)}</p>}
+                {current.enabled && current.available && !checked && <p role="status">{t(($) => $.model_connections.checks_needed)}</p>}
+              </section>
               {!current.available && <p>{t(($) => $.model_connections.unavailable)}</p>}
               {current.available && (
                 <>
@@ -111,32 +156,60 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                     id="model-connection-runtime"
                     className="w-full rounded-md border border-input bg-background px-3 py-2 text-body"
                     value={runtimeId}
-                    disabled={busy || runtimes.isPending || runtimes.isError}
+                    disabled={busy || current.enabled || runtimes.isPending || runtimes.isError}
                     onChange={(event) => {
+                      setDraftRevision(draftRevision ?? current.revision);
                       setRuntimeChoice(event.target.value);
                       clearFeedback();
                     }}
                   >
                     <option value="">{t(($) => $.model_connections.choose_runtime)}</option>
-                    {runtimes.data?.filter((runtime) => runtime.provider === "claude" && !runtime.profile_id).map((runtime) => (
-                      <option key={runtime.id} value={runtime.id}>{runtime.custom_name || runtime.name || runtime.id}</option>
+                    {machines.map((runtime) => (
+                      <option key={runtime.id} value={runtime.id} disabled={!eligible.has(runtime.id)}>
+                        {machineLabel(runtime)}
+                      </option>
                     ))}
                   </select>
+                  {!current.enabled && machines.length > 0 && (
+                    <ul className="space-y-1 text-caption text-muted-foreground">
+                      {machines.map((runtime) => <li key={runtime.id}>{machineLabel(runtime)}</li>)}
+                    </ul>
+                  )}
                   {runtimes.isError && <p role="alert">{t(($) => $.model_connections.load_failed)}</p>}
+                  {runtimes.isSuccess && eligible.size === 0 && <p>{t(($) => $.model_connections.no_machine)}</p>}
                   <Label htmlFor="model-connection-key">{t(($) => $.model_connections.key)}</Label>
                   <Input id="model-connection-key" type="password" autoComplete="new-password" maxLength={2048}
                     aria-describedby={current.configured ? "model-connection-key-hint" : undefined}
-                    value={keyEntry} disabled={busy} onChange={(event) => {
+                    value={keyEntry} disabled={busy || !eligible.has(runtimeId)} onChange={(event) => {
+                      setDraftRevision(draftRevision ?? current.revision);
                       setKeyEntry(event.target.value);
                       clearFeedback();
                     }} />
                   {current.configured && (
                     <div id="model-connection-key-hint" className="text-caption text-muted-foreground">
-                      <p>{t(($) => $.model_connections.key_saved)}</p>
-                      <p>{t(($) => $.model_connections.key_replacement)}</p>
+                      <p>{date(current.key_saved_at)
+                        ? t(($) => $.model_connections.key_receipt, { time: date(current.key_saved_at), name: current.key_saved_by || t(($) => $.model_connections.unknown_author) })
+                        : t(($) => $.model_connections.key_saved)}</p>
+                      <p>{t(($) => $.model_connections.key_replacement, { count: current.active_runs })}</p>
                     </div>
                   )}
                 </>
+              )}
+              {current.available && current.configured && (
+                <section className="space-y-2 border-t border-border pt-4" aria-labelledby="model-connection-checks">
+                  <h2 id="model-connection-checks" className="font-medium">{t(($) => $.model_connections.check_models)}</h2>
+                  <ul aria-live="polite" className="space-y-1">
+                    {([["Claude Sonnet 5.6", current.sonnet_check], ["Claude Opus 5.6", current.opus_check]] as const).map(([model, result]) => (
+                      <li key={model}>
+                        <span className="font-medium">{model}</span>
+                        {date(current.tested_at) && <time className="ms-2 text-caption text-muted-foreground" dateTime={current.tested_at}>{date(current.tested_at)}</time>}
+                        <p>{t(($) => $.model_connections.results[result || "untested"])}</p>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-caption text-muted-foreground">{t(($) => $.model_connections.test_cost)}</p>
+                  {!current.enabled && !checked && <p>{t(($) => $.model_connections.checks_needed)}</p>}
+                </section>
               )}
               <div className="flex flex-wrap gap-2">
                 <Button type="submit" disabled={!canSave}>
@@ -155,7 +228,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                     onClick={() => setConfirmDisable(true)}>{t(($) => $.model_connections.disable)}</Button>
                 )}
                 {current.available && current.configured && !current.enabled && (
-                  <Button type="button" variant="outline" disabled={busy}
+                  <Button type="button" variant="outline" disabled={busy || dirty || !checked || !eligible.has(current.runtime_id)}
                     onClick={() => void save({ enabled: true, runtime_id: current.runtime_id })}>
                     {t(($) => $.model_connections.enable)}
                   </Button>
@@ -170,7 +243,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                       cancelDisable();
                     }
                   }}>
-                  <p id="model-connection-disable-impact">{t(($) => $.model_connections.disable_impact)}</p>
+                  <p id="model-connection-disable-impact">{t(($) => $.model_connections.disable_impact, { count: current.active_runs })}</p>
                   <div className="flex flex-wrap gap-2">
                     <Button ref={cancelDisableButton} type="button" variant="outline" disabled={saving} onClick={cancelDisable}>
                       {t(($) => $.model_connections.keep_enabled)}
@@ -181,15 +254,17 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                   </div>
                 </div>
               )}
-              {dirty && current.configured && (
-                <p className="text-caption text-muted-foreground">{t(($) => $.model_connections.save_before_test)}</p>
+              {dirty && <p role="status">{t(($) => $.model_connections.save_before_test)}</p>}
+              {(draftChanged || saveFeedback === "changed") && (
+                <div role="alert">
+                  <p>{t(($) => $.model_connections.changed)}</p>
+                  <Button type="button" variant="outline" onClick={discardDraft}>{t(($) => $.model_connections.discard)}</Button>
+                </div>
               )}
               {saveFeedback === "saved" && <p role="status">{t(($) => $.model_connections.saved)}</p>}
-              {saveFeedback === "runtimeChanged" && <p role="status">{t(($) => $.model_connections.runtime_changed_off)}</p>}
               {saveFeedback === "failed" && <p role="alert">{t(($) => $.model_connections.save_failed)}</p>}
               {test.isPending && <p role="status">{t(($) => $.model_connections.testing)}</p>}
-              {(test.isError || test.data === false) && <p role="alert">{t(($) => $.model_connections.test_failed)}</p>}
-              {test.data === true && <p role="status">{t(($) => $.model_connections.test_passed)}</p>}
+              {test.isError && <p role="alert">{t(($) => $.model_connections.test_failed)}</p>}
             </form>
           )}
         </SettingsCard>

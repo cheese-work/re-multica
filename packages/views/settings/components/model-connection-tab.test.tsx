@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock("@multica/core/api", () => ({
+  ApiError: class extends Error {},
   api: {
     getModelConnection: fixture.get,
     saveModelConnection: fixture.save,
@@ -33,12 +34,16 @@ vi.mock("./settings-layout", () => ({
 import { ModelConnectionTab } from "./model-connection-tab";
 
 const copy = en.model_connections;
-const initial = { can_manage: true, available: true, configured: false, enabled: false, runtime_id: "" };
-const configured = { ...initial, configured: true, runtime_id: "claude-fixture" };
-const enabled = { ...configured, enabled: true };
+const initial = {
+  can_manage: true, available: true, configured: false, enabled: false,
+  runtime_id: "", revision: 0, active_runs: 0, eligible_runtime_ids: ["claude-fixture"],
+};
+const configured = { ...initial, configured: true, runtime_id: "claude-fixture", revision: 1 };
+const passed = { sonnet_check: "passed", opus_check: "passed", tested_at: "2026-12-29T08:18:00Z" };
+const enabled = { ...configured, ...passed, enabled: true };
 const runtimes = [
-  { id: "claude-fixture", name: "Fixture Claude", provider: "claude" },
-  { id: "claude-other", name: "Other Claude", provider: "claude" },
+  { id: "claude-fixture", name: "Fixture Claude", provider: "claude", status: "online" },
+  { id: "claude-other", name: "Other Claude", provider: "claude", status: "offline" },
 ];
 
 function button(name: string) {
@@ -62,29 +67,33 @@ afterEach(() => {
 
 it("saves a write-only key, tests it, enables the default and disables it", async () => {
   fixture.get.mockResolvedValue(initial);
-  fixture.list.mockResolvedValue([{ id: "claude-fixture", name: "Fixture Claude", provider: "claude" }]);
+  fixture.list.mockResolvedValue([{ id: "claude-fixture", name: "Fixture Claude", provider: "claude", status: "online" }]);
   fixture.save.mockResolvedValueOnce(configured)
     .mockResolvedValueOnce({ ...configured, enabled: true })
     .mockResolvedValueOnce(configured);
-  fixture.test.mockResolvedValue(true);
+  fixture.test.mockImplementation(async () => {
+    fixture.get.mockResolvedValue({ ...configured, ...passed });
+    return passed;
+  });
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: "Fixture Claude" });
+  await screen.findByRole("option", { name: /Fixture Claude/ });
   await user.selectOptions(screen.getByRole("combobox", { name: copy.runtime }), "claude-fixture");
   await user.type(screen.getByLabelText(copy.key), "key-fixture");
   await user.click(screen.getByRole("button", { name: copy.save }));
   await waitFor(() => expect(fixture.save).toHaveBeenLastCalledWith("workspace-fixture", {
-    enabled: false, runtime_id: "claude-fixture", credential: "key-fixture",
+    enabled: false, runtime_id: "claude-fixture", credential: "key-fixture", revision: 0,
   }));
   await waitFor(() => expect((screen.getByLabelText(copy.key) as HTMLInputElement).value).toBe(""));
+  expect(button(copy.enable).disabled).toBe(true);
   await user.click(screen.getByRole("button", { name: copy.test }));
-  await screen.findByText(copy.test_passed);
+  await waitFor(() => expect(button(copy.enable).disabled).toBe(false));
   await user.click(screen.getByRole("button", { name: copy.enable }));
-  await screen.findByText(copy.enabled);
+  await screen.findByText(copy.on);
   await user.click(screen.getByRole("button", { name: copy.disable }));
   await user.click(button("Confirm disable"));
-  await screen.findByText(copy.disabled);
-  expect(fixture.save).toHaveBeenLastCalledWith("workspace-fixture", { enabled: false });
+  await screen.findByText(copy.off);
+  expect(fixture.save).toHaveBeenLastCalledWith("workspace-fixture", { enabled: false, revision: 1 });
 });
 
 it("cannot submit the unchanged configuration or revoke its active lease from Settings", async () => {
@@ -92,7 +101,7 @@ it("cannot submit the unchanged configuration or revoke its active lease from Se
   fixture.list.mockResolvedValue(runtimes);
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: "Fixture Claude" });
+  await screen.findByRole("option", { name: /Fixture Claude/ });
   const save = button(copy.save);
   expect(save.disabled).toBe(true);
   await user.click(save);
@@ -104,17 +113,16 @@ it("cannot submit the unchanged configuration or revoke its active lease from Se
 it("keeps the unsaved draft after failure and tests only the saved configuration", async () => {
   fixture.get.mockResolvedValue(enabled);
   fixture.list.mockResolvedValue(runtimes);
-  fixture.test.mockResolvedValue(true);
+  fixture.test.mockResolvedValue(passed);
   fixture.save.mockRejectedValueOnce(new Error("fixture")).mockResolvedValueOnce(enabled);
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: "Fixture Claude" });
+  await screen.findByRole("option", { name: /Fixture Claude/ });
   const key = screen.getByLabelText(copy.key) as HTMLInputElement;
   await user.click(button(copy.test));
-  await screen.findByText(copy.test_passed);
+  await screen.findByText(copy.check_models);
   await user.type(key, "new-fixture-key");
   expect(button(copy.test).disabled).toBe(true);
-  expect(screen.queryByText(copy.test_passed)).toBeNull();
   await user.click(button(copy.test));
   expect(fixture.test).toHaveBeenCalledTimes(1);
   await user.click(button(copy.save));
@@ -124,26 +132,28 @@ it("keeps the unsaved draft after failure and tests only the saved configuration
   await user.click(button(copy.save));
   await screen.findByText("Connection saved.");
   expect(key.value).toBe("");
-  expect(screen.getByText("A key is saved.")).toBeTruthy();
+  expect(screen.getByText(copy.key_saved)).toBeTruthy();
   expect(button(copy.test).disabled).toBe(false);
 });
 
-it("announces when saving a changed runtime turns off the default", async () => {
-  fixture.get.mockResolvedValue(enabled);
+it("keeps an unavailable machine visible and prevents selecting it", async () => {
+  fixture.get.mockResolvedValue(initial);
   fixture.list.mockResolvedValue(runtimes);
-  fixture.save.mockResolvedValue({ ...configured, runtime_id: "claude-other" });
   show();
-  const user = userEvent.setup();
-  await screen.findByRole("option", { name: "Other Claude" });
-  await user.selectOptions(screen.getByLabelText(copy.runtime), "claude-other");
-  expect(button(copy.test).disabled).toBe(true);
+  const other = await screen.findByRole<HTMLOptionElement>("option", { name: /Other Claude/ });
+  expect(other.disabled).toBe(true);
+  expect(other.textContent).toContain(copy.offline);
+  expect(other.textContent).toContain(copy.machine_unavailable);
   expect(button(copy.save).disabled).toBe(true);
-  await user.type(screen.getByLabelText(copy.key), "key-other");
-  await user.click(button(copy.save));
-  await screen.findByText("Runtime saved. Multica is off until you enable the connection again.");
-  expect(fixture.save).toHaveBeenLastCalledWith("workspace-fixture", {
-    enabled: false, runtime_id: "claude-other", credential: "key-other",
-  });
+});
+
+it("shows a partial model result and keeps the connection off", async () => {
+  fixture.get.mockResolvedValue({ ...configured, ...passed, opus_check: "model_unavailable" });
+  fixture.list.mockResolvedValue(runtimes);
+  show();
+  await screen.findByText(copy.results.model_unavailable);
+  expect(screen.getByText(copy.results.passed)).toBeTruthy();
+  expect(button(copy.enable).disabled).toBe(true);
 });
 
 it("confirms Disable in place and restores focus on cancel", async () => {
@@ -151,11 +161,11 @@ it("confirms Disable in place and restores focus on cancel", async () => {
   fixture.list.mockResolvedValue(runtimes);
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: "Fixture Claude" });
+  await screen.findByRole("option", { name: /Fixture Claude/ });
   const disable = button(copy.disable);
   await user.click(disable);
   expect(fixture.save).not.toHaveBeenCalled();
-  expect(screen.getByText("Running tasks will lose access to the Multica model connection.")).toBeTruthy();
+  expect(screen.getByText(copy.disable_impact.replace("{{count}}", "0"))).toBeTruthy();
   const cancel = button("Keep enabled");
   expect(document.activeElement).toBe(cancel);
   await user.click(cancel);

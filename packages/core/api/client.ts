@@ -1086,12 +1086,27 @@ type WorkspaceScope = string | { workspaceId: string };
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
-const ModelConnectionSchema = z.object({
+const ModelCheckStatus = z.enum([
+  "", "passed", "server_unconfigured", "key_missing", "key_unreadable", "key_rejected",
+  "model_unavailable", "quota_exhausted", "rate_limited", "gateway_unreachable",
+]).catch("");
+const ModelChecksSchema = z.object({
+  sonnet_check: ModelCheckStatus,
+  opus_check: ModelCheckStatus,
+  tested_at: z.string().catch(""),
+});
+const ModelConnectionSchema = ModelChecksSchema.extend({
   can_manage: z.boolean().catch(false),
   available: z.boolean().catch(false),
   configured: z.boolean().catch(false),
   enabled: z.boolean().catch(false),
   runtime_id: z.string().catch(""),
+  revision: z.number().int().catch(0),
+  key_saved_at: z.string().catch(""),
+  key_saved_by: z.string().catch(""),
+  enabled_at: z.string().catch(""),
+  active_runs: z.number().int().nonnegative().catch(0),
+  eligible_runtime_ids: z.array(z.string()).catch([]),
 });
 
 function workspaceHeader(
@@ -4457,6 +4472,7 @@ export class ApiClient {
     enabled: boolean;
     runtime_id?: string;
     credential?: string;
+    revision?: number;
   }) {
     return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
       method: "PUT",
@@ -4464,9 +4480,9 @@ export class ApiClient {
     }));
   }
 
-  async testModelConnection(workspaceId: string): Promise<boolean> {
+  async testModelConnection(workspaceId: string) {
     const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
-    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+    return ModelChecksSchema.parse(raw);
   }
 
   async getTaskModelSource(taskId: string): Promise<string> {
