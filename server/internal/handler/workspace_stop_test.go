@@ -107,7 +107,8 @@ func TestWorkspaceStopChatSend(t *testing.T) {
 		t.Skip("database not available")
 	}
 	ctx := t.Context()
-	_, sessionID, _, _ := setupDirectChatSession(t, ctx, "Stop chat")
+	agentID := createHandlerTestAgent(t, "Stop chat "+uuid.NewString(), []byte("[]"))
+	sessionID := createHandlerTestChatSession(t, agentID)
 	workspaceID := parseUUID(testWorkspaceID)
 	state, err := testHandler.Queries.GetWorkspaceStop(ctx, workspaceID)
 	if err != nil || state.Stopped {
