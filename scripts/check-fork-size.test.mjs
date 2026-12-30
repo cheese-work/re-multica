@@ -1159,6 +1159,10 @@ const singlePRGrants = [
     summary: "enforce workspace Stop on the server", approval: "01a2c4c2-768e-7038-a152-5a03b155224c",
   },
   {
+    issue: "RC-1149", name: "rc-1149-reader-flag", pr: 490, max: 90, scope: "access",
+    summary: "let chosen agents read restricted tool details", approval: "01a2c528-f0f9-75a6-a9ac-dcf4ee22a272",
+  },
+  {
     issue: "RC-1141", name: "rc-1141-vault-projects", pr: 478, max: 100, scope: "access",
     summary: "list explicit vault project memberships", approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305",
   },
