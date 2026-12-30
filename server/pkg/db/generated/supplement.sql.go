@@ -1049,6 +1049,8 @@ WITH candidate AS MATERIALIZED (
     WHERE t.id = $2
       AND t.status IN ('dispatched', 'waiting_local_directory')
       AND pilot_route_allows(t, r, true)
+      AND NOT EXISTS (SELECT 1 FROM issue_provider_refusal h WHERE h.issue_id = t.issue_id
+                      AND (h.released_at IS NULL OR h.released_at >= t.created_at))
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
     FOR UPDATE OF t
 ), capability AS (

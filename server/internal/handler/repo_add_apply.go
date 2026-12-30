@@ -1,0 +1,229 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
+)
+
+// ApplyConfigApproval verifies the bound passkey assertion and applies the
+// saved change. The change, approval receipt and proof commit together.
+func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
+	member, sessionID, generation, ok := h.authorizeConfigApproval(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "proposalId"), "proposal id")
+	if !ok {
+		return
+	}
+	var proof SecondFactorRequest
+	raw, proofErr := decodeConfigProposalObject(r.Body, "ceremony", "credential")
+	validProof := proofErr == nil && json.Unmarshal(raw, &proof) == nil && proof.Ceremony != "" && len(proof.Credential) != 0
+	ctx := r.Context()
+	locator, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "repository proposal not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
+		return
+	}
+	var catalog *agentApprovalCatalog
+	if isAgentModelApproval(locator.Operation.String) {
+		catalog = h.readAgentApprovalCatalog(ctx, locator)
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to apply repository proposal")
+		return
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	period, err := readTwoFactorPeriod(ctx, q, member.UserID)
+	if err == nil {
+		err = lockTwoFactorPeriod(ctx, q, member.UserID, period)
+	}
+	if errors.Is(err, errTwoFactorSetupChanged) {
+		writeError(w, http.StatusForbidden, "passkey setup changed")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check passkey setup")
+		return
+	}
+	// Task enqueue and runtime switches take the agent before its workspace.
+	var target db.Agent
+	if isAgentSettingsApproval(locator.Operation.String) {
+		target, err = q.GetAgentForUpdate(ctx, locator.TargetAgentID)
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "configuration proposal not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock agent settings")
+			return
+		}
+	}
+	workspace, err := q.LockWorkspaceForRepoApproval(ctx, member.WorkspaceID)
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read repository registry")
+		return
+	}
+	member, err = q.GetMemberForUpdate(ctx, member.ID)
+	if err != nil && !isNotFound(err) {
+		writeError(w, http.StatusInternalServerError, "failed to check workspace membership")
+		return
+	}
+	if err != nil || !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
+		writeError(w, http.StatusForbidden, "only a workspace owner can approve this change")
+		return
+	}
+	proposal, err := q.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "repository proposal not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read repository proposal")
+		return
+	}
+	if err := lockConfigApprovalSource(ctx, tx, proposal); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check proposal source")
+		return
+	}
+	task, ok := reviewConfigApprovalSource(w, r, q, tx, proposal, member, true, "repository proposal not found")
+	if !ok {
+		return
+	}
+	var settings approvedAgentSettings
+	var stored []workspaceRepoRef
+	if isAgentSettingsApproval(proposal.Operation.String) {
+		if isAgentModelApproval(proposal.Operation.String) {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM agent_runtime WHERE id = $1 AND workspace_id = $2 FOR SHARE NOWAIT`, target.RuntimeID, member.WorkspaceID); err != nil {
+				writeError(w, http.StatusConflict, "the agent runtime changed; try again")
+				return
+			}
+		}
+		settings, ok = h.validateAgentSettingsApproval(w, r, q, proposal, target, task, generation, catalog, nil)
+		if !ok {
+			return
+		}
+	} else {
+		if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
+			writeError(w, http.StatusConflict, "repository proposal is no longer current")
+			return
+		}
+		var existing []workspaceRepoRef
+		if json.Unmarshal(proposal.Changes, &stored) != nil || len(stored) != 1 || !validProposalRepoURL(stored[0].URL) ||
+			json.Unmarshal(workspace.Repos, &existing) != nil || existing == nil {
+			writeError(w, http.StatusConflict, "invalid saved repository proposal")
+			return
+		}
+		if slices.ContainsFunc(existing, func(repo workspaceRepoRef) bool { return repo.URL == stored[0].URL }) {
+			writeError(w, http.StatusConflict, "this repository is already registered")
+			return
+		}
+	}
+	if !validProof {
+		writeError(w, http.StatusBadRequest, "a passkey assertion is required")
+		return
+	}
+	if !h.requirePasskeysAvailable(w) {
+		return
+	}
+	accepted, err := h.acceptPasskeyWith(ctx, q, member.UserID, configApprovalScope(proposal, sessionID, period), proof)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify passkey assertion")
+		return
+	}
+	if !accepted {
+		if err := tx.Commit(ctx); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to finish the passkey check")
+			return
+		}
+		writeError(w, http.StatusForbidden, "passkey assertion was rejected")
+		return
+	}
+	if proposal.Operation.String == agentModelArgsResendOperation {
+		awaiting, err := q.RecordConfigAwaitingCaller(ctx, db.RecordConfigAwaitingCallerParams{
+			ID: proposal.ID, ApprovedBy: member.UserID, ApprovalPeriodID: period.id,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusConflict, "agent settings proposal expired")
+			return
+		}
+		if err != nil || tx.Commit(ctx) != nil {
+			writeError(w, http.StatusInternalServerError, "failed to record the approval")
+			return
+		}
+		writeAgentSecretAwaitingReceipt(w, awaiting, task, http.StatusAccepted)
+		return
+	}
+	if isAgentSettingsApproval(proposal.Operation.String) {
+		h.applyApprovedAgentSettings(w, r, tx, q, proposal, member, target, settings, task)
+		return
+	}
+	updated, err := q.AppendApprovedWorkspaceRepo(ctx, db.AppendApprovedWorkspaceRepoParams{
+		ID: workspace.ID, BeforeRepos: workspace.Repos, Change: proposal.Changes,
+	})
+	if err != nil || !updated.Verified {
+		writeError(w, http.StatusInternalServerError, "failed to verify the repository append")
+		return
+	}
+	receipt, err := q.RecordConfigApproval(ctx, db.RecordConfigApprovalParams{ID: id, AppliedBy: member.UserID, Operation: proposal.Operation})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "repository proposal is no longer current")
+		return
+	}
+	var next configContinuation
+	if err == nil {
+		next, err = queueConfigContinuation(ctx, q, receipt, task, "Repository approved", repoAddInstruction(stored[0]))
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {
+		writeErrorCode(w, http.StatusConflict, "wakeup_capacity_exceeded", pgErr.Message+". Disable an existing wakeup and approve again.")
+		return
+	}
+	if err != nil || tx.Commit(ctx) != nil {
+		writeError(w, http.StatusInternalServerError, "failed to apply repository proposal")
+		return
+	}
+	h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
+		map[string]any{"workspace": h.workspaceToResponse(updated.Workspace)})
+	writeRepoAddReceipt(w, receipt, stored[0], next)
+}
+
+func lockConfigApprovalSource(ctx context.Context, tx pgx.Tx, proposal db.AgentConfigProposal) error {
+	// Use the source-before-task lock order shared by proposal creation and deletion.
+	for _, lock := range []struct {
+		sql string
+		id  pgtype.UUID
+	}{
+		{`SELECT 1 FROM issue i JOIN comment c ON c.issue_id = i.id WHERE c.id = $1 FOR SHARE OF i, c`, proposal.SourceID},
+		{`SELECT 1 FROM chat_session WHERE id = (SELECT chat_session_id FROM agent_task_queue WHERE id = $1) FOR KEY SHARE`, proposal.TaskID},
+		{`SELECT 1 FROM agent_task_queue WHERE id = $1 FOR SHARE`, proposal.TaskID},
+		{`SELECT 1 FROM chat_message WHERE id = $1 FOR SHARE`, proposal.SourceID},
+	} {
+		if _, err := tx.Exec(ctx, lock.sql, lock.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}

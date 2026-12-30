@@ -261,10 +261,9 @@ WHERE task_id = $1
   AND role = 'user'
   AND message_kind IN ('wakeup', 'project_checkin', 'project_kickoff');
 
--- name: GetChatWakeupTaskStatus :one
--- The status of a wakeup turn, following its auto-retries: they share the
--- turn's input owner, and the newest one is the turn's current state.
-SELECT status FROM agent_task_queue
+-- name: GetChatWakeupTaskOutcome :one
+-- Automatic retries share the input owner. The newest row is the outcome.
+SELECT status, error FROM agent_task_queue
 WHERE chat_session_id = @chat_session_id
   AND (id = @task_id OR chat_input_task_id = @task_id)
 ORDER BY created_at DESC

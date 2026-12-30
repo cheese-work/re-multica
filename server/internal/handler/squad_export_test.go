@@ -276,7 +276,9 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	}
 
 	squadMD := files["export-test-squad/SQUAD.md"]
-	if !strings.Contains(squadMD, "mode: direct") || !strings.Contains(squadMD, "@decision-maker") || !strings.Contains(squadMD, "@export-lambda") {
+	if !strings.Contains(squadMD, "mode: direct") ||
+		!strings.Contains(squadMD, "@decision-maker") ||
+		!strings.Contains(squadMD, "and hand off to @export-lambda") {
 		t.Fatalf("unexpected SQUAD.md:\n%s", squadMD)
 	}
 	lambdaMD := files["export-test-squad/agents/export-lambda.md"]
@@ -351,8 +353,9 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 			t.Fatalf("archive status = %d, want 200", archive.Code)
 		}
 		files := readZipMap(t, archive.Body.Bytes())
-		if !strings.Contains(files["export-test-squad/SQUAD.md"], "and hand off to @export-lambda") {
-			t.Fatal("archive should retain squad instructions")
+		squadMD := files["export-test-squad/SQUAD.md"]
+		if !strings.Contains(squadMD, "mode: direct") || strings.Contains(squadMD, "and hand off to @export-lambda") {
+			t.Fatal("archive should retain the handoff mode and omit squad instructions")
 		}
 		leaderMD := files["export-test-squad/agents/export-xeon.md"]
 		if leaderMD == "" || strings.Contains(leaderMD, "Lead the squad.") {
