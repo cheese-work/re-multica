@@ -171,7 +171,7 @@ func TestModelChecksGateSettings(t *testing.T) {
 	var before, after []byte
 	f.QueryRow(t, "SELECT credential FROM model_connection WHERE workspace_id=$1", ws).Scan(&before)
 	for _, direction := range []string{"down", "up"} {
-		ddl, err := os.ReadFile("../../migrations/990099_model_connection_checks." + direction + ".sql")
+		ddl, err := os.ReadFile("../../migrations/990100_model_connection_checks." + direction + ".sql")
 		if err != nil {
 			t.Fatal(err)
 		}

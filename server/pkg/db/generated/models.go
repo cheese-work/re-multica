@@ -307,6 +307,9 @@ type AgentTaskQueue struct {
 	PilotModel           pgtype.Text        `json:"pilot_model"`
 	ClaimedProjectID     pgtype.UUID        `json:"claimed_project_id"`
 	IssueProjectCaptured bool               `json:"issue_project_captured"`
+	RunProjectID         pgtype.UUID        `json:"run_project_id"`
+	FirstHumanID         pgtype.UUID        `json:"first_human_id"`
+	RunProjectResolved   bool               `json:"run_project_resolved"`
 }
 
 type AgentTaskRunPreset struct {

@@ -209,6 +209,12 @@ The server can check for issues in **In progress** or **Cheese Decision** that n
 - An issue that is still stopped afterwards, or has no agent to start, gets the **Stopped (auto)** label. Board cards and list rows show it even when labels are hidden. The label is removed once the issue moves again.
 - One issue is woken at most once a day, and nobody gets an inbox notification.
 
+With `stopped_issue_check` enabled, a completed run or a failed run with no automatic retry left can wake the assignee once immediately when there is no next step.
+
+Immediate recovery applies to `in_progress` issues and to `todo` issues whose current agent has already had a work run complete or fail. A `todo` issue stays queued if work has never started or the agent has only replied to comments.
+
+Active runs, armed wakeups, open questions, blockers and open sub-issues prevent recovery. Recovery runs do not restart themselves.
+
 ## Wakeups and autopilots [#vs-autopilots]
 
 An [autopilot](/autopilots) starts new work again and again from a schedule or webhook, and can create a new issue each time. A wakeup belongs to one existing issue: it brings an agent back to that issue after a set time or event, and ends when the issue does.
@@ -220,4 +226,4 @@ An [autopilot](/autopilots) starts new work again and again from a schedule or w
 - [Runs](/tasks) — see the runs a wakeup starts.
 - [Issues](/issues) — sub-issues and stages.
 
-For timers longer than two hours, the CLI suggests `--until-pr`, `--until-deployed` or `--until-issue` when waiting for a stored fact. The requested timer is preserved. With `stopped_issue_check` enabled, a completed run with no next step can wake the assignee once immediately. Active runs, armed wakeups, open questions, blockers and open sub-issues prevent recovery. Recovery runs do not restart themselves.
+For timers longer than two hours, the CLI suggests `--until-pr`, `--until-deployed` or `--until-issue` when waiting for a stored fact. The requested timer is preserved.
