@@ -58,8 +58,8 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if proposal.Operation.String == agentTaskCapOperation {
-		writeAgentTaskCapReceipt(w, proposal)
+	if isAgentSettingsApproval(proposal.Operation.String) {
+		writeAgentSettingsReceipt(w, proposal)
 		return
 	}
 	var stored []workspaceRepoRef

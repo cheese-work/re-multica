@@ -1155,6 +1155,10 @@ test("RC-661 grants up to 300 net production lines once, only to dashboard PR #2
 
 const singlePRGrants = [
   {
+    issue: "RC-1053", name: "rc-1053-workspace-stop", pr: 585, max: 250, scope: "access",
+    summary: "enforce workspace Stop on the server", approval: "01a2c4c2-768e-7038-a152-5a03b155224c",
+  },
+  {
     issue: "RC-1141", name: "rc-1141-vault-projects", pr: 478, max: 100, scope: "access",
     summary: "list explicit vault project memberships", approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305",
   },
@@ -1163,12 +1167,13 @@ const singlePRGrants = [
     summary: "bound issue metadata and validate pointers", approval: "01a2c0eb-ae2a-7cf3-8179-47f5dd268cd8",
   },
   {
-    issue: "RC-1053", name: "rc-1053-workspace-stop", pr: 585, max: 250, scope: "access",
-    summary: "enforce workspace Stop on the server", approval: "01a2c4c2-768e-7038-a152-5a03b155224c",
+    issue: "RC-1228", name: "rc-1228-review-admission", pr: 601, max: 450, scope: "review",
+    branch: "agent/devpool/rc-1228-review-admission",
+    summary: "gate agent reviews on green CI", approval: "01a2c4c0-12af-7cc9-8736-88ee52892fd1",
   },
 ];
-for (const { issue, name, pr, max, scope, summary, approval } of singlePRGrants) {
-  test(`${issue} grants at most ${max} net production lines once, only to PR #${pr}`, (t) => {
+for (const { issue, name, pr, max, scope, branch, summary, approval } of singlePRGrants) {
+  test(`${issue} grants at most ${max} net production lines once, only to the designated PR`, (t) => {
     const f = fixture(t);
     f.put("server/existing.go", 110);
     f.ceiling(100);
@@ -1181,12 +1186,13 @@ for (const { issue, name, pr, max, scope, summary, approval } of singlePRGrants)
     const event = join(cwd, ".git", "event.json");
     const receipt = (lines, fields = {}) => {
       mkdirSync(dirname(join(cwd, path)), { recursive: true });
-      writeFileSync(join(cwd, path), JSON.stringify({ lines, approval, repayment: "Upstream adoption", ...fields }));
+      writeFileSync(join(cwd, path), JSON.stringify({ lines, approval, repayment: "Upstream adoption",
+        ...(branch ? { pr } : {}), ...fields }));
     };
-    const check = ({ number = pr, ref = "main", baseRepo = repo, headRepo = repo,
+    const check = ({ number = pr, ref = "main", headRef = branch, baseRepo = repo, headRepo = repo,
       prTitle = title, body = "", workflow = false } = {}) => {
       writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref, repo: { full_name: baseRepo } },
-        head: { repo: { full_name: headRepo } } } }));
+        head: { ref: headRef, repo: { full_name: headRepo } } } }));
       const env = { GITHUB_EVENT_PATH: event };
       return workflow ? f.workflowCheck(body, prTitle, env) : f.check([], body, prTitle, env);
     };
@@ -1209,6 +1215,20 @@ for (const { issue, name, pr, max, scope, summary, approval } of singlePRGrants)
       assert.match(check(mismatch).stderr, new RegExp(`${issue} grant is restricted`));
     }
     assert.match(f.check([], "", title).stderr, new RegExp(`${issue} grant is restricted`));
+    if (branch) {
+      assert.match(check({ headRef: "agent/devpool/other" }).stderr, /grant is restricted/);
+      assert.match(check({ number: null }).stderr, /grant is restricted/);
+      f.receipt(1);
+      f.commit();
+      assert.match(check().stderr, /requires one approved receipt/);
+      f.git("checkout", "--detach", grant);
+      receipt(max, { repayment: "Edited after merge" });
+      f.commit();
+      f.git("update-ref", "refs/remotes/origin/main", grant);
+      assert.match(check().stderr, /debt receipt is immutable/);
+      f.git("update-ref", "refs/remotes/origin/main", `${grant}^`);
+      f.git("checkout", "--detach", grant);
+    }
     for (const [size, lines, fields] of [[max + 1, max + 1, {}], [max, max - 1, {}], [max, max, { approval: "unapproved" }]]) {
       f.put("server/feature.go", size);
       receipt(lines, fields);

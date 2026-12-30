@@ -141,7 +141,7 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 
 const getConfigApproval = `-- name: GetConfigApproval :one
 SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
-WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1')
+WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1')
 `
 
 type GetConfigApprovalParams struct {
