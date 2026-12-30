@@ -48,6 +48,10 @@ type Event struct {
 	ToolDetailsRestricted bool
 	ToolDetailReaders     map[string]bool
 
+	// A non-nil map scopes a persisted transcript batch to its workspace role
+	// readers. Entries say whether that reader may also see tool details.
+	TaskTranscriptReaders map[string]bool
+
 	// IssueProjectKnown reports that the publisher read the project of the
 	// event's issue while handling this request, and IssueProjectID is that
 	// project ("" for an issue in no project). The realtime layer decides the
