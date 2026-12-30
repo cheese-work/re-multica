@@ -3,6 +3,8 @@
 A wait is job.started_at - job.created_at for every job that got a runner and was
 created inside the window. Percentiles are nearest-rank. A run is looked up if it
 was created up to one day before the window, which covers late jobs and reruns.
+By default only private repositories are read: public ones stay on GitHub-hosted
+runners, and reading their runs would spend most of the API budget.
 
   python3 -I scripts/ci-watch/queue_wait.py --hours 24 [--end 2026-12-30T09:00:00Z]
 """
@@ -76,13 +78,13 @@ def main(argv=None):
     parser.add_argument("--hours", type=float, default=24)
     parser.add_argument("--end", type=when, help="end of the window, ISO 8601 (default: now)")
     parser.add_argument("--label", default="cheese-x99")
-    parser.add_argument("--repo", action="append", help=f"owner/name, repeatable (default: all of {ORG})")
+    parser.add_argument("--repo", action="append", help=f"owner/name, repeatable (default: private repos of {ORG})")
     parser.add_argument("--dump", type=Path, help="also write one JSON line per job to this file")
     args = parser.parse_args(argv)
     end = args.end or datetime.now(timezone.utc).replace(microsecond=0)
     try:
         repos = args.repo or [repo["full_name"] for repo in api(f"orgs/{ORG}/repos?type=all&per_page=100")
-                              if not repo["archived"] and not repo["disabled"]]
+                              if repo["private"] and not repo["archived"] and not repo["disabled"]]
         if not repos:
             raise Failure("no repositories visible")
     except Failure as error:
