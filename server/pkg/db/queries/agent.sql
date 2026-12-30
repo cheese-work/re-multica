@@ -519,6 +519,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -597,6 +598,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -682,6 +684,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -990,7 +993,8 @@ FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
   AND CASE WHEN lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
-      THEN (p.trigger_comment_id IS NULL OR EXISTS (
+      THEN workspace_accepts_new_runs(a.workspace_id)
+       AND (p.trigger_comment_id IS NULL OR EXISTS (
                 SELECT 1 FROM comment WHERE comment.id = p.trigger_comment_id FOR KEY SHARE
             ))
        AND (p.chat_session_id IS NULL OR EXISTS (
@@ -1041,6 +1045,7 @@ WHERE p.id = sqlc.arg(source_task_id)
   AND p.chat_session_id IS NULL
   AND p.autopilot_run_id IS NULL
   AND lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+  AND workspace_accepts_new_runs(a.workspace_id)
 RETURNING *;
 
 -- name: DeleteUnstartedQuickCreateRetryTask :execrows
@@ -1381,6 +1386,7 @@ WHERE id = (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
+            AND workspace_accepts_new_runs(a.workspace_id)
             -- Only a current pilot pin can override the agent binding.
             AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
             AND pilot_route_allows(atq, r)

@@ -1,6 +1,6 @@
 # Baseline captures (RC-454)
 
-Keeps the Doop [Baseline page](https://doop.design/c/JQmO0HcJLF) equal to what a deployment shows.
+Keeps the configured Doop Baseline page equal to what a deployment shows.
 After a deploy, with the version and commit from `/health`:
 
     export BASELINE_HOST=user@docker-host
@@ -41,7 +41,10 @@ Leave out `BASELINE_KEEP` on the last run so the stack is removed. To add a scre
 
 ## Publishing
 
-`publish.mjs` uses the Doop token in `~/.claude.json` (the owner allowed this for Baseline frames).
+`publish.mjs` requires `BASELINE_DOOP_CANVAS_URL` (an HTTPS Doop canvas URL with `?page=<id>`)
+and `BASELINE_DOOP_MCP_SERVER` (the matching entry in `~/.claude.json` under `mcpServers`).
+Use the destination's authenticated Doop binding for that entry. The publisher rejects the legacy
+host for both settings and sends credentials only to the configured MCP endpoint.
 It creates one frame per passing screen, named for the commit, in new columns to the right; running
 it again updates those frames. Older frames are left alone.
 

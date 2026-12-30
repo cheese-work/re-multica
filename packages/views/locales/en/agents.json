@@ -455,6 +455,7 @@
     "runtime_search_placeholder": "Search machines...",
     "runtime_no_results": "No matching machines",
     "runtime_group_online": "{{online}}/{{total}} online",
+    "host_runtime_group_online": "{{online}}/{{total}} runtimes online",
     "duplicate_copy_suffix": " (Copy)",
     "squad_join_failed_toast": "Agent \"{{name}}\" was created but couldn't join the squad: {{error}}. You can add it manually from Members.",
     "instructions": {
@@ -1255,6 +1256,9 @@
     "unrecorded_other": "{{count}} with no recorded use"
   },
   "runtime_order": {
+    "move_up": "Move {{name}} up",
+    "move_down": "Move {{name}} down",
+
     "place": {
       "moved": "Moved here from {{from}}.",
       "next": "Next backup: {{name}}",

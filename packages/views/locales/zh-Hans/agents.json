@@ -436,6 +436,7 @@
     "runtime_search_placeholder": "搜索机器...",
     "runtime_no_results": "没有匹配的机器",
     "runtime_group_online": "{{online}}/{{total}} 在线",
+    "host_runtime_group_online": "{{online}}/{{total}} 个运行时在线",
     "duplicate_copy_suffix": "（副本）",
     "squad_join_failed_toast": "智能体\"{{name}}\"已创建，但加入小队失败：{{error}}。你可以在\"成员\"标签页中手动添加。",
     "instructions": {
@@ -1207,6 +1208,8 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "runtime_order": {
+    "move_up": "上移 {{name}}",
+    "move_down": "下移 {{name}}",
     "place": {
       "moved": "已从 {{from}} 移到这里。",
       "next": "下一个备用：{{name}}",

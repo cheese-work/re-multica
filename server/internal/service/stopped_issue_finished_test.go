@@ -2,14 +2,17 @@ package service
 
 import (
 	"context"
-	"github.com/multica-ai/multica/server/internal/testutil"
-	"github.com/multica-ai/multica/server/internal/util"
 	"sync"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestFinishedIssueRecovery(t *testing.T) {
-	for _, mode := range []string{"stranded", "disabled", "question", "child", "wakeup", "running", "done", "concurrent", "complete", "blocker", "legacy recovery", "rollback", "older run finishes last", "in_review", "blocked", "cheese_decision"} {
+	for _, mode := range []string{"stranded", "todo", "disabled", "question", "child", "wakeup", "running", "done", "concurrent", "complete", "blocker", "legacy recovery", "rollback", "older run finishes last", "in_review", "blocked", "cheese_decision"} {
 		t.Run(mode, func(t *testing.T) {
 			f, s, issue, agent := wakeFixture(t)
 			ctx := context.Background()
@@ -53,7 +56,7 @@ func TestFinishedIssueRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case "in_review", "blocked", "cheese_decision":
+			case "todo", "in_review", "blocked", "cheese_decision":
 				f.Exec(t, "UPDATE issue SET status=$2 WHERE id=$1", issue, mode)
 			case "done":
 				f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", issue)
@@ -103,7 +106,7 @@ func TestFinishedIssueRecovery(t *testing.T) {
 				}
 			}
 			want := 1
-			if mode == "stranded" || mode == "running" || mode == "complete" || mode == "concurrent" || mode == "rollback" {
+			if mode == "stranded" || mode == "todo" || mode == "running" || mode == "complete" || mode == "concurrent" || mode == "rollback" {
 				want = 2
 			}
 			if mode == "older run finishes last" {
@@ -125,6 +128,83 @@ func TestFinishedIssueRecovery(t *testing.T) {
 				}
 				if got := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue); got != 2 {
 					t.Fatalf("recovery loop: %d", got)
+				}
+			}
+		})
+	}
+}
+
+func TestFinishedIssueRecoveryAfterFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, reason, diagnostic, wantQueuedReason string
+		sweep                                              bool
+		attempt                                            int32
+	}{
+		{"polling timeout", "in_progress", "polling_timeout", "polling_timeout: a tool was still polling", "recovery", false, 1},
+		{"before agent launch", "todo", "agent_error.process_failure", "rc-run: not starting the run: exit 125", "recovery", false, 1},
+		{"sweep", "in_progress", "agent_error.process_failure", "run interrupted", "recovery", true, 1},
+		{"retry already created", "in_progress", "timeout", "runtime timeout", "retry", false, 1},
+		{"terminal retry on todo", "todo", "timeout", "runtime timeout", "recovery", false, 2},
+		{"blocked after exhausted retries", "in_progress", "timeout", "runtime timeout", "", false, 2},
+		{"provider policy refusal", "in_progress", taskfailure.ReasonAgentProviderContentFilter.String(), "provider refused the request", "", false, 1},
+		{"unconfirmed cleanup", "in_progress", taskfailure.ReasonProcessCleanupUnconfirmed.String(), "process cleanup unconfirmed", "", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, svc, issue, agent := wakeFixture(t)
+			ctx := t.Context()
+			f.Exec(t, "UPDATE workspace SET settings=settings || jsonb_build_object('stopped_issue_check',true) WHERE id=$1", f.WorkspaceID)
+			f.Exec(t, "UPDATE issue SET status=$2, assignee_type='agent', assignee_id=$3 WHERE id=$1", issue, tc.status, agent)
+			current, err := svc.Tasks.Queries.GetIssue(ctx, issue)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, err := svc.Tasks.EnqueueTaskForIssue(ctx, current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now(), attempt=$2, max_attempts=2 WHERE id=$1", task.ID, tc.attempt)
+
+			fail := func() {
+				t.Helper()
+				if tc.sweep {
+					f.Exec(t, "UPDATE agent_task_queue SET status='failed', completed_at=now(), failure_reason=$2, error=$3 WHERE id=$1", task.ID, tc.reason, tc.diagnostic)
+					failed, err := svc.Tasks.Queries.GetAgentTask(ctx, task.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					svc.Tasks.HandleFailedTasks(ctx, []db.AgentTaskQueue{failed})
+					return
+				}
+				if _, err := svc.Tasks.FailTask(ctx, task.ID, tc.diagnostic, "", "", "", tc.reason, false, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fail()
+
+			wantRuns := 1
+			if tc.wantQueuedReason != "" {
+				wantRuns = 2
+			}
+			if got := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue); got != wantRuns {
+				t.Fatalf("runs=%d, want %d", got, wantRuns)
+			}
+			if tc.wantQueuedReason == "" {
+				return
+			}
+			var id, queuedReason string
+			f.QueryRow(t, `SELECT id::text, CASE WHEN context ? 'stopped_issue_recovery' THEN 'recovery'
+				WHEN retry_of_task_id=$2 THEN 'retry' ELSE 'other' END FROM agent_task_queue
+				WHERE issue_id=$1 AND id<>$2 AND status='queued'`, issue, task.ID).Scan(&id, &queuedReason)
+			if queuedReason != tc.wantQueuedReason {
+				t.Fatalf("queued run reason=%q, want %q", queuedReason, tc.wantQueuedReason)
+			}
+			if queuedReason == "recovery" {
+				f.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1", id)
+				if _, err := svc.Tasks.FailTask(ctx, parseTestUUID(t, id), "run failed again", "", "", "", "agent_error.process_failure", false, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue); got != 2 {
+					t.Fatalf("recovery loop: %d runs", got)
 				}
 			}
 		})

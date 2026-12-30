@@ -1160,6 +1160,11 @@ const singlePRGrants = [
     summary: "lock comments after their run ends", approval: "01a2c508-73f3-7011-8843-8410a9d0b350",
   },
   {
+    issue: "RC-1297", name: "rc-1297-comment-verification", pr: 801, max: 500, scope: "comments",
+    branch: "agent/devpool/rc-1297-comment-verification",
+    summary: "independently verify shell blocks", approval: "01a2c52e-618b-7cf4-9194-2c00429aa99a",
+  },
+  {
     issue: "RC-1053", name: "rc-1053-workspace-stop", pr: 585, max: 250, scope: "access",
     summary: "enforce workspace Stop on the server", approval: "01a2c4c2-768e-7038-a152-5a03b155224c",
   },
@@ -1217,6 +1222,13 @@ for (const { issue, name, pr, max, scope, branch, summary, approval } of singleP
     assert.equal(passed.status, 0, passed.stderr);
     assert.match(passed.stdout, new RegExp(`${issue} one-time`));
     f.git("restore", "scripts/check-fork-size.mjs");
+    if (issue === "RC-1297") {
+      f.put("server/existing.go", 109);
+      receipt(max - 1);
+      f.commit();
+      assert.match(check({ workflow: true }).stderr, /maximum of 500 changed production lines/);
+      f.git("checkout", "--detach", grant);
+    }
 
     for (const mismatch of [{ number: pr + 1 }, { ref: "release" }, { baseRepo: "other/re-multica" },
       { headRepo: "other/re-multica" }, { prTitle: "feat(access): other feature (RC-999) [squash]" },

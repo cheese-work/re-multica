@@ -82,6 +82,48 @@ func (q *Queries) ApplyFallbackEntryToAgent(ctx context.Context, arg ApplyFallba
 	return i, err
 }
 
+const approvedRuntimeOrderCurrent = `-- name: ApprovedRuntimeOrderCurrent :one
+SELECT a.custom_args AS agent_args, a.custom_args_sealed AS agent_args_sealed,
+       active.custom_args AS entry_args, active.custom_args_sealed AS entry_args_sealed
+FROM agent a
+JOIN agent_runtime_pool_member active ON active.agent_id = a.id AND active.runtime_id = a.runtime_id AND active.position IS NOT NULL
+JOIN agent_config_proposal approval ON approval.id = $1 AND approval.target_agent_id = a.id AND approval.workspace_id = a.workspace_id
+    AND approval.operation = 'agent.runtime-order.update.v1' AND approval.status = 'applied'
+    AND approval.changes->>'agent_owner_id' = a.owner_id::text
+WHERE a.id = $2
+  AND (active.model, active.thinking_level, active.service_tier) IS NOT DISTINCT FROM (a.model, a.thinking_level, a.service_tier)
+  AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = a.workspace_id AND m.user_id = approval.applied_by FOR SHARE OF m NOWAIT)
+  AND EXISTS (
+    SELECT 1 FROM agent_runtime_pool_member p WHERE p.agent_id = a.id AND p.position IS NOT NULL
+    HAVING bool_and(p.approval_id IS NOT DISTINCT FROM approval.id AND p.authorized_by IS NOT DISTINCT FROM approval.applied_by)
+       AND to_jsonb(array_agg(p.runtime_id ORDER BY p.position, p.runtime_id)) = approval.changes->'runtime_order'
+  )
+`
+
+type ApprovedRuntimeOrderCurrentParams struct {
+	ApprovalID pgtype.UUID `json:"approval_id"`
+	AgentID    pgtype.UUID `json:"agent_id"`
+}
+
+type ApprovedRuntimeOrderCurrentRow struct {
+	AgentArgs       []byte `json:"agent_args"`
+	AgentArgsSealed []byte `json:"agent_args_sealed"`
+	EntryArgs       []byte `json:"entry_args"`
+	EntryArgsSealed []byte `json:"entry_args_sealed"`
+}
+
+func (q *Queries) ApprovedRuntimeOrderCurrent(ctx context.Context, arg ApprovedRuntimeOrderCurrentParams) (ApprovedRuntimeOrderCurrentRow, error) {
+	row := q.db.QueryRow(ctx, approvedRuntimeOrderCurrent, arg.ApprovalID, arg.AgentID)
+	var i ApprovedRuntimeOrderCurrentRow
+	err := row.Scan(
+		&i.AgentArgs,
+		&i.AgentArgsSealed,
+		&i.EntryArgs,
+		&i.EntryArgsSealed,
+	)
+	return i, err
+}
+
 const countTasksOnLostRuntimes = `-- name: CountTasksOnLostRuntimes :one
 SELECT count(*) FROM agent_task_queue t
 JOIN agent_runtime rt ON rt.id = t.runtime_id
@@ -270,7 +312,7 @@ WITH failed AS (
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
-       p.healthy, p.health_changed_at, p.authorized_by,
+       p.healthy, p.health_changed_at, p.authorized_by, p.approval_id, p.updated_at,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
        COALESCE(rt.status = 'online', false)::bool AS online,
@@ -311,6 +353,8 @@ type ListRuntimeFallbackEntriesRow struct {
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
+	ApprovalID         pgtype.UUID        `json:"approval_id"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 	CurrentRuntimeID   pgtype.UUID        `json:"current_runtime_id"`
 	AgentOwnerID       pgtype.UUID        `json:"agent_owner_id"`
 	RuntimePresent     bool               `json:"runtime_present"`
@@ -359,6 +403,8 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,
+			&i.ApprovalID,
+			&i.UpdatedAt,
 			&i.CurrentRuntimeID,
 			&i.AgentOwnerID,
 			&i.RuntimePresent,
@@ -385,19 +431,22 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 }
 
 const listRuntimeOrderSettings = `-- name: ListRuntimeOrderSettings :many
-SELECT runtime_id, model, thinking_level, service_tier, custom_args, custom_args_sealed
+SELECT runtime_id, model, thinking_level, service_tier, custom_args, custom_args_sealed, updated_at, authorized_by, approval_id
 FROM agent_runtime_pool_member
 WHERE agent_id = $1 AND position IS NOT NULL
 ORDER BY position, runtime_id
 `
 
 type ListRuntimeOrderSettingsRow struct {
-	RuntimeID        pgtype.UUID `json:"runtime_id"`
-	Model            pgtype.Text `json:"model"`
-	ThinkingLevel    pgtype.Text `json:"thinking_level"`
-	ServiceTier      pgtype.Text `json:"service_tier"`
-	CustomArgs       []byte      `json:"custom_args"`
-	CustomArgsSealed []byte      `json:"custom_args_sealed"`
+	RuntimeID        pgtype.UUID        `json:"runtime_id"`
+	Model            pgtype.Text        `json:"model"`
+	ThinkingLevel    pgtype.Text        `json:"thinking_level"`
+	ServiceTier      pgtype.Text        `json:"service_tier"`
+	CustomArgs       []byte             `json:"custom_args"`
+	CustomArgsSealed []byte             `json:"custom_args_sealed"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	AuthorizedBy     pgtype.UUID        `json:"authorized_by"`
+	ApprovalID       pgtype.UUID        `json:"approval_id"`
 }
 
 func (q *Queries) ListRuntimeOrderSettings(ctx context.Context, agentID pgtype.UUID) ([]ListRuntimeOrderSettingsRow, error) {
@@ -416,6 +465,9 @@ func (q *Queries) ListRuntimeOrderSettings(ctx context.Context, agentID pgtype.U
 			&i.ServiceTier,
 			&i.CustomArgs,
 			&i.CustomArgsSealed,
+			&i.UpdatedAt,
+			&i.AuthorizedBy,
+			&i.ApprovalID,
 		); err != nil {
 			return nil, err
 		}
@@ -505,12 +557,32 @@ func (q *Queries) RecordManualRuntimeMove(ctx context.Context, arg RecordManualR
 	return err
 }
 
+const runtimeFallbackDestinationCurrent = `-- name: RuntimeFallbackDestinationCurrent :one
+SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member
+    WHERE agent_id = $1 AND runtime_id = $2 AND position IS NOT NULL AND updated_at = $3)
+`
+
+type RuntimeFallbackDestinationCurrentParams struct {
+	AgentID   pgtype.UUID        `json:"agent_id"`
+	RuntimeID pgtype.UUID        `json:"runtime_id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) RuntimeFallbackDestinationCurrent(ctx context.Context, arg RuntimeFallbackDestinationCurrentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, runtimeFallbackDestinationCurrent, arg.AgentID, arg.RuntimeID, arg.UpdatedAt)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const saveAgentSettingsToFallbackEntry = `-- name: SaveAgentSettingsToFallbackEntry :exec
 UPDATE agent_runtime_pool_member p
 SET model = a.model, thinking_level = a.thinking_level, service_tier = a.service_tier,
-    custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed, updated_at = now()
+    custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed, approval_id = NULL, updated_at = now()
 FROM agent a
 WHERE a.id = $1 AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL
+  AND (p.model, p.thinking_level, p.service_tier, p.custom_args, p.custom_args_sealed)
+    IS DISTINCT FROM (a.model, a.thinking_level, a.service_tier, a.custom_args, a.custom_args_sealed)
 `
 
 // The agent row is the truth for the entry it runs on, so an edit made in the
@@ -518,6 +590,33 @@ WHERE a.id = $1 AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.posi
 func (q *Queries) SaveAgentSettingsToFallbackEntry(ctx context.Context, agentID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, saveAgentSettingsToFallbackEntry, agentID)
 	return err
+}
+
+const setApprovedRuntimeOrder = `-- name: SetApprovedRuntimeOrder :execrows
+UPDATE agent_runtime_pool_member p
+SET position = (e.position - 1)::int, authorized_by = $1, approval_id = $2, updated_at = clock_timestamp()
+FROM unnest($4::uuid[]) WITH ORDINALITY e(runtime_id, position)
+WHERE p.agent_id = $3 AND p.runtime_id = e.runtime_id AND p.position IS NOT NULL
+`
+
+type SetApprovedRuntimeOrderParams struct {
+	ApprovedBy pgtype.UUID   `json:"approved_by"`
+	ApprovalID pgtype.UUID   `json:"approval_id"`
+	AgentID    pgtype.UUID   `json:"agent_id"`
+	RuntimeIds []pgtype.UUID `json:"runtime_ids"`
+}
+
+func (q *Queries) SetApprovedRuntimeOrder(ctx context.Context, arg SetApprovedRuntimeOrderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setApprovedRuntimeOrder,
+		arg.ApprovedBy,
+		arg.ApprovalID,
+		arg.AgentID,
+		arg.RuntimeIds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setRuntimeFallbackHealth = `-- name: SetRuntimeFallbackHealth :exec
@@ -564,12 +663,34 @@ func (q *Queries) SetRuntimeProviderHold(ctx context.Context, arg SetRuntimeProv
 	return err
 }
 
+const syncApprovedAgentFallbackSettings = `-- name: SyncApprovedAgentFallbackSettings :exec
+UPDATE agent_runtime_pool_member p
+SET model = CASE WHEN $1::bool THEN a.model ELSE p.model END,
+    custom_args = CASE WHEN $2::bool THEN a.custom_args ELSE p.custom_args END,
+    custom_args_sealed = CASE WHEN $2::bool THEN a.custom_args_sealed ELSE p.custom_args_sealed END,
+    updated_at = clock_timestamp()
+FROM agent a
+WHERE a.id = $3 AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL
+`
+
+type SyncApprovedAgentFallbackSettingsParams struct {
+	SetModel bool        `json:"set_model"`
+	SetArgs  bool        `json:"set_args"`
+	AgentID  pgtype.UUID `json:"agent_id"`
+}
+
+// Apply only the fields approved by the settings card to the active entry.
+func (q *Queries) SyncApprovedAgentFallbackSettings(ctx context.Context, arg SyncApprovedAgentFallbackSettingsParams) error {
+	_, err := q.db.Exec(ctx, syncApprovedAgentFallbackSettings, arg.SetModel, arg.SetArgs, arg.AgentID)
+	return err
+}
+
 const upsertRuntimeOrderEntry = `-- name: UpsertRuntimeOrderEntry :exec
 INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, position, model, thinking_level, service_tier, custom_args, custom_args_sealed, authorized_by)
 VALUES ($1, $2, $3, $4::int, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (agent_id, runtime_id) DO UPDATE
 SET position = EXCLUDED.position, model = EXCLUDED.model, thinking_level = EXCLUDED.thinking_level, service_tier = EXCLUDED.service_tier,
-    custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, updated_at = now()
+    custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, approval_id = NULL, updated_at = now()
 `
 
 type UpsertRuntimeOrderEntryParams struct {

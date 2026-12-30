@@ -1243,11 +1243,13 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 		return fmt.Errorf("build runtime mcp overlay: %w", err)
 	}
 	// A schedule or webhook fire is derived; a person's "run now" is not.
-	if err := admitWorkspaceRun(ctx, s.Queries, ap.WorkspaceID); err != nil && !autopilotAttr.HumanAction {
-		if reason, ok := AdmissionReason(err); ok {
+	if err := admitWorkspaceRun(ctx, s.Queries, ap.WorkspaceID); err != nil {
+		switch reason, declined := AdmissionReason(err); {
+		case reason == dispatch.ReasonWorkspaceStopped || (declined && !autopilotAttr.HumanAction):
 			return &errDispatchSkipped{reason: formatAdmissionReason(ap, err.Error()), code: reason}
+		case !autopilotAttr.HumanAction:
+			return err
 		}
-		return err
 	}
 	apSource, _, apEvidenceKind, apEvidenceRef := attributionCreateParams(autopilotAttr)
 	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{

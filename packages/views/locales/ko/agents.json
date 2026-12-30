@@ -293,6 +293,7 @@
     "runtime_search_placeholder": "기기 검색…",
     "runtime_no_results": "일치하는 기기가 없습니다",
     "runtime_group_online": "{{online}}/{{total}} 온라인",
+    "host_runtime_group_online": "런타임 {{online}}/{{total}}개 온라인",
     "duplicate_copy_suffix": " (사본)",
     "squad_join_failed_toast": "에이전트 \"{{name}}\"은(는) 만들었지만 스쿼드에 참가하지 못했습니다: {{error}}. 멤버에서 직접 추가할 수 있습니다.",
     "instructions": {
@@ -1207,6 +1208,8 @@
     "unrecorded_other": "사용 기록 없음 {{count}}개"
   },
   "runtime_order": {
+    "move_up": "{{name}} 위로 이동",
+    "move_down": "{{name}} 아래로 이동",
     "place": {
       "moved": "{{from}}에서 여기로 이동했습니다.",
       "next": "다음 백업: {{name}}",

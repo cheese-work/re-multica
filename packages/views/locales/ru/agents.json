@@ -493,6 +493,7 @@
     "runtime_search_placeholder": "Поиск машин…",
     "runtime_no_results": "Совпадающих машин не найдено",
     "runtime_group_online": "{{online}}/{{total}} в сети",
+    "host_runtime_group_online": "Среды онлайн: {{online}}/{{total}}",
     "duplicate_copy_suffix": " (копия)",
     "squad_join_failed_toast": "Агент «{{name}}» создан, но не удалось добавить его в команду: {{error}}. Вы можете добавить его вручную в разделе «Участники».",
     "instructions": {
@@ -1351,6 +1352,8 @@
     "unrecorded_other": "Без записей об использовании: {{count}}"
   },
   "runtime_order": {
+    "move_up": "Переместить {{name}} вверх",
+    "move_down": "Переместить {{name}} вниз",
     "place": {
       "moved": "Перенесён сюда из {{from}}.",
       "next": "Следующий резерв: {{name}}",
