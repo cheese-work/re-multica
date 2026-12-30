@@ -462,6 +462,7 @@ type Handler struct {
 	WeixinInstall  *weixin.InstallService
 	WeixinOutbound *weixin.Outbound
 
+	DiscordOutbound *discord.Outbound
 	// DiscordInstall owns the Discord bot install lifecycle (register a pasted
 	// bot token / list / revoke) and the at-rest encryption of the token. Nil
 	// unless MULTICA_DISCORD_SECRET_KEY is set.
