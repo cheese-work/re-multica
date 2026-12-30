@@ -54,7 +54,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   const runtimeChanged = runtimeId !== (current?.runtime_id ?? "");
   const dirty = runtimeChanged || credential !== "";
   const needsKey = !current?.configured || runtimeChanged;
-  const machines = runtimes.data ?? [];
+  const machines = runtimes.data?.filter((runtime) => runtime.provider === "claude" && !runtime.profile_id) ?? [];
   const selected = machines.find((runtime) => runtime.id === current?.runtime_id);
   const eligible = new Set(current?.eligible_runtime_ids ?? []);
   const draftChanged = draftRevision !== undefined && draftRevision !== current?.revision;

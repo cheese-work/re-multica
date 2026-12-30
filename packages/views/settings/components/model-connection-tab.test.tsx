@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { afterEach, expect, it, vi } from "vitest";
 import en from "../../locales/en/settings.json";
@@ -13,8 +14,8 @@ const fixture = vi.hoisted(() => ({
   list: vi.fn(),
 }));
 
-vi.mock("@multica/core/api", () => ({
-  ApiError: class extends Error {},
+vi.mock("@multica/core/api", async () => ({
+  ApiError: (await import("@multica/core/api/errors")).ApiError,
   api: {
     getModelConnection: fixture.get,
     saveModelConnection: fixture.save,
@@ -134,6 +135,50 @@ it("keeps the unsaved draft after failure and tests only the saved configuration
   expect(key.value).toBe("");
   expect(screen.getByText(copy.key_saved)).toBeTruthy();
   expect(button(copy.test).disabled).toBe(false);
+});
+
+it("blocks a stale save after a 409 and retries with the refreshed revision after discard", async () => {
+  fixture.get.mockResolvedValueOnce(configured).mockResolvedValue({ ...configured, revision: 2 });
+  fixture.list.mockResolvedValue(runtimes);
+  fixture.save.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict"))
+    .mockResolvedValueOnce({ ...configured, revision: 3 });
+  show();
+  const user = userEvent.setup();
+  await screen.findByRole("option", { name: /Fixture Claude/ });
+  const key = screen.getByLabelText(copy.key) as HTMLInputElement;
+  await user.type(key, "stale");
+  await user.click(button(copy.save));
+  await screen.findByText(copy.changed);
+  await waitFor(() => expect(fixture.get).toHaveBeenCalledTimes(2));
+  expect(key.value).toBe("stale");
+  expect(button(copy.save).disabled).toBe(true);
+  fireEvent.submit(button(copy.save).closest("form")!);
+  expect(fixture.save).toHaveBeenCalledTimes(1);
+  await user.click(button(copy.discard));
+  expect(key.value).toBe("");
+  expect(screen.queryByText(copy.changed)).toBeNull();
+  await user.type(key, "replacement");
+  await user.click(button(copy.save));
+  await screen.findByText(copy.saved);
+  expect(fixture.save).toHaveBeenLastCalledWith("workspace-fixture", {
+    enabled: false, runtime_id: "claude-fixture", credential: "replacement", revision: 2,
+  });
+});
+
+it("only lists Claude machines without a profile in the menu and setup list", async () => {
+  fixture.get.mockResolvedValue(initial);
+  fixture.list.mockResolvedValue([
+    ...runtimes,
+    { id: "codex", name: "Codex machine", provider: "codex" },
+    { id: "gemini", name: "Gemini machine", provider: "gemini" },
+    { ...runtimes[0], id: "profile", name: "Profile Claude", profile_id: "custom" },
+  ]);
+  show();
+  await screen.findByRole("option", { name: /Fixture Claude/ });
+  expect(screen.getAllByRole("option").map((option) => (option as HTMLOptionElement).value))
+    .toEqual(["", "claude-fixture", "claude-other"]);
+  expect(screen.getAllByRole("listitem").map((item) => item.textContent))
+    .toEqual([expect.stringContaining("Fixture Claude"), expect.stringContaining("Other Claude")]);
 });
 
 it("keeps an unavailable machine visible and prevents selecting it", async () => {
