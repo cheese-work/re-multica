@@ -558,7 +558,7 @@ func (q *Queries) CountUnreadInboxByWorkspace(ctx context.Context, arg CountUnre
 const createAccountSecurityInboxItem = `-- name: CreateAccountSecurityInboxItem :one
 WITH target AS (
     SELECT w.id
-    FROM member m JOIN workspace w ON w.id = m.workspace_id
+    FROM workspace w JOIN member m ON m.workspace_id = w.id
     WHERE m.user_id = $1 AND m.role = ANY($5::text[])
     ORDER BY w.created_at, w.id
     LIMIT 1 FOR KEY SHARE OF w
@@ -1914,7 +1914,7 @@ SET workspace_id = $1::uuid
 WHERE workspace_id = '00000000-0000-0000-0000-000000000000'
   AND recipient_type = 'member' AND recipient_id = $2
   AND type = 'account_security'
-  AND EXISTS (SELECT 1 FROM member m JOIN workspace w ON w.id = m.workspace_id
+  AND EXISTS (SELECT 1 FROM workspace w JOIN member m ON m.workspace_id = w.id
               WHERE m.user_id = $2 AND m.workspace_id = $1::uuid
                 AND m.role = ANY($3::text[]) FOR KEY SHARE OF w)
 `

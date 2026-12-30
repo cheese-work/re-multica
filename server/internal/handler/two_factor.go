@@ -160,9 +160,9 @@ type TwoFactorStatusResponse struct {
 	TOTPEnabledAt *string `json:"totp_enabled_at"`
 	// PasskeysAvailable is false when the app is not served from an address
 	// passkeys work on.
-	PasskeyReplacementHost string            `json:"passkey_replacement_host,omitempty"`
 	PasskeysAvailable      bool              `json:"passkeys_available"`
 	Passkeys               []PasskeyResponse `json:"passkeys"`
+	PasskeyReplacementHost string            `json:"passkey_replacement_host,omitempty"`
 }
 
 // MethodSetupRequest starts adding a method. While two-step verification is

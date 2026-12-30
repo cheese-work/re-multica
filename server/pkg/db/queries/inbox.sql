@@ -1002,7 +1002,7 @@ SELECT EXISTS (SELECT 1 FROM inbox_item WHERE recipient_id = $1 AND recipient_ty
 -- the item pending until they can open Inbox in a full workspace.
 WITH target AS (
     SELECT w.id
-    FROM member m JOIN workspace w ON w.id = m.workspace_id
+    FROM workspace w JOIN member m ON m.workspace_id = w.id
     WHERE m.user_id = sqlc.arg(user_id) AND m.role = ANY(sqlc.arg(workspace_grants)::text[])
     ORDER BY w.created_at, w.id
     LIMIT 1 FOR KEY SHARE OF w
@@ -1026,6 +1026,6 @@ SET workspace_id = sqlc.arg(target_workspace)::uuid
 WHERE workspace_id = '00000000-0000-0000-0000-000000000000'
   AND recipient_type = 'member' AND recipient_id = sqlc.arg(user_id)
   AND type = 'account_security'
-  AND EXISTS (SELECT 1 FROM member m JOIN workspace w ON w.id = m.workspace_id
+  AND EXISTS (SELECT 1 FROM workspace w JOIN member m ON m.workspace_id = w.id
               WHERE m.user_id = sqlc.arg(user_id) AND m.workspace_id = sqlc.arg(target_workspace)::uuid
                 AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);
