@@ -31,10 +31,10 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	proposal, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
 	if err != nil {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
+		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return
 	}
-	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "repository proposal not found")
+	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "configuration proposal not found")
 	if !ok {
 		return
 	}
@@ -58,7 +58,11 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "workspace not found")
 			return
 		}
-		if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
+		if proposal.Operation.String == workspaceSettingsOperation {
+			if _, ok := h.checkWorkspaceConfigApproval(w, r, h.Queries, nil, proposal, workspace, generation); !ok {
+				return
+			}
+		} else if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
 			writeError(w, http.StatusConflict, "repository proposal is no longer current")
 			return
 		}
@@ -136,11 +140,11 @@ func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Qu
 	if lockAccess {
 		if _, err := conn.Exec(ctx, `SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $2 FOR SHARE NOWAIT`,
 			p.WorkspaceID, task.OriginatorUserID); err != nil {
-			writeError(w, http.StatusConflict, "repository proposal source changed; try again")
+			writeError(w, http.StatusConflict, "configuration proposal source changed; try again")
 			return db.AgentTaskQueue{}, false
 		}
 	}
-	if p.Operation.String == workspaceRepoAddOperation && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
 		writeError(w, http.StatusNotFound, notFound)
 		return db.AgentTaskQueue{}, false
 	}
@@ -169,7 +173,7 @@ func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Qu
 				p.WorkspaceID, member.UserID, projects)
 		}
 		if err != nil {
-			writeError(w, http.StatusConflict, "repository proposal source changed; try again")
+			writeError(w, http.StatusConflict, "configuration proposal source changed; try again")
 			return db.AgentTaskQueue{}, false
 		}
 		hidden, err = projectaccess.ForMember(ctx, q, member)

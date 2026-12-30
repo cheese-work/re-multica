@@ -81,22 +81,22 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 	return i, err
 }
 
-const declineRepoAddApproval = `-- name: DeclineRepoAddApproval :execrows
+const declineWorkspaceConfigApproval = `-- name: DeclineWorkspaceConfigApproval :execrows
 UPDATE agent_config_proposal
 SET status = 'declined'
-WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1'
+WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'workspace.settings.patch.v1')
     AND approval_generation = $3 AND status = 'pending'
     AND expires_at > clock_timestamp()
 `
 
-type DeclineRepoAddApprovalParams struct {
+type DeclineWorkspaceConfigApprovalParams struct {
 	ID                 pgtype.UUID `json:"id"`
 	WorkspaceID        pgtype.UUID `json:"workspace_id"`
 	ApprovalGeneration pgtype.Text `json:"approval_generation"`
 }
 
-func (q *Queries) DeclineRepoAddApproval(ctx context.Context, arg DeclineRepoAddApprovalParams) (int64, error) {
-	result, err := q.db.Exec(ctx, declineRepoAddApproval, arg.ID, arg.WorkspaceID, arg.ApprovalGeneration)
+func (q *Queries) DeclineWorkspaceConfigApproval(ctx context.Context, arg DeclineWorkspaceConfigApprovalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, declineWorkspaceConfigApproval, arg.ID, arg.WorkspaceID, arg.ApprovalGeneration)
 	if err != nil {
 		return 0, err
 	}
@@ -145,7 +145,7 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 
 const getConfigApproval = `-- name: GetConfigApproval :one
 SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id FROM agent_config_proposal
-WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1', 'agent.runtime-order.update.v1')
+WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1', 'agent.runtime-order.update.v1', 'workspace.settings.patch.v1')
 `
 
 type GetConfigApprovalParams struct {

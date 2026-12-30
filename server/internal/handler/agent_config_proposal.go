@@ -239,7 +239,7 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 	} else if kind != p.SourceKind || id != p.SourceID {
 		return row, 0, http.StatusConflict, "this run's source changed; propose again"
 	}
-	if p.Operation.String == workspaceRepoAddOperation && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
 		return row, 0, http.StatusForbidden, "the run originator cannot read workspace repositories"
 	}
 	code := http.StatusCreated
