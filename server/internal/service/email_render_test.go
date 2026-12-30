@@ -107,7 +107,7 @@ func TestRenderedEmail(t *testing.T) {
 // without a fixture still cannot introduce an upstream address or URL.
 func TestMailSourcesDoNotReferenceUpstream(t *testing.T) {
 	for _, glob := range []string{
-		"email*.go",
+		"*.go",
 		"../../../packages/views/locales/*/settings.json",
 		"../../../.env.example",
 		"../../../docker-compose.selfhost.yml",
