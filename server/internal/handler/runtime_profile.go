@@ -342,6 +342,10 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if (req.CommandName != nil || req.FixedArgs != nil || req.DaemonID != nil || req.Enabled != nil) &&
+		!requireSharedAgentExecutionWriter(w, member) {
+		return
+	}
 	if req.RuntimeType != nil || req.ProtocolFamily != nil {
 		writeError(w, http.StatusBadRequest, "runtime_type and protocol_family are immutable; create a new profile")
 		return
