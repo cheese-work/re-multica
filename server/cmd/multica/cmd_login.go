@@ -62,11 +62,15 @@ func init() {
 	loginCmd.Flags().Lookup("token").NoOptDefVal = tokenPromptSentinel
 	loginCmd.Flags().String(callbackHostFlag, "", callbackHostFlagHelp)
 	addRemoteLoginFlag(loginCmd)
+	addEnrollmentLoginFlag(loginCmd)
 }
 
 func runLogin(cmd *cobra.Command, args []string) error {
 	if err := requireHumanLocalCommand("login"); err != nil {
 		return err
+	}
+	if enroll, _ := cmd.Flags().GetBool(enrollmentFlag); enroll {
+		return runEnrollmentLogin(cmd, args)
 	}
 	// Run the standard auth login flow.
 	if err := runAuthLogin(cmd, args); err != nil {
