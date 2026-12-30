@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createTLSServer } from "node:https";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -115,10 +116,6 @@ test("the stop hook removes the selected preview and can be retried", (t) => {
   assert.equal(existsSync(other), true);
   assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), [
     `pod rm --force --ignore --time 5 ${instance}`,
-    `volume exists ${instance}-db`,
-    `volume rm ${instance}-db`,
-    `volume exists ${instance}-uploads`,
-    `volume rm ${instance}-uploads`,
   ]);
 });
 
@@ -186,4 +183,91 @@ test("shares one preview code as ciphertext for the supplied recipient", (t) => 
   assert.notEqual(missing.status, 0);
   assert.equal(missing.stdout.length, 0);
   assert.equal(existsSync(join(repo, ".git", "multica-preview", "41230.lock")), false);
+});
+
+test("fails with a clear diagnostic when the tailnet bridge speaks HTTPS", { timeout: 7000 }, async (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "multica-preview-https-"));
+  t.after(() => rmSync(temp, { force: true, recursive: true }));
+  const key = join(temp, "key.pem");
+  const cert = join(temp, "cert.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-noenc", "-subj",
+    "/CN=preview.example.test", "-keyout", key, "-out", cert], { stdio: "ignore" });
+  const bridge = createTLSServer({ key: readFileSync(key), cert: readFileSync(cert) });
+  bridge.listen(0, "127.0.0.2");
+  await once(bridge, "listening");
+  const port = bridge.address().port;
+  const gateway = spawn(process.execPath, [
+    fileURLToPath(new URL("./preview-gateway.mjs", import.meta.url)), port, 1, 1, "preview.example.test", "127.0.0.2",
+  ]);
+  let stderr = "";
+  gateway.stderr.on("data", (chunk) => { stderr += chunk; });
+  const exited = once(gateway, "close");
+  t.after(async () => { gateway.kill(); await exited; bridge.close(); });
+  const [code] = await exited;
+  assert.equal(code, 1);
+  assert.match(stderr, /requires the daemon's HTTP tailnet bridge/i);
+});
+
+test("starts time-bounded containers with temporary data and sweeps only expired state", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "multica-preview-expiry-"));
+  t.after(() => rmSync(repo, { force: true, recursive: true }));
+  const state = join(repo, ".git", "multica-preview");
+  const expired = join(state, "41220");
+  const current = join(state, "41240");
+  const oldInstance = "multica-preview-" + "a".repeat(32);
+  mkdirSync(expired, { recursive: true });
+  mkdirSync(current);
+  writeFileSync(join(expired, "instance"), oldInstance + "\n");
+  writeFileSync(join(current, "instance"), "multica-preview-" + "b".repeat(32) + "\n");
+  const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  utimesSync(expired, threeHoursAgo, threeHoursAgo);
+  const executable = (name, body) => writeFileSync(join(repo, name), "#!/bin/sh\n" + body, { mode: 0o755 });
+  const sha = "a".repeat(40);
+  const version = "0.18.0-20261230-0800";
+  executable("git", `case "$*" in
+  "rev-parse --show-toplevel") pwd ;;
+  "rev-parse --path-format=absolute --git-path "*) printf '%s/.git/%s\\n' "$PWD" "$4" ;;
+  "rev-parse HEAD") echo ${sha} ;;
+  show*) echo 2026-12-30T08:00:00+07:00 ;;
+  diff*) exit 0 ;;
+  *) exit 2 ;;
+esac`);
+  executable("podman", `printf '%s\\n' "$*" >> "$TRACE"
+case "$1 $2" in
+  "info --format") echo true ;;
+  "image inspect") echo '${sha} ${version}' ;;
+esac`);
+  executable("node", `case "$1" in scripts/cd-qualify.mjs) echo ${version} ;; esac`);
+  executable("tailscale", `echo '{"BackendState":"Running","Self":{"DNSName":"preview.example.ts.net.","TailscaleIPs":["100.64.0.1"]}}'`);
+  executable("curl", `echo '{"commit":"${sha}","version":"${version}"}'`);
+  const trace = join(repo, "podman-calls");
+  const result = spawnSync("bash", [fileURLToPath(new URL("./preview-environment.sh", import.meta.url)), "start"], {
+    cwd: repo, encoding: "utf8", timeout: 7000,
+    env: { ...process.env, PATH: `${repo}:${process.env.PATH}`, TRACE: trace,
+      MULTICA_ENVIRONMENT: "preview", MULTICA_PORT: "41230" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(expired), false);
+  assert.equal(existsSync(current), true);
+  const commands = readFileSync(trace, "utf8").trim().split("\n");
+  assert.ok(commands.includes(`pod rm --force --ignore --time 5 ${oldInstance}`));
+  assert.ok(commands.some((command) => command.startsWith("pod create --exit-policy stop ")));
+  const runs = commands.filter((command) => command.startsWith("run "));
+  assert.equal(runs.length, 3);
+  assert.ok(runs.every((command) => command.includes("--rm --timeout 7200")));
+  assert.ok(runs.some((command) => command.includes("--tmpfs /var/lib/postgresql/data:")));
+  assert.ok(runs.some((command) => command.includes("--tmpfs /app/data/uploads:")));
+  assert.ok(!commands.some((command) => command.startsWith("volume create ")));
+});
+
+test("gateway stops independently when its lifetime expires", { timeout: 5000 }, async (t) => {
+  const reservation = createServer();
+  const port = await listen(reservation);
+  await new Promise((resolve) => reservation.close(resolve));
+  const gateway = spawn(process.execPath, [
+    fileURLToPath(new URL("./preview-gateway.mjs", import.meta.url)), port, 1, 1, "preview.example.test", "127.0.0.2", "", 1,
+  ]);
+  const exited = once(gateway, "exit");
+  t.after(async () => { gateway.kill(); await exited; });
+  assert.deepEqual(await exited, [0, null]);
 });

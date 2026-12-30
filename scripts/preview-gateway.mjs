@@ -1,8 +1,9 @@
 // Keep the preview session on the tailnet IP. Cookies are scoped to hosts,
 // so using the daemon's DNS name here would share cookies with other apps there.
 import { createServer, request } from "node:http";
+import { connect } from "node:tls";
 
-const [port, webPort, apiPort, dns, ip] = process.argv.slice(2);
+const [port, webPort, apiPort, dns, ip, parent, ttl = "7200"] = process.argv.slice(2);
 const browserHost = `${ip}:${port}`;
 const loopbackHost = `127.0.0.1:${port}`;
 const origin = `http://${browserHost}`;
@@ -78,3 +79,13 @@ gateway.on("upgrade", (req, socket, head) => {
 });
 
 gateway.listen(Number(port), "127.0.0.1");
+
+setTimeout(() => process.exit(), Number(ttl) * 1000).unref();
+setInterval(() => {
+  if (parent && process.ppid !== Number(parent)) process.exit(1);
+  const probe = connect({ host: ip, port: Number(port), servername: dns, rejectUnauthorized: false }, () => {
+    console.error("Preview requires the daemon's HTTP tailnet bridge. HTTPS cannot serve the isolated IP origin.");
+    process.exit(1);
+  });
+  probe.on("error", () => {}).setTimeout(1000, () => probe.destroy());
+}, 2000).unref();

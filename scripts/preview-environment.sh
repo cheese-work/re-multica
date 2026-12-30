@@ -23,18 +23,10 @@ fi
 cleanup() (
   flock 9 || exit
   [[ -f $state/instance ]] || exit 0
+  [[ ${1:-} != expired || $(find "$state" -maxdepth 0 -mmin +120 -print) ]] || exit 0
   read -r instance < "$state/instance"
   [[ $instance =~ ^multica-preview-[a-f0-9]{32}$ ]] || exit 1
   podman pod rm --force --ignore --time 5 "$instance" >/dev/null || exit
-  for volume in "$instance-db" "$instance-uploads"; do
-    status=0
-    podman volume exists "$volume" || status=$?
-    case "$status" in
-      0) podman volume rm "$volume" >/dev/null || exit ;;
-      1) ;;
-      *) exit "$status" ;;
-    esac
-  done
   rm -rf -- "$state"
 )
 
@@ -89,6 +81,10 @@ origin="http://$ip:$port"
 web_port=$((port + 1))
 api_port=$((port + 2))
 
+for old in "${state%/*}"/[1-9][0-9][0-9][0-9]{,[0-9]}; do
+  [[ -d $old && ! -L $old ]] || continue
+  (state=$old; exec 9>"$state.lock"; cleanup expired)
+done
 flock 9
 mkdir -- "$state"
 instance="multica-preview-$(openssl rand -hex 16)"
@@ -113,17 +109,14 @@ DO_NOT_TRACK=true
 ENV
 printf '%s\n' "POSTGRES_PASSWORD=$password" > "$state/db.env"
 
-podman volume create "$instance-db" >/dev/null
-podman volume create "$instance-uploads" >/dev/null
-podman pod create --name "$instance" \
+podman pod create --exit-policy stop --name "$instance" \
   --publish "127.0.0.1:$web_port:3000" --publish "127.0.0.1:$api_port:8080" >/dev/null
-podman run --detach --pod "$instance" --name "$instance-db" --env-file "$state/db.env" \
-  --env POSTGRES_DB=preview --env POSTGRES_USER=preview \
-  --volume "$instance-db:/var/lib/postgresql/data" docker.io/pgvector/pgvector:pg17 >/dev/null
-podman run --detach --pod "$instance" --name "$instance-api" --env-file "$state/api.env" \
-  --volume "$instance-uploads:/app/data/uploads" "$api_image" >/dev/null
-podman run --detach --pod "$instance" --name "$instance-web" \
-  --env REMOTE_API_URL=http://127.0.0.1:8080 "$web_image" >/dev/null
+run() { podman run --detach --rm --timeout 7200 --pod "$instance" "$@" >/dev/null; }
+run --name "$instance-db" --env-file "$state/db.env" --env POSTGRES_DB=preview --env POSTGRES_USER=preview \
+  --tmpfs /var/lib/postgresql/data:rw,size=512m docker.io/pgvector/pgvector:pg17
+run --name "$instance-api" --env-file "$state/api.env" --tmpfs /app/data/uploads:rw,size=128m "$api_image"
+run --name "$instance-web" --env REMOTE_API_URL=http://127.0.0.1:8080 "$web_image"
+rm -f -- "$state/api.env" "$state/db.env"
 flock -u 9
 
 ready() {
@@ -141,5 +134,5 @@ if ((attempt == 90)); then
 fi
 printf 'Preview %s (%s). Sign-in code file (operator only): %s/code\n' "$version" "$sha" "$state"
 printf 'Share with an approved tester: MULTICA_ENVIRONMENT=preview MULTICA_PORT=%s bash scripts/preview-environment.sh share-code recipient-public.pem > preview-code.enc\n' "$port"
-node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" 9>&- &
+node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" "$$" "$((7200 - SECONDS))" 9>&- &
 wait "$!"

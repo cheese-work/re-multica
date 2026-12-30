@@ -37,7 +37,7 @@ ttl = "24h"
 # Sign in with an @example.test address and the code in the private file named
 # in the log. For a same-repository PR with a branch ending in -preview, the
 # Preview images workflow builds both tags. Load its verified artifact first.
-# Stop with multica env stop preview, or let the daemon stop it after two hours.
+# Database and uploads use tmpfs. Stop with multica env stop preview, or wait two hours.
 [environments.preview]
 label = "Private preview"
 start = "bash scripts/preview-environment.sh start"
