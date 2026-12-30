@@ -345,7 +345,7 @@ func TestLoadConfig_DiskCriticalWatermarkSetByUser(t *testing.T) {
 	}{
 		{"", DefaultGCDiskCriticalWatermark, false},
 		{"  ", DefaultGCDiskCriticalWatermark, false},
-		{"5GiB", 5 * testGiB, true},
+		{"20GiB", 20 * testGiB, true},
 		{"10GiB", 10 * testGiB, true},
 		{"0", 0, true},
 	} {
