@@ -1044,10 +1044,11 @@
         "blocker": {
           "sole_owner": "Eres el único propietario de {{workspace}} y tiene otros miembros. Haz propietario a otro miembro o elimina el espacio de trabajo.",
           "billing_payer": "Pagas la suscripción de {{workspace}} y todavía se renueva. Cancélala primero.",
-          "billing_payer_unavailable": "Pagas la suscripción de un espacio de trabajo que ya no puedes abrir. Escribe a support@multica.ai con su ID para cancelar la suscripción.",
+          "workspace_owner": "la persona propietaria de tu espacio de trabajo",
+          "billing_payer_unavailable": "Pagas la suscripción de un espacio de trabajo que ya no puedes abrir. Contacta con {{contact}} con su ID para cancelar la suscripción.",
           "workspace_id": "ID del espacio de trabajo",
           "subscription_active": "{{workspace}} se eliminaría con tu cuenta, pero su suscripción sigue renovándose. Cancela primero la suscripción.",
-          "billing_check_failed": "No se pudo comprobar si alguna de tus suscripciones de espacios de trabajo se sigue renovando, y tu cuenta no se puede eliminar mientras alguna lo haga. Cancela las que se renueven en Configuración → Facturación de ese espacio de trabajo (las que ya tienen la cancelación programada pueden quedarse así) y vuelve a comprobarlo. Si la comprobación sigue fallando, escribe a support@multica.ai.",
+          "billing_check_failed": "No se pudo comprobar si alguna de tus suscripciones de espacios de trabajo se sigue renovando, y tu cuenta no se puede eliminar mientras alguna lo haga. Cancela las que se renueven en Configuración → Facturación de ese espacio de trabajo (las que ya tienen la cancelación programada pueden quedarse así) y vuelve a comprobarlo. Si la comprobación sigue fallando, contacta con {{contact}}.",
           "check_again": "Volver a comprobar",
           "unknown": "Algo impide la eliminación. Inténtalo de nuevo más tarde.",
           "open_members": "Miembros",
@@ -2023,22 +2024,29 @@
     "change_role": "Cambiar rol",
     "remove_action": "Eliminar del espacio de trabajo",
     "cannot_demote_last_owner_title": "Promueve a otro miembro a propietario primero: un espacio de trabajo debe conservar al menos un propietario.",
+    "role_facts": {
+      "open_any": "Puede abrir los secretos de cualquier agente",
+      "open_own": "Solo puede abrir los secretos de sus propios agentes",
+      "open_none": "No puede abrir secretos de agentes",
+      "edit_any": "Puede editar cualquier agente",
+      "edit_restricted": "No puede editar agentes ajenos",
+      "manage_members": "Puede gestionar miembros",
+      "no_manage_members": "No puede gestionar miembros",
+      "delete_any": "Puede eliminar cualquier proyecto",
+      "delete_restricted": "No puede eliminar proyectos creados por otras personas"
+    },
     "roles": {
       "owner": {
-        "label": "Propietario",
-        "description": "Acceso completo, gestiona toda la configuración"
+        "label": "Propietario"
       },
       "admin": {
-        "label": "Administrador",
-        "description": "Gestiona miembros y configuración"
+        "label": "Administrador"
       },
       "member": {
-        "label": "Miembro",
-        "description": "Crea tareas y trabaja en ellas"
+        "label": "Miembro"
       },
       "guest": {
-        "label": "Invitado",
-        "description": "Ve y comenta los proyectos compartidos con él. No puede ejecutar agentes."
+        "label": "Invitado"
       }
     },
     "share_links_create_title": "Crear enlace general",

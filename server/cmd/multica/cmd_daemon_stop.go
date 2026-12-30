@@ -71,7 +71,7 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 	}
 	pidAtStop := daemonStopPID(profile, health)
 	// Keep the official cancellation path, including Agent process-group cleanup.
-	_ = requestDaemonShutdown(port)
+	_ = requestDaemonShutdown(profile, port)
 	if stopped {
 		return fmt.Errorf("shutdown requested but the daemon has no profile lock; cannot confirm completion")
 	}

@@ -517,6 +517,12 @@
       "not_revealed_title_other": "{{count}} variables configuradas",
       "not_revealed_empty": "No hay variables de entorno configuradas.",
       "not_revealed_hint": "Los valores permanecen enmascarados hasta que los reveles. Cada revelación y edición queda registrada en el registro de auditoría del espacio de trabajo.",
+      "reveal_rule_admins": "Los propietarios y administradores del espacio de trabajo, y el propietario de este agente, pueden ver los valores.",
+      "reveal_rule_owners": "Los propietarios del espacio y el propietario de este agente pueden ver los valores.",
+      "reveal_history_unavailable": "El historial de acceso no está disponible.",
+      "last_reveal": "Último acceso de {{name}} el {{date}}",
+      "unknown_revealer": "Miembro desconocido",
+      "no_reveals": "No hay accesos registrados.",
       "reveal_action": "Revelar y editar",
       "revealing": "Revelando…",
       "reveal_failed_toast": "No se han podido cargar los valores del entorno",
@@ -1231,6 +1237,7 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}} no tenía capacidad. La ejecución se trasladó a {{to}}.",
     "link": "Ver cronología",
     "open_issue": "Abrir {{issue}}",
     "this_run": "Esta ejecución",

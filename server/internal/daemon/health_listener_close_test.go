@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -22,5 +23,23 @@ func TestServeHealthDoesNotWarnWhenListenerIsClosed(t *testing.T) {
 	d.serveHealth(t.Context(), ln, time.Now())
 	if strings.Contains(logs.String(), "health server error") {
 		t.Fatalf("closing the listener logged a server error:\n%s", logs.String())
+	}
+}
+
+func TestDaemonDrainRequiresControlCredential(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	d := &Daemon{logger: slog.Default(), controlToken: "fixture-control"}
+	go d.serveHealth(t.Context(), ln, time.Now())
+	resp, err := http.Get("http://" + ln.Addr().String() + "/drain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("drain without control credential: HTTP %d", resp.StatusCode)
 	}
 }

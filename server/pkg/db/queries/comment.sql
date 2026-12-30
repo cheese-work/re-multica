@@ -1134,6 +1134,11 @@ UPDATE comment SET
     updated_at = now()
 WHERE comment.id IN (SELECT id FROM descendants)
   AND comment.id <> @target_id
+  -- A manual resolution made after a reply must survive its post-commit
+  -- cleanup. Done may have locked the issue before the reply was inserted.
+  AND (sqlc.narg(reply_created_at)::timestamptz IS NULL
+       OR comment.resolved_at <= sqlc.narg(reply_created_at)::timestamptz
+       OR comment.resolved_by_type = 'system')
   AND comment.resolved_at IS NOT NULL
 RETURNING *;
 

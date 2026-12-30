@@ -7822,7 +7822,6 @@ func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.
 	var blocked db.Issue
 	var prevStatus string
 	var comment db.CreateCommentRow
-	var threadRoot *db.Comment
 	err = s.runInTx(ctx, func(q *db.Queries) error {
 		current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 		if err != nil {
@@ -7846,14 +7845,12 @@ func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.
 		// comment is refused, so it then starts its own thread.
 		parentID := t.TriggerCommentID
 		if parentID.Valid {
-			root, err := q.GetThreadRoot(ctx, db.GetThreadRootParams{CommentID: parentID, WorkspaceID: current.WorkspaceID})
+			_, err := q.GetThreadRoot(ctx, db.GetThreadRootParams{CommentID: parentID, WorkspaceID: current.WorkspaceID})
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
 				parentID = pgtype.UUID{}
 			case err != nil:
 				return err
-			default:
-				threadRoot = &root
 			}
 		}
 		comment, err = q.CreateComment(ctx, db.CreateCommentParams{
@@ -7877,7 +7874,7 @@ func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.
 		return
 	}
 	s.broadcastIssueUpdated(ctx, blocked, prevStatus)
-	s.publishAgentComment(ctx, blocked, comment, threadRoot)
+	s.publishAgentComment(ctx, blocked, comment)
 }
 
 const (
@@ -9694,27 +9691,15 @@ func (s *TaskService) saveAgentComment(ctx context.Context, params db.CreateComm
 		return
 	}
 	params.WorkspaceID, params.AuthorType = issue.WorkspaceID, "agent"
-	// Resolve the thread root for thread-level side effects without overwriting
-	// parentID. The stored parent_id must remain the exact comment being replied
-	// to; recursive thread reads recover the root when needed.
-	var rootComment *db.Comment
-	if params.ParentID.Valid {
-		if root, err := s.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
-			CommentID:   params.ParentID,
-			WorkspaceID: issue.WorkspaceID,
-		}); err == nil {
-			rootComment = &root
-		}
-	}
 	created, err := create(ctx, issue, params)
 	if err != nil {
 		return
 	}
-	return s.publishAgentComment(ctx, issue, created, rootComment)
+	return s.publishAgentComment(ctx, issue, created)
 }
 
 // publishAgentComment runs the side effects of a committed agent comment.
-func (s *TaskService) publishAgentComment(ctx context.Context, issue db.Issue, created db.CreateCommentRow, rootComment *db.Comment) bool {
+func (s *TaskService) publishAgentComment(ctx context.Context, issue db.Issue, created db.CreateCommentRow) bool {
 	comment := created.Comment()
 	commentFields := commentEventFields(comment)
 	commentFields["revision"] = comment.Revision
@@ -9732,27 +9717,16 @@ func (s *TaskService) publishAgentComment(ctx context.Context, issue db.Issue, c
 		ActorID:     util.UUIDToString(comment.AuthorID),
 		Payload:     payload,
 	})
-	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(comment.AuthorID), comment.SourceTaskID)
+	s.AutoUnresolveThreadOnReply(ctx, comment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(comment.AuthorID), comment.SourceTaskID)
 	return true
 }
 
-// AutoUnresolveThreadOnReply clears resolved_at on the thread root when a
-// reply lands in a resolved thread, and broadcasts comment:unresolved. Shared
-// between the user-facing Handler.CreateComment path and the agent-facing
-// TaskService.createAgentComment path so the resolved-then-replied state can
-// never desync (one of the bugs Emacs flagged on PR #2300). Errors are logged
-// — the reply itself already committed, the desync is recoverable on next read.
-func (s *TaskService) AutoUnresolveThreadOnReply(ctx context.Context, parent *db.Comment, workspaceID, actorType, actorID string, sourceTaskID pgtype.UUID) {
-	if parent == nil {
+// AutoUnresolveThreadOnReply uses the committed reply as the thread anchor.
+// The reply itself cannot hold an earlier resolution. Clearing all other
+// marks covers both the root and conclusions on any branch of the thread.
+func (s *TaskService) AutoUnresolveThreadOnReply(ctx context.Context, reply db.Comment, workspaceID, actorType, actorID string, sourceTaskID pgtype.UUID) {
+	if !reply.ParentID.Valid {
 		return
-	}
-	if !parent.ResolvedAt.Valid {
-		// The issue can enter done while comment creation waits for its issue
-		// lock. Look for that automatic resolution after the reply commits.
-		current, err := s.Queries.GetComment(ctx, parent.ID)
-		if err != nil || !current.ResolvedAt.Valid || current.ResolvedByType.String != "system" {
-			return
-		}
 	}
 	// This follow-up write is a consequence of the reply's run, not a new
 	// system action. Preserve that lineage for event subscriptions as well.
@@ -9767,41 +9741,46 @@ func (s *TaskService) AutoUnresolveThreadOnReply(ctx context.Context, parent *db
 		slog.Warn("auto-unresolve source attribution failed", "error", err)
 		return
 	}
-	updated, err := s.Queries.WithTx(tx).UnresolveComment(ctx, parent.ID)
+	cleared, err := s.Queries.WithTx(tx).ClearOtherThreadResolutions(ctx, db.ClearOtherThreadResolutionsParams{
+		TargetID: reply.ID, IssueID: reply.IssueID, WorkspaceID: reply.WorkspaceID,
+		ReplyCreatedAt: reply.CreatedAt,
+	})
 	if err != nil {
-		slog.Warn("auto-unresolve on reply failed", "error", err, "comment_id", util.UUIDToString(parent.ID))
+		slog.Warn("auto-unresolve on reply failed", "error", err, "comment_id", util.UUIDToString(reply.ID))
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
 		slog.Warn("auto-unresolve commit failed", "error", err)
 		return
 	}
-	s.Bus.Publish(events.Event{
-		Type:        protocol.EventCommentUnresolved,
-		WorkspaceID: workspaceID,
-		ActorType:   actorType,
-		ActorID:     actorID,
-		Payload: map[string]any{
-			"comment": map[string]any{
-				"id":               util.UUIDToString(updated.ID),
-				"issue_id":         util.UUIDToString(updated.IssueID),
-				"author_type":      updated.AuthorType,
-				"author_id":        util.UUIDToString(updated.AuthorID),
-				"content":          updated.Content,
-				"type":             updated.Type,
-				"parent_id":        util.UUIDToPtr(updated.ParentID),
-				"created_at":       util.TimestampToString(updated.CreatedAt),
-				"updated_at":       util.TimestampToString(updated.UpdatedAt),
-				"resolved_at":      util.TimestampToPtr(updated.ResolvedAt),
-				"resolved_by_type": util.TextToPtr(updated.ResolvedByType),
-				"resolved_by_id":   util.UUIDToPtr(updated.ResolvedByID),
-				"pinned_at":        util.TimestampToPtr(updated.PinnedAt),
-				"pinned_by_type":   util.TextToPtr(updated.PinnedByType),
-				"pinned_by_id":     util.UUIDToPtr(updated.PinnedByID),
-				"revision":         updated.Revision,
+	for _, updated := range cleared {
+		s.Bus.Publish(events.Event{
+			Type:        protocol.EventCommentUnresolved,
+			WorkspaceID: workspaceID,
+			ActorType:   actorType,
+			ActorID:     actorID,
+			Payload: map[string]any{
+				"comment": map[string]any{
+					"id":               util.UUIDToString(updated.ID),
+					"issue_id":         util.UUIDToString(updated.IssueID),
+					"author_type":      updated.AuthorType,
+					"author_id":        util.UUIDToString(updated.AuthorID),
+					"content":          updated.Content,
+					"type":             updated.Type,
+					"parent_id":        util.UUIDToPtr(updated.ParentID),
+					"created_at":       util.TimestampToString(updated.CreatedAt),
+					"updated_at":       util.TimestampToString(updated.UpdatedAt),
+					"resolved_at":      util.TimestampToPtr(updated.ResolvedAt),
+					"resolved_by_type": util.TextToPtr(updated.ResolvedByType),
+					"resolved_by_id":   util.UUIDToPtr(updated.ResolvedByID),
+					"pinned_at":        util.TimestampToPtr(updated.PinnedAt),
+					"pinned_by_type":   util.TextToPtr(updated.PinnedByType),
+					"pinned_by_id":     util.UUIDToPtr(updated.PinnedByID),
+					"revision":         updated.Revision,
+				},
 			},
-		},
-	})
+		})
+	}
 }
 
 // IssueToMap renders an issue row as the map shape the issue:created /

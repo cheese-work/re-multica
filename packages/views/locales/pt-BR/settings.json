@@ -1044,10 +1044,11 @@
         "blocker": {
           "sole_owner": "Você é o único proprietário de {{workspace}}, que tem outros membros. Torne outro membro proprietário ou exclua o espaço de trabalho.",
           "billing_payer": "Você paga a assinatura de {{workspace}}, que ainda é renovada. Cancele-a primeiro.",
-          "billing_payer_unavailable": "Você paga a assinatura de um espaço de trabalho que não consegue mais abrir. Envie o ID dele para support@multica.ai para cancelar a assinatura.",
+          "workspace_owner": "o proprietário do seu espaço de trabalho",
+          "billing_payer_unavailable": "Você paga a assinatura de um espaço de trabalho que não consegue mais abrir. Entre em contato com {{contact}} e informe o ID do espaço de trabalho para cancelar a assinatura.",
           "workspace_id": "ID do espaço de trabalho",
           "subscription_active": "{{workspace}} seria excluído com sua conta, mas a assinatura dele ainda é renovada. Cancele a assinatura primeiro.",
-          "billing_check_failed": "Não foi possível verificar se alguma das suas assinaturas de espaço de trabalho ainda é renovada, e sua conta não pode ser excluída enquanto alguma for. Cancele as que ainda são renovadas em Configurações → Faturamento do espaço de trabalho (as que já têm o cancelamento agendado podem ficar como estão) e verifique novamente. Se a verificação continuar falhando, envie um e-mail para support@multica.ai.",
+          "billing_check_failed": "Não foi possível verificar se alguma das suas assinaturas de espaço de trabalho ainda é renovada, e sua conta não pode ser excluída enquanto alguma for. Cancele as que ainda são renovadas em Configurações → Faturamento do espaço de trabalho (as que já têm o cancelamento agendado podem ficar como estão) e verifique novamente. Se a verificação continuar falhando, entre em contato com {{contact}}.",
           "check_again": "Verificar novamente",
           "unknown": "Algo está impedindo a exclusão. Tente novamente mais tarde.",
           "open_members": "Membros",
@@ -2023,22 +2024,29 @@
     "change_role": "Alterar função",
     "remove_action": "Remover do espaço de trabalho",
     "cannot_demote_last_owner_title": "Promova outro membro a proprietário primeiro — um espaço de trabalho precisa manter pelo menos um proprietário.",
+    "role_facts": {
+      "open_any": "Pode abrir os segredos de qualquer agente",
+      "open_own": "Só pode abrir os segredos dos próprios agentes",
+      "open_none": "Não pode abrir segredos de agentes",
+      "edit_any": "Pode editar qualquer agente",
+      "edit_restricted": "Não pode editar os agentes de outras pessoas",
+      "manage_members": "Pode gerenciar membros",
+      "no_manage_members": "Não pode gerenciar membros",
+      "delete_any": "Pode excluir qualquer projeto",
+      "delete_restricted": "Não pode excluir projetos criados por outras pessoas"
+    },
     "roles": {
       "owner": {
-        "label": "Proprietário",
-        "description": "Acesso total, gerencia todas as configurações"
+        "label": "Proprietário"
       },
       "admin": {
-        "label": "Administrador",
-        "description": "Gerencia membros e configurações"
+        "label": "Administrador"
       },
       "member": {
-        "label": "Membro",
-        "description": "Cria e trabalha em tarefas"
+        "label": "Membro"
       },
       "guest": {
-        "label": "Convidado",
-        "description": "Visualiza e comenta nos projetos compartilhados com ele. Não pode executar agentes."
+        "label": "Convidado"
       }
     },
     "share_links_create_title": "Criar link geral",

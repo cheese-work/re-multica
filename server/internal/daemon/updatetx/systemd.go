@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 // Systemd supervises a managed daemon that runs as a systemd user unit on
@@ -25,6 +27,7 @@ import (
 type Systemd struct {
 	Unit, Health  string // unit name and the daemon's /health URL
 	Journal, Live string
+	ControlDir    string
 	Guard         string // if set, the only executable ExecStartPre may guard with
 }
 
@@ -154,7 +157,7 @@ func (s Systemd) Drain(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := drainDaemon(ctx, s.Health, strconv.Itoa(pid), id); err != nil {
+	if err := drainDaemon(ctx, s.Health, strconv.Itoa(pid), id, s.ControlDir); err != nil {
 		return err
 	}
 	if current, err := mainPID(); err != nil || current != pid {
@@ -163,7 +166,7 @@ func (s Systemd) Drain(ctx context.Context, id string) error {
 	return checkDaemon(ctx, s.Health, s.Journal, s.Unit, pid)
 }
 
-func drainDaemon(ctx context.Context, healthURL, pid, id string) error {
+func drainDaemon(ctx context.Context, healthURL, pid, id, controlDir string) error {
 	if pid == "" || pid == "0" {
 		return errors.New("update: no supervised daemon to drain")
 	}
@@ -181,7 +184,10 @@ func drainDaemon(ctx context.Context, healthURL, pid, id string) error {
 	}
 	req.Header.Set("X-Multica-Update-Attempt", id)
 	req.Header.Set("X-Multica-Daemon-Pid", pid)
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if err := controlauth.Authorize(req, controlDir); err != nil {
+		return err
+	}
+	client := controlauth.Client()
 	res, err := client.Do(req)
 	if err != nil {
 		return err
