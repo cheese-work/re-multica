@@ -1,0 +1,226 @@
+[
+  {
+    "id": "SVFvwZjiJS",
+    "name": "A v1.2 · Machines · 1440 light · collapsed",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:16:26.668Z"
+  },
+  {
+    "id": "G0Sgk3Mr5U",
+    "name": "A v1.2 · Machines · 390 light · collapsed",
+    "width": 390,
+    "height": 870,
+    "updatedAt": "2026-12-29T11:21:38.924Z"
+  },
+  {
+    "id": "CAUfy4YttQ",
+    "name": "A v1.2 · Machines · 1440 light · X99 expanded",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:16:27.379Z"
+  },
+  {
+    "id": "MJTig6TXsI",
+    "name": "A v1.2 · Machines · 390 light · X99 expanded",
+    "width": 390,
+    "height": 1200,
+    "updatedAt": "2026-12-29T11:17:15.978Z"
+  },
+  {
+    "id": "oCFLxGMJ7J",
+    "name": "A v1.2 · Machines · 1440 dark · collapsed",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:17:16.253Z"
+  },
+  {
+    "id": "lEj4HKhu6o",
+    "name": "A v1.2 · Machines · 390 dark · collapsed",
+    "width": 390,
+    "height": 870,
+    "updatedAt": "2026-12-29T11:21:39.475Z"
+  },
+  {
+    "id": "FwFVQqTHSO",
+    "name": "A v1.2 · Machines · 1440 dark · X99 expanded",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:17:16.857Z"
+  },
+  {
+    "id": "JnkuOMETow",
+    "name": "A v1.2 · Machines · 390 dark · X99 expanded",
+    "width": 390,
+    "height": 1200,
+    "updatedAt": "2026-12-29T11:17:40.799Z"
+  },
+  {
+    "id": "0nIHjhyDkS",
+    "name": "A v1.2 · Add machine · 1440 light · Existing setup",
+    "width": 565,
+    "height": 579,
+    "updatedAt": "2026-12-29T11:21:34.541Z"
+  },
+  {
+    "id": "asIfI9J4sF",
+    "name": "A v1.2 · Add machine · 390 light · Existing setup",
+    "width": 350,
+    "height": 748,
+    "updatedAt": "2026-12-29T11:21:35.726Z"
+  },
+  {
+    "id": "vIHz5jm8jR",
+    "name": "A v1.2 · Add machine · 1440 dark · Existing setup",
+    "width": 565,
+    "height": 579,
+    "updatedAt": "2026-12-29T11:21:36.605Z"
+  },
+  {
+    "id": "MMxD0yZyUv",
+    "name": "A v1.2 · Add machine · 390 dark · Existing setup",
+    "width": 350,
+    "height": 748,
+    "updatedAt": "2026-12-29T11:21:38.033Z"
+  },
+  {
+    "id": "S3q9-0RL6n",
+    "name": "A v1.2 · Runtime picker · 1440",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:17:17.684Z"
+  },
+  {
+    "id": "bQsmaiMMUq",
+    "name": "A v1.2 · Runtime picker · 390",
+    "width": 390,
+    "height": 980,
+    "updatedAt": "2026-12-29T11:17:14.281Z"
+  },
+  {
+    "id": "H6q72H9R5S",
+    "name": "A v1.2 · Runtime order · 1440",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:17:17.975Z"
+  },
+  {
+    "id": "DC4WjvSU4-",
+    "name": "A v1.2 · Runtime order · 390",
+    "width": 390,
+    "height": 960,
+    "updatedAt": "2026-12-29T11:17:14.864Z"
+  },
+  {
+    "id": "fT26yYGo33",
+    "name": "A v1.2 · Runtime order · 1440 · Sandbox added",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:17:19.083Z"
+  },
+  {
+    "id": "L7LDPud3c6",
+    "name": "A v1.2 · Runtime order · 390 · Sandbox added",
+    "width": 390,
+    "height": 1100,
+    "updatedAt": "2026-12-29T11:17:18.779Z"
+  },
+  {
+    "id": "-Q2BiSbEnA",
+    "name": "A v1.2 · Runtime order · 1440 · Sandbox priority 2",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:17:19.392Z"
+  },
+  {
+    "id": "r3elaj8FsD",
+    "name": "A v1.2 · Runtime order · 390 · Sandbox priority 2",
+    "width": 390,
+    "height": 1100,
+    "updatedAt": "2026-12-29T11:17:15.132Z"
+  },
+  {
+    "id": "f0DU1ZRpVo",
+    "name": "A v1.2 · Runtime order · 1440 · Mac mini added",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-29T11:12:32.791Z"
+  },
+  {
+    "id": "BYs4ynQmYh",
+    "name": "A v1.2 · Runtime order · 390 · Mac mini added",
+    "width": 390,
+    "height": 1040,
+    "updatedAt": "2026-12-29T11:12:34.101Z"
+  },
+  {
+    "id": "5F1JPLA5TL",
+    "name": "Machines · doc",
+    "width": 610,
+    "height": 1150,
+    "updatedAt": "2026-12-29T11:17:19.723Z"
+  },
+  {
+    "id": "cHbVqsnU75",
+    "name": "Runtime picker · doc",
+    "width": 610,
+    "height": 847,
+    "updatedAt": "2026-12-29T11:14:13.379Z"
+  },
+  {
+    "id": "FPMhinfRMB",
+    "name": "Runtime order · doc",
+    "width": 610,
+    "height": 887,
+    "updatedAt": "2026-12-29T11:14:15.016Z"
+  },
+  {
+    "id": "S5JHR7pCsV",
+    "name": "RC-1029 · data-doop-tokens · Grouped machine states",
+    "width": 1020,
+    "height": 1494,
+    "updatedAt": "2026-12-29T11:14:17.219Z"
+  },
+  {
+    "id": "5SMS3kYL8M",
+    "name": "RC-1029 · motion",
+    "width": 980,
+    "height": 515,
+    "updatedAt": "2026-12-29T11:14:07.151Z"
+  },
+  {
+    "id": "eImZ389xnv",
+    "name": "A · Sandbox · daemon actions",
+    "width": 330,
+    "height": 274,
+    "updatedAt": "2026-12-29T11:14:21.886Z"
+  },
+  {
+    "id": "o-6UH4jdyZ",
+    "name": "A · Ngoài sandbox · SysAdminus · actions when offline",
+    "width": 330,
+    "height": 274,
+    "updatedAt": "2026-12-29T11:17:15.692Z"
+  },
+  {
+    "id": "w1KMSkEp90",
+    "name": "A v1.2 · Mac mini · daemon actions",
+    "width": 330,
+    "height": 255,
+    "updatedAt": "2026-12-29T11:17:20.862Z"
+  },
+  {
+    "id": "rsSvmXBUJh",
+    "name": "A · C00 · paused daemon actions",
+    "width": 330,
+    "height": 255,
+    "updatedAt": "2026-12-28T09:59:54.015Z"
+  },
+  {
+    "id": "6EL7iZ13Dc",
+    "name": "A · E5 · daemon actions",
+    "width": 330,
+    "height": 255,
+    "updatedAt": "2026-12-28T09:59:55.360Z"
+  }
+]
