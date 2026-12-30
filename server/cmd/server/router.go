@@ -2023,6 +2023,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
+		r.Post("/workspaces/{workspaceId}/github/repo-read/{quotaBucket}", h.AdmitDaemonGitHubRepoRead)
 		r.Post("/workspaces/{workspaceId}/github/repo-token", h.IssueDaemonGitHubRepoToken)
 		r.Get("/workspaces/{workspaceId}/github/app-scope-policy", h.GetDaemonAppScopePolicy)
 		r.Post("/workspaces/{workspaceId}/github/sync-prs", h.SyncDaemonGitHubPRs)

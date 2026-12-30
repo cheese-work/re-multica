@@ -1861,3 +1861,53 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
+
+func TestGHAuthHeadroomCoversWarmAndColdReads(t *testing.T) {
+	var mints, checks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/daemon/workspaces/ws/github/repo-read/graphql":
+			checks.Add(1)
+			w.Header().Set("Retry-After", "90")
+			http.Error(w, "github read deferred to reserve write quota", http.StatusTooManyRequests)
+		case "/api/daemon/workspaces/ws/github/repo-token":
+			mints.Add(1)
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "test"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	d := New(Config{ServerBaseURL: srv.URL}, discardLogger())
+	d.client = NewClient(srv.URL)
+	d.workspaces["ws"] = newWorkspaceState("ws", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+	d.registerActiveRepoCheckoutTask("bearer", activeRepoCheckoutTask{
+		WorkspaceID: "ws", TaskID: "task", AgentGitIdentityMode: "bot",
+		RuntimeMode: "local", RuntimeOwnerID: "owner", InitiatorID: "owner",
+	})
+	auth := func(bucket string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"repo_url":"https://github.com/acme/repo","read_bucket":%q}`, bucket)
+		req := httptest.NewRequest(http.MethodPost, "/repo/gh-auth", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer bearer")
+		w := httptest.NewRecorder()
+		d.ghAuthHandler()(w, req)
+		return w
+	}
+	for _, warm := range []bool{false, true} {
+		if warm {
+			d.storeGHRepoToken("task", "https://github.com/acme/repo", "cached")
+		}
+		if w := auth("graphql"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "90" {
+			t.Errorf("warm=%v: status=%d body=%s retry=%q", warm, w.Code, w.Body, w.Header().Get("Retry-After"))
+		}
+	}
+	if got := mints.Load(); got != 0 {
+		t.Errorf("reads attempted %d token mints", got)
+	}
+	if w := auth(""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"mode":"bot"`) {
+		t.Errorf("write status=%d body=%s", w.Code, w.Body)
+	}
+	if got := checks.Load(); got != 2 {
+		t.Errorf("quota checks = %d, want 2", got)
+	}
+}

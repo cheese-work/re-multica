@@ -41,7 +41,7 @@ func TestGraphQLQueryRepoURL(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := graphQLQueryRepoURL(tc.args); got != tc.want {
+			if got, _ := graphQLQueryRepoURL(tc.args); got != tc.want {
 				t.Errorf("graphQLQueryRepoURL = %q, want %q", got, tc.want)
 			}
 		})
@@ -52,11 +52,16 @@ func TestRequestGHProxyAuth_GraphQLRepo(t *testing.T) {
 	const covered = "https://github.com/acme/widget"
 	const outside = "https://github.com/other/thing"
 	const cwdRepo = "https://github.com/acme/cwd"
+	const deferred = "https://github.com/acme/deferred"
 	var asked []string
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req ghProxyAuthRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		asked = append(asked, req.RepoURL)
+		if req.RepoURL == deferred && req.ReadBucket == "graphql" {
+			http.Error(w, "GitHub read deferred", http.StatusTooManyRequests)
+			return
+		}
 		resp := ghProxyAuthResponse{Mode: "host_fallback"}
 		if req.RepoURL == covered {
 			resp = ghProxyAuthResponse{Mode: "bot", Token: "app-token"}
@@ -80,6 +85,7 @@ func TestRequestGHProxyAuth_GraphQLRepo(t *testing.T) {
 		wantAsked []string
 	}{
 		{"covered repository", query("acme", "widget"), "", "bot", []string{covered}},
+		{"deferred reads cannot switch repositories", query("acme", "deferred"), "acme/cwd", "blocked", []string{deferred}},
 		{"covered repository beats GH_REPO", query("acme", "widget"), "acme/cwd", "bot", []string{covered}},
 		{"outside the App keeps today's target", query("other", "thing"), "acme/cwd", "host_fallback", []string{outside, cwdRepo}},
 		{"no repository keeps today's target", []string{"api", "graphql", "-f", "query={viewer{login}}"}, "acme/cwd", "host_fallback", []string{cwdRepo}},
@@ -129,7 +135,7 @@ func TestGraphQLCommentLineTerminators(t *testing.T) {
 		} {
 			t.Run(name+" "+tc.kind, func(t *testing.T) {
 				args := []string{"api", "graphql", "-f", "query=# note" + eol + tc.document}
-				if got := graphQLQueryRepoURL(args); got != tc.wantRepo {
+				if got, _ := graphQLQueryRepoURL(args); got != tc.wantRepo {
 					t.Errorf("graphQLQueryRepoURL = %q, want %q", got, tc.wantRepo)
 				}
 				resp, err := requestGHProxyAuth(u.Port(), "task-token", classifyGHInvocation(args, "", ""))
@@ -190,5 +196,31 @@ func TestGraphQLReviewThreadIDs_ConservativeBoundary(t *testing.T) {
 	}
 	if ids := graphQLReviewThreadIDs([]string{"api", "graphql", "--input", "body.json"}); len(ids) > 0 {
 		t.Fatal(ids)
+	}
+}
+
+func TestGHProxyReadAdmissionClassification(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"pr", "list"}, "mixed"},
+		{[]string{"pr", "ready"}, ""},
+		{[]string{"pr", "create"}, ""},
+		{[]string{"pr", "edit"}, ""},
+		{[]string{"pr", "merge"}, ""},
+		{[]string{"api", "repos/o/r/pulls"}, "core"},
+		{[]string{"api", "repos/o/r/pulls", "-F", "title=change"}, ""},
+		{[]string{"api", "repos/o/r/pulls", "--input=-"}, ""},
+		{[]string{"api", "repos/o/r/pulls", "--method=GET", "-f", "state=closed"}, "core"},
+		{[]string{"api", "repos/o/r/pulls/1", "-XPATCH"}, ""},
+		{[]string{"api", "graphql", "-f", `query=query{repository(owner:"o",name:"r"){name}}`}, "graphql"},
+		{[]string{"api", "graphql", "-f", `query={viewer{login}}`}, "graphql"},
+		{[]string{"api", "graphql", "-f", `query=mutation{closePullRequest(input:{pullRequestId:"a"}){clientMutationId}}`}, ""},
+	} {
+		info := classifyGHInvocation(tc.args, "o/r", "")
+		if info.ReadBucket != tc.want {
+			t.Errorf("%q: read bucket %q, want %q", tc.args, info.ReadBucket, tc.want)
+		}
 	}
 }

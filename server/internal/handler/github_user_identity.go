@@ -1047,6 +1047,7 @@ func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspace
 				return repositoriesInstallationToken{}, err
 			}
 		}
+		h.githubQuotaClient().CountRepoGrant(installation.InstallationID)
 		grant, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos, managedAgentTokenOptionalPermissions)
 		if err == nil {
 			return grant, nil
@@ -1067,6 +1068,20 @@ func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspace
 // (or multiple repositories sharing the same GitHub App installation) for a
 // daemon executing a task in a workspace with Managed Bot Git identity enabled.
 func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Request) {
+	h.handleDaemonGitHubRepoToken(w, r, "")
+}
+
+func (h *Handler) AdmitDaemonGitHubRepoRead(w http.ResponseWriter, r *http.Request) {
+	bucket := chi.URLParam(r, "quotaBucket")
+	switch bucket {
+	case "core", "graphql", "mixed":
+		h.handleDaemonGitHubRepoToken(w, r, bucket)
+	default:
+		writeError(w, http.StatusBadRequest, "unknown GitHub read quota bucket")
+	}
+}
+
+func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Request, bucket string) {
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "workspaceId"))
 	audit := managedRepoTokenAudit{purpose: "unknown", result: "refused"}
 	defer audit.log(r, workspaceID)
@@ -1089,7 +1104,7 @@ func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if req.Purpose != "" {
-		if req.Purpose != "package-run" {
+		if bucket != "" || req.Purpose != "package-run" {
 			writeError(w, http.StatusBadRequest, "unknown token purpose")
 			return
 		}
@@ -1161,11 +1176,20 @@ func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Requ
 	}
 
 	if multipleOwners || len(repos) == 0 || !githubFeaturesEnabled(ws) || workspaceAgentGitIdentityMode(ws.Settings) != AgentGitIdentityModeBot {
+		if bucket != "" {
+			writeError(w, http.StatusForbidden, "managed GitHub read unavailable")
+			return
+		}
 		audit.result = "unmanaged"
 		writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
 		return
 	}
 
+	if bucket != "" {
+		audit.purpose = "managed-bot-read"
+		audit.result = h.admitManagedGitHubRead(w, r, ws.ID, commonOwner, bucket)
+		return
+	}
 	caller, _ := parseStrictUUID(managedRepoTokenUser(r))
 	var grantID pgtype.UUID
 	var reserveErr error

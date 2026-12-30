@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -123,6 +125,62 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 			}
 		})
 	}
+	t.Run("read admission preserves scope and write access", func(t *testing.T) {
+		t.Setenv("GITHUB_API_HEADROOM_FLOOR", "500")
+		_, key := generateTestRSAKeyPEM(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/access_tokens"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprint(w, `{"token":"quota-fixture"}`)
+			case r.URL.Path == "/rate_limit":
+				fmt.Fprintf(w, `{"resources":{"core":{"limit":6000,"remaining":900,"reset":%d},"graphql":{"limit":5000,"remaining":400,"reset":%d}}}`,
+					time.Now().Add(90*time.Second).Unix(), time.Now().Add(90*time.Second).Unix())
+			default:
+				t.Errorf("unexpected quota request %s", r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		old := testHandler.PRRefresh
+		testHandler.PRRefresh = ghsnapshot.NewManager(ghsnapshot.NewClient("424242", key, srv.URL, srv.Client()), testHandler.Queries, testPool, nil)
+		defer func() { testHandler.PRRefresh = old }()
+		fake.mu.Lock()
+		mints := len(fake.requests)
+		fake.mu.Unlock()
+		for _, tc := range []struct {
+			bucket, repo string
+			want         int
+		}{
+			{"graphql", other, http.StatusForbidden},
+			{"graphql", repo, http.StatusTooManyRequests},
+			{"core", repo, http.StatusNoContent},
+			{"mixed", repo, http.StatusTooManyRequests},
+			{"", repo, http.StatusOK},
+		} {
+			r := newRequest(http.MethodPost, path, daemonGitHubRepoTokenRequest{RepoURL: tc.repo, TaskID: taskID})
+			r.Header.Set("X-User-ID", member)
+			req := withURLParams(r, "workspaceId", testWorkspaceID, "quotaBucket", tc.bucket)
+			w := httptest.NewRecorder()
+			if tc.bucket == "" {
+				testHandler.IssueDaemonGitHubRepoToken(w, req)
+			} else {
+				testHandler.AdmitDaemonGitHubRepoRead(w, req)
+			}
+			if w.Code != tc.want || (tc.want == http.StatusTooManyRequests && w.Header().Get("Retry-After") == "") {
+				t.Fatalf("bucket=%q, repo=%q, status=%d, want=%d, body=%s", tc.bucket, tc.repo, w.Code, tc.want, w.Body)
+			}
+			if tc.want == http.StatusOK {
+				assertFixtureToken(t, w)
+			}
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if got := len(fake.requests) - mints; got != 1 {
+			t.Fatalf("grant mint calls = %d, want the write only", got)
+		}
+	})
+
 	requestAsMember := func(taskID, repoURL string) *httptest.ResponseRecorder {
 		r := newRequest(http.MethodPost, path, daemonGitHubRepoTokenRequest{RepoURL: repoURL, TaskID: taskID})
 		r.Header.Set("X-User-ID", member)
