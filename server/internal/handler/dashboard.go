@@ -10,7 +10,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// MountDashboardRoutes registers the workspace dashboard endpoints.
+// MountDashboardRoutes registers the workspace dashboard read endpoints.
 // Rollups accept optional project and squad filters within the viewer's scope.
 func (h *Handler) MountDashboardRoutes(r chi.Router) {
 	r.Get("/usage/daily", h.GetDashboardUsageDaily)
@@ -25,7 +25,6 @@ func (h *Handler) MountDashboardRoutes(r chi.Router) {
 	r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
 	r.Get("/metrics", h.GetDashboardMetrics)
 	r.Get("/page", h.GetDashboardPage)
-	r.Put("/page", h.PutDashboardPage)
 }
 
 // restrictedAgentsRowID is the synthetic agent_id that every row this response

@@ -26,7 +26,10 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 	})
 
 	dashboard := chi.NewRouter()
-	dashboard.Route("/api/dashboard", testHandler.MountDashboardRoutes)
+	dashboard.Route("/api/dashboard", func(r chi.Router) {
+		testHandler.MountDashboardRoutes(r)
+		r.Put("/page", testHandler.PutDashboardPage)
+	})
 	pagePath := "/api/dashboard/page"
 	good := `root = Column([Number("Cost", "delivery.usd_per_merged_pr"), Status("Pace", "sub2api.quota_pace_7d")])`
 	put := func(r *http.Request, code int) dashboardPage {

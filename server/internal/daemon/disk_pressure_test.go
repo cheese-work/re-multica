@@ -164,17 +164,47 @@ func TestCheckDiskPressurePausesClaimsOnlyWhileCritical(t *testing.T) {
 	free = 4 * testGiB
 	checkDiskPressureAndReclaim(d, now, time.Time{})
 	reason := d.claimsPausedForDisk()
-	if !strings.Contains(reason, "4.0 GiB free") || !strings.Contains(reason, "5.0 GiB") {
+	if !strings.Contains(reason, "4.0 GiB free") || !strings.Contains(reason, "15.0 GiB") {
 		t.Fatalf("pause reason = %q, want it to name the free space and the minimum", reason)
 	}
 	if strings.Contains(reason, d.cfg.WorkspacesRoot) {
 		t.Fatalf("pause reason leaks a local path: %q", reason)
 	}
 
-	free = 6 * testGiB
+	free = 15 * testGiB
 	checkDiskPressureAndReclaim(d, now, time.Time{})
 	if reason := d.claimsPausedForDisk(); reason != "" {
 		t.Fatalf("claims still paused after space came back: %q", reason)
+	}
+}
+
+func TestCheckDiskPressureRequiresHeadroomToResume(t *testing.T) {
+	t.Parallel()
+	free := 20 * testGiB
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	d.cfg.GCDiskCriticalWatermark = 20 * testGiB
+	d.cfg.GCDiskLowWatermark = 0
+	now := time.Now()
+
+	for _, step := range []struct {
+		free   int64
+		paused bool
+	}{
+		{20 * testGiB, false},
+		{19 * testGiB, true},
+		{20*testGiB + testGiB/2, true},
+		{29 * testGiB, true},
+		{31 * testGiB, false},
+		{20 * testGiB, false},
+		{19 * testGiB, true},
+		{30 * testGiB, false},
+	} {
+		free = step.free
+		checkDiskPressureAndReclaim(d, now, time.Time{})
+		reason := d.claimsPausedForDisk()
+		if (reason != "") != step.paused {
+			t.Errorf("at %s, pause reason = %q, want paused = %v", formatGiB(free), reason, step.paused)
+		}
 	}
 }
 
@@ -248,6 +278,13 @@ func TestCheckDiskPressureReclaimsWheneverClaimsArePaused(t *testing.T) {
 	if pathExists(t, stale) {
 		t.Fatal("claims are paused but nothing was reclaimed")
 	}
+
+	free = 6 * testGiB
+	stale = writeGoCacheEntry(t, d.goCacheDir, "0a", "bbbb-d", 4096, 30*time.Hour)
+	checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
+	if d.claimsPausedForDisk() == "" || pathExists(t, stale) {
+		t.Fatal("claims should stay paused and cleanup should continue until there is enough headroom")
+	}
 }
 
 // The default critical watermark is more than half of an 8 GiB cloud disk, and
@@ -266,7 +303,8 @@ func TestCheckDiskPressureKeepsClaimingOnASmallVolumeWithRoom(t *testing.T) {
 		{"8 GiB disk half full", 4 * testGiB, 8 * testGiB, false},
 		{"empty 4 GiB volume", 4 * testGiB, 4 * testGiB, false},
 		{"8 GiB disk nearly full", testGiB / 2, 8 * testGiB, true},
-		{"space back on the 8 GiB disk", testGiB, 8 * testGiB, false},
+		{"above stop with too little headroom", testGiB, 8 * testGiB, true},
+		{"space back on the 8 GiB disk", 2 * testGiB, 8 * testGiB, false},
 	} {
 		free, total = tc.free, tc.total
 		checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
@@ -325,8 +363,8 @@ func TestCheckDiskPressureKeepsACriticalWatermarkTheUserSet(t *testing.T) {
 
 	checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
 
-	if reason := d.claimsPausedForDisk(); !strings.Contains(reason, "below the 10.0 GiB minimum") {
-		t.Errorf("pause reason = %q, want the 10 GiB the user set", reason)
+	if reason := d.claimsPausedForDisk(); !strings.Contains(reason, "below the 15.0 GiB minimum to resume claiming") {
+		t.Errorf("pause reason = %q, want the 15 GiB resume watermark derived from the explicit 10 GiB stop", reason)
 	}
 	if pathExists(t, stale) {
 		t.Error("claims are paused but nothing was reclaimed")
@@ -498,7 +536,7 @@ func TestRunBatchPollerClaimsNothingWhileDiskIsCritical(t *testing.T) {
 		t.Fatalf("batch poller claimed %d times on a critically full disk; want 0", got)
 	}
 
-	d.updateDiskClaimPause(10*testGiB, 1000*testGiB)
+	d.updateDiskClaimPause(15*testGiB, 1000*testGiB)
 	deadline := time.Now().Add(10 * time.Second)
 	for claimAttempts.Load() == 0 {
 		if time.Now().After(deadline) {

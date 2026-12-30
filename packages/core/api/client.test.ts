@@ -43,6 +43,19 @@ describe("ApiClient agent avatar suggestion", () => {
   });
 });
 
+describe("ApiClient workspace Stop", () => {
+  it("keeps a valid status and ending runs, and falls back to unknown when runs are missing", async () => {
+    const status = { stopped: true, revision: 5, runs: [{ id: "run", title: "Build", agent: "Ada" }] };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.json({ stopped: true, revision: 5 })));
+    const client = new ApiClient("https://api.example.test");
+
+    expect(await client.getWorkspaceStop("workspace")).toEqual(status);
+    expect(await client.getWorkspaceStop("workspace")).toBeNull();
+  });
+});
+
 describe("ApiClient agent task snapshot", () => {
   const snapshot = (body: unknown) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));

@@ -24,6 +24,7 @@ var connectorFixtures = map[string]struct {
 	env     func(baseURL string) map[string]string
 	answer  func(path string, query url.Values) string
 	secrets []string
+	setup   func(*testing.T, *Connector, string)
 }{
 	"sub2api": {
 		env: func(base string) map[string]string {
@@ -32,6 +33,12 @@ var connectorFixtures = map[string]struct {
 		},
 		answer:  sub2apiFake(time.UTC),
 		secrets: []string{contractSecret, "upstream-refresh-token", "upstream-key-value", "upstream-proxy-password"},
+	},
+	firebaseSlug: {
+		env:     func(string) map[string]string { return firebaseTestEnv() },
+		answer:  firebaseTestAnswer,
+		secrets: []string{firebaseTestToken, "private-value", "connector@example.test", "user@example.test"},
+		setup:   firebaseTestTransport,
 	},
 }
 
@@ -194,6 +201,9 @@ func registeredConnectors(t *testing.T, build func(func(string) string) (Connect
 	c, ok := build(func(k string) string { return env[k] })
 	if !ok {
 		t.Fatalf("connector %q did not turn on with its fixture settings", probe.Slug)
+	}
+	if fixture.setup != nil {
+		fixture.setup(t, &c, upstream.URL)
 	}
 	return c, upstream, fixture.secrets
 }
