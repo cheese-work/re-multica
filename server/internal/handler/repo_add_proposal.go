@@ -103,7 +103,14 @@ func (h *Handler) CreateRepoAddProposal(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to read proposal")
 		return
 	}
-	if row.InputDigest != digest || row.SourceID != sourceID || row.SourceKind != sourceKind {
+	if code == http.StatusOK {
+		_, kind, id, status, _ := h.agentConfigProposalSource(r, h.Queries, h.DB, workspaceID, row.SourceID)
+		if status != 0 || kind != row.SourceKind || id != row.SourceID {
+			writeError(w, http.StatusConflict, "this proposal's source no longer belongs to this run")
+			return
+		}
+	}
+	if row.InputDigest != digest {
 		writeError(w, http.StatusConflict, "request key already binds a different proposal")
 		return
 	}
