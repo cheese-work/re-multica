@@ -130,6 +130,7 @@ func TestRoleBaseline(t *testing.T) {
 // for the capability check in Go.
 var roleDataLines = map[string]string{
 	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
+	"server/internal/modelconnection/checks.go":       "body := []byte(fmt.Sprintf(`{\"model\":%q,\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}`, model))",
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
