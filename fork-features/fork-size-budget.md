@@ -33,4 +33,4 @@ child issue, step, measured lines, receipt, and cumulative total before merge.
 The prerequisite consumes zero lines. Set the marker to `closed` when
 steps 2–4 are complete. The fork-size workflow remains reporting-only.
 
-- **Last RC-1158 grant PR:** #643 (147 of 700 net production lines used)
+- **Last RC-1158 grant PR:** #655 (252 of 700 net production lines used)
