@@ -4,7 +4,7 @@ Cheese chose A (prefilled form) on 2026-12-30 in RC-27, decision `01a2c603-c356-
 
 Start with [desktop](M-Jn1xJ5x3.html) or [PWA](Rl00F05Pm3.html). Static HTML includes shared outcomes, manual regression references and [screen notes](screens/). The scenario picker and B alternatives are excluded. Use Doop for interaction playback.
 
-The exports preserve reviewed copy. In the product, the pending action on `yEJkxmZr0v` and `g67A8GDk_C` must read “Repository import is awaiting a decision.”
+The exports preserve reviewed copy. In the product, the pending action on `yEJkxmZr0v` and `g67A8GDk_C` must read “Repository import is awaiting approval.”
 
 | Frame | Export | Size |
 | --- | --- | --- |
