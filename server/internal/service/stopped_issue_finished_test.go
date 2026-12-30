@@ -134,6 +134,67 @@ func TestFinishedIssueRecovery(t *testing.T) {
 	}
 }
 
+func TestFinishedIssueRecoveryAfterTodoComment(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		priorComment bool
+		priorWork    bool
+		deleted      bool
+		wantRecovery int
+	}{
+		{name: "first comment"},
+		{name: "another comment", priorComment: true},
+		{name: "deleted trigger comment", deleted: true},
+		{name: "work already ran", priorWork: true, wantRecovery: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, issue, agent := wakeFixture(t)
+			ctx := t.Context()
+			f.Exec(t, "UPDATE workspace SET settings=settings || jsonb_build_object('stopped_issue_check',true) WHERE id=$1", f.WorkspaceID)
+			f.Exec(t, "UPDATE issue SET status='todo', assignee_type='agent', assignee_id=$2 WHERE id=$1", issue, agent)
+			current, err := s.Tasks.Queries.GetIssue(ctx, issue)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enqueueComment := func() db.AgentTaskQueue {
+				t.Helper()
+				comment := f.Comment(t, util.UUIDToString(issue), "Could you answer a question?")
+				task, err := s.Tasks.EnqueueTaskForMention(ctx, current, current.AssigneeID, parseTestUUID(t, comment), OriginNamed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return task
+			}
+			if tc.priorComment {
+				prior := enqueueComment()
+				f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", prior.ID)
+			}
+			if tc.priorWork {
+				prior, err := s.Tasks.EnqueueTaskForIssue(ctx, current)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", prior.ID)
+			}
+			task := enqueueComment()
+			if tc.deleted {
+				f.Exec(t, "UPDATE agent_task_queue SET trigger_comment_id=NULL WHERE id=$1", task.ID)
+			}
+			f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", task.ID)
+			task, err = s.Tasks.Queries.GetAgentTask(ctx, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RecoverFinishedIssue(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND status='queued'", issue); got != tc.wantRecovery {
+				t.Fatalf("queued recovery runs=%d, want %d", got, tc.wantRecovery)
+			}
+		})
+	}
+}
+
 func TestFinishedIssueRecoveryAfterFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name, status, reason, diagnostic, wantQueuedReason string

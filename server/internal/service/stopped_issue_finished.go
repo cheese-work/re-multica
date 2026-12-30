@@ -69,8 +69,8 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	if current.AssigneeID != issue.AssigneeID || current.AssigneeType != issue.AssigneeType {
 		return nil
 	}
-	// Todo is eligible only when its current agent already ran. The sweep
-	// does not look for todo issues, so never-started work stays queued as before.
+	// Todo requires a work run by the current agent. A comment alone
+	// does not start work, even if the original comment was deleted.
 	todoAfterRun := current.Status == "todo" && target.Type == "agent" && target.Agent.ID == task.AgentID
 	if (current.Status != "in_progress" && !todoAfterRun) || current.TriageState.Valid {
 		return nil
@@ -82,8 +82,16 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 		SELECT id=$2 AND status IN ('completed','failed')
 		  AND NOT COALESCE(starts_with(handoff_note, $3),false)
 		  AND NOT (COALESCE(context,'{}'::jsonb) ?| ARRAY['stopped_issue_recovered','stopped_issue_recovery'])
-		FROM agent_task_queue WHERE issue_id=$1
-		ORDER BY completed_at DESC NULLS LAST,id DESC LIMIT 1`, issue.ID, task.ID, stoppedIssueNotePrefix).Scan(&eligible)
+		  AND (NOT $4::boolean
+		    OR (trigger_comment_id IS NULL AND trigger_evidence_kind IS DISTINCT FROM 'comment')
+		    OR EXISTS (
+		      SELECT 1 FROM agent_task_queue prior
+		      WHERE prior.issue_id=source.issue_id AND prior.agent_id=source.agent_id
+		        AND prior.status IN ('completed','failed')
+		        AND prior.trigger_comment_id IS NULL AND prior.trigger_evidence_kind IS DISTINCT FROM 'comment'
+		    ))
+		FROM agent_task_queue source WHERE issue_id=$1
+		ORDER BY completed_at DESC NULLS LAST,id DESC LIMIT 1`, issue.ID, task.ID, stoppedIssueNotePrefix, todoAfterRun).Scan(&eligible)
 	if err != nil || !eligible {
 		return err
 	}
