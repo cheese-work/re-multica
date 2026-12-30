@@ -3,6 +3,7 @@ package connectedapps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"testing"
@@ -83,6 +84,57 @@ func TestSub2APIWeeklyOnly(t *testing.T) {
 			}
 			if tc.want == 2 && rows[0]["used_percent"] != nil {
 				t.Fatalf("unknown/stale 5h became a reading: %v", rows)
+			}
+		})
+	}
+}
+
+func TestSub2APIBurnWindowReasons(t *testing.T) {
+	past := contractNow.Add(-time.Hour).Format(time.RFC3339)
+	active := contractNow.Add(time.Hour).Format(time.RFC3339)
+	stale := contractNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	fresh := contractNow.Format(time.RFC3339)
+	for _, tc := range []struct {
+		name, activity, observed, five, reason string
+		source                                 string
+		fail                                   bool
+	}{
+		{"known closed", "", fresh, `{"utilization":0}`, "no_active_window", "passive", false},
+		{"passive closure after sampling stopped", "", stale, `{"utilization":0}`, "no_active_window", "passive", false},
+		{"stale without passive closure evidence", "", stale, `{"utilization":0}`, "stale_read", "", false},
+		{"expired without later traffic", fmt.Sprintf(`,"session_window_end":%q,"last_used_at":%q`, past, stale), stale, `{"utilization":0}`, "expired_window", "passive", false},
+		{"expired with later traffic", fmt.Sprintf(`,"session_window_end":%q,"last_used_at":%q`, past, fresh), stale, `{"utilization":0}`, "stale_read", "passive", false},
+		{"explicitly idle", `,"last_used_at":null`, "", `{"unknown":true}`, "idle_account", "passive", false},
+		{"no traffic evidence", "", "", `{"unknown":true}`, "unknown_reading", "passive", false},
+		{"stale open window", `,"last_used_at":null`, stale, fmt.Sprintf(`{"utilization":5,"resets_at":%q}`, active), "stale_read", "passive", false},
+		{"failed read while idle", `,"last_used_at":null`, "", `null`, "read_failed", "passive", true},
+		{"fresh open window", "", fresh, fmt.Sprintf(`{"utilization":5,"resets_at":%q}`, active), "", "passive", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			get := func(_ context.Context, path string, query url.Values, out any) error {
+				body := fmt.Sprintf(`{"data":{"total":1,"items":[{"id":2,"platform":"anthropic","type":"oauth"%s}]}}`, tc.activity)
+				if path != "/api/v1/admin/accounts" {
+					if query.Get("source") != "passive" {
+						t.Fatal("quota read must be passive")
+					}
+					if tc.fail {
+						return errors.New("fixture failure")
+					}
+					observed := "null"
+					if tc.observed != "" {
+						observed = fmt.Sprintf("%q", tc.observed)
+					}
+					body = fmt.Sprintf(`{"data":{"source":%q,"updated_at":%s,"five_hour":%s}}`, tc.source, observed, tc.five)
+				}
+				return json.Unmarshal([]byte(body), out)
+			}
+			rows, err := sub2apiBurnQuota(t.Context(), get, contractNow)
+			if err != nil || len(rows) != 2 {
+				t.Fatalf("quota rows=%d err=%v", len(rows), err)
+			}
+			if row := rows[0]; row["window"] != "5h" || row["rejection_reason"] != tc.reason ||
+				(row["used_percent"] != nil) != (tc.reason == "") {
+				t.Fatalf("5h classification=%v, want %q", row["rejection_reason"], tc.reason)
 			}
 		})
 	}
