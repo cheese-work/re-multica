@@ -17,7 +17,7 @@ INSERT INTO agent_config_proposal (
     request_key, input_digest, changes, reason, before_hash, operation, expires_at, approval_generation
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (workspace_id, task_id, request_key) DO NOTHING
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at
 `
 
 type CreateAgentConfigProposalParams struct {
@@ -73,12 +73,14 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 		&i.Operation,
 		&i.ExpiresAt,
 		&i.ApprovalGeneration,
+		&i.AppliedBy,
+		&i.AppliedAt,
 	)
 	return i, err
 }
 
 const getAgentConfigProposalByRequestKey = `-- name: GetAgentConfigProposalByRequestKey :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
 WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3
 `
 
@@ -109,12 +111,14 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 		&i.Operation,
 		&i.ExpiresAt,
 		&i.ApprovalGeneration,
+		&i.AppliedBy,
+		&i.AppliedAt,
 	)
 	return i, err
 }
 
 const getRepoAddApproval = `-- name: GetRepoAddApproval :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
 WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1'
 `
 
@@ -144,6 +148,40 @@ func (q *Queries) GetRepoAddApproval(ctx context.Context, arg GetRepoAddApproval
 		&i.Operation,
 		&i.ExpiresAt,
 		&i.ApprovalGeneration,
+		&i.AppliedBy,
+		&i.AppliedAt,
+	)
+	return i, err
+}
+
+const recordRepoAddApproval = `-- name: RecordRepoAddApproval :one
+UPDATE agent_config_proposal
+SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
+WHERE id = $1 AND operation = 'workspace.repo.add.v1'
+    AND status = 'pending' AND expires_at > clock_timestamp()
+RETURNING id, status, applied_by, applied_at
+`
+
+type RecordRepoAddApprovalParams struct {
+	ID        pgtype.UUID `json:"id"`
+	AppliedBy pgtype.UUID `json:"applied_by"`
+}
+
+type RecordRepoAddApprovalRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	Status    string             `json:"status"`
+	AppliedBy pgtype.UUID        `json:"applied_by"`
+	AppliedAt pgtype.Timestamptz `json:"applied_at"`
+}
+
+func (q *Queries) RecordRepoAddApproval(ctx context.Context, arg RecordRepoAddApprovalParams) (RecordRepoAddApprovalRow, error) {
+	row := q.db.QueryRow(ctx, recordRepoAddApproval, arg.ID, arg.AppliedBy)
+	var i RecordRepoAddApprovalRow
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.AppliedBy,
+		&i.AppliedAt,
 	)
 	return i, err
 }
