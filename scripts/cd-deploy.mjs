@@ -317,7 +317,10 @@ export async function cutover(o, deps = {}) {
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
   const exec = (cmd, args, trim = true) => {
     const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, env });
-    if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
+    if (r.error || r.status !== 0) {
+      const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").pop();
+      throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${detail}`, { cause: r.error });
+    }
     return trim ? (r.stdout ?? "").trim() : (r.stdout ?? "");
   };
   if (!o.verify) checkHoldHealth(cfg, run, podman, env);
@@ -498,7 +501,8 @@ export async function cutover(o, deps = {}) {
         exec(podman, ["pull", image]);
         break;
       } catch (err) {
-        if (!(err instanceof GateError) || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) throw err;
+        // Only retry Podman diagnostics. A local timeout already consumed 900 s of the job.
+        if (!(err instanceof GateError) || err.cause || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) throw err;
         log(`Retrying candidate pull after attempt ${attempt}`);
         await sleep(attempt * 5000);
       }

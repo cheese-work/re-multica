@@ -359,7 +359,11 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
       // An exited container keeps its image digest, as podman reports it.
       return { status: 0, stdout: `${r.replace(/@.*/, ":sha-tag")}|${r.split("@")[1]}|${exited.includes(r.split("@")[1]) ? "exited" : "running"}\n` };
     }
-    if (args[0] === "pull" && args[1] === ref("web", "4") && pullErrors.length) return { status: 125, stdout: "", stderr: pullErrors.shift() };
+    if (args[0] === "pull" && args[1] === ref("web", "4") && pullErrors.length) {
+      const failure = pullErrors.shift();
+      if (failure instanceof Error) return { status: null, error: failure };
+      return { status: 125, stdout: "", stderr: failure };
+    }
     if (cmd === "/opt/e5/compose") {
       const y = readFileSync(args[1], "utf8");
       const want = { be: y.match(/backend:\n\s+image: (\S+)/)[1], fe: y.match(/frontend:\n\s+image: (\S+)/)[1] };
@@ -577,8 +581,19 @@ test("cutover retries only the missing blob before arming E5", async () => {
   assert.deepEqual(mutations(host).slice(0, 3), [backend, web, web].map(image => `/opt/e5/podman pull ${image}`));
 });
 
+test("the local 900 s pull timeout stops cutover immediately", async () => {
+  const timeout = Object.assign(new Error("spawnSync /opt/e5/podman ETIMEDOUT"), { code: "ETIMEDOUT" });
+  const { h, host, go, read } = e5({ pullErrors: [timeout] });
+  const before = read();
+  host.onSleep = () => assert.fail("local timeout must not retry");
+  const backend = ref("backend", "3"), web = ref("web", "4");
+  await assert.rejects(go({ sha: h.migrating, backend, web }), /pull failed: spawnSync .* ETIMEDOUT/);
+  assert.deepEqual(mutations(host), [backend, web].map(image => `/opt/e5/podman pull ${image}`));
+  assert.deepEqual(read(), before);
+});
+
 test("network retries stop after three pulls and leave the live deployment clear", async () => {
-  const { h, host, go, read } = e5({ pullErrors: ["connection reset by peer", "i/o timeout", "unexpected EOF"] });
+  const { h, host, go, read } = e5({ pullErrors: ["connection reset by peer", "ETIMEDOUT", "unexpected EOF"] });
   const pauses = [];
   host.onSleep = (ms) => pauses.push(ms);
   const before = read();
