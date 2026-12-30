@@ -898,6 +898,37 @@ func (q *Queries) GetIssueWakeup(ctx context.Context, arg GetIssueWakeupParams) 
 	return i, err
 }
 
+const issueWakeupHasCyberRefusal = `-- name: IssueWakeupHasCyberRefusal :one
+SELECT EXISTS (SELECT 1 FROM agent_task_queue
+WHERE status = 'failed' AND agent_id = $1
+  AND (id IN ($2::uuid, $3::uuid)
+       OR (context->>'wakeup_id' = $4::text AND context->>'wakeup_revision' = ($5::bigint)::text))
+  AND (starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
+       OR error ILIKE '%this content was flagged for possible cybersecurity risk%'
+       OR error ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$))
+`
+
+type IssueWakeupHasCyberRefusalParams struct {
+	AgentID    pgtype.UUID `json:"agent_id"`
+	LastTask   pgtype.UUID `json:"last_task"`
+	SourceTask pgtype.UUID `json:"source_task"`
+	WakeupID   string      `json:"wakeup_id"`
+	Revision   int64       `json:"revision"`
+}
+
+func (q *Queries) IssueWakeupHasCyberRefusal(ctx context.Context, arg IssueWakeupHasCyberRefusalParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issueWakeupHasCyberRefusal,
+		arg.AgentID,
+		arg.LastTask,
+		arg.SourceTask,
+		arg.WakeupID,
+		arg.Revision,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listArmedWakeupsForStrandedCheck = `-- name: ListArmedWakeupsForStrandedCheck :many
 SELECT w.id, w.workspace_id, w.issue_id, w.agent_id, w.created_by, w.source_task_id, w.parent_comment_id, w.instruction, w.kind, w.mode, w.event_types, w.filter_agent_id, w.filter_task_id, w.interval_seconds, w.cron_expression, w.timezone, w.next_fire_at, w.enabled, w.disabled_at, w.revision, w.last_task_id, w.last_error, w.created_at, w.updated_at, w.filter_actor_type, w.filter_actor_id, w.expires_at, w.expiry_seconds, w.on_timeout, w.timed_out_at, w.system_rule, w.customized_at, w.condition, w.condition_state, w.max_fires, w.fire_count, w.paused_reason, w.instruction_updated_by FROM issue_wakeup w
 WHERE w.workspace_id = $1 AND w.issue_id = ANY($2::uuid[])

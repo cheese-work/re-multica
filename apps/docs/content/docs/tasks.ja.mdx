@@ -149,6 +149,8 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `agent_timeout` | ツールが長時間応答せず終了された | リトライするか、タスクの範囲を狭める |
 | `unknown` | 分類できなかった失敗 | 実行記録の元のエラーを確認する |
 
+Codex または Claude が安全性を理由に処理を終了すると、その課題の新規実行が保留されます。`GET /api/issues/{id}/provider-safety-hold` で理由と実行 ID を確認できます。サインインしたワークスペースのオーナーまたは管理者は `DELETE /api/issues/{id}/provider-safety-hold/{taskId}` で解除できます。既定では 24 時間に 3 回の拒否でオーナーに一度通知されます。回数は `settings.dispatch.provider_refusal_alert_count` で設定できます。
+
 </Tab>
 </Tabs>
 

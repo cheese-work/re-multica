@@ -595,3 +595,12 @@ WHERE w.workspace_id = @workspace_id AND w.issue_id = ANY(@issue_ids::uuid[])
         )
   )))
 ORDER BY (w.condition IS NOT NULL AND w.system_rule IS NULL), w.id;
+
+-- name: IssueWakeupHasCyberRefusal :one
+SELECT EXISTS (SELECT 1 FROM agent_task_queue
+WHERE status = 'failed' AND agent_id = @agent_id
+  AND (id IN (sqlc.narg(last_task)::uuid, sqlc.narg(source_task)::uuid)
+       OR (context->>'wakeup_id' = @wakeup_id::text AND context->>'wakeup_revision' = (@revision::bigint)::text))
+  AND (starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
+       OR error ILIKE '%this content was flagged for possible cybersecurity risk%'
+       OR error ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$));

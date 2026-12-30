@@ -1,0 +1,4 @@
+{
+  "lines": 15,
+  "repayment": "RC-798: remove this query delta when the upstream strict search filters stored comment folds before reading raw text, or through equivalent production deletions."
+}

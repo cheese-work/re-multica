@@ -616,7 +616,7 @@ func (h *Handler) InitiateListLocalSkills(w http.ResponseWriter, r *http.Request
 	if writeRequestCancellation(w, r, r.Context().Err()) {
 		return
 	}
-	writeJSON(w, http.StatusOK, req)
+	h.writeLocalSkillListResponse(w, r, rt.workspaceID, req)
 }
 
 func (h *Handler) GetLocalSkillListRequest(w http.ResponseWriter, r *http.Request) {
@@ -643,6 +643,16 @@ func (h *Handler) GetLocalSkillListRequest(w http.ResponseWriter, r *http.Reques
 
 	if writeRequestCancellation(w, r, r.Context().Err()) {
 		return
+	}
+	h.writeLocalSkillListResponse(w, r, rt.workspaceID, req)
+}
+
+func (h *Handler) writeLocalSkillListResponse(w http.ResponseWriter, r *http.Request, workspaceID string, req *RuntimeLocalSkillListRequest) {
+	if (len(req.Skills) > 0 || req.Error != "") && !h.canReadSkillSetup(r, parseUUID(workspaceID)) {
+		response := *req
+		response.Skills = nil
+		response.Error = ""
+		req = &response
 	}
 	writeJSON(w, http.StatusOK, req)
 }

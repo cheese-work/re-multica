@@ -1,0 +1,4 @@
+{
+  "lines": 136,
+  "repayment": "RC-333: remove fork receipt recovery and continuation when upstream supports source-bound passkey approvals with durable outcomes, or repay through equivalent production deletions."
+}

@@ -261,7 +261,7 @@ func handOverChildEvents(ctx context.Context, tx pgx.Tx, q *db.Queries, parentID
 	if !ready {
 		return nil, created, q.FinishChildEvents(ctx, ids)
 	}
-	active, err := wakeupIssueActive(ctx, q, parent)
+	active, err := IssueAllowsWakeups(ctx, q, parent)
 	if err != nil {
 		return nil, created, err
 	}
@@ -558,7 +558,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE wakeup_id=$1 AND revision<>$2 AND processed_at IS NULL", w.ID, w.Revision); err != nil {
 		return err
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return err
 	}
@@ -977,10 +977,10 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	_, admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID, HeldNote: w.LastError.String})
 	if reason, declined := AdmissionReason(admitErr); declined {
 		facts["outcome"], facts["reason"] = "none", string(reason)
-		// The signal fires only once. A pause and a full WIP cap lift by
-		// themselves, so its inputs stay and a later pass asks again; the
-		// timeline says so once.
-		held := reason == dispatch.ReasonDispatchPaused || reason == dispatch.ReasonWIPFull
+		// The signal fires only once. A pause, a full WIP cap and a
+		// provider safety hold can all lift. Keep the inputs for a later
+		// pass and record the wait once.
+		held := reason == dispatch.ReasonDispatchPaused || reason == dispatch.ReasonWIPFull || reason == dispatch.ReasonProviderSafetyHold
 		if held {
 			err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: heldNote(reason), Valid: true}})
 		} else {

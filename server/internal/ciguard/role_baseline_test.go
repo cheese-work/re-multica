@@ -139,7 +139,8 @@ var roleDataLines = map[string]string{
 AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
 AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
 	// This is the inbox recipient discriminator, which is separate from its grants.
-	"server/cmd/server/read_volume_inbox.go": `RecipientType: "member",`,
+	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
@@ -355,6 +356,15 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issuePackageRunToken"}: {
 			purpose: "Package-run dispatch with a resolved workspace caller",
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
+		},
+		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
+			purpose: "Read the configured workspace-approved policy for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
 		},
 		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {
 			purpose: "Metadata grant for a running issue task and one repository in its effective project scope",

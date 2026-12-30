@@ -1,0 +1,4 @@
+{
+  "lines": 116,
+  "repayment": "RC-333: remove fork repository approval outcome handling when upstream supports source-bound approvals and durable results, or repay through equivalent production deletions."
+}
