@@ -1,0 +1,47 @@
+name: Preview images
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-images-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && endsWith(github.head_ref, '-preview') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build and package the PR head
+        shell: bash
+        env:
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_IMAGE_BUILDER: docker
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PREVIEW_SHA"
+          bash scripts/preview-environment.sh build
+          images=(localhost/multica-preview-{api,web}:sha-"$PREVIEW_SHA")
+          docker image inspect --format '{{.Size}}' "${images[@]}" > "$RUNNER_TEMP/preview-image-bytes"
+          docker save "${images[@]}" | gzip -1 > "$RUNNER_TEMP/preview-images.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum preview-images.tar.gz preview-image-bytes > preview-images.sha256
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: preview-images-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/preview-images.tar.gz
+            ${{ runner.temp }}/preview-image-bytes
+            ${{ runner.temp }}/preview-images.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

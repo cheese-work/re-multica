@@ -57,7 +57,7 @@ func (h *Handler) workspaceSetupManifest(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return nil
 	}
-	rows, err := h.DB.Query(ctx, setupManifestSQL, ws, hidden.Param())
+	rows, err := h.DB.Query(ctx, setupManifestSQL, ws, hidden.Param(), h.canReadSkillSetup(r, ws))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to inspect workspace")
 		return nil
@@ -127,7 +127,7 @@ SELECT kind, id::text, name, revision, fields FROM (
  UNION ALL
  SELECT 'squad',id,name,updated_at::text,'{}'::jsonb FROM squad WHERE workspace_id=$1 AND archived_at IS NULL
  UNION ALL
- SELECT 'skill',id,name,revision::text,'{}'::jsonb FROM skill WHERE workspace_id=$1
+ SELECT 'skill',id,name,revision::text,'{}'::jsonb FROM skill WHERE workspace_id=$1 AND $3::boolean
  UNION ALL
  SELECT 'doc',id,title,revision::text,'{}'::jsonb FROM doc WHERE workspace_id=$1 AND visibility='workspace'
  UNION ALL

@@ -2,6 +2,7 @@ package modelconnection
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,18 @@ import (
 )
 
 func TestModelConnectionLeaseAndBudget(t *testing.T) {
+	for _, tc := range []struct {
+		model           string
+		reserve, charge int
+	}{
+		{Sonnet, 1_120_000, 381},
+		{Opus, 2_240_000, 762},
+	} {
+		t.Run(tc.model, func(t *testing.T) { replayModelConnection(t, tc.model, tc.reserve, tc.charge) })
+	}
+}
+
+func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		t.Skip("DATABASE_URL must point to a disposable PostgreSQL instance")
@@ -41,13 +54,20 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	const dummyKey = "upstream-fixture"
 	var calls atomic.Int32
 	var hold, settle atomic.Bool
-	type gatewayRejection struct {
+	type gatewayReply struct {
 		status int
 		body   string
 	}
-	var rejection atomic.Pointer[gatewayRejection]
+	var reply atomic.Pointer[gatewayReply]
 	dispatched := make(chan struct{}, 1)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An ephemeral loopback listener can receive anonymous health probes.
+		if r.Method == http.MethodGet && r.URL.Path == "/" && r.URL.RawQuery == "" &&
+			r.ContentLength == 0 && r.Header.Get("Authorization") == "" &&
+			r.Header.Get("X-Api-Key") == "" && r.Header.Get("Cookie") == "" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+dummyKey || r.Header.Get("X-Api-Key") != "" {
 			t.Error("proxy sent incorrect upstream authentication")
 			http.Error(w, "authentication", 401)
@@ -56,21 +76,25 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/models":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"data":[{"id":%q}]}`, Model)
+			fmt.Fprintf(w, `{"data":[{"id":%q},{"id":%q}]}`, Sonnet, Opus)
 		case "/v1/messages/count_tokens":
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"input_tokens":100}`)
 		case "/v1/messages":
-			if reject := rejection.Load(); reject != nil {
+			var request struct{ Model string }
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != model {
+				t.Errorf("dispatched model %q, want %q", request.Model, model)
+			}
+			if override := reply.Load(); override != nil {
 				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(reject.status)
-				fmt.Fprint(w, reject.body)
+				w.WriteHeader(override.status)
+				fmt.Fprint(w, override.body)
 				return
 			}
 			count := calls.Add(1)
 			if settle.Load() && count%2 == 0 {
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"type":"message","model":%q,"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":10}}`, Model)
+				fmt.Fprintf(w, `{"type":"message","model":%q,"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":10}}`, model)
 				return
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -79,7 +103,7 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 			}
 			w.(http.Flusher).Flush()
 			if settle.Load() {
-				fmt.Fprintf(w, "data: {\"type\":\"message_start\",\"message\":{\"model\":%q,\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":20,\"cache_read_input_tokens\":10}}}\n\n", Model)
+				fmt.Fprintf(w, "data: {\"type\":\"message_start\",\"message\":{\"model\":%q,\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":20,\"cache_read_input_tokens\":10}}}\n\n", model)
 				fmt.Fprint(w, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":10}}\n\n")
 				fmt.Fprint(w, "data: {\"type\":\"message_stop\"}\n\n")
 			}
@@ -99,6 +123,11 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	if err := s.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, dummyKey, true); err != nil {
 		t.Fatal(err)
 	}
+	legacy, err := keys.Seal([]byte("model_connection:"+f.WorkspaceID+":"+upstream.URL+":claude-haiku-4-5-20251001"), []byte(dummyKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Exec(t, "UPDATE model_connection SET credential=$2 WHERE workspace_id=$1", ws, legacy)
 	var stored []byte
 	f.QueryRow(t, "SELECT credential FROM model_connection WHERE workspace_id=$1", ws).Scan(&stored)
 	if bytes.Contains(stored, []byte(dummyKey)) || !s.Test(ctx, ws, f.WorkspaceID) {
@@ -125,7 +154,7 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	}
 
 	request := func(server *Service, bearer, apiKey string, countTokens ...bool) *httptest.ResponseRecorder {
-		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"fixture"}],"max_tokens":16,"stream":true}`, Model)
+		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"fixture"}],"max_tokens":16,"stream":true}`, model)
 		path := ProxyPath + "/v1/messages"
 		if len(countTokens) != 0 {
 			path += "/count_tokens"
@@ -156,7 +185,7 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("first upstream dispatch timed out")
 	}
-	if w := request(&replica, token, ""); w.Code != 429 || calls.Load() != 1 {
+	if w := request(&replica, token, ""); w.Code != 429 || strings.Contains(w.Body.String(), "workspace_model_spend_limit") || calls.Load() != 1 {
 		t.Fatalf("replica bypassed the single slot: %d, %d calls", w.Code, calls.Load())
 	}
 	f.Exec(t, "UPDATE agent_task_queue SET status='cancelled' WHERE id=$1", task)
@@ -193,16 +222,16 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	}
 	var spent int
 	f.QueryRow(t, "SELECT reserved_microusd FROM model_run_budget WHERE run_id=$1", task).Scan(&spent)
-	if want := Reservation + 8*191; spent != want {
+	if want := reserve + 8*charge; spent != want {
 		t.Fatalf("logical run charge = %d, want %d", spent, want)
 	}
 	settle.Store(false)
-	for i := 1; i < Budget/Reservation; i++ {
+	for i := 1; i < Budget/reserve; i++ {
 		if w := request(&replica, newToken, ""); w.Code != 200 {
 			t.Fatalf("request %d: %d %s", i, w.Code, w.Body)
 		}
 	}
-	if w := request(&replica, newToken, ""); w.Code != 429 || calls.Load() != Budget/Reservation+8 {
+	if w := request(&replica, newToken, ""); w.Code != 429 || !strings.Contains(w.Body.String(), "workspace_model_spend_limit") || int(calls.Load()) != Budget/reserve+8 {
 		t.Fatalf("retry exceeded the logical run budget: status %d, calls %d", w.Code, calls.Load())
 	}
 	if source, err := s.Source(ctx, retry); source != "multica" || err != nil {
@@ -216,28 +245,28 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spent = 0
 	for _, tc := range []struct {
 		name         string
-		reject       gatewayRejection
+		reject       gatewayReply
 		clientStatus int
 		attempts     int
 		charge       int
 	}{
-		{"key quota admission", gatewayRejection{429, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"quota exhausted"}`}, 429, 8, 0},
-		{"subscription admission", gatewayRejection{429, `{"code":"USAGE_LIMIT_EXCEEDED","message":"limit reached"}`}, 429, 1, 0},
-		{"auth lookup overloaded", gatewayRejection{503, `{"code":"API_KEY_AUTH_OVERLOADED","message":"auth unavailable"}`}, 502, 1, 0},
-		{"unattributed bad request", gatewayRejection{400, `{"type":"error","error":{"type":"invalid_request_error"}}`}, 400, 1, Reservation},
-		{"upstream rate limit", gatewayRejection{429, `{"type":"error","error":{"type":"rate_limit_error","code":"API_KEY_QUOTA_EXHAUSTED"}}`}, 429, 1, Reservation},
-		{"unattributed unavailable", gatewayRejection{503, `{"code":"INTERNAL_ERROR","message":"unavailable"}`}, 502, 1, Reservation},
-		{"mismatched status", gatewayRejection{503, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"unavailable"}`}, 502, 1, Reservation},
-		{"truncated admission body", gatewayRejection{429, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"quota exhausted"`}, 429, 1, Reservation},
+		{"key quota admission", gatewayReply{429, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"quota exhausted"}`}, 429, 8, 0},
+		{"subscription admission", gatewayReply{429, `{"code":"USAGE_LIMIT_EXCEEDED","message":"limit reached"}`}, 429, 1, 0},
+		{"auth lookup overloaded", gatewayReply{503, `{"code":"API_KEY_AUTH_OVERLOADED","message":"auth unavailable"}`}, 502, 1, 0},
+		{"unattributed bad request", gatewayReply{400, `{"type":"error","error":{"type":"invalid_request_error"}}`}, 400, 1, reserve},
+		{"upstream rate limit", gatewayReply{429, `{"type":"error","error":{"type":"rate_limit_error","code":"API_KEY_QUOTA_EXHAUSTED"}}`}, 429, 1, reserve},
+		{"unattributed unavailable", gatewayReply{503, `{"code":"INTERNAL_ERROR","message":"unavailable"}`}, 502, 1, reserve},
+		{"mismatched status", gatewayReply{503, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"unavailable"}`}, 502, 1, reserve},
+		{"truncated admission body", gatewayReply{429, `{"code":"API_KEY_QUOTA_EXHAUSTED","message":"quota exhausted"`}, 429, 1, reserve},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rejection.Store(&tc.reject)
+			f.Exec(t, "UPDATE model_run_budget SET reserved_microusd=0 WHERE run_id=$1", errorTask)
+			reply.Store(&tc.reject)
 			for i := range tc.attempts {
 				w := request(&replica, errorToken, "")
-				if w.Code != tc.clientStatus || strings.Contains(w.Body.String(), "at its spending cap") {
+				if w.Code != tc.clientStatus || strings.Contains(w.Body.String(), "workspace_model_spend_limit") {
 					t.Fatalf("request %d: status %d, body %s", i, w.Code, w.Body)
 				}
 			}
@@ -246,7 +275,7 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 			if err := poolRow.Scan(&actual); err != nil {
 				t.Fatal(err)
 			}
-			spent += tc.attempts * tc.charge
+			spent := tc.attempts * tc.charge
 			if actual != spent {
 				t.Fatalf("gateway error left %d micro-USD reserved, want %d", actual, spent)
 			}
@@ -255,7 +284,21 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 			return
 		}
 	}
-	rejection.Store(nil)
+	// An oversized upstream usage report settles without overflowing stored spend.
+	f.Exec(t, "UPDATE model_run_budget SET reserved_microusd=1 WHERE run_id=$1", errorTask)
+	reply.Store(&gatewayReply{200, fmt.Sprintf(`{"type":"message","model":%q,"stop_reason":"end_turn","usage":{"input_tokens":9223372036854775807,"output_tokens":1}}`, model)})
+	if w := request(&replica, errorToken, ""); w.Code != 200 {
+		t.Fatalf("oversized usage response: %d %s", w.Code, w.Body)
+	}
+	f.QueryRow(t, "SELECT reserved_microusd FROM model_run_budget WHERE run_id=$1", errorTask).Scan(&spent)
+	if spent != 2_147_483_647 {
+		t.Fatalf("oversized usage left %d micro-USD reserved", spent)
+	}
+	if w := request(&replica, errorToken, ""); w.Code != 429 ||
+		!strings.Contains(w.Body.String(), "workspace_model_spend_limit") || !strings.Contains(w.Body.String(), "remaining 0") {
+		t.Fatalf("request after usage exceeded the budget: %d %s", w.Code, w.Body)
+	}
+	reply.Store(nil)
 	if err := s.Disable(ctx, ws); err != nil {
 		t.Fatal(err)
 	}

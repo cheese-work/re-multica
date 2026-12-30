@@ -23,7 +23,7 @@ merging or deployment.
   `private-config` (workspace data or configuration, never in this repository),
   `plugin-<name>` (a native plugin) or `drop`.
 - **Generic only.** No organization, person, agent, host or tracker names in
-  rows. Rule values such as title tokens, issue-key patterns and line budgets
+  rows. Rule values such as title tokens and issue-key patterns
   come from workspace configuration. Private context stays on the tracking issue.
 - **Stay close to upstream.** Put fork code in its own files, reuse upstream
   components and patterns, and keep edits to upstream files to a line or two.
@@ -47,7 +47,7 @@ merging or deployment.
 | S0 | Fork ledger and its consistency check | delivered | public | #2 |
 | S1 | Reconcile PR lifecycle from the existing REST snapshot | delivered | public | #3 |
 | S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
-| S4a-2 | Merge-base production-line budget check | planned | public | — |
+| S4a-2 | Merge-base production-line report | planned | public | — |
 | S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | delivered | public | #57 |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | delivered | public | #181 |
@@ -97,10 +97,10 @@ merging or deployment.
 - **Retire when:** Upstream posts check runs, or a native plugin can receive PR webhooks and post a check.
 - **Rollback:** First remove the check from any ruleset that requires it, so open PRs are not blocked. Then revert. The App's `checks:write` permission is an owner decision that is recorded on the tracking issue.
 
-### S4a-2 · Merge-base production-line budget check
+### S4a-2 · Merge-base production-line report
 
 - **Gap:** No upstream check measures production lines against the PR merge base, with stacked PRs measured against their parent branch.
-- **Reproduce:** Open a PR whose production lines exceed the configured budget, then force-push a rebase. Neither push gets a signal.
+- **Reproduce:** Open an upstream PR with production changes and inspect its workflow summary for a merge-base line count.
 - **Retire when:** Upstream ships an equivalent check, or the plugin route from S4a-1 can carry it.
 - **Rollback:** First turn the rule off in workspace configuration, then revert. S4a-1 keeps working.
 

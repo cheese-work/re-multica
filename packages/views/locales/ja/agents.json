@@ -293,6 +293,7 @@
     "runtime_search_placeholder": "マシンを検索…",
     "runtime_no_results": "一致するマシンがありません",
     "runtime_group_online": "{{online}}/{{total}} オンライン",
+    "host_runtime_group_online": "ランタイム {{online}}/{{total}} 件がオンライン",
     "duplicate_copy_suffix": " (コピー)",
     "squad_join_failed_toast": "エージェント \"{{name}}\" は作成されましたが、スクワッドに参加できませんでした: {{error}}。メンバーから手動で追加できます。",
     "instructions": {
@@ -1197,7 +1198,7 @@
     "now": "現在",
     "handoff": "{{time}} の引き継ぎ",
     "no_note": "{{name}} はメモを残していません。",
-    "empty": "この実行ではスキル、ツール、プラグインは使われていません。",
+    "empty": "表示できるスキル、ツール、プラグインの使用状況はありません。",
     "not_started": "この実行はまだ始まっていません",
     "not_found": "実行が見つかりません",
     "not_found_hint": "削除されたか、タスクへのアクセス権がない可能性があります。",
@@ -1206,6 +1207,8 @@
     "unrecorded_other": "使用記録なし {{count}} 件"
   },
   "runtime_order": {
+    "move_up": "{{name}} を上へ移動",
+    "move_down": "{{name}} を下へ移動",
     "place": {
       "moved": "{{from}} からここに移動しました。",
       "next": "次の予備: {{name}}",

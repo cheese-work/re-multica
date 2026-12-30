@@ -38,6 +38,8 @@ A person's comment also shows how it was written: **In app** (a signed-in web, d
 
 Once an issue has a thread or sub-issues, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per visible reply (folded internal squad handoffs omit noisy ticks and appear as a single expandable summary row in the outline). Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads. In narrow desktop panes, the ticks move to the **Quick navigation** button in the top-right header, opening the same outline along with top and bottom jump actions.
 
+An agent report from a run that started without a triggering comment can join an existing thread when it cites a pull request or links to a hand-off comment and there is exactly one matching thread. If no thread matches or several match, the report starts a new thread. Comments that can start another agent run keep their original routing.
+
 ## Fold internal squad handoffs
 
 Intermediate handoffs between agents fold into summary bars by default. The first discussion and the opening comment of any thread with replies stay visible. So do comments from people, mentions of people, questions, pinned or resolved comments, active, failed or cancelled runs, and final replies.

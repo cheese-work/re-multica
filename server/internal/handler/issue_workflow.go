@@ -398,12 +398,14 @@ type NewWorkflowStatus struct {
 // status to create, with its handoff. Next and back statuses must name
 // existing statuses.
 type IssueWorkflowStepInput struct {
-	StatusKey     string                       `json:"status_key,omitempty"`
-	NewStatus     *NewWorkflowStatus           `json:"new_status,omitempty"`
-	Handler       *IssueWorkflowHandlerPayload `json:"handler,omitempty"`
-	Instructions  string                       `json:"instructions,omitempty"`
-	NextStatusKey string                       `json:"next_status_key,omitempty"`
-	BackStatusKey string                       `json:"back_status_key,omitempty"`
+	StatusKey    string                       `json:"status_key,omitempty"`
+	NewStatus    *NewWorkflowStatus           `json:"new_status,omitempty"`
+	Handler      *IssueWorkflowHandlerPayload `json:"handler,omitempty"`
+	Instructions string                       `json:"instructions,omitempty"`
+	// Restricted board edits keep an omitted route while its target exists.
+	// An explicit empty string clears the route.
+	NextStatusKey *string `json:"next_status_key,omitempty"`
+	BackStatusKey *string `json:"back_status_key,omitempty"`
 	// RouteByInstructions and Preset omitted keep the step's stored value.
 	RouteByInstructions *bool   `json:"route_by_instructions,omitempty"`
 	Preset              *string `json:"preset,omitempty"`
@@ -449,10 +451,14 @@ func resolveStepInputs(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID,
 	var created []db.IssueStatus
 	for _, in := range inputs {
 		step := issueworkflow.Step{
-			StatusKey:     in.StatusKey,
-			Instructions:  in.Instructions,
-			NextStatusKey: in.NextStatusKey,
-			BackStatusKey: in.BackStatusKey,
+			StatusKey:    in.StatusKey,
+			Instructions: in.Instructions,
+		}
+		if in.NextStatusKey != nil {
+			step.NextStatusKey = *in.NextStatusKey
+		}
+		if in.BackStatusKey != nil {
+			step.BackStatusKey = *in.BackStatusKey
 		}
 		if in.Handler != nil {
 			step.Handler = issueworkflow.Handler{Type: in.Handler.Type, ID: in.Handler.ID}
@@ -745,6 +751,57 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 	return changed, cancelled, nil
 }
 
+// workflowBoardSteps keeps the stored handoffs when a board editor cannot
+// read them, while still applying edits to the visible next and return routes.
+func workflowBoardSteps(steps, previous []issueworkflow.Step, inputs []IssueWorkflowStepInput) ([]issueworkflow.Step, string) {
+	stored := make(map[string]issueworkflow.Step, len(previous))
+	for _, step := range previous {
+		stored[step.StatusKey] = step
+	}
+	retained := make(map[string]bool, len(steps))
+	for _, step := range steps {
+		retained[strings.TrimSpace(step.StatusKey)] = true
+	}
+	for i, step := range steps {
+		key := strings.TrimSpace(step.StatusKey)
+		saved := stored[key]
+		if saved.RouteByInstructions && (strings.TrimSpace(step.NextStatusKey) != "" || strings.TrimSpace(step.BackStatusKey) != "") {
+			return nil, "workflow.read is required to change this step's routes"
+		}
+		steps[i].Handler = saved.Handler
+		steps[i].Instructions = saved.Instructions
+		steps[i].RouteByInstructions = saved.RouteByInstructions
+		steps[i].Preset = saved.Preset
+		steps[i].NextStatusKey = workflowBoardRoute(inputs[i].NextStatusKey, saved.NextStatusKey, retained)
+		steps[i].BackStatusKey = workflowBoardRoute(inputs[i].BackStatusKey, saved.BackStatusKey, retained)
+	}
+	for _, step := range previous {
+		if !step.HandsOff() || retained[step.StatusKey] {
+			continue
+		}
+		if !issueworkflow.IsRequired(step.StatusKey) {
+			return nil, "workflow.read is required to remove a handoff"
+		}
+		// Required columns remain on the board even if the client omits them.
+		step.NextStatusKey = workflowBoardRoute(nil, step.NextStatusKey, retained)
+		step.BackStatusKey = workflowBoardRoute(nil, step.BackStatusKey, retained)
+		steps = append(steps, step)
+	}
+	return steps, ""
+}
+
+// A board save may omit routes from a projected step. Keep a stored route
+// on omission unless it points to a column the edit removes.
+func workflowBoardRoute(sent *string, saved string, retained map[string]bool) string {
+	if sent != nil {
+		return *sent
+	}
+	if retained[saved] || issueworkflow.IsRequired(saved) {
+		return saved
+	}
+	return ""
+}
+
 func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -811,6 +868,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	if req.Description != nil {
 		description = *req.Description
 	}
+	canReadSetup := canReadWorkflowSetup(r.Context(), member)
 	var createdStatuses []db.IssueStatus
 	if req.Steps != nil {
 		var msg string
@@ -828,6 +886,13 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to save workflow")
 			return
 		}
+		if !canReadSetup {
+			steps, msg = workflowBoardSteps(steps, currentSteps, *req.Steps)
+			if msg != "" {
+				writeErrorCode(w, http.StatusForbidden, "workflow_setup_required", msg)
+				return
+			}
+		}
 	}
 	name, description, steps = issueworkflow.Normalize(name, description, steps)
 	catalog, err := h.workflowStatusCatalog(ctx, qtx, wsUUID)
@@ -836,7 +901,17 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := issueworkflow.ValidateUpdate(name, description, steps, currentSteps, current.IsDefault, catalog); err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", err.Error())
+		var validation *issueworkflow.ValidationError
+		if !canReadSetup && errors.As(err, &validation) && validation.MissingInstructionStatus {
+			writeErrorCode(w, http.StatusBadRequest, "workflow_instruction_reference",
+				"Saved handoff instructions reference a missing column. Ask someone with workflow.read to update those instructions first.")
+			return
+		}
+		message := "invalid workflow edit"
+		if canReadSetup {
+			message = err.Error()
+		}
+		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", message)
 		return
 	}
 	if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, steps, currentSteps); status != 0 {
@@ -1206,6 +1281,10 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if !canReadWorkflowSetup(r.Context(), member) {
+		writeError(w, http.StatusForbidden, "workflow.read is required to edit a handoff")
+		return
+	}
 	var req SetIssueWorkflowHandoffRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1394,7 +1473,12 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return
+	}
+	if !canReadWorkflowSetup(r.Context(), member) {
+		writeError(w, http.StatusForbidden, "workflow.read is required to preview a brief")
 		return
 	}
 	idUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workflow id")
@@ -1586,12 +1670,17 @@ func (h *Handler) PreviewWorkflowHandoff(w http.ResponseWriter, r *http.Request)
 	resp.Handoff = true
 	resp.HandlerType = params.AssigneeType.String
 	resp.HandlerID = uuidToString(params.AssigneeID)
-	next := issue
-	next.Status = status
-	next.ProjectID = params.ProjectID
-	next.AssigneeType = params.AssigneeType
-	next.AssigneeID = params.AssigneeID
-	resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	// Confirming a move needs the resulting assignee even when the caller
+	// cannot read the instructions that will be sent to that assignee.
+	member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(issue.WorkspaceID))
+	if err == nil && canReadWorkflowSetup(r.Context(), member) {
+		next := issue
+		next.Status = status
+		next.ProjectID = params.ProjectID
+		next.AssigneeType = params.AssigneeType
+		next.AssigneeID = params.AssigneeID
+		resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	}
 	if issue.AssigneeType != params.AssigneeType || issue.AssigneeID != params.AssigneeID {
 		for _, task := range h.assigneeActiveRuns(r.Context(), issue) {
 			started := task.StartedAt

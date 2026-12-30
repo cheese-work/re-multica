@@ -460,7 +460,10 @@ func Normalize(name, description string, steps []Step) (string, string, []Step) 
 }
 
 // ValidationError is a user-correctable problem with a workflow definition.
-type ValidationError struct{ Message string }
+type ValidationError struct {
+	Message                  string
+	MissingInstructionStatus bool
+}
 
 func (e *ValidationError) Error() string { return e.Message }
 
@@ -638,7 +641,10 @@ func validateHandoffStep(s Step, def Definition, catalog map[string]CatalogEntry
 	// agent somewhere it cannot go; the editor marks it for the author to fix.
 	for _, ref := range StepRefs(s.Instructions) {
 		if !def.Has(ref) {
-			return invalid("the instructions of %q reference %q, which is not a status of this workflow", s.StatusKey, ref)
+			return &ValidationError{
+				Message:                  fmt.Sprintf("the instructions of %q reference %q, which is not a status of this workflow", s.StatusKey, ref),
+				MissingInstructionStatus: true,
+			}
 		}
 	}
 	return nil

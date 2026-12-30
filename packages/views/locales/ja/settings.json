@@ -1690,6 +1690,11 @@
     "scan_error_rate_limited": "試行回数が多すぎます。数分待ってから再試行してください。",
     "byo_failed_toast": "WeCom ボットを接続できませんでした"
   },
+    "discord": {
+      "page_description": "Discord でエージェントと対話し、/issue でタスクを作成できます。",
+      "section_title": "Discord",
+      "bot_token_label": "ボットトークン"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Telegram でエージェントと対話し、/issue でタスクを作成できます。",

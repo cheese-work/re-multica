@@ -39,82 +39,146 @@ type BurnState struct {
 	Accounts map[string]float64 `json:"accounts,omitempty"`
 	// Seen holds the reset time of every account window that was read. Until
 	// then, a tick that cannot read it does not raise the level.
-	Seen map[string]time.Time `json:"seen,omitempty"`
+	Seen       map[string]time.Time `json:"seen,omitempty"`
+	Evaluation *BurnEvaluation      `json:"evaluation,omitempty"`
 }
 
-// readQuota is the one place that judges a snapshot. It returns the current
-// readings, and whether every expected one is there: each row, and each account
-// window read before whose reset is still ahead. It drops reset windows from
-// seen and adds the ones it reads.
-func readQuota(rows []map[string]any, seen map[string]time.Time, now time.Time) (paces map[string]float64, complete bool) {
-	paces, complete = map[string]float64{}, true
+type BurnEvaluation struct {
+	At             time.Time                `json:"at"`
+	PreviousSteps  int                      `json:"previous_steps"`
+	PreviousUrgent bool                     `json:"previous_urgent_only"`
+	MaxSteps       int                      `json:"max_steps"`
+	ReadFailed     bool                     `json:"read_failed,omitempty"`
+	Complete       bool                     `json:"complete"`
+	Inactive       bool                     `json:"has_inactive_window,omitempty"`
+	Rejected       map[string]BurnRejection `json:"rejected,omitempty"`
+}
+
+// BurnRejection contains only the normalized account-window input and a
+// fixed reason. Account names and upstream error messages never reach detail.
+type BurnRejection struct {
+	Reason      string `json:"reason"`
+	ObservedAt  string `json:"observed_at,omitempty"`
+	ResetsAt    string `json:"resets_at,omitempty"`
+	LastUsedAt  string `json:"last_used_at,omitempty"`
+	Unavailable bool   `json:"traffic_unavailable,omitempty"`
+}
+
+// readQuota records both the usable paces and the evidence behind omissions.
+func (next *BurnState) readQuota(rows []map[string]any) {
+	e := next.Evaluation
+	e.Rejected = make(map[string]BurnRejection)
+	next.Accounts = make(map[string]float64)
 	for _, row := range rows {
 		window, _ := row["window"].(string)
-		percent, ok := row["used_percent"].(float64)
-		at, _ := row["resets_at"].(string)
-		resets, err := time.Parse(time.RFC3339, at)
+		percent, usable := row["used_percent"].(float64)
+		resets := burnTime(row, "resets_at")
 		length := burnWindows[window]
 		id, _ := row["account_id"].(int64)
 		account := strconv.FormatInt(id, 10) + "/" + window
-		// Sub2API can report 0% for an active 5h window it has no reading of.
-		if !ok || (window == "5h" && percent == 0) || err != nil || length == 0 || !resets.After(now) {
-			// Keep the row as evidence that this account still exists.
-			// A usable reading always wins over temporary unavailability.
-			if unavailable, _ := row["traffic_unavailable"].(bool); unavailable {
-				delete(seen, account)
-			} else {
-				complete = false
-			}
+		if usable && (window != "5h" || percent != 0) && length != 0 && resets.After(e.At) {
+			passed := max(1-float64(resets.Sub(e.At))/float64(length), burnMinElapsed) * 100
+			next.Accounts[account], next.Seen[account] = percent/passed, resets
 			continue
 		}
-		passed := max(1-float64(resets.Sub(now))/float64(length), burnMinElapsed) * 100
-		paces[account], seen[account] = percent/passed, resets
-	}
-	for account, resets := range seen {
-		if !resets.After(now) {
-			delete(seen, account)
-		} else if _, read := paces[account]; !read {
-			complete = false
+		reason, _ := row["rejection_reason"].(string)
+		unavailable, _ := row["traffic_unavailable"].(bool)
+		switch reason {
+		case "no_active_window", "expired_window", "idle_account":
+			delete(next.Seen, account)
+			e.Inactive = true
+		case "read_failed", "stale_read":
+			e.Complete = false
+		default:
+			reason = "unknown_reading"
+			if unavailable {
+				delete(next.Seen, account)
+			} else {
+				e.Complete = false
+			}
+		}
+		e.Rejected[account] = BurnRejection{
+			Reason: reason, ObservedAt: burnTimeString(burnTime(row, "observed_at")),
+			ResetsAt: burnTimeString(resets), LastUsedAt: burnTimeString(burnTime(row, "last_used_at")),
+			Unavailable: unavailable,
 		}
 	}
-	return paces, complete
+	for account, resets := range next.Seen {
+		if !resets.After(e.At) {
+			delete(next.Seen, account)
+		} else if _, read := next.Accounts[account]; !read {
+			e.Complete = false
+			if _, logged := e.Rejected[account]; !logged {
+				e.Rejected[account] = BurnRejection{Reason: "missing_window", ResetsAt: burnTimeString(resets)}
+			}
+		}
+	}
 }
 
-// NextBurnState applies one tick of quota readings (the rows of the Sub2API
-// get_account_quota query) to prev. The fastest burning account window decides.
-// An incomplete snapshot can slow runs down but never speeds them up.
+func burnTime(row map[string]any, field string) time.Time {
+	value, _ := row[field].(string)
+	at, _ := time.Parse(time.RFC3339, value)
+	return at
+}
+
+func burnTimeString(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339)
+}
+
+// NextBurnState applies one tick of quota readings to prev. The fastest
+// burning account window decides. Incomplete snapshots cannot speed up.
 func NextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time.Time) BurnState {
-	next := BurnState{Steps: prev.Steps, UrgentOnly: prev.UrgentOnly, Seen: maps.Clone(prev.Seen)}
+	return nextBurnState(prev, rows, maxSteps, now, false)
+}
+
+func nextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time.Time, readFailed bool) BurnState {
+	e := &BurnEvaluation{
+		At: now, PreviousSteps: prev.Steps, PreviousUrgent: prev.UrgentOnly,
+		MaxSteps: maxSteps, Complete: !readFailed, ReadFailed: readFailed,
+	}
+	next := BurnState{Seen: maps.Clone(prev.Seen), Evaluation: e}
 	if next.Seen == nil {
 		next.Seen = map[string]time.Time{}
 	}
-	var complete bool
-	next.Accounts, complete = readQuota(rows, next.Seen, now)
+	if readFailed {
+		rows = nil
+	}
+	next.readQuota(rows)
 	for _, pace := range next.Accounts {
 		if next.Pace == nil || pace > *next.Pace {
 			next.Pace = &pace
 		}
 	}
-	switch pace := next.Pace; {
+	next.Steps, next.UrgentOnly = e.level(next.Pace)
+	return next
+}
+
+// level uses only persisted decision inputs so the transition can be replayed.
+func (e BurnEvaluation) level(pace *float64) (steps int, urgent bool) {
+	steps, urgent = e.PreviousSteps, e.PreviousUrgent
+	switch {
 	case pace == nil:
+		if e.Complete && e.Inactive {
+			steps, urgent = steps-1, false
+		}
 	case *pace > burnUrgentOnly:
-		next.Steps, next.UrgentOnly = next.Steps+1, true
+		steps, urgent = steps+1, true
 	case *pace > burnSlowDown:
-		next.Steps++
-		next.UrgentOnly = next.UrgentOnly && !complete
-	case complete:
-		next.UrgentOnly = false
+		steps, urgent = steps+1, urgent && !e.Complete
+	case e.Complete:
+		urgent = false
 		if *pace < burnSpeedUp {
-			next.Steps--
+			steps--
 		}
 	}
-	// A lowered owner limit caps the steps only on a complete snapshot.
-	limit := max(maxSteps, 0)
-	if !complete {
-		limit = max(limit, prev.Steps)
+	limit := max(e.MaxSteps, 0)
+	if !e.Complete {
+		limit = max(limit, e.PreviousSteps)
 	}
-	next.Steps = min(max(next.Steps, 0), limit)
-	return next
+	return min(max(steps, 0), limit), urgent
 }
 
 // QuotaSource reads the upstream account quota of the one workspace it is
@@ -151,7 +215,7 @@ func (g BurnGovernor) Tick(ctx context.Context, at time.Time) error {
 	if err != nil {
 		return fmt.Errorf("burn governor: %w", err)
 	}
-	next := NextBurnState(prev, rows, int(limit)-1, time.Now())
+	next := nextBurnState(prev, rows, int(limit)-1, time.Now().UTC(), readErr != nil)
 	detail, err := json.Marshal(next)
 	if err != nil {
 		return fmt.Errorf("burn governor: %w", err)

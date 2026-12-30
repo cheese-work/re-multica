@@ -436,6 +436,7 @@
     "runtime_search_placeholder": "搜索机器...",
     "runtime_no_results": "没有匹配的机器",
     "runtime_group_online": "{{online}}/{{total}} 在线",
+    "host_runtime_group_online": "{{online}}/{{total}} 个运行时在线",
     "duplicate_copy_suffix": "（副本）",
     "squad_join_failed_toast": "智能体\"{{name}}\"已创建，但加入小队失败：{{error}}。你可以在\"成员\"标签页中手动添加。",
     "instructions": {
@@ -1197,7 +1198,7 @@
     "now": "现在",
     "handoff": "{{time}} 交接",
     "no_note": "{{name}} 没有留下交接说明。",
-    "empty": "本次运行没有使用 Skill、工具或插件。",
+    "empty": "没有可显示的 Skill、工具或插件使用记录。",
     "not_started": "本次运行尚未开始",
     "not_found": "找不到这次运行",
     "not_found_hint": "它可能已不存在，或者你无权访问它的任务。",
@@ -1206,6 +1207,8 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "runtime_order": {
+    "move_up": "上移 {{name}}",
+    "move_down": "下移 {{name}}",
     "place": {
       "moved": "已从 {{from}} 移到这里。",
       "next": "下一个备用：{{name}}",

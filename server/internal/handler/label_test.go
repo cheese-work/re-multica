@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -527,6 +528,83 @@ func TestLabelResourceTypesHaveIndependentNamespaces(t *testing.T) {
 			testHandler.DeleteLabel(w, req)
 		})
 	}
+}
+
+func TestSkillLabelsRespectReadCapability(t *testing.T) {
+	skillID := insertHandlerTestSkill(t, "skill-label-projection", "# test skill")
+	path := "/api/skills/" + skillID + "/labels"
+	createLabel := func() LabelResponse {
+		t.Helper()
+		var label LabelResponse
+		testutil.Call(t, testHandler.CreateLabel, newRequest(http.MethodPost, "/api/labels", map[string]any{
+			"resource_type": "skill",
+			"name":          "label-projection-" + uuid.NewString()[:8],
+			"color":         "#3b82f6",
+		})).Want(http.StatusCreated).JSON(&label)
+		t.Cleanup(func() {
+			req := newRequest(http.MethodDelete, "/api/labels/"+label.ID, nil)
+			testutil.Call(t, testHandler.DeleteLabel, withURLParam(req, "id", label.ID)).Want(http.StatusNoContent)
+		})
+		return label
+	}
+	request := func(method string, body any) *http.Request {
+		return withURLParam(newRequest(method, path, body), "id", skillID)
+	}
+	withoutRead := func(r *http.Request) *http.Request {
+		r = withMemberEvalCtx(t, r, testUserID)
+		member, _ := ctxMember(r.Context())
+		member.Role = "test-no-skill-read"
+		return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
+	}
+	assertLabels := func(t *testing.T, want ...LabelResponse) {
+		t.Helper()
+		var response struct{ Labels []LabelResponse }
+		testutil.Call(t, testHandler.ListLabelsForSkill, request(http.MethodGet, nil)).
+			Want(http.StatusOK).JSON(&response)
+		if response.Labels == nil || len(response.Labels) != len(want) {
+			t.Fatalf("got %d labels, want %d", len(response.Labels), len(want))
+		}
+		seen := make(map[string]string, len(want))
+		for _, label := range response.Labels {
+			seen[label.ID] = label.Name
+		}
+		for _, label := range want {
+			if seen[label.ID] != label.Name {
+				t.Fatal("owner response is missing the expected label")
+			}
+		}
+	}
+
+	base, added := createLabel(), createLabel()
+	attach := func(label LabelResponse) *http.Request {
+		return request(http.MethodPost, map[string]any{"label_id": label.ID})
+	}
+	testutil.Call(t, testHandler.AttachLabelToSkill, attach(base)).Want(http.StatusOK)
+	assertLabels(t, base)
+
+	t.Run("list", func(t *testing.T) {
+		testutil.Call(t, testHandler.ListLabelsForSkill, withoutRead(request(http.MethodGet, nil))).
+			Want(http.StatusForbidden)
+	})
+	t.Run("attach", func(t *testing.T) {
+		var result struct{ Labels []LabelResponse }
+		testutil.Call(t, testHandler.AttachLabelToSkill, withoutRead(attach(added))).
+			Want(http.StatusOK).JSON(&result)
+		if result.Labels == nil || len(result.Labels) != 0 {
+			t.Fatal("attach response should contain an empty labels array")
+		}
+		assertLabels(t, base, added)
+	})
+	t.Run("detach", func(t *testing.T) {
+		var result struct{ Labels []LabelResponse }
+		detach := withURLParams(request(http.MethodDelete, nil), "labelId", added.ID)
+		testutil.Call(t, testHandler.DetachLabelFromSkill, withoutRead(detach)).
+			Want(http.StatusOK).JSON(&result)
+		if result.Labels == nil || len(result.Labels) != 0 {
+			t.Fatal("detach response should contain an empty labels array")
+		}
+		assertLabels(t, base)
+	})
 }
 
 func TestDeleteResourceLabelCleansAssignments(t *testing.T) {

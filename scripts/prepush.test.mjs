@@ -13,8 +13,20 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const names = (files) => selectChecks(root, files, "base").checks.map((check) => check.name);
 
 test("guards run even when nothing they own changed", () => {
+  const namedGuards = [
+    ["./cmd/multica", "TestRootHelpListsEveryCommand"],
+    ["./internal/capability", "TestServerCheckCoverage"],
+    ["./cmd/migrate", "TestEveryConcurrentUpBuildHasCleanup"],
+  ];
   for (const files of [[], ["README.md"], ["apps/web/app/layout.tsx"]]) {
-    assert.equal(names(files).filter((name) => name.startsWith("Guard ")).length, GUARDS.length);
+    const guards = selectChecks(root, files, "base").checks.filter((check) => check.name.startsWith("Guard "));
+    for (const [pkg, name] of namedGuards) {
+      const check = guards.find(({ args }) => args.includes(pkg));
+      assert.ok(check, `missing guard for ${pkg}`);
+      assert.ok(check.args.includes("-run"), `missing test selector for ${pkg}`);
+      assert.equal(check.args[check.args.indexOf("-run") + 1], `^${name}$`);
+    }
+    assert.equal(guards.length, GUARDS.length + namedGuards.length);
   }
 });
 
@@ -29,6 +41,11 @@ test("checks follow the changed files", () => {
   assert.ok(names(["server/pkg/db/queries/issue.sql"]).includes("Generated SQL is current"));
   assert.ok(names(["server/migrations/990001_x.up.sql"]).includes("Fork migration range"));
   assert.ok(names(["packages/core/index.ts"]).includes("Typecheck and lint changed packages"));
+});
+
+test("environment declaration changes run the daemon's repository config test", () => {
+  assert.ok(names([".multica/environments.toml"]).includes("Guard TestRepositoryConfigParses"));
+  assert.ok(!names(["README.md"]).includes("Guard TestRepositoryConfigParses"));
 });
 
 test("database packages are reported and slow ones run only their changed tests", () => {
@@ -46,6 +63,11 @@ test("database packages are reported and slow ones run only their changed tests"
   assert.ok(run.test(declared));
 });
 
+test("author preflight checks PR feature coverage with planned title and body", () => {
+  const { checks } = selectChecks(root, ["server/example.go"], "base", true, { title: "feat: example", body: "" });
+  assert.ok(checks.find(check => check.name === "Fork entries").args.includes("--pr-env"));
+});
+
 test("database URL helper callers stay out of database-free checks", () => {
   const { checks, skipped } = selectChecks(root, [
     "server/internal/querycancel/querycancel_test.go",
@@ -55,7 +77,7 @@ test("database URL helper callers stay out of database-free checks", () => {
 });
 
 
-test("fork size fails locally, accepts PR text and receipts, and reports missing upstream", async (t) => {
+test("fork size is reported locally for a feature without receipts", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "prepush-size-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
@@ -69,32 +91,15 @@ test("fork size fails locally, accepts PR text and receipts, and reports missing
   put("scripts/check-fork-size.mjs", readFileSync(join(root, "scripts/check-fork-size.mjs")));
   git("init", "-b", "main"); commit();
   git("update-ref", "refs/remotes/upstream/main", "HEAD");
-  const ceiling = Number(readFileSync(join(root, "scripts/check-fork-size.mjs"), "utf8").match(/const FORK_TOTAL_CEILING = (\d+);/)[1]);
-  put("server/feature.go", "line\n".repeat(ceiling)); commit();
+  put("server/feature.go", "line\n".repeat(32141)); commit();
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const check = selectChecks(cwd, [], "origin/main", true).checks.find(c => c.name === "Fork size");
-  assert.ok(check, "fork size must run even without production file changes");
-  const run = async () => (await runChecks([check], { cwd, env }))[0];
-  assert.equal((await run()).ok, true, "zero delta passes without PR text");
-  put("server/feature.go", "line\n".repeat(ceiling + 1)); commit();
-  const failure = await run();
-  assert.equal(failure.ok, false);
-  assert.match(failure.output, /PR_TITLE/);
-  assert.match(failure.output, /PR_BODY/);
-  assert.match(failure.output, /fork-features\/size-exemptions\//);
-  env.PR_TITLE = "fix: repair regression";
-  env.PR_BODY = "Fork size exemption: fix - repair regression";
-  const noReceipt = await run();
-  assert.equal(noReceipt.ok, false);
-  assert.match(noReceipt.output, /debt receipt must record 1/);
-  mkdirSync(join(cwd, "fork-features/size-exemptions"), { recursive: true });
-  put("fork-features/size-exemptions/test.json", JSON.stringify({ lines: 1, repayment: "Remove adapter after upstream acceptance" })); commit();
-  const pass = await run();
-  assert.equal(pass.ok, true, pass.output);
+  put("server/feature.go", "line\n".repeat(32442)); commit();
   env.PR_TITLE = "feat: new behavior";
-  assert.equal((await run()).ok, false, "PR_TITLE must reach the size checker");
-  env.PR_TITLE = "fix: repair regression"; env.PR_BODY = "";
-  assert.equal((await run()).ok, false, "PR_BODY must reach the size checker");
+  const check = selectChecks(cwd, ["server/feature.go"], "origin/main", true).checks.find(c => c.name === "Fork size");
+  assert.ok(check);
+  const [result] = await runChecks([check], { cwd, env });
+  assert.equal(result.ok, true, result.output);
+  assert.match(result.output, /PR size: 301 production lines/);
   const missing = selectChecks(cwd, [], "origin/main", false);
   assert.ok(!missing.checks.some(c => c.name === "Fork size"));
   assert.ok(missing.skipped.some(reason => /Fork size.*upstream\/main/.test(reason)));

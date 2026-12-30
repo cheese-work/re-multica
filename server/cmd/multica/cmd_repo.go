@@ -41,6 +41,13 @@ var repoAddCmd = &cobra.Command{
 	RunE: runRepoAdd,
 }
 
+var repoProposeAddCmd = &cobra.Command{
+	Use:   "propose-add <url>",
+	Short: "Propose adding a repository from the current agent run",
+	Args:  exactArgs(1),
+	RunE:  runRepoProposeAdd,
+}
+
 var repoRemoveCmd = &cobra.Command{
 	Use:     "remove [url]...",
 	Aliases: []string{"rm"},
@@ -88,6 +95,13 @@ func init() {
 	repoCheckoutCmd.Flags().BoolVar(&repoCheckoutFresh, "fresh", false, "discard an existing checkout's uncommitted changes and untracked files and start over on a new branch from the latest default branch (or --ref); commits stay on the old branch")
 	repoCheckoutCmd.Flags().StringSliceVar(&repoCheckoutSparsePaths, "sparse-paths", nil, "repository-relative directories to materialize with cone-mode sparse checkout (comma-separated or repeated)")
 	repoCheckoutCmd.Flags().BoolVar(&repoCheckoutNoSparse, "no-sparse", false, "force a full checkout, ignoring any project or workspace default sparse paths")
+
+	repoProposeAddCmd.Flags().String("reason", "", "Why the workspace needs the repository")
+	repoProposeAddCmd.Flags().String("description", "", "Optional repository description")
+	repoProposeAddCmd.Flags().StringSlice("sparse-paths", nil, "Optional default sparse-checkout directories")
+	repoProposeAddCmd.Flags().String("request-key", "", "Optional retry key for this run")
+	_ = repoProposeAddCmd.MarkFlagRequired("reason")
+	repoCmd.AddCommand(repoProposeAddCmd)
 
 	repoCmd.AddCommand(repoListCmd)
 	repoCmd.AddCommand(repoAddCmd)
@@ -335,6 +349,29 @@ func runRepoAdd(cmd *cobra.Command, args []string) error {
 	}
 	cli.PrintTable(os.Stdout, []string{"ACTION", "URL", "DESCRIPTION"}, rows)
 	return nil
+}
+
+func runRepoProposeAdd(cmd *cobra.Command, args []string) error {
+	client, workspaceID, err := repoCommandClient(cmd)
+	if err != nil {
+		return err
+	}
+	reason, _ := cmd.Flags().GetString("reason")
+	key, _ := cmd.Flags().GetString("request-key")
+	description, _ := cmd.Flags().GetString("description")
+	sparsePaths, _ := cmd.Flags().GetStringSlice("sparse-paths")
+	input := struct {
+		workspaceRepo
+		Reason     string `json:"reason"`
+		RequestKey string `json:"request_key,omitempty"`
+	}{workspaceRepo{URL: args[0], Description: description, SparsePaths: sparsePaths}, reason, key}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	var proposal json.RawMessage
+	if err := client.PostJSON(ctx, "/api/workspaces/"+workspaceID+"/repo-add-proposals", input, &proposal); err != nil {
+		return fmt.Errorf("propose repository addition: %w", err)
+	}
+	return cli.PrintJSON(cmd.OutOrStdout(), proposal)
 }
 
 func runRepoRemove(cmd *cobra.Command, args []string) error {

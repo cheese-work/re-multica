@@ -116,7 +116,10 @@ function missingFeatureCoverage(ledgerPath, base, text, entries, { title, body }
   const ids = new Set([...fileIds, ...rowIds]);
   const description = (body ?? "").replace(/<!--[\s\S]*?-->/g, "");
   const references = description.matchAll(/^Fork-Feature:[ \t]+(?:`([\w-]+)`|([\w-]+))[ \t]*\r?$/gm);
-  if ([...references].some(([, quoted, plain]) => ids.has(quoted ?? plain))) return [];
+  if ([...references].some(([, quoted, plain]) => ids.has(quoted ?? plain))) {
+    if (isChecked(description.match(/^Upstream checked:[ \t]+(.*)$/m)?.[1]?.trim() ?? "")) return [];
+    return ["Add this standalone PR description line: Upstream checked: <40-char upstream sha> <YYYY-MM-DD>; nearest: <link | none (searched: terms)>; lacks: <text>"];
+  }
 
   return ["This product feature needs a fork ledger entry. Add or update an entry under fork-features/, or put Fork-Feature: <entry-id> on its own line in the PR description."];
 }
@@ -241,11 +244,11 @@ export function checkLedger(text, entries = [], touched = new Set()) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values, positionals } = parseArgs({
-    options: { base: { type: "string" }, upstream: { type: "string" }, "pr-event": { type: "string" } },
+    options: { base: { type: "string" }, upstream: { type: "string" }, "pr-event": { type: "string" }, "pr-env": { type: "boolean" } },
     allowPositionals: true,
   });
-  if (values["pr-event"] && !values.base) {
-    console.error("--pr-event requires --base");
+  if ((values["pr-event"] || values["pr-env"]) && !values.base) {
+    console.error("--pr-event and --pr-env require --base");
     process.exit(1);
   }
   const path = positionals[0] ?? fileURLToPath(new URL("../FORK-FEATURES.md", import.meta.url));
@@ -263,6 +266,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const { pull_request: pr } = JSON.parse(readFileSync(eventPath, "utf8"));
     errors.push(...missingFeatureCoverage(path, values.base, text, entries, pr));
   } else if (values.base) {
+    if (values["pr-env"]) {
+      errors.push(...missingFeatureCoverage(path, values.base, text, entries, { title: process.env.PR_TITLE ?? "", body: process.env.PR_BODY }));
+    }
     errors.push(...mergedButPlanned(path, values.base));
     if (values.upstream) errors.push(...unrecordedFolders(path, values.base, values.upstream));
   }

@@ -46,7 +46,7 @@ ORDER BY t.created_at, t.id;
 
 -- name: LockWorkspaceForCapacitySpill :one
 SELECT id FROM workspace
-WHERE id = $1 AND settings->'runtime_capacity_spill_enabled' = 'true'::jsonb
+WHERE id = $1 AND NOT stopped AND settings->'runtime_capacity_spill_enabled' = 'true'::jsonb
 FOR NO KEY UPDATE;
 
 -- name: LockCapacitySpillRuntimes :many

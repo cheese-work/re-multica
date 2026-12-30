@@ -99,20 +99,27 @@ type AgentBuilderDraft struct {
 }
 
 type AgentConfigProposal struct {
-	ID               pgtype.UUID        `json:"id"`
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	TargetAgentID    pgtype.UUID        `json:"target_agent_id"`
-	RequesterAgentID pgtype.UUID        `json:"requester_agent_id"`
-	TaskID           pgtype.UUID        `json:"task_id"`
-	SourceKind       string             `json:"source_kind"`
-	SourceID         pgtype.UUID        `json:"source_id"`
-	RequestKey       string             `json:"request_key"`
-	InputDigest      string             `json:"input_digest"`
-	Changes          []byte             `json:"changes"`
-	Reason           string             `json:"reason"`
-	BeforeHash       string             `json:"before_hash"`
-	Status           string             `json:"status"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	TargetAgentID      pgtype.UUID        `json:"target_agent_id"`
+	RequesterAgentID   pgtype.UUID        `json:"requester_agent_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	SourceKind         string             `json:"source_kind"`
+	SourceID           pgtype.UUID        `json:"source_id"`
+	RequestKey         string             `json:"request_key"`
+	InputDigest        string             `json:"input_digest"`
+	Changes            []byte             `json:"changes"`
+	Reason             string             `json:"reason"`
+	BeforeHash         string             `json:"before_hash"`
+	Status             string             `json:"status"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	Operation          pgtype.Text        `json:"operation"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	ApprovalGeneration pgtype.Text        `json:"approval_generation"`
+	AppliedBy          pgtype.UUID        `json:"applied_by"`
+	AppliedAt          pgtype.Timestamptz `json:"applied_at"`
+	ApprovedBy         pgtype.UUID        `json:"approved_by"`
+	ApprovalPeriodID   pgtype.UUID        `json:"approval_period_id"`
 }
 
 // Allow-list of who may invoke a public_to agent (MUL-3963). One row per (agent, target_type, target); targets stack and canInvokeAgent OR-matches. workspace rows store the agent workspace_id in target_id; member rows store the user id; team rows are reserved and inert in V1. Rows only matter when agent.permission_mode = public_to. No DB foreign keys: agent_id / created_by / member target_id relationships are maintained in the application layer (see migration comment).
@@ -204,6 +211,7 @@ type AgentRuntimePoolMember struct {
 	AuthorizedBy     pgtype.UUID        `json:"authorized_by"`
 	Healthy          bool               `json:"healthy"`
 	HealthChangedAt  pgtype.Timestamptz `json:"health_changed_at"`
+	ApprovalID       pgtype.UUID        `json:"approval_id"`
 }
 
 type AgentSkill struct {
@@ -297,6 +305,11 @@ type AgentTaskQueue struct {
 	PilotRuntimeID             pgtype.UUID        `json:"pilot_runtime_id"`
 	PilotGeneration            pgtype.Int8        `json:"pilot_generation"`
 	PilotModel                 pgtype.Text        `json:"pilot_model"`
+	ClaimedProjectID           pgtype.UUID        `json:"claimed_project_id"`
+	IssueProjectCaptured       bool               `json:"issue_project_captured"`
+	RunProjectID               pgtype.UUID        `json:"run_project_id"`
+	FirstHumanID               pgtype.UUID        `json:"first_human_id"`
+	RunProjectResolved         bool               `json:"run_project_resolved"`
 	CapacitySpillFromRuntimeID pgtype.UUID        `json:"capacity_spill_from_runtime_id"`
 	CapacitySpilledAt          pgtype.Timestamptz `json:"capacity_spilled_at"`
 }
@@ -1643,6 +1656,12 @@ type IssueProperty struct {
 	Icon        string             `json:"icon"`
 }
 
+type IssueProviderRefusal struct {
+	IssueID    pgtype.UUID        `json:"issue_id"`
+	TaskID     pgtype.UUID        `json:"task_id"`
+	ReleasedAt pgtype.Timestamptz `json:"released_at"`
+}
+
 type IssuePullRequest struct {
 	IssueID       pgtype.UUID        `json:"issue_id"`
 	PullRequestID pgtype.UUID        `json:"pull_request_id"`
@@ -1972,6 +1991,21 @@ type MaintenanceJob struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+}
+
+type ManagedGithubGrant struct {
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	ProjectID          pgtype.UUID        `json:"project_id"`
+	RuntimeID          pgtype.UUID        `json:"runtime_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	Principals         []pgtype.UUID      `json:"principals"`
+	SealedToken        []byte             `json:"sealed_token"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	PendingRevoke      bool               `json:"pending_revoke"`
+	RevocationNotified bool               `json:"revocation_notified"`
+	NextAttemptAt      pgtype.Timestamptz `json:"next_attempt_at"`
 }
 
 type McpCallLog struct {
@@ -2893,13 +2927,14 @@ type UserPasskey struct {
 }
 
 type UserPasskeyCeremony struct {
-	ID             pgtype.UUID        `json:"id"`
-	UserID         pgtype.UUID        `json:"user_id"`
-	Purpose        string             `json:"purpose"`
-	LoginTokenHash pgtype.Text        `json:"login_token_hash"`
-	Session        []byte             `json:"session"`
-	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ID                  pgtype.UUID        `json:"id"`
+	UserID              pgtype.UUID        `json:"user_id"`
+	Purpose             string             `json:"purpose"`
+	LoginTokenHash      pgtype.Text        `json:"login_token_hash"`
+	Session             []byte             `json:"session"`
+	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	ConfirmationBinding pgtype.Text        `json:"confirmation_binding"`
 }
 
 type UserRecoveryCode struct {
@@ -3087,6 +3122,8 @@ type Workspace struct {
 	// When TRUE, an agent run that resolves to no precise accountable human (would be owner_fallback) is refused at enqueue instead of degrading to the agent owner (MUL-4302 §3.5). Default FALSE = owner_fallback. Never affects authorization (originator_user_id).
 	AttributionFailClosed bool               `json:"attribution_fail_closed"`
 	DeletionPendingAt     pgtype.Timestamptz `json:"deletion_pending_at"`
+	Stopped               bool               `json:"stopped"`
+	StopRevision          int64              `json:"stop_revision"`
 }
 
 type WorkspaceAppSetting struct {

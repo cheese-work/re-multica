@@ -159,7 +159,7 @@ func enableCapacitySpill(f *fallbackFixture) {
 }
 
 func TestCapacitySpillSkipsUnsafeRuns(t *testing.T) {
-	for _, name := range []string{"disabled", "both full", "invalid limit", "partial report", "expired report", "failed query", "saved session", "saved folder", "manual hold", "unlisted peer"} {
+	for _, name := range []string{"disabled", "workspace stopped", "both full", "invalid limit", "partial report", "expired report", "failed query", "saved session", "saved folder", "manual hold", "unlisted peer"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFallbackFixture(t, true)
 			if name != "disabled" {
@@ -169,6 +169,8 @@ func TestCapacitySpillSkipsUnsafeRuns(t *testing.T) {
 			}
 			cols := testutil.Cols{}
 			switch name {
+			case "workspace stopped":
+				f.exec(`UPDATE workspace SET stopped = true WHERE id = $1`, f.fx.WorkspaceID)
 			case "failed query":
 				// The existing order query rejects malformed provider hold metadata.
 				f.exec(`UPDATE agent_runtime SET metadata = '{"provider_hold_since":"invalid"}' WHERE id = $1`, f.runtimes[1])

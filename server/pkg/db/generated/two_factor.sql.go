@@ -181,23 +181,25 @@ func (q *Queries) CreateLoginChallenge(ctx context.Context, arg CreateLoginChall
 }
 
 const createPasskeyCeremony = `-- name: CreatePasskeyCeremony :one
-INSERT INTO user_passkey_ceremony (user_id, purpose, login_token_hash, session, expires_at)
+INSERT INTO user_passkey_ceremony (user_id, purpose, login_token_hash, confirmation_binding, session, expires_at)
 VALUES (
     $1,
     $2,
     $3,
     $4,
-    now() + make_interval(secs => $5::double precision)
+    $5,
+    now() + make_interval(secs => $6::double precision)
 )
 RETURNING id
 `
 
 type CreatePasskeyCeremonyParams struct {
-	UserID         pgtype.UUID `json:"user_id"`
-	Purpose        string      `json:"purpose"`
-	LoginTokenHash pgtype.Text `json:"login_token_hash"`
-	Session        []byte      `json:"session"`
-	TtlSeconds     float64     `json:"ttl_seconds"`
+	UserID              pgtype.UUID `json:"user_id"`
+	Purpose             string      `json:"purpose"`
+	LoginTokenHash      pgtype.Text `json:"login_token_hash"`
+	ConfirmationBinding pgtype.Text `json:"confirmation_binding"`
+	Session             []byte      `json:"session"`
+	TtlSeconds          float64     `json:"ttl_seconds"`
 }
 
 // user_id is NULL for a direct_sign_in ceremony, and only for that one.
@@ -206,6 +208,7 @@ func (q *Queries) CreatePasskeyCeremony(ctx context.Context, arg CreatePasskeyCe
 		arg.UserID,
 		arg.Purpose,
 		arg.LoginTokenHash,
+		arg.ConfirmationBinding,
 		arg.Session,
 		arg.TtlSeconds,
 	)
@@ -687,20 +690,27 @@ WHERE user_id = $1
   AND (
     expires_at <= now()
     OR (purpose = $2
-        AND login_token_hash IS NOT DISTINCT FROM $3)
+        AND login_token_hash IS NOT DISTINCT FROM $3
+        AND confirmation_binding IS NOT DISTINCT FROM $4)
   )
 `
 
 type ReplacePasskeyCeremoniesParams struct {
-	UserID         pgtype.UUID `json:"user_id"`
-	Purpose        string      `json:"purpose"`
-	LoginTokenHash pgtype.Text `json:"login_token_hash"`
+	UserID              pgtype.UUID `json:"user_id"`
+	Purpose             string      `json:"purpose"`
+	LoginTokenHash      pgtype.Text `json:"login_token_hash"`
+	ConfirmationBinding pgtype.Text `json:"confirmation_binding"`
 }
 
 // Run before starting a ceremony: drops the one it replaces (same account,
 // purpose and pending sign-in) and the account's expired ones.
 func (q *Queries) ReplacePasskeyCeremonies(ctx context.Context, arg ReplacePasskeyCeremoniesParams) error {
-	_, err := q.db.Exec(ctx, replacePasskeyCeremonies, arg.UserID, arg.Purpose, arg.LoginTokenHash)
+	_, err := q.db.Exec(ctx, replacePasskeyCeremonies,
+		arg.UserID,
+		arg.Purpose,
+		arg.LoginTokenHash,
+		arg.ConfirmationBinding,
+	)
 	return err
 }
 
@@ -732,7 +742,7 @@ WHERE id = $1
   AND user_id IS NULL
   AND purpose = 'direct_sign_in'
   AND expires_at > now()
-RETURNING id, user_id, purpose, login_token_hash, session, expires_at, created_at
+RETURNING id, user_id, purpose, login_token_hash, session, expires_at, created_at, confirmation_binding
 `
 
 // A ceremony started from the sign-in page belongs to no account, so it is
@@ -748,6 +758,7 @@ func (q *Queries) TakeDirectSignInPasskeyCeremony(ctx context.Context, id pgtype
 		&i.Session,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.ConfirmationBinding,
 	)
 	return i, err
 }
@@ -758,15 +769,17 @@ WHERE id = $1
   AND user_id = $2
   AND purpose = $3
   AND login_token_hash IS NOT DISTINCT FROM $4
+  AND confirmation_binding IS NOT DISTINCT FROM $5
   AND expires_at > now()
-RETURNING id, user_id, purpose, login_token_hash, session, expires_at, created_at
+RETURNING id, user_id, purpose, login_token_hash, session, expires_at, created_at, confirmation_binding
 `
 
 type TakePasskeyCeremonyParams struct {
-	ID             pgtype.UUID `json:"id"`
-	UserID         pgtype.UUID `json:"user_id"`
-	Purpose        string      `json:"purpose"`
-	LoginTokenHash pgtype.Text `json:"login_token_hash"`
+	ID                  pgtype.UUID `json:"id"`
+	UserID              pgtype.UUID `json:"user_id"`
+	Purpose             string      `json:"purpose"`
+	LoginTokenHash      pgtype.Text `json:"login_token_hash"`
+	ConfirmationBinding pgtype.Text `json:"confirmation_binding"`
 }
 
 // Single use: the request that deletes the row is the one that gets to answer
@@ -778,6 +791,7 @@ func (q *Queries) TakePasskeyCeremony(ctx context.Context, arg TakePasskeyCeremo
 		arg.UserID,
 		arg.Purpose,
 		arg.LoginTokenHash,
+		arg.ConfirmationBinding,
 	)
 	var i UserPasskeyCeremony
 	err := row.Scan(
@@ -788,6 +802,7 @@ func (q *Queries) TakePasskeyCeremony(ctx context.Context, arg TakePasskeyCeremo
 		&i.Session,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.ConfirmationBinding,
 	)
 	return i, err
 }
