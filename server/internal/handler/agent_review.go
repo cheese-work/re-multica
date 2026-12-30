@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
@@ -236,6 +237,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 		return out, err
 	}
 	authors := make([]string, 0, len(commits))
+	authoredAt := make([]pgtype.Timestamptz, 0, len(commits))
 	var proofErr error
 	read := func(ctx context.Context, suffix string, data any) error {
 		if proofErr == nil {
@@ -255,6 +257,8 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 			}
 		}
 		authors = append(authors, name)
+		date := commit.Commit.Author.Date
+		authoredAt = append(authoredAt, pgtype.Timestamptz{Time: date, Valid: !date.IsZero()})
 	}
 	if proofErr != nil {
 		return out, proofErr
@@ -276,24 +280,25 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	for _, f := range files {
 		out.Files = append(out.Files, f.Filename, f.Previous)
 	}
-	// Only an unambiguous managed name with a started run on a linked issue
-	// supplies author labs. Canonical names also enforce the self-review check.
-	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors})
-	ran := map[string][]string{}
-	canonical := map[string]string{}
+	// Resolve each commit independently. One matched commit cannot supply
+	// evidence for another, even when the author names are identical.
+	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{
+		PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors, AuthoredAt: authoredAt,
+	})
+	canonical := slices.Clone(authors)
+	labs := make([][]string, len(authors))
 	for _, row := range rows {
-		canonical[row.Author] = row.CanonicalAuthor
-		ran[row.Author] = append(ran[row.Author], agentreview.LabForProvider(row.Provider))
+		index := row.CommitIndex - 1 // SQL ordinality is one-based.
+		canonical[index] = row.CanonicalAuthor
+		labs[index] = append(labs[index], agentreview.LabForProvider(row.Provider))
 	}
-	for _, author := range authors {
-		name, matched := canonical[author]
-		if !matched {
-			out.AuthorNames = append(out.AuthorNames, author)
+	out.AuthorNames = canonical
+	for _, commitLabs := range labs {
+		if len(commitLabs) == 0 {
 			out.AuthorLabs = append(out.AuthorLabs, "")
 			continue
 		}
-		out.AuthorNames = append(out.AuthorNames, name)
-		out.AuthorLabs = append(out.AuthorLabs, ran[author]...)
+		out.AuthorLabs = append(out.AuthorLabs, commitLabs...)
 	}
 	return out, err
 }

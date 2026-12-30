@@ -14,12 +14,12 @@ import (
 )
 
 // Author pushed on Codex, that run then failed, a later Claude run completed.
-func TestAgentReviewCountsEveryStartedAuthorRun(t *testing.T) {
+func TestAgentReviewCountsEveryOverlappingAuthorRun(t *testing.T) {
 	for _, st := range []string{"completed", "failed", "cancelled"} {
 		t.Run(st, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")
 			rt := dbfx.Runtime(t, "probe-"+f.repo+st, testutil.Cols{"provider": "codex"})
-			dbfx.Task(t, f.authorID, testutil.Cols{"status": st, "started_at": time.Now(), "issue_id": f.issueID, "runtime_id": rt,
+			dbfx.Task(t, f.authorID, testutil.Cols{"status": st, "started_at": reviewCommitTime.Add(-time.Second), "completed_at": reviewCommitTime.Add(time.Second), "issue_id": f.issueID, "runtime_id": rt,
 				"originator_user_id": testUserID, "accountable_user_id": testUserID})
 			out := f.recordPass(t, reviewHeadH, reviewBaseB)
 			t.Logf("author codex run %s + claude completed, reviewer codex -> %s %s", st, out.State, out.Description)
@@ -164,9 +164,69 @@ func TestAgentReviewNewPassIsPostedAgain(t *testing.T) {
 
 func TestAgentReviewDeletedRuntimeIsUnknownLab(t *testing.T) {
 	f := newAgentReviewFixture(t, "codex")
-	dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": time.Now(), "issue_id": f.issueID, "runtime_id": uuid.NewString(),
+	dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": reviewCommitTime.Add(-time.Second), "completed_at": reviewCommitTime.Add(time.Second), "issue_id": f.issueID, "runtime_id": uuid.NewString(),
 		"originator_user_id": testUserID, "accountable_user_id": testUserID})
 	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State == "success" {
 		t.Fatalf("author run with a deleted runtime approved: %s", out.Description)
+	}
+}
+
+func TestAgentReviewAuthorCommitWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name, reviewer, state, description string
+		start, end                         time.Duration
+	}{
+		{"historical same-lab run", "codex", "success", "PASS by openai", -8 * 24 * time.Hour, -7 * 24 * time.Hour},
+		{"later same-lab run", "codex", "success", "PASS by openai", time.Minute, 2 * time.Minute},
+		{"same-second run start", "codex", "failure", "openai also authored", 500 * time.Millisecond, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixture(t, tc.reviewer)
+			dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": reviewCommitTime.Add(tc.start),
+				"completed_at": reviewCommitTime.Add(tc.end), "issue_id": f.issueID, "runtime_id": f.reviewerRuntime,
+				"originator_user_id": testUserID, "accountable_user_id": testUserID})
+			f.recordPass(t, reviewHeadH, reviewBaseB)
+			wantReviewStatus(t, f.gh.last(t), reviewHeadH, tc.state, tc.description)
+		})
+	}
+}
+
+func TestAgentReviewRequiresEvidenceForEveryCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		authoredAt time.Time
+	}{
+		{"another commit outside all runs", reviewCommitTime.Add(time.Hour)},
+		{"missing author date", time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixture(t, "codex")
+			f.gh.set(func(g *fakeReviewGitHub) {
+				name := f.authorName + " (Multica)"
+				g.commits = []any{reviewAuthorCommit(name, reviewCommitTime), reviewAuthorCommit(name, tc.authoredAt)}
+			})
+			f.recordPass(t, reviewHeadH, reviewBaseB)
+			wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "lab unknown")
+		})
+	}
+}
+
+func TestAgentReviewChildOnlyLink(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, description string
+		linkParent               bool
+	}{
+		{"direct parent", "success", "PASS by openai", true},
+		{"unrelated issue", "failure", "lab unknown", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixture(t, "codex")
+			dbfx.Exec(t, `UPDATE agent_task_queue SET issue_id = $1 WHERE id = $2`, f.otherIssue, f.authorTaskID)
+			if tc.linkParent {
+				dbfx.Exec(t, `UPDATE issue SET parent_issue_id = $1 WHERE id = $2`, f.otherIssue, f.issueID)
+			}
+			f.recordPass(t, reviewHeadH, reviewBaseB)
+			wantReviewStatus(t, f.gh.last(t), reviewHeadH, tc.state, tc.description)
+		})
 	}
 }

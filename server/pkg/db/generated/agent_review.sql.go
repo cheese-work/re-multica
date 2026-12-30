@@ -120,37 +120,60 @@ func (q *Queries) ListAgentReviewRetries(ctx context.Context) ([]GithubPullReque
 }
 
 const listPullRequestAuthorProviders = `-- name: ListPullRequestAuthorProviders :many
-WITH names AS (
-    SELECT input.author, a.id, (a.name || ' (Multica)')::text AS canonical_author,
-        count(*) OVER (PARTITION BY input.author) AS matches
-    FROM (SELECT DISTINCT unnest($3::text[]) AS author) input
+WITH linked_issues AS (
+    SELECT i.id, i.parent_issue_id
+    FROM issue_pull_request l
+    JOIN issue i ON i.id = l.issue_id AND i.workspace_id = $2
+    WHERE l.pull_request_id = $1
+), author_issues AS (
+    SELECT id FROM linked_issues
+    UNION
+    SELECT p.id FROM linked_issues l
+    JOIN issue p ON p.id = l.parent_issue_id AND p.workspace_id = $2
+), names AS (
+    SELECT input.commit_index, ($3::timestamptz[])[input.commit_index::int] AS authored_at, a.id,
+        (a.name || ' (Multica)')::text AS canonical_author,
+        count(*) OVER (PARTITION BY input.commit_index) AS matches
+    FROM unnest($4::text[]) WITH ORDINALITY AS input(author, commit_index)
     JOIN agent a ON a.workspace_id = $2
         AND (input.author = a.name || ' (Multica)'
             OR (length(input.author) > length(a.name) + length(' () (Multica)')
                 AND right(input.author, length(a.name) + length(' () (Multica)')) = ' (' || a.name || ') (Multica)'))
 )
-SELECT DISTINCT n.author::text AS author, n.canonical_author, COALESCE(r.provider, '')::text AS provider
+SELECT DISTINCT n.commit_index::bigint AS commit_index, n.canonical_author,
+    -- A non-running task with no end time cannot establish a lab.
+    CASE WHEN t.completed_at IS NOT NULL OR t.status = 'running'
+         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider
 FROM names n
-JOIN agent_task_queue t ON t.agent_id = n.id AND t.started_at IS NOT NULL
-JOIN issue_pull_request l ON l.issue_id = t.issue_id AND l.pull_request_id = $1
+JOIN agent_task_queue t ON t.agent_id = n.id
+    AND t.issue_id IN (SELECT id FROM author_issues)
+    -- Git records whole seconds. A start later within the same second may match.
+    AND t.started_at < n.authored_at + interval '1 second'
+    AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE n.matches = 1
+WHERE n.matches = 1 AND n.authored_at <= now()
 `
 
 type ListPullRequestAuthorProvidersParams struct {
-	PullRequestID pgtype.UUID `json:"pull_request_id"`
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	Authors       []string    `json:"authors"`
+	PullRequestID pgtype.UUID          `json:"pull_request_id"`
+	WorkspaceID   pgtype.UUID          `json:"workspace_id"`
+	AuthoredAt    []pgtype.Timestamptz `json:"authored_at"`
+	Authors       []string             `json:"authors"`
 }
 
 type ListPullRequestAuthorProvidersRow struct {
-	Author          string `json:"author"`
+	CommitIndex     int64  `json:"commit_index"`
 	CanonicalAuthor string `json:"canonical_author"`
 	Provider        string `json:"provider"`
 }
 
 func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPullRequestAuthorProvidersParams) ([]ListPullRequestAuthorProvidersRow, error) {
-	rows, err := q.db.Query(ctx, listPullRequestAuthorProviders, arg.PullRequestID, arg.WorkspaceID, arg.Authors)
+	rows, err := q.db.Query(ctx, listPullRequestAuthorProviders,
+		arg.PullRequestID,
+		arg.WorkspaceID,
+		arg.AuthoredAt,
+		arg.Authors,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +181,7 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 	items := []ListPullRequestAuthorProvidersRow{}
 	for rows.Next() {
 		var i ListPullRequestAuthorProvidersRow
-		if err := rows.Scan(&i.Author, &i.CanonicalAuthor, &i.Provider); err != nil {
+		if err := rows.Scan(&i.CommitIndex, &i.CanonicalAuthor, &i.Provider); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

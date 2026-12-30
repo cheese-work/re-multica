@@ -36,6 +36,16 @@ const (
 	reviewBaseC  = "cccccccccccccccccccccccccccccccccccccccc"
 )
 
+var reviewCommitTime = time.Date(2025, time.January, 2, 12, 0, 0, 0, time.UTC)
+
+func reviewAuthorCommit(name string, authoredAt time.Time) map[string]any {
+	author := map[string]any{"name": name}
+	if !authoredAt.IsZero() {
+		author["date"] = authoredAt
+	}
+	return map[string]any{"commit": map[string]any{"author": author}}
+}
+
 type postedReviewStatus struct{ SHA, State, Context, Description string }
 
 // AgentReviewPassResponse is the PASS endpoint's reply.
@@ -150,7 +160,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		defer g.mu.Unlock()
 		out := []any{}
 		for _, a := range g.authors {
-			out = append(out, map[string]any{"commit": map[string]any{"author": map[string]string{"name": a}}})
+			out = append(out, reviewAuthorCommit(a, reviewCommitTime))
 		}
 		if g.commits != nil {
 			out = g.commits
@@ -247,7 +257,8 @@ func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFix
 	f.otherIssue = dbfx.Issue(t, "agent review other "+suffix)
 	f.taskID = dbfx.Task(t, f.reviewerID, testutil.Cols{"status": "running", "issue_id": f.issueID, "runtime_id": f.reviewerRuntime,
 		"originator_user_id": testUserID, "accountable_user_id": testUserID})
-	f.authorTaskID = dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": time.Now(), "issue_id": f.issueID, "runtime_id": authorRuntime,
+	f.authorTaskID = dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": reviewCommitTime.Add(-time.Minute), "completed_at": reviewCommitTime.Add(time.Minute),
+		"issue_id": f.issueID, "runtime_id": authorRuntime,
 		"originator_user_id": testUserID, "accountable_user_id": testUserID})
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{WorkspaceID: parseUUID(testWorkspaceID),
 		InstallationID: f.installationID, AccountLogin: "acme-" + suffix, AccountType: "Organization"}); err != nil {
@@ -777,7 +788,7 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 			}
 			f.gh.set(func(g *fakeReviewGitHub) {
 				g.commits = []any{
-					map[string]any{"commit": map[string]any{"author": map[string]string{"name": f.authorName + " (Multica)"}}},
+					reviewAuthorCommit(f.authorName+" (Multica)", reviewCommitTime),
 					map[string]any{
 						"sha": reviewHeadH, "author": map[string]string{"login": "acme-app[bot]", "type": "Bot"},
 						"committer": map[string]string{"login": "web-flow"},
