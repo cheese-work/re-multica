@@ -1478,7 +1478,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		r = r.WithContext(deadlineCtx)
 	}
-	r = h.withListBlockerViewer(r)
+	r = h.withListBlockerViewer(withRequestReads(r))
 	ctx := r.Context()
 	workspaceID := h.resolveWorkspaceID(r)
 
@@ -1656,6 +1656,10 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 			"results", len(results))
 		payload["comments_incomplete"] = true
 	}
+	observeProject := h.runRoomProjectObserver(r, workspaceID)
+	for _, result := range results {
+		observeProject(result.issue.ProjectID)
+	}
 	writeJSON(w, http.StatusOK, payload)
 }
 
@@ -1666,7 +1670,6 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 // as ListIssues' query parameters; the handler rebuilds the query string and
 // delegates, so the two transports cannot drift.
 func (h *Handler) QueryIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withListBlockerViewer(r)
 	var params map[string]string
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&params); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1681,7 +1684,7 @@ func (h *Handler) QueryIssues(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withListBlockerViewer(r)
+	r = h.withListBlockerViewer(withRequestReads(withRunRoomReadOnly(r)))
 	ctx := r.Context()
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -2145,6 +2148,13 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 	var issuesPayload any = resp
 	if len(fields) > 0 {
 		issuesPayload = projectIssueListPayloads(resp, fields)
+	}
+	observeProject := h.runRoomProjectObserver(r, workspaceID)
+	if projectFilter.Valid && hidden.CanSeeProject(projectFilter) {
+		observeProject(projectFilter)
+	}
+	for _, issue := range issues {
+		observeProject(issue.ProjectID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
@@ -5564,7 +5574,6 @@ type BatchUpdateIssuesRequest struct {
 }
 
 func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
 	r = h.withWakeupActor(r)
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -5577,6 +5586,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if req.DryRun {
+		r = withRequestReads(withRunRoomReadOnly(r))
+	}
+	r = h.withBlockerViewer(r)
 	// See UpdateIssue: a failed write here is only logged and skipped.
 	req.Updates.Title = sanitizeNullBytesPtr(req.Updates.Title)
 	req.Updates.Description = sanitizeNullBytesPtr(req.Updates.Description)
@@ -5684,6 +5697,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBatchTriageLocks(w, r, wsUUID, req.IssueIDs, rawUpdates) {
 		return
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
+	if !ok {
+		return
+	}
 	// The batch shares one project_id, so it is checked once here rather than
 	// per issue, and rejected instead of skipped like the per-item guards in
 	// the loop: a foreign project invalidates the whole request.
@@ -5707,7 +5724,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "project not found in this workspace")
 			return
 		}
-		if !h.requireProjectVisible(w, r, uuidToString(wsUUID), projectUUID, http.StatusBadRequest, "project not found in this workspace") {
+		if !hidden.CanSeeProject(projectUUID) {
+			writeError(w, http.StatusBadRequest, "project not found in this workspace")
 			return
 		}
 		if project.ArchivedAt.Valid {
@@ -5741,10 +5759,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	// once after the loop against the final state (MUL-4155), not per child
 	// against a mid-batch snapshot.
 	var changedParents []pgtype.UUID
-	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
-	if !ok {
-		return
-	}
+	observeProject := h.runRoomProjectObserver(r, workspaceID)
 	seen := make(map[pgtype.UUID]bool, len(req.IssueIDs))
 	for _, issueID := range req.IssueIDs {
 		issueUUID, err := util.ParseUUID(issueID)
@@ -5958,6 +5973,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 			}
+			observeProject(prevIssue.ProjectID)
+			observeProject(params.ProjectID)
 			results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeWouldUpdate})
 			continue
 		}
@@ -6040,6 +6057,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		observeProject(prevIssue.ProjectID)
+		observeProject(issue.ProjectID)
 		actorType, actorID := h.resolveActor(r, userID, workspaceID)
 		var runOutcome *IssueRunOutcome
 		if hasFieldUpdate {
