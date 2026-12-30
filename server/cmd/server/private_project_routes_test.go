@@ -180,6 +180,9 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 	}},
 	"POST /api/workspaces/{id}/confirmations/{proposalId}/passkey-begin": {ownerOnly: true},
 	"POST /api/workspaces/{id}/confirmations/{proposalId}/apply":         {ownerOnly: true},
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/decline": {ownerOnly: true, params: map[string]privateRouteResolver{
+		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
+	}},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},

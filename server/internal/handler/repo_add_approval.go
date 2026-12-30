@@ -108,7 +108,7 @@ func repoApprovalScope(p db.AgentConfigProposal, sessionID string, period twoFac
 func reviewRepoAddSource(w http.ResponseWriter, r *http.Request, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, member db.Member, lockAccess bool, notFound string) (db.AgentTaskQueue, bool) {
 	ctx := r.Context()
 	task, err := q.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{ID: p.TaskID, WorkspaceID: p.WorkspaceID})
-	if err != nil || task.AgentID != p.RequesterAgentID || task.DocID.Valid || task.Status == "cancelled" {
+	if err != nil || task.AgentID != p.RequesterAgentID || task.DocID.Valid || (task.Status == "cancelled" && p.Status != "applied") {
 		writeError(w, http.StatusNotFound, notFound)
 		return db.AgentTaskQueue{}, false
 	}

@@ -68,7 +68,7 @@ func (s *IssueWakeupService) Trigger(ctx context.Context, issueID, id, member, r
 	if err != nil {
 		return err
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return err
 	}
