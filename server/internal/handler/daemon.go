@@ -3148,6 +3148,7 @@ func (h *Handler) finalizeClaimDelivery(
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
+		logUnresolvedRunRoom(ctx, *task)
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)

@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,10 +15,11 @@ import (
 type fakeQuota struct {
 	workspace pgtype.UUID
 	rows      []map[string]any
+	err       error
 }
 
 func (f fakeQuota) AccountQuota(context.Context) (pgtype.UUID, []map[string]any, bool, error) {
-	return f.workspace, f.rows, true, nil
+	return f.workspace, f.rows, true, f.err
 }
 
 // TestBurnGovernorOnlyRecords: a tick records its decision, and admission
@@ -27,7 +31,7 @@ func TestBurnGovernorOnlyRecords(t *testing.T) {
 	t.Cleanup(func() {
 		f.pool.Exec(context.Background(), `DELETE FROM burn_decision WHERE workspace_id = $1`, f.workspaceID)
 	})
-	g := BurnGovernor{Queries: f.svc.Queries, Source: fakeQuota{workspace, []map[string]any{quotaRowAt(1, 90, 0.5, time.Now())}}}
+	g := BurnGovernor{Queries: f.svc.Queries, Source: fakeQuota{workspace: workspace, rows: []map[string]any{quotaRowAt(1, 90, 0.5, time.Now())}}}
 	at := time.Now().Truncate(15 * time.Minute)
 	for range 2 { // the same tick twice records one decision
 		if err := g.Tick(ctx, at); err != nil {
@@ -45,4 +49,59 @@ func TestBurnGovernorOnlyRecords(t *testing.T) {
 		wantReason(t, err, "")
 		wantReason(t, admitWorkspaceRun(ctx, f.svc.Queries, workspace), "")
 	}
+}
+
+func TestBurnGovernorDecisionReplaysFromLog(t *testing.T) {
+	f := newAdmitFixture(t, "{}")
+	ctx := t.Context()
+	workspace := util.MustParseUUID(f.workspaceID)
+	t.Cleanup(func() {
+		f.pool.Exec(context.Background(), `DELETE FROM burn_decision WHERE workspace_id = $1`, f.workspaceID)
+	})
+	f.exec(t, `UPDATE agent SET max_concurrent_tasks = 4 WHERE id = $1`, f.agentID)
+	now := time.Now().UTC()
+	source := &fakeQuota{workspace: workspace, rows: []map[string]any{quotaRowAt(2, 90, 0.5, now)}}
+	g := BurnGovernor{Queries: f.svc.Queries, Source: source}
+	if err := g.Tick(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	check := func(steps int32, urgent, failed bool, reason string) {
+		t.Helper()
+		row, err := f.svc.Queries.GetLatestBurnDecision(ctx, workspace)
+		if err != nil || row.Steps != steps || row.UrgentOnly != urgent {
+			t.Fatalf("decision steps=%d urgent=%v err=%v", row.Steps, row.UrgentOnly, err)
+		}
+		var state BurnState
+		if err := json.Unmarshal(row.Detail, &state); err != nil {
+			t.Fatal(err)
+		}
+		e := state.Evaluation
+		if e == nil || e.ReadFailed != failed || e.Rejected["2/5h"].Reason != reason {
+			t.Fatal("missing rejection evidence")
+		}
+		var pace *float64
+		if row.Pace.Valid {
+			pace = &row.Pace.Float64
+		}
+		if gotSteps, gotUrgent := e.level(pace); int32(gotSteps) != steps || gotUrgent != urgent {
+			t.Fatal("stored inputs did not reproduce the decision")
+		}
+		if strings.Contains(string(row.Detail), "private fixture text") {
+			t.Fatal("private source text reached the log")
+		}
+	}
+	source.err = errors.New("private fixture text")
+	source.rows = []map[string]any{quotaRowAt(2, 10, 0.5, now)}
+	if err := g.Tick(ctx, now.Add(time.Minute)); !errors.Is(err, source.err) {
+		t.Fatal("upstream failure was not returned")
+	}
+	check(1, true, true, "missing_window")
+	source.err = nil
+	source.rows = []map[string]any{
+		{"account_id": int64(2), "window": "5h", "rejection_reason": "no_active_window", "account_name": "private fixture text"},
+	}
+	if err := g.Tick(ctx, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	check(0, false, false, "no_active_window")
 }

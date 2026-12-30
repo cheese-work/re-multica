@@ -399,6 +399,9 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 		!h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "chat session not found") {
 		return db.ChatSession{}, false
 	}
+	if !session.IsProjectMain || !session.ProjectID.Valid {
+		h.observeRunRoom(r, workspaceID, session.ProjectID)
+	}
 	return session, true
 }
 
@@ -2509,6 +2512,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	resp := CancelTaskByUserResponse{
 		AgentTaskResponse: taskToResponse(cancelled.Task, workspaceID),
 	}
+	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp.AgentTaskResponse)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.AgentTaskResponse.Attribution})
 	if cancelled.CancelledChatMessage != nil {
 		h.deleteS3Objects(r.Context(), cancelled.CancelledChatMessage.DeletedAttachmentURLs)
