@@ -6,7 +6,7 @@ import { ConfigApprovalCard } from "./config-approval-card";
 import { SourceApprovalCards } from "./source-approval-cards";
 
 const { get, decide, begin, passkey, receipt, copy, list, viewer } = vi.hoisted(() => ({
-  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), viewer: { role: "owner" },
+  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), viewer: { canApprove: true as boolean | undefined },
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -18,11 +18,8 @@ vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: "owner" } }),
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "workspace" }),
+  useCurrentWorkspace: () => ({ id: "workspace", action_access: { approve_config: viewer.canApprove } }),
   useWorkspacePaths: () => ({ settings: () => "/settings" }),
-}));
-vi.mock("@multica/core/permissions", () => ({
-  useCurrentMember: () => ({ role: viewer.role, userId: "owner" }),
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copy }));
 vi.mock("../auth/passkey", () => ({
@@ -52,11 +49,11 @@ function open(card = <ConfigApprovalCard workspaceId="workspace" proposalId="pro
 
 beforeEach(() => {
   vi.resetAllMocks();
-  viewer.role = "owner";
+  viewer.canApprove = true;
 });
 
-it.each(["admin", "member", "guest"])("does not request approval locations for a %s", async (role) => {
-  viewer.role = role;
+it.each([false, undefined])("does not request approval locations when access is %s", async (access) => {
+  viewer.canApprove = access;
   list.mockResolvedValue([{ id: "proposal", source_id: "comment" }]);
   open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="comment" />);
   await act(async () => {});

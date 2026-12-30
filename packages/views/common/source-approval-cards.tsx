@@ -1,9 +1,7 @@
-"use client";
-
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useCurrentWorkspace } from "@multica/core/paths";
-import { useCurrentMember } from "@multica/core/permissions";
+import { useAuthStore } from "@multica/core/auth";
 import { ConfigApprovalCard } from "./config-approval-card";
 
 type Props = {
@@ -15,17 +13,17 @@ type Props = {
 
 export function SourceApprovalCards(props: Props) {
   const workspace = useCurrentWorkspace();
-  return workspace && <WorkspaceApprovalCards {...props} workspaceId={workspace.id} />;
+  return workspace?.action_access?.approve_config ? <WorkspaceApprovalCards {...props} workspaceId={workspace.id} /> : null;
 }
 
 function WorkspaceApprovalCards({ conversation, conversationId, sourceId, className, workspaceId }: Props & { workspaceId: string }) {
-  const { role, userId } = useCurrentMember(workspaceId);
+  const userId = useAuthStore((state) => state.user?.id);
   const { data } = useQuery({
     queryKey: ["configApprovals", workspaceId, conversation, conversationId, userId],
     queryFn: () => api.configApprovals(workspaceId, conversation, conversationId),
-    enabled: role === "owner" && !!userId, gcTime: 0, retry: false,
+    enabled: !!userId, gcTime: 0, retry: false,
   });
-  const cards = role === "owner" && data?.filter((card) => card.source_id === sourceId);
+  const cards = data?.filter((card) => card.source_id === sourceId);
   return cards && cards.length ? <div className={className}>
     {cards.map(({ id }) => <ConfigApprovalCard key={id} workspaceId={workspaceId} proposalId={id} />)}
   </div> : null;

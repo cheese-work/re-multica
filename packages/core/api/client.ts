@@ -2222,9 +2222,8 @@ export class ApiClient {
   }
 
   async configApprovals(workspaceId: string, source: "issue_id" | "chat_session_id", sourceId: string) {
-    const query = new URLSearchParams([[source, sourceId]]);
-    const raw = await this.fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations?${query}`);
-    return z.array(z.object({ id: z.uuid(), source_id: z.uuid() })).parse(raw ?? []);
+    const path = `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations?${new URLSearchParams([[source, sourceId]])}`;
+    return z.array(z.object({ id: z.uuid(), source_id: z.uuid() })).parse((await this.fetch(path)) ?? []);
   }
 
   async configApproval(workspaceId: string, proposalId: string) {

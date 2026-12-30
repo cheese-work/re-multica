@@ -73,6 +73,14 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 		return testutil.Call(t, endpoint, r.WithContext(ctx))
 	}
 	session := middleware.CredentialSessionBearer
+	for _, user := range []string{owner, admin, member} {
+		var workspaces []WorkspaceResponse
+		call(user, session, testHandler.ListWorkspaces, http.MethodGet, "/", "", nil).Want(http.StatusOK).JSON(&workspaces)
+		index := slices.IndexFunc(workspaces, func(ws WorkspaceResponse) bool { return ws.ID == testWorkspaceID })
+		if index < 0 || workspaces[index].ActionAccess == nil || workspaces[index].ActionAccess.Approve != (user == owner) {
+			t.Fatalf("wrong workspace approval access for %s", user)
+		}
+	}
 	chat := dbfx.ChatSession(t, f.requesterID, testutil.Cols{"creator_id": admin})
 	chatRun, _ := f.chatRun(t, chat, testutil.Cols{"originator_user_id": admin})
 	chatProposal := propose(admin, chatRun, strings.Replace(proposal, "New profile", "Chat profile", 1), http.StatusCreated).Map()["id"].(string)
