@@ -691,10 +691,11 @@ WITH candidates AS (
           OR (
               now() >= pr.pr_updated_at + interval '30 minutes'
               AND pr.snapshot_fetched_at < pr.pr_updated_at + interval '30 minutes'
-              AND EXISTS (
-                  SELECT 1 FROM issue_pull_request link
+              AND (
+                  SELECT true FROM issue_pull_request link
                   JOIN issue i ON i.id = link.issue_id
                   WHERE link.pull_request_id = pr.id AND i.status = 'in_progress'
+                  LIMIT 1
               )
           )
           OR EXISTS (
@@ -754,7 +755,7 @@ type ListStaleUndecidedGitHubPRsRow struct {
 // subquery with a LIMIT is never turned into a join: the probe cannot become
 // that read, and the query cannot be driven from the link side, the plan that
 // fetched every linked PR by primary key, most of them merged or closed
-// (MUL-11199).
+// (MUL-11199). The timeout branch uses a bounded scalar probe for the same reason.
 func (q *Queries) ListStaleUndecidedGitHubPRs(ctx context.Context, arg ListStaleUndecidedGitHubPRsParams) ([]ListStaleUndecidedGitHubPRsRow, error) {
 	rows, err := q.db.Query(ctx, listStaleUndecidedGitHubPRs,
 		arg.AfterInstallationID,
