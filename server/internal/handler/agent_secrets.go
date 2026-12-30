@@ -52,6 +52,27 @@ func (h *Handler) agentCustomEnv(a db.Agent) (map[string]string, error) {
 	return out, nil
 }
 
+// The agent owns the current runtime's arguments. Both ordered and unlisted
+// runtimes use the same saved pair when inactive.
+func (h *Handler) runtimeArgs(ctx context.Context, q *db.Queries, a db.Agent, target pgtype.UUID) ([]string, error) {
+	if a.RuntimeID != target {
+		row, err := q.GetRuntimeArguments(ctx, db.GetRuntimeArgumentsParams{AgentID: a.ID, WorkspaceID: a.WorkspaceID, RuntimeID: target})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Legacy unbound agents have no recorded runtime. Preserve their
+			// configuration on the first bind, as before per-runtime storage.
+			if !a.RuntimeID.Valid {
+				return h.agentCustomArgs(a)
+			}
+			return []string{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.CustomArgs, a.CustomArgsSealed = row.CustomArgs, row.CustomArgsSealed
+	}
+	return h.agentCustomArgs(a)
+}
+
 // agentCustomArgs returns the agent's custom_args list, never nil.
 func (h *Handler) agentCustomArgs(a db.Agent) ([]string, error) {
 	raw, err := h.AgentSecrets.Read(agentsecret.FieldAgentCustomArgs, a.WorkspaceID, a.CustomArgs, a.CustomArgsSealed)
@@ -165,20 +186,4 @@ func (h *Handler) taskRuntimeMcpOverlay(task db.AgentTaskQueue, workspaceID pgty
 		return nil, err
 	}
 	return json.RawMessage(raw), nil
-}
-
-// The agent owns the current runtime's arguments. Both ordered and unlisted
-// runtimes use the same saved pair when inactive.
-func (h *Handler) runtimeArgs(ctx context.Context, q *db.Queries, a db.Agent, target pgtype.UUID) ([]string, error) {
-	if a.RuntimeID != target {
-		row, err := q.GetRuntimeArguments(ctx, db.GetRuntimeArgumentsParams{AgentID: a.ID, WorkspaceID: a.WorkspaceID, RuntimeID: target})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return []string{}, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		a.CustomArgs, a.CustomArgsSealed = row.CustomArgs, row.CustomArgsSealed
-	}
-	return h.agentCustomArgs(a)
 }

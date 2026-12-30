@@ -146,9 +146,9 @@ Para alterar vários agentes de uma vez, por exemplo para trocar uma chave de AP
 
 ## Argumentos personalizados e MCP
 
-Os argumentos personalizados são passados à ferramenta de código com IA como um array, item por item, sem expansão de shell. A validade de cada argumento depende da ferramenta; configurações de modelo que já possuem campo dedicado não precisam ser repetidas aqui.
-
 Cada agente salva os argumentos personalizados por runtime, inclusive os de reserva. A troca restaura automaticamente os argumentos do destino. Se não houver argumentos salvos, a lista começa vazia. Ao enviar `custom_args` junto com `runtime_id`, os argumentos se aplicam ao destino.
+
+Os argumentos personalizados são passados à ferramenta de código com IA como um array, item por item, sem expansão de shell. A validade de cada argumento depende da ferramenta; configurações de modelo que já possuem campo dedicado não precisam ser repetidas aqui.
 
 Argumentos reservados pelo adaptador do runtime são rejeitados ao criar um agente, editar argumentos personalizados ou trocar o runtime. O erro informa qual argumento está em conflito. Por exemplo, o Multica executa o Claude Code com `--permission-mode bypassPermissions`; definir `--permission-mode dontAsk` nos argumentos personalizados é rejeitado. Limpar os argumentos personalizados com `[]` permite trocar de runtime quando os argumentos salvos entram em conflito com o runtime de destino.
 
