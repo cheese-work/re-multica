@@ -5,7 +5,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@multica/ui/components/ui/chart";
-import { useTimeAgo } from "../../i18n";
+import { useT, useTimeAgo } from "../../i18n";
 
 type Point = Awaited<ReturnType<typeof api.getRuntimeHostMetrics>>[number];
 type Range = "1h" | "24h" | "7d";
@@ -15,7 +15,7 @@ export function useHostMetrics(workspace: string, enabled: boolean, machine?: st
     queryKey: ["host-metrics", workspace, user, machine, range],
     queryFn: () => api.getRuntimeHostMetrics(machine, range),
     enabled: enabled && !!workspace && !!user,
-    refetchInterval: 30_000,
+    refetchInterval: (query) => query.state.status === "success" ? 30_000 : false,
     retry: false,
   });
   return enabled && query.isSuccess ? query.data : undefined;
@@ -36,21 +36,21 @@ function readings(gauges: Point["gauges"]) {
 }
 
 const gib = (bytes: number) => (bytes / 2 ** 30).toLocaleString(undefined, { maximumFractionDigits: 1 });
-
 export function HostReadings({ sample, online, now }: { sample?: Point; online: boolean; now: number }) {
   const timeAgo = useTimeAgo();
-  if (!sample) return <span className="text-caption text-muted-foreground">No host sample</span>;
-  const status = !online ? "Offline" : now - Date.parse(sample.at) > 150_000 ? "Stale" : "Live";
+  const { t } = useT("runtimes");
+  if (!sample) return <span className="text-caption text-muted-foreground">{t(($) => $.host.no_sample)}</span>;
+  const status = !online ? t(($) => $.host.offline) : now - Date.parse(sample.at) > 150_000 ? t(($) => $.host.stale) : t(($) => $.host.live);
   return (
     <div className="mt-1 text-caption text-muted-foreground">
       <div>{status} · {timeAgo(sample.at)}</div>
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         {readings(sample.gauges).filter(({ name, value }) => name !== "GPU" || value !== null).map(({ name, value, used, total, temperature }) => (
           <div key={name}>
-            <div>{name} {value === null ? "Not measured" : `${Math.round(value)}%`}</div>
-            {value !== null && <meter min={0} max={100} value={value} aria-label={`${name} usage`} className="block h-2 w-16" />}
-            {value !== null && used !== undefined && total !== undefined && <div>{gib(used)} / {gib(total)} GiB</div>}
-            {temperature !== undefined && <div>{temperature} °C</div>}
+            <div>{name} {value === null ? t(($) => $.host.not_measured) : `${Math.round(value)}%`}</div>
+            {value !== null && <meter min={0} max={100} value={value} aria-label={t(($) => $.host.usage, { name })} className="block h-2 w-16" />}
+            {value !== null && used !== undefined && total !== undefined && <div>{t(($) => $.host.capacity, { used: gib(used), total: gib(total) })}</div>}
+            {temperature !== undefined && <div>{t(($) => $.host.temperature, { value: temperature })}</div>}
           </div>
         ))}
       </div>
@@ -68,6 +68,7 @@ const chartSeries = {
 };
 
 export function HostHistory({ workspace, machine }: { workspace: string; machine: string }) {
+  const { t } = useT("runtimes");
   const [range, setRange] = useState<Range>("1h");
   const points = useHostMetrics(workspace, true, machine, range);
   const data = (points ?? []).flatMap((point, index) => {
@@ -85,19 +86,19 @@ export function HostHistory({ workspace, machine }: { workspace: string; machine
   const timeLabel = (value: number) => new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
   return (
-    <section aria-label="Host metrics history" className="space-y-2">
+    <section aria-label={t(($) => $.host.history)} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-body font-medium">Host metrics</h2>
+        <h2 className="text-body font-medium">{t(($) => $.host.title)}</h2>
         <div className="flex gap-1">
           {(["1h", "24h", "7d"] as const).map((option) => (
-            <Button key={option} variant={range === option ? "secondary" : "ghost"} size="sm" aria-pressed={range === option} onClick={() => setRange(option)}>{option}</Button>
+            <Button key={option} variant={range === option ? "secondary" : "ghost"} size="sm" className="min-h-11 min-w-11" aria-pressed={range === option} onClick={() => setRange(option)}>{option}</Button>
           ))}
         </div>
       </div>
       {series.length ? (
         <ChartContainer config={chartSeries} className="h-52 w-full">
           <LineChart data={data} accessibilityLayer>
-            <ChartLegend content={<ChartLegendContent />} />
+            <ChartLegend content={<ChartLegendContent className="flex-wrap" />} />
             <XAxis dataKey="timestamp" type="number" domain={["dataMin", "dataMax"]} tickFormatter={timeLabel} />
             <YAxis yAxisId="percent" domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} width="auto" />
             {series.includes("GPU temperature") && <YAxis yAxisId="temperature" orientation="right" tickFormatter={(v: number) => `${v}°C`} width="auto" />}
@@ -108,7 +109,7 @@ export function HostHistory({ workspace, machine }: { workspace: string; machine
             ))}
           </LineChart>
         </ChartContainer>
-      ) : <p className="text-caption text-muted-foreground">{points ? "No samples in this range" : "Loading samples…"}</p>}
+      ) : <p className="text-caption text-muted-foreground">{points ? t(($) => $.host.empty) : t(($) => $.host.loading)}</p>}
     </section>
   );
 }

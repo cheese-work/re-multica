@@ -2,7 +2,7 @@
 
 - **Status:** delivered
 - **Verdict:** public
-- **PR:** RC-1330
+- **PR:** #629
 - **Gap:** Runtimes shows task activity and status without host utilization.
 - **Reproduce:** Sign in as a workspace owner or admin and open Runtimes with a daemon sending resource samples. Open a machine for the 1 hour, 24 hour and 7 day history.
 - **Retire when:** Upstream shows scoped live and retained host samples per physical machine.

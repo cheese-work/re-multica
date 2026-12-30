@@ -286,8 +286,7 @@ export function RuntimesPage({
 
   const isDesktop = hasLocalMachine === true;
   const isWeb = !isDesktop && !isDesktopShell();
-  const role = members.find((member) => member.user_id === currentUserId)?.role;
-  const hostPoints = useHostMetrics(wsId, isWeb && (role === "owner" || role === "admin"));
+  const hostPoints = useHostMetrics(wsId, isWeb);
   const qoder = qoderConnection ?? null;
   const qoderHref = paths.runtimeDetail(QODER_RUNTIME_LOCATOR);
   // Qoder's runtime registers like a machine, but it is listed once, as a
@@ -879,7 +878,7 @@ function RuntimeNameCell({
             {hostPoints && !row.daemon && machine.mode === "local" && (
               <>
                 <HostReadings sample={hostPoints.find((point) => point.machine === machine.id)} online={machine.onlineCount > 0} now={now} />
-                {row.daemons && <AppLink href={paths.runtimeDetail(daemonLocator(machine))} className="text-caption underline">Host history</AppLink>}
+                {row.daemons && <AppLink href={paths.runtimeDetail(daemonLocator(machine))} className="text-caption underline">{t(($) => $.host.history)}</AppLink>}
               </>
             )}
           </div>

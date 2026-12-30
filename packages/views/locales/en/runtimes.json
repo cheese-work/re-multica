@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "Host metrics",
+    "history": "Host history",
+    "no_sample": "No host sample",
+    "empty": "No samples in this range",
+    "loading": "Loading samples…",
+    "usage": "{{name}} usage",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "Offline",
+    "stale": "Stale",
+    "live": "Live",
+    "not_measured": "Not measured"
+  },
   "sandbox": {
     "daemon_sandbox": "Sandbox",
     "daemon_maintenance": "Ngoài sandbox · SysAdminus",

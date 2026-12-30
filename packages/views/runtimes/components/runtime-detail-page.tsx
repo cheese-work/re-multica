@@ -221,7 +221,7 @@ export function RuntimeDetailPage({
     : null;
   const isAdmin =
     currentMember?.role === "owner" || currentMember?.role === "admin";
-  const hostMetrics = useHostMetrics(wsId, isAdmin && !isDesktopShell() && machine?.mode === "local");
+  const hostMetrics = useHostMetrics(wsId, !isDesktopShell() && machine?.mode === "local");
   const hostID = machine?.runtimes.find((runtime) => typeof runtime.metadata?.host_id === "string")?.metadata?.host_id;
   const canAddRuntime =
     isAdmin && machine?.mode === "local" && !!machine.daemonId;

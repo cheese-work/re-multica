@@ -39,10 +39,10 @@ func TestHostMetricsCoalesceMachineAndKeepWorkspaceScope(t *testing.T) {
 	machine := "host:" + host
 	dbfx.Cleanup(t, "DELETE FROM runtime_host_sample WHERE machine = $1", machine)
 	first := dbfx.Runtime(t, "Host A", testutil.Cols{
-		"daemon_id": uuid.NewString(), "metadata": map[string]string{"host_id": host},
+		"runtime_mode": "local", "daemon_id": uuid.NewString(), "metadata": map[string]string{"host_id": host},
 	})
 	second := dbfx.Runtime(t, "Host B", testutil.Cols{
-		"daemon_id": uuid.NewString(), "metadata": map[string]string{"host_id": host},
+		"runtime_mode": "local", "daemon_id": uuid.NewString(), "metadata": map[string]string{"host_id": host},
 	})
 	testHandler.storeHostMetrics(t.Context(), []string{first, second}, protocol.Resources{
 		protocol.HostCPUPercent: 71, "host_disk_total_bytes": 17, "hidden_fixture_gauge": 42069,
