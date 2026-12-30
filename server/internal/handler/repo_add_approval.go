@@ -44,7 +44,12 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "configuration proposal not found")
 			return
 		}
-		if _, ok := h.validateAgentSettingsApproval(w, r, h.Queries, proposal, target, task, generation, nil, nil); !ok {
+		if proposal.Operation.String == agentRuntimeOrderOperation {
+			_, ok = h.checkRuntimeOrderApproval(w, r, h.Queries, nil, proposal, target, task, member, generation)
+		} else {
+			_, ok = h.validateAgentSettingsApproval(w, r, h.Queries, proposal, target, task, generation, nil, nil)
+		}
+		if !ok {
 			return
 		}
 	} else {

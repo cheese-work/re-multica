@@ -136,7 +136,7 @@ func heldNote(reason dispatch.ReasonCode) string {
 // cap), so a path that locks the issue and then admits must call this before.
 func lockRunAdmission(ctx context.Context, q *db.Queries, issueID, agentID pgtype.UUID) error {
 	row, err := q.GetRunAdmissionFacts(ctx, db.GetRunAdmissionFactsParams{IssueID: issueID, AgentID: agentID})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
+	if err == nil && !row.Gated {
 		return nil
 	}
 	if err != nil {
@@ -166,13 +166,18 @@ func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string
 	}
 	params := db.GetRunAdmissionFactsParams{IssueID: req.IssueID, AgentID: req.AgentID, HeadSha: req.HeadSHA, Instruction: req.Instruction}
 	row, err := q.GetRunAdmissionFacts(ctx, params)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
-		return "", nil
-	}
-	if err == nil {
+	if err == nil && row.Gated && !row.Stopped {
 		if err = q.LockRunAdmission(ctx, db.LockRunAdmissionParams{IssueID: req.IssueID, AgentID: req.AgentID}); err == nil {
 			row, err = q.GetRunAdmissionFacts(ctx, params)
 		}
+	} else if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err == nil && row.Stopped {
+		return "", &RunNotAdmittedError{Reason: dispatch.ReasonWorkspaceStopped}
+	}
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
+		return "", nil
 	}
 	policy, perr := ParseDispatchPolicy(row.Settings)
 	if err = errors.Join(err, perr); err != nil {
@@ -301,6 +306,9 @@ func admitWorkspaceRun(ctx context.Context, q *db.Queries, workspaceID pgtype.UU
 	ws, err := q.GetWorkspace(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("run admission: %w", err)
+	}
+	if ws.Stopped {
+		return &RunNotAdmittedError{Reason: dispatch.ReasonWorkspaceStopped}
 	}
 	policy, err := ParseDispatchPolicy(ws.Settings)
 	if err != nil {

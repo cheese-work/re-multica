@@ -26,7 +26,7 @@ type agentModelArgsChange struct {
 }
 
 func isAgentSettingsApproval(operation string) bool {
-	return operation == agentTaskCapOperation || isAgentModelApproval(operation)
+	return operation == agentTaskCapOperation || operation == agentRuntimeOrderOperation || isAgentModelApproval(operation)
 }
 
 func isAgentModelApproval(operation string) bool {
@@ -89,7 +89,8 @@ func (h *Handler) readAgentApprovalCatalog(ctx context.Context, p db.AgentConfig
 
 type approvedAgentSettings struct {
 	db.UpdateAgentParams
-	args *[]string
+	args         *[]string
+	runtimeOrder *[]pgtype.UUID
 }
 
 // validateAgentSettingsApproval returns writer parameters only for the saved typed operation.
