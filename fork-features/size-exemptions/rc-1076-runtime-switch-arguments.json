@@ -1,4 +1,4 @@
 {
-  "lines": 59,
-  "repayment": "RC-1076 fixes custom arguments carrying over silently on manual provider switches. Repay through upstream adoption and removal of the equivalent confirmation code or through 59 production line deletions."
+  "lines": 66,
+  "repayment": "RC-1076 fixes argument carryover between runtimes. Retire the local storage and switch logic when upstream supports per-runtime arguments."
 }

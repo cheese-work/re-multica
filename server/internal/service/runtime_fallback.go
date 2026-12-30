@@ -340,7 +340,7 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 		if change.Moved {
 			return ErrSwitchFenced
 		}
-		if err := qtx.DeleteRuntimeOrderEntriesExcept(ctx, db.DeleteRuntimeOrderEntriesExceptParams{AgentID: agent.ID, Keep: keep}); err != nil {
+		if err := qtx.UnlistRuntimeOrderEntriesExcept(ctx, db.UnlistRuntimeOrderEntriesExceptParams{AgentID: agent.ID, Keep: keep}); err != nil {
 			return fmt.Errorf("remove entries: %w", err)
 		}
 		for _, entry := range entries {
@@ -371,7 +371,7 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 // order. The caller holds the agent and selected runtime locks and commits
 // the matching approval receipt in this transaction.
 func ApplyApprovedRuntimeOrder(ctx context.Context, q *db.Queries, agent db.Agent, order []pgtype.UUID, approvalID, ownerID pgtype.UUID) error {
-	if err := q.DeleteRuntimeOrderEntriesExcept(ctx, db.DeleteRuntimeOrderEntriesExceptParams{AgentID: agent.ID, Keep: order}); err != nil {
+	if err := q.UnlistRuntimeOrderEntriesExcept(ctx, db.UnlistRuntimeOrderEntriesExceptParams{AgentID: agent.ID, Keep: order}); err != nil {
 		return err
 	}
 	if err := q.SaveAgentSettingsToFallbackEntry(ctx, agent.ID); err != nil {

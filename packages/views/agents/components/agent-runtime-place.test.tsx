@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { runtimePlace, type RuntimeOrder } from "@multica/core/agents/runtime-order";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -119,7 +119,7 @@ describe("AgentRuntimePicker", () => {
   };
 
   it("asks before a change that would hold automatic moves", async () => {
-    const onChange = await pick(order());
+    const onChange = await pick(order(), ["--verbose"], "codex");
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Change runtime" }));
     expect(onChange).toHaveBeenCalledWith("rt-b");
@@ -130,23 +130,10 @@ describe("AgentRuntimePicker", () => {
     expect(onChange).toHaveBeenCalledWith("rt-b");
   });
 
-  it("lists the saved arguments as supplied to the settings, including masks", async () => {
-    const current = order({
-      entries: [entry("rt-a"), { ...entry("rt-b"), custom_args: ["--backup-only"] }],
-    });
-    const customArgs = ["--token", "****", "--label", "<sample> with spaces", "--label"];
-    await pick(current, customArgs, "codex");
-    const dialog = await screen.findByRole("alertdialog");
-    const items = within(dialog).getAllByRole("listitem");
-    expect(items.map((item) => item.textContent)).toEqual(customArgs);
-    expect(dialog).not.toHaveTextContent("--backup-only");
-  });
-
-  it("focuses Cancel when opening the provider switch dialog with saved arguments", async () => {
-    await pick(order({ entries: [] }), ["--verbose"], "codex");
-    const dialog = await screen.findByRole("alertdialog");
-    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
-    await waitFor(() => expect(cancel).toHaveFocus());
+  it("switches providers without asking about or sending masked arguments", async () => {
+    const onChange = await pick(order({ entries: [] }), ["--token", "****"], "codex");
+    expect(onChange.mock.calls).toEqual([["rt-b"]]);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("keeps arguments out of the runtime picker for viewers who cannot change it", () => {
@@ -166,32 +153,6 @@ describe("AgentRuntimePicker", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.queryByText("--sample")).not.toBeInTheDocument();
     expect(api.getAgentRuntimeOrder).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["Switch and keep", ["rt-b"]],
-    ["Switch and clear", ["rt-b", []]],
-    ["Cancel", null],
-  ] as const)("waits for %s when moving to a different provider with custom arguments", async (choice, args) => {
-    const onChange = await pick(order({ entries: [] }), ["--token", "****"], "codex");
-    expect(onChange).not.toHaveBeenCalled();
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("may not work");
-    fireEvent.click(screen.getByRole("button", { name: choice }));
-    expect(onChange.mock.calls).toEqual(args ? [args] : []);
-  });
-
-  it("shows both effects when the change would also hold automatic moves", async () => {
-    await pick(order(), ["--verbose"], "codex");
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("may not work");
-    expect(dialog).toHaveTextContent("Automatic moves stop");
-  });
-
-  it("keeps arguments on a same-provider move without a compatibility prompt", async () => {
-    const onChange = await pick(order({ entries: [] }), ["--verbose"]);
-    expect(onChange).toHaveBeenCalledWith("rt-b");
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });
 

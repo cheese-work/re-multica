@@ -148,6 +148,8 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 
 自定義引數按陣列逐項傳給 AI 程式設計工具，不經過 shell 展開。引數名稱是否有效由對應工具決定；已有獨立欄位的模型配置不需要在這裡重複設定。
 
+每個 AI 代理會依執行時分別儲存自定義引數，備用執行時也一樣。切換時會自動還原目標執行時的引數，無須確認。沒有儲存過引數時，清單為空。與 `runtime_id` 一起送出的 `custom_args` 會套用到目標執行時。
+
 建立 AI 代理、修改自定義引數或更換執行時時，執行時介面卡保留的引數會被拒絕，錯誤資訊會指出衝突的引數。例如，Multica 使用 `--permission-mode bypassPermissions` 執行 Claude Code，在自定義引數裡設定 `--permission-mode dontAsk` 會被拒絕。已儲存的引數與目標執行時衝突時，可以同時傳入 `[]` 清空自定義引數，再完成更換。
 
 <Callout type="warning">
@@ -201,8 +203,6 @@ multica workspace mcp add linear --server-config-file ./linear.json
 multica workspace mcp list
 multica agent mcp add <agent-id> <server-id>
 ```
-
-在設定中切換代理的供應商時，請確認新供應商是否支援現有的自定義引數。確認切換時會顯示目前的引數，你可以選擇保留或清除它們。
 
 ## 複製 AI 代理
 

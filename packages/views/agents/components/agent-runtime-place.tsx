@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useState, type ComponentProps } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listedRuntimeOrder, runtimeOrderOptions, runtimePlace } from "@multica/core/agents/runtime-order";
 import { providerDisplayName, runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
@@ -193,45 +193,23 @@ export function RuntimeSettingsNote({ agent, canManage }: { agent: Agent; canMan
 
 /**
  * The runtime picker for an existing agent. Changing the runtime by hand holds
- * automatic moves, and arguments from another provider may need to be cleared.
+ * automatic moves, so an agent with an order asks first.
  */
 export function AgentRuntimePicker({
   agent,
   canEdit,
   onChange,
   ...props
-}: Omit<ComponentProps<typeof RuntimePicker>, "value" | "onChange"> & {
-  agent: Agent;
-  onChange: (runtimeId: string, customArgs?: string[]) => void | Promise<void>;
-}) {
+}: Omit<ComponentProps<typeof RuntimePicker>, "value"> & { agent: Agent }) {
   const { t } = useT("agents");
   const qc = useQueryClient();
   const { data: order, isLoading, isError } = useRuntimeOrder(agent, !!canEdit);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const [picked, setPicked] = useState<{
-    from: string;
-    to: string;
-    holds: boolean;
-    warnAboutArgs: boolean;
-    open: boolean;
-  } | null>(null);
-  const open = !!picked?.open && picked.from === agent.runtime_id && !!canEdit;
-  const close = () => setPicked((current) => current && { ...current, open: false });
-  const apply = async (runtimeId: string, clearArgs = false) => {
-    try {
-      await (clearArgs ? onChange(runtimeId, []) : onChange(runtimeId));
-    } catch {
-      // The caller restores the saved values and shows the update error.
-      return;
-    }
+  const [picked, setPicked] = useState<string | null>(null);
+  const apply = async (runtimeId: string) => {
+    setPicked(null);
+    await onChange(runtimeId);
     await qc.invalidateQueries({ queryKey: runtimeOrderOptions(agent.workspace_id, agent.id).queryKey });
   };
-  const confirm = (clearArgs = false) => {
-    if (!open || !picked) return;
-    close();
-    void apply(picked.to, clearArgs);
-  };
-  const customArgs = agent.custom_args ?? [];
   // An order that failed to load may exist, so that asks too.
   const holds = order ? order.entries.length > 0 && !order.held : isError;
   return (
@@ -242,55 +220,19 @@ export function AgentRuntimePicker({
         canEdit={canEdit && !isLoading}
         onChange={(id) => {
           if (id === agent.runtime_id) return;
-          const fromProvider = props.runtimes.find((runtime) => runtime.id === agent.runtime_id)?.provider;
-          const toProvider = props.runtimes.find((runtime) => runtime.id === id)?.provider;
-          const warnAboutArgs = customArgs.length > 0 && fromProvider !== toProvider;
-          if (holds || warnAboutArgs) {
-            setPicked({ from: agent.runtime_id, to: id, holds, warnAboutArgs, open: true });
-          } else {
-            void apply(id);
-          }
+          if (holds) setPicked(id);
+          else void apply(id);
         }}
       />
-      <AlertDialog open={open} onOpenChange={(next) => !next && close()}>
-        <AlertDialogContent initialFocus={cancelRef}>
+      <AlertDialog open={picked !== null} onOpenChange={(open) => !open && setPicked(null)}>
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.runtime_order.place.confirm_title)}</AlertDialogTitle>
-            <AlertDialogDescription className="space-y-2">
-              {picked?.warnAboutArgs && (
-                <span className="block">{t(($) => $.runtime_order.place.args_warning)}</span>
-              )}
-              {picked?.holds && (
-                <span className="block">{t(($) => $.runtime_order.place.confirm_effect)}</span>
-              )}
-            </AlertDialogDescription>
+            <AlertDialogDescription>{t(($) => $.runtime_order.place.confirm_effect)}</AlertDialogDescription>
           </AlertDialogHeader>
-          {canEdit && picked?.warnAboutArgs && customArgs.length > 0 && (
-            <div
-              role="region"
-              aria-label={t(($) => $.tab_body.custom_args.arguments_label)}
-              tabIndex={0}
-              className="max-h-32 overflow-y-auto overscroll-contain rounded-md bg-muted px-3 py-2"
-            >
-              <ol className="list-decimal space-y-1 ps-5 text-caption">
-                {customArgs.map((arg, index) => (
-                  <li key={index}>
-                    <code className="whitespace-pre-wrap break-all font-mono" translate="no">{arg}</code>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-          <AlertDialogFooter className="sm:flex-wrap">
-            <AlertDialogCancel ref={cancelRef}>{t(($) => $.inspector.cancel)}</AlertDialogCancel>
-            {picked?.warnAboutArgs ? (
-              <>
-                <Button variant="outline" onClick={() => confirm()}>{t(($) => $.runtime_order.place.switch_keep_args)}</Button>
-                <Button onClick={() => confirm(true)}>{t(($) => $.runtime_order.place.switch_clear_args)}</Button>
-              </>
-            ) : (
-              <Button onClick={() => confirm()}>{t(($) => $.runtime_order.place.confirm)}</Button>
-            )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t(($) => $.inspector.cancel)}</AlertDialogCancel>
+            <Button onClick={() => picked && void apply(picked)}>{t(($) => $.runtime_order.place.confirm)}</Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

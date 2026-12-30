@@ -114,7 +114,7 @@ export function RuntimeOrderTab({
     setDraft(
       runtimeId === agent.runtime_id
         ? [...entries, ...startedRuntimeOrder(agent, [])]
-        : [...startedRuntimeOrder(agent, entries), newRuntimeOrderEntry(runtimeId)],
+        : [...startedRuntimeOrder(agent, entries), newRuntimeOrderEntry(runtimeId, { keep_settings: true })],
     );
   };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {

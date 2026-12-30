@@ -148,21 +148,6 @@ func (q *Queries) CountTasksOnLostRuntimes(ctx context.Context, arg CountTasksOn
 	return count, err
 }
 
-const deleteRuntimeOrderEntriesExcept = `-- name: DeleteRuntimeOrderEntriesExcept :exec
-DELETE FROM agent_runtime_pool_member
-WHERE agent_id = $1 AND position IS NOT NULL AND NOT (runtime_id = ANY($2::uuid[]))
-`
-
-type DeleteRuntimeOrderEntriesExceptParams struct {
-	AgentID pgtype.UUID   `json:"agent_id"`
-	Keep    []pgtype.UUID `json:"keep"`
-}
-
-func (q *Queries) DeleteRuntimeOrderEntriesExcept(ctx context.Context, arg DeleteRuntimeOrderEntriesExceptParams) error {
-	_, err := q.db.Exec(ctx, deleteRuntimeOrderEntriesExcept, arg.AgentID, arg.Keep)
-	return err
-}
-
 const getLastRuntimeMove = `-- name: GetLastRuntimeMove :one
 SELECT agent_id, created_at, id, workspace_id, from_runtime_id, to_runtime_id, reason, applied FROM agent_runtime_move
 WHERE agent_id = $1 AND (applied OR NOT $2::bool)
@@ -188,6 +173,29 @@ func (q *Queries) GetLastRuntimeMove(ctx context.Context, arg GetLastRuntimeMove
 		&i.Reason,
 		&i.Applied,
 	)
+	return i, err
+}
+
+const getRuntimeArguments = `-- name: GetRuntimeArguments :one
+SELECT custom_args, custom_args_sealed FROM agent_runtime_pool_member
+WHERE agent_id = $1 AND runtime_id = $2 AND workspace_id = $3
+`
+
+type GetRuntimeArgumentsParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+type GetRuntimeArgumentsRow struct {
+	CustomArgs       []byte `json:"custom_args"`
+	CustomArgsSealed []byte `json:"custom_args_sealed"`
+}
+
+func (q *Queries) GetRuntimeArguments(ctx context.Context, arg GetRuntimeArgumentsParams) (GetRuntimeArgumentsRow, error) {
+	row := q.db.QueryRow(ctx, getRuntimeArguments, arg.AgentID, arg.RuntimeID, arg.WorkspaceID)
+	var i GetRuntimeArgumentsRow
+	err := row.Scan(&i.CustomArgs, &i.CustomArgsSealed)
 	return i, err
 }
 
@@ -537,6 +545,14 @@ func (q *Queries) LockProviderOutageNotice(ctx context.Context, arg LockProvider
 }
 
 const recordManualRuntimeMove = `-- name: RecordManualRuntimeMove :exec
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member AS p (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT id, runtime_id, workspace_id, custom_args, custom_args_sealed
+    FROM agent WHERE id = $2 AND runtime_id IS NOT NULL
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    WHERE p.position IS NULL
+)
 INSERT INTO agent_runtime_move (agent_id, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
 SELECT a.id, a.workspace_id, a.runtime_id, $1, 'manual', true
 FROM agent a
@@ -549,8 +565,9 @@ type RecordManualRuntimeMoveParams struct {
 	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
-// A person changed the runtime of an agent that has an order. Recording it
-// stops automatic moves until the order is saved again.
+// Save the outgoing arguments even outside an order. Listed entries were
+// already synchronized by SaveAgentSettingsToFallbackEntry. Only an actual
+// order needs a move record to stop automatic moves.
 func (q *Queries) RecordManualRuntimeMove(ctx context.Context, arg RecordManualRuntimeMoveParams) error {
 	_, err := q.db.Exec(ctx, recordManualRuntimeMove, arg.ToRuntimeID, arg.AgentID)
 	return err
@@ -681,6 +698,24 @@ type SyncApprovedAgentFallbackSettingsParams struct {
 // Apply only the fields approved by the settings card to the active entry.
 func (q *Queries) SyncApprovedAgentFallbackSettings(ctx context.Context, arg SyncApprovedAgentFallbackSettingsParams) error {
 	_, err := q.db.Exec(ctx, syncApprovedAgentFallbackSettings, arg.SetModel, arg.SetArgs, arg.AgentID)
+	return err
+}
+
+const unlistRuntimeOrderEntriesExcept = `-- name: UnlistRuntimeOrderEntriesExcept :exec
+UPDATE agent_runtime_pool_member
+SET position = NULL, authorized_by = NULL, approval_id = NULL, model = NULL,
+    thinking_level = NULL, service_tier = NULL, healthy = false, health_changed_at = now(), updated_at = now()
+WHERE agent_id = $1 AND position IS NOT NULL AND NOT (runtime_id = ANY($2::uuid[]))
+`
+
+type UnlistRuntimeOrderEntriesExceptParams struct {
+	AgentID pgtype.UUID   `json:"agent_id"`
+	Keep    []pgtype.UUID `json:"keep"`
+}
+
+// Removing a backup ends its authorization, but keeps the runtime's arguments.
+func (q *Queries) UnlistRuntimeOrderEntriesExcept(ctx context.Context, arg UnlistRuntimeOrderEntriesExceptParams) error {
+	_, err := q.db.Exec(ctx, unlistRuntimeOrderEntriesExcept, arg.AgentID, arg.Keep)
 	return err
 }
 

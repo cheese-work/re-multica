@@ -148,6 +148,8 @@ Access 决定哪些成员可以运行这名智能体（分配、@提及或对话
 
 自定义参数按数组逐项传给 AI 编程工具，不经过 shell 展开。参数名称是否有效由对应工具决定；已有独立字段的模型配置不需要在这里重复设置。
 
+每个智能体按运行时分别保存自定义参数，备用运行时也一样。切换时会自动恢复目标运行时的参数，无需确认。没有保存过参数时，列表为空。与 `runtime_id` 一起提交的 `custom_args` 作用于目标运行时。
+
 创建智能体、修改自定义参数或更换运行时时，运行时适配器保留的参数会被拒绝，错误信息会指出冲突的参数。例如，Multica 使用 `--permission-mode bypassPermissions` 运行 Claude Code，在自定义参数里设置 `--permission-mode dontAsk` 会被拒绝。已保存的参数与目标运行时冲突时，可以同时传入 `[]` 清空自定义参数，再完成更换。
 
 <Callout type="warning">
@@ -201,8 +203,6 @@ multica workspace mcp add linear --server-config-file ./linear.json
 multica workspace mcp list
 multica agent mcp add <agent-id> <server-id>
 ```
-
-在设置中切换智能体的提供商时，请检查新提供商是否支持现有的自定义参数。确认切换时会显示当前参数，你可以选择保留或清除它们。
 
 ## 复制智能体
 

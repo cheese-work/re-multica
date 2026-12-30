@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/agentsecret"
@@ -162,4 +165,20 @@ func (h *Handler) taskRuntimeMcpOverlay(task db.AgentTaskQueue, workspaceID pgty
 		return nil, err
 	}
 	return json.RawMessage(raw), nil
+}
+
+// The agent owns the current runtime's arguments. Both ordered and unlisted
+// runtimes use the same saved pair when inactive.
+func (h *Handler) runtimeArgs(ctx context.Context, q *db.Queries, a db.Agent, target pgtype.UUID) ([]string, error) {
+	if a.RuntimeID != target {
+		row, err := q.GetRuntimeArguments(ctx, db.GetRuntimeArgumentsParams{AgentID: a.ID, WorkspaceID: a.WorkspaceID, RuntimeID: target})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return []string{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.CustomArgs, a.CustomArgsSealed = row.CustomArgs, row.CustomArgsSealed
+	}
+	return h.agentCustomArgs(a)
 }
