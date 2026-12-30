@@ -4967,6 +4967,9 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 	if err := qtx.DeleteCommentDeliveryObligationsForComment(ctx, target.ID); err != nil {
 		return out, err
 	}
+	if err := qtx.DeleteCommentCodeVerifications(ctx, target.ID); err != nil {
+		return out, err
+	}
 	// Keep receipt admission locked through deletion so a concurrent retry
 	// cannot resurrect or deliver the content being removed.
 	receipts, receiptErr := qtx.LockTaskSupplementsByComment(ctx, db.LockTaskSupplementsByCommentParams{

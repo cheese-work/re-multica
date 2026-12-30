@@ -5629,7 +5629,8 @@ func (s *TaskService) CompleteTask(ctx context.Context, taskID pgtype.UUID, resu
 // completed compare-and-swap. Callers with transaction-external side effects
 // must only run them when transitioned is true; a replay against an already
 // terminal task is still an idempotent success but must not emit them again.
-func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgtype.UUID, result []byte, sessionID, workDir, branchName string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) (*db.AgentTaskQueue, bool, error) {
+// Finalizers run inside the transaction only when the status changes.
+func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgtype.UUID, result []byte, sessionID, workDir, branchName string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, finalize ...func(*db.Queries, db.AgentTaskQueue) error) (*db.AgentTaskQueue, bool, error) {
 	var task db.AgentTaskQueue
 	var change *qoderIssueChange
 	// chatAssistantMsg is the single assistant outcome row written for a chat
@@ -5658,6 +5659,11 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			return err
 		}
 		task = t
+		for _, write := range finalize {
+			if err := write(qtx, t); err != nil {
+				return err
+			}
+		}
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -9953,7 +9959,7 @@ func (s *TaskService) parseQuickCreateContext(task db.AgentTaskQueue) (QuickCrea
 	if err := json.Unmarshal(task.Context, &qc); err != nil {
 		return QuickCreateContext{}, false
 	}
-	if qc.Type != QuickCreateContextType {
+	if qc.Type != QuickCreateContextType || qc.CodeVerification {
 		return QuickCreateContext{}, false
 	}
 	return qc, true

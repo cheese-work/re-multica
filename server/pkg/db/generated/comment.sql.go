@@ -447,6 +447,15 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 	return i, err
 }
 
+const deleteCommentCodeVerifications = `-- name: DeleteCommentCodeVerifications :exec
+DELETE FROM comment_code_verification WHERE comment_id = $1
+`
+
+func (q *Queries) DeleteCommentCodeVerifications(ctx context.Context, commentID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCommentCodeVerifications, commentID)
+	return err
+}
+
 const deleteLeafComment = `-- name: DeleteLeafComment :one
 DELETE FROM comment
 WHERE comment.id = $1 AND comment.workspace_id = $2
@@ -3418,6 +3427,22 @@ func (q *Queries) RewriteComment(ctx context.Context, arg RewriteCommentParams) 
 		&i.IssueLastActivityAt,
 	)
 	return i, err
+}
+
+const saveCommentCodeVerification = `-- name: SaveCommentCodeVerification :exec
+UPDATE comment_code_verification SET verdict = $1
+WHERE task_id = $2 AND verdict IS NULL AND author_lab <> $3
+`
+
+type SaveCommentCodeVerificationParams struct {
+	Verdict   []byte      `json:"verdict"`
+	TaskID    pgtype.UUID `json:"task_id"`
+	AuthorLab string      `json:"author_lab"`
+}
+
+func (q *Queries) SaveCommentCodeVerification(ctx context.Context, arg SaveCommentCodeVerificationParams) error {
+	_, err := q.db.Exec(ctx, saveCommentCodeVerification, arg.Verdict, arg.TaskID, arg.AuthorLab)
+	return err
 }
 
 const setCommentQuestionReleasedStatus = `-- name: SetCommentQuestionReleasedStatus :exec

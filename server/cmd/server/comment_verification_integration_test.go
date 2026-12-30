@@ -68,7 +68,9 @@ func TestCommentCodeVerificationReview(t *testing.T) {
 	authorToken := insertPilotTestToken(t, f, "mat_", "task_token", "", testutil.Cols{
 		"task_id": authorTask, "agent_id": author, "user_id": f.UserID,
 	})
-	_ = f.Agent(t, "Same-lab agent", f.Runtime(t, "Same-lab runtime", testutil.Cols{"provider": "codex"}))
+	_ = f.Agent(t, "Same-lab agent", f.Runtime(t, "Same-lab runtime", testutil.Cols{
+		"provider": "codex", "metadata": testutil.Raw(`'{"capabilities":["code-verification-v1"]}'::jsonb`),
+	}))
 
 	const body = "author reasoning must stay private\n\n```bash verify host=fixture user=reader\npwd\n```"
 	commentsPath := "/api/issues/" + issueID + "/comments"
@@ -77,6 +79,7 @@ func TestCommentCodeVerificationReview(t *testing.T) {
 		var comment struct{ ID string }
 		request(authorToken, http.MethodPost, commentsPath, map[string]string{"content": body, "type": "comment"}, http.StatusCreated).JSON(&comment)
 		f.Cleanup(t, "DELETE FROM comment WHERE id=$1", comment.ID)
+		f.Cleanup(t, "DELETE FROM comment_code_verification WHERE comment_id=$1", comment.ID)
 		return comment.ID
 	}
 	hasVerification := func(commentID string) int {
@@ -124,17 +127,37 @@ func TestCommentCodeVerificationReview(t *testing.T) {
 
 	f.Exec(t, "UPDATE agent_runtime SET status='online' WHERE id=$1", runtime)
 	verify := "/api/comments/" + commentID + "/code-block-verifications"
-	for range 2 {
+	requestReview := func() {
 		request(testToken, http.MethodPost, verify, map[string]int{"block_index": 0}, http.StatusAccepted)
 	}
+	requestReview()
+	if got := records(commentID); len(got) != 1 || got[0].State != "unchecked" {
+		t.Errorf("runtime without advertised capability got %+v, want unchecked", got)
+	}
+	f.Exec(t, `UPDATE agent_runtime SET metadata='{"capabilities":["code-verification-v1"]}' WHERE id=$1`, runtime)
+	requestReview()
+	requestReview()
 	wantState("checking")
 	if queued := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE agent_id=$1", reviewer); queued != 1 {
 		t.Fatalf("duplicate request queued %d reviews", queued)
 	}
-	var reviewTask string
-	f.QueryRow(t, "SELECT task_id::text FROM comment_code_verification WHERE comment_id=$1", commentID).Scan(&reviewTask)
-	f.Cleanup(t, "DELETE FROM agent_task_queue WHERE id=$1", reviewTask)
-	f.Cleanup(t, "DELETE FROM task_token WHERE task_id=$1", reviewTask)
+	assignedTask := func() string {
+		t.Helper()
+		var id string
+		f.QueryRow(t, "SELECT task_id::text FROM comment_code_verification WHERE comment_id=$1", commentID).Scan(&id)
+		f.Cleanup(t, "DELETE FROM agent_task_queue WHERE id=$1", id)
+		f.Cleanup(t, "DELETE FROM task_token WHERE task_id=$1", id)
+		f.Cleanup(t, "DELETE FROM inbox_item WHERE workspace_id=$1 AND details->>'task_id'=$2", f.WorkspaceID, id)
+		return id
+	}
+	assertNoQuickCreateInbox := func(id string) {
+		t.Helper()
+		if f.Count(t, `SELECT count(*) FROM inbox_item
+			WHERE workspace_id=$1 AND details->>'task_id'=$2 AND type LIKE 'quick_create_%'`, f.WorkspaceID, id) != 0 {
+			t.Errorf("verification task %s created a quick-create inbox row", id)
+		}
+	}
+	reviewTask := assignedTask()
 	var claim struct {
 		Task struct {
 			ID               string
@@ -144,9 +167,10 @@ func TestCommentCodeVerificationReview(t *testing.T) {
 			Dispatched       string `json:"dispatched_at"`
 		}
 	}
-	request(daemonToken, http.MethodPost, "/api/daemon/runtimes/"+runtime+"/tasks/claim", nil, http.StatusOK).JSON(&claim)
+	claimPath := "/api/daemon/runtimes/" + runtime + "/tasks/claim"
+	request(daemonToken, http.MethodPost, claimPath, nil, http.StatusOK).JSON(&claim)
 	if claim.Task.ID != reviewTask || !claim.Task.CodeVerification || claim.Task.Prior != "" ||
-		!strings.Contains(claim.Task.Prompt, "Never execute") || !strings.Contains(claim.Task.Prompt, "pwd") ||
+		!strings.Contains(claim.Task.Prompt, "Never execute") || !strings.Contains(claim.Task.Prompt, "pwd") || !strings.Contains(claim.Task.Prompt, `"purpose":`) ||
 		strings.Contains(claim.Task.Prompt, "author reasoning") {
 		t.Fatalf("review claim is missing or unsafe: %+v", claim.Task)
 	}
@@ -170,13 +194,75 @@ func TestCommentCodeVerificationReview(t *testing.T) {
 		map[string]string{"runtime_id": runtime, "dispatched_at": claim.Task.Dispatched}, http.StatusOK)
 	recordLaunch(reviewTask, "claude")
 	request(daemonToken, http.MethodPost, taskPath+"/complete", verdict, http.StatusOK)
+	assertNoQuickCreateInbox(reviewTask)
+	requestReview()
 	wantState("read_only")
+	if timeline := request(testToken, http.MethodGet, "/api/issues/"+issueID+"/timeline", nil, http.StatusOK).Text(); !strings.Contains(timeline, "code_block_verifications") {
+		t.Error("timeline did not expose verification")
+	}
 
 	request(authorToken, http.MethodPut, "/api/comments/"+commentID,
-		map[string]string{"content": strings.Replace(body, "pwd", "whoami", 1)}, http.StatusOK)
+		map[string]string{"content": strings.NewReplacer(" verify ", " ", "pwd", "whoami").Replace(body)}, http.StatusOK)
 	for _, record := range records(commentID) {
 		if record.State == "read_only" {
 			t.Fatal("edited block inherited the original verdict")
 		}
 	}
+	for _, outcome := range []string{"cancelled", "failed", "invalid verdict"} {
+		commentID = post()
+		verify = "/api/comments/" + commentID + "/code-block-verifications"
+		failedTask := assignedTask()
+		failedPath := "/api/daemon/tasks/" + failedTask
+		if outcome == "cancelled" {
+			request(testToken, http.MethodPost, "/api/tasks/"+failedTask+"/cancel", nil, http.StatusOK)
+		} else {
+			request(daemonToken, http.MethodPost, claimPath, nil, http.StatusOK).JSON(&claim)
+			if claim.Task.ID != failedTask {
+				t.Fatalf("claimed %s, want %s", claim.Task.ID, failedTask)
+			}
+			request(daemonToken, http.MethodPost, failedPath+"/start",
+				map[string]string{"runtime_id": runtime, "dispatched_at": claim.Task.Dispatched}, http.StatusOK)
+			recordLaunch(failedTask, "claude")
+			if outcome == "failed" {
+				request(daemonToken, http.MethodPost, failedPath+"/fail",
+					map[string]string{"error": "fixture failure", "failure_reason": "runtime_offline"}, http.StatusOK)
+			} else {
+				request(daemonToken, http.MethodPost, failedPath+"/complete",
+					map[string]string{"output": "invalid JSON"}, http.StatusOK)
+			}
+		}
+		assertNoQuickCreateInbox(failedTask)
+		wantState("unchecked")
+		if f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE retry_of_task_id=$1", failedTask) != 0 {
+			t.Errorf("%s: review spawned an automatic retry", outcome)
+		}
+		requestReview()
+		retryTask := assignedTask()
+		if retryTask == failedTask {
+			t.Errorf("%s: re-request reused terminal task %s", outcome, retryTask)
+			continue
+		}
+		wantState("checking")
+		request(daemonToken, http.MethodPost, claimPath, nil, http.StatusOK).JSON(&claim)
+		if claim.Task.ID != retryTask {
+			t.Fatalf("claimed %s, want retry %s", claim.Task.ID, retryTask)
+		}
+		retryPath := "/api/daemon/tasks/" + retryTask
+		request(daemonToken, http.MethodPost, retryPath+"/start",
+			map[string]string{"runtime_id": runtime, "dispatched_at": claim.Task.Dispatched}, http.StatusOK)
+		recordLaunch(retryTask, "claude")
+		request(daemonToken, http.MethodPost, retryPath+"/complete",
+			map[string]string{"output": "```json\n" + verdict["output"] + "\n```"}, http.StatusOK)
+		assertNoQuickCreateInbox(retryTask)
+		wantState("read_only")
+		if outcome == "invalid verdict" {
+			request(testToken, http.MethodDelete, "/api/issues/"+issueID, nil, http.StatusNoContent)
+		} else {
+			request(authorToken, http.MethodDelete, "/api/comments/"+commentID, nil, http.StatusNoContent)
+		}
+		if hasVerification(commentID) != 0 {
+			t.Errorf("%s: deletion left a verification record", outcome)
+		}
+	}
+
 }

@@ -700,6 +700,9 @@ deleted_channel_installations AS (
 DELETE FROM lark_installation WHERE lark_installation.workspace_id = $1;
 
 -- name: DeleteWorkspaceComments :exec
+WITH deleted_verifications AS (
+    DELETE FROM comment_code_verification WHERE comment_id IN (SELECT id FROM comment WHERE workspace_id = $1)
+)
 DELETE FROM comment WHERE comment.workspace_id = $1;
 
 -- name: DeleteWorkspaceIssueRoots :exec

@@ -6265,7 +6265,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// transaction (force session_id NULL + flag the row), so an auto-retry the
 	// same commit creates and wakes can never observe the withheld pointer or a
 	// missing continuity-gap flag.
-	task, transitioned, err := h.TaskService.CompleteTaskWithTransition(r.Context(), parseUUID(taskID), result, req.SessionID, req.WorkDir, req.BranchName, req.SessionRolloutMissing, req.RetiredSessionID, req.DurableWorkDir)
+	task, transitioned, err := h.TaskService.CompleteTaskWithTransition(r.Context(), parseUUID(taskID), result, req.SessionID, req.WorkDir, req.BranchName, req.SessionRolloutMissing, req.RetiredSessionID, req.DurableWorkDir,
+		func(qtx *db.Queries, completed db.AgentTaskQueue) error {
+			return h.saveCodeVerification(r.Context(), qtx, completed, workspaceID)
+		})
 	if err != nil {
 		// A CompleteTask error is an infrastructure failure (transaction /
 		// assistant-outcome write), not a bad request: an already-finalized
@@ -6276,18 +6279,8 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to complete task")
 		return
 	}
-	respond := func() {
-		var qc service.QuickCreateContext
-		if task.Status == "completed" && json.Unmarshal(task.Context, &qc) == nil && qc.CodeVerification {
-			if err := h.saveCodeVerification(r.Context(), *task, workspaceID); err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to save code verification")
-				return
-			}
-		}
-		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
-	}
 	if !transitioned {
-		respond()
+		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
 
@@ -6320,7 +6313,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("task completed", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
-	respond()
+	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 }
 
 // emitIssueExecutedOnFirstCompletion atomically flips issue.first_executed_at
