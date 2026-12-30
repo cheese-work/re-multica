@@ -432,10 +432,12 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				}
 				if mode == "human mention" {
 					before := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("started_red"))
-					req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+claimed+"/start", nil), "taskId", claimed)
-					testutil.Call(t, testHandler.StartTask, req).Want(http.StatusOK)
-					replay := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+claimed+"/start", nil), "taskId", claimed)
-					testutil.Call(t, testHandler.StartTask, replay).Want(http.StatusOK)
+					var generation time.Time
+					dbfx.QueryRow(t, "SELECT dispatched_at FROM agent_task_queue WHERE id=$1", claimed).Scan(&generation)
+					for range 2 {
+						req := startClaimRequest(claimed, reviewRuntime, generation)
+						testutil.Call(t, testHandler.StartTask, req).Want(http.StatusOK)
+					}
 					if got := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("started_red")); got != before+1 {
 						t.Fatalf("started_red count changed by %v, want 1", got-before)
 					}
