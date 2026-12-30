@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -64,13 +65,12 @@ type SquadMemberResponse struct {
 
 // ── Converters ──────────────────────────────────────────────────────────────
 
-func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
-	return SquadResponse{
+func (h *Handler) squadToResponse(s db.Squad, canReadInstructions bool) SquadResponse {
+	resp := SquadResponse{
 		ID:            uuidToString(s.ID),
 		WorkspaceID:   uuidToString(s.WorkspaceID),
 		Name:          s.Name,
 		Description:   s.Description,
-		Instructions:  s.Instructions,
 		HandoffMode:   s.HandoffMode,
 		AvatarURL:     h.resolveAvatarURLPtr(textToPtr(s.AvatarUrl)),
 		LeaderID:      uuidToString(s.LeaderID),
@@ -81,6 +81,10 @@ func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
 		ArchivedBy:    uuidToPtr(s.ArchivedBy),
 		MemberPreview: []SquadMemberPreviewResponse{},
 	}
+	if canReadInstructions {
+		resp.Instructions = s.Instructions
+	}
+	return resp
 }
 
 func squadMemberToResponse(m db.SquadMember) SquadMemberResponse {
@@ -191,9 +195,22 @@ func (h *Handler) loadSquadMemberSummary(ctx context.Context, squadID pgtype.UUI
 	return summary, nil
 }
 
-func (h *Handler) squadToResponseWithPreview(ctx context.Context, squad db.Squad) (SquadResponse, error) {
-	resp := h.squadToResponse(squad)
-	summary, err := h.loadSquadMemberSummary(ctx, squad.ID)
+func (h *Handler) canReadSquadInstructions(r *http.Request, workspaceID pgtype.UUID) bool {
+	member, ok := ctxMember(r.Context())
+	if !ok {
+		var err error
+		member, err = h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
+		if err != nil {
+			return false
+		}
+	}
+	return member.WorkspaceID == workspaceID && uuidToString(member.UserID) == requestUserID(r) &&
+		capability.Can(member.Role, capability.AgentInstructionsRead, capability.Resource{Visible: true, Listed: true})
+}
+
+func (h *Handler) squadToResponseWithPreview(r *http.Request, squad db.Squad) (SquadResponse, error) {
+	resp := h.squadToResponse(squad, h.canReadSquadInstructions(r, squad.WorkspaceID))
+	summary, err := h.loadSquadMemberSummary(r.Context(), squad.ID)
 	if err != nil {
 		return resp, err
 	}
@@ -231,9 +248,10 @@ func (h *Handler) ListSquads(w http.ResponseWriter, r *http.Request) {
 		addSquadMemberPreview(summary, row.MemberType, row.MemberID, row.Role)
 	}
 
+	canReadInstructions := h.canReadSquadInstructions(r, wsUUID)
 	resp := make([]SquadResponse, len(squads))
 	for i, s := range squads {
-		resp[i] = h.squadToResponse(s)
+		resp[i] = h.squadToResponse(s, canReadInstructions)
 		applySquadMemberSummary(&resp[i], summaries[uuidToString(s.ID)])
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -384,12 +402,12 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := h.squadToResponseWithPreview(r.Context(), squad)
+	resp, err := h.squadToResponseWithPreview(r, squad)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load squad member preview")
 		return
 	}
-	h.publish(protocol.EventSquadCreated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"squad": resp})
+	h.publish(protocol.EventSquadCreated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"squad_id": resp.ID})
 	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.SquadCreated(
 		uuidToString(member.UserID),
 		workspaceID,
@@ -404,7 +422,7 @@ func (h *Handler) GetSquad(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resp, err := h.squadToResponseWithPreview(r.Context(), squad)
+	resp, err := h.squadToResponseWithPreview(r, squad)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load squad member preview")
 		return
@@ -554,12 +572,12 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := h.squadToResponseWithPreview(r.Context(), updated)
+	resp, err := h.squadToResponseWithPreview(r, updated)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load squad member preview")
 		return
 	}
-	h.publish(protocol.EventSquadUpdated, workspaceID, "member", requestUserID(r), map[string]any{"squad": resp})
+	h.publish(protocol.EventSquadUpdated, workspaceID, "member", requestUserID(r), map[string]any{"squad_id": resp.ID})
 	for _, autopilot := range pausedAutopilots {
 		h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", requestUserID(r), map[string]any{
 			"autopilot": autopilotToResponse(autopilot, nil),
@@ -1513,6 +1531,9 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list squad members")
 		return
+	}
+	if !h.canReadSquadInstructions(r, squad.WorkspaceID) {
+		squad.Instructions = ""
 	}
 	leaderBrief, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, true, leaderNoWorkflow, true)
 	if err != nil {
