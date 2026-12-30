@@ -1298,6 +1298,10 @@
         "label": "New issues",
         "description": "When an issue is created in a project you subscribe to"
       },
+      "agent_handoffs": {
+        "label": "Agent handoffs",
+        "description": "When an agent assigns an issue to another agent or a squad"
+      },
       "agent_activity": {
         "label": "Agent activity",
         "description": "When an agent run fails, or an app action an agent asked to run is blocked or expires"
@@ -1330,7 +1334,7 @@
   "tokens": {
     "title": "API tokens",
     "description": "Personal access tokens allow the CLI and external integrations to authenticate with your account. Use one via multica login --token, or as a Bearer token when calling the API.",
-    "security_note": "A token grants full access to your account — treat it like a password.",
+    "security_note": "Treat API tokens like passwords.",
     "empty": "No API tokens yet.",
     "load_failed": "Could not load your API tokens. Reload the page to try again.",
     "name_placeholder": "Token name (e.g. My CLI)",
@@ -1370,7 +1374,28 @@
       "done": "Done"
     },
     "purpose": "Authenticate the CLI and API.",
-    "usage_help": "Usage"
+    "usage_help": "Usage",
+    "workspace_limit": {
+      "count_one": "{{count}} token without a workspace limit",
+      "count_other": "{{count}} tokens without a workspace limit",
+      "unlimited": "No workspace limit",
+      "single_workspace": "Workspace limited",
+      "limit": "Limit",
+      "limit_named": "Limit {{name}}",
+      "limit_all": "Limit all",
+      "undo": "Undo limit",
+      "undo_named": "Undo limit on {{name}}",
+      "undo_all": "Undo all limits",
+      "limit_title": "Limit token access?",
+      "undo_title": "Undo workspace limits?",
+      "confirm_limit_one": "{{count}} token will only work in {{workspace}}.",
+      "confirm_limit_other": "{{count}} tokens will only work in {{workspace}}.",
+      "confirm_undo_one": "{{count}} token limited to {{workspace}} will regain access to all your workspaces.",
+      "confirm_undo_other": "{{count}} tokens limited to {{workspace}} will regain access to all your workspaces.",
+      "limited": "Token access limited",
+      "undone": "Workspace limits removed",
+      "failed": "Could not update token access"
+    }
   },
   "workspace": {
     "section_general": "Workspace details",
@@ -1697,6 +1722,11 @@
     "scan_error_rate_limited": "Too many attempts. Wait a few minutes and try again.",
     "byo_failed_toast": "Could not connect the WeCom bot"
   },
+    "discord": {
+      "page_description": "Chat with agents in Discord or use /issue to create an issue.",
+      "section_title": "Discord",
+      "bot_token_label": "Bot token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chat with agents in Telegram or use /issue to create an issue.",
@@ -1993,22 +2023,29 @@
     "change_role": "Change role",
     "remove_action": "Remove from workspace",
     "cannot_demote_last_owner_title": "Promote another member to owner first — a workspace must keep at least one owner.",
+    "role_facts": {
+      "open_any": "Can open secrets on any agent",
+      "open_own": "Can open secrets only on their own agents",
+      "open_none": "Cannot open agent secrets",
+      "edit_any": "Can edit any agent",
+      "edit_restricted": "Cannot edit other people’s agents",
+      "manage_members": "Can manage members",
+      "no_manage_members": "Cannot manage members",
+      "delete_any": "Can delete any project",
+      "delete_restricted": "Cannot delete projects created by others"
+    },
     "roles": {
       "owner": {
-        "label": "Owner",
-        "description": "Full access, manage all settings"
+        "label": "Owner"
       },
       "admin": {
-        "label": "Admin",
-        "description": "Manage members and settings"
+        "label": "Admin"
       },
       "member": {
-        "label": "Member",
-        "description": "Create and work on issues"
+        "label": "Member"
       },
       "guest": {
-        "label": "Guest",
-        "description": "Views and comments on the projects shared with them. Can't run agents."
+        "label": "Guest"
       }
     },
     "share_links_create_title": "Create general link",
@@ -2905,6 +2942,29 @@
       "skill_labels": "Skill labels",
       "properties": "Properties"
     }
+  },
+  "workspace_stop": {
+    "title": "Stop new runs and connector reads",
+    "off": "Stop is off",
+    "on": "Stop is on",
+    "blocked": "New runs and connector reads are blocked. Runs already sent to their runtime can finish.",
+    "read_only": "Only workspace owners and admins can change Stop.",
+    "turn_on": "Turn on Stop",
+    "turn_off": "Turn off Stop",
+    "confirm_on": "In {{workspace}}, new runs and connector reads will be blocked. Runs already sent to their runtime can finish.",
+    "confirm_off": "In {{workspace}}, new runs and connector reads will be allowed again. Other workspace controls still apply.",
+    "passkey": "Confirm with passkey",
+    "verifying": "Waiting for passkey confirmation...",
+    "loading": "Checking Stop status...",
+    "offline": "You’re offline. Reconnect to refresh Stop status.",
+    "load_failed": "Could not refresh Stop status.",
+    "save_failed": "Could not confirm the change. Refresh Stop status before trying again.",
+    "passkey_required": "Add a passkey in your account settings before changing Stop.",
+    "passkey_unavailable": "Use a browser with passkey support to change Stop.",
+    "retry": "Retry",
+    "refresh": "Refresh status",
+    "ending": "Runs still ending",
+    "empty": "No visible runs are still ending."
   },
   "dispatch_pause": {
     "title": "Pause agent runs",

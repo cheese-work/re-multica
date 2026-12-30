@@ -3,24 +3,20 @@
 // Every screen that passed gets a frame named for the commit; a second run updates those frames.
 // Doop's export is compared too, as information: its renderer draws text differently.
 // Reads the Doop token from ~/.claude.json at run time. It is never printed or written anywhere.
-import { chromium } from "@playwright/test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { compare } from "./compare.mjs";
+import { baselineDestination } from "./destination.mjs";
 
-const CANVAS = "JQmO0HcJLF";
-const PAGE = "fFLeS-Ito5"; // Baseline
-const agent_name = "Claude-RC454";
-
-const server = JSON.parse(readFileSync(`${homedir()}/.claude.json`, "utf8")).mcpServers.doop;
-if (new URL(server.url).origin !== "https://doop.design") throw new Error("the doop server is not https://doop.design");
+const agent_name = "Baseline publisher";
+const { canvas, page, canvasURL, server } = baselineDestination();
+const { chromium } = await import("@playwright/test");
 
 let session;
 let id = 0;
 async function rpc(method, params, notify) {
   const res = await fetch(server.url, {
     method: "POST",
-    redirect: "error", // the token goes to doop.design only
+    redirect: "error", // keep credentials on the configured MCP origin
     headers: {
       ...server.headers,
       "Content-Type": "application/json",
@@ -66,19 +62,22 @@ async function withoutDataUris(file) {
   let html = readFileSync(file, "utf8").replace(/@font-face\s*\{[^}]*data:[^}]*\}/g, "");
   for (const [uri, base64] of html.matchAll(/data:image\/[a-z+]+;base64,([A-Za-z0-9+/=]+)/g)) {
     if (!uploaded.has(uri)) {
-      const url = firstUrl(await tool("upload_asset", { canvas_id: CANVAS, data: base64 }));
+      const url = firstUrl(await tool("upload_asset", { canvas_id: canvas, data: base64 }));
       if (!url) throw new Error("asset upload gave no URL");
       uploaded.set(uri, url);
     }
     html = html.replaceAll(uri, uploaded.get(uri));
   }
+  if (/\bdoop\.design\//i.test(html)) {
+    throw new Error("Baseline frame HTML still references doop.design");
+  }
   return html;
 }
 
-const onPage = json(await tool("get_canvas", { canvas_id: CANVAS, page_id: PAGE, view: "layout" })).frames;
-const mine = onPage.filter((f) => f.name.endsWith(`CAPTURE ${sha}`));
+const onPage = json(await tool("get_canvas", { canvas_id: canvas, page_id: page, view: "layout" })).frames;
+const mine = onPage.filter((f) => f.pageId === page && f.name.endsWith(`CAPTURE ${sha}`));
 // A new commit gets a new pair of columns to the right; nothing on the page is replaced.
-const left = mine.length ? Math.min(...mine.map((f) => f.x)) : Math.max(...onPage.map((f) => f.x + f.width)) + 160;
+const left = mine.length ? Math.min(...mine.map((f) => f.x)) : Math.max(0, ...onPage.filter((f) => f.pageId === page).map((f) => f.x + f.width)) + 160;
 
 // Only for the Doop score, which is information: publishing goes on without it.
 const browser = await chromium.launch({ executablePath: process.env.BASELINE_CHROMIUM || undefined }).catch(() => null);
@@ -99,14 +98,16 @@ for (const [screen, title] of Object.entries(read(new URL("./titles.json", impor
       continue;
     }
     const name = `Baseline · ${title} · ${width} · CAPTURE ${sha}`;
+    const html = await withoutDataUris(`${dir}/frame.html`);
     let frameId = mine.find((f) => f.name === name)?.id;
     if (!frameId) {
-      const made = json(await tool("create_frame", { canvas_id: CANVAS, pageId: PAGE, name, html: "<p></p>", x: left + (width === 1440 ? 0 : 1520), y, width, height: s.height }));
+      const made = json(await tool("create_frame", { canvas_id: canvas, pageId: page, name, html, x: left + (width === 1440 ? 0 : 1520), y, width, height: s.height }));
       frameId = made.id ?? made.frameId ?? made.frame?.id;
       if (!frameId) throw new Error(`create_frame gave no id for ${name}`);
+    } else {
+      await tool("set_frame_html", { frame_id: frameId, html });
     }
-    await tool("set_frame_html", { frame_id: frameId, html: await withoutDataUris(`${dir}/frame.html`) });
-    const row = { screen, width, equalPercent: s.equalPercent, published: true, frame: `https://doop.design/c/${CANVAS}?frame=${frameId}` };
+    const row = { screen, width, equalPercent: s.equalPercent, published: true, frame: `${canvasURL.origin}${canvasURL.pathname}?frame=${encodeURIComponent(frameId)}` };
     try {
       if (!browser) throw new Error("no local browser to compare with");
       const png = await fetch(firstUrl(await tool("export_frame", { frame_id: frameId, format: "png", scale: 2 }))); // public URL: no token
@@ -123,9 +124,9 @@ for (const [screen, title] of Object.entries(read(new URL("./titles.json", impor
 }
 await browser?.close();
 // The page must really hold what was reported as published before anyone records it.
-const now = json(await tool("get_canvas", { canvas_id: CANVAS, page_id: PAGE, view: "layout" })).frames;
+const now = json(await tool("get_canvas", { canvas_id: canvas, page_id: page, view: "layout" })).frames;
 for (const row of rows.filter((r) => r.published)) {
-  if (!now.some((f) => row.frame.endsWith(`=${f.id}`) && f.name.endsWith(`CAPTURE ${sha}`))) row.published = false;
+  if (!now.some((f) => f.pageId === page && row.frame.endsWith(`=${encodeURIComponent(f.id)}`) && f.name.endsWith(`CAPTURE ${sha}`))) row.published = false;
 }
 writeFileSync(`${root}/published.json`, JSON.stringify(rows, null, 2));
 if (rows.some((r) => !r.published)) process.exitCode = 1;

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,11 +110,9 @@ func openCodeEnvironment(cfg Config, opts ExecOptions) ([]string, error) {
 	//
 	// On 1.x, OPENCODE_CONFIG_CONTENT — OpenCode's general inline-config
 	// injection mechanism that merges at "local" scope (after the
-	// project-config loop, before remote / managed configs). MCP is the only
-	// field we currently project there; if a future Multica field needs the
-	// same channel it would assemble a combined OpenCode config slice before
-	// the env append. That path deliberately leaves <workdir>/opencode.json
-	// untouched — the workdir is reused across turns for the same
+	// project-config loop, before remote / managed configs). Multica combines
+	// managed MCP configuration and the Gradle guard plugin in this layer.
+	// The workdir is reused across turns for the same
 	// (agent, issue), and any agent- or user-written model / tools /
 	// permission settings in it must survive across runs.
 	//
@@ -134,7 +133,27 @@ func openCodeEnvironment(cfg Config, opts ExecOptions) ([]string, error) {
 			if _, dup := cfg.Env["OPENCODE_CONFIG_CONTENT"]; dup {
 				cfg.Logger.Warn("agent.custom_env sets OPENCODE_CONFIG_CONTENT but agent.mcp_config takes precedence and overrides it")
 			}
-			env = append(env, "OPENCODE_CONFIG_CONTENT="+mcpContent)
+		}
+		if taskRoot := cfg.Env["MULTICA_TASK_CONFIG_ROOT"]; taskRoot != "" {
+			pure, _ := lastAgentEnvValue(env, "OPENCODE_PURE")
+			if pure == "1" || strings.EqualFold(pure, "true") ||
+				slices.ContainsFunc(slices.Concat(cfg.LaunchPrefix, opts.ExtraArgs, opts.CustomArgs), func(arg string) bool {
+					return arg == "--pure" || arg == "--pure=true"
+				}) {
+				return nil, fmt.Errorf("opencode: pure mode disables the task's Gradle guard")
+			}
+			// Use the same config channel for both the ACP and run transports.
+			content := mcpContent
+			if content == "" {
+				content, _ = lastAgentEnvValue(env, "OPENCODE_CONFIG_CONTENT")
+			}
+			mcpContent, err = openCodeGradleGuard(taskRoot, content)
+			if err != nil {
+				return nil, fmt.Errorf("opencode: prepare Gradle hook: %w", err)
+			}
+		}
+		if mcpContent != "" {
+			env = replaceEnvValue(env, "OPENCODE_CONFIG_CONTENT", mcpContent)
 		}
 	}
 	return env, nil

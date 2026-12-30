@@ -49,6 +49,16 @@ func TestManagedClaudePreservesDaemonToolEnvironment(t *testing.T) {
 	}
 }
 
+func TestManagedClaudeUses200KContext(t *testing.T) {
+	const setting = "CLAUDE_CODE_DISABLE_1M_CONTEXT"
+	t.Setenv(setting, "0")
+	connection := ManagedClaudeConnection{}
+	env := connection.environment(map[string]string{setting: "0"})
+	if !slices.Contains(env, setting+"=1") || slices.Contains(env, setting+"=0") {
+		t.Fatal("managed Claude must use the 200K context even when the host requests 1M")
+	}
+}
+
 func TestManagedClaudeCustomOptionsAllowlist(t *testing.T) {
 	custom := map[string]string{"LANG": "fr_FR.UTF-8", "NO_COLOR": "1", "PATH": "/override",
 		"GH_TOKEN": "custom-fixture", "GIT_CONFIG_KEY_0": "custom-git", "ANTHROPIC_API_KEY": "custom-model",

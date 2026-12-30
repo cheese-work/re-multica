@@ -133,7 +133,7 @@ func TestQuestionEvidenceRepark(t *testing.T) {
 					testutil.Call(t, testHandler.DeleteComment, withURLParam(req, "commentId", answer.Answer.ID)).Want(http.StatusNoContent)
 				} else {
 					var again parkedAgain
-					err := testHandler.withdrawQuestionAnswer(ctx, restored, questionAgent(t, f.agentID), db.Comment{ID: parseUUID(answer.Answer.ID)}, reparkGuard(ctx, restored, &again))
+					_, err := testHandler.withdrawQuestionAnswer(ctx, restored, questionAgent(t, f.agentID), db.Comment{ID: parseUUID(answer.Answer.ID)}, reparkGuard(ctx, restored, &again))
 					if err != nil {
 						t.Fatal(err)
 					}

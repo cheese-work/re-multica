@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
@@ -211,7 +212,8 @@ func (h *Handler) queueAgentReviewRetry(ctx context.Context, pr db.GithubPullReq
 // readAgentReviewPR reads head, base, labels (null stays unknown), every changed path and author labs;
 // state that moves while reading, or a list GitHub truncates, is an error.
 func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest) (agentreview.PR, error) {
-	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), pr.PrNumber)
+	repoPath := fmt.Sprintf("/repos/%s/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName))
+	path := fmt.Sprintf("%s/pulls/%d", repoPath, pr.PrNumber)
 	var meta, again struct {
 		Head, Base struct{ SHA string }
 		Labels     []struct{ Name string }
@@ -222,9 +224,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 		Filename string `json:"filename"`
 		Previous string `json:"previous_filename"`
 	}
-	var commits []struct {
-		Commit struct{ Author struct{ Name string } }
-	}
+	var commits []agentReviewCommit
 	var out agentreview.PR
 	err := client.GetFreshJSON(ctx, pr.InstallationID, path, &meta)
 	if err == nil {
@@ -233,9 +233,39 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	if err == nil {
 		err = agentReviewPages(ctx, client, pr, path+"/commits", meta.Commits, &commits)
 	}
-	if err == nil {
-		err = client.GetFreshJSON(ctx, pr.InstallationID, path, &again)
+	if err != nil {
+		return out, err
 	}
+	authors := make([]string, 0, len(commits))
+	authoredAt := make([]pgtype.Timestamptz, 0, len(commits))
+	committedAt := make([]pgtype.Timestamptz, 0, len(commits))
+	var proofErr error
+	read := func(ctx context.Context, suffix string, data any) error {
+		if proofErr == nil {
+			proofErr = client.GetFreshJSON(ctx, pr.InstallationID, repoPath+suffix, data)
+		}
+		return proofErr
+	}
+	var botLogin string
+	for _, commit := range commits {
+		name := commit.Commit.Author.Name
+		if commit.Author.Type == "Bot" && commit.Author.Login == name && len(commit.Parents) == 2 {
+			if botLogin == "" {
+				botLogin = displayGitHubBotLogin(ctx)
+			}
+			if botLogin != "" && name == botLogin && agentReviewCleanBaseMerge(ctx, read, commit, meta.Base.SHA) {
+				continue
+			}
+		}
+		authors = append(authors, name)
+		authorDate, committerDate := commit.Commit.Author.Date, commit.Commit.Committer.Date
+		authoredAt = append(authoredAt, pgtype.Timestamptz{Time: authorDate, Valid: !authorDate.IsZero()})
+		committedAt = append(committedAt, pgtype.Timestamptz{Time: committerDate, Valid: !committerDate.IsZero()})
+	}
+	if proofErr != nil {
+		return out, proofErr
+	}
+	err = client.GetFreshJSON(ctx, pr.InstallationID, path, &again)
 	if err == nil && ((again.Labels == nil) != (meta.Labels == nil) || again.Head != meta.Head || again.Base != meta.Base || !slices.Equal(again.Labels, meta.Labels)) {
 		err = errors.New("pull request changed while it was read")
 	}
@@ -252,23 +282,25 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	for _, f := range files {
 		out.Files = append(out.Files, f.Filename, f.Previous)
 	}
-	authors := make([]string, len(commits))
-	for i, c := range commits {
-		authors[i] = c.Commit.Author.Name
-	}
-	out.AuthorNames = authors
-	// "<Agent> (Multica)" authors get the labs of every runtime that agent ran on for a linked
-	// issue; an author without such a run, or any other author, is unknown ("").
-	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors})
-	ran := map[string][]string{}
+	// Resolve each commit independently. One matched commit cannot supply
+	// evidence for another, even when the author names are identical.
+	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{
+		PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors, AuthoredAt: authoredAt, CommittedAt: committedAt,
+	})
+	canonical := slices.Clone(authors)
+	labs := make([][]string, len(authors))
 	for _, row := range rows {
-		ran[row.Author] = append(ran[row.Author], agentreview.LabForProvider(row.Provider))
+		index := row.CommitIndex - 1 // SQL ordinality is one-based.
+		canonical[index] = row.CanonicalAuthor
+		labs[index] = append(labs[index], agentreview.LabForProvider(row.Provider))
 	}
-	for _, a := range authors {
-		if len(ran[a]) == 0 {
-			ran[a] = []string{""}
+	out.AuthorNames = canonical
+	for _, commitLabs := range labs {
+		if len(commitLabs) == 0 {
+			out.AuthorLabs = append(out.AuthorLabs, "")
+			continue
 		}
-		out.AuthorLabs = append(out.AuthorLabs, ran[a]...)
+		out.AuthorLabs = append(out.AuthorLabs, commitLabs...)
 	}
 	return out, err
 }

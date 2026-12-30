@@ -103,6 +103,7 @@
     "open_doc": "ドキュメントを開く"
   },
   "types": {
+    "read_volume_alert": "異常な読み取り量",
     "issue_assigned": "割り当て済み",
     "issue_subscribed": "購読済み",
     "issue_created": "新しいタスク",
@@ -129,6 +130,8 @@
     "autopilot_quota_exceeded": "自動化の実行上限に達しました",
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
     "agent_cache_alarm": "プロンプトキャッシュ低下",
+    "config_approval_requested": "設定変更の承認リクエスト",
+    "managed_github_revocation_failed": "GitHub の認証情報を無効化できませんでした",
     "app_action_requested": "確認が必要",
     "agent_question": "回答待ち",
     "question_follow_up": "要フォロー",

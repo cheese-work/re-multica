@@ -186,36 +186,7 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 				}
 			}
 			q := db.New(fixture.pool)
-			params := db.ReclaimStaleDispatchedTaskForRuntimeParams{
-				RuntimeID:          fixture.runtimeID,
-				PrepareLeaseSecs:   60,
-				ClaimRecoverySecs:  30,
-				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			}
-			reclaimed, err := q.ReclaimStaleDispatchedTaskForRuntime(ctx, params)
-			if !tt.wantReclaim {
-				if !errors.Is(err, pgx.ErrNoRows) {
-					t.Fatalf("singular reclaim error = %v, want no rows", err)
-				}
-			} else {
-				if err != nil {
-					t.Fatalf("singular reclaim: %v", err)
-				}
-				if util.UUIDToString(reclaimed.ID) != fixture.taskID {
-					t.Fatalf("singular reclaimed task = %s, want %s", util.UUIDToString(reclaimed.ID), fixture.taskID)
-				}
-			}
-
-			// Restore the stale generation so the batch path evaluates the same gate.
-			if _, err := fixture.pool.Exec(ctx, `
-				UPDATE agent_task_queue
-				SET dispatched_at = now() - interval '10 minutes',
-				    prepare_lease_expires_at = now() - interval '1 minute'
-				WHERE id = $1
-			`, fixture.taskID); err != nil {
-				t.Fatalf("reset stale dispatch: %v", err)
-			}
-			batch, err := q.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
+			batch, err := q.ReclaimDispatchedTasks(ctx, db.ReclaimDispatchedTasksParams{
 				RuntimeIds:         []pgtype.UUID{fixture.runtimeID},
 				PrepareLeaseSecs:   60,
 				ClaimRecoverySecs:  30,

@@ -147,6 +147,8 @@ O prefixo `agent_error.` é omitido nesta tabela.
 | `agent_timeout` | A ferramenta foi encerrada após ficar tempo demais sem responder | Tente novamente ou reduza o escopo da tarefa |
 | `unknown` | Falha não classificada | Verifique o erro bruto no registro da execução |
 
+Uma recusa de segurança terminal do Codex ou Claude suspende novas execuções da issue. Consulte o motivo e o ID da execução com `GET /api/issues/{id}/provider-safety-hold`. Um proprietário ou administrador conectado pode liberar a issue com `DELETE /api/issues/{id}/provider-safety-hold/{taskId}`. Por padrão, três recusas em 24 horas geram uma notificação ao proprietário. Configure a contagem em `settings.dispatch.provider_refusal_alert_count`.
+
 </Tab>
 </Tabs>
 

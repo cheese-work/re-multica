@@ -17,12 +17,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
-const modelLeaseCapability = "claude-model-connection-v1"
-const modelProxyPath = "/api/model-connection/claude"
-const managedClaudeModel = "claude-haiku-4-5-20251001"
+const modelLeaseCapability = modelconnection.Capability
+const modelProxyPath = modelconnection.ProxyPath
 
 func supportsManagedClaude(server, version, executable string) bool {
 	if !filepath.IsAbs(executable) || (version != "2.1.332" && version != "2.1.346") {

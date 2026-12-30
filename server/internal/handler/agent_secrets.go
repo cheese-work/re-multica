@@ -140,10 +140,13 @@ func (h *Handler) sealAgentCustomArgs(workspaceID pgtype.UUID, raw []byte) ([]by
 	return h.AgentSecrets.Write(agentsecret.FieldAgentCustomArgs, workspaceID, raw, agentArgsPlaceholder)
 }
 
-// sealAgentMcpConfig returns the (mcp_config, mcp_config_sealed) pair. A nil
-// document stores NULL in both.
-func (h *Handler) sealAgentMcpConfig(workspaceID pgtype.UUID, raw []byte) ([]byte, []byte, error) {
-	return h.AgentSecrets.Write(agentsecret.FieldAgentMcpConfig, workspaceID, raw, nil)
+func (h *Handler) setAgentUpdateCustomArgs(params *db.UpdateAgentParams, workspaceID pgtype.UUID, raw []byte, requireSealed bool) error {
+	var err error
+	params.CustomArgs, params.CustomArgsSealed, err = h.sealAgentCustomArgs(workspaceID, raw)
+	if err == nil && requireSealed && len(params.CustomArgsSealed) == 0 {
+		return agentsecret.ErrKeyUnavailable
+	}
+	return err
 }
 
 // sealWorkspaceMcpServerConfig returns the (config, config_sealed) pair.

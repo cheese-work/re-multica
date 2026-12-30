@@ -1288,6 +1288,10 @@
         "label": "新任務",
         "description": "你訂閱的專案中有新任務建立時"
       },
+      "agent_handoffs": {
+        "label": "AI 代理交接",
+        "description": "AI 代理將任務分配給其他 AI 代理或小隊時"
+      },
       "agent_activity": {
         "label": "AI 代理活動",
         "description": "AI 代理執行失敗，或 AI 代理請求的應用操作被攔截、過期時"
@@ -1320,7 +1324,7 @@
   "tokens": {
     "title": "API Token",
     "description": "個人訪問 token 讓 CLI 和外部整合可以代表你的帳號進行身份驗證。可透過 multica login --token 使用，或在呼叫 API 時作為 Bearer token 傳送。",
-    "security_note": "Token 擁有你帳號的完整訪問權限，請像密碼一樣妥善保管。",
+    "security_note": "請像保管密碼一樣妥善保管 API Token。",
     "empty": "暫無 API token。",
     "load_failed": "無法載入 API token，請重新整理頁面重試。",
     "name_placeholder": "Token 名稱（例如：我的 CLI）",
@@ -1360,7 +1364,25 @@
       "done": "完成"
     },
     "purpose": "用於 CLI 和 API 身份驗證。",
-    "usage_help": "使用方法"
+    "usage_help": "使用方法",
+    "workspace_limit": {
+      "count_other": "{{count}} 個 API Token 未限制工作區",
+      "unlimited": "未限制工作區",
+      "single_workspace": "已限制到一個工作區",
+      "limit": "限制",
+      "limit_named": "限制 {{name}}",
+      "limit_all": "全部限制",
+      "undo": "撤銷限制",
+      "undo_named": "撤銷 {{name}} 的限制",
+      "undo_all": "撤銷所有限制",
+      "limit_title": "限制 API Token 的存取範圍？",
+      "undo_title": "撤銷工作區限制？",
+      "confirm_limit_other": "{{count}} 個 API Token 將只能在「{{workspace}}」中使用。",
+      "confirm_undo_other": "限制在「{{workspace}}」的 {{count}} 個 API Token 將恢復對你所有工作區的存取。",
+      "limited": "已限制 API Token 的存取範圍",
+      "undone": "已撤銷工作區限制",
+      "failed": "無法更新 API Token 的存取範圍"
+    }
   },
   "workspace": {
     "section_general": "工作區資訊",
@@ -1686,6 +1708,11 @@
     "scan_error_rate_limited": "嘗試次數過多，請幾分鐘後再試。",
     "byo_failed_toast": "無法連線企業微信機器人"
   },
+    "discord": {
+      "page_description": "在 Discord 中與 AI 代理對話，或用 /issue 建立任務。",
+      "section_title": "Discord",
+      "bot_token_label": "機器人 token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "在 Telegram 中與 AI 代理對話，或用 /issue 建立任務。",
@@ -1977,22 +2004,29 @@
     "change_role": "更改角色",
     "remove_action": "從工作區移除",
     "cannot_demote_last_owner_title": "請先把另一位成員升級為所有者——工作區必須至少保留一位所有者。",
+    "role_facts": {
+      "open_any": "可查看任何智慧體的密鑰",
+      "open_own": "只能查看自己擁有的智慧體的密鑰",
+      "open_none": "無法查看智慧體的密鑰",
+      "edit_any": "可編輯任何智慧體",
+      "edit_restricted": "無法編輯他人的智慧體",
+      "manage_members": "可管理成員",
+      "no_manage_members": "無法管理成員",
+      "delete_any": "可刪除任何專案",
+      "delete_restricted": "無法刪除他人建立的專案"
+    },
     "roles": {
       "owner": {
-        "label": "所有者",
-        "description": "完全訪問權限，可管理所有設定"
+        "label": "所有者"
       },
       "admin": {
-        "label": "管理員",
-        "description": "管理成員與設定"
+        "label": "管理員"
       },
       "member": {
-        "label": "成員",
-        "description": "建立並處理任務"
+        "label": "成員"
       },
       "guest": {
-        "label": "訪客",
-        "description": "只能查看和評論分享給他的專案，不能執行智慧體。"
+        "label": "訪客"
       }
     },
     "share_links_create_title": "建立通用連結",
@@ -2882,6 +2916,29 @@
       "skill_labels": "技能標籤",
       "properties": "自訂屬性"
     }
+  },
+  "workspace_stop": {
+    "title": "停止新的執行和連接器讀取",
+    "off": "停止開關已關閉",
+    "on": "停止開關已開啟",
+    "blocked": "新的執行和連接器讀取已被阻止。已送到執行環境的執行可以繼續完成。",
+    "read_only": "只有工作區擁有者和管理員可以變更停止開關。",
+    "turn_on": "開啟停止開關",
+    "turn_off": "關閉停止開關",
+    "confirm_on": "{{workspace}} 中新的執行和連接器讀取將被阻止。已送到執行環境的執行可以繼續完成。",
+    "confirm_off": "{{workspace}} 將重新允許新的執行和連接器讀取。工作區的其他控制仍然有效。",
+    "passkey": "使用通行密鑰確認",
+    "verifying": "正在等待通行密鑰確認...",
+    "loading": "正在檢查停止開關狀態...",
+    "offline": "目前處於離線狀態。重新連線後即可重新整理停止開關狀態。",
+    "load_failed": "無法重新整理停止開關狀態。",
+    "save_failed": "無法確認變更。請重新整理停止開關狀態後再試一次。",
+    "passkey_required": "請先在帳號設定中新增通行密鑰，再變更停止開關。",
+    "passkey_unavailable": "請使用支援通行密鑰的瀏覽器變更停止開關。",
+    "retry": "重試",
+    "refresh": "重新整理狀態",
+    "ending": "仍在結束中的執行",
+    "empty": "你可檢視的執行中沒有仍在結束的執行。"
   },
   "dispatch_pause": {
     "title": "暫停智慧體執行",

@@ -1298,6 +1298,10 @@
         "label": "Novas tarefas",
         "description": "Quando uma tarefa é criada em um projeto que você acompanha"
       },
+      "agent_handoffs": {
+        "label": "Repasses entre agentes",
+        "description": "Quando um agente atribui uma tarefa a outro agente ou a uma equipe"
+      },
       "agent_activity": {
         "label": "Atividade de agentes",
         "description": "Quando uma execução de agente falha, ou uma ação de aplicativo solicitada por um agente é bloqueada ou expira"
@@ -1330,7 +1334,7 @@
   "tokens": {
     "title": "Tokens de API",
     "description": "Os tokens de acesso pessoal permitem que a CLI e integrações externas se autentiquem na sua conta. Use um via multica login --token ou como token Bearer ao chamar a API.",
-    "security_note": "Um token concede acesso total à sua conta — trate-o como uma senha.",
+    "security_note": "Proteja os tokens de API como senhas.",
     "empty": "Nenhum token de API ainda.",
     "load_failed": "Não foi possível carregar seus tokens de API. Recarregue a página para tentar novamente.",
     "name_placeholder": "Nome do token (ex.: Minha CLI)",
@@ -1370,7 +1374,28 @@
       "done": "Concluído"
     },
     "purpose": "Autenticar a CLI e a API.",
-    "usage_help": "Uso"
+    "usage_help": "Uso",
+    "workspace_limit": {
+      "count_one": "{{count}} token sem limite de espaço de trabalho",
+      "count_other": "{{count}} tokens sem limite de espaço de trabalho",
+      "unlimited": "Sem limite de espaço de trabalho",
+      "single_workspace": "Limitado a um espaço de trabalho",
+      "limit": "Limitar",
+      "limit_named": "Limitar {{name}}",
+      "limit_all": "Limitar todos",
+      "undo": "Desfazer limite",
+      "undo_named": "Desfazer limite de {{name}}",
+      "undo_all": "Desfazer todos os limites",
+      "limit_title": "Limitar o acesso dos tokens?",
+      "undo_title": "Desfazer os limites de espaço de trabalho?",
+      "confirm_limit_one": "{{count}} token funcionará apenas em {{workspace}}.",
+      "confirm_limit_other": "{{count}} tokens funcionarão apenas em {{workspace}}.",
+      "confirm_undo_one": "{{count}} token limitado a {{workspace}} voltará a acessar todos os seus espaços de trabalho.",
+      "confirm_undo_other": "{{count}} tokens limitados a {{workspace}} voltarão a acessar todos os seus espaços de trabalho.",
+      "limited": "Acesso dos tokens limitado",
+      "undone": "Limites de espaço de trabalho removidos",
+      "failed": "Não foi possível atualizar o acesso dos tokens"
+    }
   },
   "workspace": {
     "section_general": "Detalhes do espaço de trabalho",
@@ -1697,6 +1722,11 @@
     "scan_error_rate_limited": "Muitas tentativas. Aguarde alguns minutos e tente novamente.",
     "byo_failed_toast": "Não foi possível conectar o bot do WeCom"
   },
+    "discord": {
+      "page_description": "Converse com agentes no Discord ou use /issue para criar uma tarefa.",
+      "section_title": "Discord",
+      "bot_token_label": "Token do bot"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Converse com agentes no Telegram ou use /issue para criar uma tarefa.",
@@ -1993,22 +2023,29 @@
     "change_role": "Alterar função",
     "remove_action": "Remover do espaço de trabalho",
     "cannot_demote_last_owner_title": "Promova outro membro a proprietário primeiro — um espaço de trabalho precisa manter pelo menos um proprietário.",
+    "role_facts": {
+      "open_any": "Pode abrir os segredos de qualquer agente",
+      "open_own": "Só pode abrir os segredos dos próprios agentes",
+      "open_none": "Não pode abrir segredos de agentes",
+      "edit_any": "Pode editar qualquer agente",
+      "edit_restricted": "Não pode editar os agentes de outras pessoas",
+      "manage_members": "Pode gerenciar membros",
+      "no_manage_members": "Não pode gerenciar membros",
+      "delete_any": "Pode excluir qualquer projeto",
+      "delete_restricted": "Não pode excluir projetos criados por outras pessoas"
+    },
     "roles": {
       "owner": {
-        "label": "Proprietário",
-        "description": "Acesso total, gerencia todas as configurações"
+        "label": "Proprietário"
       },
       "admin": {
-        "label": "Administrador",
-        "description": "Gerencia membros e configurações"
+        "label": "Administrador"
       },
       "member": {
-        "label": "Membro",
-        "description": "Cria e trabalha em tarefas"
+        "label": "Membro"
       },
       "guest": {
-        "label": "Convidado",
-        "description": "Visualiza e comenta nos projetos compartilhados com ele. Não pode executar agentes."
+        "label": "Convidado"
       }
     },
     "share_links_create_title": "Criar link geral",
@@ -2905,6 +2942,29 @@
       "skill_labels": "Etiquetas de skills",
       "properties": "Propriedades"
     }
+  },
+  "workspace_stop": {
+    "title": "Bloquear novas execuções e leituras de conectores",
+    "off": "O bloqueio está desativado",
+    "on": "O bloqueio está ativado",
+    "blocked": "Novas execuções e leituras de conectores estão bloqueadas. As execuções já enviadas ao ambiente de execução podem terminar.",
+    "read_only": "Somente proprietários e administradores do espaço de trabalho podem alterar o bloqueio.",
+    "turn_on": "Ativar bloqueio",
+    "turn_off": "Desativar bloqueio",
+    "confirm_on": "Em {{workspace}}, novas execuções e leituras de conectores serão bloqueadas. As execuções já enviadas ao ambiente de execução podem terminar.",
+    "confirm_off": "Em {{workspace}}, novas execuções e leituras de conectores serão permitidas novamente. Os demais controles do espaço de trabalho continuam valendo.",
+    "passkey": "Confirmar com chave de acesso",
+    "verifying": "Aguardando confirmação pela chave de acesso...",
+    "loading": "Verificando o status do bloqueio...",
+    "offline": "Você está offline. Reconecte-se para atualizar o status do bloqueio.",
+    "load_failed": "Não foi possível atualizar o status do bloqueio.",
+    "save_failed": "Não foi possível confirmar a alteração. Atualize o status do bloqueio antes de tentar novamente.",
+    "passkey_required": "Adicione uma chave de acesso nas configurações da sua conta antes de alterar o bloqueio.",
+    "passkey_unavailable": "Use um navegador compatível com chaves de acesso para alterar o bloqueio.",
+    "retry": "Tentar novamente",
+    "refresh": "Atualizar status",
+    "ending": "Execuções aguardando conclusão",
+    "empty": "Nenhuma execução visível está aguardando conclusão."
   },
   "dispatch_pause": {
     "title": "Pausar execuções de agentes",

@@ -4,11 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,27 +33,45 @@ func roleLines(data string) map[string]int {
 		line = strings.TrimSpace(line)
 		// JSX accessibility roles are unrelated to workspace authorization.
 		// Remove only literal attributes; expressions still get scanned.
-		line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
-			value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
-			if value == "owner" || value == "admin" || value == "member" || value == "guest" {
-				return attribute
-			}
-			return ""
-		})
+		if strings.Contains(line, "role") && strings.ContainsAny(line, "\"'") {
+			line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
+				value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
+				if value == "owner" || value == "admin" || value == "member" || value == "guest" {
+					return attribute
+				}
+				return ""
+			})
+		}
 		// The push query returns only the membership value. Its consumer uses capability.Can.
 		if line == "m.role AS membership" {
 			continue
 		}
 		original := line
-		line = memberActorComparison.ReplaceAllString(line, "")
-		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
-		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
+		// Both forms of the provenance comparison require a quoted member
+		// literal. The capability expression starts with this exact call.
+		if strings.Contains(strings.ToLower(line), "member") && strings.ContainsAny(line, "\"'") {
+			line = memberActorComparison.ReplaceAllString(line, "")
+		}
+		if strings.Contains(line, "capability.Can(") {
+			line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
+		}
+		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !hasRoleSource(line) {
 			continue
 		}
 		sum := sha256.Sum256([]byte(strings.Join(strings.Fields(original), " ")))
 		out[hex.EncodeToString(sum[:])]++
 	}
 	return out
+}
+
+// Each roleSource alternative contains one of these ASCII fragments.
+// Use "gue" so the prefilter also accepts the Unicode fold of s in guest.
+func hasRoleSource(line string) bool {
+	lower := strings.ToLower(line)
+	return (strings.Contains(lower, "role") ||
+		strings.Contains(lower, "owner") || strings.Contains(lower, "admin") ||
+		strings.Contains(lower, "member") || strings.Contains(lower, "gue")) &&
+		roleSource.MatchString(line)
 }
 
 // Baseline maintenance after merging current main:
@@ -108,11 +130,58 @@ func TestRoleBaseline(t *testing.T) {
 // for the capability check in Go.
 var roleDataLines = map[string]string{
 	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
+	"server/internal/modelconnection/checks.go":       "body := []byte(fmt.Sprintf(`{\"model\":%q,\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}`, model))",
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// The transcript target query returns membership data. These call sites
+	// pass it into taskRunAccessForRole, whose decisions use capability.Can.
+	"server/pkg/db/queries/task_message.sql": `SELECT jsonb_object_agg(m.user_id::text, m.role)
+) END)::jsonb AS transcript_member_roles`,
+	"server/internal/handler/daemon.go":        `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
+	"server/internal/handler/agent.go":         `taskRunAccessForRole(member.Role).projectRuns(resp)`,
+	"server/internal/handler/plugin_action.go": `access = taskRunAccessForRole(actor.Member.Role)`,
+	"server/internal/handler/task_run_projection.go": `func taskRunAccessForRole(role string) taskRunAccess {
+return taskRunAccessForRole(member.Role)
+func taskTranscriptReaders(rawRoles []byte) map[string]bool {
+var roles map[string]string
+if len(rawRoles) == 0 {
+if err := json.Unmarshal(rawRoles, &roles); err != nil {
+slog.Warn("decode task transcript member roles", "error", err)
+for userID, role := range roles {
+access := taskRunAccessForRole(role)`,
+	// Inbox queries apply capability.BuiltInGrantees to the current database
+	// snapshot. The bound sets come from Go's policy, including after demotion.
+	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
+AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+	// This is the inbox recipient discriminator, which is separate from its grants.
+	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
+	// These projections format built-in permission facts and the server's reveal decision for display.
+	"packages/views/agents/components/tabs/env-tab.tsx": `workspace_roles: string[];
+const revealRule = access?.workspace_roles?.includes("admin")
+<p>{access?.workspace_roles ? revealRule : t(($) => $.tab_body.env.reveal_history_unavailable)}</p>`,
+	"packages/views/settings/components/members-tab.tsx": `import roleFacts from "../../locales/role-facts.generated.json";
+function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
+facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
+: facts.open_own_agent_secrets ? t(($) => $.members.role_facts.open_own)
+: showRestrictions && t(($) => $.members.role_facts.open_none),
+facts.edit_any_agent ? t(($) => $.members.role_facts.edit_any) : showRestrictions && t(($) => $.members.role_facts.edit_restricted),
+facts.manage_members ? t(($) => $.members.role_facts.manage_members) : showRestrictions && t(($) => $.members.role_facts.no_manage_members),
+facts.delete_any_project ? t(($) => $.members.role_facts.delete_any) : showRestrictions && t(($) => $.members.role_facts.delete_restricted),
+<RolePermissions facts={roleFacts[role]} />
+{(Object.keys(roleConfig) as MemberRole[]).filter((role) =>
+canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?.role,
+).map((role) => (
+<div key={role} className="text-body font-medium">
+{roleConfig[role].label}
+<RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
+<RolePermissions facts={roleFacts[role]} />
+<RolePermissions facts={roleFacts[shareLinkRole]} />`,
+	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),`,
 }
 
 // Anthropic's message field is input to protocol validation, independent of workspace authorization.
@@ -253,7 +322,7 @@ func TestRoleScanner(t *testing.T) {
 	if len(roleLines(`<span role="status" hidden={myRole === "member"} />`)) == 0 {
 		t.Fatal("ARIA filtering hid a membership expression")
 	}
-	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`} {
+	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`, `myROLEName`, `外role部`, `IsWorkspaceAdmin(viewer)`, `case "gueſt":`} {
 		if len(roleLines(source)) == 0 {
 			t.Errorf("missed %s", source)
 		}
@@ -298,6 +367,149 @@ func TestRoleScannerCapabilityAndRecipientBoundaries(t *testing.T) {
 	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) && m.Role == "guest" {}`, `WHERE i.recipient_type = 'member' AND m.role = 'admin'`, `if other.Can(m.Role, action, resource) {}`} {
 		if len(roleLines(source)) == 0 {
 			t.Errorf("raw role check escaped: %s", source)
+		}
+	}
+}
+
+// Guard the GitHub App credential boundary, including method values handed to
+// routers. A new caller or direct mint must name its purpose and authorization.
+func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
+	type site struct{ file, function, target string }
+	type policy struct {
+		purpose string
+		checks  []string
+	}
+	const (
+		handler = "internal/handler/"
+		router  = "cmd/server/router.go"
+		snap    = "internal/integrations/ghsnapshot/client.go"
+		mintURL = "/access_tokens"
+	)
+	allow := map[site]policy{
+		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:                                     {purpose: "Daemon credential boundary"},
+		{router, "NewRouterWithOptions", "AdmitDaemonGitHubRepoRead"}:                                      {purpose: "Daemon GitHub quota admission boundary"},
+		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "handleDaemonGitHubRepoToken"}: {purpose: "Daemon credential boundary"},
+		{handler + "github_user_identity.go", "AdmitDaemonGitHubRepoRead", "handleDaemonGitHubRepoToken"}:  {purpose: "Admission-only path with a fixed read quota bucket"},
+		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}:                               {purpose: "Plugin installation credential boundary"},
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
+			purpose: "Managed Bot write grant for a live task and its workspace-approved repositories",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issuePackageRunToken"}: {
+			purpose: "Package-run dispatch with a resolved workspace caller",
+			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
+		},
+		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
+			purpose: "Read the configured workspace-approved policy for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
+		},
+		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {
+			purpose: "Metadata grant for a running issue task and one repository in its effective project scope",
+			checks:  []string{"requireDaemonTaskAccessWithScope", "resolveClaimProjectContext", "managedRepoTokenAllows"},
+		},
+		{handler + "plugin_repository_token.go", "IssuePluginRepositoryToken", "requestRepositoriesInstallationToken"}: {
+			purpose: "Read grant for an authorized plugin installation and its requested repositories on the linked App",
+			checks:  []string{"BearerToken", "pluginCaller", "decodePluginRepositoryTokenRequest", "ListGitHubInstallationsByWorkspace"},
+		},
+		{handler + "github_user_identity.go", "issueWorkspaceRepositoriesToken", "createRepositoriesInstallationToken"}:                 {purpose: "Managed Bot mint after its caller's task and repository checks"},
+		{handler + "github_user_identity.go", "createRepositoriesInstallationToken", "requestRepositoriesInstallationToken"}:            {purpose: "Managed Bot permission negotiation"},
+		{handler + "github_user_identity.go", "requestRepositoriesInstallationToken", mintURL}:                                          {purpose: "Multi-repository GitHub transport"},
+		{handler + "github.go", "requestRepositoryInstallationToken", mintURL}:                                                          {purpose: "Single-repository GitHub transport"},
+		{handler + "github.go", "createRepositoryInstallationToken", "requestRepositoryInstallationToken"}:                              {purpose: "Single-repository permission negotiation"},
+		{handler + "github.go", "issueRepositoryToken", "createRepositoryInstallationToken"}:                                            {purpose: "Select the linked workspace installation for a single repository"},
+		{handler + "github.go", "issueQoderRepositoryToken", "issueRepositoryToken"}:                                                    {purpose: "Single-repository Qoder bridge mint"},
+		{handler + "qoder_connection.go", "runQoderSupervisor", "issueQoderRepositoryToken"}:                                            {purpose: "Internal bridge callback for task-selected repository resources"},
+		{handler + "github_local_pr.go", "hydrateExternalGitHubPRForLink", "issueRepositoryToken"}:                                      {purpose: "Server-side metadata hydration for the linked PR repository"},
+		{handler + "github.go", "createGitHubInstallationReadToken", mintURL}:                                                           {purpose: "Server-only installation inventory transport"},
+		{handler + "github.go", "fetchGitHubInstallationRepositories", "createGitHubInstallationReadToken"}:                             {purpose: "Server-only inventory through the linked installation, revoked on return"},
+		{handler + "github_install_ownership.go", "assertUserAdministersInstallationRepositories", "createGitHubInstallationReadToken"}: {purpose: "Compare an OAuth user's admin repository set to the App inventory, revoke on return"},
+		{snap, "mintInstallationToken", mintURL}:                                                                                        {purpose: "Server-only snapshot and reconciliation transport"},
+		{snap, "installationGrant", "mintInstallationToken"}:                                                                            {purpose: "Refresh the server-only installation cache"},
+		{snap, "installationToken", "installationGrant"}:                                                                                {purpose: "Server-only installation REST authentication"},
+		{snap, "installationCanRead", "installationGrant"}:                                                                              {purpose: "Check granted snapshot read scopes"},
+		{snap, "restDo", "installationToken"}:                                                                                           {purpose: "Attach the server-side grant to GitHub requests"},
+		{snap, "PostCommitStatus", "installationGrant"}:                                                                                 {purpose: "Server-side status publication, gated by statuses:write"},
+	}
+	targets := make(map[string]bool)
+	for key := range allow {
+		targets[key.target] = true
+	}
+	seen := make(map[site]bool)
+	root := filepath.Join("..", "..")
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		for _, decl := range file.Decls {
+			name, body := "<package scope>", ast.Node(decl)
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				if fn.Body == nil {
+					continue
+				}
+				name, body = fn.Name.Name, fn.Body
+			}
+			checks := make(map[string]token.Pos)
+			ast.Inspect(body, func(node ast.Node) bool {
+				var target string
+				switch n := node.(type) {
+				case *ast.CallExpr:
+					var called string
+					switch fun := n.Fun.(type) {
+					case *ast.Ident:
+						called = fun.Name
+					case *ast.SelectorExpr:
+						called = fun.Sel.Name
+					}
+					if called != "" && !checks[called].IsValid() {
+						checks[called] = n.Pos()
+					}
+				case *ast.Ident:
+					target = n.Name
+				case *ast.BasicLit:
+					if literal, err := strconv.Unquote(n.Value); err == nil && strings.Contains(literal, mintURL) {
+						target = mintURL
+					}
+				}
+				if !targets[target] {
+					return true
+				}
+				key := site{rel, name, target}
+				rule, allowed := allow[key]
+				if !allowed || seen[key] {
+					t.Errorf("%s: unlisted GitHub credential reference from %s to %s", fset.Position(node.Pos()), name, target)
+				}
+				seen[key] = true
+				for _, check := range rule.checks {
+					if pos := checks[check]; !pos.IsValid() || pos >= node.Pos() {
+						t.Errorf("%s: %s requires %s before credential issuance", fset.Position(node.Pos()), rule.purpose, check)
+					}
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, rule := range allow {
+		if !seen[key] {
+			t.Errorf("%s: stale GitHub credential allowlist entry %s to %s (%s)", key.file, key.function, key.target, rule.purpose)
 		}
 	}
 }

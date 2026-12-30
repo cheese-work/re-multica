@@ -51,6 +51,35 @@ func (q *Queries) ConsumeCLILoginCode(ctx context.Context, arg ConsumeCLILoginCo
 	return user_id, err
 }
 
+const createCLIEnrollment = `-- name: CreateCLIEnrollment :one
+INSERT INTO cli_enrollment (workspace_id, host_label, match_code, secret_hash, expires_at)
+SELECT workspace.id, $1, $2, $3,
+       now() + make_interval(secs => $4::double precision)
+FROM workspace WHERE workspace.id = $5 FOR KEY SHARE
+RETURNING cli_enrollment.id
+`
+
+type CreateCLIEnrollmentParams struct {
+	HostLabel   string      `json:"host_label"`
+	MatchCode   string      `json:"match_code"`
+	SecretHash  string      `json:"secret_hash"`
+	TtlSeconds  float64     `json:"ttl_seconds"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) CreateCLIEnrollment(ctx context.Context, arg CreateCLIEnrollmentParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, createCLIEnrollment,
+		arg.HostLabel,
+		arg.MatchCode,
+		arg.SecretHash,
+		arg.TtlSeconds,
+		arg.WorkspaceID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createCLILoginCode = `-- name: CreateCLILoginCode :execrows
 
 INSERT INTO cli_login_code (code_hash, user_id, code_challenge, expires_at)
@@ -92,6 +121,32 @@ func (q *Queries) CreateCLILoginCode(ctx context.Context, arg CreateCLILoginCode
 	return result.RowsAffected(), nil
 }
 
+const decideCLIEnrollment = `-- name: DecideCLIEnrollment :one
+UPDATE cli_enrollment SET status = $4
+WHERE workspace_id = $1 AND id = $2 AND match_code = $3
+  AND cli_enrollment.status = 'pending' AND expires_at > clock_timestamp()
+RETURNING cli_enrollment.status
+`
+
+type DecideCLIEnrollmentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID          pgtype.UUID `json:"id"`
+	MatchCode   string      `json:"match_code"`
+	Status      string      `json:"status"`
+}
+
+func (q *Queries) DecideCLIEnrollment(ctx context.Context, arg DecideCLIEnrollmentParams) (string, error) {
+	row := q.db.QueryRow(ctx, decideCLIEnrollment,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.MatchCode,
+		arg.Status,
+	)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const deleteCLILoginCodesByUser = `-- name: DeleteCLILoginCodesByUser :exec
 DELETE FROM cli_login_code
 WHERE user_id = $1
@@ -99,6 +154,16 @@ WHERE user_id = $1
 
 func (q *Queries) DeleteCLILoginCodesByUser(ctx context.Context, userID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteCLILoginCodesByUser, userID)
+	return err
+}
+
+const deleteExpiredCLIEnrollments = `-- name: DeleteExpiredCLIEnrollments :exec
+DELETE FROM cli_enrollment
+WHERE expires_at <= now() - make_interval(secs => $1::double precision)
+`
+
+func (q *Queries) DeleteExpiredCLIEnrollments(ctx context.Context, retentionSeconds float64) error {
+	_, err := q.db.Exec(ctx, deleteExpiredCLIEnrollments, retentionSeconds)
 	return err
 }
 
@@ -121,4 +186,38 @@ WHERE consumed_at IS NOT NULL
 func (q *Queries) DeleteExpiredCLILoginCodes(ctx context.Context, consumedRetentionSeconds float64) error {
 	_, err := q.db.Exec(ctx, deleteExpiredCLILoginCodes, consumedRetentionSeconds)
 	return err
+}
+
+const getCLIEnrollmentStatus = `-- name: GetCLIEnrollmentStatus :one
+SELECT (CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE status END)::text
+FROM cli_enrollment WHERE secret_hash = $1
+`
+
+func (q *Queries) GetCLIEnrollmentStatus(ctx context.Context, secretHash string) (string, error) {
+	row := q.db.QueryRow(ctx, getCLIEnrollmentStatus, secretHash)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const inspectCLIEnrollment = `-- name: InspectCLIEnrollment :one
+SELECT host_label, match_code FROM cli_enrollment
+WHERE workspace_id = $1 AND id = $2 AND status = 'pending' AND expires_at > statement_timestamp()
+`
+
+type InspectCLIEnrollmentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+type InspectCLIEnrollmentRow struct {
+	HostLabel string `json:"host_label"`
+	MatchCode string `json:"match_code"`
+}
+
+func (q *Queries) InspectCLIEnrollment(ctx context.Context, arg InspectCLIEnrollmentParams) (InspectCLIEnrollmentRow, error) {
+	row := q.db.QueryRow(ctx, inspectCLIEnrollment, arg.WorkspaceID, arg.ID)
+	var i InspectCLIEnrollmentRow
+	err := row.Scan(&i.HostLabel, &i.MatchCode)
+	return i, err
 }

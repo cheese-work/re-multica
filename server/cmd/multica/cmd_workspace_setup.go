@@ -83,6 +83,8 @@ type setupSquad struct {
 	LeaderID     string  `json:"leader_id"`
 	ArchivedAt   *string `json:"archived_at"`
 	members      []setupSquadMember
+
+	InstructionsRedacted bool `json:"instructions_redacted"`
 }
 
 type setupSquadMember struct {
@@ -357,6 +359,9 @@ func (s *workspaceSetup) loadSquads(ctx context.Context) error {
 		if !copied[q.LeaderID] {
 			s.followUp("squad %q was not copied, because its leader was not", q.Name)
 			continue
+		}
+		if q.InstructionsRedacted {
+			return fmt.Errorf("squad %q: instructions are hidden; copying requires permission to read them", q.Name)
 		}
 		var members []setupSquadMember
 		if err := s.src.GetJSON(ctx, "/api/squads/"+q.ID+"/members", &members); err != nil {

@@ -35,18 +35,21 @@ type ghProxyAuthRequest struct {
 	ReviewThreadIDs []string `json:"review_thread_ids,omitempty"`
 	RepoURL         string   `json:"repo_url,omitempty"`
 	OperationKind   string   `json:"operation_kind,omitempty"`
+	ReadBucket      string   `json:"read_bucket,omitempty"`
 }
 
 type ghProxyAuthResponse struct {
-	Mode   string `json:"mode"`
-	Token  string `json:"token,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Mode     string `json:"mode"`
+	Token    string `json:"token,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	deferred bool
 }
 
 type ghInvocationInfo struct {
 	RepoURL          string
 	ReviewThreadIDs  []string
 	QueryRepoURL     string // the one repository a `gh api graphql` query names
+	ReadBucket       string
 	OperationKind    string // "repo" | "host_only"
 	PRMutating       bool
 	PRSubcommand     string
@@ -132,6 +135,11 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	// The binding check: the environment gh is about to run with.
 	if err := checkManagedGH(args, envLookup(cmdEnv)); err != nil {
 		return err
+	}
+	if getenv := envLookup(cmdEnv); getenv("MULTICA_GH_GUARD_DIR") != "" {
+		if err := checkGHReady(args, getenv, ghReadyReader(realGH, cmdEnv, nil)); err != nil {
+			return err
+		}
 	}
 	execCmd := exec.Command(realGH, args...)
 	execCmd.Env = cmdEnv
@@ -229,6 +237,9 @@ func requestDaemonGHAuth(daemonPort, taskToken string, reqBody ghProxyAuthReques
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
+		if res.StatusCode == http.StatusTooManyRequests {
+			return ghProxyAuthResponse{Mode: "blocked", Reason: strings.TrimSpace(string(body)), deferred: true}, nil
+		}
 		return ghProxyAuthResponse{}, fmt.Errorf("daemon gh-auth status %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var out ghProxyAuthResponse
@@ -303,7 +314,8 @@ func buildGHEnv(base []string, auth ghProxyAuthResponse) []string {
 func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo {
 	var info ghInvocationInfo
 	info.OperationKind = "repo"
-	info.QueryRepoURL = graphQLQueryRepoURL(args)
+	var graphqlRead bool
+	info.QueryRepoURL, graphqlRead = graphQLQueryRepoURL(args)
 	info.ReviewThreadIDs = graphQLReviewThreadIDs(args)
 
 	var positionals []string
@@ -312,6 +324,7 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 	var positionalPRNum int
 	var positionalPRSelector string
 	var apiMethod string
+	var apiPayload bool
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -339,6 +352,10 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 			explicitRepo = arg[2:]
 			continue
 		}
+		// gh api allows the boolean -i before a value flag, e.g. -iXDELETE.
+		if len(positionals) > 0 && strings.EqualFold(positionals[0], "api") && strings.HasPrefix(arg, "-i") && len(arg) > 2 {
+			arg = "-" + strings.TrimLeft(arg[1:], "i")
+		}
 		if arg == "-X" || arg == "--method" {
 			if i+1 < len(args) {
 				apiMethod = strings.ToUpper(strings.TrimSpace(args[i+1]))
@@ -359,6 +376,11 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
+			flag, _, _ := strings.Cut(arg, "=")
+			if strings.HasPrefix(flag, "-f") || strings.HasPrefix(flag, "-F") ||
+				flag == "--field" || flag == "--raw-field" || flag == "--input" {
+				apiPayload = true
+			}
 			// Skip flag value according to the active (topCmd, subCmd) so
 			// boolean short flags like `pr merge -m/-r/-s/-d` or `pr view -c`
 			// never swallow a positional PR URL/number, while text flags like
@@ -418,6 +440,9 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 		case "create", "delete", "rename", "fork", "archive", "unarchive", "edit", "deploy-key", "set-default", "sync", "autolink", "gitignore", "license":
 			info.OperationKind = "host_only"
 		case "view", "clone", "list":
+			if subCmd == "view" || subCmd == "list" {
+				info.ReadBucket = "mixed"
+			}
 			if len(positionals) >= 3 && positionalRepo == "" {
 				if u := normalizeGHRepoSpec(positionals[2]); u != "" {
 					positionalRepo = u
@@ -433,6 +458,17 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 			if isHostOnlyGitHubAPIPath(apiPath, apiMethod) {
 				info.OperationKind = "host_only"
 			}
+			switch {
+			case graphqlRead:
+				info.ReadBucket = "graphql"
+			case strings.HasPrefix(strings.ToLower(strings.TrimPrefix(apiPath, "/")), "repos/") &&
+				(apiMethod == "GET" || (apiMethod == "" && !apiPayload)):
+				info.ReadBucket = "core"
+			}
+		}
+	case "issue", "run", "workflow":
+		if subCmd == "view" || subCmd == "list" || (topCmd == "issue" && subCmd == "status") {
+			info.ReadBucket = "mixed"
 		}
 	case "pr":
 		info.PRSubcommand = subCmd
@@ -441,6 +477,8 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 		switch subCmd {
 		case "create", "edit", "merge", "close", "reopen", "ready":
 			info.PRMutating = true
+		case "list", "view", "checks", "diff", "status":
+			info.ReadBucket = "mixed"
 		}
 	}
 

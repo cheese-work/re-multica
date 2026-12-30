@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -42,6 +44,7 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
 	"project/{projectId}":              func(f *privateRouteFixture, _ string) string { return f.projectID },
+	"confirmations/{proposalId}":       func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
@@ -53,6 +56,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
+	"provider-safety-hold/{taskId}":    func(f *privateRouteFixture, _ string) string { return f.providerSafetyHold() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
@@ -80,7 +84,7 @@ const privateRouteConnectorSlug = "sub2api"
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"connectors/{slug}":              {why: "a workspace connector slug; only the link lookup resolves a project from it", value: func(*privateRouteFixture) string { return privateRouteConnectorSlug }},
 	"setups/{setupID}":               {why: "an owner-scoped workspace setup receipt, not a project object"},
-	"workspaces/{id}":                {why: "the workspace itself"},
+	"workspaces/{id}":                {why: "the workspace itself", value: func(f *privateRouteFixture) string { return f.fx.WorkspaceID }},
 	"members/{memberId}":             {why: "a workspace membership"},
 	"invitations/{id}":               {why: "the caller's own workspace invitation"},
 	"invitations/{invitationId}":     {why: "a workspace invitation"},
@@ -162,17 +166,19 @@ var routePrefixesNotProbed = map[string]string{
 // privateProjectRoutesNotProbed lists routes ("METHOD pattern") declaring a
 // project-scoped parameter that the probe cannot judge, each with the reason.
 var privateProjectRoutesNotProbed = map[string]string{
-	"GET /api/attachments/{id}/signed-download": "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
-	"POST /api/projects/{id}/join":              "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
-	"POST /api/projects/{id}/checkin/silent":    "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/resend": "requires the original task bearer; TestAgentSecretResendUsesOriginalTaskRoute checks that another task gets the missing-ID response",
+	"GET /api/attachments/{id}/signed-download":                   "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
+	"POST /api/projects/{id}/join":                                "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
+	"POST /api/projects/{id}/checkin/silent":                      "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
 }
 
 // privateRouteRequest shapes the probe for a route an empty request cannot
 // get past: body is its JSON body, and params override a parameter's default
 // object with a more specific one.
 type privateRouteRequest struct {
-	body   func(f *privateRouteFixture, caller string) string
-	params map[string]privateRouteResolver
+	ownerOnly bool
+	body      func(f *privateRouteFixture, caller string) string
+	params    map[string]privateRouteResolver
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
@@ -184,6 +190,14 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 			f.connectorLink()
 			return f.projectID
 		},
+	}},
+	"GET /api/workspaces/{id}/confirmations/{proposalId}/receipt": {ownerOnly: true, params: map[string]privateRouteResolver{
+		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(true) },
+	}},
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/passkey-begin": {ownerOnly: true},
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/apply":         {ownerOnly: true},
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/decline": {ownerOnly: true, params: map[string]privateRouteResolver{
+		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
 	}},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
@@ -323,6 +337,37 @@ func (f *privateRouteFixture) pullRequest() string {
 		f.fx.InsertNoID(f.t, "issue_pull_request", dbfx.Cols{"issue_id": issueID, "pull_request_id": prID},
 			"issue_id = $1 AND pull_request_id = $2", issueID, prID)
 		return prID
+	})
+}
+
+func (f *privateRouteFixture) providerSafetyHold() string {
+	return f.once("providerSafetyHold", func() string {
+		issueID, taskID := f.issue(), f.issueRun()
+		f.fx.InsertNoID(f.t, "issue_provider_refusal", dbfx.Cols{"issue_id": issueID, "task_id": taskID},
+			"issue_id = $1", issueID)
+		return taskID
+	})
+}
+
+func (f *privateRouteFixture) repositoryProposal(applied bool) string {
+	return f.once("repositoryProposal", func() string {
+		comment := f.comment()
+		task := f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
+			"issue_id": f.issue(), "trigger_comment_id": comment, "runtime_id": f.shared.runtimeID, "status": "completed",
+			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
+		})
+		fields := dbfx.Cols{
+			"workspace_id": f.fx.WorkspaceID, "task_id": task, "requester_agent_id": f.shared.agentID,
+			"source_kind": "comment", "source_id": comment, "request_key": "private-route-probe",
+			"input_digest": "fixture", "before_hash": "fixture", "reason": "Private route probe",
+			"changes":   dbfx.Raw(`'[{"url":"https://example.test/project/repo"}]'::jsonb`),
+			"operation": "workspace.repo.add.v1", "approval_generation": "private-route-probe",
+			"expires_at": dbfx.Raw("now() + interval '1 hour'"),
+		}
+		if applied {
+			fields["status"], fields["applied_by"], fields["applied_at"] = "applied", f.shared.insiderID, dbfx.Raw("now()")
+		}
+		return f.fx.Insert(f.t, "agent_config_proposal", fields)
 	})
 }
 
@@ -498,19 +543,24 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 
 	// Both callers are admins, so role checks pass and only project
 	// membership tells them apart: a workspace role grants no visibility.
-	newAdmin := func(name string) (string, string) {
+	newCaller := func(t *testing.T, name, role string) (string, string) {
 		email := "private-routes-" + uuid.NewString() + "@example.test"
 		id := fx.User(t, name, email)
-		fx.Member(t, fx.WorkspaceID, id, "admin")
-		token, err := generateTestJWT(id, email, name)
+		fx.Member(t, fx.WorkspaceID, id, role)
+		claims := jwt.MapClaims{
+			"sub": id, "email": email, "name": name, "sid": uuid.NewString(),
+			"exp": time.Now().Add(time.Hour).Unix(), auth.SessionClientClaim: auth.SessionClientLoginToken,
+		}
+		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(auth.JWTSecret())
 		if err != nil {
 			t.Fatalf("sign %s token: %v", name, err)
 		}
 		return id, token
 	}
-	insiderID, insiderToken := newAdmin("Private routes insider")
-	outsiderID, outsiderToken := newAdmin("Private routes outsider")
+	adminInsiderID, adminInsiderToken := newCaller(t, "Private routes insider", "admin")
+	adminOutsiderID, adminOutsiderToken := newCaller(t, "Private routes outsider", "admin")
 
+	insiderID := adminInsiderID
 	shared := privateRouteShared{insiderID: insiderID}
 	shared.runtimeID = fx.Runtime(t, "Private routes runtime", dbfx.Cols{"owner_id": insiderID})
 	// Anyone in the workspace may invoke the agent, so only visibility can
@@ -530,6 +580,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	// a directory of this test's own, never the runner's configured storage.
 	t.Setenv("S3_BUCKET", "")
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
+	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "private-route-probe")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
 	t.Setenv("MULTICA_APPS_SECRET_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
@@ -569,6 +620,12 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	}
 
 	probe := func(t *testing.T, method, pattern string, params []routeParamRef, shape privateRouteRequest) {
+		insiderID, insiderToken := adminInsiderID, adminInsiderToken
+		outsiderID, outsiderToken := adminOutsiderID, adminOutsiderToken
+		if shape.ownerOnly {
+			insiderID, insiderToken = newCaller(t, "Private routes owner insider", "owner")
+			outsiderID, outsiderToken = newCaller(t, "Private routes owner outsider", "owner")
+		}
 		f := &privateRouteFixture{t: t, fx: fx, shared: shared, ids: map[string]string{}}
 		f.projectID = fx.Project(t, "Private route probe project", dbfx.Cols{"visibility": projectaccess.VisibilityPrivate})
 		for _, member := range []string{insiderID, fx.UserID} {
@@ -611,7 +668,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 			hidden.body = strings.ReplaceAll(hidden.body, existing[i], missing[i])
 		}
 		if hidden != notFound {
-			t.Errorf("a workspace admin outside the project got %v; an id that does not exist gets %v. Does the handler check the project visibility of the object it loads?", hidden, notFound)
+			t.Errorf("a workspace caller outside the project got %v; an id that does not exist gets %v. Does the handler check the project visibility of the object it loads?", hidden, notFound)
 		}
 
 		// Control: the same request from a project member must not look like

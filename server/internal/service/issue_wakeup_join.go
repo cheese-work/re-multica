@@ -417,7 +417,7 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	if err != nil {
 		return task.Context, err
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return task.Context, err
 	}
@@ -659,6 +659,9 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	if !w.SystemRule.Valid {
 		if w.AgentID != task.AgentID || w.CreatedBy != task.OriginatorUserID || (w.Mode == "once" && w.LastTaskID.Valid) {
 			return "", false, nil
+		}
+		if refused, err := issueWakeupPolicyRefusal(ctx, q, w); err != nil || refused {
+			return "", false, err
 		}
 		if err := s.authorize(ctx, q, w.WorkspaceID, w.CreatedBy, agent); err != nil {
 			if errors.Is(err, ErrWakeupForbidden) {

@@ -579,6 +579,7 @@ var featureDisabledCodes = map[string]bool{
 	"cloud_runtime_not_configured":              true,
 	"composio_not_configured":                   true,
 	"dingtalk_not_configured":                   true,
+	"discord_not_configured":                    true,
 	"file_upload_not_configured":                true,
 	"github_repository_browsing_not_configured": true,
 	"google_login_not_configured":               true,
@@ -653,6 +654,12 @@ func userMessage(err error, lang Language) string {
 		// raw response at the user.
 		if prefix, ok := serverMessagePrefixes[kind]; ok {
 			if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
+				if httpErr.StatusCode == 422 {
+					var body struct{ Hint string }
+					if json.Unmarshal([]byte(httpErr.Body), &body) == nil && strings.TrimSpace(body.Hint) != "" {
+						serverMsg += "\n" + strings.TrimSpace(body.Hint)
+					}
+				}
 				if lang == LangZH {
 					return prefix[1] + serverMsg
 				}

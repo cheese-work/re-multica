@@ -95,9 +95,13 @@ function ManualForm({
         name: trimmed,
         description: description.trim(),
       });
-      seedAfterCreate(qc, wsId, skill);
       toast.success(t(($) => $.create.manual.toast_created));
-      onCreated(skill);
+      if ("name" in skill) {
+        seedAfterCreate(qc, wsId, skill);
+        onCreated(skill);
+      } else {
+        onCancel();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t(($) => $.create.manual.fallback_error));
       setLoading(false);
@@ -266,9 +270,13 @@ function UrlForm({
     setError("");
     try {
       const skill = await api.importSkill({ url: trimmed });
-      seedAfterCreate(qc, wsId, skill);
       toast.success(t(($) => $.create.url.toast_imported));
-      onCreated(skill);
+      if ("name" in skill) {
+        seedAfterCreate(qc, wsId, skill);
+        onCreated(skill);
+      } else {
+        onCancel();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t(($) => $.create.url.fallback_error));
       setLoading(false);
@@ -511,16 +519,18 @@ function LocalForm({
           const skill = await api.importSkillArchive(archive.file, "fail", {
             workspaceSlug: owner.slug,
           });
-          if (skill.workspace_id !== owner.wsId)
-            throw new Error("Import response workspace mismatch");
-          // An in-flight success still belongs to A after the UI moves to B.
-          // Do not refetch A through query functions that read the new global slug.
-          seedAfterCreate(
-            qc,
-            owner.wsId,
-            skill,
-            canContinue() ? "active" : "none",
-          );
+          if ("name" in skill) {
+            if (skill.workspace_id !== owner.wsId)
+              throw new Error("Import response workspace mismatch");
+            // An in-flight success still belongs to A after the UI moves to B.
+            // Do not refetch A through query functions that read the new global slug.
+            seedAfterCreate(
+              qc,
+              owner.wsId,
+              skill,
+              canContinue() ? "active" : "none",
+            );
+          }
           if (mounted.current)
             setResults((prev) => ({
               ...prev,
@@ -528,7 +538,8 @@ function LocalForm({
             }));
           if (!bulk && canContinue()) {
             toast.success(t(($) => $.create.local.toast_imported));
-            onCreated(skill);
+            if ("name" in skill) onCreated(skill);
+            else onCancel();
           }
         } catch (err) {
           // A transport/server failure may occur after the server committed the import.

@@ -455,6 +455,7 @@
     "runtime_search_placeholder": "Buscar máquinas...",
     "runtime_no_results": "Nenhuma máquina encontrada",
     "runtime_group_online": "{{online}}/{{total}} online",
+    "host_runtime_group_online": "{{online}}/{{total}} runtimes online",
     "duplicate_copy_suffix": " (Cópia)",
     "squad_join_failed_toast": "O agente \"{{name}}\" foi criado, mas não conseguiu entrar no squad: {{error}}. Você pode adicioná-lo manualmente em Membros.",
     "instructions": {
@@ -549,6 +550,12 @@
       "not_revealed_title_other": "{{count}} variáveis configuradas",
       "not_revealed_empty": "Nenhuma variável de ambiente configurada.",
       "not_revealed_hint": "Os valores ficam ocultos até que você os revele. Cada revelação e edição é registrada no log de auditoria do espaço de trabalho.",
+      "reveal_rule_admins": "Proprietários e administradores do workspace e o proprietário deste agente podem abrir os valores.",
+      "reveal_rule_owners": "Os proprietários do workspace e deste agente podem abrir os valores.",
+      "reveal_history_unavailable": "O histórico de acesso está indisponível.",
+      "last_reveal": "Último acesso por {{name}} em {{date}}",
+      "unknown_revealer": "Membro desconhecido",
+      "no_reveals": "Nenhum acesso registrado.",
       "reveal_action": "Revelar e editar",
       "revealing": "Revelando...",
       "reveal_failed_toast": "Falha ao carregar os valores das variáveis",
@@ -573,8 +580,8 @@
       "save_failed_toast": "Falha ao salvar argumentos personalizados"
     },
     "mcp_config": {
-      "managed_title": "Gerenciado pelo Multica",
-      "managed_empty": "Nenhum servidor MCP é gerenciado pelo Multica ainda.",
+      "managed_title": "Servidores MCP antigos",
+      "legacy_hint": "Para usar esses servidores nas execuções, adicione-os à biblioteca do espaço de trabalho e atribua-os ao agente.",
       "add_action": "Adicionar MCP",
       "agent_disabled_badge": "Desativado no agente",
       "runtime_disabled_badge": "Desativado no runtime",
@@ -1242,7 +1249,7 @@
     "now": "Agora",
     "handoff": "Passagem às {{time}}",
     "no_note": "{{name}} não deixou nenhuma nota.",
-    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "empty": "Não há uso de skills, ferramentas ou plugins para exibir.",
     "not_started": "Esta execução ainda não começou",
     "not_found": "Execução não encontrada",
     "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
@@ -1253,6 +1260,8 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "runtime_order": {
+    "move_up": "Mover {{name}} para cima",
+    "move_down": "Mover {{name}} para baixo",
     "place": {
       "moved": "Movido para cá a partir de {{from}}.",
       "next": "Próxima reserva: {{name}}",

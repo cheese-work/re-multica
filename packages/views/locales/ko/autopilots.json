@@ -93,6 +93,7 @@
     "field_prompt": "실행 지침",
     "field_subscribers": "구독자",
     "field_subscribers_none": "없음",
+    "prompt_redacted": "이 지침을 읽을 권한이 없습니다.",
     "no_prompt": "아직 실행 지침이 없습니다.",
     "copy_link": "링크 복사",
     "link_copied": "링크를 복사했습니다",

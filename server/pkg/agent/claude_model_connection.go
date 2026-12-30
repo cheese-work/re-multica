@@ -5,6 +5,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/multica-ai/multica/server/internal/ciguard"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 )
 
 // ManagedClaudeConnection is specific to one process owner and claim. The
@@ -32,6 +35,7 @@ func (c *ManagedClaudeConnection) environment(daemon map[string]string) []string
 			"PATH", "TMPDIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
 			"GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "SSH_AUTH_SOCK",
 			"GH_CONFIG_DIR", ManagedGHAuthEnv, IsolateHostGHEnv, ManagedGHProxyEnv, ManagedGHRealBinEnv,
+			ciguard.AppScopeOrgEnv,
 			GHGuardDirEnv, "MULTICA_GH_GUARD_TITLES", "MULTICA_GH_GUARD_REPOS",
 			"MULTICA_REAL_GH_PATH", "MULTICA_HOST_GH_CONFIG_DIR", "MULTICA_ISOLATED_GH_CONFIG_DIR",
 			"MULTICA_TOKEN", "MULTICA_SERVER_URL", "MULTICA_WORKSPACE_ID", "MULTICA_WORKSPACE_SLUG",
@@ -58,6 +62,12 @@ func (c *ManagedClaudeConnection) environment(daemon map[string]string) []string
 	allowed["CLAUDE_CONFIG_DIR"] = c.ConfigDir
 	allowed["ANTHROPIC_BASE_URL"] = c.Endpoint
 	allowed["ANTHROPIC_AUTH_TOKEN"] = c.Token
+	allowed["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = modelconnection.Sonnet
+	allowed["ANTHROPIC_DEFAULT_SONNET_MODEL"] = modelconnection.Sonnet
+	allowed["ANTHROPIC_DEFAULT_OPUS_MODEL"] = modelconnection.Opus
+	allowed["CLAUDE_CODE_SUBAGENT_MODEL"] = modelconnection.Sonnet
+	allowed["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "32000"
+	allowed["CLAUDE_CODE_DISABLE_1M_CONTEXT"] = "1"
 	allowed["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
 	allowed["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
 	allowed["DISABLE_AUTOUPDATER"] = "1"

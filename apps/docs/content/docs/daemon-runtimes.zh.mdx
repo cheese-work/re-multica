@@ -151,11 +151,11 @@ Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Anti
 
 ## 本机 MCP 配置 [#local-mcp]
 
-智能体没有保存 MCP 配置时，Multica 不向工具传任何 MCP 设置，工具照常读取这台电脑上它自己的配置。
+Multica 未为一次运行提供 MCP 配置时，Multica 不向工具传任何 MCP 设置，工具照常读取这台电脑上它自己的配置。
 
-智能体有 MCP 配置后（哪怕是空配置），Multica 会为每次运行生成一份专用配置交给工具，例如 Claude Code 会以严格模式只加载这份配置。为了不让本机已有的服务器因此失效，守护进程会在运行时所在的电脑上读取该工具的用户级 MCP 配置，再和智能体的配置合并。同名服务器按以下顺序取第一个：
+Multica 为一次运行提供 MCP 服务器时，Multica 会为每次运行生成一份专用配置交给工具，例如 Claude Code 会以严格模式只加载这份配置。为了不让本机已有的服务器因此失效，守护进程会在运行时所在的电脑上读取该工具的用户级 MCP 配置，再和智能体的配置合并。同名服务器按以下顺序取第一个：
 
-1. 智能体 **MCP** 标签页中由 Multica 管理或从工作区 MCP 库分配的服务器；
+1. 从工作区 MCP 库分配给智能体的服务器，显示在其 **MCP** 标签页；
 2. 工具的用户级配置文件；
 3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每个插件内按 Claude Code 的顺序读取：先读插件目录下的 `.mcp.json`，再按插件清单 `mcpServers` 的声明顺序读取 MCP 文件或内联的服务器定义，同名时后读到的定义整条替换先读到的。`${CLAUDE_PLUGIN_ROOT}` 会替换为插件的安装目录，其他相对路径保持原样。
 
@@ -236,11 +236,13 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。如果 `MULTICA_GC_ARTIFACT_PATTERNS` 包含 `.pnpm-store`，守护进程也会清理运行目录根层级的同名缓存。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
 
+清理符合规则的缓存时，守护进程会保留嵌套的 Git 检出及其路径，并清理同层目录。它也会识别位于 `workdir/` 直属层级、Git 检出之外的任务前缀缓存名称，例如 `rc123-pnpm-store`。
+
 未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在项目本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
 
 当工作目录根目录总占用超过 `MULTICA_GC_MAX_BYTES`（默认 `50GiB`，设 `0` 关闭）时，守护进程按 4 级安全优先级从最久未活跃开始 LRU 驱逐：已终态运行目录 → 可再生构建产物 → 干净无改动/已合入 worktree → 最久未活跃的干净已推送 worktree。配额驱逐永远不会移除运行中任务、活跃本地环境、直接运行记录目录，以及含未提交或未推送改动的检出。你也可以通过 `multica daemon gc`（支持 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需预览或执行清理。
 
-守护进程还会每分钟检查工作目录根目录所在卷的剩余空间。低于 `MULTICA_GC_DISK_LOW_WATERMARK`（默认 `30GiB`，最多取卷容量的 15%，但不低于临界水位；设 `0` 关闭）时立即清理，不等下一轮：先清理各次运行共用的 Go 构建缓存，仍不足的部分再按上述配额优先级回收。低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（默认 `5GiB`，最多取卷容量的 10%；自行设置的值按原值生效；设 `0` 关闭）时暂停领取新任务，空间恢复后继续；运行中的任务不受影响，`multica daemon status` 会显示原因。
+守护进程还会每分钟检查工作目录根目录所在卷的剩余空间。低于 `MULTICA_GC_DISK_LOW_WATERMARK`（默认 `30GiB`，最多取卷容量的 15%，但不低于临界水位；设 `0` 关闭）时立即清理，不等下一轮：先清理各次运行共用的 Go 构建缓存，仍不足的部分再按上述配额优先级回收。低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（默认 `20GiB`，最多取卷容量的 10%；自行设置的值按原值生效；设 `0` 关闭）时暂停领取新任务，空间恢复后继续；运行中的任务不受影响，`multica daemon status` 会显示原因。 暂停后，剩余空间须达到暂停阈值加上最多 10 GiB，守护进程才会恢复领取任务。额外空间以卷容量的 10% 和高于暂停阈值的容量一半中较小者为上限。
 
 因超出配额或分支已合入而删除整个目录前，守护进程会检查找到的 Git 仓库，包括嵌套仓库和已初始化的子模块。无法确认改动都已提交并推送时，会跳过该目录。**到期清理仍可能丢弃本地改动**。请在到期前推送提交，并把需要保留的其他文件复制到运行目录之外。
 

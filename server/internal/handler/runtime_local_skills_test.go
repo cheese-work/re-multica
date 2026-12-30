@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -314,6 +315,67 @@ func TestListLocalSkills_AllowsNonOwnerForPublicRuntime(t *testing.T) {
 	testHandler.GetLocalSkillListRequest(w, pollReq)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestListLocalSkills_ProjectsDiscoveryResult(t *testing.T) {
+	runtimeID := createRuntimeLocalSkillTestRuntime(t, testUserID)
+	h := *testHandler
+	store := NewInMemoryLocalSkillListStore()
+	h.LocalSkillListStore = store
+
+	completed, err := store.Create(t.Context(), runtimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := RuntimeLocalSkillSummary{Key: "sample-skill", Name: "Sample Skill", SourcePath: "/sample/skills/SKILL.md"}
+	mcp := RuntimeLocalMcpServerSummary{Name: "sample-mcp"}
+	if err := store.Complete(t.Context(), completed.ID, []RuntimeLocalSkillSummary{skill}, true, []RuntimeLocalMcpServerSummary{mcp}, true); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := store.Create(t.Context(), runtimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const discoveryError = "could not read sample skill directory"
+	if err := store.Fail(t.Context(), failed.ID, discoveryError); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(requestID string, canReadSkills bool) RuntimeLocalSkillListRequest {
+		t.Helper()
+		req := withURLParams(
+			newRequestAsUser(testUserID, http.MethodGet, "/api/runtimes/"+runtimeID+"/local-skills/"+requestID, nil),
+			"runtimeId", runtimeID, "requestId", requestID,
+		)
+		req = withMemberEvalCtx(t, req, testUserID)
+		if !canReadSkills {
+			member, _ := ctxMember(req.Context())
+			member.Role = "test-no-skill-read"
+			req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, member))
+		}
+		var result RuntimeLocalSkillListRequest
+		testutil.Call(t, h.GetLocalSkillListRequest, req).Want(http.StatusOK).JSON(&result)
+		return result
+	}
+
+	limited := read(completed.ID, false)
+	if limited.Status != RuntimeLocalSkillCompleted || !limited.Supported || !limited.McpSupported ||
+		len(limited.McpServers) != 1 || limited.McpServers[0] != mcp {
+		t.Errorf("discovery status and MCP inventory must remain available: %+v", limited)
+	}
+	if len(limited.Skills) != 0 {
+		t.Error("discovery returned skill entries without the read capability")
+	}
+	allowed := read(completed.ID, true)
+	if len(allowed.Skills) != 1 || allowed.Skills[0] != skill {
+		t.Error("an authorized read must still return the stored skill")
+	}
+	if result := read(failed.ID, false); result.Status != RuntimeLocalSkillFailed || result.Error != "" {
+		t.Error("limited discovery must return failed status without skill diagnostics")
+	}
+	if result := read(failed.ID, true); result.Status != RuntimeLocalSkillFailed || result.Error != discoveryError {
+		t.Error("an authorized read must still return the stored diagnostic")
 	}
 }
 

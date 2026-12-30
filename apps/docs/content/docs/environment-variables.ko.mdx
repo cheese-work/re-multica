@@ -63,7 +63,7 @@ primary와 복제본의 연결 한도는 서로 독립적입니다. 모든 API �
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 비어 있음(`JWT_SECRET`에서 파생) | 이메일 인증 코드의 HMAC-SHA256 다이제스트용 전용 시크릿(선택). 비어 있으면 HKDF-SHA256으로 `JWT_SECRET`에서 도메인 분리된 32바이트 키를 파생합니다 |
 | `MULTICA_TWO_FACTOR_SECRET_KEY` | 비어 있음(인증 앱 사용 불가) | [2단계 인증](/two-step-verification#self-hosting)의 인증 앱 시크릿을 암호화하는 base64 인코딩 32바이트 키(`openssl rand -base64 32`). 모든 레플리카에서 같은 키를 사용하세요. 이 키가 없으면 아무도 인증 앱으로 로그인할 수 없습니다 |
-| `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL`의 호스트 | 패스키가 연결되는 도메인. 상위 도메인으로 설정하면 하위 도메인 간에 패스키를 함께 쓸 수 있습니다. 값을 바꾸면 기존 패스키를 모두 사용할 수 없게 됩니다 |
+| `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL`의 호스트 | 패스키가 연결되는 도메인. 상위 도메인으로 설정하면 하위 도메인 간에 패스키를 함께 쓸 수 있습니다. 값을 바꾸면 기존 패스키를 모두 사용할 수 없게 됩니다. 패스키는 이 도메인이 포함하는 앱 및 신뢰할 수 있는 오리진에서만 사용할 수 있습니다. |
 | `MULTICA_DATA_KEY_KMS_KEY_ID` | 비어 있음(평문 저장) | 에이전트 `custom_env`, `custom_args`, `mcp_config`, 워크스페이스 MCP 서버 설정, 실행별 MCP 오버레이의 AES-256-GCM 저장 시 암호화를 활성화하고 `data_encryption_key` 테이블의 행을 복호화할 AWS KMS 키 ARN을 고정합니다. 비어 있으면 경고와 함께 평문 저장합니다(이미 키나 암호문이 있으면 시작을 거부) |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 새로 추가된 키를 확인하기 위해 `data_encryption_key` 테이블을 폴링하는 주기(Go duration, 최소 `1m`) |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 또는 `plaintext`. `plaintext`에서도 암호문은 계속 읽을 수 있으며 롤백용 쓰기 모드로 사용합니다 |
@@ -216,6 +216,8 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 
 시간당 API 요청 한도(`RATE_LIMIT_API_*`)에는 `RATE_LIMIT_API_REDIS_URL`이 사용되며, 값이 비어 있거나 유효하지 않으면 `REDIS_URL`을 사용합니다. Redis 연결이 필요합니다. Redis 조회가 실패하거나 시간이 초과되면 해당 요청을 차단하거나 횟수에 포함하지 않습니다.
 
+Redis를 사용할 수 있을 때 `RATE_LIMIT_API_ACTION`을 `observe` 또는 `enforce`로 명시하면 인증된 REST 및 MCP 읽기에 대한 서버 경고 `security: anomalous read volume`도 활성화됩니다. 경고는 사용자 ID, 경고를 발생시킨 자격 증명 유형, 읽기 바이트 수를 기록하며 요청을 차단하지 않습니다. 5분 동안 읽기 용량이 200 MiB에 도달하면 응답 수나 기준값 유무와 관계없이 경고가 발생합니다.
+
 ## 문서 실시간 공동 편집 [#live-doc-co-editing]
 
 [문서](/workspace-docs)는 기본적으로 API를 통해 자동 저장됩니다. 선택형 `collab` 서비스를 실행하면 여러 멤버가 같은 문서를 실시간으로 함께 편집할 수 있습니다.
@@ -257,6 +259,7 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | base64로 인코딩한 32바이트 스마트 봇 시크릿 암호화 키 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64로 인코딩한 32바이트 Bot token 암호화 키 |
+| Discord | `MULTICA_DISCORD_SECRET_KEY` | Base64로 인코딩된 32바이트 봇 토큰 암호화 키 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat 자격 증명과 QR 상태를 암호화하는 Base64 인코딩 32바이트 키 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 스트리밍 응답에 표시할 도구 단계. `auto`(기본값: 개인 채팅은 상세, 그룹은 작업 종류만), `off`, `summary`, `detail`(**도구 세부 정보 제한**이 켜진 에이전트는 도구 인자를 표시하지 않음) |
 | 자체 호스팅 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 연동 스위치. compose에서는 기본 활성화 |
@@ -354,7 +357,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | 워크스페이스 루트의 소프트 디스크 상한(바이트 또는 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB` 지원). 초과 시 안전 우선순위(종료된 디렉터리 → 빌드 산출물 → 변경 없는/병합된 깨끗한 체크아웃 → 푸시된 깨끗한 체크아웃)에 따라 오래된 순으로 정리. `0`이면 끔 |
 | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 실행들이 함께 쓰는 Go 빌드 캐시(`~/.multica`의 `cache/go-build`, 실행에는 `GOCACHE`로 전달)의 용량 상한. 초과 시 가장 오래 쓰이지 않은 항목부터 삭제하며, 최근 2시간 안에 쓰인 항목과 프로세스가 실행 중인 실행 파일은 남깁니다. `0`이면 실행은 사용자의 Go 캐시를 그대로 쓰고 데몬은 이를 정리하지 않습니다. 직접 설정한 `GOCACHE`(데몬 환경 변수, `go env -w`, 에이전트의 사용자 지정 환경 변수)는 그대로 사용 |
 | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 워크스페이스 루트가 있는 볼륨의 여유 공간이 이 값보다 적으면 다음 주기를 기다리지 않고 바로 정리. 공유 Go 빌드 캐시를 먼저 정리하고, 부족한 만큼은 `MULTICA_GC_MAX_BYTES`의 우선순위에 따라 회수(해당 상한이 `0`이면 생략). 볼륨 용량의 15%가 상한이지만 `MULTICA_GC_DISK_CRITICAL_WATERMARK`보다 낮아지지는 않음. `0`이면 끔 |
-| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 여유 공간이 이 값보다 적으면 공간이 회복될 때까지 데몬이 새 작업을 가져오지 않음. 실행 중인 작업은 계속되며 `multica daemon status`에 이유가 표시됨. 기본값은 볼륨 용량의 10%가 상한이며, 직접 설정한 값은 그대로 적용됨. `0`이면 끔 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `20GiB` | 여유 공간이 이 값보다 적으면 공간이 회복될 때까지 데몬이 새 작업을 가져오지 않음. 실행 중인 작업은 계속되며 `multica daemon status`에 이유가 표시됨. 기본값은 볼륨 용량의 10%가 상한이며, 직접 설정한 값은 그대로 적용됨. `0`이면 끔 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 더 이상 참조되지 않고 worktree도 없는 bare 저장소 캐시를, 체크아웃 없이 얼마나 지나면 삭제할지. `0`이면 삭제하지 않음 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 오래된 에이전트 브랜치를 지운 뒤 유휴 저장소 캐시에 `git reflog expire`와 `git gc`를 실행할지. `false`면 이 단계만 끔 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | bare 저장소 유지 보수 시 `git reflog expire`와 `git gc --prune`에 적용되는 만료 기간 |

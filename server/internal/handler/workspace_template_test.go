@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"net/http"
 	"net/http/httptest"
@@ -121,6 +122,63 @@ func TestInspectWorkspaceTemplate_AllowlistReadOnlyAndPrivateProjects(t *testing
 	again := inspectTemplate(t, testUserID, testWorkspaceID)
 	if again.Body.String() != raw {
 		t.Fatal("repeat inspect changed manifest")
+	}
+}
+
+func TestWorkspaceSetupProjectsSkillInventory(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.WorkspaceOnboarding, true)
+	skill := dbfx.Insert(t, "skill", testutil.Cols{
+		"workspace_id": testWorkspaceID, "name": "setup-sample-skill", "content": "Sample skill text",
+		"visibility": "members", "created_by": testUserID,
+	})
+
+	for _, entry := range []struct {
+		name, method string
+		body         any
+		handler      http.HandlerFunc
+	}{
+		{"inspect", http.MethodGet, nil, testHandler.InspectWorkspaceTemplate},
+		{"plan", http.MethodPost, json.RawMessage(planChoice), testHandler.PlanWorkspaceSetup},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			req := withURLParam(newRequest(entry.method, "/", entry.body), "id", testWorkspaceID)
+			req = withMemberEvalCtx(t, req, testUserID)
+			check := func(req *http.Request, wantSkill bool) {
+				t.Helper()
+				w := httptest.NewRecorder()
+				entry.handler(w, req.Clone(req.Context()))
+				if w.Code != http.StatusOK {
+					t.Fatalf("setup response: %d %s", w.Code, w.Body.String())
+				}
+				var manifest setupManifest
+				if entry.method == http.MethodPost {
+					var plan workspaceSetupPlan
+					if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil || plan.Source == nil {
+						t.Fatalf("missing plan source: %v", err)
+					}
+					manifest = *plan.Source
+				} else if err := json.Unmarshal(w.Body.Bytes(), &manifest); err != nil {
+					t.Fatal(err)
+				}
+				if manifest.Source != testWorkspaceID {
+					t.Fatalf("source = %q, want %q", manifest.Source, testWorkspaceID)
+				}
+				found := false
+				for _, item := range manifest.Items {
+					found = found || (item.Kind == "skill" && item.ID == skill)
+				}
+				if found != wantSkill {
+					t.Errorf("skill listed = %v, want %v", found, wantSkill)
+				}
+			}
+
+			// Create an independent request body for each plan call.
+			check(req, true)
+			limited := withURLParam(newRequest(entry.method, "/", entry.body), "id", testWorkspaceID)
+			member, _ := ctxMember(req.Context())
+			member.Role = "test-no-skill-read"
+			check(limited.WithContext(middleware.SetMemberContext(limited.Context(), testWorkspaceID, member)), false)
+		})
 	}
 }
 

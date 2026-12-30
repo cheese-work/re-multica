@@ -51,6 +51,10 @@ type SelectedSkill =
   | { kind: "runtime"; skill: RuntimeLocalSkillSummary }
   | null;
 
+function isSkillReadDenied(error: unknown) {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+}
+
 export function SkillsTab({
   agent,
   runtime,
@@ -65,10 +69,11 @@ export function SkillsTab({
   const { t } = useT("agents");
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
-  const { data: workspaceSkills = [], isPending: workspaceSkillsPending } =
-    useQuery(skillListOptions(wsId));
-  // The agent's own skill entries carry id and name; a description is the
-  // skill's, so it comes from the workspace skills.
+  const workspaceQuery = useQuery(skillListOptions(wsId));
+  const workspaceSkills = workspaceQuery.data ?? [];
+  const listDenied = workspaceQuery.error instanceof ApiError && workspaceQuery.error.status === 403;
+  const [deniedWorkspaceId, setDeniedWorkspaceId] = useState<string>();
+  const workspaceDenied = listDenied || (deniedWorkspaceId === wsId && !workspaceQuery.isSuccess);
   const skillDescriptions = new Map(
     workspaceSkills.map((skill) => [skill.id, skill.description]),
   );
@@ -86,18 +91,26 @@ export function SkillsTab({
   const [selected, setSelected] = useState<SelectedSkill>(null);
   const selectedWorkspaceId = selected?.kind === "workspace" ? selected.id : "";
   const detailQuery = useQuery(skillDetailOptions(wsId, selectedWorkspaceId));
-  // A refetch that loses access keeps the previous data in the cache, so the
-  // old body is hidden at once. The dialog closes only when the latest request
-  // settles as 403/404: a cached denial from an earlier visit must not close a
-  // dialog whose fresh request may succeed. Other errors (a throttled
-  // background refresh) keep the body already shown.
-  const detailDenied =
-    detailQuery.error instanceof ApiError &&
-    (detailQuery.error.status === 403 || detailQuery.error.status === 404);
-  const detailGone = detailDenied && !detailQuery.isFetching;
+  // Hide denied content during a refetch and let a successful request reopen it.
+  const detailDenied = detailQuery.data === null || isSkillReadDenied(detailQuery.error);
+  const detailGone = !!selectedWorkspaceId &&
+    (workspaceDenied || (detailDenied && !detailQuery.isFetching));
   useEffect(() => {
     if (detailGone) setSelected(null);
-  }, [detailGone]);
+    if (workspaceDenied) setShowAdd(false);
+    if (listDenied || workspaceQuery.isSuccess) setDeniedWorkspaceId(listDenied ? wsId : undefined);
+  }, [detailGone, listDenied, workspaceDenied, workspaceQuery.isSuccess, wsId]);
+
+  const openWorkspaceSkill = (id: string) => {
+    const { queryKey } = skillDetailOptions(wsId, id);
+    const cached = qc.getQueryState(queryKey);
+    if (cached?.data === null || isSkillReadDenied(cached?.error)) {
+      // Keep denied content hidden even if the fresh read fails temporarily.
+      if (cached?.data !== null) qc.setQueryData(queryKey, null);
+      void qc.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
+    }
+    setSelected({ kind: "workspace", id });
+  };
 
   const refreshAgent = async () => {
     await qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
@@ -168,7 +181,7 @@ export function SkillsTab({
   return (
     <div className="space-y-8">
 
-      <CapabilitySection
+      {!workspaceDenied && <CapabilitySection
         title={t(($) => $.tab_body.skills.assigned_title)}
         description={t(($) => $.tab_body.skills.assigned_hint)}
         action={
@@ -198,7 +211,7 @@ export function SkillsTab({
               // Blank rather than "No description" while it is not known yet.
               const description =
                 skillDescriptions.get(skill.id) ||
-                (workspaceSkillsPending
+                (workspaceQuery.isPending
                   ? "\u00a0"
                   : t(($) => $.tab_body.skills.no_description));
               return (
@@ -218,7 +231,7 @@ export function SkillsTab({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setSelected({ kind: "workspace", id: skill.id })}
+                      onClick={() => openWorkspaceSkill(skill.id)}
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span
@@ -271,7 +284,7 @@ export function SkillsTab({
             })}
           </ul>
         )}
-      </CapabilitySection>
+      </CapabilitySection>}
 
       <CapabilitySection
         title={t(($) => $.tab_body.skills.runtime_title)}
@@ -387,11 +400,11 @@ export function SkillsTab({
         )}
       </CapabilitySection>
 
-      <SkillAddDialog agent={agent} open={showAdd} onOpenChange={setShowAdd} />
+      {!workspaceDenied && <SkillAddDialog agent={agent} open={showAdd} onOpenChange={setShowAdd} />}
       <SkillDetailDialog
-        selected={selected}
+        selected={detailGone ? null : selected}
         onOpenChange={(open) => !open && setSelected(null)}
-        workspaceSkill={detailDenied ? undefined : detailQuery.data}
+        workspaceSkill={detailDenied ? undefined : detailQuery.data ?? undefined}
         loading={
           selected?.kind === "workspace" &&
           (detailQuery.isLoading || (detailDenied && detailQuery.isFetching))

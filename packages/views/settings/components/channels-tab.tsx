@@ -62,6 +62,7 @@ export function ChannelsTab() {
         {CHANNEL_INTEGRATIONS.filter((id) => {
           const query = queries[id];
           if (query.isError) return true;
+          if (id === "discord") return query.data?.configured === true;
           if (id === "wecom") return showWecomInSettings(queries.wecom.data);
           return isAdmin || query.data?.configured || query.isPending;
         }).map((id) => {

@@ -409,6 +409,9 @@ deleted_description_collab_state AS (
 deleted_description_revisions AS (
  DELETE FROM issue_description_revision WHERE workspace_id=$1
 ),
+deleted_provider_refusals AS (
+    DELETE FROM issue_provider_refusal WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)
+),
 deleted_issues AS (
     DELETE FROM issue WHERE issue.workspace_id = $1
 ),
@@ -933,8 +936,14 @@ func (q *Queries) DeleteWorkspacePullRequests(ctx context.Context, workspaceID p
 
 const deleteWorkspaceRuntimesAndProjects = `-- name: DeleteWorkspaceRuntimesAndProjects :exec
 WITH
+deleted_pilot_pins AS (
+    DELETE FROM pilot_runtime_pin p WHERE p.workspace_id = $1
+),
 deleted_runtimes AS (
     DELETE FROM agent_runtime WHERE agent_runtime.workspace_id = $1
+),
+deleted_enrollments AS (
+    DELETE FROM cli_enrollment WHERE workspace_id = $1
 ),
 deleted_runtime_rate_limits AS (
     DELETE FROM runtime_rate_limit WHERE runtime_rate_limit.workspace_id = $1

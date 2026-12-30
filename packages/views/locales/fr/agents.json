@@ -455,6 +455,7 @@
     "runtime_search_placeholder": "Rechercher des machines…",
     "runtime_no_results": "Aucune machine correspondante",
     "runtime_group_online": "{{online}}/{{total}} en ligne",
+    "host_runtime_group_online": "{{online}}/{{total}} runtimes en ligne",
     "duplicate_copy_suffix": " (copie)",
     "squad_join_failed_toast": "L'agent « {{name}} » a été créé mais n'a pas pu rejoindre le squad : {{error}}. Vous pouvez l'ajouter manuellement depuis Membres.",
     "instructions": {
@@ -549,6 +550,12 @@
       "not_revealed_title_other": "{{count}} variables configurées",
       "not_revealed_empty": "Aucune variable d'environnement configurée.",
       "not_revealed_hint": "Les valeurs restent masquées jusqu'à ce que vous les affichiez. Chaque affichage et chaque modification sont consignés dans le journal d'audit de l'espace de travail.",
+      "reveal_rule_admins": "Les propriétaires et administrateurs de l’espace de travail ainsi que le propriétaire de cet agent peuvent afficher les valeurs.",
+      "reveal_rule_owners": "Les propriétaires de l’espace de travail et de cet agent peuvent afficher les valeurs.",
+      "reveal_history_unavailable": "L’historique des consultations est indisponible.",
+      "last_reveal": "Dernière consultation par {{name}} le {{date}}",
+      "unknown_revealer": "Membre inconnu",
+      "no_reveals": "Aucune consultation enregistrée.",
       "reveal_action": "Afficher et modifier",
       "revealing": "Affichage…",
       "reveal_failed_toast": "Échec du chargement des valeurs d'environnement",
@@ -573,8 +580,8 @@
       "save_failed_toast": "Échec de l'enregistrement des arguments personnalisés"
     },
     "mcp_config": {
-      "managed_title": "Géré par Multica",
-      "managed_empty": "Aucun serveur MCP n'est encore géré par Multica.",
+      "managed_title": "Anciens serveurs MCP",
+      "legacy_hint": "Pour utiliser ces serveurs lors des exécutions, ajoutez-les à la bibliothèque de l’espace de travail et attribuez-les à l’agent.",
       "add_action": "Ajouter un MCP",
       "agent_disabled_badge": "Désactivé pour l'agent",
       "runtime_disabled_badge": "Désactivé dans le runtime",
@@ -1242,7 +1249,7 @@
     "now": "Maintenant",
     "handoff": "Relais à {{time}}",
     "no_note": "{{name}} n'a laissé aucune note.",
-    "empty": "Cette exécution n'a utilisé aucun skill, outil ni plugin.",
+    "empty": "Aucune utilisation de skills, d’outils ou de plugins à afficher.",
     "not_started": "Cette exécution n'a pas encore commencé",
     "not_found": "Exécution introuvable",
     "not_found_hint": "Elle n'existe peut-être plus, ou vous n'avez pas accès à sa tâche.",
@@ -1253,6 +1260,9 @@
     "unrecorded_other": "{{count}} sans utilisation enregistrée"
   },
   "runtime_order": {
+    "move_up": "Monter {{name}}",
+    "move_down": "Descendre {{name}}",
+
     "place": {
       "moved": "Déplacé ici depuis {{from}}.",
       "next": "Prochain secours : {{name}}",
