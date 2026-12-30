@@ -122,6 +122,9 @@ func TestDifficultyRoutingResumedSession(t *testing.T) {
 	}
 	issue.Title = "drop the backup volume"
 	task.PriorSessionID = "warm-session"
+	// The requested rerun may have a compatibility fresh flag even after
+	// the handler safely adopts its exact source session.
+	queued.ForceFreshSession = true
 	if err = testHandler.recordDifficultyRouting(t.Context(), &queued, issue, agent, runtime, task); err != nil {
 		t.Fatal(err)
 	}

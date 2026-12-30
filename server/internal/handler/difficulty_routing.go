@@ -26,6 +26,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 			Run         string `json:"run"`
 			Dispatch    string `json:"dispatch"`
 			Astra       bool   `json:"astra_enabled"`
+			Resume      bool   `json:"preserve_session_model"`
 			Applied     bool   `json:"applied"`
 			ActualModel string `json:"actual_model"`
 			Fallback    string `json:"fallback_model"`
@@ -36,7 +37,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	dispatch := task.DispatchedAt.Time.UTC().Format(time.RFC3339Nano)
 	prior := previous.Routing
 	if prior.Run == id && (prior.Dispatch == "" || prior.Dispatch == dispatch) {
-		resp.CodexDifficultyRouting = prior.Astra && resp.codexDifficultySupported
+		resp.CodexDifficultyRouting = (prior.Astra || prior.Resume) && resp.codexDifficultySupported
 		if resp.CodexDifficultyRouting && prior.Applied {
 			resp.Agent.Model, resp.RoutedModelFallback = prior.ActualModel, prior.Fallback
 		}
@@ -87,7 +88,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	proposed, reason := actual, "preset_not_configured"
 	var tier runpreset.Tier
 	var family string
-	resumed := (resp.PriorSessionID != "" || task.SessionID.Valid && task.SessionID.String != "") && !task.ForceFreshSession
+	resumed := resp.PriorSessionID != "" || !task.ForceFreshSession && task.SessionID.Valid && task.SessionID.String != ""
 	var models []ModelEntry
 	if c, _ := h.currentModelCatalog(ctx, actual.Runtime, runtime.Provider); c != nil {
 		models = c.Models
@@ -120,6 +121,19 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	}
 	candidate := difficultyCodexCandidate(runtime.Provider, actual.Model, work)
 	codex := runtime.Provider == "codex" && resp.stepPreset == nil
+	audit := settings.Astra && codex && resp.codexDifficultySupported
+	preserveSession := audit && resumed
+	if !audit && runtime.Provider == "codex" && resp.codexDifficultySupported && resp.PriorSessionID != "" {
+		// Turning the switch off stops new upgrades. A session that already
+		// used the router still resumes with its persisted model.
+		err = h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue
+			WHERE agent_id=$1 AND issue_id=$2 AND runtime_id=$3 AND session_id=$4
+			AND context->'difficulty_routing'->>'astra_enabled'='true')`,
+			agent.ID, task.IssueID, runtime.ID, resp.PriorSessionID).Scan(&preserveSession)
+		if err != nil {
+			return fmt.Errorf("read routed Codex session: %w", err)
+		}
+	}
 	apply := false
 	switch {
 	case resumed:
@@ -144,7 +158,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 		"actual_model": actual.Model, "actual_lab": actual.Lab,
 		"proposed_model": proposed.Model, "proposed_lab": proposed.Lab, "proposed_family": family, "proposed_tier": tier,
 		"applied": apply, "usd_difference": nil, "usd_reason": "token_and_price_evidence_missing",
-		"astra_enabled": settings.Astra && codex && resp.codexDifficultySupported, "runtime_provider": runtime.Provider,
+		"astra_enabled": audit, "preserve_session_model": preserveSession, "runtime_provider": runtime.Provider,
 		"observed_at": time.Now().UTC(), "quota_reason": "account_binding_missing",
 	}
 	if apply {
@@ -159,7 +173,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 		return fmt.Errorf("record difficulty routing: %w", err)
 	}
 	if tag.RowsAffected() == 1 {
-		resp.CodexDifficultyRouting = settings.Astra && codex && resp.codexDifficultySupported
+		resp.CodexDifficultyRouting = audit || preserveSession
 		if apply {
 			resp.RoutedModelFallback = actual.Model
 			resp.Agent.Model = candidate
@@ -243,10 +257,11 @@ func difficultyCostDelta(actual, proposed string, usage []TaskUsagePayload) (*fl
 func (h *Handler) recordDifficultyUsage(ctx context.Context, task db.AgentTaskQueue, usage []TaskUsagePayload, fellBack bool) error {
 	var observation struct {
 		Routing struct {
-			Run      string `json:"run"`
-			Actual   string `json:"actual_model"`
-			Proposed string `json:"proposed_model"`
-			Fallback string `json:"fallback_model"`
+			Run             string `json:"run"`
+			Actual          string `json:"actual_model"`
+			Proposed        string `json:"proposed_model"`
+			Fallback        string `json:"fallback_model"`
+			PreserveSession bool   `json:"preserve_session_model"`
 		} `json:"difficulty_routing"`
 	}
 	if json.Unmarshal(task.Context, &observation) != nil {
@@ -264,6 +279,10 @@ func (h *Handler) recordDifficultyUsage(ctx context.Context, task db.AgentTaskQu
 		patch["reason"] = "astra_rejected"
 	}
 	if len(usage) != 0 {
+		if routing.PreserveSession && len(usage) == 1 && usage[0].Model != "" && usage[0].Model != "unknown" {
+			routing.Actual, routing.Proposed = usage[0].Model, usage[0].Model
+			patch["actual_model"], patch["proposed_model"] = routing.Actual, routing.Proposed
+		}
 		patch["usd_difference"], patch["usd_reason"] = difficultyCostDelta(routing.Actual, routing.Proposed, usage)
 	}
 	raw, err := json.Marshal(patch)
