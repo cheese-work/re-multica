@@ -36,10 +36,26 @@ reverse forward jdwp track-jdwp tcpip usb disable-verity enable-verity
 """.split())
 
 
+def safe_owner(uid):
+    if uid == OWNER:
+        return True
+    # Some sandboxes map only the agent. All unmapped owners look identical,
+    # so the operator must verify root ownership on the host at install.
+    ranges = Path("/proc/self/uid_map").read_text().splitlines()
+    overflow = int(Path("/proc/sys/kernel/overflowuid").read_text())
+    if not ranges or uid != overflow:
+        return False
+    for row in ranges:
+        inside, _, count = map(int, row.split())
+        if inside <= 0 or count <= 0 or inside <= uid < inside + count:
+            return False
+    return True
+
+
 def read_policy():
     for item, kind in ((POLICY.parent, stat.S_ISDIR), (POLICY, stat.S_ISREG)):
         info = item.lstat()
-        if info.st_uid != OWNER or info.st_mode & 0o022 or not kind(info.st_mode):
+        if not safe_owner(info.st_uid) or info.st_mode & 0o022 or not kind(info.st_mode):
             raise ValueError("unsafe policy ownership, type or mode")
     binary, *rows = POLICY.read_text().splitlines()
     if not os.path.isabs(binary) or os.path.samefile(binary, __file__) or not rows:
@@ -80,6 +96,8 @@ def main(args):
     if any(k in os.environ for k in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS",
                                      "ANDROID_ADB_SERVER_PORT")):
         raise ValueError("alternate adb servers are unsupported")
+    if args == ["start-server"] and os.getenv("ANDROID_SERIAL") not in reserved:
+        os.execv(binary, [binary, *args])
     if args in (["devices"], ["devices", "-l"], ["version"], ["help"]):
         os.execv(binary, [binary, *args])
     listing = subprocess.run([binary, "devices"], capture_output=True, text=True,
@@ -108,9 +126,13 @@ def main(args):
         target = next(iter(devices))
     if target in reserved and not (explicit and approved(reserved[target])):
         deny(f"{target} is reserved")
-    if not args or args[0] not in DEVICE_COMMANDS:
+    # adb accepts another command after wait-for-device. Never forward a tail.
+    wait = args == ["wait-for-device"]
+    emulator = args[:1] == ["emu"] and re.fullmatch(r"emulator-[0-9]+", target or "")
+    if not wait and not emulator and (not args or args[0] not in DEVICE_COMMANDS):
         deny("unsupported command or selector")
-    if devices.get(target) != "device":
+    state = devices.get(target)
+    if state != "device" and not (wait and state == "offline"):
         deny("select one online device")
     os.environ.pop("ANDROID_SERIAL", None)
     os.execv(binary, [binary, "-s", target, *args])
