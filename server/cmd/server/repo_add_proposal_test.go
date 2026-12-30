@@ -70,6 +70,10 @@ func TestRepoAddProposalUsesTaskSourceWithoutWritingRepos(t *testing.T) {
 			apply.Header.Set("Authorization", "Bearer "+token)
 			apply.Header.Set("X-Workspace-ID", testWorkspaceID)
 			dbfx.Call(t, router.ServeHTTP, apply).Want(http.StatusForbidden)
+			receipt := dbfx.JSONRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/confirmations/"+view.ID+"/receipt", nil)
+			receipt.Header.Set("Authorization", "Bearer "+token)
+			receipt.Header.Set("X-Workspace-ID", testWorkspaceID)
+			dbfx.Call(t, router.ServeHTTP, receipt).Want(http.StatusForbidden)
 			input["url"] = "https://github.com/example/other"
 			call(token, input).Want(http.StatusConflict)
 			mixed := map[string]any{"url": "https://github.com/example/safe", "reason": "mixed", "settings": map[string]any{}}
