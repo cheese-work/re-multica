@@ -25,6 +25,12 @@ import (
 )
 
 func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
+	for _, model := range []string{modelconnection.Sonnet, modelconnection.Opus} {
+		t.Run(model, func(t *testing.T) { replayManagedClaude(t, model) })
+	}
+}
+
+func replayManagedClaude(t *testing.T, model string) {
 	bin := os.Getenv("MULTICA_CLAUDE_FIXTURE_BIN")
 	if os.Getenv("MULTICA_RUN_REAL_AGENT_SMOKE") != "1" || !filepath.IsAbs(bin) {
 		t.Skip("supply the pinned Claude executable and opt into the loopback smoke")
@@ -83,7 +89,7 @@ func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
 				return
 			}
 			body, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
-			if _, err := modelconnection.ValidateRequest("messages", body); err != nil {
+			if _, _, err := modelconnection.ValidateRequest("messages", body); err != nil {
 				var fields map[string]json.RawMessage
 				_ = json.Unmarshal(body, &fields)
 				var toolDefs []map[string]json.RawMessage
@@ -97,14 +103,18 @@ func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
 				http.Error(w, "invalid fixture request", 400)
 				return
 			}
+			var payload struct{ Model string }
+			if err := json.Unmarshal(body, &payload); err != nil || payload.Model != model {
+				t.Errorf("CLI sent model %q, want %q", payload.Model, model)
+			}
 			select {
 			case requests <- body:
 			default:
 				t.Error("too many requests")
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, `event: message_start
-data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","content":[],"model":"claude-haiku-4-5-20251001","stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}
+			fmt.Fprintf(w, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","content":[],"model":%q,"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
@@ -121,7 +131,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":
 event: message_stop
 data: {"type":"message_stop"}
 
-`)
+`, model)
 		default:
 			fmt.Fprint(w, "{}")
 		}
@@ -161,7 +171,7 @@ data: {"type":"message_stop"}
 		ID: uuid.NewString(), WorkspaceID: uuid.NewString(), ChatSessionID: uuid.NewString(),
 		RuntimeID: uuid.NewString(), AgentID: uuid.NewString(), AuthToken: "mat_task_fixture",
 		DispatchedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Agent: &AgentData{Name: "fixture", Instructions: "FIXTURE_BRIEF_MARKER",
+		Agent: &AgentData{Name: "fixture", Model: model, Instructions: "FIXTURE_BRIEF_MARKER",
 			Skills:     []SkillData{{ID: uuid.NewString(), Name: "fixture-skill", Description: "FIXTURE_SKILL_MARKER", Content: "Fixture skill."}},
 			CustomArgs: []string{"--settings", override, "--setting-sources", "project"},
 			CustomEnv:  map[string]string{"ANTHROPIC_BASE_URL": repoEndpoint.URL},
@@ -179,6 +189,12 @@ data: {"type":"message_stop"}
 		return result
 	}
 
+	task.Agent.Model = "claude-haiku-4-5-20251001"
+	if _, err := d.runTask(t.Context(), task, "claude", 0, logger); err == nil || !strings.Contains(err.Error(), "as the agent model") {
+		t.Fatalf("unpriced model was not rejected before launch: %v", err)
+	}
+	task.Agent.Model = model
+	task.ID = uuid.NewString()
 	first := replay("FIXTURE_FIRST_PROMPT")
 	task.ID, task.PriorSessionID, task.PriorWorkDir = uuid.NewString(), first.SessionID, first.WorkDir
 	second := replay("FIXTURE_SECOND_PROMPT")

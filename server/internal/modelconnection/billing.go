@@ -20,20 +20,21 @@ type tokenUsage struct {
 	} `json:"cache_creation"`
 }
 
-func (u tokenUsage) charge() int {
+func (u tokenUsage) charge(profile modelProfile) int {
+	reserve := profile.reservation()
 	if u.Input == nil || u.Output == nil {
-		return Reservation
+		return reserve
 	}
 	var cacheWrite, cacheRead int64
 	if u.CacheWrite != nil {
 		cacheWrite = *u.CacheWrite
 		if cacheWrite < 0 {
-			return Reservation
+			return reserve
 		}
 	}
 	if detail := u.CacheCreation; detail != nil {
-		if detail.FiveMinutes < 0 || detail.FiveMinutes > 200000 || detail.OneHour < 0 || detail.OneHour > 200000 {
-			return Reservation
+		if detail.FiveMinutes < 0 || detail.FiveMinutes > profile.inputLimit || detail.OneHour < 0 || detail.OneHour > profile.inputLimit {
+			return reserve
 		}
 		cacheWrite = max(cacheWrite, detail.FiveMinutes+detail.OneHour)
 	}
@@ -41,14 +42,13 @@ func (u tokenUsage) charge() int {
 		cacheRead = *u.CacheRead
 	}
 	input, output := *u.Input, *u.Output
-	if input < 0 || input > 200000 || cacheWrite > 200000 ||
-		cacheRead < 0 || cacheRead > 200000 || input+cacheWrite+cacheRead > 200000 ||
-		output < 0 || output > 64000 || input+output+cacheWrite+cacheRead == 0 {
-		return Reservation
+	if input < 0 || input > profile.inputLimit || cacheWrite > profile.inputLimit ||
+		cacheRead < 0 || cacheRead > profile.inputLimit || input+cacheWrite+cacheRead > profile.inputLimit ||
+		output < 0 || output > profile.outputLimit || input+output+cacheWrite+cacheRead == 0 {
+		return reserve
 	}
-	// Haiku 4.5 standard, conservatively valuing cache writes at the
-	// verified one-hour rate. Round cache reads up to a whole microusd.
-	return int(input + 5*output + 2*cacheWrite + (cacheRead+9)/10)
+	// Value all writes at the one-hour rate and round up to a microusd.
+	return int((input*profile.input + output*profile.output + cacheWrite*profile.cacheWrite + cacheRead*profile.cacheRead + 9) / 10)
 }
 
 type modelMessage struct {
@@ -64,7 +64,7 @@ type modelStreamUsage struct {
 	invalid, inEvent        bool
 }
 
-func (s *modelStreamUsage) observe(line []byte) {
+func (s *modelStreamUsage) observe(line []byte, model string) {
 	line = bytes.TrimRight(line, "\r\n")
 	if len(line) == 0 {
 		s.inEvent = false
@@ -89,7 +89,7 @@ func (s *modelStreamUsage) observe(line []byte) {
 	s.inEvent = true
 	switch event.Type {
 	case "message_start":
-		s.invalid = s.started || event.Message.Model != Model
+		s.invalid = s.started || event.Message.Model != model
 		s.started = true
 		s.usage = event.Message.Usage
 	case "message_delta":
@@ -131,19 +131,20 @@ func (s *modelStreamUsage) observe(line []byte) {
 
 // Relay the complete upstream response with bounded buffering. Only a clean
 // completion with trustworthy usage can lower the original reservation.
-func relayModelResponse(body io.Reader, stream bool, write func([]byte) error) int {
+func relayModelResponse(body io.Reader, stream bool, profile modelProfile, write func([]byte) error) int {
+	reserve := profile.reservation()
 	limited := &io.LimitedReader{R: body, N: maxResponse}
 	if !stream {
 		raw, err := io.ReadAll(limited)
 		if err != nil || limited.N == 0 || write(raw) != nil {
-			return Reservation
+			return reserve
 		}
 		var message modelMessage
 		if json.Unmarshal(raw, &message) != nil || message.Type != "message" ||
-			message.Model != Model || message.StopReason == "" {
-			return Reservation
+			message.Model != profile.id || message.StopReason == "" {
+			return reserve
 		}
-		return message.Usage.charge()
+		return message.Usage.charge(profile)
 	}
 
 	reader := bufio.NewReaderSize(limited, 32<<10)
@@ -151,20 +152,20 @@ func relayModelResponse(body io.Reader, stream bool, write func([]byte) error) i
 	for {
 		part, err := reader.ReadSlice('\n')
 		if len(part) != 0 && write(part) != nil {
-			return Reservation
+			return reserve
 		}
 		switch err {
 		case nil:
-			meter.observe(part)
+			meter.observe(part, profile.id)
 		case bufio.ErrBufferFull:
 			meter.invalid = true
 		case io.EOF:
 			if limited.N > 0 && len(part) == 0 && !meter.inEvent && !meter.invalid && meter.stopped {
-				return meter.usage.charge()
+				return meter.usage.charge(profile)
 			}
-			return Reservation
+			return reserve
 		default:
-			return Reservation
+			return reserve
 		}
 	}
 }
