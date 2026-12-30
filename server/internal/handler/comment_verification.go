@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -188,7 +189,8 @@ func (h *Handler) codeReviewer(ctx context.Context, c db.Comment, actor pgtype.U
 }
 
 func (h *Handler) codeReviewAccess(ctx context.Context, c db.Comment, agent db.Agent, actor, runtimeOwner pgtype.UUID) bool {
-	if !h.invokeAgentDecision(ctx, agent, "member", uuidToString(actor), "", uuidToString(c.WorkspaceID)) {
+	allowed, err := agentinvoke.DecideForMember(ctx, h.Queries, agent, actor)
+	if err != nil || !allowed {
 		return false
 	}
 	issue, err := h.Queries.GetIssue(ctx, c.IssueID)
