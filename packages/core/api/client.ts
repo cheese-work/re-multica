@@ -1193,6 +1193,28 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   }
 }
 
+const configApprovalStatus = z.object({ status: z.string() });
+const configApprovalOperation = configApprovalStatus.extend({ can_decide: z.boolean(), target_name: z.string().optional(), expires_at: z.string().optional(), applied_name: z.string().optional() });
+const configApprovalProfile = z.object({
+  description: z.string(),
+  conversation_starters: z.array(z.object({ label: z.string(), prompt: z.string() })),
+});
+const configApprovalOwner = z.discriminatedUnion("operation", [
+  configApprovalOperation.extend({
+    operation: z.literal("agent.profile.update.v1"),
+    changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
+  }),
+  configApprovalOperation.extend({
+    operation: z.literal("workspace.repo.add.v1"),
+    changes: z.tuple([z.object({ url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional() })]),
+  }),
+]);
+const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
+
+function configApprovalPath(workspaceId: string, proposalId: string) {
+  return `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations/${encodeURIComponent(proposalId)}`;
+}
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -2200,6 +2222,36 @@ export class ApiClient {
     return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_TURNED_OFF, {
       endpoint: "POST /api/me/two-factor/disable",
     });
+  }
+
+  async configApprovals(workspaceId: string, source: "issue_id" | "chat_session_id", sourceId: string) {
+    const query = new URLSearchParams([[source, sourceId]]);
+    const raw = await this.fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations?${query}`);
+    return z.array(z.object({ id: z.uuid(), source_id: z.uuid(), requester_agent_id: z.uuid() })).parse(raw);
+  }
+
+  async configApproval(workspaceId: string, proposalId: string) {
+    const raw = await this.fetch<unknown>(configApprovalPath(workspaceId, proposalId));
+    const owner = configApprovalOwner.safeParse(raw);
+    return owner.success ? owner.data : { ...configApprovalStatus.parse(raw), operation: undefined };
+  }
+
+  async beginConfigApproval(workspaceId: string, proposalId: string) {
+    return this.parsePasskeyCeremony(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/passkey-begin`, { method: "POST" }));
+  }
+
+  async configApprovalDecision(workspaceId: string, proposalId: string, action: "apply" | "decline",
+    proof?: { ceremony: string; credential: PasskeyCredentialJSON },
+  ) {
+    const raw = await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/${action}`, {
+      method: "POST",
+      body: proof && JSON.stringify(proof),
+    });
+    return configApprovalResult.parse(raw);
+  }
+
+  async configApprovalReceipt(workspaceId: string, proposalId: string) {
+    return configApprovalResult.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/receipt`));
   }
 
   // A ceremony that cannot be read is an error: there is nothing to hand to

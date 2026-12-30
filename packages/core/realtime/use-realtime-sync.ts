@@ -680,7 +680,12 @@ export async function handleInboxNew(
   item: InboxItem,
 ): Promise<void> {
   const sourceWsId = item.workspace_id;
-  if (sourceWsId) void onInboxNew(qc, sourceWsId, item);
+  if (sourceWsId) {
+    void onInboxNew(qc, sourceWsId, item);
+    if (item.type === "config_approval_requested") {
+      void qc.invalidateQueries({ queryKey: ["configApprovals", sourceWsId] });
+    }
+  }
   // A new item in ANY workspace can light the workspace-switcher dot, so
   // refresh the cross-workspace summary regardless of the active workspace.
   void onInboxSummaryInvalidate(qc);

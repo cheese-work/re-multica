@@ -112,7 +112,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.Queries.GetConfigApproval(r.Context(), db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
-	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation) {
+	if err != nil || !hasConfigApprovalCard(p.Operation.String) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
@@ -127,6 +127,29 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 	response := map[string]any{"id": uuidToString(p.ID), "status": status}
 	if canPreviewConfigApproval(r, member) {
 		response["operation"] = p.Operation.String
+		response["expires_at"] = p.ExpiresAt.Time
+		if p.AppliedBy.Valid {
+			if approver, err := h.Queries.GetUser(r.Context(), p.AppliedBy); err == nil {
+				response["applied_name"] = approver.Name
+			}
+		}
+		var currentHash string
+		if p.Operation.String == agentProfileOperation {
+			if target, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: p.TargetAgentID, WorkspaceID: p.WorkspaceID}); err == nil {
+				response["target_name"] = target.Name
+				if profile, err := readAgentProfile(target); err == nil {
+					currentHash = agentProfileRevision(target, profile)
+				}
+			}
+		} else if status == "pending" {
+			if workspace, err := h.Queries.GetWorkspace(r.Context(), p.WorkspaceID); err == nil {
+				currentHash = sha256Hex(string(workspace.Repos))
+			}
+		}
+		if status == "pending" && (currentHash == "" || currentHash != p.BeforeHash) {
+			status = "stale"
+			response["status"] = status
+		}
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = json.RawMessage(p.Changes)
 		response["can_decide"] = generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
@@ -143,7 +166,7 @@ func (p agentProfileInput) hasFields() bool {
 	return p.Description != nil || p.ConversationStarters != nil
 }
 
-func deliverAgentProfileApproval(ctx context.Context, q *db.Queries, notices *inbox.Deferred, p db.AgentConfigProposal, task db.AgentTaskQueue) error {
+func deliverConfigApprovalNotice(ctx context.Context, q *db.Queries, notices *inbox.Deferred, p db.AgentConfigProposal, task db.AgentTaskQueue) error {
 	members, err := q.ListMembers(ctx, p.WorkspaceID)
 	if err != nil {
 		return err
@@ -153,7 +176,14 @@ func deliverAgentProfileApproval(ctx context.Context, q *db.Queries, notices *in
 		return err
 	}
 	details, _ := json.Marshal(map[string]string{"proposal_id": uuidToString(p.ID)})
+	title := "Review an agent profile change"
+	if p.Operation.String == workspaceRepoAddOperation {
+		title = "Review a repository addition"
+	}
 	for _, member := range members {
+		if p.Operation.String == workspaceRepoAddOperation && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
+			continue
+		}
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
 			continue
 		}
@@ -166,7 +196,7 @@ func deliverAgentProfileApproval(ctx context.Context, q *db.Queries, notices *in
 		}
 		if _, _, err := inbox.Deliver(ctx, q, notices, inbox.Notification{Params: db.CreateInboxItemParams{
 			WorkspaceID: p.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: member.UserID,
-			Type: inbox.TypeConfigApprovalRequested, Severity: "attention", Title: "Review an agent profile change",
+			Type: inbox.TypeConfigApprovalRequested, Severity: "attention", Title: title,
 			ActorType: pgtype.Text{String: "system", Valid: true}, Details: details,
 		}}); err != nil {
 			return err

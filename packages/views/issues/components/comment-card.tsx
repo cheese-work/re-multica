@@ -51,7 +51,7 @@ import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { usePendingAnnotatedAnswerIds } from "@multica/core/issues/mutations";
+import { useCreateComment, usePendingAnnotatedAnswerIds } from "@multica/core/issues/mutations";
 import {
   partitionThreadHandoffRows,
   resolveHandoffDisplayUnits,
@@ -102,6 +102,7 @@ import { RunLabel } from "./run-label";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentOriginBadge } from "./comment-origin-badge";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
+import { SourceApprovalCards } from "../../common/source-approval-cards";
 import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
@@ -1368,6 +1369,7 @@ function CommentRowImpl({
               <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
+          {currentUserId && <IssueApprovalCards issueId={issueId} entry={entry} className={REPLY_BODY_INSET} />}
           <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", REPLY_BODY_INSET)} />
           <CommentReplyActions
             issueId={issueId}
@@ -2230,6 +2232,7 @@ function CommentCardImpl({
                     <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
+                {currentUserId && <IssueApprovalCards issueId={issueId} entry={entry} className={ROOT_BODY_INDENT} />}
                 <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
                 <CommentReplyActions
                   issueId={issueId}
@@ -2394,3 +2397,17 @@ function CommentCardImpl({
 const CommentCard = memo(CommentCardImpl);
 
 export { CommentCard, type CommentCardProps };
+
+function IssueApprovalCards({ issueId, entry, className }: { issueId: string; entry: TimelineEntry; className: string }) {
+  const request = useCreateComment(issueId);
+  return <SourceApprovalCards
+    className={className}
+    conversation="issue_id"
+    conversationId={issueId}
+    sourceId={entry.id}
+    onRequestAgain={(prompt, agentId) => request.mutateAsync({
+      content: `[@Requesting agent](mention://agent/${agentId}) ${prompt}`,
+      parentId: entry.parent_id || entry.id,
+    })}
+  />;
+}

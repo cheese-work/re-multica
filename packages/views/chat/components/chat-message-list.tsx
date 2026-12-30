@@ -1,5 +1,6 @@
 "use client";
 
+import { SourceApprovalCards } from "../../common/source-approval-cards";
 import {
   memo,
   use,
@@ -164,6 +165,7 @@ interface ChatMessageListProps {
   /** Transform assistant task text for embedded chat protocols before render/copy. */
   transformContent?: (content: string) => string;
   /** Send the full hidden prompt behind an assistant follow-up chip. */
+  showConfigApprovals?: boolean;
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
   /** Put a follow-up chip's full prompt into the composer instead of sending it. */
   onEditQuickAction?: (action: ChatQuickAction) => void;
@@ -279,6 +281,7 @@ export function ChatMessageList({
   isFetchingOlderMessages = false,
   onLoadOlderMessages,
   transformContent,
+  showConfigApprovals = false,
   onQuickAction,
   onEditQuickAction,
   quickActionsDisabled = false,
@@ -833,6 +836,17 @@ export function ChatMessageList({
                   onRetryProjectCheckin={onRetryProjectCheckin}
                   retryTarget={retryTarget}
                 />
+                {showConfigApprovals && revealKey && item.kind === "message" && isUserRow && (
+                  <SourceApprovalCards
+                    conversation="chat_session_id"
+                    conversationId={revealKey}
+                    sourceId={item.message.id}
+                    onRequestAgain={!quickActionsDisabled && onQuickAction ? async (prompt) => {
+                      const result = await onQuickAction({ label: "Ask for a new request", prompt });
+                      if (result === false) throw new Error("Could not send the request");
+                    } : undefined}
+                  />
+                )}
               </IssuePeekAnchorScope>
             </div>
           );
