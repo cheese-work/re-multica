@@ -71,7 +71,7 @@ func runEnrollmentLogin(cmd *cobra.Command, args []string) error {
 	if err != nil || requestID == uuid.Nil || !enrollmentMatchCode.MatchString(start.MatchCode) || start.DeviceSecret == "" {
 		return errors.New("The server returned an invalid enrollment response. Check the server version and run enrollment again")
 	}
-	link := appURL + "/cli/authorize?request_id=" + requestID.String()
+	link := appURL + "/cli/authorize?request_id=" + requestID.String() + "&workspace_id=" + workspace.String()
 	fmt.Fprintf(cmd.ErrOrStderr(), "Open this link and compare the match code before approving:\n  %s\nMatch code: %s\n", link, start.MatchCode)
 
 	wait, cancel := context.WithTimeout(ctx, enrollmentTTL)
