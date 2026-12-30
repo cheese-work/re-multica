@@ -564,7 +564,11 @@ func withinModuleRoot(root, path string) bool {
 	if err != nil {
 		return false
 	}
-	rel, err := filepath.Rel(realRoot, path)
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(realRoot, realPath)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
