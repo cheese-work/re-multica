@@ -22,19 +22,19 @@ var privateKey = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`
 var shortCommitOption = regexp.MustCompile(`^-([anqsv]*)(?:([mFS])(.*))?$`)
 var addedLine = regexp.MustCompile(`\+(\d+)`)
 
-// CheckSecrets scans literal git commit/push additions, never credentials or
-// the network. Like the command guard, this is not a shell sandbox: aliases,
+// CheckGitWrites checks push destinations and scans literal git commit/push additions.
+// Only the scope check reads remote policy, through the task GH proxy. Like the command guard, this is not a shell sandbox: aliases,
 // generated scripts and runtime expansions require repository push protection.
 // The complete scan has a budget shorter than the managed Codex hook timeout.
-func CheckSecrets(command, cwd string) string {
+func CheckGitWrites(command, cwd string, scope AppScope) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	return checkSecrets(ctx, command, cwd, false)
+	return checkSecrets(ctx, command, cwd, false, scope)
 }
 
 const scanUnavailable = "secret-guard: scan unavailable; run index/history changes and commit/push as separate calls; verify local remote refs"
 
-func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
+func checkSecrets(ctx context.Context, command, cwd string, dirty bool, scope AppScope) string {
 	// Keep descriptor redirects intact while splitting command separators.
 	protected := strings.NewReplacer(">&", ">\x01", "<&", "<\x01", "&>", "\x01>").Replace(command)
 	for _, segment := range segments(protected) {
@@ -71,7 +71,7 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 					if script >= len(words) {
 						break
 					}
-					if why := checkSecrets(ctx, words[script], cwd, dirty); why != "" {
+					if why := checkSecrets(ctx, words[script], cwd, dirty, scope); why != "" {
 						return why
 					}
 					break
@@ -147,7 +147,7 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 				return why
 			}
 			dirty = true
-		} else if why := scanSecretPush(ctx, where, args); why != "" {
+		} else if why := scanSecretPush(ctx, where, args, scope); why != "" {
 			return why
 		}
 	}
@@ -166,7 +166,7 @@ func secretGitInput(ctx context.Context, cwd, input string, args ...string) (str
 	return string(out), err // Never return subprocess stderr or an exception value.
 }
 
-func scanSecretPush(ctx context.Context, cwd string, args []string) string {
+func scanSecretPush(ctx context.Context, cwd string, args []string, scope AppScope) string {
 	var positional []string
 	tags, deleteRefs := false, false
 	for _, a := range args {
@@ -186,24 +186,41 @@ func scanSecretPush(ctx context.Context, cwd string, args []string) string {
 		}
 		positional = append(positional, a)
 	}
-	if deleteRefs {
+	if deleteRefs && !scope.Enabled() {
 		return ""
-	} // Deleting refs introduces no commit content.
+	}
 	if len(positional) == 0 {
 		branch, err := secretGit(ctx, cwd, "branch", "--show-current")
 		if err != nil {
 			return scanUnavailable
 		}
-		remote, err := secretGit(ctx, cwd, "config", "--get", "branch."+strings.TrimSpace(branch)+".remote")
-		if err != nil {
-			return scanUnavailable
+		branchKey := "branch." + strings.TrimSpace(branch)
+		remote := "origin"
+		for _, key := range []string{branchKey + ".pushRemote", "remote.pushDefault", branchKey + ".remote"} {
+			if value, err := secretGit(ctx, cwd, "config", "--get", key); err == nil && strings.TrimSpace(value) != "" {
+				remote = strings.TrimSpace(value)
+				break
+			}
 		}
-		positional = []string{strings.TrimSpace(remote)}
+		positional = []string{remote}
 	}
 	remote := positional[0]
 	remotes, err := secretGit(ctx, cwd, "remote")
 	if err != nil || !slices.Contains(strings.Fields(remotes), remote) {
 		return scanUnavailable
+	}
+	if scope.Enabled() {
+		urls, err := secretGit(ctx, cwd, "remote", "get-url", "--push", "--all", remote)
+		if err != nil || strings.TrimSpace(urls) == "" {
+			return "app scope: cannot determine the Git push destination"
+		}
+		if why := scope.Check(ctx, strings.Split(strings.TrimSpace(urls), "\n")...); why != "" {
+			return why
+		}
+	}
+	// Ref deletion still changes the target repository but adds no commit content.
+	if deleteRefs {
+		return ""
 	}
 	refs := positional[1:]
 	if len(refs) == 0 && !tags {
