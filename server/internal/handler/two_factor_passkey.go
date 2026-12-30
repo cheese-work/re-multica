@@ -127,8 +127,13 @@ type DirectPasskeySignInRequest struct {
 // passkeyCeremonyScope is what a ceremony was started for. A sign_in ceremony
 // also belongs to one pending sign-in, named by the digest of its challenge.
 type passkeyCeremonyScope struct {
-	purpose        string
-	loginTokenHash string
+	purpose             string
+	loginTokenHash      string
+	confirmationBinding string
+}
+
+func (s passkeyCeremonyScope) binding() pgtype.Text {
+	return pgtype.Text{String: s.confirmationBinding, Valid: s.confirmationBinding != ""}
 }
 
 func (s passkeyCeremonyScope) loginToken() pgtype.Text {
@@ -264,16 +269,16 @@ func storePasskeyCeremony(ctx context.Context, q *db.Queries, userID pgtype.UUID
 		return "", err
 	}
 	if err := q.ReplacePasskeyCeremonies(ctx, db.ReplacePasskeyCeremoniesParams{
-		UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(),
+		UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(), ConfirmationBinding: scope.binding(),
 	}); err != nil {
 		return "", err
 	}
 	id, err := q.CreatePasskeyCeremony(ctx, db.CreatePasskeyCeremonyParams{
 		UserID:         userID,
 		Purpose:        scope.purpose,
-		LoginTokenHash: scope.loginToken(),
-		Session:        raw,
-		TtlSeconds:     auth.PasskeyCeremonyTTL.Seconds(),
+		LoginTokenHash: scope.loginToken(), ConfirmationBinding: scope.binding(),
+		Session:    raw,
+		TtlSeconds: auth.PasskeyCeremonyTTL.Seconds(),
 	})
 	if err != nil {
 		return "", err
@@ -290,7 +295,7 @@ func (h *Handler) takePasskeyCeremony(ctx context.Context, userID pgtype.UUID, s
 		return nil, nil
 	}
 	row, err := h.Queries.TakePasskeyCeremony(ctx, db.TakePasskeyCeremonyParams{
-		ID: id, UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(),
+		ID: id, UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(), ConfirmationBinding: scope.binding(),
 	})
 	if isNotFound(err) {
 		return nil, nil
