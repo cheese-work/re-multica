@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/ciguard"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const appScopeSourceEnv = "MULTICA_APP_SCOPE_SOURCE"
@@ -43,21 +44,9 @@ func (h *Handler) GetDaemonAppScopePolicy(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	source := strings.TrimSpace(os.Getenv(appScopeSourceEnv))
-	parts := appScopeSource.FindStringSubmatch(source)
-	if parts == nil || !validGitHubName(parts[1]) || !validGitHubName(parts[2]) ||
-		path.Clean("/"+parts[3]) != "/"+parts[3] {
-		writeError(w, http.StatusServiceUnavailable, "app scope policy source unavailable")
-		return
-	}
-	owner, repo := strings.ToLower(parts[1]), strings.ToLower(parts[2])
-	if !managedRepoTokenAllows(parseWorkspaceRepos(ws.Repos), owner, repo) {
-		writeError(w, http.StatusForbidden, "app scope policy source is outside the workspace repository list")
-		return
-	}
-	raw, err := h.readAppScopePolicy(ctx, ws.ID, owner, repo, source)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "app scope policy unreadable")
+	raw, status, reason := h.workspaceAppScopePolicy(ctx, ws)
+	if status != 0 {
+		writeError(w, status, reason)
 		return
 	}
 	if current, allowed := h.managedRepoTokenTask(r, workspaceID, taskID); !allowed || current.RuntimeID != task.RuntimeID {
@@ -66,6 +55,26 @@ func (h *Handler) GetDaemonAppScopePolicy(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, json.RawMessage(raw))
+}
+
+// workspaceAppScopePolicy keeps policy reads scoped to the configured source
+// and a repository approved by the workspace that is making the decision.
+func (h *Handler) workspaceAppScopePolicy(ctx context.Context, ws db.Workspace) ([]byte, int, string) {
+	source := strings.TrimSpace(os.Getenv(appScopeSourceEnv))
+	parts := appScopeSource.FindStringSubmatch(source)
+	if parts == nil || !validGitHubName(parts[1]) || !validGitHubName(parts[2]) ||
+		path.Clean("/"+parts[3]) != "/"+parts[3] {
+		return nil, http.StatusServiceUnavailable, "app scope policy source unavailable"
+	}
+	owner, repo := strings.ToLower(parts[1]), strings.ToLower(parts[2])
+	if !managedRepoTokenAllows(parseWorkspaceRepos(ws.Repos), owner, repo) {
+		return nil, http.StatusForbidden, "app scope policy source is outside the workspace repository list"
+	}
+	raw, err := h.readAppScopePolicy(ctx, ws.ID, owner, repo, source)
+	if err != nil {
+		return nil, http.StatusBadGateway, "app scope policy unreadable"
+	}
+	return raw, 0, ""
 }
 
 func (h *Handler) readAppScopePolicy(ctx context.Context, workspaceID pgtype.UUID, owner, repo, source string) ([]byte, error) {
