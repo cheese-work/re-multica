@@ -649,7 +649,7 @@ func TestAgentReviewRetryAndCleanSession(t *testing.T) {
 	f := newAgentReviewFixture(t, "claude")
 	body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[],"same_lab_clean_session_reason":"other lab unavailable"}`, reviewHeadH, reviewBaseB)
 	testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusBadRequest)
-	dbfx.Exec(t, `UPDATE agent_task_queue SET force_fresh_session = true, started_at = now() WHERE id = $1`, f.taskID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET force_fresh_session = true, started_at = $2 WHERE id = $1`, f.taskID, reviewCommitTime.Add(-time.Minute))
 	if err := testHandler.Queries.UpsertTaskContextReceipt(context.Background(), db.UpsertTaskContextReceiptParams{
 		TaskID: parseUUID(f.taskID), WorkspaceID: parseUUID(testWorkspaceID), IssueID: parseUUID(f.issueID),
 		Receipt: []byte(`{"schema_version":1,"runtime":"claude","resumed_session":false}`),
