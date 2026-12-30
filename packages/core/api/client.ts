@@ -1193,6 +1193,8 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   }
 }
 
+type WorkspaceStopIntent = { stopped: boolean; revision: number };
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -4900,6 +4902,31 @@ export class ApiClient {
     return this.fetch(`/api/workspaces/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
+    });
+  }
+
+  async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopIntent & {
+    runs: { id: string; title: string; agent: string }[];
+  }> {
+    return this.fetch(`/api/workspaces/${id}/stop`, { signal });
+  }
+
+  async beginWorkspaceStop(id: string, intent: WorkspaceStopIntent): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify(intent),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  async confirmWorkspaceStop(
+    id: string,
+    intent: WorkspaceStopIntent,
+    proof: Extract<TwoFactorVerification, { method: "passkey" }>,
+  ): Promise<WorkspaceStopIntent> {
+    return this.fetch(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ ...intent, proof }),
     });
   }
 
