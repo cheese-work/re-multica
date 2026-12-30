@@ -3,7 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
@@ -47,7 +48,7 @@ func (h *Handler) MilestoneRepo(ctx context.Context, ws, project pgtype.UUID) (s
 	}
 	repos := h.releaseCandidateRepos(ctx, ws, org)
 	if len(repos) == 0 {
-		return "", "", fmt.Errorf("app scope unavailable")
+		return "", "", errors.New("app scope unavailable")
 	}
 	for _, repo := range repos {
 		if strings.EqualFold(repo, p.Title) {
@@ -65,10 +66,13 @@ func (h *Handler) milestoneCatalog(ctx context.Context, ws pgtype.UUID, names []
 		return def, err
 	}
 	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `INSERT INTO issue_property(workspace_id,name,type,description,icon)
- VALUES($1,'Milestone','multi_select','Release versions from linked pull requests','milestone')
+	err = tx.QueryRow(ctx, `INSERT INTO issue_property(workspace_id,name,type,description,icon,id)
+ VALUES($1,'Milestone','multi_select','Release versions from linked pull requests','milestone',$2)
  ON CONFLICT (workspace_id,lower(name)) DO UPDATE SET name=issue_property.name
- WHERE issue_property.description=excluded.description AND issue_property.type=excluded.type AND issue_property.archived_at IS NULL RETURNING id, config`, ws).Scan(&def.ID, &def.Config)
+ WHERE issue_property.id=excluded.id AND issue_property.name=excluded.name AND issue_property.type=excluded.type AND issue_property.archived_at IS NULL RETURNING id, config`, ws, uuid.NewSHA1(uuid.UUID(ws.Bytes), []byte("issue-property:milestone"))).Scan(&def.ID, &def.Config)
+	if errors.Is(err, pgx.ErrNoRows) || isUniqueViolation(err) {
+		return def, &transitiongate.Rejection{Code: "milestone_unavailable", Status: "in_progress", Reason: "Ask a workspace admin to restore the original Milestone property and rename any conflicting property."}
+	}
 	if err != nil {
 		return def, err
 	}
@@ -92,45 +96,60 @@ func (h *Handler) milestoneCatalog(ctx context.Context, ws pgtype.UUID, names []
 	return def, err
 }
 
-func (h *Handler) startMilestone(ctx context.Context, ws, project pgtype.UUID, properties []byte) error {
+func (h *Handler) startMilestone(ctx context.Context, ws, project pgtype.UUID, properties []byte, id pgtype.UUID) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	org, repo, err := h.MilestoneRepo(ctx, ws, project)
-	if repo == "" {
+	org, repo, bases, def, err := h.milestoneContext(ctx, ws, project, id)
+	if repo == "" || err != nil {
 		return err
+	}
+	ids, _ := parseIssueProperties(properties)[uuidToString(def.ID)].([]any)
+	var selected []string
+	for _, o := range parsePropertyConfig(def.Config).Options {
+		if slices.Contains(ids, any(o.ID)) {
+			selected = append(selected, o.Name)
+		}
+	}
+	if requireMilestone(selected, milestoneNames(repo, bases)) == nil {
+		return nil
 	}
 	installs, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, ws)
 	if err != nil {
 		return err
 	}
 	var refs []struct{ Ref string }
-	var bases []string
 	i := slices.IndexFunc(installs, func(inst db.GithubInstallation) bool { return strings.EqualFold(inst.AccountLogin, org) })
-	if i < 0 || h.PRRefresh == nil || !h.PRRefresh.Client().Enabled() {
-		return fmt.Errorf("milestone branch lookup unavailable")
-	}
-	err = h.PRRefresh.Client().GetFreshJSON(ctx, installs[i].InstallationID, "/repos/"+org+"/"+repo+"/git/matching-refs/heads/release/", &refs)
-	if err != nil {
-		return err
+	if i < 0 || h.PRRefresh == nil || !h.PRRefresh.Client().Enabled() || h.PRRefresh.Client().GetFreshJSON(ctx, installs[i].InstallationID, "/repos/"+org+"/"+repo+"/git/matching-refs/heads/release/", &refs) != nil {
+		return &transitiongate.Rejection{Code: "milestone_unavailable", Status: "in_progress", Reason: "Cannot list release branches. Retry or choose No release for CI or research."}
 	}
 	for _, r := range refs {
 		bases = append(bases, strings.TrimPrefix(r.Ref, "refs/heads/"))
 	}
 	names := milestoneNames(repo, bases)
-	def, err := h.milestoneCatalog(ctx, ws, names)
-	if err != nil {
+	if _, err = h.milestoneCatalog(ctx, ws, names); err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(parseIssueProperties(properties)[uuidToString(def.ID)])
-	var ids, selected []string
-	if json.Unmarshal(raw, &ids) == nil {
-		for _, o := range parsePropertyConfig(def.Config).Options {
-			if slices.Contains(ids, o.ID) {
-				selected = append(selected, o.Name)
+	return requireMilestone(selected, names)
+}
+
+func (h *Handler) milestoneContext(ctx context.Context, ws, project, id pgtype.UUID) (org, repo string, bases []string, def db.IssueProperty, err error) {
+	org, repo, err = h.MilestoneRepo(ctx, ws, project)
+	if repo == "" || err != nil {
+		return
+	}
+	if id.Valid {
+		prs, readErr := h.Queries.ListPullRequestsByIssue(ctx, id)
+		if readErr != nil {
+			return org, repo, nil, def, readErr
+		}
+		for _, pr := range prs {
+			if pr.State != "closed" && strings.EqualFold(pr.RepoOwner, org) && strings.EqualFold(pr.RepoName, repo) {
+				bases = append(bases, pr.BaseRef)
 			}
 		}
 	}
-	return requireMilestone(selected, names)
+	def, err = h.milestoneCatalog(ctx, ws, milestoneNames(repo, bases))
+	return
 }
 
 func (h *Handler) syncMilestonePR(ctx context.Context, pr db.GithubPullRequest, touched map[pgtype.UUID]struct{}) {
@@ -143,7 +162,7 @@ func (h *Handler) syncMilestonePR(ctx context.Context, pr db.GithubPullRequest, 
 	}
 	for id := range touched {
 		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
+			h.syncMilestone(ctx, id)
 		}
 	}
 	for _, id := range ids {
@@ -162,48 +181,37 @@ func (h *Handler) ApplyMilestone(ctx context.Context, id pgtype.UUID) error {
 	if err != nil {
 		return err
 	}
-	org, repo, err := h.MilestoneRepo(ctx, issue.WorkspaceID, issue.ProjectID)
-	if repo == "" {
+	_, repo, bases, def, err := h.milestoneContext(ctx, issue.WorkspaceID, issue.ProjectID, id)
+	if repo == "" || err != nil {
 		return err
-	}
-	prs, err := h.Queries.ListPullRequestsByIssue(ctx, id)
-	if err != nil {
-		return err
-	}
-	var bases []string
-	for _, pr := range prs {
-		if strings.EqualFold(pr.RepoOwner, org) && strings.EqualFold(pr.RepoName, repo) {
-			bases = append(bases, pr.BaseRef)
-		}
 	}
 	names := milestoneNames(repo, bases)
-	def, err := h.milestoneCatalog(ctx, issue.WorkspaceID, names)
-	if err != nil {
-		return err
-	}
 	key := uuidToString(def.ID)
-	current, _ := parseIssueProperties(issue.Properties)[key].([]any)
 	var ids []string
 	for _, o := range parsePropertyConfig(def.Config).Options {
-		if len(names) == 0 && o.Name == "No release" && slices.Contains(current, any(o.ID)) {
-			return nil
-		}
 		if slices.Contains(names, o.Name) {
 			ids = append(ids, o.ID)
 		}
 	}
-	var updated db.Issue
-	if len(ids) == 0 {
-		if len(current) == 0 {
-			return nil
-		}
-		updated, err = h.Queries.DeleteIssuePropertyValue(ctx, db.DeleteIssuePropertyValueParams{ID: id, WorkspaceID: issue.WorkspaceID, Key: key})
-	} else {
-		value, _ := json.Marshal(ids)
-		updated, err = h.Queries.SetIssuePropertyValue(ctx, db.SetIssuePropertyValueParams{ID: id, WorkspaceID: issue.WorkspaceID, Key: key, Value: value})
+	if len(ids) == 0 && slices.Contains(bases, "") {
+		return nil
 	}
-	if err == nil && updated.Revision != issue.Revision {
-		h.publish(protocol.EventIssuePropertiesChanged, uuidToString(issue.WorkspaceID), "system", "", map[string]any{"issue_id": uuidToString(id), "properties": parseIssueProperties(updated.Properties), "issue_revision": updated.Revision})
+	// Only clear an unchanged value previously written by PR sync.
+	var value []byte
+	if len(ids) > 0 {
+		value, _ = json.Marshal(ids)
+	}
+	err = h.DB.QueryRow(ctx, `UPDATE issue SET pr_milestone=$3::jsonb,
+ properties=CASE WHEN $3 IS NULL THEN properties-$2::text ELSE jsonb_set(properties,ARRAY[$2::text],$3) END,
+ revision=revision+1,updated_at=now(),last_activity_at=now()
+ WHERE id=$1 AND workspace_id=$4 AND properties->$2::text IS DISTINCT FROM $3
+ AND ($3 IS NOT NULL OR properties->$2::text=pr_milestone)
+ RETURNING properties,revision`, id, key, value, issue.WorkspaceID).Scan(&issue.Properties, &issue.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		h.publish(protocol.EventIssuePropertiesChanged, uuidToString(issue.WorkspaceID), "system", "", map[string]any{"issue_id": uuidToString(id), "properties": parseIssueProperties(issue.Properties), "issue_revision": issue.Revision})
 	}
 	return err
 }

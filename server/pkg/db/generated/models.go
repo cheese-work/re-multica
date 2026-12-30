@@ -1489,6 +1489,7 @@ type Issue struct {
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
 	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
+	PrMilestone         []byte             `json:"pr_milestone"`
 }
 
 type IssueBlocker struct {
