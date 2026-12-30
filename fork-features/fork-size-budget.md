@@ -59,3 +59,8 @@
 
 - **One-time finished-run comment lock grant (RC-1151).** Approval comment `01a2c508-73f3-7011-8843-8410a9d0b350` permits one `feat(comments)` PR with RC-1151 in its title, from `agent/devpool/rc-1151-comment-run-lock` into `cheese-work/re-multica:main`. The maximum is 300 net production lines. The fork ceiling stays fixed.
 - The implementation PR adds `fork-features/size-exemptions/rc-1151-comment-run-lock.json` with the exact `approval`, its GitHub PR number as `pr`, measured new debt as `lines`, and a `repayment` statement. Reverting repays debt without restoring the grant. Independent review verifies scope. This policy PR uses zero grant lines.
+
+- **Shared access roadmap grant (RC-773).** Approval `01a2c52f-83c5-7f32-8c19-8d2dd75c64d9` permits up to 1,500 cumulative net production lines, with at most 300 per PR into this repository's `main`. The PR title includes its issue key and merge method tag. The body includes `Part of RC-773` on its own line. Independent review verifies roadmap scope.
+- Each PR adds one immutable `fork-features/size-exemptions/rc-773-pr-<GitHub PR number>.json` containing the exact `approval`, `issue` from the title, measured `netLines`, new debt as `lines`, and a `repayment` statement. Main's first-parent history accounts for merged grants, including grants later reverted.
+- Update the shared marker to the PR number so concurrent claims conflict and rerun the check. The marker does not track spending. The policy must land on main before CI can accept a receipt.
+- **Last RC-773 grant PR:** none

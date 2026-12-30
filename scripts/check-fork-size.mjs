@@ -232,6 +232,72 @@ function cumulativeGrant({ main, ancestor, head, addedReceipts, size, debtIncrea
   return true;
 }
 
+const ACCESS_ROADMAP_APPROVAL = "01a2c52f-83c5-7f32-8c19-8d2dd75c64d9";
+const ACCESS_ROADMAP_RECEIPTS = "fork-features/size-exemptions/rc-773-pr-";
+const ACCESS_ROADMAP_LIMIT = 1500;
+
+function accessRoadmapGrant({ main, head, addedReceipts, size, debtIncrease, changed }) {
+  const grant = addedReceipts.find(([path, receipt]) =>
+    path.startsWith(ACCESS_ROADMAP_RECEIPTS) || receipt.approval === ACCESS_ROADMAP_APPROVAL);
+  if (!grant) return false;
+  const [path, receipt] = grant;
+  if (receipt.approval !== ACCESS_ROADMAP_APPROVAL) throw new Error("RC-773 receipt requires the exact approval");
+
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+  if (!Number.isSafeInteger(pr?.number) || pr.number <= 0 || path !== `${ACCESS_ROADMAP_RECEIPTS}${pr.number}.json`) {
+    throw new Error("RC-773 receipt must match the GitHub PR number");
+  }
+  const repo = "cheese-work/re-multica";
+  const issue = / \(RC-([1-9]\d*)\) \[(?:squash|merge)\]$/.exec(process.env.PR_TITLE ?? "")?.[1];
+  const linkedRoadmap = /^Part of RC-773[ \t]*\r?$/m.test(process.env.PR_BODY ?? "");
+  // Independent review verifies that the linked issue and full diff belong to the access roadmap.
+  if (pr.base?.ref !== "main" || pr.base.repo?.full_name !== repo || pr.head?.repo?.full_name !== repo ||
+      !linkedRoadmap || !issue || receipt.issue !== `RC-${issue}`) {
+    throw new Error("RC-773 receipt is outside the approved access roadmap scope");
+  }
+  if (size <= 0 || size > 300) throw new Error("RC-773 grant is subject to the 300-line PR limit");
+  if (addedReceipts.length !== 1 || changed || receipt.netLines !== size || receipt.lines !== debtIncrease) {
+    throw new Error("RC-773 requires one receipt for measured net growth and new debt at the existing ceiling");
+  }
+
+  // Charge every introduction on main, even when the receipt was later repaid and removed.
+  const history = git("log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--diff-filter=A",
+    "--format=%H", "--name-only", main, "--", `${ACCESS_ROADMAP_RECEIPTS}*.json`);
+  let spent = 0;
+  let commit;
+  for (const row of history.split("\n").filter(Boolean)) {
+    if (!row.startsWith(ACCESS_ROADMAP_RECEIPTS)) {
+      commit = row;
+      continue;
+    }
+    if (row === path) throw new Error(`RC-773 receipt was already spent: ${path}`);
+    const { approval, netLines } = JSON.parse(git("show", `${commit}:${row}`));
+    if (approval !== ACCESS_ROADMAP_APPROVAL || !Number.isSafeInteger(netLines) || netLines < 1 || netLines > 300) {
+      throw new Error(`invalid RC-773 grant history: ${row}`);
+    }
+    spent += netLines;
+  }
+  const total = spent + size;
+  if (total > ACCESS_ROADMAP_LIMIT) {
+    throw new Error(`RC-773 grant exceeds the ${ACCESS_ROADMAP_LIMIT}-line cumulative limit (${spent} already spent)`);
+  }
+
+  // Concurrent grants must change the same line and reconcile against main before merging.
+  const budget = "fork-features/fork-size-budget.md";
+  const marker = /^- \*\*Last RC-773 grant PR:\*\* (.+)$/gm;
+  const currentMarkers = [...git("show", `${main}:${budget}`).matchAll(marker)];
+  if (currentMarkers.length !== 1 || !/^(?:none|#[1-9]\d*)$/.test(currentMarkers[0][1])) {
+    throw new Error("RC-773 grant is closed or its policy marker is missing from main");
+  }
+  const nextMarker = git("show", `${head}:${budget}`).match(marker);
+  if (nextMarker?.length !== 1 || nextMarker[0] !== `- **Last RC-773 grant PR:** #${pr.number}`) {
+    throw new Error("RC-773 update the shared last-grant PR marker to this PR number");
+  }
+  console.log(`RC-773 access roadmap grant: ${total}/${ACCESS_ROADMAP_LIMIT} net production lines after this PR; independent review required.`);
+  return true;
+}
+
 try {
   const { head, base, upstream, main } = options();
   const proposedFork = fork(head, upstream);
@@ -522,6 +588,7 @@ try {
   const rc1153Grant = cumulativeGrant(grantContext, {
     issue: "RC-1153", approval: "01a2c4b9-9702-7752-baf8-1524c16e1947", limit: 480,
   });
+  const rc773Grant = accessRoadmapGrant({ main, head, addedReceipts, size, debtIncrease, changed });
   const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
   if (exemption?.[1] === "fix" && addsCLIFlag(ancestor, head)) {
     throw new Error("a fix exemption cannot add a CLI flag; remove the exemption and offset the production lines");
@@ -535,7 +602,7 @@ try {
     console.log(`${issue} one-time owner-approved PR #${number} receipt (${max}-line maximum); independent review required.`);
   } else if (simboxGrant) {
     console.log("RC-971 one-time owner-approved PR #393 receipt (21-line maximum); independent review required.");
-  } else if (size > 300 || (size > 0 && budgetProjection > limit && !rc768Grant && !rc1114Grant && !rc1153Grant)) {
+  } else if (size > 300 || (size > 0 && budgetProjection > limit && !rc768Grant && !rc1114Grant && !rc773Grant && !rc1153Grant)) {
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
     if (!rc762Once && !rc890Once && !rc774Once && !rc1037Once && !rc356Once && !pullRequestsGrant && !dashboardGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       const reason = size > net ? "New upstream deletions cannot offset fork growth. " : "";
