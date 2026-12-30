@@ -1324,7 +1324,7 @@
   "tokens": {
     "title": "API Token",
     "description": "个人访问 token 让 CLI 和外部集成可以代表你的账号进行身份验证。可通过 multica login --token 使用，或在调用 API 时作为 Bearer token 发送。",
-    "security_note": "Token 拥有你账号的完整访问权限，请像密码一样妥善保管。",
+    "security_note": "请像保管密码一样妥善保管 API Token。",
     "empty": "暂无 API token。",
     "load_failed": "无法加载 API token，请刷新页面重试。",
     "name_placeholder": "Token 名称（例如：我的 CLI）",
@@ -1364,7 +1364,25 @@
       "done": "完成"
     },
     "purpose": "用于 CLI 和 API 身份验证。",
-    "usage_help": "使用方法"
+    "usage_help": "使用方法",
+    "workspace_limit": {
+      "count_other": "{{count}} 个 API Token 未限制工作区",
+      "unlimited": "未限制工作区",
+      "single_workspace": "已限制到一个工作区",
+      "limit": "限制",
+      "limit_named": "限制 {{name}}",
+      "limit_all": "全部限制",
+      "undo": "撤销限制",
+      "undo_named": "撤销 {{name}} 的限制",
+      "undo_all": "撤销所有限制",
+      "limit_title": "限制 API Token 的访问范围？",
+      "undo_title": "撤销工作区限制？",
+      "confirm_limit_other": "{{count}} 个 API Token 将仅能在{{workspace}}中使用。",
+      "confirm_undo_other": "限制在{{workspace}}的 {{count}} 个 API Token 将恢复对你所有工作区的访问。",
+      "limited": "已限制 API Token 的访问范围",
+      "undone": "已撤销工作区限制",
+      "failed": "无法更新 API Token 的访问范围"
+    }
   },
   "workspace": {
     "section_general": "工作区信息",

@@ -1334,7 +1334,7 @@
   "tokens": {
     "title": "Jetons d'API",
     "description": "Les jetons d'accès personnels permettent au CLI et aux intégrations externes de s'authentifier avec votre compte. Utilisez-en un via multica login --token, ou comme jeton Bearer lors des appels à l'API.",
-    "security_note": "Un jeton donne un accès complet à votre compte — traitez-le comme un mot de passe.",
+    "security_note": "Protégez les jetons API comme des mots de passe.",
     "empty": "Aucun token API pour l’instant.",
     "load_failed": "Impossible de charger vos jetons d'API. Rechargez la page pour réessayer.",
     "name_placeholder": "Nom du jeton (ex. Mon CLI)",
@@ -1374,7 +1374,31 @@
       "done": "Terminé"
     },
     "purpose": "S’authentifier auprès du CLI et de l’API.",
-    "usage_help": "Utilisation"
+    "usage_help": "Utilisation",
+    "workspace_limit": {
+      "count_one": "{{count}} jeton sans limite d’espace de travail",
+      "count_other": "{{count}} jetons sans limite d’espace de travail",
+      "count_many": "{{count}} jetons sans limite d’espace de travail",
+      "unlimited": "Sans limite d’espace de travail",
+      "single_workspace": "Limité à un espace de travail",
+      "limit": "Limiter",
+      "limit_named": "Limiter {{name}}",
+      "limit_all": "Tout limiter",
+      "undo": "Annuler la limite",
+      "undo_named": "Annuler la limite de {{name}}",
+      "undo_all": "Annuler toutes les limites",
+      "limit_title": "Limiter l’accès des jetons ?",
+      "undo_title": "Annuler les limites d’espace de travail ?",
+      "confirm_limit_one": "{{count}} jeton fonctionnera uniquement dans {{workspace}}.",
+      "confirm_limit_other": "{{count}} jetons fonctionneront uniquement dans {{workspace}}.",
+      "confirm_limit_many": "{{count}} jetons fonctionneront uniquement dans {{workspace}}.",
+      "confirm_undo_one": "{{count}} jeton limité à {{workspace}} retrouvera l’accès à tous vos espaces de travail.",
+      "confirm_undo_other": "{{count}} jetons limités à {{workspace}} retrouveront l’accès à tous vos espaces de travail.",
+      "confirm_undo_many": "{{count}} jetons limités à {{workspace}} retrouveront l’accès à tous vos espaces de travail.",
+      "limited": "Accès des jetons limité",
+      "undone": "Limites d’espace de travail supprimées",
+      "failed": "Impossible de mettre à jour l’accès des jetons"
+    }
   },
   "workspace": {
     "section_general": "Détails de l'espace de travail",

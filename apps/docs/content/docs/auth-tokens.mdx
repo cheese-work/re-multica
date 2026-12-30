@@ -19,7 +19,7 @@ Browser cookies are not meant to be copied into scripts or the CLI; use a person
 
 Accounts with only guest workspace memberships cannot create personal access tokens.
 
-A personal access token (PAT) starts with `mul_` and represents your account. It can access every workspace and API you have access to, so guard it like a password.
+A personal access token (PAT) starts with `mul_` and represents your account. By default it can access every workspace and API you have access to, so guard it like a password.
 
 When creating a token under **Settings → Developer access → API tokens**, you provide a name and pick an expiry of 30 days, 90 days, 1 year, or never; 90 days is preselected. The full token is shown exactly once; after you dismiss it, Multica keeps only:
 
@@ -28,6 +28,8 @@ When creating a token under **Settings → Developer access → API tokens**, yo
 - the name, creation time, expiry, and last-used time.
 
 The full value cannot be recovered. If you lose it, revoke the old token and create a new one.
+
+In **Settings → Developer access → API tokens**, you can limit an existing token to the current workspace, or limit all tokens without a workspace limit at once. They keep the same value. Use **Undo limit** on the same screen to restore their previous workspace access.
 
 Static `mul_` tokens scoped exclusively to [Multica MCP](/multica-mcp) (`mcp:read` or `mcp:read` + `mcp:write`, bound to one workspace) are created and revoked under **Settings → Developer access → External clients (MCP)** rather than **Settings → Developer access → API tokens**, and cannot access regular REST, daemon, or WebSocket endpoints.
 

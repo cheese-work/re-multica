@@ -1334,7 +1334,7 @@
   "tokens": {
     "title": "API tokens",
     "description": "Personal access tokens allow the CLI and external integrations to authenticate with your account. Use one via multica login --token, or as a Bearer token when calling the API.",
-    "security_note": "A token grants full access to your account — treat it like a password.",
+    "security_note": "Treat API tokens like passwords.",
     "empty": "No API tokens yet.",
     "load_failed": "Could not load your API tokens. Reload the page to try again.",
     "name_placeholder": "Token name (e.g. My CLI)",
@@ -1374,7 +1374,28 @@
       "done": "Done"
     },
     "purpose": "Authenticate the CLI and API.",
-    "usage_help": "Usage"
+    "usage_help": "Usage",
+    "workspace_limit": {
+      "count_one": "{{count}} token without a workspace limit",
+      "count_other": "{{count}} tokens without a workspace limit",
+      "unlimited": "No workspace limit",
+      "single_workspace": "Workspace limited",
+      "limit": "Limit",
+      "limit_named": "Limit {{name}}",
+      "limit_all": "Limit all",
+      "undo": "Undo limit",
+      "undo_named": "Undo limit on {{name}}",
+      "undo_all": "Undo all limits",
+      "limit_title": "Limit token access?",
+      "undo_title": "Undo workspace limits?",
+      "confirm_limit_one": "{{count}} token will only work in {{workspace}}.",
+      "confirm_limit_other": "{{count}} tokens will only work in {{workspace}}.",
+      "confirm_undo_one": "{{count}} token limited to {{workspace}} will regain access to all your workspaces.",
+      "confirm_undo_other": "{{count}} tokens limited to {{workspace}} will regain access to all your workspaces.",
+      "limited": "Token access limited",
+      "undone": "Workspace limits removed",
+      "failed": "Could not update token access"
+    }
   },
   "workspace": {
     "section_general": "Workspace details",
