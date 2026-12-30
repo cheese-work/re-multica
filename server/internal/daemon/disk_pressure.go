@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -31,6 +32,17 @@ func effectiveDiskCriticalWatermark(configured int64, explicit bool, totalBytes 
 		return configured
 	}
 	return min(configured, totalBytes/100*diskCriticalWatermarkMaxPercent)
+}
+
+// diskClaimResumeWatermark leaves headroom after a pause. Bound the extra
+// space on small volumes and keep half the capacity above the stop watermark
+// available when an explicit stop watermark is close to the volume size.
+func diskClaimResumeWatermark(critical, totalBytes int64) int64 {
+	const margin = 10 << 30
+	if totalBytes <= 0 {
+		return critical + min(margin, math.MaxInt64-critical)
+	}
+	return critical + min(margin, totalBytes/10, max(0, (totalBytes-critical)/2))
 }
 
 // effectiveDiskLowWatermark returns the free-space level that counts as low
@@ -108,7 +120,8 @@ func (d *Daemon) checkDiskPressure(now time.Time, notBefore *time.Time) (free, l
 	}
 	wasPaused := d.claimsPausedForDisk() != ""
 	d.updateDiskClaimPause(free, total)
-	if !wasPaused && d.claimsPausedForDisk() != "" {
+	paused := d.claimsPausedForDisk() != ""
+	if !wasPaused && paused {
 		// Claiming just stopped, so a wait set while the disk was merely low no
 		// longer applies.
 		*notBefore = time.Time{}
@@ -116,6 +129,10 @@ func (d *Daemon) checkDiskPressure(now time.Time, notBefore *time.Time) (free, l
 
 	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
 	low = effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, critical, total)
+	if paused && low > 0 {
+		// Keep reclaiming up to the level that lets claims resume.
+		low = max(low, diskClaimResumeWatermark(critical, total))
+	}
 	if low <= 0 || free >= low || now.Before(*notBefore) {
 		return 0, 0
 	}
@@ -171,20 +188,25 @@ func (d *Daemon) diskSpace() (free, total int64, ok bool) {
 func (d *Daemon) updateDiskClaimPause(free, total int64) {
 	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
 	paused := d.diskClaimPause.Load() != nil
-	if critical <= 0 || free >= critical {
+	resume := critical
+	if critical > 0 {
+		resume = diskClaimResumeWatermark(critical, total)
+	}
+	if critical <= 0 || (!paused && free >= critical) || free >= resume {
 		if paused {
 			d.diskClaimPause.Store(nil)
 			d.logger.Info("disk space recovered, claiming tasks again", "free_bytes", free)
 		}
 		return
 	}
-	reason := fmt.Sprintf("%s free on the workspaces volume, below the %s minimum; free up disk space to resume",
-		formatGiB(free), formatGiB(critical))
+	reason := fmt.Sprintf("%s free on the workspaces volume, below the %s minimum to resume claiming",
+		formatGiB(free), formatGiB(resume))
 	d.diskClaimPause.Store(&reason)
 	if !paused {
 		d.logger.Warn("disk space critically low, not claiming new tasks",
 			"free_bytes", free,
 			"critical_watermark_bytes", critical,
+			"resume_watermark_bytes", resume,
 		)
 	}
 }
