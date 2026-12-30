@@ -411,6 +411,43 @@ func TestDifficultyRoutingAstraClaim(t *testing.T) {
 	}
 }
 
+func TestDifficultyRoutingResumeStepPreset(t *testing.T) {
+	enableStepPresets(t)
+	for _, tc := range []struct {
+		name, preset, model string
+		enabled, preserve   bool
+	}{
+		{"Deep with switch on", "deep", "gpt-large", true, false},
+		{"Deep with switch off", "deep", "gpt-large", false, false},
+		{"no preset after switch off", "", "gpt-frontier", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newStepPresetFixture(t, tc.name, map[string]string{"in_progress": "", "in_review": tc.preset},
+				"gpt-small", "gpt-normal", "gpt-large", "gpt-normal", "gpt-large")
+			dbfx.Exec(t, `UPDATE agent_runtime SET provider='codex' WHERE id=$1`, fx.RuntimeID)
+			dbfx.Exec(t, `UPDATE workspace SET settings=settings || '{"difficulty_astra":true}' WHERE id=$1`, testWorkspaceID)
+			t.Cleanup(func() {
+				dbfx.Exec(t, `UPDATE workspace SET settings=settings-'difficulty_astra' WHERE id=$1`, testWorkspaceID)
+			})
+			first := claimStep(t, fx, "in_progress")
+			if first == nil || !first.CodexDifficultyRouting {
+				t.Fatal("expected a routed first run")
+			}
+			dbfx.Exec(t, `UPDATE agent_task_queue SET session_id='warm-session',work_dir='/work',started_at=now() WHERE id=$1`, first.ID)
+			if !tc.enabled {
+				dbfx.Exec(t, `UPDATE workspace SET settings=settings-'difficulty_astra' WHERE id=$1`, testWorkspaceID)
+			}
+			next := claimStep(t, fx, "in_review")
+			if next == nil || next.Agent == nil || next.PriorSessionID != "warm-session" {
+				t.Fatal("expected the step to resume the routed session")
+			}
+			if next.Agent.Model != tc.model || next.CodexDifficultyRouting != tc.preserve {
+				t.Fatalf("model=%q preserve=%t, want %q/%t", next.Agent.Model, next.CodexDifficultyRouting, tc.model, tc.preserve)
+			}
+		})
+	}
+}
+
 func TestDifficultyRoutingHourlyCheck(t *testing.T) {
 	at := time.Date(2042, 3, 1, 14, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

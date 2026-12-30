@@ -123,7 +123,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	codex := runtime.Provider == "codex" && resp.stepPreset == nil
 	audit := settings.Astra && codex && resp.codexDifficultySupported
 	preserveSession := audit && resumed
-	if !audit && runtime.Provider == "codex" && resp.codexDifficultySupported && resp.PriorSessionID != "" {
+	if !audit && codex && resp.codexDifficultySupported && resp.PriorSessionID != "" {
 		// Turning the switch off stops new upgrades. A session that already
 		// used the router still resumes with its persisted model.
 		err = h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue
