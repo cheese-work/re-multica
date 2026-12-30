@@ -8,6 +8,8 @@ import "strings"
 type Capability string
 
 const (
+	WorkspaceConfigApprove Capability = "workspace.config.approve"
+
 	WorkspaceReadFull    Capability = "workspace.read.full"
 	ProjectReadWorkspace Capability = "project.read.workspace"
 	MCPLogWrite          Capability = "mcp.log.write"
@@ -24,6 +26,7 @@ const (
 	ChannelUse           Capability = "channel.use"
 	ProjectChatRead      Capability = "project.chat.read"
 	InboxRead            Capability = "inbox.read"
+	InboxSecurityRead    Capability = "inbox.read.security_alerts"
 	AgentManageOwn       Capability = "agent.manage.own"
 
 	WorkflowRead        Capability = "workflow.read"
@@ -111,6 +114,8 @@ type definition struct {
 type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	WorkspaceConfigApprove: {"O", false},
+
 	WorkspaceReadFull:    {"OAM", true},
 	ProjectReadWorkspace: {"OAM", true},
 	MCPLogWrite:          {"OAM", true},
@@ -127,6 +132,7 @@ var definitions = map[Capability]definition{
 	ChannelUse:           {"OAM", true},
 	ProjectChatRead:      {"OAM", true},
 	InboxRead:            {"OAMG", true},
+	InboxSecurityRead:    {"O", false},
 	AgentManageOwn:       {"OAM", true},
 
 	WorkflowRead:        {"OAM", true},

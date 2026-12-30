@@ -216,6 +216,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 
 每小時的 API 限流（`RATE_LIMIT_API_*`）使用 `RATE_LIMIT_API_REDIS_URL`，留空或無效時使用 `REDIS_URL`。限流器需要 Redis 連線。查詢 Redis 發生錯誤或逾時時，限流器會放行這次請求且不計數。
 
+Redis 可用時，將 `RATE_LIMIT_API_ACTION` 明確設為 `observe` 或 `enforce`，也會啟用已驗證 REST 與 MCP 讀取的伺服器警告 `security: anomalous read volume`。警告會記錄使用者 ID、觸發警告的憑證類型及讀取位元組數，且不會阻擋請求。五分鐘內的讀取量達到 200 MiB 時，無論回應次數或是否已有基準值，都會觸發警告。
+
 ## 文件即時協同編輯 [#live-doc-co-editing]
 
 [知識庫](/workspace-docs)預設透過 API 自動儲存。部署可選的 `collab` 服務後，多位成員可以即時共同編輯同一份文件。
@@ -257,6 +259,7 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | 釘釘 | `MULTICA_DINGTALK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
 | 企業微信 | `MULTICA_WECOM_SECRET_KEY` | base64 編碼的 32 位元組智慧機器人金鑰加密金鑰 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 編碼的 32 位元組 Bot token 加密金鑰 |
+| Discord | `MULTICA_DISCORD_SECRET_KEY` | 用於加密機器人權杖的 Base64 編碼 32 位元組金鑰 |
 | 微信 | `MULTICA_WEIXIN_SECRET_KEY` | base64 編碼的 32 位元組金鑰，用於加密 iLink 憑據、登入狀態與回覆上下文；未設定時不開放微信連線 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |
 | 自託管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 整合開關，compose 預設開啟 |

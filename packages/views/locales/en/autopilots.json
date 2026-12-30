@@ -93,6 +93,7 @@
     "field_prompt": "Runbook",
     "field_subscribers": "Subscribers",
     "field_subscribers_none": "None",
+    "prompt_redacted": "You don’t have permission to read this runbook.",
     "no_prompt": "No runbook yet.",
     "copy_link": "Copy link",
     "link_copied": "Link copied",

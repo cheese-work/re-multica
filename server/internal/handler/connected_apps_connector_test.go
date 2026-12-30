@@ -35,8 +35,9 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 		ict := time.Now().In(time.FixedZone("ICT", 7*60*60)).Format(time.DateOnly)
 		switch r.URL.Path {
 		case "/api/v1/admin/accounts":
-			fmt.Fprintf(w, `{"data":{"total":1,"items":[{"id":4,"name":"pool","platform":"openai","type":"oauth","extra":{"codex_7d_used_percent":55,"codex_usage_updated_at":%q}}]}}`,
-				time.Now().UTC().Format(time.RFC3339))
+			now := time.Now().UTC()
+			fmt.Fprintf(w, `{"data":{"total":1,"items":[{"id":4,"name":"pool","platform":"openai","type":"oauth","extra":{"codex_7d_used_percent":55,"codex_usage_updated_at":%q,"codex_7d_reset_at":%q}}]}}`,
+				now.Format(time.RFC3339), now.Add(24*time.Hour).Format(time.RFC3339))
 		case "/api/v1/admin/dashboard/api-keys-trend":
 			if r.URL.Query().Get("start_date") != ict {
 				w.Write([]byte(`{"data":{"trend":[]}}`))

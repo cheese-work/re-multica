@@ -109,7 +109,9 @@ func runSquadGet(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Leader ID:    %s\n", strVal(squad, "leader_id"))
 	fmt.Printf("Handoff mode: %s\n", squadHandoffModeDisplay(squad))
 	fmt.Printf("Created:      %s\n", strVal(squad, "created_at"))
-	if inst := strVal(squad, "instructions"); inst != "" {
+	if redacted, _ := squad["instructions_redacted"].(bool); redacted {
+		fmt.Println("Instructions: [hidden by permissions]")
+	} else if inst := strVal(squad, "instructions"); inst != "" {
 		fmt.Printf("Instructions: %s\n", inst)
 	}
 	return nil

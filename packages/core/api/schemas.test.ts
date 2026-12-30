@@ -1577,8 +1577,15 @@ describe("SquadListSchema member preview drift", () => {
 
   it("defaults preview fields on a single squad response", () => {
     const parsed = SquadSchema.parse(baseSquad);
+    expect(parsed.instructions_redacted).toBe(false);
     expect(parsed.member_count).toBe(0);
     expect(parsed.member_preview).toEqual([]);
+  });
+
+  it("preserves the marker for redacted instructions", () => {
+    const parsed = SquadSchema.parse({ ...baseSquad, instructions_redacted: true });
+    expect(parsed.instructions_redacted).toBe(true);
+    expect(parsed.instructions).toBe("");
   });
 
   it("preserves lightweight member preview rows", () => {

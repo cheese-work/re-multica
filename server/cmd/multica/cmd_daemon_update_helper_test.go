@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -40,14 +41,16 @@ type helperHost struct {
 	settings            helperConfig
 	incidents           []updatetx.Incident
 	collectorStatus     int
+	collectorBody       string
 	onStop              func()
 	onTrial             func(context.Context) // runs while the new release is being verified
 	unhealthy           bool
 	refusal             error // what Preflight answers
 }
 
-func (h *helperHost) Preflight(context.Context) error { return h.refusal }
-func (h *helperHost) Start(context.Context) error     { return nil }
+func (h *helperHost) Preflight(context.Context) error   { return h.refusal }
+func (*helperHost) Drain(context.Context, string) error { return nil }
+func (h *helperHost) Start(context.Context) error       { return nil }
 
 func (h *helperHost) Stop(context.Context) error {
 	if h.onStop != nil {
@@ -134,11 +137,12 @@ func newHelperHost(t *testing.T) *helperHost {
 			return
 		}
 		var in updatetx.Incident
-		if json.NewDecoder(r.Body).Decode(&in) == nil && h.collectorStatus < 300 {
+		if json.NewDecoder(r.Body).Decode(&in) == nil && h.collectorStatus < 300 && !strings.Contains(h.collectorBody, "ignored") {
 			h.incidents = append(h.incidents, in)
 		}
 		w.Header().Set("Location", "/api/config") // a redirect is no acknowledgement
 		w.WriteHeader(h.collectorStatus)
+		io.WriteString(w, h.collectorBody)
 	}))
 	t.Cleanup(api.Close)
 
@@ -211,6 +215,121 @@ type silentTransport struct{}
 func (silentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	<-r.Context().Done()
 	return nil, r.Context().Err()
+}
+
+// A Multica webhook answers 200 to an event it drops, such as for a paused autopilot.
+func TestUpdateHelperKeepsAnIncidentTheCollectorDropped(t *testing.T) {
+	h := newHelperHost(t)
+	h.unhealthy, h.collectorStatus, h.collectorBody = true, http.StatusOK, `{"status":"ignored","reason":"autopilot_paused"}`
+	if err := runUpdateHelper(context.Background(), h.config, true); !errors.Is(err, updatetx.ErrRolledBack) {
+		t.Fatalf("run = %v", err)
+	}
+	outbox := func() int {
+		kept, _ := filepath.Glob(filepath.Join(h.settings.JournalDir, "incident-*.json"))
+		return len(kept)
+	}
+	if outbox() != 1 {
+		t.Fatalf("a dropped incident left the outbox")
+	}
+	h.collectorBody = `{"status":"accepted","run_id":"r"}`
+	for range 2 { // the second run has nothing left to send
+		if err := runUpdateHelper(context.Background(), h.config, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if outbox() != 0 || len(h.incidents) != 1 || h.incidents[0].Result != "rolled_back" {
+		t.Fatalf("outbox %d, incidents = %+v", outbox(), h.incidents)
+	}
+}
+
+// The URL of a webhook is its credential, and the helper prints this error to the journal.
+func TestPostIncidentKeepsTheCollectorURLOutOfErrors(t *testing.T) {
+	const secret = "/api/webhooks/autopilots/s3cr3t-token"
+	refuse := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }
+	hangUp := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	// What the collector sends back is not ours to print either: a proxy can echo the request.
+	redirect := func(to string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header()["Location"] = []string{to}
+			w.WriteHeader(http.StatusFound)
+		}
+	}
+	answer := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }
+	}
+	for name, handler := range map[string]http.HandlerFunc{"refused": refuse, "hung up": hangUp, "not listening": nil, "malformed": nil,
+		"redirect": redirect("https://elsewhere.test" + secret), "malformed redirect": redirect("https://elsewhere.test:s3cr3t/%zz"),
+		"echoed status": answer(`{"status":"s3cr3t"}`), "echoed text": answer(`{"s3cr3t`), "accepted": func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"status":"accepted"}`)
+		}} {
+		srv := httptest.NewServer(handler)
+		target := srv.URL + secret
+		if handler == nil {
+			srv.Close()
+		} else {
+			t.Cleanup(srv.Close)
+		}
+		if name == "malformed" {
+			target = "https://collector.test:port" + secret + "%zz"
+		}
+		err := postIncident(target)(context.Background(), updatetx.Incident{ID: "a", Result: "blocked"})
+		if (err == nil) != (name == "accepted") {
+			t.Errorf("%s: error = %v", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "webhooks") || strings.Contains(err.Error(), "zz")) {
+			t.Errorf("%s: the error shows the URL: %v", name, err)
+		}
+	}
+}
+
+func TestPostIncidentNeedsAcceptance(t *testing.T) {
+	for body, accepted := range map[string]bool{
+		"": true, "ok": true, `{}`: true, `{"status":"accepted"}`: true,
+		`{"status":"ignored"}`: false, `{"status":"skipped","run_id":"r"}`: false, `{"status":"duplicate"}`: false,
+		`{"status":""}`: false, `{"status":null}`: false, `{"status":"ignored","rea`: false,
+		strings.Repeat(" ", 64<<10) + `{"status":"ignored"}`:       false,
+		`{"status":"accepted"}` + strings.Repeat(" ", 64<<10):      false, // too long to judge, so it is sent again
+		`{"status":"accepted"}` + strings.Repeat(" ", (64<<10)-21): true,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
+		err := postIncident(srv.URL)(context.Background(), updatetx.Incident{ID: "a", Result: "blocked"})
+		srv.Close()
+		if (err == nil) != accepted {
+			t.Errorf("answer %q: %v", body, err)
+		}
+	}
+}
+
+// The connection drops inside the answer: the incident must stay in the outbox.
+func TestUpdateHelperKeepsAnIncidentAfterACutAnswer(t *testing.T) {
+	h := newHelperHost(t)
+	h.unhealthy, h.collectorStatus = true, http.StatusOK
+	full := `{"status":"accepted"}` + strings.Repeat(" ", (64<<10)-21) // parses up to the read limit
+	body := "accepted"
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)+1))
+		io.WriteString(w, body)
+	}))
+	t.Cleanup(cut.Close)
+	h.settings.CollectorURL = cut.URL
+	h.save(t)
+	outbox := func() int {
+		kept, _ := filepath.Glob(filepath.Join(h.settings.JournalDir, "incident-*.json"))
+		return len(kept)
+	}
+	if err := runUpdateHelper(context.Background(), h.config, true); !errors.Is(err, updatetx.ErrRolledBack) {
+		t.Fatalf("run = %v", err)
+	}
+	if outbox() != 1 {
+		t.Fatal("a cut answer acknowledged the incident")
+	}
+	body = full
+	if err := runUpdateHelper(context.Background(), h.config, false); err != nil {
+		t.Fatal(err)
+	}
+	if outbox() != 1 {
+		t.Fatal("an answer cut at the read limit acknowledged the incident")
+	}
 }
 
 func TestUpdateHelperQuarantinesAFailedRelease(t *testing.T) {

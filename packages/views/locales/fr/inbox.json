@@ -106,6 +106,7 @@
     "open_doc": "Ouvrir le document"
   },
   "types": {
+    "read_volume_alert": "Volume de lecture inhabituel",
     "issue_assigned": "Assigné",
     "issue_subscribed": "Abonné",
     "issue_created": "Nouvelle tâche",
@@ -132,6 +133,7 @@
     "autopilot_quota_exceeded": "Limite d'exécutions d'automatisation atteinte",
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "agent_cache_alarm": "Cache de prompt perdu",
+    "managed_github_revocation_failed": "Échec de la révocation des informations d’authentification GitHub",
     "app_action_requested": "Confirmation requise",
     "agent_question": "Attend votre réponse",
     "question_follow_up": "À suivre",

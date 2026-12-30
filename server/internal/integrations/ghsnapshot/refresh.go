@@ -95,6 +95,7 @@ type Manager struct {
 	pool         TxBeginner
 	onApplied    func(ctx context.Context, prID pgtype.UUID)
 	onMerged     func(ctx context.Context, prID pgtype.UUID)
+	onRefreshed  func(ctx context.Context, prID pgtype.UUID)
 	recorder     Recorder
 
 	concurrency    int
@@ -187,6 +188,12 @@ func (m *Manager) SetReadSelector(selector *dbreader.Selector) {
 // SetRecorder reports refresh results to r. It must be called before Start.
 func (m *Manager) SetRecorder(r Recorder) {
 	m.recorder = r
+}
+
+// SetOnRefreshed registers a callback for every accepted open PR snapshot,
+// including unchanged results. Register before starting the manager.
+func (m *Manager) SetOnRefreshed(callback func(context.Context, pgtype.UUID)) {
+	m.onRefreshed = callback
 }
 
 // SetOnMerged registers the callback for a PR row a refresh moved to merged:
@@ -414,6 +421,9 @@ func (m *Manager) process(ctx context.Context, addr address) bool {
 		// refresh that changed nothing a card shows stays silent (MUL-11316).
 		if outcome.notify() && m.onApplied != nil {
 			m.onApplied(ctx, row.ID)
+		}
+		if !closed && m.onRefreshed != nil {
+			m.onRefreshed(ctx, row.ID)
 		}
 	}
 

@@ -3148,6 +3148,7 @@ func (h *Handler) finalizeClaimDelivery(
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
+		logUnresolvedRunRoom(ctx, *task)
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
@@ -3652,13 +3653,43 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 	}
+	if task.IssueID.Valid {
+		blocked, err := h.Queries.TaskBlockedByIssueProviderRefusal(r.Context(), db.TaskBlockedByIssueProviderRefusalParams{
+			IssueID: task.IssueID, TaskCreatedAt: task.CreatedAt,
+		})
+		if err != nil {
+			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "provider safety hold", "")
+		}
+		if blocked {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_safety_hold", "issue runs are held after a provider safety refusal")
+		}
+	}
+	sourceID := task.RetryOfTaskID
+	if !sourceID.Valid {
+		sourceID = task.RerunOfTaskID
+	}
+	if sourceID.Valid {
+		source, err := h.Queries.GetAgentTask(r.Context(), sourceID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "retry source", uuidToString(sourceID))
+		}
+		if source.Status == "failed" && taskfailure.ProviderSafetyRefusal(source.Error.String) {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
+		}
+	}
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
+		if errors.Is(err, service.ErrProviderPolicyReplay) {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
+		}
 		if !errors.Is(err, service.ErrWakeupForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "wakeup", resp.WakeupID)
 		}
 		return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "Wakeup is disabled or its authorization is no longer available.", taskfailure.ReasonInvalidTaskIdentity, "wakeup_unavailable", http.StatusConflict, "wakeup unavailable")
 	}
 	if err := (&service.ChatWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
+		if errors.Is(err, service.ErrProviderPolicyReplay) {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
+		}
 		if errors.Is(err, service.ErrProjectChannelInactive) {
 			// Cancel without writing a private wakeup failure into a shared thread.
 			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "project_channel_inactive", err.Error())
@@ -4692,7 +4723,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// Agent on the same runtime from inheriting the outgoing Lead's
 			// CLI provider session (MUL-11612).
 			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
-				resp.PriorSessionID = cs.SessionID.String
+				// An old server may have pinned a session after a cyber-policy failure.
+				var diagnostic pgtype.Text
+				err := h.DB.QueryRow(r.Context(), `SELECT error FROM agent_task_queue
+					WHERE chat_session_id=$1 AND session_id=$2 AND agent_id=$3 AND runtime_id=$4
+					  AND completed_at IS NOT NULL AND status IN ('failed', 'completed', 'cancelled')
+					ORDER BY completed_at DESC LIMIT 1`, cs.ID, cs.SessionID, task.AgentID, task.RuntimeID).Scan(&diagnostic)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "chat session outcome", uuidToString(cs.ID))
+				}
+				if taskfailure.ProviderCyberRefusal(diagnostic.String) {
+					resp.PriorSessionResumeUnavailable = true
+				} else {
+					resp.PriorSessionID = cs.SessionID.String
+				}
 			}
 			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
@@ -6229,6 +6273,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
+	h.recheckCIReview(r.Context(), task.IssueID, true)
 	// Reconcile deliberate inputs first: their follow-up is already a next step.
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).RecoverFinishedIssue(r.Context(), *task); err != nil {
 		slog.Warn("finished-issue recovery failed; stopped-issue check remains available", "error", err, "task_id", taskID)
@@ -6983,7 +7028,6 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
-	h.TaskService.NotifyTaskFinished(*task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
 	// rationale as CompleteTask — eager deletion shrinks the post-
@@ -7190,7 +7234,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	_, clientVersion, _ := middleware.ClientMetadataFromContext(r.Context())
 	h.Metrics.RecordTaskMessageBatch(clientVersion, req.FlushIntervalMs, n)
 
-	if workspaceID != "" {
+	if workspaceID != "" && len(created) > 0 {
 		// CreateTaskMessages orders its result by seq, which is the daemon's
 		// own within-batch ordering — so this publishes in the same order the
 		// per-message loop did. A bare INSERT ... RETURNING has no row-order
@@ -7210,6 +7254,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			memberPrivateUserID = scope.DocOwnerID
 		}
 		audience := target.audience
+		readers := taskTranscriptReaders(task.TranscriptMemberRoles)
 		// The issue's project as this request read it, so the realtime layer
 		// narrows a private project's transcript from the same read on every
 		// replica (MUL-11337). Unknown when the issue row was not joined (the
@@ -7235,6 +7280,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
 				ToolDetailReaders:     audience.readers,
+				TaskTranscriptReaders: readers,
 				IssueProjectKnown:     issueProjectKnown,
 				IssueProjectID:        issueProjectID,
 			})
@@ -7532,12 +7578,11 @@ func (h *Handler) GetActiveTaskForIssue(w http.ResponseWriter, r *http.Request) 
 		for i := range resp {
 			resp[i] = guestTaskView(resp[i])
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"tasks": resp})
-		return
+	} else {
+		// Same issue-facing attribution surface as ListTasksByIssue — hydrate names.
+		h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 	}
-	// Same issue-facing attribution surface as ListTasksByIssue — hydrate names.
-	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
-
+	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": resp})
 }
 
@@ -7587,6 +7632,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	// Keep this issue-scoped surface consistent with the list endpoints so a
 	// cancelled row keeps its resolved "on behalf of" name in the UI.
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -7836,6 +7882,7 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -8068,6 +8115,12 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	workspaceID := middleware.WorkspaceIDFromContext(r.Context())
+	access := h.taskRunAccessForRequest(r, workspaceID)
+	if !access.transcript {
+		writeError(w, http.StatusForbidden, "run transcript access denied")
+		return
+	}
 	taskID := chi.URLParam(r, "taskId")
 	taskUUID := task.ID
 
@@ -8102,7 +8155,7 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	}
 	reader := ""
 	if audience.restricted {
-		reader = h.toolDetailsReader(r, middleware.WorkspaceIDFromContext(r.Context()))
+		reader = h.toolDetailsReader(r, workspaceID)
 	}
 
 	issueID := uuidToString(task.IssueID)
@@ -8110,6 +8163,9 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	resp := make([]protocol.TaskMessagePayload, len(messages))
 	for i, m := range messages {
 		resp[i] = audience.payloadFor(reader, taskMessageToPayload(m, taskID, issueID))
+		if !access.output {
+			resp[i] = resp[i].WithoutToolDetails()
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)
