@@ -2910,6 +2910,28 @@
       "properties": "Propriedades"
     }
   },
+  "workspace_stop": {
+    "title": "Bloquear novas execuções e leituras de conectores",
+    "off": "O bloqueio está desativado",
+    "on": "O bloqueio está ativado",
+    "blocked": "Novas execuções e leituras de conectores estão bloqueadas. As execuções já enviadas ao ambiente de execução podem terminar.",
+    "read_only": "Somente proprietários e administradores do espaço de trabalho podem alterar o bloqueio.",
+    "turn_on": "Ativar bloqueio",
+    "turn_off": "Desativar bloqueio",
+    "confirm_on": "Em {{workspace}}, novas execuções e leituras de conectores serão bloqueadas. As execuções já enviadas ao ambiente de execução podem terminar.",
+    "confirm_off": "Em {{workspace}}, novas execuções e leituras de conectores serão permitidas novamente. Os demais controles do espaço de trabalho continuam valendo.",
+    "passkey": "Confirmar com chave de acesso",
+    "verifying": "Aguardando confirmação pela chave de acesso...",
+    "loading": "Verificando o status do bloqueio...",
+    "offline": "Você está offline. Reconecte-se para atualizar o status do bloqueio.",
+    "load_failed": "Não foi possível atualizar o status do bloqueio.",
+    "save_failed": "Não foi possível confirmar a alteração. Atualize o status do bloqueio antes de tentar novamente.",
+    "passkey_required": "Adicione uma chave de acesso nas configurações da sua conta antes de alterar o bloqueio.",
+    "passkey_unavailable": "Use um navegador compatível com chaves de acesso para alterar o bloqueio.",
+    "refresh": "Atualizar status",
+    "ending": "Execuções aguardando conclusão",
+    "empty": "Nenhuma execução visível está aguardando conclusão."
+  },
   "dispatch_pause": {
     "title": "Pausar execuções de agentes",
     "description": "Interrompe novas execuções automáticas, incluindo as que a atribuição de uma issue iniciaria. As que já estão em andamento ou na fila continuam. Sua própria @menção ou “acordar agora” ainda funciona. Execuções ignoradas não são feitas depois; despertares únicos são mantidos e tentados novamente.",
