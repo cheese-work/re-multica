@@ -161,9 +161,8 @@ AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_gra
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 	// These projections format built-in permission facts and the server's reveal decision for display.
 	"packages/views/agents/components/tabs/env-tab.tsx": `workspace_roles: string[];
-const workspaceRoles = access?.workspace_roles;
-const revealRule = workspaceRoles?.includes("admin")
-<p>{workspaceRoles ? revealRule : t(($) => $.tab_body.env.reveal_history_unavailable)}</p>`,
+const revealRule = access?.workspace_roles?.includes("admin")
+<p>{access?.workspace_roles ? revealRule : t(($) => $.tab_body.env.reveal_history_unavailable)}</p>`,
 	"packages/views/settings/components/members-tab.tsx": `import roleFacts from "../../locales/role-facts.generated.json";
 function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
 facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
