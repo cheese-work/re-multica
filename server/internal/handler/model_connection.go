@@ -47,6 +47,10 @@ func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 	if !h.requireWorkspaceCapability(w, r, uuidToString(workspace), capability.AppConnectionManage) {
 		return
 	}
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
 	if h.ModelConnections == nil {
 		writeError(w, http.StatusServiceUnavailable, "model connections are unavailable")
 		return
@@ -55,6 +59,7 @@ func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 		RuntimeID  string `json:"runtime_id"`
 		Credential string `json:"credential"`
 		Enabled    bool   `json:"enabled"`
+		Revision   *int64 `json:"revision"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil ||
 		len(input.Credential) > 2048 || strings.ContainsAny(input.Credential, " \t\r\n\x00") {
@@ -62,8 +67,8 @@ func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !input.Enabled && input.RuntimeID == "" && input.Credential == "" {
-		if err := h.ModelConnections.Disable(r.Context(), workspace); err != nil {
-			writeError(w, http.StatusInternalServerError, "could not disable model connection")
+		if err := h.ModelConnections.Disable(r.Context(), workspace, input.Revision); err != nil {
+			writeModelConnectionError(w, err)
 			return
 		}
 		h.GetModelConnection(w, r)
@@ -73,15 +78,20 @@ func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.ModelConnections.Save(r.Context(), workspace, runtime, uuidToString(workspace), input.Credential, input.Enabled); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusBadRequest, "select an enrolled Claude runtime and supply its connection key")
-		} else {
-			writeError(w, http.StatusServiceUnavailable, "could not save model connection")
-		}
+	update := modelconnection.Update{Credential: input.Credential, Enabled: input.Enabled, Revision: input.Revision, Actor: parseUUID(userID)}
+	if err := h.ModelConnections.Save(r.Context(), workspace, runtime, uuidToString(workspace), update); err != nil {
+		writeModelConnectionError(w, err)
 		return
 	}
 	h.GetModelConnection(w, r)
+}
+
+func writeModelConnectionError(w http.ResponseWriter, err error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "model connection changed, machine is unavailable or model checks have not passed")
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "model connection is unavailable")
 }
 
 func (h *Handler) TestModelConnection(w http.ResponseWriter, r *http.Request) {
@@ -92,9 +102,16 @@ func (h *Handler) TestModelConnection(w http.ResponseWriter, r *http.Request) {
 	if !h.requireWorkspaceCapability(w, r, uuidToString(workspace), capability.AppConnectionManage) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{
-		"ok": h.ModelConnections != nil && h.ModelConnections.Test(r.Context(), workspace, uuidToString(workspace)),
-	})
+	checks, err := h.ModelConnections.Test(r.Context(), workspace, uuidToString(workspace))
+	if err != nil {
+		writeModelConnectionError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, struct {
+		modelconnection.ModelChecks
+		OK bool `json:"ok"`
+	}{checks, checks.Passed()})
 }
 
 func (h *Handler) ModelSource(w http.ResponseWriter, r *http.Request) {
