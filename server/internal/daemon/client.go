@@ -31,6 +31,7 @@ type requestError struct {
 	Path       string
 	StatusCode int
 	Body       string
+	RetryAfter string
 }
 
 func (e *requestError) Error() string {
@@ -298,7 +299,7 @@ func (c *Client) ResolveRemoteMCPCredential(ctx context.Context, daemonToken, ta
 // (the head-of-line coupling the per-runtime pollers were split to avoid,
 // MUL-1744). Bounding the batch to a few seconds caps that worst-case
 // starvation; a claim that commits server-side after the client gives up is
-// recovered by ReclaimStaleDispatchedTasksForRuntimes on the next poll. Kept
+// recovered by ReclaimDispatchedTasks on the next poll. Kept
 // comfortably above p99 claim latency so recovery stays the exception.
 const batchClaimRequestTimeout = protocol.DaemonBatchClaimRequestTimeout
 
@@ -1955,7 +1956,7 @@ func (c *Client) postJSONViaObserved(ctx context.Context, httpClient *http.Clien
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return &requestError{Method: http.MethodPost, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data))}
+		return &requestError{Method: http.MethodPost, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data)), RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	stats.observeResponseStarted()
 	respReader := stats.wrap(resp.Body)

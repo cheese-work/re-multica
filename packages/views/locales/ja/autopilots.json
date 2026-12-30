@@ -93,6 +93,7 @@
     "field_prompt": "ランブック",
     "field_subscribers": "購読者",
     "field_subscribers_none": "なし",
+    "prompt_redacted": "この手順を読む権限がありません。",
     "no_prompt": "ランブックはまだありません。",
     "copy_link": "リンクをコピー",
     "link_copied": "リンクをコピーしました",

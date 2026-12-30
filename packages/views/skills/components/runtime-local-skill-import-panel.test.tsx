@@ -512,6 +512,23 @@ describe("RuntimeLocalSkillImportPanel", () => {
     expect(onImported).toHaveBeenCalledWith(MOCK_IMPORTED_SKILL_A);
   });
 
+  it("completes a single import receipt without opening skill details", async () => {
+    mockResolveRuntimeLocalSkillImport.mockResolvedValueOnce({
+      status: "created",
+      skill: { id: "skill-1", revision: 1 },
+    });
+    const onImported = vi.fn();
+    const onBulkDone = vi.fn();
+    renderPanel({ onImported, onBulkDone });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Review Helper/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Import to Workspace/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Done/i }));
+
+    expect(onBulkDone).toHaveBeenCalledTimes(1);
+    expect(onImported).not.toHaveBeenCalled();
+  });
+
   it("calls onBulkDone when multiple skills succeed", async () => {
     mockRuntimeLocalSkillsOptions.mockReturnValue({
       queryKey: ["runtimes", "local-skills", "runtime-1"],

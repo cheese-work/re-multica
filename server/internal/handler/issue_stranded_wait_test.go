@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -11,10 +13,11 @@ import (
 
 type strandedWaitList struct {
 	Issues []struct {
-		ID         string `json:"id"`
-		Identifier string `json:"identifier"`
-		Status     string `json:"status"`
-		IdleSince  string `json:"idle_since"`
+		ID         string   `json:"id"`
+		Identifier string   `json:"identifier"`
+		Status     string   `json:"status"`
+		IdleSince  string   `json:"idle_since"`
+		Reasons    []string `json:"reasons"`
 	} `json:"issues"`
 }
 
@@ -170,5 +173,57 @@ func TestListStrandedWaitIssuesReturnsEveryRow(t *testing.T) {
 	}
 	if got != n {
 		t.Fatalf("report listed %d of %d stranded issues", got, n)
+	}
+}
+
+func TestListStrandedWaitIssuesIneffectiveWakeups(t *testing.T) {
+	agent := dbfx.Agent(t, "stranded condition agent", testRuntimeID)
+	for _, tc := range []struct {
+		name, targetStatus, reason string
+		alsoWaiting                bool
+	}{
+		{name: "condition already met", targetStatus: "done", reason: "Wakeup condition already met"},
+		{name: "target in backlog", targetStatus: "backlog", reason: "Wakeup target is in backlog"},
+		{name: "target cancelled", targetStatus: "cancelled", reason: "Wakeup target is cancelled"},
+		{name: "conflicts only", reason: "Wakeup only watches for merge conflicts"},
+		{name: "healthy dependency", targetStatus: "in_progress"},
+		{name: "conflicts with healthy dependency", targetStatus: "in_progress", alsoWaiting: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := dbfx.Issue(t, tc.name, testutil.Cols{"status": "blocked"})
+			insert := func(condition map[string]string) {
+				payload, err := json.Marshal(condition)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dbfx.Insert(t, "issue_wakeup", testutil.Cols{
+					"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": id,
+					"agent_id": agent, "created_by": testUserID, "instruction": "continue", "kind": "event",
+					"mode": "once", "event_types": []string{"condition.met"}, "condition": payload, "enabled": true,
+				})
+			}
+			if tc.targetStatus == "" || tc.alsoWaiting {
+				insert(map[string]string{"type": "pull_request", "event": "conflicts"})
+			}
+			if tc.targetStatus != "" {
+				target := dbfx.Issue(t, "target", testutil.Cols{"status": tc.targetStatus})
+				insert(map[string]string{"type": "other_issue", "issue_id": target, "state": "done"})
+			}
+			dbfx.Exec(t, `UPDATE issue SET updated_at = now() - interval '7 hours',
+				last_activity_at = now() - interval '7 hours' WHERE id = $1`, id)
+
+			for _, row := range listStrandedWaits(t, "").Issues {
+				if row.ID != id {
+					continue
+				}
+				if tc.reason == "" || !slices.Contains(row.Reasons, tc.reason) {
+					t.Fatalf("reported with reasons %v, want %q", row.Reasons, tc.reason)
+				}
+				return
+			}
+			if tc.reason != "" {
+				t.Fatalf("issue missing from stranded report, want %q", tc.reason)
+			}
+		})
 	}
 }

@@ -63,6 +63,27 @@ describe("modelWarning", () => {
     expect(warn("sonnet", claude)).toEqual({ kind: "unlisted" });
   });
 
+  const claudeModels = [
+    { id: "claude-opus-5-5" },
+    { id: "claude-fable-5-2" },
+    { id: "claude-sonnet-5-5" },
+    { id: "claude-haiku-5-5" },
+  ];
+
+  it.each([
+    "claude-opus-5-6",
+    "claude-opus-5-6[1m]",
+    "claude-sonnet-5-6",
+    "claude-sonnet-5-6[1m]",
+  ])("accepts %s outside the model list only on Claude", (model) => {
+    expect(warn(model, claudeModels, { provider: "claude" })).toBeNull();
+    expect(warn(model, listed)).toEqual({ kind: "unlisted" });
+  });
+
+  it("still warns about unknown Claude model ids", () => {
+    expect(warn("claude-opus-9-9", claudeModels, { provider: "claude" })).toEqual({ kind: "unlisted" });
+  });
+
   it("stays quiet for a runtime that publishes no list", () => {
     for (const provider of ["amp", "qwen", "droid"]) {
       expect(warn("model-a", [], { provider })).toBeNull();

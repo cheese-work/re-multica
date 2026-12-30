@@ -36,6 +36,7 @@ export interface Autopilot {
   workspace_id: string;
   title: string;
   description: string | null;
+  setup_redacted?: boolean;
   project_id?: string | null;
   assignee_type: AutopilotAssigneeType;
   assignee_id: string;

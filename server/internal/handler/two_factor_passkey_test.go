@@ -382,6 +382,44 @@ func TestPasskeyTurnsOnTwoFactorAndSignsIn(t *testing.T) {
 	wantTwoFactorError(t, beginPasskeySignIn(t, challenge), http.StatusBadRequest, twoFactorChallengeExpiredCode)
 }
 
+func TestPasskeyOnTrustedOriginAllowsRecoverySignInOnAppOrigin(t *testing.T) {
+	const appOrigin = "https://app.internal.example:8443"
+	rp, err := auth.NewPasskeyRelyingParty(appOrigin, testPasskeyRPID, []string{testPasskeyOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := testHandler.Passkeys
+	testHandler.Passkeys = rp
+	t.Cleanup(func() { testHandler.Passkeys = prev })
+
+	userID, email := newTwoFactorUser(t)
+	passkey, registered := enrollPasskey(t, userID, email)
+	signInWithPasskeyAlone(t, passkey).Want(http.StatusOK)
+
+	firstFactor := passEmailFirstFactor(t, email)
+	challenge := wantSecondFactorChallenge(t, firstFactor)
+	if methods := toStrings(firstFactor.Map()["methods"]); !slices.Contains(methods, twoFactorMethodRecoveryCode) {
+		t.Fatalf("methods = %v, want recovery code available", methods)
+	}
+
+	var ceremony passkeyCeremony
+	beginPasskeySignIn(t, challenge).Want(http.StatusOK).JSON(&ceremony)
+	passkey.origin = appOrigin
+	wantTwoFactorError(t, completePasskeySignIn(t, challenge, ceremony.Ceremony, passkey.get(t, ceremony.Options)),
+		http.StatusBadRequest, passkeyFailedCode)
+
+	if len(registered.RecoveryCodes) == 0 {
+		t.Fatal("registering the first passkey must issue recovery codes")
+	}
+	req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/auth/two-factor",
+		map[string]string{"challenge": challenge, "method": twoFactorMethodRecoveryCode, "code": registered.RecoveryCodes[0]}),
+		"Origin", appOrigin)
+	session := testutil.Call(t, testHandler.CompleteTwoFactorLogin, req).Want(http.StatusOK)
+	if token, _ := session.Map()["token"].(string); token == "" {
+		t.Fatal("a recovery code must finish sign-in on the app origin with a session")
+	}
+}
+
 // A ceremony's challenge is answered once, by the right account's passkey,
 // from the app's own origin, with user verification, and only for the flow it
 // was started for.

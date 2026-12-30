@@ -97,6 +97,7 @@ describe("Inbox notification settings", () => {
       "Projects you subscribe to",
       "New issues",
       "Agents",
+      "Agent handoffs",
       "Agent activity",
     ]);
     expect(within(inbox).getByRole("switch", { name: "Priority & due date" })).not.toBeChecked();

@@ -701,6 +701,7 @@ export interface PersonalAccessToken {
   workspace_id?: string | null;
   workspace_slug?: string | null;
   workspace_name?: string | null;
+  workspace_limit_undoable?: boolean;
   expires_at: string | null;
   last_used_at: string | null;
   created_at: string;

@@ -224,11 +224,12 @@ func readJSON(t *testing.T, resp *http.Response, v any) {
 
 func generateTestJWT(userID, email, name string) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":   userID,
-		"email": email,
-		"name":  name,
-		"exp":   time.Now().Add(72 * time.Hour).Unix(),
-		"iat":   time.Now().Unix(),
+		"sub":                   userID,
+		"email":                 email,
+		"name":                  name,
+		"exp":                   time.Now().Add(72 * time.Hour).Unix(),
+		"iat":                   time.Now().Unix(),
+		auth.SessionClientClaim: auth.SessionClientLoginToken,
 	})
 	return token.SignedString(auth.JWTSecret())
 }
@@ -511,16 +512,28 @@ func TestAuthRoutesFailClosedWhenRedisUnavailable(t *testing.T) {
 }
 
 func TestProtectedRoutesRequireAuth(t *testing.T) {
-	paths := []string{"/api/me", "/api/issues", "/api/agents", "/api/inbox", "/api/workspaces"}
+	routes := []struct{ method, path string }{
+		{http.MethodGet, "/api/me"},
+		{http.MethodGet, "/api/issues"},
+		{http.MethodGet, "/api/agents"},
+		{http.MethodGet, "/api/inbox"},
+		{http.MethodGet, "/api/workspaces"},
+		{http.MethodGet, "/api/github/rate-limit"},
+		{http.MethodPost, "/api/me/browser-push"},
+	}
 
-	for _, path := range paths {
-		resp, err := http.Get(testServer.URL + path)
+	for _, route := range routes {
+		req, err := http.NewRequestWithContext(t.Context(), route.method, testServer.URL+route.path, nil)
 		if err != nil {
-			t.Fatalf("request to %s failed: %v", path, err)
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", route.method, route.path, err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != 401 {
-			t.Fatalf("%s: expected 401, got %d", path, resp.StatusCode)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s %s: expected 401, got %d", route.method, route.path, resp.StatusCode)
 		}
 	}
 }

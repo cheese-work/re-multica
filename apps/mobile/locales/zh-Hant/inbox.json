@@ -45,6 +45,7 @@
     "buy_runs_web": "在網頁端開啟 Multica 加購執行次數。"
   },
   "type": {
+    "read_volume_alert": "讀取量異常",
     "assigned": "已分配",
     "subscribed": "已訂閱",
     "issue_created": "新任務",
@@ -76,6 +77,7 @@
     "autopilot_quota_exceeded": "自動化執行次數已達上限",
     "app_tool_calls_quota_exceeded": "應用呼叫次數已用完",
     "agent_cache_alarm": "提示快取失效",
+    "managed_github_revocation_failed": "GitHub 憑證撤銷失敗",
     "set_status": "狀態設為",
     "set_priority": "優先順序設為",
     "assigned_to": "分配給 {{name}}",

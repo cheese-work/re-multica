@@ -38,6 +38,8 @@ A person's comment also shows how it was written: **In app** (a signed-in web, d
 
 Once an issue has a thread or sub-issues, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per visible reply (folded internal squad handoffs omit noisy ticks and appear as a single expandable summary row in the outline). Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads. In narrow desktop panes, the ticks move to the **Quick navigation** button in the top-right header, opening the same outline along with top and bottom jump actions.
 
+An agent report from a run that started without a triggering comment can join an existing thread when it cites a pull request or links to a hand-off comment and there is exactly one matching thread. If no thread matches or several match, the report starts a new thread. Comments that can start another agent run keep their original routing.
+
 ## Fold internal squad handoffs
 
 Intermediate handoffs between agents fold into summary bars by default. The first discussion and the opening comment of any thread with replies stay visible. So do comments from people, mentions of people, questions, pinned or resolved comments, active, failed or cancelled runs, and final replies.
@@ -99,6 +101,8 @@ Annotating in Chat, entering annotations on mobile, and syncing drafts across de
 ## Resolve a discussion
 
 When a question has its answer, mark the whole thread as resolved, or make one reply its resolution. Both are in the **Comment actions** menu at the top right of a comment: the first comment's menu has **Resolve thread**, and a reply's menu has **Resolve thread with comment**.
+
+When an issue moves to Done, it resolves agent-only threads. Threads with a person’s comment, a mention of a person or @all, or an open question stay open, as does the thread with the latest agent message outside question cards.
 
 <ResolveThreadDemo />
 
@@ -174,7 +178,7 @@ To close a question without answering, for example to keep discussing first, cli
 
 The people the question @-mentions get **Waiting for your answer** in the inbox. If it mentions nobody, it goes to the person whose comment it replies to, or else the person who asked for the work. When an autopilot started the work, it goes to the issue's assignee or creator instead, and to the person who created the autopilot trigger only if neither is a member. Whenever an open question card is scrolled out of view on the issue, a floating jump pill appears above the comment box so you can jump straight back to it; it hides automatically once the card is on screen. Questions and answers cannot be edited. Clients that do not show the card, such as the mobile app, show the question as text and route replies directly to the asking agent.
 
-Closing or cancelling an issue also closes its open agent question cards, with the label **Closed because the issue closed**. This records no answer or approval and starts no agent. Reopening the issue restores only these automatically closed cards; questions a person answered or dismissed stay closed. This applies to future status changes and does not clean up cards on issues already closed.
+Closing or cancelling an issue also closes its open agent question cards, with the label **Closed because the issue closed**. This records no answer or approval and starts no agent. Reopening the issue restores only these automatically closed cards; questions a person answered or dismissed stay closed. A card added to a closed issue, or whose answer is removed while the issue is closed, also stays closed until the issue reopens.
 
 ## Subscriptions and the inbox
 

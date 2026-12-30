@@ -700,6 +700,9 @@ cleared_description_collab_state AS (
 ),
 cleared_description_revisions AS (
     DELETE FROM issue_description_revision WHERE issue_id IN (SELECT target.id FROM target)
+),
+cleared_provider_refusal AS (
+    DELETE FROM issue_provider_refusal WHERE issue_id IN (SELECT target.id FROM target)
 )
 DELETE FROM issue WHERE issue.id IN (SELECT target.id FROM target);
 
@@ -866,11 +869,8 @@ WHERE id = @id::uuid
 RETURNING *;
 
 -- name: ListStrandedWaitIssues :many
--- RC-312: issues parked in a wait status that nothing will wake. Each row has
--- no open typed blocker, no wakeup that can still fire, no pending run, and no
--- issue activity since idle_before. A system rule counts while it has a next
--- fire time (pending delivery); child_done also counts while a child is still
--- open. No row cap, so a backlog is never cut off. Read only.
+-- RC-312: idle candidates with no open typed blocker or pending run.
+-- The service evaluates their armed wakeups. No row cap. Read only.
 SELECT i.id, i.number, i.title, i.status, i.assignee_type, i.assignee_id,
        GREATEST(i.updated_at, COALESCE(i.last_activity_at, i.updated_at))::timestamptz AS idle_since
 FROM issue i
@@ -879,20 +879,6 @@ WHERE i.workspace_id = @workspace_id
   AND GREATEST(i.updated_at, COALESCE(i.last_activity_at, i.updated_at)) < @idle_before::timestamptz
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
   AND NOT issue_has_open_blockers(i.workspace_id, i.id)
-  AND NOT EXISTS (
-      SELECT 1 FROM issue_wakeup w
-      WHERE w.issue_id = i.id AND w.workspace_id = i.workspace_id
-        AND w.enabled AND w.paused_reason IS NULL
-        AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
-            SELECT 1 FROM issue c
-            WHERE c.workspace_id = i.workspace_id AND c.parent_issue_id = i.id
-              AND c.status NOT IN ('done', 'cancelled')
-              AND NOT EXISTS (
-                  SELECT 1 FROM issue_status s
-                  WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
-              )
-        )))
-  )
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue t
       WHERE t.issue_id = i.id

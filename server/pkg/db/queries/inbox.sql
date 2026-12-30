@@ -17,6 +17,7 @@ SELECT i.*,
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+  AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
@@ -69,6 +70,7 @@ WITH active_issue AS MATERIALIZED (
            i.details
     FROM inbox_item i
     WHERE i.workspace_id = $1
+      AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = $2
@@ -164,6 +166,7 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
+      AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
       -- Recheck guest access at delivery, including for workspace-visible projects.
       AND (role <> 'guest' OR $6::uuid IS NULL OR EXISTS (
           SELECT 1 FROM issue guest_issue
@@ -172,6 +175,12 @@ AND (($2::text = 'member' AND EXISTS (
       ))
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
+)))
+-- The security alert's actor ID is the reader. Check membership in the same
+-- insert snapshot as the recipient role, including after a concurrent change.
+AND ($4 <> 'read_volume_alert' OR ($2 <> 'agent' AND EXISTS (
+    SELECT 1 FROM member reader WHERE reader.workspace_id = $1 AND reader.user_id = $10
+      AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
 )))
 -- MUL-8472: a member outside a private project gets no notification about its
 -- issues, whatever their workspace role. Only project members do.
@@ -330,6 +339,20 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = 'agent_qu
   AND details->>'closed_by_answer' = @answer_comment_id::text
 RETURNING *;
 
+-- name: FollowUpQuestionAfterAnswerRemovalOnClosedIssue :many
+-- Use the issue-closure marker so reopening the issue restores these reminders.
+-- A withdrawn answer only restores rows that were archived because of it.
+UPDATE inbox_item
+SET type = 'question_follow_up',
+    details = details || '{"issue_closed_question":true}'::jsonb,
+    archived = false,
+    returned_at = CASE WHEN archived THEN now() ELSE returned_at END
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+  AND recipient_type = 'member' AND type = 'agent_question'
+  AND details->>'comment_id' = @comment_id::text
+  AND (NOT archived OR NOT @unannounced::bool OR details->>'closed_by_answer' = @answer_comment_id::text)
+RETURNING recipient_id;
+
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main
 -- inbox in the exact read/unread state it was archived in, so restoring an
@@ -401,6 +424,7 @@ RETURNING recipient_type, recipient_id;
 -- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = sqlc.arg('workspace_id')
+  AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   AND i.recipient_type = sqlc.arg('recipient_type')
@@ -445,6 +469,7 @@ FROM (
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
+      AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
@@ -477,6 +502,7 @@ GROUP BY newest.workspace_id;
 -- (MUL-9333).
 UPDATE inbox_item SET read = true
 WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false AND read = false
+  AND (type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now());
 
 -- name: MarkInboxReadByIssue :execrows
@@ -501,6 +527,7 @@ WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2
 -- (UnarchiveInboxItem), so old return times never outrank the inbox again.
 UPDATE inbox_item SET archived = true, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false
+  AND (type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now());
 
 -- name: ArchiveAllReadInbox :execrows
@@ -518,6 +545,7 @@ WITH newest_groups AS (
       AND i.recipient_type = 'member'
       AND i.recipient_id = $2
       AND i.archived = false
+      AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
     ORDER BY COALESCE(i.issue_id, i.id), i.created_at DESC, i.id DESC
 ), read_groups AS (

@@ -436,6 +436,8 @@ func (b *claudeBackend) warmFingerprint(execPath string, opts ExecOptions) strin
 		BriefHash:     opts.WarmPoolBriefHash,
 		Env:           b.cfg.Env,
 		ExtraFlags:    []string{fmt.Sprintf("supplement=%t", opts.EnableTaskSupplement)},
+
+		PinToolOutputDir: b.cfg.PinWarmToolOutputDir,
 	})
 }
 

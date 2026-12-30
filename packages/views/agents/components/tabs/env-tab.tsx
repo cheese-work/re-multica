@@ -21,7 +21,7 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { toast } from "sonner";
-import { useT } from "../../../i18n";
+import { useLocale, useT } from "../../../i18n";
 import type { EnvParseError } from "./env-file";
 import {
   formatEnvFile,
@@ -82,17 +82,23 @@ function entriesToEnvMap(entries: EnvEntry[]): Record<string, string> {
 export function EnvTab({
   agent,
   onDirtyChange,
-  onSaved,
+  onChanged,
 }: {
-  agent: Agent;
+  agent: Agent & { env_access?: {
+    workspace_roles: string[];
+    can_reveal: boolean;
+    last_reveal: { actor_name: string; created_at: string; keys: string[] } | null;
+  } };
   onDirtyChange?: (dirty: boolean) => void;
-  // Notifier so the parent page can refresh its agent cache after a
-  // successful PUT — the parent owns the `Agent` object the rest of
-  // the page reads (name, has_custom_env, etc.). Optional so call
-  // sites without invalidation logic stay simple.
-  onSaved?: () => void;
+  onChanged?: () => void;
 }) {
   const { t } = useT("agents");
+  const locale = useLocale();
+  const access = agent.env_access;
+  const lastReveal = access?.last_reveal;
+  const revealRule = access?.workspace_roles?.includes("admin")
+    ? t(($) => $.tab_body.env.reveal_rule_admins)
+    : t(($) => $.tab_body.env.reveal_rule_owners);
 
   // revealed === null means "haven't fetched yet"; revealed === [] is
   // a legitimate empty map after a successful reveal. We do NOT
@@ -138,6 +144,7 @@ export function EnvTab({
       const env = resp.custom_env ?? {};
       setOriginalMap(env);
       setRevealed(envMapToEntries(env));
+      onChanged?.();
     } catch (err) {
       toast.error(
         err instanceof Error && err.message
@@ -147,7 +154,7 @@ export function EnvTab({
     } finally {
       setRevealing(false);
     }
-  }, [agent.id, t]);
+  }, [agent.id, onChanged, t]);
 
   const addEnvEntry = () => {
     setRevealed((prev) => [
@@ -313,7 +320,7 @@ export function EnvTab({
         }
       }
       toast.success(t(($) => $.tab_body.env.saved_toast));
-      onSaved?.();
+      onChanged?.();
     } catch (err) {
       toast.error(
         err instanceof Error && err.message
@@ -349,7 +356,7 @@ export function EnvTab({
             type="button"
             variant="outline"
             size="sm"
-            disabled={revealing}
+            disabled={revealing || access?.can_reveal === false}
             onClick={handleReveal}
             className="shrink-0"
           >
@@ -362,6 +369,20 @@ export function EnvTab({
               ? t(($) => $.tab_body.env.revealing)
               : t(($) => $.tab_body.env.reveal_action)}
           </Button>
+        </div>
+        <div className="space-y-1 text-caption text-muted-foreground">
+          <p>{access?.workspace_roles ? revealRule : t(($) => $.tab_body.env.reveal_history_unavailable)}</p>
+          {lastReveal ? (
+            <>
+              <p>{t(($) => $.tab_body.env.last_reveal, {
+                name: lastReveal.actor_name || t(($) => $.tab_body.env.unknown_revealer),
+                date: new Date(lastReveal.created_at).toLocaleString(locale),
+              })}</p>
+              {!!lastReveal.keys?.length && <p className="break-all font-mono">{lastReveal.keys.join(", ")}</p>}
+            </>
+          ) : access?.can_reveal ? (
+            <p>{t(($) => $.tab_body.env.no_reveals)}</p>
+          ) : null}
         </div>
       </div>
     );

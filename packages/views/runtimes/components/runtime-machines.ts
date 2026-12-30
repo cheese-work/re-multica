@@ -39,6 +39,7 @@ export interface RuntimeMachine {
 
 interface RuntimeMachineOptions {
   now: number;
+  groupByHost?: boolean;
   localDaemonId?: string | null;
   localMachineName?: string | null;
   /**
@@ -104,8 +105,21 @@ export function buildRuntimeMachines(
 ): RuntimeMachine[] {
   const drafts = new Map<string, RuntimeMachineDraft>();
 
+  const hostsByDaemon = new Map<string, Set<string>>();
+  if (options.groupByHost) {
+    for (const runtime of runtimes) {
+      const hostId = runtime.metadata?.host_id;
+      if (runtime.runtime_mode !== "local" || !runtime.daemon_id || typeof hostId !== "string" || !hostId.trim()) continue;
+      const daemon = runtimeMachineId(runtime);
+      const ids = hostsByDaemon.get(daemon) ?? new Set<string>();
+      ids.add(hostId.trim());
+      hostsByDaemon.set(daemon, ids);
+    }
+  }
   for (const runtime of runtimes) {
-    const id = runtimeMachineId(runtime);
+    const daemon = runtimeMachineId(runtime);
+    const hosts = hostsByDaemon.get(daemon);
+    const id = hosts?.size === 1 ? `host:${hosts.values().next().value}` : daemon;
     const draft =
       drafts.get(id) ??
       ({
@@ -227,7 +241,8 @@ function finalizeRuntimeMachine(
       ownsLocalRuntime &&
       (matchesLocalName(draft.daemonId) ||
         runtimes.some((r) => matchesLocalName(runtimeDeviceName(r)))));
-  const title = machineTitle(runtimes, {
+  const physical = draft.id.startsWith("host:");
+  const title = (physical ? sharedCustomName(runtimes) ?? physicalHostName(runtimes) : null) ?? machineTitle(runtimes, {
     isCurrent,
     localMachineName: options.localMachineName,
   });
@@ -267,7 +282,7 @@ function finalizeRuntimeMachine(
     daemonId: draft.daemonId,
     title,
     subtitle,
-    deviceSummary: compactDeviceInfo(deviceInfo, title),
+    deviceSummary: physical ? null : compactDeviceInfo(deviceInfo, title),
     deviceInfo,
     cliVersion: currentMachineMetadata(runtimes, "cli_version"),
     launchedBy: currentMachineMetadata(runtimes, "launched_by"),
@@ -294,7 +309,15 @@ export function runtimeMachineId(runtime: AgentRuntime): string {
   return `${runtime.runtime_mode}:runtime:${runtime.id}`;
 }
 
-function runtimeDeviceName(runtime: AgentRuntime): string | null {
+function physicalHostName(runtimes: AgentRuntime[]): string | null {
+  const names = runtimes.map(runtimeDeviceName).filter((name): name is string => !!name);
+  const name = names.toSorted((a, b) => a.length - b.length || a.localeCompare(b))[0];
+  // Shorten the fleet's registered labels for display. Grouping uses host_id.
+  const fleetName = name?.match(/^congvc-([a-z]\d{1,2})(?:-(?:congvc\d*|rc-sysadmin(?:us)?))?$/i);
+  return fleetName?.[1]?.toUpperCase() ?? name ?? null;
+}
+
+export function runtimeDeviceName(runtime: AgentRuntime): string | null {
   const host = splitRuntimeName(runtime.name).hostname;
   if (host) return host;
 

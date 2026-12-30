@@ -1,5 +1,4 @@
 -- MUL-11130: one-time codes for `multica login --remote`.
---
 -- The signed-in browser mints a code bound to the PKCE S256 challenge the CLI
 -- generated; the CLI redeems it with the matching verifier. Only a SHA-256
 -- digest of the code is stored. A row is deleted when it is redeemed, and

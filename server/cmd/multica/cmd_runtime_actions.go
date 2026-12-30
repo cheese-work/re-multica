@@ -12,19 +12,15 @@ func init() { addRuntimeActions(runtimeCmd) }
 func addRuntimeActions(runtime *cobra.Command) {
 	addAction(runtime, "restart <runtime-id>", "Restart the daemon behind a runtime", 1, runRuntimeRestart)
 	addAction(runtime, "cancel-restart <runtime-id> <restart-id>", "Cancel a queued daemon restart", 2,
-		func(cmd *cobra.Command, args []string) error {
-			return oneRequest(cmd, http.MethodPost, apiPath("/api/runtimes/%s/restart/%s/cancel", args...), nil, "Restart canceled.")
-		})
+		requestAction(http.MethodPost, "/api/runtimes/%s/restart/%s/cancel", "Restart canceled."))
 	addAction(runtime, "cancel-update <runtime-id> <update-id>", "Cancel a pending CLI update", 2,
-		func(cmd *cobra.Command, args []string) error {
-			return oneRequest(cmd, http.MethodPost, apiPath("/api/runtimes/%s/update/%s/cancel", args...), nil, "Update canceled.")
-		})
+		requestAction(http.MethodPost, "/api/runtimes/%s/update/%s/cancel", "Update canceled."))
 	limits := addAction(runtime, "rate-limits [runtime-id]", "Show provider rate limits", 1,
 		func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return oneRequest(cmd, http.MethodGet, "/api/runtimes/rate-limits", nil, "")
 			}
-			return getAction("/api/runtimes/%s/rate-limits")(cmd, args)
+			return oneRequest(cmd, http.MethodGet, apiPath("/api/runtimes/%s/rate-limits", args[0]), nil, "")
 		})
 	limits.Args = cobra.MaximumNArgs(1)
 }

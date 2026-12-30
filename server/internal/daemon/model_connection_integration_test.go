@@ -25,6 +25,12 @@ import (
 )
 
 func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
+	for _, model := range []string{modelconnection.Sonnet, modelconnection.Opus} {
+		t.Run(model, func(t *testing.T) { replayManagedClaude(t, model) })
+	}
+}
+
+func replayManagedClaude(t *testing.T, model string) {
 	bin := os.Getenv("MULTICA_CLAUDE_FIXTURE_BIN")
 	if os.Getenv("MULTICA_RUN_REAL_AGENT_SMOKE") != "1" || !filepath.IsAbs(bin) {
 		t.Skip("supply the pinned Claude executable and opt into the loopback smoke")
@@ -35,9 +41,17 @@ func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "x-host-fixture: never")
 	const token = "loopback-daemon-model-fixture"
-	var opens, closes, repoCalls atomic.Int32
+	var opens, closes, repoCalls, modelCalls atomic.Int32
 	requests := make(chan []byte, 8)
 	repoEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An ephemeral loopback listener can receive local health and browser
+		// debug probes. Count inference, credentials and any other traffic.
+		if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/json/version") &&
+			r.URL.RawQuery == "" && r.ContentLength == 0 && r.Header.Get("Authorization") == "" &&
+			r.Header.Get("X-Api-Key") == "" && r.Header.Get("Cookie") == "" {
+			http.NotFound(w, r)
+			return
+		}
 		repoCalls.Add(1)
 		http.Error(w, "wrong fixture endpoint", 418)
 	}))
@@ -83,7 +97,7 @@ func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
 				return
 			}
 			body, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
-			if _, err := modelconnection.ValidateRequest("messages", body); err != nil {
+			if _, _, err := modelconnection.ValidateRequest("messages", body); err != nil {
 				var fields map[string]json.RawMessage
 				_ = json.Unmarshal(body, &fields)
 				var toolDefs []map[string]json.RawMessage
@@ -97,31 +111,44 @@ func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
 				http.Error(w, "invalid fixture request", 400)
 				return
 			}
+			var payload struct{ Model string }
+			if err := json.Unmarshal(body, &payload); err != nil || payload.Model != model {
+				t.Errorf("CLI sent model %q, want %q", payload.Model, model)
+			}
 			select {
 			case requests <- body:
 			default:
 				t.Error("too many requests")
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, `event: message_start
-data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","content":[],"model":"claude-haiku-4-5-20251001","stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}
+			messageID, stop := "msg_fixture", "end_turn"
+			block, delta := `{"type":"text","text":""}`, `{"type":"text_delta","text":"OK"}`
+			if modelCalls.Add(1) == 1 {
+				// The narrower context can omit skill descriptions. Invoke the
+				// assigned skill to verify the CLI actually loaded its content.
+				messageID, stop = "msg_skill", "tool_use"
+				block = `{"type":"tool_use","id":"toolu_skill","name":"Skill","input":{}}`
+				delta = `{"type":"input_json_delta","partial_json":"{\"skill\":\"fixture-skill\"}"}`
+			}
+			fmt.Fprintf(w, `event: message_start
+data: {"type":"message_start","message":{"id":%q,"type":"message","role":"assistant","content":[],"model":%q,"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}
 
 event: content_block_start
-data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_start","index":0,"content_block":%s}
 
 event: content_block_delta
-data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}
+data: {"type":"content_block_delta","index":0,"delta":%s}
 
 event: content_block_stop
 data: {"type":"content_block_stop","index":0}
 
 event: message_delta
-data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}
+data: {"type":"message_delta","delta":{"stop_reason":%q,"stop_sequence":null},"usage":{"output_tokens":1}}
 
 event: message_stop
 data: {"type":"message_stop"}
 
-`)
+`, messageID, model, block, delta, stop)
 		default:
 			fmt.Fprint(w, "{}")
 		}
@@ -161,8 +188,8 @@ data: {"type":"message_stop"}
 		ID: uuid.NewString(), WorkspaceID: uuid.NewString(), ChatSessionID: uuid.NewString(),
 		RuntimeID: uuid.NewString(), AgentID: uuid.NewString(), AuthToken: "mat_task_fixture",
 		DispatchedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Agent: &AgentData{Name: "fixture", Instructions: "FIXTURE_BRIEF_MARKER",
-			Skills:     []SkillData{{ID: uuid.NewString(), Name: "fixture-skill", Description: "FIXTURE_SKILL_MARKER", Content: "Fixture skill."}},
+		Agent: &AgentData{Name: "fixture", Model: model, Instructions: "FIXTURE_BRIEF_MARKER",
+			Skills:     []SkillData{{ID: uuid.NewString(), Name: "fixture-skill", Description: "FIXTURE_SKILL_MARKER", Content: "FIXTURE_SKILL_CONTENT"}},
 			CustomArgs: []string{"--settings", override, "--setting-sources", "project"},
 			CustomEnv:  map[string]string{"ANTHROPIC_BASE_URL": repoEndpoint.URL},
 		},
@@ -179,21 +206,27 @@ data: {"type":"message_stop"}
 		return result
 	}
 
+	task.Agent.Model = "claude-haiku-4-5-20251001"
+	if _, err := d.runTask(t.Context(), task, "claude", 0, logger); err == nil || !strings.Contains(err.Error(), "as the agent model") {
+		t.Fatalf("unpriced model was not rejected before launch: %v", err)
+	}
+	task.Agent.Model = model
+	task.ID = uuid.NewString()
 	first := replay("FIXTURE_FIRST_PROMPT")
 	task.ID, task.PriorSessionID, task.PriorWorkDir = uuid.NewString(), first.SessionID, first.WorkDir
 	second := replay("FIXTURE_SECOND_PROMPT")
 	if second.SessionID != first.SessionID {
 		t.Fatalf("expected to resume %q, got %q", first.SessionID, second.SessionID)
 	}
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(requests))
 	}
-	firstBody, secondBody := <-requests, <-requests
+	firstBody, skillBody, resumedBody := <-requests, <-requests, <-requests
 	if !bytes.Contains(firstBody, []byte("FIXTURE_BRIEF_MARKER")) ||
-		!bytes.Contains(firstBody, []byte("FIXTURE_SKILL_MARKER")) ||
-		!bytes.Contains(secondBody, []byte("FIXTURE_FIRST_PROMPT")) ||
-		!bytes.Contains(secondBody, []byte("FIXTURE_SECOND_PROMPT")) {
-		t.Fatal("managed brief or resumed prompts missing from loopback requests")
+		!bytes.Contains(skillBody, []byte("FIXTURE_SKILL_CONTENT")) ||
+		!bytes.Contains(resumedBody, []byte("FIXTURE_FIRST_PROMPT")) ||
+		!bytes.Contains(resumedBody, []byte("FIXTURE_SECOND_PROMPT")) {
+		t.Fatal("managed brief, invoked skill, or resumed prompts missing from loopback requests")
 	}
 	if opens.Load() != 2 || closes.Load() != 2 || repoCalls.Load() != 0 || strings.Contains(logs.String(), token) {
 		t.Fatalf("lease lifecycle/endpoint mismatch: opens=%d closes=%d wrong endpoint=%d", opens.Load(), closes.Load(), repoCalls.Load())

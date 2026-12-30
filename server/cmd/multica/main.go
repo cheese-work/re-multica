@@ -89,6 +89,7 @@ func init() {
 	updateCmd.GroupID = groupAdditional
 	versionCmd.GroupID = groupAdditional
 	apiCmd.GroupID = groupAdditional
+	githubCmd.GroupID = groupAdditional
 
 	rootCmd.AddCommand(issueCmd)
 	rootCmd.AddCommand(inboxCmd)
@@ -122,7 +123,9 @@ func init() {
 	rootCmd.AddCommand(updateCmd)
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(apiCmd)
+	rootCmd.AddCommand(githubCmd)
 
+	rootCmd.AddCommand(newBootstrapCommand())
 	initHelp(rootCmd)
 }
 

@@ -80,6 +80,10 @@ type Client struct {
 
 	floorOverride *int
 	rates         map[int64]rateWindow // Guarded by mu.
+	graphqlRates  map[int64]rateWindow
+	probeFlight   singleflight.Group
+	callers       map[int64]map[string]CallerStat
+	quotaProbes   map[int64]time.Time
 	reads         readCache
 }
 
@@ -311,8 +315,13 @@ func (c *Client) restDo(ctx context.Context, installationID int64, method, path 
 		if err != nil {
 			return cachedRead{}, err
 		}
-		if path != "/graphql" {
-			c.observeRate(installationID, resp.Header)
+		c.observeRate(installationID, path == "/graphql", resp.Header)
+		if path != "/rate_limit" {
+			if resp.StatusCode == http.StatusNotModified && cached.etag != "" {
+				c.countCaller(installationID, method, path, CallerStat{NotModified: 1})
+			} else {
+				c.countCaller(installationID, method, path, CallerStat{Network: 1})
+			}
 		}
 		if resp.StatusCode != http.StatusUnauthorized {
 			break

@@ -63,7 +63,7 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（`JWT_SECRET` から導出） | メール認証コードの HMAC-SHA256 ダイジェスト用の専用シークレット（任意）。未設定の場合は HKDF-SHA256 で `JWT_SECRET` からドメイン分離された 32 バイト鍵を導出します |
 | `MULTICA_TWO_FACTOR_SECRET_KEY` | 空（認証アプリは利用不可） | [2 段階認証](/two-step-verification#self-hosting)の認証アプリのシークレットを暗号化する、base64 エンコードの 32 バイトキー（`openssl rand -base64 32`）。すべてのレプリカで同じキーを使います。このキーがないと、認証アプリでは誰もログインできません |
-| `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL` のホスト | パスキーを紐付けるドメイン。親ドメインを設定すると、サブドメイン間でパスキーを共有できます。変更すると、既存のパスキーはすべて使えなくなります |
+| `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL` のホスト | パスキーを紐付けるドメイン。親ドメインを設定すると、サブドメイン間でパスキーを共有できます。変更すると、既存のパスキーはすべて使えなくなります。パスキーを使えるのは、このドメインの範囲に含まれるアプリと信頼済みのオリジンだけです。 |
 | `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（平文保存） | エージェントの `custom_env`、`custom_args`、`mcp_config`、ワークスペース MCP サーバー設定、実行ごとの MCP オーバーレイの AES-256-GCM 保管時暗号化を有効にし、`data_encryption_key` テーブルの行を復号する AWS KMS キー ARN を固定します。未設定時は警告を出して平文保存します（既存の鍵または暗号化データがある場合は起動を拒否します） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | `data_encryption_key` テーブルから新しい鍵をポーリングする間隔（Go duration、最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` または `plaintext`。`plaintext` でも暗号化済みの値は読み取れ、ロールバック時の書き込みモードとして使用します |
@@ -216,6 +216,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 
 1 時間あたりの API 制限（`RATE_LIMIT_API_*`）は `RATE_LIMIT_API_REDIS_URL` を使用し、未設定または無効な場合は `REDIS_URL` を使用します。Redis 接続が必要です。Redis への問い合わせが失敗またはタイムアウトした場合、リクエストはカウントされずに通過します。
 
+Redis が利用できる場合、`RATE_LIMIT_API_ACTION` に明示的に `observe` または `enforce` を設定すると、認証済みの REST と MCP の読み取りに対するサーバー警告 `security: anomalous read volume` も有効になります。警告にはユーザー ID、警告を引き起こした資格情報の種類、読み取りバイト数が含まれます。5 分間の読み取り量が 200 MiB に達すると、レスポンス数や基準値の有無にかかわらず警告が発生します。警告はリクエストを拒否しません。
+
 ## ドキュメントのリアルタイム共同編集 [#live-doc-co-editing]
 
 [ドキュメント](/workspace-docs)は既定で API 経由の自動保存で動作します。オプションの `collab` サービスを動かすと、複数メンバーで同じドキュメントをリアルタイムに共同編集できます。
@@ -257,6 +259,7 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | base64 エンコードされた 32 バイトの資格情報暗号化キー |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | base64 エンコードされた 32 バイトのスマートボットシークレット暗号化キー |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 エンコードされた 32 バイトの Bot token 暗号化キー |
+| Discord | `MULTICA_DISCORD_SECRET_KEY` | ボットトークンを暗号化する Base64 形式の 32 バイト鍵 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat の認証情報と QR 状態を暗号化する Base64 エンコードの 32 バイトキー |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | ストリーミング返信に表示するツールのステップ。`auto`（既定。DM では詳細、グループでは作業の種類のみ）、`off`、`summary`、`detail`（**ツールの詳細を制限** がオンのエージェントではツールの引数を表示しません） |
 | セルフホスト Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 連携のスイッチ。compose ではデフォルトで有効 |
@@ -354,7 +357,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | ワークスペースルートのソフトディスク上限（バイト数または `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超過時は安全な優先順（終了済みディレクトリ → ビルド成果物 → クリーンな未変更/マージ済みチェックアウト → クリーンなプッシュ済みチェックアウト）で古い順に削除。`0` で無効 |
 | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 実行間で共有する Go ビルドキャッシュ（`~/.multica` の `cache/go-build`。実行には `GOCACHE` として渡されます）の容量上限。超過時は最も長く使われていないエントリから削除します。直近 2 時間以内に使われたエントリと、プロセスが実行中の実行ファイルは残します。`0` にすると実行はユーザー自身の Go キャッシュを使い、デーモンはそれを整理しません。自分で設定した `GOCACHE`（デーモンの環境変数、`go env -w`、エージェントのカスタム環境変数）はそのまま使われます |
 | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | ワークスペースルートがあるボリュームの空き容量がこの値を下回ると、次回を待たずにすぐクリーンアップします。まず共有の Go ビルドキャッシュを整理し、不足分は `MULTICA_GC_MAX_BYTES` の優先順で回収します（その上限が `0` の場合は省略）。ボリューム容量の 15% が上限ですが、`MULTICA_GC_DISK_CRITICAL_WATERMARK` を下回ることはありません。`0` で無効 |
-| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 空き容量がこの値を下回ると、回復するまでデーモンは新しいタスクを受け取りません。実行中のタスクは継続し、`multica daemon status` に理由が表示されます。既定値はボリューム容量の 10% が上限です。自分で設定した値はそのまま適用されます。`0` で無効 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `20GiB` | 空き容量がこの値を下回ると、回復するまでデーモンは新しいタスクを受け取りません。実行中のタスクは継続し、`multica daemon status` に理由が表示されます。既定値はボリューム容量の 10% が上限です。自分で設定した値はそのまま適用されます。`0` で無効 |
 | `MULTICA_GC_REPO_TTL` | `30d` | どこからも参照されず worktree も残っていないベアリポジトリキャッシュを、チェックアウトがないまま何日経ったら削除するか。`0` で削除しない |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、アイドル状態のリポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | ベアリポジトリ保守で `git reflog expire` と `git gc --prune` に渡す期限ウィンドウ |

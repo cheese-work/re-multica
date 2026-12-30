@@ -1,0 +1,20 @@
+---
+title: Bot do Discord
+description: Conecte um agente do Multica ao seu bot no Discord.
+---
+
+Crie um aplicativo com um bot no [portal de desenvolvedores do Discord](https://discord.com/developers/applications). Ative **Message Content Intent**, copie o token do bot e convide-o para o servidor com permissão para ver os canais, enviar mensagens e ler o histórico. Cada bot atende a um agente.
+
+Um proprietário ou administrador pode abrir **Canais** no agente ou em **Configurações → Canais**, clicar em **Conectar**, escolher **Discord** e inserir o token. O servidor verifica e criptografa o token. Guarde-o como uma senha.
+
+Envie uma mensagem privada ao bot para receber um link de uso único. Entre no Multica, confirme a vinculação da conta do Discord e reenvie a mensagem. O link expira em 15 minutos. Só é possível executar o agente com uma conta vinculada, com participação atual no espaço de trabalho e com permissão para chamar o agente.
+
+- Em uma conversa privada com o bot, envie a mensagem diretamente.
+- Em canais de servidor e conversas privadas em grupo, mencione o bot com `@`.
+- Envie `/issue Título` como texto para criar uma tarefa. Em um grupo, inclua a menção ao bot. `/new` inicia uma conversa e `/clear` limpa o contexto. `/help` exibe os comandos.
+
+O bot responde ao final da execução. Anexos recebidos aparecem como marcadores de texto e o bot não envia arquivos.
+
+## Configuração em servidor próprio
+
+Defina `MULTICA_DISCORD_SECRET_KEY` com uma chave estável de 32 bytes codificada em Base64. Sem a chave, a integração fica desativada. O servidor precisa acessar `https://discord.com` e `wss://gateway.discord.gg`. Os links usam `MULTICA_APP_URL` ou, se ausente, `FRONTEND_ORIGIN`.

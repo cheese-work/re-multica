@@ -24,10 +24,12 @@ import { RuntimePicker } from "./inspector/runtime-picker";
 // the order editor. runtime-surfaces.test.ts keeps those surfaces on this file.
 
 /** `short` tells list rows apart; `full` is for hover. */
-export function runtimeNames(runtimes: AgentRuntime[]) {
-  return new Map(buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId: null })
+export function runtimeNames(runtimes: AgentRuntime[], groupByHost = false) {
+  return new Map(buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId: null, groupByHost })
     .flatMap((machine) => machine.runtimes.map((runtime) => [runtime.id, {
-      short: runtime.custom_name?.trim() || machine.title.split(".")[0] || machine.title,
+      short: machine.id.startsWith("host:") ? machine.title : runtime.custom_name?.trim() || machine.title.split(".")[0] || machine.title,
+      machineId: machine.id,
+      runtime,
       full: runtimeDisplayLabel(runtime),
       provider: runtime.provider,
     }] as const)));

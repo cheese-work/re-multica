@@ -1,0 +1,1 @@
+ALTER TABLE personal_access_token DROP COLUMN workspace_limit_undoable;

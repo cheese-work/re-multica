@@ -74,6 +74,16 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 		{"unrelated native Grep", "Grep", map[string]any{"path": project, "output_mode": "content"}, false},
 		{"native Grep count", "Grep", map[string]any{"path": path, "pattern": "^repositoryPassword=", "output_mode": "count"}, false},
 		{"unrelated native Read", "Read", map[string]any{"file_path": filepath.Join(home, "project", "gradle.properties")}, false},
+		{"OpenCode bash", "bash", map[string]any{"command": "cat gradle.properties", "workdir": filepath.Dir(path)}, true},
+		{"OpenCode read", "read", map[string]any{"filePath": path}, true},
+		{"OpenCode grep", "grep", map[string]any{"path": filepath.Dir(path), "pattern": "repository"}, true},
+		{"Muse read", "read_file", map[string]any{"path": path}, true},
+		{"Muse search", "search", map[string]any{"paths": []string{project, filepath.Dir(path)}, "pattern": "repository"}, true},
+		{"Muse count", "bash", map[string]any{"command": "grep -c repository " + path}, false},
+		{"Muse monitor", "monitor", map[string]any{"command": "cat " + path}, true},
+		{"Muse monitor count", "monitor", map[string]any{"command": "grep -c repository " + path}, false},
+		{"Muse bash input", "bash_input", map[string]any{"chars": "cat " + path + "\n"}, true},
+		{"Muse bash input count", "bash_input", map[string]any{"chars": "grep -c repository " + path + "\n"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := json.Marshal(map[string]any{"cwd": home, "tool_name": tc.tool, "tool_input": tc.input})

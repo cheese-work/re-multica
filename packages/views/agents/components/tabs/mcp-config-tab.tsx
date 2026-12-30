@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   Loader2,
   Lock,
@@ -26,16 +26,6 @@ import {
   useRemoveAgentMcpServer,
   useSetAgentMcpServerEnabled,
 } from "@multica/core/workspace/mutations";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@multica/ui/components/ui/alert-dialog";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -48,26 +38,16 @@ import { Switch } from "@multica/ui/components/ui/switch";
 import { toast } from "sonner";
 import {
   McpRemoveButton,
-  McpServerRow,
   McpTransportIcon,
 } from "../../../common/mcp-server-row";
 import { useT } from "../../../i18n";
-import {
-  listManagedMcpServers,
-  mcpTransportLabel,
-  removeManagedMcpServer,
-  upsertManagedMcpServer,
-  type ManagedMcpServer,
-} from "./mcp-config-model";
-import { McpServerDialog } from "./mcp-server-dialog";
+import { listManagedMcpServers, mcpTransportLabel } from "./mcp-config-model";
 
 export function McpConfigTab({
   agent,
   runtime,
   currentUserId,
   canEdit = true,
-  onSave,
-  onDirtyChange,
 }: {
   agent: Agent;
   runtime: AgentRuntime | null;
@@ -78,8 +58,6 @@ export function McpConfigTab({
    * affordance is hidden rather than left to 403 on click.
    */
   canEdit?: boolean;
-  onSave: (updates: { mcp_config: unknown | null }) => Promise<void>;
-  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useT("agents");
   const canReadRuntime =
@@ -110,10 +88,6 @@ export function McpConfigTab({
     () => listManagedMcpServers(agent.mcp_config),
     [agent.mcp_config],
   );
-  const managedNames = useMemo(
-    () => new Set(managedServers.map((server) => server.name)),
-    [managedServers],
-  );
   const assignedServers = assignedQuery.data ?? [];
   const assignedIds = useMemo(
     () => new Set(assignedServers.map((server) => server.id)),
@@ -124,144 +98,11 @@ export function McpConfigTab({
   const availableServers = (libraryQuery.data ?? []).filter(
     (server) => !assignedIds.has(server.id),
   );
-  // Names that shadow a runtime server in the effective set. The daemon merges
-  // runtime < (assigned workspace servers + the agent's own), so an assigned
-  // server hides a same-named runtime one too — marking only the agent's own
-  // names would under-report it. A disabled assignment shadows nothing.
-  const effectiveNames = useMemo(() => {
-    const names = new Set(managedNames);
-    for (const server of assignedServers) {
-      if (server.enabled !== false) names.add(server.name);
-    }
-    return names;
-  }, [managedNames, assignedServers]);
-
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingServer, setEditingServer] = useState<ManagedMcpServer | null>(
-    null,
+  const effectiveNames = new Set(
+    assignedServers
+      .filter((server) => server.enabled !== false)
+      .map((server) => server.name),
   );
-  const [renamingServer, setRenamingServer] =
-    useState<ManagedMcpServer | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [renameError, setRenameError] = useState("");
-  const [renamePending, setRenamePending] = useState(false);
-  const [deletingServer, setDeletingServer] =
-    useState<ManagedMcpServer | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  useEffect(() => onDirtyChange?.(false), [onDirtyChange]);
-
-  const startRename = (server: ManagedMcpServer) => {
-    if (renamePending) return;
-    setRenamingServer(server);
-    setRenameDraft(server.name);
-    setRenameError("");
-  };
-
-  const cancelRename = () => {
-    if (renamePending) return;
-    setRenamingServer(null);
-    setRenameDraft("");
-    setRenameError("");
-  };
-
-  const openAddDialog = () => {
-    cancelRename();
-    setEditingServer(null);
-    setEditorOpen(true);
-  };
-
-  const openEditDialog = (server: ManagedMcpServer) => {
-    cancelRename();
-    setEditingServer(server);
-    setEditorOpen(true);
-  };
-
-  const handleRename = async () => {
-    if (!renamingServer || renamePending) return;
-    const name = renameDraft.trim();
-    if (name === "") {
-      setRenameError(t(($) => $.tab_body.mcp_config.dialog_name_required));
-      return;
-    }
-    if (!/^[A-Za-z0-9_-]+$/.test(name)) {
-      setRenameError(t(($) => $.tab_body.mcp_config.dialog_name_invalid));
-      return;
-    }
-    if (name !== renamingServer.name && managedNames.has(name)) {
-      setRenameError(t(($) => $.tab_body.mcp_config.dialog_name_duplicate));
-      return;
-    }
-    if (name === renamingServer.name) {
-      cancelRename();
-      return;
-    }
-
-    // The agent may refresh while the inline editor is open. Renaming must
-    // preserve the latest server config instead of restoring the snapshot
-    // captured when editing began.
-    const currentServer = managedServers.find(
-      (server) =>
-        server.container === renamingServer.container &&
-        server.name === renamingServer.name,
-    );
-    if (!currentServer) {
-      setRenameError(t(($) => $.tab_body.mcp_config.rename_failed_toast));
-      return;
-    }
-
-    setRenamePending(true);
-    try {
-      await onSave({
-        mcp_config: upsertManagedMcpServer(
-          agent.mcp_config,
-          currentServer,
-          name,
-          currentServer.config,
-        ),
-      });
-      toast.success(t(($) => $.tab_body.mcp_config.renamed_toast));
-      setRenamingServer(null);
-      setRenameDraft("");
-      setRenameError("");
-    } catch (error) {
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : t(($) => $.tab_body.mcp_config.rename_failed_toast);
-      setRenameError(message);
-      toast.error(message);
-    } finally {
-      setRenamePending(false);
-    }
-  };
-
-  const handleSaveServer = async (
-    name: string,
-    config: Record<string, unknown>,
-  ) => {
-    const next = upsertManagedMcpServer(
-      agent.mcp_config,
-      editingServer,
-      name,
-      config,
-    );
-    try {
-      await onSave({ mcp_config: next });
-      toast.success(
-        editingServer
-          ? t(($) => $.tab_body.mcp_config.updated_toast)
-          : t(($) => $.tab_body.mcp_config.added_toast),
-      );
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t(($) => $.tab_body.mcp_config.save_failed_toast),
-      );
-      throw error;
-    }
-  };
 
   // Assignment writes return the agent's resulting list, so failures surface
   // as a toast and the cache re-syncs from the server rather than a guess.
@@ -292,118 +133,39 @@ export function McpConfigTab({
       toast.success(t(($) => $.tab_body.mcp_config.workspace_removed_toast));
     });
 
-  const handleDelete = async () => {
-    if (!deletingServer) return;
-    setDeleting(true);
-    try {
-      await onSave({
-        mcp_config: removeManagedMcpServer(agent.mcp_config, deletingServer),
-      });
-      toast.success(t(($) => $.tab_body.mcp_config.deleted_toast));
-      setDeletingServer(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t(($) => $.tab_body.mcp_config.delete_failed_toast),
-      );
-    } finally {
-      setDeleting(false);
-    }
-  };
-
   return (
-    // Three sources, one heading each. The prose that used to sit under every
-    // heading is gone: precedence is already shown where it applies (the
-    // Overridden badges) and nobody reads a paragraph to press a button.
     <div className="space-y-6">
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-4">
+      {(redacted || managedServers.length > 0) && (
+        <section className="space-y-3">
           <h3 className="text-body font-medium">
             {t(($) => $.tab_body.mcp_config.managed_title)}
           </h3>
-          {!redacted && canEdit && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={renamePending}
-              onClick={openAddDialog}
-            >
-              <Plus aria-hidden="true" />
-              {t(($) => $.tab_body.mcp_config.add_action)}
-            </Button>
-          )}
-        </div>
-
-        {redacted ? (
-          <div className="flex items-start gap-2 rounded-lg border px-4 py-3">
-            <Lock
-              className="mt-0.5 h-4 w-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <div>
-              <p className="text-body font-medium">
-                {t(($) => $.tab_body.mcp_config.redacted_title)}
-              </p>
-              <p className="mt-1 text-caption text-muted-foreground">
-                {t(($) => $.tab_body.mcp_config.redacted_hint)}
-              </p>
-            </div>
-          </div>
-        ) : managedServers.length > 0 ? (
-          <ul className="divide-y rounded-lg border bg-surface-raised/40">
-            {managedServers.map((server) => (
-              <McpServerRow
-                key={server.name}
-                name={server.name}
-                transport={server.transport}
-                status={
-                  !server.enabled ? (
-                    <Badge variant="secondary">
-                      {t(($) => $.tab_body.mcp_config.agent_disabled_badge)}
-                    </Badge>
-                  ) : undefined
-                }
-                canManage={canEdit}
-                actionsDisabled={renamePending}
-                rename={
-                  renamingServer?.name === server.name
-                    ? {
-                        draft: renameDraft,
-                        error: renameError,
-                        pending: renamePending,
-                        onChange: (value) => {
-                          setRenameDraft(value);
-                          setRenameError("");
-                        },
-                        onCancel: cancelRename,
-                        onSubmit: () => void handleRename(),
-                      }
-                    : undefined
-                }
-                labels={{
-                  rename: t(($) => $.tab_body.mcp_config.rename_action),
-                  renameAria: t(($) => $.tab_body.mcp_config.rename_server),
-                  renameSave: t(($) => $.tab_body.mcp_config.rename_save),
-                  renameCancel: t(($) => $.tab_body.mcp_config.rename_cancel),
-                  configure: t(($) => $.tab_body.mcp_config.edit_config),
-                  configureAria: t(($) => $.tab_body.mcp_config.edit_config),
-                  remove: t(($) => $.tab_body.mcp_config.delete_action_short),
-                  removeAria: t(($) => $.tab_body.mcp_config.delete_aria),
-                }}
-                onRenameStart={() => startRename(server)}
-                onConfigure={() => openEditDialog(server)}
-                onRemove={() => {
-                  cancelRename();
-                  setDeletingServer(server);
-                }}
+          <p className="text-caption text-muted-foreground">
+            {t(($) => $.tab_body.mcp_config.legacy_hint)}
+          </p>
+          {redacted ? (
+            <div className="flex items-start gap-2 rounded-lg border px-4 py-3">
+              <Lock
+                className="mt-0.5 h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
               />
-            ))}
-          </ul>
-        ) : (
-          <McpNotice text={t(($) => $.tab_body.mcp_config.managed_empty)} />
-        )}
-      </section>
+              <div>
+                <p className="text-body font-medium">
+                  {t(($) => $.tab_body.mcp_config.redacted_title)}
+                </p>
+                <p className="mt-1 text-caption text-muted-foreground">
+                  {t(($) => $.tab_body.mcp_config.redacted_hint)}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <McpServerList
+              servers={managedServers}
+              disabledLabel={t(($) => $.tab_body.mcp_config.agent_disabled_badge)}
+            />
+          )}
+        </section>
+      )}
 
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-4">
@@ -429,7 +191,6 @@ export function McpConfigTab({
               <McpWorkspaceServerRow
                 key={server.id}
                 server={server}
-                overridden={managedNames.has(server.name)}
                 canEdit={canEdit}
                 busy={setServerEnabled.isPending || removeServer.isPending}
                 onToggle={(enabled) => void handleToggleWorkspaceServer(server.id, enabled)}
@@ -529,53 +290,6 @@ export function McpConfigTab({
           </>
         )}
       </section>
-
-      {!redacted && (
-        <McpServerDialog
-          open={editorOpen}
-          server={editingServer}
-          existingNames={managedNames}
-          hideNameWhenEditing
-          onOpenChange={setEditorOpen}
-          onSave={handleSaveServer}
-        />
-      )}
-
-      <AlertDialog
-        open={deletingServer !== null}
-        onOpenChange={(open) => !open && !deleting && setDeletingServer(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t(($) => $.tab_body.mcp_config.delete_dialog_title)}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(($) => $.tab_body.mcp_config.delete_dialog_description, {
-                name: deletingServer?.name ?? "",
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>
-              {t(($) => $.tab_body.mcp_config.dialog_cancel)}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleting}
-            >
-              {deleting && (
-                <Loader2
-                  className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              )}
-              {t(($) => $.tab_body.mcp_config.delete_action)}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
@@ -595,14 +309,12 @@ type McpServerView = {
  */
 function McpWorkspaceServerRow({
   server,
-  overridden,
   canEdit,
   busy,
   onToggle,
   onRemove,
 }: {
   server: WorkspaceMcpServer;
-  overridden: boolean;
   canEdit: boolean;
   busy: boolean;
   onToggle: (enabled: boolean) => void;
@@ -616,11 +328,6 @@ function McpWorkspaceServerRow({
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-body font-medium">{server.name}</span>
-          {overridden && (
-            <Badge variant="secondary">
-              {t(($) => $.tab_body.mcp_config.workspace_overridden_badge)}
-            </Badge>
-          )}
         </div>
         <p className="text-caption text-muted-foreground">
           {mcpTransportLabel(server.transport)}

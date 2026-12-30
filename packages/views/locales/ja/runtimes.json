@@ -1,5 +1,33 @@
 {
   "sandbox": {
+    "daemon_sandbox": "サンドボックス",
+    "daemon_maintenance": "サンドボックス外 · SysAdminus",
+    "unknown_recovery": "最新の報告がありません。デーモンのバージョンとサンドボックスの設定を確認してください。",
+    "paused_daemons": "{{count}} 件一時停止中",
+    "show_daemons": "{{name}} のデーモンを表示",
+    "close": "閉じる",
+    "daemon_actions": "デーモンの操作",
+    "offline_recovery": "デーモンのプロセスとネットワーク接続を確認してください。",
+    "daemon_taking_runs": "このデーモンは新しい実行を受け付けます。",
+    "daemon_pause_effect": "一時停止すると、このデーモンは新しい実行を受け付けなくなります。",
+    "pause_daemon": "デーモン {{name}} を一時停止しますか？",
+    "rename_daemon": "デーモン名を変更",
+    "rename_daemon_description": "このデーモンとそのすべてのランタイムで使用されます。",
+    "daemon_renamed": "デーモン名を変更しました",
+    "daemon_name_cleared": "デーモン名をクリアしました",
+    "daemon_rename_failed": "デーモン名を変更できませんでした",
+    "edit_slots": "スロットを編集",
+    "daemon_drain_effect": "ドレインするとこのデーモンを一時停止し、実行をバックアップに移します。実行はキャンセルされません。",
+    "daemon_drain_failed": "デーモンをドレインできませんでした。再試行してください。",
+    "daemon_runs_failed": "このデーモンの実行を取得できませんでした。",
+    "daemon_runs": "このデーモンでの実行",
+    "daemon_slots_usage": "このデーモンで実行中のタスク: {{active}} / {{max}}",
+    "daemon_slots_hint": "このデーモンのすべてのランタイムで共有されます（{{min}}～{{max}}）。",
+    "slots_wait": "デーモンが再接続して上限を報告すると、スロットを保存できます。",
+    "select_daemon": "選択",
+    "offline_named": "オフライン · {{names}}",
+    "setup_unconfirmed": "サンドボックスの設定を確認できません。マシン上の rc-run を確認してください。",
+    "hermes_no_report": "Hermes はサンドボックスの状態を報告しません。マシン上で確認してください。",
     "on": "サンドボックス有効",
     "off": "サンドボックス無効",
     "inside": "サンドボックス内",
@@ -13,6 +41,7 @@
     "recovery": "新しい実行を一時停止し、このマシンの rc-run.toml で sandbox = \"on\" を設定してください。"
   },
   "page": {
+    "add_machine": "マシンを追加",
     "title": "ランタイム",
     "scope_mine": "自分のもの",
     "scope_all": "すべて",
@@ -43,6 +72,10 @@
       "qoder_manage_hint": "接続済み · 接続を管理"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "実行中",
+      "queued": "待機中",
+      "slots": "スロット",
       "name": "名前",
       "harness": "CLI",
       "agents": "エージェント",
@@ -51,6 +84,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "デーモン {{count}} 件",
         "title": "マシン"
       },
       "cloud": {
@@ -252,14 +286,15 @@
     "diagnostics_cli": "CLI",
     "diagnostics_visibility": "公開範囲",
     "concurrency_title": "同時実行数",
+    "runtime_concurrency_label": "ランタイムの同時実行数",
     "concurrency_none": "制限なし",
     "concurrency_hint": "このランタイム上のすべてのエージェントで同時に行える実行の最大数（{{min}}–{{max}}）。空欄にすると制限なし。",
     "toast_concurrency_failed": "同時実行数の上限を更新できませんでした",
-    "daemon_limit_title": "マシンの上限",
+    "daemon_limit_title": "デーモンの同時実行数",
     "daemon_slots_usage": "このマシンで実行中のタスク: {{active}} / {{max}}",
     "daemon_limit_hint": "このマシンのすべてのランタイムで共有されます（{{min}}–{{max}}）。",
     "daemon_limit_pending": "デーモンが {{value}} を適用するのを待っています。",
-    "daemon_cap_warning": "ランタイムの上限 {{cap}} がマシンの上限 {{max}} を超えているため、同時に実行できるのは最大 {{max}} 件です。",
+    "daemon_cap_warning": "ランタイムの同時実行数（{{cap}}）がデーモンの同時実行数（{{max}}）を超えているため、同時に実行できるタスクは最大 {{max}} 件です。",
     "visibility_label": {
       "private": "非公開",
       "public": "公開",
@@ -450,6 +485,7 @@
     "backup_count": "+{{count}} バックアップ"
   },
   "profiles": {
+    "close": "閉じる",
     "cta": "ランタイムを追加",
     "add_custom": "カスタムランタイムを追加",
     "this_machine": "このマシン",
@@ -459,7 +495,6 @@
     "dialog_description": "カスタムランタイムは 1 台のマシンに紐づきます。",
     "create_dialog_description": "このカスタムコマンドは {{machine}} でのみ登録されます。",
     "learn_more": "設定ガイドを見る",
-    "close": "閉じる",
     "add_new": "新しいカスタムランタイム",
     "list_title": "ベースランタイム",
     "custom_section_title": "カスタムランタイム（{{count}}）",

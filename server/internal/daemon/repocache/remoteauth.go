@@ -9,7 +9,7 @@ import (
 // RemoteAuthFunc returns HTTP Basic credentials for remoteURL, or ok=false to
 // leave the remote to the host's own Git credentials. It is consulted only for
 // cache operations that contact a remote (initial clone and refresh fetch).
-type RemoteAuthFunc func(ctx context.Context, remoteURL string) (username, password string, ok bool)
+type RemoteAuthFunc func(ctx context.Context, remoteURL string) (username, password string, ok bool, err error)
 
 type remoteAuthFuncKey struct{}
 type remoteAuthEnvKey struct{}
@@ -37,15 +37,18 @@ func WithRemoteAuth(ctx context.Context, fn RemoteAuthFunc) context.Context {
 // whose Git commands send them only to that URL. The credentials travel as
 // per-command GIT_CONFIG_* environment entries: never in the URL, never in a
 // config file, so nothing is left behind in the shared cache.
-func withRemoteAuthFor(ctx context.Context, remoteURL string) context.Context {
+func withRemoteAuthFor(ctx context.Context, remoteURL string) (context.Context, error) {
 	fn, _ := ctx.Value(remoteAuthFuncKey{}).(RemoteAuthFunc)
 	remoteURL = strings.TrimSpace(remoteURL)
 	if fn == nil || remoteURL == "" {
-		return ctx
+		return ctx, nil
 	}
-	username, password, ok := fn(ctx, remoteURL)
+	username, password, ok, err := fn(ctx, remoteURL)
+	if err != nil {
+		return ctx, err
+	}
 	if !ok || password == "" {
-		return ctx
+		return ctx, nil
 	}
 	basic := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
 	// http.<url>.extraHeader matches by URL prefix, so the header reaches this
@@ -62,7 +65,7 @@ func withRemoteAuthFor(ctx context.Context, remoteURL string) context.Context {
 			{"http." + remoteURL + ".followRedirects", "false"},
 		},
 		secrets: []string{basic, password},
-	})
+	}), nil
 }
 
 func remoteAuthFromContext(ctx context.Context) (remoteAuthEnv, bool) {
@@ -141,13 +144,13 @@ func scrubRemoteAuth(ctx context.Context, out []byte) []byte {
 // withRemoteAuthForCache is withRemoteAuthFor for a fetch of an existing bare
 // cache: the credentials are scoped to its origin URL, the URL the fetch
 // contacts. Without a RemoteAuthFunc it costs nothing.
-func withRemoteAuthForCache(ctx context.Context, barePath string) context.Context {
+func withRemoteAuthForCache(ctx context.Context, barePath string) (context.Context, error) {
 	if _, ok := ctx.Value(remoteAuthFuncKey{}).(RemoteAuthFunc); !ok {
-		return ctx
+		return ctx, nil
 	}
 	out, err := runGitOutputContext(ctx, "-C", barePath, "config", "--get", "remote.origin.url")
 	if err != nil {
-		return ctx
+		return ctx, err
 	}
 	return withRemoteAuthFor(ctx, strings.TrimSpace(string(out)))
 }
