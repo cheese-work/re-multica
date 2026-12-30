@@ -6257,8 +6257,17 @@ export class ApiClient {
     });
   }
 
-  async createProject(data: CreateProjectRequest): Promise<Project> {
-    const raw = await this.fetch<unknown>("/api/projects", {
+  async repositoryProjects(url: string, workspace: WorkspaceScope) {
+    const endpoint = "/api/projects/from-repo";
+    const schema = z.array(z.object({ id: z.string(), title: z.string(), repo: z.string(), linked: z.boolean() }));
+    const raw = await this.fetch<unknown>(endpoint + "?repo=" + encodeURIComponent(url), { headers: workspaceHeader(workspace) });
+    const rows = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!rows) throw new Error("Cannot resolve repository projects");
+    return rows;
+  }
+
+  async createProject({ from_repository, ...data }: CreateProjectRequest): Promise<Project> {
+    const raw = await this.fetch<unknown>(from_repository ? "/api/projects/from-repo" : "/api/projects", {
       method: "POST",
       body: JSON.stringify(data),
     });
