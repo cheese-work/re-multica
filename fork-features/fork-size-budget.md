@@ -9,3 +9,28 @@
 - **Retire when:** The fork has no production delta or upstream ships an equivalent report.
 - **Rollback:** Revert the reporting change.
 - **Upstream checked:** 9441cea4ae8d4ffa205d467376eefe07adc604e9 2026-12-30; nearest: none (searched: check-fork-size, fork-size); lacks: a report for this fork’s production delta.
+
+#### RC-1158 cumulative grant
+
+Approval `01a2c5e6-8126-7305-a623-d7f5f1575f09` covers steps 2–4 of RC-1158
+into `main` in this repository. It applies to the child issues for all three
+steps, including RC-1199 for step 3. The shared allowance is 700 net
+production lines. Each PR may change up to 300 production lines, counting
+additions plus deletions. Any smaller step-specific cap still applies.
+
+For each implementation PR, add one immutable
+`fork-features/size-exemptions/rc-1158-pr-<number>.json` with `approval`, `pr`,
+`issue` (the child issue key), `step` (2, 3, or 4), and `netLines`. Measure
+`netLines` as production additions minus deletions since the PR merge base,
+using the production path filter in `scripts/check-fork-size.mjs`.
+Charge the positive part of that number to the allowance. Count each PR's
+first receipt in main's history once. Reverts do not restore allowance.
+
+The PR updates the shared marker to its own PR number and states the
+cumulative spend after that PR. Concurrent claims update the same line and
+must reconcile against current `main`. Independent review verifies the
+child issue, step, measured lines, receipt, and cumulative total before merge.
+The prerequisite consumes zero lines. Set the marker to `closed` when
+steps 2–4 are complete. The fork-size workflow remains reporting-only.
+
+- **Last RC-1158 grant PR:** none

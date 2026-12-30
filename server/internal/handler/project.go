@@ -835,6 +835,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to commit project create")
 		return
 	}
+	h.observeRunRoom(r, workspaceID, project.ID)
 	if appended {
 		h.publishPreference(wsUUID, uuidToString(project.CreatorID), sidebarProjects, project.CreatorID)
 	}
