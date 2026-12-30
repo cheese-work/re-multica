@@ -330,11 +330,30 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 	people(member, member)
 	t.Run("originator outside audience", func(t *testing.T) { read(t, token, false) })
 	people(nil, testUserID)
-	t.Run("accountable fallback", func(t *testing.T) { read(t, token, true) })
+	t.Run("owner fallback without originator", func(t *testing.T) {
+		dbfx.Exec(t, "UPDATE agent_task_queue SET originator_source = 'owner_fallback' WHERE id = $1", readerTask)
+		t.Cleanup(func() {
+			dbfx.Exec(t, "UPDATE agent_task_queue SET originator_source = 'direct_human' WHERE id = $1", readerTask)
+		})
+		read(t, token, false)
+	})
 	people(nil, nil)
 	t.Run("no person", func(t *testing.T) { read(t, token, false) })
-	people(testUserID, testUserID)
 	admin := createTestUserAndMember(t, "admin")
+	people(admin, admin)
+	t.Run("authorized admin with a different runtime owner", func(t *testing.T) { read(t, token, true) })
+	t.Run("agent owner outside audience", func(t *testing.T) {
+		dbfx.Exec(t, "UPDATE agent SET owner_id = $2 WHERE id = $1", readerID, member)
+		t.Cleanup(func() { dbfx.Exec(t, "UPDATE agent SET owner_id = $2 WHERE id = $1", readerID, testUserID) })
+		read(t, token, false)
+	})
+	t.Run("runtime owner outside audience", func(t *testing.T) {
+		dbfx.Exec(t, "UPDATE task_token SET user_id = $2 WHERE task_id = $1", readerTask, member)
+		t.Cleanup(func() {
+			dbfx.Exec(t, "UPDATE task_token SET user_id = $2 WHERE task_id = $1", readerTask, testUserID)
+		})
+		read(t, token, false)
+	})
 	if w := set(admin, false); w.Code != http.StatusOK {
 		t.Fatalf("admin update = %d %s", w.Code, w.Body.String())
 	}

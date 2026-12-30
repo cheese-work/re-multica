@@ -77,22 +77,19 @@ func canGrantRestrictedToolDetailsRead(r *http.Request, actorType string) bool {
 		capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true})
 }
 
-// toolDetailsReader resolves the person allowed to read a restricted transcript.
+// toolDetailsReader resolves the reader after checking everyone behind a task token.
 func (h *Handler) toolDetailsReader(r *http.Request, task db.AgentTaskQueue, audience toolDetailsAudience) string {
 	ctx := r.Context()
 	workspaceID := middleware.WorkspaceIDFromContext(ctx)
 	if principal, _ := middleware.PrincipalFromContext(ctx); principal.CredentialType == middleware.CredentialTaskToken {
 		run, ok := middleware.TaskRunFromContext(ctx)
-		if !ok {
+		if !ok || !run.OriginatorID.Valid {
 			return ""
 		}
-		person := run.OriginatorID
-		if !person.Valid {
-			person = run.AccountableID
-		}
-		reader := uuidToString(person)
-		if !audience.allows(reader) {
-			return ""
+		for _, person := range run.People() {
+			if !audience.allows(uuidToString(person)) {
+				return ""
+			}
 		}
 		agentID := parseUUIDOrInvalid(principal.AgentID)
 		if !agentID.Valid || principal.TaskID == "" {
@@ -107,7 +104,7 @@ func (h *Handler) toolDetailsReader(r *http.Request, task db.AgentTaskQueue, aud
 		slog.InfoContext(ctx, "agent read restricted tool details",
 			"reader_agent_id", principal.AgentID, "reader_task_id", principal.TaskID,
 			"source_task_id", uuidToString(task.ID))
-		return reader
+		return uuidToString(run.OriginatorID)
 	}
 	if isMachineCredentialActor(r) {
 		return ""

@@ -847,7 +847,7 @@
     "trigger_members_count_other": "{{count}} pessoas",
     "run_logs_title": "Logs de execução",
     "read_restricted_tool_details_label": "Pode ler detalhes restritos de ferramentas",
-    "read_restricted_tool_details_desc": "Permite que este agente leia entradas e saídas ocultas de outras execuções se a pessoa responsável pela execução dele já tiver acesso.",
+    "read_restricted_tool_details_desc": "Permite que este agente leia entradas e saídas ocultas de outras execuções quando uma pessoa iniciou a execução do agente e todos os envolvidos já têm acesso.",
     "restrict_tool_details_label": "Restringir detalhes de ferramentas",
     "restrict_tool_details_desc": "Apenas o proprietário do agente e os administradores do espaço de trabalho podem ver as entradas e saídas das ferramentas nas execuções. Os demais veem quais ferramentas foram executadas e quanto tempo levaram."
   },
