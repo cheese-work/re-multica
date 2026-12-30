@@ -360,6 +360,26 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			}
 			state.Store(current)
 			refresh(newHead)
+			if mode == "human mention" {
+				// A trailing callback from the previous fixture can arrive before
+				// the refresh requested above. The override reads the stored CI.
+				timeout := time.NewTimer(time.Minute)
+				defer timeout.Stop()
+				for {
+					prs, err := testHandler.Queries.ListPullRequestsByIssue(ctx, row.ID)
+					if err != nil || len(prs) != 1 {
+						t.Fatalf("expected one linked PR, got %d: %v", len(prs), err)
+					}
+					if testHandler.storedReviewWasRed(ctx, prs[0]) {
+						break
+					}
+					select {
+					case <-refreshed:
+					case <-timeout.C:
+						t.Fatal("red CI snapshot was not stored for the new head")
+					}
+				}
+			}
 			if mode == "stale red and checks unavailable" {
 				dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_fetched_at=now()-interval '31 minutes' WHERE id=$1", pr.ID)
 			}
