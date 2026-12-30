@@ -136,7 +136,7 @@ func heldNote(reason dispatch.ReasonCode) string {
 // cap), so a path that locks the issue and then admits must call this before.
 func lockRunAdmission(ctx context.Context, q *db.Queries, issueID, agentID pgtype.UUID) error {
 	row, err := q.GetRunAdmissionFacts(ctx, db.GetRunAdmissionFactsParams{IssueID: issueID, AgentID: agentID})
-	if err == nil && !row.Gated {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
 		return nil
 	}
 	if err != nil {
