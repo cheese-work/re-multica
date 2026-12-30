@@ -23,6 +23,10 @@ type fakeRepositoryGitHub struct {
 	requests       []map[string]any
 	paths          []string
 	revoked        int
+	revokeStatus   int
+	readCommit     string
+	mintStarted    chan struct{}
+	mintRelease    chan struct{}
 	status         int
 	permissions    map[string]string
 	repositoryName string
@@ -37,9 +41,25 @@ func newFakeRepositoryGitHub(t *testing.T, owner string) *fakeRepositoryGitHub {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		if r.Method == http.MethodDelete && r.URL.Path == "/installation/token" {
+			if fake.revokeStatus != 0 {
+				w.WriteHeader(fake.revokeStatus)
+				return
+			}
 			fake.revoked++
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if fake.readCommit != "" && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/commits/"+fake.readCommit) {
+			if fake.revoked != 0 || r.Header.Get("Authorization") != "Bearer "+fakeRepositoryToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if fake.mintStarted != nil && r.Method == http.MethodPost {
+			close(fake.mintStarted)
+			<-fake.mintRelease
 		}
 		raw, _ := io.ReadAll(r.Body)
 		var body map[string]any

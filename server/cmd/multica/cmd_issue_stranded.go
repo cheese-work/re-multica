@@ -67,8 +67,8 @@ func runIssueStranded(cmd *cobra.Command, _ []string) error {
 	}
 	rows := make([][]string, len(result.Issues))
 	for i, issue := range result.Issues {
-		rows[i] = []string{strVal(issue, "identifier"), strVal(issue, "status"), strVal(issue, "idle_since"), strVal(issue, "title")}
+		rows[i] = []string{strVal(issue, "identifier"), strVal(issue, "status"), strVal(issue, "idle_since"), strVal(issue, "title"), strings.Join(existingStringSlice(issue, "reasons"), ", ")}
 	}
-	cli.PrintTable(os.Stdout, []string{"ISSUE", "STATUS", "IDLE SINCE", "TITLE"}, rows)
+	cli.PrintTable(os.Stdout, []string{"ISSUE", "STATUS", "IDLE SINCE", "TITLE", "REASONS"}, rows)
 	return nil
 }

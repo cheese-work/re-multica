@@ -88,6 +88,29 @@ test("deleting production code produces a negative size", (t) => {
   assert.match(result.stdout, /PR size: -350/);
 });
 
+test("deleting upstream lines cannot fund a feature above the ceiling", (t) => {
+  const f = fixture(t);
+  f.put("server/registrations.go", 60); f.commit();
+  f.git("update-ref", "refs/remotes/upstream/main", "HEAD");
+  f.put("server/fork.go", 50); f.ceiling(45); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+  f.put("server/registrations.go", 54);
+  f.put("server/feature.go", 5);
+  f.commit();
+  const upstreamRemoval = f.check([], "", "feat: register a feature");
+  assert.equal(upstreamRemoval.status, 1, upstreamRemoval.stdout);
+  assert.match(upstreamRemoval.stderr, /upstream deletions/);
+  assert.match(upstreamRemoval.stdout, /PR size: 5 /);
+
+  f.put("server/registrations.go", 60);
+  f.put("server/fork.go", 45);
+  f.commit();
+  const forkRemoval = f.check([], "", "feat: register a feature");
+  assert.equal(forkRemoval.status, 0, forkRemoval.stderr);
+  assert.match(forkRemoval.stdout, /PR size: 0 /);
+});
+
 test("stacked PRs exclude their own base and report the full change against main", (t) => {
   const f = fixture(t); f.put("server/lower.go", 301); const base = f.commit();
   f.put("packages/core/top.ts", 300); f.ceiling(300); const head = f.commit();
@@ -158,6 +181,36 @@ test("total ceiling blocks incremental growth, permits a reviewed exemption, and
   assert.equal(f.check([], "Fork size exemption: fix - broken retry").status, 0);
   f.ceiling(32641); f.commit();
   assert.equal(f.check([], "Fork size exemption: fix - broken retry").status, 1);
+});
+
+test("a fix exemption refuses a new CLI flag and permits edits to an existing flag", (t) => {
+  const f = fixture(t);
+  const path = join(f.git("rev-parse", "--show-toplevel"), "server/cmd/multica/cmd_workspace.go");
+  const source = help => `package main
+
+func init() {
+  workspaceUpdateCmd.Flags().String("name", "", "${help}")
+}
+`;
+  f.put("server/existing.go", 32640);
+  f.put("server/cmd/multica/cmd_workspace.go", 0);
+  writeFileSync(path, source("Workspace name"));
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+  const body = "Fork size exemption: fix - repair workspace update";
+  writeFileSync(path, source("New workspace name").replace("}\n", '  workspaceUpdateCmd.Flags().String("transition-evidence-gate", "", "Scope the gate")\n}\n'));
+  f.receipt(1);
+  f.commit();
+  const fail = f.check([], body);
+  assert.equal(fail.status, 1, fail.stdout);
+  assert.match(fail.stderr, /fix exemption cannot add a CLI flag/);
+
+  writeFileSync(path, source("New workspace name"));
+  f.put("server/repair.go", 1);
+  f.commit();
+  const pass = f.check([], body);
+  assert.equal(pass.status, 0, pass.stderr);
 });
 
 test("every reduction ratchets the ceiling to the reached total", (t) => {
@@ -558,27 +611,36 @@ test("RC-973 Discord grant requires the exact approval and stays spent after rev
   const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/rc-973-discord-port.json");
   const approval = "01a2baed-2321-716e-85d2-5e0904c734ad";
   const title = "feat(discord): port Discord (RC-973) [squash]";
+  const event = join(dirname(path), "..", "..", ".git", "event.json");
+  const repo = { full_name: "cheese-work/re-multica" };
+  const check = (number = 398, body = "", prTitle = title) => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref: "main", repo }, head: { repo } } }));
+    return f.check([], body, prTitle, { GITHUB_EVENT_PATH: event });
+  };
   const receipt = (lines, approvedBy = approval) => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ lines, approval: approvedBy, repayment: "Upstream adoption" }));
   };
   f.put("server/discord.go", 3701); receipt(3701); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "cap is 3700");
+  assert.equal(check().status, 1, "cap is 3700");
   f.put("server/discord.go", 3700); receipt(3700, "wrong"); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "approval must match");
+  assert.equal(check().status, 1, "approval must match");
   receipt(3699); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "receipt must cover the measured debt");
+  assert.equal(check().status, 1, "receipt must cover the measured debt");
   receipt(3700); f.commit();
-  assert.equal(f.check([], "", "feat(discord): port Discord (RC-974) [squash]").status, 1);
-  const accepted = f.check([], "", title);
+  assert.equal(check(398, "", "feat(discord): port Discord (RC-974) [squash]").status, 1);
+  const unrelated = check(399, "Fork size exemption: security - protect an unrelated credential", "fix: credential guard");
+  assert.equal(unrelated.status, 1, unrelated.stdout);
+  assert.match(unrelated.stderr, /restricted to Discord port PR #398/);
+  const accepted = check();
   assert.equal(accepted.status, 0, accepted.stderr);
-  assert.match(accepted.stdout, /RC-973 one-time/);
+  assert.match(accepted.stdout, /RC-973.*#398/);
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.git("rm", "server/discord.go", "fork-features/size-exemptions/rc-973-discord-port.json");
   f.commit();
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.put("server/discord.go", 3700); receipt(3700); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "the receipt remains spent after revert");
+  assert.equal(check().status, 1, "the receipt remains spent after revert");
 });
 
 test("RC-356 grants PR #354 at most 300 lines and stays spent after a revert", (t) => {
@@ -829,7 +891,7 @@ test("two RC-768 grants checked on the same base conflict on the shared marker",
   });
 });
 
-function rc1114Fixture(t) {
+function rc1114Fixture(t, issue = "RC-1114", limit = 1200, approval = "01a2bfdf-03f8-7ca6-9a78-198a428ef585") {
   const f = fixture(t);
   f.put("server/existing.go", 400);
   f.ceiling(390);
@@ -837,32 +899,47 @@ function rc1114Fixture(t) {
   const budget = join(cwd, "fork-features/fork-size-budget.md");
   const marker = (value) => {
     mkdirSync(dirname(budget), { recursive: true });
-    writeFileSync(budget, `- **Last RC-1114 grant PR:** ${value}\n`);
+    writeFileSync(budget, `- **Last ${issue} grant PR:** ${value}\n`);
   };
   marker("none");
   const base = f.commit();
   f.git("update-ref", "refs/remotes/origin/main", base);
   const event = join(cwd, ".git/event.json");
-  const title = "feat(access): add role definitions (RC-1114) [squash]";
+  const title = issue === "RC-1114" ? "feat(access): add role definitions (RC-1114) [squash]" : `feat(connections): add models (${issue}) [squash]`;
   const repo = "cheese-work/re-multica";
-  const receiptPath = pr => `fork-features/size-exemptions/rc-1114-pr-${pr}.json`;
+  const receiptPath = pr => `fork-features/size-exemptions/${issue.toLowerCase()}-pr-${pr}.json`;
   const receipt = (pr, lines, overrides = {}) => {
     marker(`#${pr}`);
     const path = join(cwd, receiptPath(pr));
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ approval: "01a2bfdf-03f8-7ca6-9a78-198a428ef585",
+    writeFileSync(path, JSON.stringify({ approval,
       lines, netLines: lines, repayment: "Upstream adoption", ...overrides }));
   };
   const check = ({ number = 500, ref = "main", headRepo = repo, prTitle = title, total = 300,
     workflow = false } = {}) => {
     writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref, repo: { full_name: repo } },
       head: { repo: { full_name: headRepo } } } }));
-    const body = `RC-1114 grant used: ${total}/1200 net production lines`;
+    const body = `${issue} grant used: ${total}/${limit} net production lines`;
     const env = { GITHUB_EVENT_PATH: event };
     return workflow ? f.workflowCheck(body, prTitle, env) : f.check([], body, prTitle, env);
   };
   return { ...f, base, marker, receipt, receiptPath, check };
 }
+
+test("RC-1153 workflow uses the approved cumulative grant and rejects out-of-scope spending", (t) => {
+  const f = rc1114Fixture(t, "RC-1153", 480, "01a2c4b9-9702-7752-baf8-1524c16e1947");
+  f.put("server/models.go", 300);
+  f.receipt(500, 300);
+  f.commit();
+  const pass = f.check({ workflow: true });
+  assert.equal(pass.status, 0, pass.stderr);
+  assert.match(f.check({ prTitle: "feat(runtime): unrelated (RC-1153) [squash]" }).stderr, /RC-1153.*scope/);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/settings.go", 181);
+  f.receipt(501, 181);
+  f.commit();
+  assert.match(f.check({ number: 501, total: 481 }).stderr, /RC-1153.*480-line cumulative limit/);
+});
 
 test("RC-1114 applies the main policy to an exact receipt and caps changed production lines", (t) => {
   const f = rc1114Fixture(t);
@@ -1076,72 +1153,119 @@ test("RC-661 grants up to 300 net production lines once, only to dashboard PR #2
   assert.equal(check().status, 1, "the grant stays spent after a revert");
 });
 
-test("RC-1141 grants at most 100 net production lines once, only to PR #478", (t) => {
-  const f = fixture(t);
-  f.put("server/existing.go", 110);
-  f.ceiling(100);
-  f.commit();
-  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const cwd = f.git("rev-parse", "--show-toplevel");
-  const path = "fork-features/size-exemptions/rc-1141-vault-projects.json";
-  const title = "feat(access): list explicit vault project memberships (RC-1141) [squash]";
-  const approval = "01a2bffd-a84f-735a-b7aa-f79979f7b305";
-  const repo = "cheese-work/re-multica";
-  const event = join(cwd, ".git", "event.json");
-  const receipt = (lines, fields = {}) => {
-    mkdirSync(dirname(join(cwd, path)), { recursive: true });
-    writeFileSync(join(cwd, path), JSON.stringify({ lines, approval, repayment: "Upstream adoption", ...fields }));
-  };
-  const check = ({ number = 478, ref = "main", baseRepo = repo, headRepo = repo,
-    prTitle = title, body = "", workflow = false } = {}) => {
-    writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref, repo: { full_name: baseRepo } },
-      head: { repo: { full_name: headRepo } } } }));
-    const env = { GITHUB_EVENT_PATH: event };
-    return workflow ? f.workflowCheck(body, prTitle, env) : f.check([], body, prTitle, env);
-  };
-
-  f.put("server/vault.go", 100);
-  f.commit();
-  assert.equal(check().status, 1, "receipt required");
-  f.git("checkout", "--detach", "origin/main");
-  f.put("server/vault.go", 100);
-  receipt(100);
-  const grant = f.commit();
-  const passed = check({ workflow: true });
-  assert.equal(passed.status, 0, passed.stderr);
-  assert.match(passed.stdout, /RC-1141 one-time/);
-  f.git("restore", "scripts/check-fork-size.mjs");
-
-  for (const mismatch of [{ number: 479 }, { ref: "release" }, { baseRepo: "other/re-multica" },
-    { headRepo: "other/re-multica" }, { prTitle: "feat(access): other feature (RC-999) [squash]" },
-    { number: 479, prTitle: "fix: unrelated", body: "Fork size exemption: fix - unrelated regression" }]) {
-    assert.match(check(mismatch).stderr, /RC-1141 grant is restricted/);
-  }
-  assert.match(f.check([], "", title).stderr, /RC-1141 grant is restricted/);
-  for (const [size, lines, fields] of [[101, 101, {}], [100, 99, {}], [100, 100, { approval: "unapproved" }]]) {
-    f.put("server/vault.go", size);
-    receipt(lines, fields);
+const singlePRGrants = [
+  {
+    issue: "RC-1151", name: "rc-1151-comment-run-lock", pr: 1001, max: 300, scope: "comments",
+    branch: "agent/devpool/rc-1151-comment-run-lock",
+    summary: "lock comments after their run ends", approval: "01a2c508-73f3-7011-8843-8410a9d0b350",
+  },
+  {
+    issue: "RC-1053", name: "rc-1053-workspace-stop", pr: 585, max: 250, scope: "access",
+    summary: "enforce workspace Stop on the server", approval: "01a2c4c2-768e-7038-a152-5a03b155224c",
+  },
+  {
+    issue: "RC-1141", name: "rc-1141-vault-projects", pr: 478, max: 100, scope: "access",
+    summary: "list explicit vault project memberships", approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305",
+  },
+  {
+    issue: "RC-166", name: "rc-166-issue-metadata", pr: 491, max: 150, scope: "issues",
+    summary: "bound issue metadata and validate pointers", approval: "01a2c0eb-ae2a-7cf3-8179-47f5dd268cd8",
+  },
+  {
+    issue: "RC-1228", name: "rc-1228-review-admission", pr: 601, max: 450, scope: "review",
+    branch: "agent/devpool/rc-1228-review-admission",
+    summary: "gate agent reviews on green CI", approval: "01a2c4c0-12af-7cc9-8736-88ee52892fd1",
+  },
+];
+for (const { issue, name, pr, max, scope, branch, summary, approval } of singlePRGrants) {
+  test(`${issue} grants at most ${max} net production lines once, only to the designated PR`, (t) => {
+    const f = fixture(t);
+    f.put("server/existing.go", 110);
+    f.ceiling(100);
     f.commit();
-    assert.match(check().stderr, /RC-1141 requires one approved receipt/);
-  }
-  f.git("mv", path, "fork-features/size-exemptions/other.json");
-  writeFileSync(join(cwd, "fork-features/size-exemptions/other.json"), JSON.stringify({
-    lines: 100, approval, repayment: "Upstream adoption",
-  }));
-  f.commit();
-  assert.match(check().stderr, /RC-1141 grant is restricted/);
+    f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const cwd = f.git("rev-parse", "--show-toplevel");
+    const path = `fork-features/size-exemptions/${name}.json`;
+    const title = `feat(${scope}): ${summary} (${issue}) [squash]`;
+    const repo = "cheese-work/re-multica";
+    const event = join(cwd, ".git", "event.json");
+    const receipt = (lines, fields = {}) => {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), JSON.stringify({ lines, approval, repayment: "Upstream adoption",
+        ...(branch ? { pr } : {}), ...fields }));
+    };
+    const check = ({ number = pr, ref = "main", headRef = branch, baseRepo = repo, headRepo = repo,
+      prTitle = title, body = "", workflow = false } = {}) => {
+      writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref, repo: { full_name: baseRepo } },
+        head: { ref: headRef, repo: { full_name: headRepo } } } }));
+      const env = { GITHUB_EVENT_PATH: event };
+      return workflow ? f.workflowCheck(body, prTitle, env) : f.check([], body, prTitle, env);
+    };
 
-  f.git("checkout", "--detach", grant);
-  f.git("update-ref", "refs/remotes/origin/main", grant);
-  f.git("revert", "--no-edit", grant);
-  const reverted = check();
-  assert.equal(reverted.status, 0, reverted.stderr);
-  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
-  f.put("server/vault.go", 65);
-  receipt(65);
-  f.commit();
-  assert.match(check().stderr, /RC-1141 grant is already spent/);
-});
+    f.put("server/feature.go", max);
+    f.commit();
+    assert.equal(check().status, 1, "receipt required");
+    f.git("checkout", "--detach", "origin/main");
+    f.put("server/feature.go", max);
+    receipt(max);
+    const grant = f.commit();
+    const passed = check({ workflow: true });
+    assert.equal(passed.status, 0, passed.stderr);
+    assert.match(passed.stdout, new RegExp(`${issue} one-time`));
+    f.git("restore", "scripts/check-fork-size.mjs");
+
+    for (const mismatch of [{ number: pr + 1 }, { ref: "release" }, { baseRepo: "other/re-multica" },
+      { headRepo: "other/re-multica" }, { prTitle: "feat(access): other feature (RC-999) [squash]" },
+      { number: pr + 1, prTitle: "fix: unrelated", body: "Fork size exemption: fix - unrelated regression" }]) {
+      assert.match(check(mismatch).stderr, new RegExp(`${issue} grant is restricted`));
+    }
+    assert.match(f.check([], "", title).stderr, new RegExp(`${issue} grant is restricted`));
+    if (branch) {
+      assert.match(check({ headRef: "agent/devpool/other" }).stderr, /grant is restricted/);
+      assert.match(check({ number: null }).stderr, /grant is restricted/);
+      f.receipt(1);
+      f.commit();
+      assert.match(check().stderr, /requires one approved receipt/);
+      f.git("checkout", "--detach", grant);
+      receipt(max, { repayment: "Edited after merge" });
+      f.commit();
+      f.git("update-ref", "refs/remotes/origin/main", grant);
+      assert.match(check().stderr, /debt receipt is immutable/);
+      f.git("update-ref", "refs/remotes/origin/main", `${grant}^`);
+      f.git("checkout", "--detach", grant);
+    }
+    for (const [size, lines, fields] of [[max + 1, max + 1, {}], [max, max - 1, {}], [max, max, { approval: "unapproved" }]]) {
+      f.put("server/feature.go", size);
+      receipt(lines, fields);
+      f.commit();
+      assert.match(check().stderr, new RegExp(`${issue} requires one approved receipt`));
+    }
+    f.git("mv", path, "fork-features/size-exemptions/other.json");
+    writeFileSync(join(cwd, "fork-features/size-exemptions/other.json"), JSON.stringify({
+      lines: max, approval, repayment: "Upstream adoption",
+    }));
+    f.commit();
+    assert.match(check().stderr, new RegExp(`${issue} grant is restricted`));
+    writeFileSync(join(cwd, "fork-features/size-exemptions/other.json"), JSON.stringify({
+      lines: max, repayment: "Upstream adoption",
+    }));
+    f.commit();
+    const fix = check({ number: pr + 1, prTitle: "fix: unrelated regression",
+      body: "Fork size exemption: fix - unrelated regression" });
+    assert.equal(fix.status, 0, fix.stderr);
+
+    f.git("checkout", "--detach", grant);
+    f.git("update-ref", "refs/remotes/origin/main", grant);
+    f.git("revert", "--no-edit", grant);
+    const reverted = check();
+    assert.equal(reverted.status, 0, reverted.stderr);
+    f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+    f.put("server/feature.go", 65);
+    receipt(65);
+    f.commit();
+    assert.match(check().stderr, new RegExp(`${issue} grant is already spent`));
+  });
+}
 
 test("RC-422 grants up to 3,000 net production lines once to the Slice 1 PR", (t) => {
   const f = fixture(t);

@@ -407,8 +407,8 @@
       "save_failed_toast": "カスタム引数を保存できませんでした"
     },
     "mcp_config": {
-      "managed_title": "Multica で管理",
-      "managed_empty": "Multica で管理されている MCP Server はありません。",
+      "managed_title": "旧 MCP サーバー",
+      "legacy_hint": "実行時にこれらのサーバーを使うには、ワークスペースのライブラリに追加し、エージェントに割り当ててください。",
       "add_action": "MCP を追加",
       "agent_disabled_badge": "エージェントで無効",
       "runtime_disabled_badge": "ランタイムで無効",
@@ -1196,7 +1196,7 @@
     "now": "現在",
     "handoff": "{{time}} の引き継ぎ",
     "no_note": "{{name}} はメモを残していません。",
-    "empty": "この実行ではスキル、ツール、プラグインは使われていません。",
+    "empty": "表示できるスキル、ツール、プラグインの使用状況はありません。",
     "not_started": "この実行はまだ始まっていません",
     "not_found": "実行が見つかりません",
     "not_found_hint": "削除されたか、タスクへのアクセス権がない可能性があります。",

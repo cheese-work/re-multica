@@ -35,6 +35,10 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+## ローカルのエージェント設定
+
+設定の管理者が提供する `multica-agent-bootstrap` プラグインをインストールし、PATH に追加します。設定の差分を確認するには `multica bootstrap --check`、設定を適用するには `multica bootstrap`、以前の設定に戻すには `multica bootstrap --undo` を実行します。ローカルで編集した項目の上書きを許可するには、適用時に `--force` を付けます。
+
 ## 初回接続
 
 接続先のサービスを選びます:
@@ -358,15 +362,13 @@ multica skill import --url <skill-url> --on-conflict skip
 ```bash
 multica agent create --name "運用アシスタント" --runtime-id <runtime-id> \
   --custom-env-file ./agent-env.json \
-  --mcp-config-file ./mcp.json \
   --custom-args '["--max-turns", "40"]'
 
 multica agent env set <agent-id> --custom-env-stdin < agent-env.json
-multica agent update <agent-id> --mcp-config-file ./mcp.json
 ```
 
 - `--custom-env` 系のフラグは `agent create` にしかありません。後から変えるときは `agent env set` を使います。これは全体を置き換え、値を `****` にしたキーは元の値を保ちます。`agent env get` と `agent env set` の出力では値が `****` で表示されます。別のエージェントへコピーするときなど、実際の値が必要なら `--show-values` を付けます。
-- `agent update --mcp-config null` で MCP 設定を消去します。
+- `multica workspace mcp add` で MCP サーバーをワークスペースのライブラリに追加し、`multica agent mcp add` で割り当てます。`agent update --mcp-config null` は以前のエージェント設定を消去します。
 - `--custom-args` は JSON 配列で、起動引数の最後に置かれます。モデルは `--model` で選んでください。カスタム引数の中の `--model` を受け付けないツールもあります。
 - エージェントを呼び出せる人は `--permission-mode` で決めます。`private` は所有者だけ、`public_to` は `--public-to-workspace` または `--public-to-member <user-id>` と組み合わせます。`--visibility private|workspace` は古い書き方で、`--permission-mode` に対応付けられます。両方を指定した場合は `--permission-mode` が優先されます。Multica Cloud では `--public-to-member` に Business または Scale プランが必要です。[プランと請求](/billing#business-features)を参照してください。
 
@@ -678,7 +680,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `history/restore <doc-id>` | バージョンを一覧または 1 つを表示、以前のバージョンを新しいバージョンとして復元 | `history`: `--version`；`restore`: `--version`、`--base-revision`（どちらも必須） |
 | | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う。文書全体への親コメントでは、表の `QUOTE` は `-`、JSON の `anchor_quote` は空になります。 | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | ドキュメントのフォルダを管理。`update` で名前を変更 | `list`: `--scope`（`workspace`、`private`、`all`）；`create`: `--title`、`--parent`、`--visibility`（`workspace` または `private`）；`update`: `--title`；`move`: `--parent`（フォルダ ID または `root`）、`--visibility`（`workspace` または `private`、人のみ） |
-| `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config null` (`update`)、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 新しいエージェントとして複製。元のエージェントは変更されません | `--name`（デフォルトは元の名前 + ` (copy)`）、`--runtime-id`（別のランタイムへ複製する場合は `--model` の同時指定が必須）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` などの機密設定は複製されないため、`create` と同じフラグで再指定してください |
 | | `tasks <id>` | エージェントの実行を表示 | |
 | | `avatar <id>` | アバターをアップロード | |

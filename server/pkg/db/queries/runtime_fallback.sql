@@ -42,9 +42,9 @@ WITH failed AS (
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
-       p.healthy, p.health_changed_at, p.authorized_by,
+       p.healthy, p.health_changed_at, p.authorized_by, p.approval_id, p.updated_at,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
-       (rt.id IS NOT NULL)::bool AS runtime_present,
+       (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
        COALESCE(rt.status = 'online', false)::bool AS online,
        (rt.paused_at IS NOT NULL)::bool AS paused,
        COALESCE(rt.provider, '')::text AS provider,
@@ -95,7 +95,7 @@ VALUES (@agent_id, @created_at, @workspace_id, @from_runtime_id, @to_runtime_id,
 SELECT id, runtime_id, dispatched_at,
        COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
 FROM agent_task_queue
-WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL
+WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL AND pilot_runtime_id IS NULL
 FOR UPDATE NOWAIT;
 
 -- name: SaveAgentSettingsToFallbackEntry :exec
@@ -103,9 +103,11 @@ FOR UPDATE NOWAIT;
 -- agent settings is kept when the agent leaves that entry.
 UPDATE agent_runtime_pool_member p
 SET model = a.model, thinking_level = a.thinking_level, service_tier = a.service_tier,
-    custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed, updated_at = now()
+    custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed, approval_id = NULL, updated_at = now()
 FROM agent a
-WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL;
+WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL
+  AND (p.model, p.thinking_level, p.service_tier, p.custom_args, p.custom_args_sealed)
+    IS DISTINCT FROM (a.model, a.thinking_level, a.service_tier, a.custom_args, a.custom_args_sealed);
 
 -- name: ApplyFallbackEntryToAgent :one
 -- Binds the agent to an entry and gives it that entry's settings. Sealed values
@@ -123,7 +125,7 @@ RETURNING a.*;
 SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member WHERE agent_id = $1 AND position IS NOT NULL);
 
 -- name: ListRuntimeOrderSettings :many
-SELECT runtime_id, model, thinking_level, service_tier, custom_args, custom_args_sealed
+SELECT runtime_id, model, thinking_level, service_tier, custom_args, custom_args_sealed, updated_at, authorized_by, approval_id
 FROM agent_runtime_pool_member
 WHERE agent_id = $1 AND position IS NOT NULL
 ORDER BY position, runtime_id;
@@ -134,7 +136,7 @@ INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, posit
 VALUES (@agent_id, @runtime_id, @workspace_id, @position::int, @model, @thinking_level, @service_tier, @custom_args, @custom_args_sealed, @authorized_by)
 ON CONFLICT (agent_id, runtime_id) DO UPDATE
 SET position = EXCLUDED.position, model = EXCLUDED.model, thinking_level = EXCLUDED.thinking_level, service_tier = EXCLUDED.service_tier,
-    custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, updated_at = now();
+    custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, approval_id = NULL, updated_at = now();
 
 -- name: DeleteRuntimeOrderEntriesExcept :exec
 DELETE FROM agent_runtime_pool_member
@@ -185,3 +187,40 @@ SET metadata = CASE WHEN sqlc.narg('since')::timestamptz IS NULL
     ELSE jsonb_set(COALESCE(metadata, '{}'::jsonb), '{provider_hold_since}', to_jsonb(sqlc.narg('since')::timestamptz)) END
 WHERE id = @id
   AND (metadata->>'provider_hold_since')::timestamptz IS DISTINCT FROM sqlc.narg('since')::timestamptz;
+
+-- name: SetApprovedRuntimeOrder :execrows
+UPDATE agent_runtime_pool_member p
+SET position = (e.position - 1)::int, authorized_by = @approved_by, approval_id = @approval_id, updated_at = clock_timestamp()
+FROM unnest(@runtime_ids::uuid[]) WITH ORDINALITY e(runtime_id, position)
+WHERE p.agent_id = @agent_id AND p.runtime_id = e.runtime_id AND p.position IS NOT NULL;
+
+-- name: ApprovedRuntimeOrderCurrent :one
+SELECT a.custom_args AS agent_args, a.custom_args_sealed AS agent_args_sealed,
+       active.custom_args AS entry_args, active.custom_args_sealed AS entry_args_sealed
+FROM agent a
+JOIN agent_runtime_pool_member active ON active.agent_id = a.id AND active.runtime_id = a.runtime_id AND active.position IS NOT NULL
+JOIN agent_config_proposal approval ON approval.id = @approval_id AND approval.target_agent_id = a.id AND approval.workspace_id = a.workspace_id
+    AND approval.operation = 'agent.runtime-order.update.v1' AND approval.status = 'applied'
+    AND approval.changes->>'agent_owner_id' = a.owner_id::text
+WHERE a.id = @agent_id
+  AND (active.model, active.thinking_level, active.service_tier) IS NOT DISTINCT FROM (a.model, a.thinking_level, a.service_tier)
+  AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = a.workspace_id AND m.user_id = approval.applied_by FOR SHARE OF m NOWAIT)
+  AND EXISTS (
+    SELECT 1 FROM agent_runtime_pool_member p WHERE p.agent_id = a.id AND p.position IS NOT NULL
+    HAVING bool_and(p.approval_id IS NOT DISTINCT FROM approval.id AND p.authorized_by IS NOT DISTINCT FROM approval.applied_by)
+       AND to_jsonb(array_agg(p.runtime_id ORDER BY p.position, p.runtime_id)) = approval.changes->'runtime_order'
+  );
+
+-- name: RuntimeFallbackDestinationCurrent :one
+SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member
+    WHERE agent_id = @agent_id AND runtime_id = @runtime_id AND position IS NOT NULL AND updated_at = @updated_at);
+
+-- name: SyncApprovedAgentFallbackSettings :exec
+-- Apply only the fields approved by the settings card to the active entry.
+UPDATE agent_runtime_pool_member p
+SET model = CASE WHEN @set_model::bool THEN a.model ELSE p.model END,
+    custom_args = CASE WHEN @set_args::bool THEN a.custom_args ELSE p.custom_args END,
+    custom_args_sealed = CASE WHEN @set_args::bool THEN a.custom_args_sealed ELSE p.custom_args_sealed END,
+    updated_at = clock_timestamp()
+FROM agent a
+WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL;

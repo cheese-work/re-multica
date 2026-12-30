@@ -1298,6 +1298,10 @@
         "label": "New issues",
         "description": "When an issue is created in a project you subscribe to"
       },
+      "agent_handoffs": {
+        "label": "Agent handoffs",
+        "description": "When an agent assigns an issue to another agent or a squad"
+      },
       "agent_activity": {
         "label": "Agent activity",
         "description": "When an agent run fails, or an app action an agent asked to run is blocked or expires"
@@ -1697,6 +1701,11 @@
     "scan_error_rate_limited": "Too many attempts. Wait a few minutes and try again.",
     "byo_failed_toast": "Could not connect the WeCom bot"
   },
+    "discord": {
+      "page_description": "Chat with agents in Discord or use /issue to create an issue.",
+      "section_title": "Discord",
+      "bot_token_label": "Bot token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chat with agents in Telegram or use /issue to create an issue.",

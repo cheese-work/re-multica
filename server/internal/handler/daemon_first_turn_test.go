@@ -629,13 +629,13 @@ func TestFirstTurnPackBudgetProtectsMemberAndTrigger(t *testing.T) {
 	p := firstTurnPack{Issue: json.RawMessage(`{"id":"i"}`), Comments: []json.RawMessage{
 		json.RawMessage(`{"content":"` + strings.Repeat("x", maxFirstTurnIssueBytes) + `"}`),
 		json.RawMessage(`{"content":"owner"}`), json.RawMessage(`{"content":"trigger"}`)}, protected: []bool{false, true, true}}
-	got := fitFirstTurnPack(p)
+	got := fitFirstTurnPackContext(context.Background(), p)
 	if len(got) > maxFirstTurnIssueBytes || !strings.Contains(string(got), `"dropped_comments":1`) || !strings.Contains(string(got), "owner") || !strings.Contains(string(got), "trigger") {
 		t.Fatalf("bad pack %s", got)
 	}
 	p.Comments = []json.RawMessage{json.RawMessage(`{"content":"` + strings.Repeat("x", maxFirstTurnIssueBytes) + `"}`)}
 	p.protected = []bool{true}
-	if got := fitFirstTurnPack(p); got != nil {
+	if got := fitFirstTurnPackContext(context.Background(), p); got != nil {
 		t.Fatal("oversize protected content must fall back")
 	}
 }
@@ -670,7 +670,7 @@ func TestFirstTurnPackClaimStoredStateAndDelta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := string(fitFirstTurnPack(pack))
+	raw := string(fitFirstTurnPackContext(context.Background(), pack))
 	for _, want := range []string{"trigger kept", "trigger discussion", "own wakeup", reviewHeadH, `"last_pass":"PASS"`, `"labels":["hold"]`, f.taskID, `"read_at"`} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("pack missing %q: %s", want, raw)
@@ -749,7 +749,7 @@ func TestFirstTurnPackLargeHistoryBudget(t *testing.T) {
 		p.protected = append(p.protected, false)
 	}
 	start := time.Now()
-	got := fitFirstTurnPack(p)
+	got := fitFirstTurnPackContext(context.Background(), p)
 	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
 		t.Fatalf("trim exceeded 250 ms: %v", elapsed)
 	}
@@ -828,7 +828,7 @@ func TestFirstTurnPackMarshalsHistoryOnce(t *testing.T) {
 		p.Comments = append(p.Comments, json.RawMessage(`{"content":"`+strings.Repeat("x", 2048)+`"}`))
 		p.protected = append(p.protected, false)
 	}
-	if got := fitFirstTurnPack(p); len(got) == 0 {
+	if got := fitFirstTurnPackContext(context.Background(), p); len(got) == 0 {
 		t.Fatal("no pack")
 	}
 	if counter.calls > 2 {

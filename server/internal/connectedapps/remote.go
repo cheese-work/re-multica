@@ -168,6 +168,7 @@ func newRemoteSupport(cfg Config, publicBase string) *remoteSupport {
 	// Connectors are remote apps whose server is this process.
 	connectors := map[string]*Connector{}
 	for _, c := range cfg.Connectors {
+		c.stopState = cfg.Queries.GetWorkspaceStop
 		endpoint := connectorEndpoint + c.Slug
 		connectors[endpoint] = &c
 		apps = append(apps[:len(apps):len(apps)], RemoteApp{Slug: c.Slug, Name: c.Name, Category: c.Category, Endpoint: endpoint, connector: &c})

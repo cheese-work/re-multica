@@ -1,7 +1,7 @@
 import type { Agent, AgentTask } from "../types";
 
 // Two signals that an agent will not work although its runtime is online.
-// The CLI applies the same model rule: server/cmd/multica/cmd_agent_model_check.go.
+// The CLI has a separate model check: server/cmd/multica/cmd_agent_model_check.go.
 
 export type ModelWarning =
   | { kind: "unknown_provider"; provider: string }
@@ -10,6 +10,9 @@ export type ModelWarning =
 
 // Claude Code takes an alias for --model, but its list is keyed by the resolved id.
 const CLAUDE_MODEL_ALIAS = /^(default|best|fable|opus|sonnet|haiku|opusplan)(\[[1-9]\d*[km]\])?$/;
+
+// Claude Code accepts these full IDs even when its model list omits them.
+const CLAUDE_UNLISTED_MODELS = new Set(["claude-opus-5-6", "claude-sonnet-5-6"]);
 
 // These publish no list by design, so an empty one is not a failed check.
 const PROVIDERS_WITHOUT_MODEL_LIST = new Set(["amp", "qwen", "droid"]);
@@ -43,6 +46,9 @@ export function modelWarning(
     return PROVIDERS_WITHOUT_MODEL_LIST.has(provider) ? null : { kind: "unverified" };
   }
   if (listed.some(({ id }) => id === model || id.endsWith(`:${model}`) || id.endsWith(`/${model}`))) {
+    return null;
+  }
+  if (provider === "claude" && CLAUDE_UNLISTED_MODELS.has(model.replace(/\[1m\]$/, ""))) {
     return null;
   }
   // `custom:<name>:<model>` names a provider from the runtime profile. Hermes

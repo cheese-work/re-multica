@@ -216,6 +216,8 @@ Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador l
 
 Os limites de requisições por hora da API (`RATE_LIMIT_API_*`) usam `RATE_LIMIT_API_REDIS_URL`, com `REDIS_URL` como padrão. O limitador precisa de uma conexão Redis. Se a consulta ao Redis falhar ou exceder o tempo limite, o limitador deixa a requisição passar sem contabilizá-la.
 
+Com Redis disponível, definir explicitamente `RATE_LIMIT_API_ACTION` como `observe` ou `enforce` também ativa o aviso do servidor `security: anomalous read volume` para leituras REST e MCP autenticadas. O aviso registra o ID do usuário, o tipo de credencial que o acionou e o volume em bytes. Uma janela de cinco minutos dispara um aviso ao atingir 200 MiB, independentemente do número de respostas ou do volume de referência. O aviso não bloqueia requisições.
+
 ## Coedição em tempo real de documentos [#live-doc-co-editing]
 
 Os [documentos do espaço de trabalho](/workspace-docs) salvam sozinhos pela API. Execute o serviço opcional `collab` para permitir que várias pessoas editem um documento juntas em tempo real.
@@ -257,6 +259,7 @@ Execute exatamente uma instância do collab: cada documento aberto vive na memó
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Chave de criptografia de segredo de smart-bot de 32 bytes codificada em Base64 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Chave de criptografia de token de bot de 32 bytes codificada em Base64 |
+| Discord | `MULTICA_DISCORD_SECRET_KEY` | Chave de 32 bytes em Base64 para criptografar o token do bot |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 para credenciais de bot e estado de QR do WeChat |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Etapas de ferramentas exibidas na resposta em streaming: `auto` (padrão: detalhes em chats privados, tipo de trabalho em grupos), `off`, `summary` ou `detail` (agentes com **Restringir detalhes de ferramentas** ativado continuam omitindo os argumentos das ferramentas) |
 | Git self-hosted | `MULTICA_VCS_INTEGRATION_ENABLED` | Chave da integração Forgejo/Gitea/GitLab; habilitada por padrão no compose |

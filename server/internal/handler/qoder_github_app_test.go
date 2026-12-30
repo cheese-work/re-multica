@@ -190,9 +190,9 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 					"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
 				})
 			})
-			token, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"})
-			if err != nil || token != "ghs_granted" {
-				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", token, err)
+			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, nil)
+			if err != nil || grant.Token != "ghs_granted" {
+				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", grant.Token, err)
 			}
 			want := map[string]string{}
 			for k, v := range core {
@@ -251,9 +251,9 @@ func TestManagedAgentRepositoryTokenUnreadableInstallation(t *testing.T) {
 				})
 			})
 
-			token, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"})
-			if err != nil || token != tc.wantToken {
-				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", token, err)
+			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, nil)
+			if err != nil || grant.Token != tc.wantToken {
+				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", grant.Token, err)
 			}
 			if len(requested) != tc.wantRequests {
 				t.Fatalf("expected %d token requests, got %v", tc.wantRequests, requested)

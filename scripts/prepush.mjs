@@ -26,6 +26,13 @@ export const GUARDS = [
   ["./internal/ciguard"],
 ];
 
+// These guards need their package code. Select only the database-free tests.
+const NAMED_GUARDS = [
+  ["./cmd/multica", "TestRootHelpListsEveryCommand"],
+  ["./internal/capability", "TestServerCheckCoverage"],
+  ["./cmd/migrate", "TestEveryConcurrentUpBuildHasCleanup"],
+];
+
 // Packages whose full suite takes over 20 s: only tests in changed files run.
 export const SLOW_PACKAGES = new Set([
   "cmd/multica", "internal/daemon", "internal/daemon/execenv", "internal/daemon/localenv",
@@ -59,7 +66,7 @@ function unitTests(root, goFiles) {
   return { checks: [...slow, ...(fast.length > 0 ? [goTest("Unit tests of changed packages", ...fast)] : [])], skipped };
 }
 
-export function selectChecks(root, files, base, hasUpstream = false) {
+export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   const touches = (pattern) => files.some((file) => pattern.test(file));
   const inScope = (scope) => files.some((file) => filters[scope].some((glob) => matchesGlob(file, glob)));
   const checks = [];
@@ -83,6 +90,7 @@ export function selectChecks(root, files, base, hasUpstream = false) {
   }
   if (touches(/^(fork-features\/|FORK-FEATURES\.md$|(server|apps|packages)\/)/)) {
     const known = hasUpstream ? ["--upstream", "upstream/main"] : [];
+    if (pr.title) known.push("--pr-env");
     checks.push(node("Fork entries", "scripts/check-fork-features.mjs", "--base", base, ...known));
   }
   if (hasUpstream) {
@@ -115,6 +123,7 @@ export function selectChecks(root, files, base, hasUpstream = false) {
   }
   // No short timeout: the agentsecret guard compiles packages while it runs.
   checks.push(...GUARDS.map((guard) => goTest(`Guard ${basename(guard[0])}`, "-count=1", ...guard)));
+  checks.push(...NAMED_GUARDS.map(([pkg, name]) => goTest(`Guard ${name}`, "-count=1", "-run", `^${name}$`, pkg)));
   return { checks, skipped: units.skipped };
 }
 
@@ -132,9 +141,13 @@ async function main() {
   const base = git("merge-base", flag > 0 ? process.argv[flag + 1] : "origin/main", "HEAD").trim();
   const files = [git("diff", "--name-only", "-z", base), git("ls-files", "--others", "--exclude-standard", "-z")]
     .join("").split("\0").filter(Boolean);
+  if (!git("for-each-ref", "refs/remotes/upstream/main") && files.some((file) => /^(server|apps|packages)\//.test(file))) {
+    execFileSync("git", ["fetch", "--no-tags", "https://github.com/multica-ai/multica.git", "+main:refs/remotes/upstream/main"],
+      { cwd: root, env, stdio: "inherit" });
+  }
   const hasUpstream = git("for-each-ref", "refs/remotes/upstream/main") !== "";
 
-  const { checks, skipped } = selectChecks(root, files, base, hasUpstream);
+  const { checks, skipped } = selectChecks(root, files, base, hasUpstream, { title: env.PR_TITLE });
   if (checks.some((check) => check.command === "pnpm") && !existsSync(join(root, "node_modules"))) {
     throw new Error("these changes need the frontend dependencies; run: pnpm install");
   }

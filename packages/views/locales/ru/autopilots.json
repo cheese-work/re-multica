@@ -91,6 +91,7 @@
     "field_prompt": "Инструкция запуска",
     "field_subscribers": "Подписчики",
     "field_subscribers_none": "Нет",
+    "prompt_redacted": "У вас нет разрешения на чтение этих инструкций.",
     "no_prompt": "Инструкция запуска ещё не задана.",
     "copy_link": "Копировать ссылку",
     "link_copied": "Ссылка скопирована",

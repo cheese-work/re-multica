@@ -57,7 +57,7 @@ const INBOX_CATEGORIES = [
   { key: "direct", groups: ["assignments", "mentions", "reactions"] },
   { key: "issues", groups: ["status_changes", "comments", "updates"] },
   { key: "projects", groups: ["new_issues"] },
-  { key: "agents", groups: ["agent_activity"] },
+  { key: "agents", groups: ["agent_handoffs", "agent_activity"] },
 ] as const;
 
 // Rows whose label + parent category heading already state the full meaning.

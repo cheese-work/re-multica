@@ -445,6 +445,16 @@ func (b *museBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 	args = append(args, filterCustomArgs(opts.ExtraArgs, museBlockedArgs, b.cfg.Logger)...)
 	args = append(args, filterCustomArgs(opts.CustomArgs, museBlockedArgs, b.cfg.Logger)...)
 
+	env := buildEnv(b.cfg.Env)
+	if taskRoot := b.cfg.Env["MULTICA_TASK_CONFIG_ROOT"]; taskRoot != "" {
+		hookArgs, err := museGradleGuard(env, taskRoot)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("muse: prepare Gradle hook: %w", err)
+		}
+		args = append(args, hookArgs...)
+	}
+
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, args...)
 	hideAgentWindow(cmd)
 	cmd.Cancel = func() error {
@@ -458,7 +468,7 @@ func (b *museBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = buildEnv(b.cfg.Env)
+	cmd.Env = env
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

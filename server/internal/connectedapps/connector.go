@@ -29,6 +29,7 @@ type Connector struct {
 	WorkspaceID          string
 	BaseURL              string
 	RunReadable          bool
+	stopState            func(context.Context, pgtype.UUID) (db.GetWorkspaceStopRow, error)
 	// Header carries Secret on every request.
 	Header, Secret string
 	Queries        []Query
@@ -45,6 +46,8 @@ func ConnectorsFromEnv(getenv func(string) string) []Connector {
 	}
 	return out
 }
+
+var errConnectorStopped = errors.New("connector reads are stopped in this workspace")
 
 var connectorBuilders = []func(func(string) string) (Connector, bool){Sub2APIConnector}
 
@@ -179,6 +182,15 @@ func (c *Connector) run(ctx context.Context, q Query, now time.Time) ([]Row, err
 }
 
 func (c *Connector) runWithGet(ctx context.Context, q Query, now time.Time, get Get) ([]Row, error) {
+	if c.stopState != nil {
+		workspaceID, _ := util.ParseUUID(c.WorkspaceID)
+		switch state, err := c.stopState(ctx, workspaceID); {
+		case err != nil:
+			return nil, errors.New("connector workspace is unavailable")
+		case state.Stopped:
+			return nil, errConnectorStopped
+		}
+	}
 	rows, err := q.Run(ctx, get, now)
 	if err != nil {
 		return nil, err
@@ -370,6 +382,9 @@ func (s *Service) recordConnectorRead(ctx context.Context, acct account) {
 func (s *Service) storePoints(ctx context.Context, c *Connector, q Query, workspace pgtype.UUID, acct account) error {
 	now, source := s.now(), c.Slug+"."+q.Name
 	rows, err := c.run(ctx, q, now)
+	if errors.Is(err, errConnectorStopped) {
+		return nil
+	}
 	if err != nil {
 		today := pgtype.Date{Time: now.In(ictZone), Valid: true}
 		return errors.Join(err, s.q.ClearMetricPoints(context.WithoutCancel(ctx), db.ClearMetricPointsParams{WorkspaceID: workspace, Source: source, At: today}))

@@ -45,6 +45,7 @@
     "buy_runs_web": "Open Multica on the web to buy more runs."
   },
   "type": {
+    "read_volume_alert": "Anomalous read volume",
     "assigned": "Assigned",
     "subscribed": "Subscribed",
     "issue_created": "New issue",
@@ -76,6 +77,7 @@
     "autopilot_quota_exceeded": "Autopilot run limit reached",
     "app_tool_calls_quota_exceeded": "App call limit reached",
     "agent_cache_alarm": "Prompt cache lost",
+    "managed_github_revocation_failed": "GitHub credential revocation failed",
     "set_status": "Set status to",
     "set_priority": "Set priority to",
     "assigned_to": "Assigned to {{name}}",
