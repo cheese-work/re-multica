@@ -78,7 +78,7 @@ export function RepoProject({ url, path, close }: { url: string; path: string; c
 
   return (
     <Dialog open onOpenChange={next => { if (!next && !busy) close(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90%] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{linked.length ? settings($ => $.private_projects.open) : t($ => $.create_project.submit)}</DialogTitle>
           <DialogDescription className="break-all">{path}</DialogDescription>

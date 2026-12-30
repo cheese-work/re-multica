@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func cleanupRepositoryProject(t *testing.T, id string) {
+	t.Helper()
+	t.Cleanup(func() {
+		// The private fixture deliberately has no members during the visibility test.
+		dbfx.Exec(t, "UPDATE project SET visibility='workspace' WHERE id=$1 AND workspace_id=$2", id, testWorkspaceID)
+		w := httptest.NewRecorder()
+		testHandler.DeleteProject(w, withURLParam(newRequest("DELETE", "/api/projects/"+id, nil), "id", id))
+		if w.Code >= 400 {
+			t.Errorf("cleanup project: %d", w.Code)
+		}
+	})
+}
+
 func TestCreateProjectFromRepository(t *testing.T) {
 	const url = "https://github.com/paperkite-labs/beacon-api"
 	var before []byte
@@ -36,6 +49,7 @@ func TestCreateProjectFromRepository(t *testing.T) {
 	if err := json.Unmarshal(first.Body.Bytes(), &created); err != nil || created.ResourceCount != 1 {
 		t.Fatalf("bad create: %s", first.Body)
 	}
+	cleanupRepositoryProject(t, created.ID)
 	if retry := submit("Renamed after response lost", url); retry.Code != 409 {
 		t.Fatalf("replay = %d", retry.Code)
 	}
@@ -70,6 +84,7 @@ func TestRepositoryProjectVisibility(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.ResourceCount != 2 {
 			t.Fatal(w.Body.String())
 		}
+		cleanupRepositoryProject(t, p.ID)
 		if title == "Hidden Wing" {
 			dbfx.Exec(t, "UPDATE project SET visibility='private' WHERE id=$1", p.ID)
 		}

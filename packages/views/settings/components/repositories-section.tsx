@@ -69,12 +69,12 @@ import type {
   Workspace,
   WorkspaceRepo,
 } from "@multica/core/types";
+import { RepoProject } from "./repo-project";
+import { isDesktopShell } from "../../platform";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 import type { useConnectGitHub } from "./use-connect-github";
-import { RepoProject } from "./repo-project";
-import { isDesktopShell } from "../../platform";
 import { GitHubMark } from "./github-mark";
 
 const EMPTY_REPOSITORIES: WorkspaceRepo[] = [];
