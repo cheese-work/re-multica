@@ -422,6 +422,8 @@ start = "pnpm dev --port $MULTICA_PORT"
 ttl = "24h"                                         # 1m to 7d, default 24h
 ```
 
+A daemon using the shipped run sandbox refuses declared environment starts and restarts, including starts from the issue sidebar. Stopping an existing declared environment signals its process without running its repository stop command. These daemons also refuse on-demand CLI app activation. The same restriction can be enabled for another run sandbox with `MULTICA_DAEMON_BLOCK_HOST_COMMANDS=true`.
+
 Each environment gets ten ports, `MULTICA_PORT` through `MULTICA_PORT+9`. Parallel runs therefore never collide. `start` runs with `/bin/sh -c` from the directory that holds `.multica/`, with the caller's `PATH`. The daemon's `MULTICA_*` credentials are not passed to it. Output goes to a log under `<workspaces root>/.environments/v1/`, and `multica env start` prints its path. The full log file stays on the machine; the daemon can send portions of it to the server for the sidebar, as described below.
 
 ```bash

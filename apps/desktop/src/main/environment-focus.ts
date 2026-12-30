@@ -14,12 +14,14 @@ export async function focusEnvironmentAt(
   port: number,
   key: string,
   fetchImpl: typeof fetch = fetch,
+  controlHeaders: Record<string, string> = {},
 ): Promise<FocusEnvironmentResult> {
   let res: Response;
   try {
     res = await fetchImpl(`http://127.0.0.1:${port}/environments/focus`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...controlHeaders },
+      redirect: "error",
       body: JSON.stringify({ key }),
       signal: AbortSignal.timeout(FOCUS_TIMEOUT_MS),
     });

@@ -11,6 +11,20 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+// hostCommandsRestricted uses daemon-owned launcher configuration. The
+// restriction also covers rc-run while its sandbox setting is being changed.
+func hostCommandsRestricted(agents map[string]AgentEntry) bool {
+	if os.Getenv("MULTICA_DAEMON_BLOCK_HOST_COMMANDS") == "true" {
+		return true
+	}
+	for provider, agent := range agents {
+		if rcRunPath(agent.Path, provider) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // rcRunPath resolves one of the shipped rc-run entrypoints to its wrapper.
 func rcRunPath(path, provider string) string {
 	if provider == "antigravity" {
