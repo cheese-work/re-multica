@@ -12,6 +12,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, NULL, a.runtime_id)
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

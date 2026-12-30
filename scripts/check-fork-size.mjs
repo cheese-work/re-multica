@@ -236,10 +236,27 @@ const ACCESS_ROADMAP_APPROVAL = "01a2c52f-83c5-7f32-8c19-8d2dd75c64d9";
 const ACCESS_ROADMAP_RECEIPTS = "fork-features/size-exemptions/rc-773-pr-";
 const ACCESS_ROADMAP_LIMIT = 1500;
 
-function accessRoadmapGrant({ main, head, addedReceipts, size, debtIncrease, changed }) {
+function accessRoadmapMarkers(commit) {
+  const path = "fork-features/fork-size-budget.md";
+  if (!git("ls-tree", "--name-only", commit, "--", path)) return [];
+  const marker = /^- \*\*Last RC-773 grant PR:\*\* (.*)$/gm;
+  return [...git("show", `${commit}:${path}`).matchAll(marker)].map(([, value]) => value);
+}
+
+function accessRoadmapGrant({ main, ancestor, head, addedReceipts, size, debtIncrease, changed }) {
   const grant = addedReceipts.find(([path, receipt]) =>
     path.startsWith(ACCESS_ROADMAP_RECEIPTS) || receipt.approval === ACCESS_ROADMAP_APPROVAL);
-  if (!grant) return false;
+  const nextMarkers = accessRoadmapMarkers(head);
+  if (!grant) {
+    const originalMarkers = accessRoadmapMarkers(ancestor);
+    const same = JSON.stringify(nextMarkers) === JSON.stringify(originalMarkers);
+    const initializes = nextMarkers.length === 1 && nextMarkers[0] === "none" &&
+      originalMarkers.length === 0 && accessRoadmapMarkers(main).length === 0;
+    if (!same && !initializes) {
+      throw new Error("RC-773 cannot change the last-grant PR marker without a grant");
+    }
+    return false;
+  }
   const [path, receipt] = grant;
   if (receipt.approval !== ACCESS_ROADMAP_APPROVAL) throw new Error("RC-773 receipt requires the exact approval");
 
@@ -261,10 +278,10 @@ function accessRoadmapGrant({ main, head, addedReceipts, size, debtIncrease, cha
     throw new Error("RC-773 requires one receipt for measured net growth and new debt at the existing ceiling");
   }
 
-  // Charge every introduction on main, even when the receipt was later repaid and removed.
-  const history = git("log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--diff-filter=A",
+  // Keep the maximum for each receipt across rebase commits and later repayments.
+  const history = git("log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--diff-filter=AM",
     "--format=%H", "--name-only", main, "--", `${ACCESS_ROADMAP_RECEIPTS}*.json`);
-  let spent = 0;
+  const charged = new Map();
   let commit;
   for (const row of history.split("\n").filter(Boolean)) {
     if (!row.startsWith(ACCESS_ROADMAP_RECEIPTS)) {
@@ -276,22 +293,20 @@ function accessRoadmapGrant({ main, head, addedReceipts, size, debtIncrease, cha
     if (approval !== ACCESS_ROADMAP_APPROVAL || !Number.isSafeInteger(netLines) || netLines < 1 || netLines > 300) {
       throw new Error(`invalid RC-773 grant history: ${row}`);
     }
-    spent += netLines;
+    charged.set(row, Math.max(charged.get(row) ?? 0, netLines));
   }
+  const spent = [...charged.values()].reduce((sum, lines) => sum + lines, 0);
   const total = spent + size;
   if (total > ACCESS_ROADMAP_LIMIT) {
     throw new Error(`RC-773 grant exceeds the ${ACCESS_ROADMAP_LIMIT}-line cumulative limit (${spent} already spent)`);
   }
 
   // Concurrent grants must change the same line and reconcile against main before merging.
-  const budget = "fork-features/fork-size-budget.md";
-  const marker = /^- \*\*Last RC-773 grant PR:\*\* (.+)$/gm;
-  const currentMarkers = [...git("show", `${main}:${budget}`).matchAll(marker)];
-  if (currentMarkers.length !== 1 || !/^(?:none|#[1-9]\d*)$/.test(currentMarkers[0][1])) {
+  const currentMarkers = accessRoadmapMarkers(main);
+  if (currentMarkers.length !== 1 || !/^(?:none|#[1-9]\d*)$/.test(currentMarkers[0])) {
     throw new Error("RC-773 grant is closed or its policy marker is missing from main");
   }
-  const nextMarker = git("show", `${head}:${budget}`).match(marker);
-  if (nextMarker?.length !== 1 || nextMarker[0] !== `- **Last RC-773 grant PR:** #${pr.number}`) {
+  if (nextMarkers.length !== 1 || nextMarkers[0] !== `#${pr.number}`) {
     throw new Error("RC-773 update the shared last-grant PR marker to this PR number");
   }
   console.log(`RC-773 access roadmap grant: ${total}/${ACCESS_ROADMAP_LIMIT} net production lines after this PR; independent review required.`);
@@ -422,6 +437,12 @@ try {
       approval: "01a2c4c0-12af-7cc9-8736-88ee52892fd1", max: 450, scope: "review",
       branch: "agent/devpool/rc-1228-review-admission", feature: "server review admission",
     },
+    {
+      issue: "RC-1297", path: "fork-features/size-exemptions/rc-1297-comment-verification.json",
+      approval: "01a2c52e-618b-7cf4-9194-2c00429aa99a", max: 500, scope: "comments",
+      branch: "agent/devpool/rc-1297-comment-verification", feature: "server shell-block verification",
+      maxChanged: 500,
+    },
   ];
   let singlePRGrant;
   for (const grant of singlePRGrants) {
@@ -445,6 +466,11 @@ try {
     if (receipt.approval !== approval || addedReceipts.length !== 1 ||
         receipt.lines !== debtIncrease || size <= 0 || size > max || changed) {
       throw new Error(`${issue} requires one approved receipt for the measured debt and 1–${max} net production lines at the existing ceiling`);
+    }
+    if (grant.maxChanged) {
+      const lines = Array.from(productionDiff(ancestor, head))
+        .reduce((total, [added, deleted]) => total + added + deleted, 0);
+      if (lines > grant.maxChanged) throw new Error(`${issue} allows a maximum of ${grant.maxChanged} changed production lines`);
     }
     if (git("log", "-1", "--full-history", "--format=%H", main, "--", path)) {
       throw new Error(`${issue} grant is already spent`);
@@ -588,7 +614,7 @@ try {
   const rc1153Grant = cumulativeGrant(grantContext, {
     issue: "RC-1153", approval: "01a2c4b9-9702-7752-baf8-1524c16e1947", limit: 480,
   });
-  const rc773Grant = accessRoadmapGrant({ main, head, addedReceipts, size, debtIncrease, changed });
+  const rc773Grant = accessRoadmapGrant({ main, ancestor, head, addedReceipts, size, debtIncrease, changed });
   const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
   if (exemption?.[1] === "fix" && addsCLIFlag(ancestor, head)) {
     throw new Error("a fix exemption cannot add a CLI flag; remove the exemption and offset the production lines");
