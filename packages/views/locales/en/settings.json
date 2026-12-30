@@ -2910,6 +2910,29 @@
       "properties": "Properties"
     }
   },
+  "workspace_stop": {
+    "title": "Stop new runs and connector reads",
+    "off": "Stop is off",
+    "on": "Stop is on",
+    "blocked": "New runs and connector reads are blocked. Runs already sent to their runtime can finish.",
+    "read_only": "Only workspace owners and admins can change Stop.",
+    "turn_on": "Turn on Stop",
+    "turn_off": "Turn off Stop",
+    "confirm_on": "In {{workspace}}, new runs and connector reads will be blocked. Runs already sent to their runtime can finish.",
+    "confirm_off": "In {{workspace}}, new runs and connector reads will be allowed again. Other workspace controls still apply.",
+    "passkey": "Confirm with passkey",
+    "verifying": "Waiting for passkey confirmation...",
+    "loading": "Checking Stop status...",
+    "offline": "You’re offline. Reconnect to refresh Stop status.",
+    "load_failed": "Could not refresh Stop status.",
+    "save_failed": "Could not confirm the change. Refresh Stop status before trying again.",
+    "passkey_required": "Add a passkey in your account settings before changing Stop.",
+    "passkey_unavailable": "Use a browser with passkey support to change Stop.",
+    "retry": "Retry",
+    "refresh": "Refresh status",
+    "ending": "Runs still ending",
+    "empty": "No visible runs are still ending."
+  },
   "dispatch_pause": {
     "title": "Pause agent runs",
     "description": "Stops new automatic runs, including runs that assigning an issue would start. Runs already running or queued keep going. Your own @mention or “wake now” still works. Skipped runs are not run later; one-time wakeups are kept and retried.",

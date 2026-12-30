@@ -747,6 +747,8 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  WorkspaceStopSchema,
+  type WorkspaceStopStatus,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
@@ -1192,6 +1194,8 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
     clearTimeout(timer);
   }
 }
+
+type WorkspaceStopIntent = { stopped: boolean; revision: number };
 
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
@@ -4900,6 +4904,32 @@ export class ApiClient {
     return this.fetch(`/api/workspaces/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
+    });
+  }
+
+  async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop`, { signal });
+    return parseWithFallback<WorkspaceStopStatus | null>(raw, WorkspaceStopSchema, null, {
+      endpoint: "GET /api/workspaces/{id}/stop",
+    });
+  }
+
+  async beginWorkspaceStop(id: string, intent: WorkspaceStopIntent): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify(intent),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  async confirmWorkspaceStop(
+    id: string,
+    intent: WorkspaceStopIntent,
+    proof: Extract<TwoFactorVerification, { method: "passkey" }>,
+  ): Promise<WorkspaceStopIntent> {
+    return this.fetch(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ ...intent, proof }),
     });
   }
 

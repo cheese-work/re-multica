@@ -2910,6 +2910,29 @@
       "properties": "Propiedades"
     }
   },
+  "workspace_stop": {
+    "title": "Bloquear nuevas ejecuciones y lecturas de conectores",
+    "off": "El bloqueo está desactivado",
+    "on": "El bloqueo está activado",
+    "blocked": "Se bloquean las nuevas ejecuciones y lecturas de conectores. Las ejecuciones ya enviadas a su entorno pueden terminar.",
+    "read_only": "Solo los propietarios y administradores del espacio de trabajo pueden cambiar el bloqueo.",
+    "turn_on": "Activar el bloqueo",
+    "turn_off": "Desactivar el bloqueo",
+    "confirm_on": "En {{workspace}} se bloquearán las nuevas ejecuciones y lecturas de conectores. Las ejecuciones ya enviadas a su entorno pueden terminar.",
+    "confirm_off": "En {{workspace}} se volverán a permitir nuevas ejecuciones y lecturas de conectores. Los demás controles del espacio de trabajo siguen vigentes.",
+    "passkey": "Confirmar con una llave de acceso",
+    "verifying": "Esperando la confirmación con la llave de acceso...",
+    "loading": "Comprobando el estado del bloqueo...",
+    "offline": "No tienes conexión. Vuelve a conectarte para actualizar el estado del bloqueo.",
+    "load_failed": "No se pudo actualizar el estado del bloqueo.",
+    "save_failed": "No se pudo confirmar el cambio. Actualiza el estado del bloqueo antes de volver a intentarlo.",
+    "passkey_required": "Añade una llave de acceso en la configuración de tu cuenta antes de cambiar el bloqueo.",
+    "passkey_unavailable": "Usa un navegador compatible con llaves de acceso para cambiar el bloqueo.",
+    "retry": "Reintentar",
+    "refresh": "Actualizar estado",
+    "ending": "Ejecuciones que aún pueden terminar",
+    "empty": "No hay ejecuciones visibles pendientes de terminar."
+  },
   "dispatch_pause": {
     "title": "Pausar ejecuciones de agentes",
     "description": "Detiene las nuevas ejecuciones automáticas, incluidas las que iniciaría la asignación de una incidencia. Las que ya están en curso o en cola continúan. Tu propia @mención o «despertar ahora» sigue funcionando. Las ejecuciones omitidas no se realizan después; los despertares únicos se conservan y se reintentan.",
