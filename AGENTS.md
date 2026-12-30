@@ -33,8 +33,17 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - Before every push: `make prepush` (about a minute, no database; only checks files changed since `origin/main`)
 - Frontend (web client; excludes the native desktop and mobile apps): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`, `pnpm check:ui-motion`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
-- Go backend: `make test` (or `cd server && DATABASE_URL="$TEST_DATABASE_URL" go test ./internal/migrations ./cmd/migrate` for migrations; set `TEST_DATABASE_URL` to a disposable database URL first)
-  - A direct `go test` of `./cmd/server` or `./internal/handler` without `DATABASE_URL` fails before opening a connection. Set it explicitly to a disposable test database.
+- Start every agent test or review database with [`scripts/test-db.sh`](scripts/test-db.sh) from the repository root. It uses capped tmpfs and prints a disposable loopback URL. Run `stop` with the same name when the tests finish. For example:
+  ```bash
+  (
+    name="multica-test-db-$$-$RANDOM"
+    DATABASE_URL=$(scripts/test-db.sh start "$name") || exit
+    export DATABASE_URL
+    trap 'scripts/test-db.sh stop "$name"' EXIT
+    (cd server && go run ./cmd/migrate up && go test -p 1 ./internal/migrations ./cmd/migrate)
+  )
+  ```
+  For packages that require a migrated schema, run `go run ./cmd/migrate up` from `server/` with that URL before testing. Pass `DATABASE_URL` explicitly for `./cmd/server` and `./internal/handler`.
 - Combined: `make check`; E2E: `pnpm exec playwright test`
 - Mobile: `pnpm --filter @multica/mobile typecheck && pnpm --filter @multica/mobile lint && pnpm --filter @multica/mobile test`
 
