@@ -148,8 +148,8 @@ INSERT INTO github_pull_request_check_run (
 -- name: ListStaleUndecidedGitHubPRs :many
 -- TTL / safety-net sweep source. Returns distinct addresses of issue-linked
 -- open/draft PRs whose snapshot is missing for the current head (never
--- fetched or head_sha advanced past snapshot_head_sha) or both stale and
--- undecided. A decided snapshot for the current head leaves the periodic
+-- fetched or head_sha advanced past snapshot_head_sha), stale and undecided,
+-- or due for the first review timeout check. A decided snapshot for the current head leaves the periodic
 -- refresh set; later webhook, watched-wakeup, or view activity can still
 -- refresh it. Unlinked PRs watched by an active chat wakeup are swept by
 -- ListStaleChecksWatchedGitHubPRs on its tighter TTL instead.
@@ -187,6 +187,15 @@ WITH candidates AS (
           OR pr.api_mergeable IS NULL
           OR pr.api_mergeable = 'UNKNOWN'
           OR pr.checks_rollup_state IN ('PENDING', 'EXPECTED')
+          OR (
+              now() >= pr.pr_updated_at + interval '30 minutes'
+              AND pr.snapshot_fetched_at < pr.pr_updated_at + interval '30 minutes'
+              AND EXISTS (
+                  SELECT 1 FROM issue_pull_request link
+                  JOIN issue i ON i.id = link.issue_id
+                  WHERE link.pull_request_id = pr.id AND i.status = 'in_progress'
+              )
+          )
           OR EXISTS (
               SELECT 1
               FROM github_pull_request_check_run AS cr

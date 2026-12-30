@@ -11,9 +11,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
@@ -30,7 +32,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	setProjectWorkflow(t, project, map[string]any{"workflow_id": wf.ID}).Want(http.StatusOK)
 	runtime := dbfx.Runtime(t, "build")
 	worker := dbfx.Agent(t, "worker", runtime)
-	reviewer := dbfx.Agent(t, "reviewer", dbfx.Runtime(t, "review"))
+	reviewRuntime := dbfx.Runtime(t, "review")
+	reviewer := dbfx.Agent(t, "reviewer", reviewRuntime)
 	setWorkflowHandoff(t, wf.ID, review, handToAgent(reviewer, "Review the PR")).Want(http.StatusOK)
 	issue := dbfx.Issue(t, "stale CI wakeup", testutil.Cols{
 		"project_id": project, "status": "in_review", "assignee_type": "agent", "assignee_id": worker,
@@ -78,10 +81,10 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id = $1", pr.ID)
 	dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)", issue, pr.ID)
 	type githubState struct {
-		head, body, labels, verdict, conclusion string
-		mergeable                               bool
+		head, body, labels, verdict, conclusion, required, updated string
+		mergeable, protectionForbidden, checksForbidden            bool
 	}
-	clean := githubState{head: head, labels: "[]", verdict: "[]", conclusion: "success", mergeable: true}
+	clean := githubState{head: head, labels: "[]", verdict: "[]", conclusion: "success", required: "build", mergeable: true, updated: time.Now().UTC().Format(time.RFC3339)}
 	var state atomic.Value
 	var reviewReads atomic.Int64
 	state.Store(clean)
@@ -92,9 +95,21 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprint(w, `{"token":"ghs_test","permissions":{"pull_requests":"read","checks":"read","statuses":"read","issues":"read"}}`)
 		case r.URL.Path == "/repos/acme/ci-handoff/pulls/1":
-			fmt.Fprintf(w, `{"head":{"sha":%q},"body":%q,"mergeable":%t,"mergeable_state":"draft","state":"open","draft":true,"merged":false,"labels":%s,"updated_at":"2026-09-25T02:00:01Z"}`, current.head, current.body, current.mergeable, current.labels)
+			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"body":%q,"mergeable":%t,"mergeable_state":"draft","state":"open","draft":true,"merged":false,"labels":%s,"updated_at":%q}`, current.head, current.body, current.mergeable, current.labels, current.updated)
+		case strings.HasSuffix(r.URL.Path, "/check-runs") && current.checksForbidden:
+			w.WriteHeader(http.StatusForbidden)
+		case strings.HasSuffix(r.URL.Path, "/check-runs") && current.conclusion == "":
+			fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			fmt.Fprintf(w, `{"total_count":2,"check_runs":[{"id":1,"head_sha":%q,"name":"build","status":"completed","conclusion":%q},{"id":2,"head_sha":%q,"name":"no-hold","status":"completed","conclusion":"failure"}]}`, current.head, current.conclusion, current.head)
+		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && current.required == "":
+			fmt.Fprint(w, `[]`)
+		case strings.HasSuffix(r.URL.Path, "/rules/branches/main"):
+			fmt.Fprintf(w, `[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":%q},{"context":"agent-review"}]}}]`, current.required)
+		case strings.HasSuffix(r.URL.Path, "/branches/main") && current.protectionForbidden:
+			w.WriteHeader(http.StatusForbidden)
+		case strings.HasSuffix(r.URL.Path, "/branches/main"):
+			fmt.Fprint(w, `{"protection":{"required_status_checks":{"contexts":[],"checks":[]}}}`)
 		case strings.HasSuffix(r.URL.Path, "/status"):
 			fmt.Fprint(w, `{"total_count":0,"statuses":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/comments"):
@@ -112,8 +127,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	testHandler.PRRefresh = manager
 	t.Cleanup(func() { testHandler.PRRefresh = oldRefresh })
 	refreshed := make(chan struct{}, 1)
-	manager.SetOnRefreshed(func(ctx context.Context, id pgtype.UUID) {
-		testHandler.reviewIssuesForCISnapshot(ctx, id)
+	manager.SetOnRefreshed(func(ctx context.Context, id pgtype.UUID, unavailable bool) {
+		testHandler.reviewIssuesForCISnapshot(ctx, id, unavailable)
 		if id == pr.ID {
 			select {
 			case refreshed <- struct{}{}:
@@ -208,6 +223,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		{"verdict", func(s *githubState) {
 			s.verdict = fmt.Sprintf(`[{"body":"Reviewer reviewed %s: CHANGES NEEDED","user":{"login":"re-cheese-dev[bot]"}}]`, s.head)
 		}},
+		{"missing required check", func(s *githubState) { s.required = "fork-size" }},
 		{"red build", func(s *githubState) { s.conclusion = "failure" }},
 		{"conflict", func(s *githubState) { s.mergeable = false }},
 	} {
@@ -227,11 +243,232 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			t.Fatalf("protected status %s moved to %s", status, got)
 		}
 	}
-	dbfx.Exec(t, "UPDATE issue SET status='in_progress', revision=revision+1 WHERE id=$1", issue)
-	clean.body = "Use `<!-- multica:review-wip -->` to opt out."
-	state.Store(clean)
-	refresh(newHead)
-	if got := issueStatusForTest(t, issue); got != review {
-		t.Fatalf("new eligible head: status = %s, want %s", got, review)
+	t.Run("timeout before a reviewer is queued", func(t *testing.T) {
+		id := dbfx.Issue(t, "CI timeout", testutil.Cols{"project_id": project, "status": "in_progress", "assignee_type": "agent", "assignee_id": worker})
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
+		dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+		dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+		red := clean
+		red.conclusion = "failure"
+		state.Store(red)
+		refresh(newHead)
+		dbfx.Exec(t, "UPDATE github_pull_request SET pr_updated_at=now()-interval '31 minutes' WHERE id=$1", pr.ID)
+		red.checksForbidden = true
+		state.Store(red)
+		refresh(newHead)
+		manager.Enqueue(inst, "acme", "ci-handoff", 1)
+		waitForHandoff()
+		var authorRuns, reviewRuns int
+		dbfx.QueryRow(t, "SELECT count(*) FILTER (WHERE agent_id=$2),count(*) FILTER (WHERE agent_id=$3) FROM agent_task_queue WHERE issue_id=$1", id, worker, reviewer).Scan(&authorRuns, &reviewRuns)
+		if authorRuns != 1 || reviewRuns != 0 {
+			t.Fatalf("CI timeout queued %d author and %d reviewer runs, want 1 and 0", authorRuns, reviewRuns)
+		}
+		dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE issue_id=$1", id)
+		manager.Enqueue(inst, "acme", "ci-handoff", 1)
+		waitForHandoff()
+		dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id).Scan(&authorRuns)
+		if authorRuns != 1 {
+			t.Fatalf("timeout replay queued another task: %d runs", authorRuns)
+		}
+		state.Store(clean)
+		refresh(newHead)
+		if got := issueStatusForTest(t, id); got != review {
+			t.Fatalf("green head did not hand off after timeout: status=%s", got)
+		}
+	})
+	t.Run("manual transition waits", func(t *testing.T) {
+		red := clean
+		red.conclusion = "failure"
+		state.Store(red)
+		refresh(newHead)
+		updateIssueForTest(t, issue, map[string]any{"status": review}).Want(http.StatusOK)
+		dbfx.Task(t, worker, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "workflow_step": "in_progress", "started_at": time.Now()})
+		dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		before := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed"))
+		if task, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); task != "" {
+			t.Fatal("manual transition dispatched a reviewer on red CI")
+		}
+		if got := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed")); got != before+1 {
+			t.Fatalf("delayed count changed by %v, want 1", got-before)
+		}
+		var authorNotified bool
+		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE 'Review is waiting%')", issue, worker).Scan(&authorNotified)
+		if !authorNotified {
+			t.Fatal("the build agent did not get the CI timeout")
+		}
+		state.Store(clean)
+		refresh(newHead)
+		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		task, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
+		if task == "" {
+			t.Fatalf("green head did not release review: %s", raw)
+		}
+		startReview := func(id string, want int) {
+			t.Helper()
+			req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+id+"/start", nil), "taskId", id)
+			testutil.Call(t, testHandler.StartTask, req).Want(want)
+		}
+		state.Store(red)
+		refresh(newHead)
+		startReview(task, http.StatusConflict)
+		state.Store(clean)
+		refresh(newHead)
+		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE id=$1", task)
+		reclaimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
+		if reclaimed != task {
+			t.Fatalf("expected the same review to resume: %s", raw)
+		}
+		waitReq := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+task+"/wait-local-directory", nil), "taskId", task)
+		testutil.Call(t, testHandler.MarkTaskWaitingLocalDirectory, waitReq).Want(http.StatusOK)
+		startReview(task, http.StatusOK)
+		if reply := completeTaskViaHandler(t, task, "Reviewed."); reply.Code != http.StatusOK {
+			t.Fatalf("complete review: HTTP %d %s", reply.Code, reply.Body)
+		}
+		submission, err := testHandler.Queries.GetIssue(ctx, parseUUID(issue))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := testHandler.TaskService.EnqueueTaskForIssue(ctx, submission); err != nil {
+			t.Fatal(err)
+		}
+		if duplicate, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); duplicate != "" {
+			t.Fatal("a second automatic review claimed the same head")
+		}
+	})
+	for _, mode := range []string{"agent mention", "wakeup", "agent rerun", "human mention", "human rerun", "OpsReview", "no CI", "protection forbidden", "checks unavailable", "stale red and checks unavailable", "timeout retry", "follow-up"} {
+		t.Run(mode, func(t *testing.T) {
+			id := dbfx.Issue(t, mode, testutil.Cols{"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer})
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
+			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+			row, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			red := clean
+			red.conclusion = "failure"
+			current := red
+			switch mode {
+			case "no CI":
+				current = clean
+				current.conclusion, current.required = "", ""
+			case "protection forbidden":
+				current = clean
+				current.protectionForbidden = true
+			case "checks unavailable", "timeout retry", "follow-up":
+				current = clean
+			}
+			state.Store(current)
+			refresh(newHead)
+			if mode == "stale red and checks unavailable" {
+				dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_fetched_at=now()-interval '31 minutes' WHERE id=$1", pr.ID)
+			}
+			if mode == "checks unavailable" || mode == "stale red and checks unavailable" {
+				current.checksForbidden = true
+				state.Store(current)
+			}
+			switch mode {
+			case "wakeup":
+				dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", id)
+				rule, err := svc.Create(ctx, row.ID, parseUUID(testUserID), pgtype.UUID{},
+					service.WakeupInput{Kind: "at", AfterSeconds: 600, AgentID: reviewer, Instruction: "Review the PR."})
+				if err != nil {
+					t.Fatal(err)
+				}
+				dbfx.Exec(t, "UPDATE issue_wakeup SET next_fire_at = now() - interval '1 second' WHERE id=$1", rule.ID)
+				if err := svc.TickWorkspaces(ctx, row.WorkspaceID); err != nil {
+					t.Fatal(err)
+				}
+			case "timeout retry":
+				prior := dbfx.Task(t, reviewer, testutil.Cols{
+					"issue_id": id, "runtime_id": reviewRuntime, "status": "failed", "failure_reason": "timeout",
+					"workflow_step": review, "started_at": time.Now(), "context": fmt.Sprintf(`{"head_sha":%q}`, newHead),
+				})
+				dbfx.Task(t, reviewer, testutil.Cols{"issue_id": id, "runtime_id": reviewRuntime, "status": "queued", "workflow_step": review, "retry_of_task_id": prior})
+			case "no CI", "protection forbidden", "checks unavailable", "stale red and checks unavailable":
+				if _, err := testHandler.TaskService.EnqueueTaskForWorkflowHandoff(ctx, row, "", pgtype.UUID{}); err != nil {
+					t.Fatal(err)
+				}
+			case "agent rerun", "human rerun":
+				source := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": id, "runtime_id": reviewRuntime, "status": "completed"})
+				var actor pgtype.UUID
+				if mode == "human rerun" {
+					actor = parseUUID(testUserID)
+				}
+				if _, err := testHandler.TaskService.RerunIssue(ctx, row.ID, parseUUID(source), pgtype.UUID{}, actor, true, nil); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				author, authorID := "agent", worker
+				message := "Review the PR."
+				fields := testutil.Cols{"author_type": author, "author_id": authorID}
+				if mode == "human mention" {
+					author, authorID = "member", testUserID
+				} else if mode == "OpsReview" {
+					message = "Please do a read-only, clean-session OpsReview of the staging maintenance plan. Reply `OpsReview (<app> <model>) <this comment ID>: PASS` or `CHANGES NEEDED`.\n- Target is service A in staging.\n- Restore the saved configuration on rollback.\n- Verify that the service reports healthy."
+				} else if mode == "follow-up" {
+					dbfx.Task(t, reviewer, testutil.Cols{
+						"issue_id": id, "runtime_id": reviewRuntime, "status": "completed", "workflow_step": review,
+						"started_at": time.Now(), "context": fmt.Sprintf(`{"head_sha":%q}`, newHead),
+					})
+					fields["parent_id"] = dbfx.Comment(t, id, "Can you replay the timeout?", testutil.Cols{"author_type": "agent", "author_id": reviewer})
+					message = "The build agent answered your question. Please continue the review."
+				}
+				fields["author_type"], fields["author_id"] = author, authorID
+				comment := dbfx.Comment(t, id, message+" [@reviewer](mention://agent/"+reviewer+")", fields)
+				if _, err := testHandler.TaskService.EnqueueTaskForMention(ctx, row, parseUUID(reviewer), parseUUID(comment), service.OriginNamed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			makeDue := func() {
+				dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", id, reviewer)
+			}
+			makeDue()
+			claimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
+			switch mode {
+			case "human mention", "human rerun", "OpsReview", "no CI", "protection forbidden", "timeout retry", "follow-up":
+				if claimed == "" {
+					t.Fatalf("eligible request did not start: %s", raw)
+				}
+				if mode == "human mention" {
+					before := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("started_red"))
+					req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+claimed+"/start", nil), "taskId", claimed)
+					testutil.Call(t, testHandler.StartTask, req).Want(http.StatusOK)
+					replay := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+claimed+"/start", nil), "taskId", claimed)
+					testutil.Call(t, testHandler.StartTask, replay).Want(http.StatusOK)
+					if got := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("started_red")); got != before+1 {
+						t.Fatalf("started_red count changed by %v, want 1", got-before)
+					}
+				}
+				return
+			}
+			if claimed != "" {
+				t.Fatal("automatic trigger dispatched on red CI")
+			}
+			state.Store(clean)
+			refresh(newHead)
+			makeDue()
+			claimed, _, _, raw = claimAgentInstructionsForTest(t, reviewRuntime)
+			if claimed == "" {
+				t.Fatalf("green head did not release review: %s", raw)
+			}
+			var admitted int
+			dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'review_ci_admitted'=$3", id, reviewer, newHead).Scan(&admitted)
+			if admitted != 1 {
+				t.Fatalf("got %d admitted reviews, want one", admitted)
+			}
+			start := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+claimed+"/start", nil), "taskId", claimed)
+			testutil.Call(t, testHandler.StartTask, start).Want(http.StatusOK)
+			if done := completeTaskViaHandler(t, claimed, "Reviewed."); done.Code != http.StatusOK {
+				t.Fatalf("complete review: HTTP %d %s", done.Code, done.Body)
+			}
+			if _, err := testHandler.TaskService.RerunIssue(ctx, row.ID, parseUUID(claimed), pgtype.UUID{}, pgtype.UUID{}, true, nil); err != nil {
+				t.Fatal(err)
+			}
+			if duplicate, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); duplicate != "" {
+				t.Fatal("agent rerun started a second automatic review on the same head")
+			}
+		})
 	}
+
 }

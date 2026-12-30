@@ -1,8 +1,8 @@
 ### rc-1228-review-admission · Admit agent reviews after required CI
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #597
 - **Gap:** The GitHub CI handoff checks CI when it selects a reviewer. Other triggers can reach the reviewer through the daemon claim path.
 - **Reproduce:** Link an open GitHub PR, leave a required check red or missing, and move the issue to Agent Review. Replay the workflow, agent mention, wakeup, and rerun paths in `server/internal/handler/pr_ci_handoff_test.go`.
 - **Retire when:** Upstream applies one exact-head check gate across automatic review triggers and returns stalled assignments to the author.
