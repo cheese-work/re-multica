@@ -209,7 +209,8 @@ func init() {
 		cmd.Flags().String("project", "", "Project id, title or unique prefix for project-scoped docs")
 	}
 	docCmd.AddCommand(docListCmd, docSearchCmd, docGetCmd, docCreateCmd, docUpdateCmd, docEditCmd, docMoveCmd,
-		docHistoryCmd, docRestoreCmd, docCommentCmd, docFolderCmd)
+		docHistoryCmd, docRestoreCmd, docCommentCmd, docFolderCmd, docReorderCmd)
+	docReorderCmd.Flags().Bool("folders", false, "Order folders instead of docs")
 	docFolderCmd.AddCommand(docFolderListCmd, docFolderCreateCmd, docFolderUpdateCmd, docFolderMoveCmd)
 	docCommentCmd.AddCommand(docCommentListCmd, docCommentAddCmd)
 	docCommentAddCmd.Flags().String("parent", "", "Comment id in the discussion to reply in (required)")
@@ -442,12 +443,8 @@ func runDocList(cmd *cobra.Command, _ []string) error {
 		}
 		rows = append(rows, []string{strVal(d, "id"), vis, "doc", path, strVal(d, "revision"), updated})
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i][1] != rows[j][1] {
-			return rows[i][1] > rows[j][1] // workspace before private
-		}
-		return rows[i][3] < rows[j][3]
-	})
+	// Keep server position order within each visibility.
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i][1] > rows[j][1] })
 	cli.PrintTable(os.Stdout, []string{"ID", "VISIBILITY", "TYPE", "PATH", "REVISION", "UPDATED"}, rows)
 	return nil
 }
@@ -507,6 +504,51 @@ func runDocSearch(cmd *cobra.Command, args []string) error {
 		rows = append(rows, []string{strVal(doc, "id"), vis, strVal(doc, "title"), updated, match})
 	}
 	cli.PrintTable(os.Stdout, []string{"ID", "VISIBILITY", "TITLE", "UPDATED", "MATCH"}, rows)
+	return nil
+}
+
+var docReorderCmd = &cobra.Command{
+	Use:   "reorder <id> [id...]",
+	Short: "Put sibling docs or folders first in the given order",
+	Long:  "List full IDs from doc list in the desired order. The items must share a parent and scope. Omitted siblings follow in their current order. Use move to change parents.",
+	Args:  cobra.RangeArgs(1, 2000),
+	RunE:  runDocReorder,
+}
+
+func runDocReorder(cmd *cobra.Command, ids []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	tree, err := fetchDocTree(ctx, client, "all")
+	if err != nil {
+		return err
+	}
+	kind, parentKey, items := "doc", "folder_id", tree.Docs
+	if folders, _ := cmd.Flags().GetBool("folders"); folders {
+		kind, parentKey, items = "folder", "parent_id", tree.Folders
+	}
+	byID := make(map[string]map[string]any, len(items))
+	for _, item := range items {
+		byID[strVal(item, "id")] = item
+	}
+	first := byID[ids[0]]
+	for _, id := range ids {
+		item := byID[id]
+		if item == nil {
+			return fmt.Errorf("expected distinct visible %s IDs from doc list: %q", kind, id)
+		}
+		delete(byID, id)
+		if item[parentKey] != first[parentKey] || item["visibility"] != first["visibility"] || item["project_id"] != first["project_id"] {
+			return fmt.Errorf("reorder requires siblings in the same folder and scope")
+		}
+	}
+	body := map[string]any{"kind": kind, "ordered_ids": ids, "parent_id": first[parentKey], "visibility": first["visibility"], "project_id": first["project_id"], "siblings_only": true}
+	if err := client.PostJSON(ctx, "/api/docs/reorder", body, nil); err != nil {
+		return fmt.Errorf("reorder %s list: %w", kind, err)
+	}
 	return nil
 }
 
@@ -999,12 +1041,8 @@ func runDocFolderList(cmd *cobra.Command, _ []string) error {
 		}
 		rows = append(rows, []string{id, vis, paths[id] + "/", updated})
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i][1] != rows[j][1] {
-			return rows[i][1] > rows[j][1]
-		}
-		return rows[i][2] < rows[j][2]
-	})
+	// Keep server position order within each visibility.
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i][1] > rows[j][1] })
 	cli.PrintTable(os.Stdout, []string{"ID", "VISIBILITY", "PATH", "UPDATED"}, rows)
 	return nil
 }
