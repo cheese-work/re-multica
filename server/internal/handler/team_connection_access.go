@@ -16,14 +16,18 @@ import (
 func (h *Handler) teamAccess(ctx context.Context, member db.Member) (enabled bool, revision int64, err error) {
 	err = h.DB.QueryRow(ctx, `SELECT COALESCE(g.enabled,false), COALESCE(g.revision,0)
 FROM member m LEFT JOIN team_connection_access g ON g.member_id=m.id
-WHERE m.id=$1 AND m.workspace_id=$2 AND m.user_id=$3 AND m.role=$4`, member.ID, member.WorkspaceID, member.UserID, member.Role).Scan(&enabled, &revision)
+WHERE m.id=$1 AND m.workspace_id=$2 AND m.user_id=$3`, member.ID, member.WorkspaceID, member.UserID).Scan(&enabled, &revision)
 	return
 }
 
 // Use only for team connections. Project mapping also requires project management.
 func (h *Handler) canManageTeamConnection(ctx context.Context, member db.Member) bool {
-	enabled, _, err := h.teamAccess(ctx, member)
-	return err == nil && capability.Can(member.Role, capability.AppConnectionManage, capability.Resource{Visible: true, TeamConnectionGranted: enabled})
+	current, err := h.Queries.GetMember(ctx, member.ID)
+	if err != nil || current.WorkspaceID != member.WorkspaceID || current.UserID != member.UserID {
+		return false
+	}
+	enabled, _, err := h.teamAccess(ctx, current)
+	return err == nil && capability.Can(current.Role, capability.AppConnectionManage, capability.Resource{Visible: true, TeamConnectionGranted: enabled})
 }
 
 func (h *Handler) teamConnectionActor(w http.ResponseWriter, r *http.Request) (db.Member, bool) {
@@ -38,6 +42,12 @@ func (h *Handler) teamConnectionActor(w http.ResponseWriter, r *http.Request) (d
 	return member, true
 }
 
+// Only offer the setting when it can change the target's access.
+func teamGrantTarget(target db.Member) bool {
+	return !capability.Can(target.Role, capability.AppConnectionManage, capability.Resource{Visible: true}) &&
+		capability.Can(target.Role, capability.AppConnectionManage, capability.Resource{Visible: true, TeamConnectionGranted: true})
+}
+
 func (h *Handler) TeamConnectionAccess(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	owner, workspace, _, ok := h.appsMember(w, r)
@@ -46,7 +56,7 @@ func (h *Handler) TeamConnectionAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	token, _ := sessionTokenFromRequest(r)
 	sid := auth.SessionIDFromToken(token)
-	if !middleware.IsPrimaryLoginSession(ctx) || sid == "" || !capability.Can(owner.Role, capability.RoleManage, capability.Resource{Visible: true}) {
+	if !middleware.IsPrimaryLoginSession(ctx) || sid == "" || !capability.Can(owner.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true}) {
 		writeError(w, 403, "a signed-in workspace owner is required")
 		return
 	}
@@ -55,7 +65,7 @@ func (h *Handler) TeamConnectionAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target, err := h.Queries.GetMember(ctx, id)
-	if err != nil || target.WorkspaceID != workspace || !capability.TeamConnectionEligible(target.Role) {
+	if err != nil || target.WorkspaceID != workspace || !teamGrantTarget(target) {
 		writeError(w, 404, "member not found")
 		return
 	}
@@ -108,12 +118,12 @@ func (h *Handler) TeamConnectionAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current, err := q.GetMemberForUpdate(ctx, owner.ID)
-	if err != nil || current.UserID != owner.UserID || current.WorkspaceID != workspace || !capability.Can(current.Role, capability.RoleManage, capability.Resource{Visible: true}) {
+	if err != nil || current.UserID != owner.UserID || current.WorkspaceID != workspace || !capability.Can(current.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true}) {
 		writeError(w, 403, "owner required")
 		return
 	}
 	fresh, err := q.GetMemberForUpdate(ctx, id)
-	if err != nil || fresh.WorkspaceID != workspace || fresh.UserID != target.UserID || !capability.TeamConnectionEligible(fresh.Role) {
+	if err != nil || fresh.WorkspaceID != workspace || fresh.UserID != target.UserID || !teamGrantTarget(fresh) {
 		writeError(w, 409, "member changed")
 		return
 	}
