@@ -282,7 +282,7 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Keep the requester's name without an `@`: a mention would email them on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
-		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside the workspace GitHub App scope are blocked. Use a workspace connector or hand the operation to a person.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthManagedRelay:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) so shell PATH changes cannot bypass the managed bot token.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthCustomEnv:
