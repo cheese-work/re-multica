@@ -103,6 +103,8 @@ const (
 	// the server leave out the workflow brief's lines that override those
 	// rules; an older daemon still states them, so it keeps getting them.
 	DaemonCapabilityWorkflowStatusRulesV1 = "workflow-status-rules-v1"
+	// Codex difficulty routing needs daemon-side session affinity and fallback.
+	DaemonCapabilityCodexDifficultyRoutingV1 = "codex-difficulty-routing-v1"
 	// DaemonCapabilityWorkflowStatusMapV1 advertises that the daemon's
 	// runtime brief states the status-map rules for an issue whose claim
 	// carries a status-map workflow brief (MUL-9913). Without it the server

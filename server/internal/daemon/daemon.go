@@ -7179,8 +7179,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// goroutine. Both claude.go and codex.go populate result.Usage even when
 	// runCtx is cancelled, so dropping this on the cancelled path silently
 	// under-reports billing.
-	if len(result.Usage) > 0 {
-		if usageErr := d.client.ReportTaskUsage(finalCtx, task.ID, result.Usage); usageErr != nil {
+	if len(result.Usage) > 0 || result.RoutedModelFellBack {
+		if usageErr := d.client.ReportTaskUsage(finalCtx, task.ID, result.Usage, result.RoutedModelFellBack); usageErr != nil {
 			taskLog.Warn("report task usage failed", "error", usageErr)
 		}
 	}
@@ -11640,6 +11640,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
 		Model:                      model,
+		RoutedModelFallback:        task.RoutedModelFallback,
+		CodexDifficultyRouting:     task.CodexDifficultyRouting,
 		ThreadName:                 deriveTaskThreadName(task),
 		Timeout:                    d.cfg.AgentTimeout,
 		SemanticInactivityTimeout:  d.cfg.CodexSemanticInactivityTimeout,
@@ -12055,6 +12057,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Convert agent usage map to task usage entries. Same conversion the live
 	// flush above uses, so both reports write the same rows.
 	usageEntries := taskUsageEntries(provider, result.Usage)
+	defer func() { taskResult.RoutedModelFellBack = result.RoutedModelFellBack }()
 
 	// MUL-5305: withhold a Codex session whose rollout never reached the per-issue
 	// store, for ANY terminal state — including `completed`, since a completed

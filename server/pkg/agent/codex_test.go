@@ -2963,6 +2963,9 @@ func TestCodexStartOrResumeThreadResumesPriorThread(t *testing.T) {
 				if params["excludeTurns"] != true {
 					t.Errorf("excludeTurns = %v, want true to avoid replaying unbounded history over stdout", params["excludeTurns"])
 				}
+				if _, ok := params["model"]; ok {
+					t.Error("resume must keep the existing session model")
+				}
 				if _, ok := params["history"]; ok {
 					t.Error("resume must load persisted history, not override it")
 				}
@@ -2973,7 +2976,7 @@ func TestCodexStartOrResumeThreadResumesPriorThread(t *testing.T) {
 
 	threadID, resumed, err := c.startOrResumeThread(
 		context.Background(),
-		ExecOptions{Cwd: "/work", ResumeSessionID: "thr_prior"},
+		ExecOptions{Cwd: "/work", ResumeSessionID: "thr_prior", Model: "gpt-6.2-sol", CodexDifficultyRouting: true},
 		slog.Default(),
 	)
 	if err != nil {
@@ -8220,5 +8223,50 @@ func TestCodexUnfinishedBackgroundWork(t *testing.T) {
 	}})
 	if !c.hasUnfinishedBackgroundWork() {
 		t.Fatal("a completed subagent turn does not prove its commands exited")
+	}
+}
+
+func TestCodexExecuteRoutedModelFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	for _, tt := range []struct {
+		name, rejection string
+		fallback        bool
+	}{
+		{"model unavailable", "model gpt-6.3-astra not found", true},
+		{"provider policy refusal", "cyber_policy: request blocked by policy", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeFakeCodexAppServer(t, `
+read -r line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r line
+read -r line
+case "$line" in
+  *gpt-6.3-astra*)
+    echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"`+tt.rejection+`"}}'
+    ;;
+  *gpt-6.2-sol*)
+    echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"sol-thread"}}}'
+    read -r line
+    echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+    echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"sol-thread","turn":{"id":"sol-turn"}}}'
+    echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"sol-thread","item":{"type":"agentMessage","id":"msg-1","text":"Ran on Sol"}}}'
+    echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"sol-thread","turn":{"id":"sol-turn","status":"completed"}}}'
+    ;;
+esac
+`)
+			result, _ := executeFakeCodexCollectingMessages(t, path, ExecOptions{
+				Model: "gpt-6.3-astra", RoutedModelFallback: "gpt-6.2-sol", Timeout: 10 * time.Second,
+			}, 12*time.Second)
+			if tt.fallback {
+				if !result.RoutedModelFellBack || result.Status != "completed" || result.SessionID != "sol-thread" {
+					t.Fatalf("expected completed fallback to Sol: %+v", result)
+				}
+			} else if result.RoutedModelFellBack || result.Status != "failed" {
+				t.Fatalf("provider policy refusal must be terminal: %+v", result)
+			}
+		})
 	}
 }

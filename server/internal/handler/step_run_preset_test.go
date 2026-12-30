@@ -72,7 +72,7 @@ func claimStep(t *testing.T, fx squadBriefingClaimFixture, status string) *Agent
 	t.Helper()
 	updateIssueForTest(t, fx.IssueID, map[string]any{"status": status}).Want(http.StatusOK)
 	claim := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+fx.RuntimeID+"/tasks/claim", nil), "runtimeId", fx.RuntimeID)
-	claim.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityWorkflowStatusRulesV1)
+	claim.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityWorkflowStatusRulesV1+","+protocol.DaemonCapabilityCodexDifficultyRoutingV1)
 	var resp struct {
 		Task *AgentTaskResponse `json:"task"`
 	}

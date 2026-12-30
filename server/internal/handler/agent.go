@@ -423,9 +423,13 @@ type AgentTaskResponse struct {
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	observeDifficulty         func(context.Context, *AgentTaskResponse) error
+	codexDifficultySupported  bool
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
+
+	RoutedModelFallback    string `json:"routed_model_fallback,omitempty"`
+	CodexDifficultyRouting bool   `json:"codex_difficulty_routing,omitempty"`
 
 	ModelConnection          bool                   `json:"model_connection,omitempty"`
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`

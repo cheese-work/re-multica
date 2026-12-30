@@ -1056,6 +1056,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.CacheAlarmJob(taskSvc.CheckRuntimeCache)); err != nil {
 		slog.Error("scheduler: register prompt cache alarm", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.DifficultyModelCheckJob(h.CheckDifficultyModels)); err != nil {
+		slog.Error("scheduler: register difficulty model check", "error", err)
+	}
 	// MUL-12400: expires queued tasks whose runtime is gone; the scan reads every
 	// long-queued task, so one replica runs each bucket.
 	if err := schedulerMgr.Register(scheduler.QueuedTaskExpiryJob(func(ctx context.Context) (int, error) {

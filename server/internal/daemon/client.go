@@ -233,6 +233,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityCheckoutKeepsWorkV1,
 		protocol.DaemonCapabilityJoinedWakeupsV1,
 		protocol.DaemonCapabilityWorkflowStatusRulesV1,
+		protocol.DaemonCapabilityCodexDifficultyRoutingV1,
 		protocol.DaemonCapabilityWorkflowStatusMapV1,
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
@@ -799,13 +800,14 @@ func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, outp
 	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", taskID), body, nil, schedule)
 }
 
-func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []TaskUsageEntry) error {
-	if len(usage) == 0 {
+func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []TaskUsageEntry, routedModelFellBack bool) error {
+	if len(usage) == 0 && !routedModelFellBack {
 		return nil
 	}
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/usage", taskID), map[string]any{
-		"usage": usage,
-	}, nil)
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/usage", taskID), struct {
+		Usage               []TaskUsageEntry `json:"usage"`
+		RoutedModelFellBack bool             `json:"routed_model_fell_back,omitempty"`
+	}{usage, routedModelFellBack}, nil)
 }
 
 // ReportTaskUsageSnapshot posts the same rows mid-run, as a cumulative snapshot

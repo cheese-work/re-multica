@@ -41,6 +41,12 @@ type ExecOptions struct {
 	EnableTaskSupplement bool
 	Cwd                  string
 	Model                string
+
+	// Codex routing delegates unavailable-model fallback and session affinity
+	// to the backend that has native evidence of both.
+	RoutedModelFallback    string
+	CodexDifficultyRouting bool
+
 	// PiSkillPaths contains only the SKILL.md files written for this task by
 	// the daemon. Pi loads them explicitly without trusting other project files.
 	PiSkillPaths []string
@@ -458,6 +464,8 @@ type Result struct {
 	// its model catalog, and that the process tree was reaped afterwards.
 	// Like codexInitializeRetrySafe it is not part of the public contract.
 	codexStartupRefreshRetrySafe bool
+	codexModelRejectedBeforeWork bool
+	RoutedModelFellBack          bool
 }
 
 // Config configures a Backend instance.

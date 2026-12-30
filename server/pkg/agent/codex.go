@@ -1100,7 +1100,7 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				var err error
 				session, err = b.executeOnce(ctx, prompt, attemptOpts, attempt)
 				if err != nil {
-					resCh <- Result{Status: "failed", Error: err.Error()}
+					resCh <- Result{Status: "failed", Error: err.Error(), RoutedModelFellBack: attemptOpts.Model != opts.Model}
 					return
 				}
 				sessionMu.Lock()
@@ -1147,8 +1147,12 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				resCh <- Result{Status: "failed", Error: "codex attempt closed without result"}
 				return
 			}
+			result.RoutedModelFellBack = attemptOpts.Model != opts.Model
 			retryReason := ""
 			switch {
+			case holdingPins && opts.ResumeSessionID == "" && opts.RoutedModelFallback != "" && result.codexModelRejectedBeforeWork:
+				retryReason = "routed_model_unavailable"
+				attemptOpts.Model = opts.RoutedModelFallback
 			case result.codexInitializeRetrySafe:
 				retryReason = "initialize"
 			case result.codexStartupRefreshRetrySafe:
@@ -1180,7 +1184,7 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 					attemptOpts.ResumeExpected = true
 				}
 			}
-			b.cfg.Logger.Warn("codex retry scheduled", "reason", retryReason, "attempt", attempt, "next_attempt", attempt+1, "backoff", backoff.String())
+			b.cfg.Logger.Warn("codex retry scheduled", "reason", retryReason, "attempt", attempt, "next_attempt", attempt+1, "backoff", backoff.String(), "next_model", attemptOpts.Model)
 			select {
 			case <-ctx.Done():
 				flushHeldPins()
@@ -1628,10 +1632,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					)
 				}
 				resCh <- Result{
-					Status:         finalStatus,
-					Error:          finalError,
-					DurationMs:     time.Since(startTime).Milliseconds(),
-					ResumeRejected: isCodexResumeOverflow(opts, err),
+					Status:                       finalStatus,
+					Error:                        finalError,
+					DurationMs:                   time.Since(startTime).Milliseconds(),
+					ResumeRejected:               isCodexResumeOverflow(opts, err),
+					codexModelRejectedBeforeWork: cleanupConfirmed && codexModelUnavailable(err.Error()),
 				}
 				return
 			}
@@ -1737,10 +1742,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				case aborted := <-turnDone:
 					finishTurn(aborted)
 				default:
-					closeProc() // flush os/exec stderr goroutine before sampling Tail
+					cleanupConfirmed := closeProc() // flush os/exec stderr goroutine before sampling Tail
 					finalStatus = "failed"
 					finalError = withAgentStderr(fmt.Sprintf("codex turn/start failed: %v", err), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart)))
-					resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
+					resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(),
+						codexModelRejectedBeforeWork: cleanupConfirmed && !c.turnMayHaveModelWork && codexModelUnavailable(err.Error())}
 					return
 				}
 			}
@@ -2081,7 +2087,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// Scan the per-task session JSONL for either missing value. Session usage
 		// is only a fallback, so it must never replace a JSON-RPC usage sample.
 		taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
-		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u)
+		usageModel := opts.Model
+		if opts.CodexDifficultyRouting {
+			// The rollout records the model used for this turn. A requested
+			// model alone can't verify a route or detect a provider fallback.
+			usageModel = ""
+		}
+		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, usageModel, u)
 		var quotaRefusedModel string
 		if attempt == 1 && finalStatus == "failed" && len(usageMap) == 0 && finalOutput == "" && c.quotaRefusedBeforeWork.Load() {
 			quotaRefusedModel = opts.Model
@@ -2101,6 +2113,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			Parked:                       parked,
 			ContextCompacted:             c.contextCompacted.Load(),
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
+			codexModelRejectedBeforeWork: cleanupConfirmed && len(usageMap) == 0 && finalOutput == "" && c.modelRejectedBeforeWork.Load(),
 		}
 	}()
 
@@ -2111,6 +2124,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		return c.getThreadID() != "" && c.activeTurnID() != ""
 	}
 	return &Session{SleepActivity: sleep.snapshot, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
+}
+
+func codexModelUnavailable(message string) bool {
+	lower := strings.ToLower(message)
+	return !taskfailure.ProviderSafetyRefusal(message) && strings.Contains(lower, "model") &&
+		(taskfailure.Classify(message) == taskfailure.ReasonAgentModelNotFoundOrUnavailable ||
+			strings.Contains(lower, "model is not available") || strings.Contains(lower, "model is unavailable"))
 }
 
 func supplementCodexTurn(ctx context.Context, c *codexClient, instruction string) error {
@@ -2220,6 +2240,9 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 		// session was created with, even when the user has flipped the
 		// agent's thinking_level since. See MUL-2339 — Elon flagged that
 		// resume must honour the live config, not the stored one.
+		if opts.CodexDifficultyRouting {
+			delete(resumeParams, "model")
+		}
 		applyCodexReasoningEffort(resumeParams, opts.ThinkingLevel)
 		applyCodexServiceTier(resumeParams, opts.ServiceTier)
 		c.threadSetupMethod = "thread/resume"
@@ -2860,10 +2883,11 @@ type codexClient struct {
 	turnCompleted        bool
 	// The stdout reader tracks the current turn and publishes the refusal
 	// only when it receives the terminal notification.
-	turnQuotaRefused       bool
-	turnMayHaveModelWork   bool
-	quotaRefusedBeforeWork atomic.Bool
-	contextCompacted       atomic.Bool
+	turnQuotaRefused        bool
+	turnMayHaveModelWork    bool
+	quotaRefusedBeforeWork  atomic.Bool
+	modelRejectedBeforeWork atomic.Bool
+	contextCompacted        atomic.Bool
 
 	usageMu sync.Mutex
 	usage   TokenUsage // accumulated from turn events
@@ -4253,6 +4277,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 			}
 		}
 		c.quotaRefusedBeforeWork.Store(status == "failed" && c.turnQuotaRefused && !c.turnMayHaveModelWork)
+		c.modelRejectedBeforeWork.Store(status == "failed" && !c.turnMayHaveModelWork && codexModelUnavailable(c.getTurnError()))
 
 		// Some cancellation and transport-failure paths do not emit an
 		// item/completed snapshot. Flush the aggregate of every complete delta

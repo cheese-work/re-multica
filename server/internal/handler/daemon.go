@@ -4606,6 +4606,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		resp.codexDifficultySupported = requestHasClientCapability(r, protocol.DaemonCapabilityCodexDifficultyRoutingV1)
 		resp.observeDifficulty = func(ctx context.Context, delivered *AgentTaskResponse) error {
 			return h.recordDifficultyRouting(ctx, task, issue, agent, runtime, delivered)
 		}
@@ -6828,7 +6829,8 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// the per-run cache-ratio log stay on the terminal report: summing each
 		// cumulative snapshot into RecordLLMUsage would bill the same tokens
 		// once per flush.
-		Snapshot bool `json:"snapshot"`
+		Snapshot            bool `json:"snapshot"`
+		RoutedModelFellBack bool `json:"routed_model_fell_back"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -6923,8 +6925,8 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !req.Snapshot && updated {
-		if err := h.recordDifficultyCost(r.Context(), task, req.Usage); err != nil {
+	if !req.Snapshot && (updated || req.RoutedModelFellBack) {
+		if err := h.recordDifficultyUsage(r.Context(), task, req.Usage, req.RoutedModelFellBack); err != nil {
 			slog.Warn("observe difficulty cost", "task_id", taskID, "error", err)
 		}
 	}

@@ -5,7 +5,9 @@ import (
 	"math"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/runpreset"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -207,9 +209,9 @@ func TestDifficultyRoutingClaudeRetryAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testHandler.recordDifficultyCost(t.Context(), queued, []TaskUsagePayload{
+	if err := testHandler.recordDifficultyUsage(t.Context(), queued, []TaskUsagePayload{
 		{Provider: "hermes", Model: sonnet, InputTokens: 1_000, OutputTokens: 500, CacheReadTokens: 2_000, CacheWriteTokens: 100},
-	}); err != nil {
+	}, false); err != nil {
 		t.Fatal(err)
 	}
 	var delta float64
@@ -296,9 +298,9 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := testHandler.recordDifficultyCost(t.Context(), queued, []TaskUsagePayload{
+				if err := testHandler.recordDifficultyUsage(t.Context(), queued, []TaskUsagePayload{
 					{Provider: "hermes", Model: actual, InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000, CacheWriteTokens: 100},
-				}); err != nil {
+				}, false); err != nil {
 					t.Fatal(err)
 				}
 				var delta float64
@@ -310,5 +312,125 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDifficultyRoutingCodexCandidate(t *testing.T) {
+	for _, scenario := range []struct {
+		name, provider, model, title, want string
+	}{
+		{"hard", "codex", "gpt-6.2-sol", "Fix a migration", "gpt-6.3-astra"},
+		{"same route", "codex", "oai/gpt-6.2-sol", "Fix a deadlock", "oai/gpt-6.3-astra"},
+		{"medium", "codex", "gpt-6.2-sol", "Add a command", ""},
+		{"easy", "codex", "gpt-6.2-sol", "Fix a README typo", ""},
+		{"non-Codex reviewer", "claude", "claude-sonnet-5-6", "Review a migration", ""},
+		{"different model lab", "codex", "claude-sonnet-5-6", "Review a migration", ""},
+		{"already Astra", "codex", "gpt-6.3-astra", "Fix a deadlock", ""},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			work, _ := runpreset.Difficulty(scenario.title, "", "", false)
+			if got := difficultyCodexCandidate(scenario.provider, scenario.model, work); got != scenario.want {
+				t.Fatalf("candidate = %q, want %q", got, scenario.want)
+			}
+		})
+	}
+}
+
+func TestDifficultyRoutingAstraClaim(t *testing.T) {
+	const sol = "gpt-6.2-sol"
+	const astra = "gpt-6.3-astra"
+	for _, tt := range []struct {
+		name, title, provider, want, reason string
+		enabled, catalog                    bool
+	}{
+		{"hard", "Fix a deadlock", "codex", astra, "astra_selected", true, true},
+		{"easy", "README typo", "codex", sol, "configured_preset", true, true},
+		{"medium", "Add a command", "codex", sol, "configured_preset", true, true},
+		{"off", "Fix a deadlock", "codex", sol, "astra_switch_off", false, true},
+		{"catalog missing Astra", "Fix a deadlock", "codex", sol, "astra_unavailable", true, false},
+		{"review stays Anthropic", "Review a migration", "claude", "claude-sonnet-5-6", "preset_lab_mismatch", true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			models := []string{sol}
+			if tt.catalog {
+				models = append(models, astra)
+			}
+			fx := newStepPresetFixture(t, tt.name, map[string]string{"in_progress": ""}, sol, sol, astra, models...)
+			base := sol
+			if tt.provider == "claude" {
+				base = "claude-sonnet-5-6"
+			}
+			dbfx.Exec(t, `UPDATE agent SET model=$2, thinking_level='high' WHERE id=$1`, fx.AgentID, base)
+			dbfx.Exec(t, `UPDATE agent_runtime SET provider=$2 WHERE id=$1`, fx.RuntimeID, tt.provider)
+			dbfx.Exec(t, `UPDATE issue SET title=$2 WHERE id=$1`, fx.IssueID, tt.title)
+			dbfx.Exec(t, `UPDATE workspace SET settings=settings || jsonb_build_object('difficulty_astra',$2::boolean) WHERE id=$1`, testWorkspaceID, tt.enabled)
+			t.Cleanup(func() {
+				dbfx.Exec(t, `UPDATE workspace SET settings=settings-'difficulty_astra' WHERE id=$1`, testWorkspaceID)
+			})
+			task := claimStep(t, fx, "in_progress")
+			if task == nil || task.Agent == nil {
+				t.Fatal("missing task")
+			}
+			if task.Agent.Model != tt.want {
+				t.Fatalf("launch model = %q, want %q", task.Agent.Model, tt.want)
+			}
+			var reason string
+			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'reason' FROM agent_task_queue WHERE id=$1`, task.ID).Scan(&reason)
+			if reason != tt.reason {
+				t.Fatalf("routing reason = %q, want %q", reason, tt.reason)
+			}
+			if tt.want != astra {
+				if task.RoutedModelFallback != "" {
+					t.Fatalf("unexpected fallback %q", task.RoutedModelFallback)
+				}
+				return
+			}
+			if task.RoutedModelFallback != sol {
+				t.Fatalf("fallback model = %q, want Sol", task.RoutedModelFallback)
+			}
+			id, _ := util.ParseUUID(task.ID)
+			queued, err := testHandler.Queries.GetAgentTask(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := testHandler.recordDifficultyUsage(t.Context(), queued, []TaskUsagePayload{
+				{Provider: "codex", Model: sol, InputTokens: 1_000},
+			}, true); err != nil {
+				t.Fatal(err)
+			}
+			var model string
+			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'reason', context->'difficulty_routing'->>'actual_model'
+				FROM agent_task_queue WHERE id=$1`, task.ID).Scan(&reason, &model)
+			if reason != "astra_rejected" || model != sol {
+				t.Fatalf("fallback routing: reason=%q model=%q", reason, model)
+			}
+		})
+	}
+}
+
+func TestDifficultyRoutingHourlyCheck(t *testing.T) {
+	at := time.Date(2042, 3, 1, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		difficulty, reason, model string
+	}{
+		{"hard", "astra_selected", "gpt-6.2-sol"},
+		{"medium", "preset_not_configured", "gpt-6.3-astra"},
+		{"hard", "astra_selected", "gpt-6.3-astra"},
+		{"hard", "astra_rejected", "gpt-6.2-sol"},
+		{"easy", "session_affinity", "gpt-6.3-astra"},
+	} {
+		fx := newStepPresetFixture(t, tc.difficulty+" "+tc.reason+" "+tc.model, map[string]string{"in_progress": ""}, "gpt-small", "gpt-normal", "gpt-large", "gpt-normal")
+		task := claimStep(t, fx, "in_progress")
+		if task == nil {
+			t.Fatal("missing claim")
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET completed_at=$2, context=jsonb_set(context,'{difficulty_routing}',
+			jsonb_build_object('astra_enabled',true,'difficulty',$3::text,'reason',$4::text))
+			WHERE id=$1`, task.ID, at.Add(-time.Minute), tc.difficulty, tc.reason)
+		dbfx.Exec(t, `INSERT INTO task_usage (task_id,provider,model,input_tokens) VALUES ($1,'codex',$2,100)`, task.ID, tc.model)
+	}
+	count, err := testHandler.CheckDifficultyModels(t.Context(), at)
+	if err != nil || count != 2 {
+		t.Fatalf("model check reported %d anomalies, want 2: %v", count, err)
 	}
 }

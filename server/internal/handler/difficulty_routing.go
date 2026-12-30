@@ -15,7 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
-// recordDifficultyRouting observes only: it never modifies the launch response.
+// recordDifficultyRouting records the decision before applying any override.
 // A retry inherits context, so the immutable key is scoped to this task ID.
 func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent, runtime db.AgentRuntime, resp *AgentTaskResponse) error {
 	if resp.Agent == nil {
@@ -23,12 +23,23 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	}
 	var previous struct {
 		Routing struct {
-			Run string `json:"run"`
+			Run         string `json:"run"`
+			Dispatch    string `json:"dispatch"`
+			Astra       bool   `json:"astra_enabled"`
+			Applied     bool   `json:"applied"`
+			ActualModel string `json:"actual_model"`
+			Fallback    string `json:"fallback_model"`
 		} `json:"difficulty_routing"`
 	}
 	_ = json.Unmarshal(task.Context, &previous)
 	id := uuidToString(task.ID)
-	if previous.Routing.Run == id {
+	dispatch := task.DispatchedAt.Time.UTC().Format(time.RFC3339Nano)
+	prior := previous.Routing
+	if prior.Run == id && (prior.Dispatch == "" || prior.Dispatch == dispatch) {
+		resp.CodexDifficultyRouting = prior.Astra && resp.codexDifficultySupported
+		if resp.CodexDifficultyRouting && prior.Applied {
+			resp.Agent.Model, resp.RoutedModelFallback = prior.ActualModel, prior.Fallback
+		}
 		return nil
 	}
 	ws, err := h.Queries.GetWorkspace(ctx, issue.WorkspaceID)
@@ -37,6 +48,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	}
 	var settings struct {
 		Policies map[string]json.RawMessage `json:"run_presets"`
+		Astra    bool                       `json:"difficulty_astra"`
 	}
 	_ = json.Unmarshal(ws.Settings, &settings)
 	var pin runpreset.Tier
@@ -106,26 +118,64 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 			proposed.Model, reason = claudeTierModel(actual.Model, family, models)
 		}
 	}
-	if resumed {
+	candidate := difficultyCodexCandidate(runtime.Provider, actual.Model, work)
+	codex := runtime.Provider == "codex" && resp.stepPreset == nil
+	apply := false
+	switch {
+	case resumed:
 		proposed, reason = actual, "session_affinity"
+	case codex && candidate != "":
+		proposed.Model, tier, reason = candidate, runpreset.Deep, "astra_switch_off"
+		if settings.Astra && !resp.codexDifficultySupported {
+			reason = "daemon_unsupported"
+		} else if settings.Astra {
+			reason = "astra_unavailable"
+			if len(models) == 0 {
+				h.revalidateModelCatalog(ctx, actual.Runtime)
+			}
+			if catalogSupports(models)(candidate, resp.Agent.ThinkingLevel) == "" {
+				apply, reason = true, "astra_selected"
+			}
+		}
 	}
 	difficulty := map[runpreset.Work]string{runpreset.Routine: "easy", runpreset.Standard: "medium", runpreset.Protected: "hard"}[work]
 	log := map[string]any{
-		"run": id, "difficulty": difficulty, "rule": rule, "reason": reason,
+		"run": id, "dispatch": dispatch, "difficulty": difficulty, "rule": rule, "reason": reason,
 		"actual_model": actual.Model, "actual_lab": actual.Lab,
 		"proposed_model": proposed.Model, "proposed_lab": proposed.Lab, "proposed_family": family, "proposed_tier": tier,
-		"applied": false, "usd_difference": nil, "usd_reason": "token_and_price_evidence_missing",
+		"applied": apply, "usd_difference": nil, "usd_reason": "token_and_price_evidence_missing",
+		"astra_enabled": settings.Astra && codex && resp.codexDifficultySupported, "runtime_provider": runtime.Provider,
 		"observed_at": time.Now().UTC(), "quota_reason": "account_binding_missing",
+	}
+	if apply {
+		log["actual_model"], log["fallback_model"] = candidate, actual.Model
 	}
 	raw, err := json.Marshal(log)
 	if err != nil {
 		return err
 	}
-	_, err = h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=jsonb_set(COALESCE(context,'{}'::jsonb),'{difficulty_routing}',$2::jsonb) WHERE id=$1 AND agent_id=$3 AND runtime_id=$5 AND dispatched_at=$6 AND status='dispatched' AND (context->'difficulty_routing'->>'run' IS DISTINCT FROM $4)`, task.ID, raw, agent.ID, id, task.RuntimeID, task.DispatchedAt)
+	tag, err := h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=jsonb_set(COALESCE(context,'{}'::jsonb),'{difficulty_routing}',$2::jsonb) WHERE id=$1 AND agent_id=$3 AND runtime_id=$5 AND dispatched_at=$6 AND status='dispatched' AND (context->'difficulty_routing'->>'run' IS DISTINCT FROM $4 OR context->'difficulty_routing'->>'dispatch' <> $7)`, task.ID, raw, agent.ID, id, task.RuntimeID, task.DispatchedAt, dispatch)
 	if err != nil {
 		return fmt.Errorf("record difficulty routing: %w", err)
 	}
+	if tag.RowsAffected() == 1 {
+		resp.CodexDifficultyRouting = settings.Astra && codex && resp.codexDifficultySupported
+		if apply {
+			resp.RoutedModelFallback = actual.Model
+			resp.Agent.Model = candidate
+		}
+	}
 	return nil
+}
+
+func difficultyCodexCandidate(provider, model string, work runpreset.Work) string {
+	const astra = "gpt-6.3-astra"
+	routeEnd := strings.LastIndexAny(model, ":/") + 1
+	base := model[routeEnd:]
+	if provider != "codex" || base == "" || base == astra || work != runpreset.Protected || !sameLabTier(base, provider, astra) {
+		return ""
+	}
+	return model[:routeEnd] + astra
 }
 
 func claudeFamily(model string) string {
@@ -190,12 +240,13 @@ func difficultyCostDelta(actual, proposed string, usage []TaskUsagePayload) (*fl
 	return &delta, "same_tokens_list_rates"
 }
 
-func (h *Handler) recordDifficultyCost(ctx context.Context, task db.AgentTaskQueue, usage []TaskUsagePayload) error {
+func (h *Handler) recordDifficultyUsage(ctx context.Context, task db.AgentTaskQueue, usage []TaskUsagePayload, fellBack bool) error {
 	var observation struct {
 		Routing struct {
 			Run      string `json:"run"`
 			Actual   string `json:"actual_model"`
 			Proposed string `json:"proposed_model"`
+			Fallback string `json:"fallback_model"`
 		} `json:"difficulty_routing"`
 	}
 	if json.Unmarshal(task.Context, &observation) != nil {
@@ -205,10 +256,22 @@ func (h *Handler) recordDifficultyCost(ctx context.Context, task db.AgentTaskQue
 	if routing.Run != uuidToString(task.ID) {
 		return nil
 	}
-	delta, reason := difficultyCostDelta(routing.Actual, routing.Proposed, usage)
-	_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue
-		SET context = jsonb_set(context, '{difficulty_routing}', context->'difficulty_routing'
-			|| jsonb_build_object('usd_difference', $2::float8, 'usd_reason', $3::text))
-		WHERE id=$1 AND context->'difficulty_routing'->>'run'=$4`, task.ID, delta, reason, routing.Run)
+	patch := map[string]any{}
+	if fellBack && routing.Fallback != "" {
+		routing.Actual = routing.Fallback
+		patch["actual_model"] = routing.Actual
+		patch["applied"] = false
+		patch["reason"] = "astra_rejected"
+	}
+	if len(usage) != 0 {
+		patch["usd_difference"], patch["usd_reason"] = difficultyCostDelta(routing.Actual, routing.Proposed, usage)
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	_, err = h.DB.Exec(ctx, `UPDATE agent_task_queue
+		SET context = jsonb_set(context, '{difficulty_routing}', context->'difficulty_routing' || $2::jsonb)
+		WHERE id=$1 AND context->'difficulty_routing'->>'run'=$3 AND dispatched_at=$4`, task.ID, raw, routing.Run, task.DispatchedAt)
 	return err
 }
