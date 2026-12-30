@@ -90,24 +90,34 @@ func (c *apiClient) GetCurrentUser(ctx context.Context) (DiscordUser, error) {
 
 const discordDM = 1
 
-func (c *apiClient) getChannelType(ctx context.Context, channelID string) (int, error) {
+type discordChannelInfo struct {
+	Type       int           `json:"type"`
+	Recipients []DiscordUser `json:"recipients"`
+}
+
+func (c *apiClient) getChannel(ctx context.Context, channelID string) (discordChannelInfo, error) {
+	var channel discordChannelInfo
 	if channelID == "" {
-		return 0, errors.New("discord: missing channel id")
+		return channel, errors.New("discord: missing channel id")
 	}
-	var out struct {
-		Type int `json:"type"`
-	}
-	err := c.call(ctx, http.MethodGet, "/channels/"+url.PathEscape(channelID), nil, &out)
-	return out.Type, err
+	err := c.call(ctx, http.MethodGet, "/channels/"+url.PathEscape(channelID), nil, &channel)
+	return channel, err
 }
 
 // SendMessage posts a plain-text message into a channel and returns its id.
 // replyTo, when set, sends the message as a reply to that message id.
 func (c *apiClient) SendMessage(ctx context.Context, channelID, content, replyTo string) (string, error) {
+	return c.sendMessage(ctx, channelID, content, replyTo, false)
+}
+
+func (c *apiClient) sendMessage(ctx context.Context, channelID, content, replyTo string, suppressEmbeds bool) (string, error) {
 	if channelID == "" {
 		return "", errors.New("discord: send message without channel id")
 	}
 	body := map[string]any{"content": content, "allowed_mentions": map[string]any{"parse": []string{}}}
+	if suppressEmbeds {
+		body["flags"] = 1 << 2 // Discord SUPPRESS_EMBEDS
+	}
 	if replyTo != "" {
 		body["message_reference"] = map[string]any{"message_id": replyTo, "fail_if_not_exists": false}
 	}
