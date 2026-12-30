@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -58,14 +59,18 @@ func recordProviderRefusal(ctx context.Context, q *db.Queries, task db.AgentTask
 	if err != nil || sent {
 		return err
 	}
-	owners, err := q.ListProviderRefusalNoticeOwners(ctx, ws.ID)
+	members, err := q.ListMembers(ctx, ws.ID)
 	if err != nil {
 		return err
 	}
-	for _, owner := range owners {
+	for _, recipient := range members {
+		if !capability.Can(recipient.Role, capability.InboxSecurityRead, capability.Resource{Visible: true}) {
+			continue
+		}
 		_, _, err := inbox.Deliver(ctx, q, pending, inbox.Notification{IgnorePreferences: true, Params: db.CreateInboxItemParams{
-			ID: dbid.NewV7(), WorkspaceID: ws.ID, RecipientType: "member", RecipientID: owner,
-			Type: "task_failed", Severity: "attention", Title: "Provider safety refusals",
+			ID: dbid.NewV7(), WorkspaceID: ws.ID, RecipientID: recipient.UserID,
+			RecipientType: "member",
+			Type:          "task_failed", Severity: "attention", Title: "Provider safety refusals",
 			Body:      pgtype.Text{String: fmt.Sprintf("Providers refused %d runs in this workspace in the last 24 hours.", count), Valid: true},
 			ActorType: pgtype.Text{String: "system", Valid: true}, Details: []byte(`{"provider_safety_refusal":true}`),
 		}})

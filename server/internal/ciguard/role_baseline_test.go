@@ -139,7 +139,8 @@ var roleDataLines = map[string]string{
 AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
 AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
 	// This is the inbox recipient discriminator, which is separate from its grants.
-	"server/cmd/server/read_volume_inbox.go": `RecipientType: "member",`,
+	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
