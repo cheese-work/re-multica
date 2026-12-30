@@ -1237,6 +1237,7 @@
     "unrecorded_other": "{{count}} with no recorded use"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}} was full. Run moved to {{to}}.",
     "link": "View timeline",
     "open_issue": "Open {{issue}}",
     "this_run": "This run",
