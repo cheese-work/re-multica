@@ -28,11 +28,11 @@ type repoAddReceipt struct {
 	Continuation repoAddContinuation `json:"continuation"`
 }
 
-// GetRepoAddReceipt recovers a committed approval after a lost response. It
+// GetConfigApprovalReceipt recovers a committed approval after a lost response. It
 // uses current source access and also works when new approvals are disabled.
-func (h *Handler) GetRepoAddReceipt(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	member, _, ok := h.repoApprovalOwner(w, r)
+	member, _, ok := h.configApprovalOwner(w, r)
 	if !ok {
 		return
 	}
@@ -41,7 +41,7 @@ func (h *Handler) GetRepoAddReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	proposal, err := h.Queries.GetRepoAddApproval(ctx, db.GetRepoAddApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
+	proposal, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
 	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "repository approval receipt not found")
 		return
@@ -54,8 +54,12 @@ func (h *Handler) GetRepoAddReceipt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "repository approval receipt not found")
 		return
 	}
-	task, ok := reviewRepoAddSource(w, r, h.Queries, h.DB, proposal, member, false, "repository approval receipt not found")
+	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "repository approval receipt not found")
 	if !ok {
+		return
+	}
+	if proposal.Operation.String == agentTaskCapOperation {
+		writeAgentTaskCapReceipt(w, proposal)
 		return
 	}
 	var stored []workspaceRepoRef
