@@ -35,8 +35,6 @@ type Card struct {
 	Question agentquestion.Payload
 }
 
-const Revised Reason = "revised"
-
 var ErrReview = errors.New("outbound review unavailable")
 
 func digest(d Draft) []byte {
@@ -125,12 +123,9 @@ func (r *Reviews) Decide(ctx context.Context, t db.AgentTaskQueue, row db.Channe
 	if !ok || !middleware.IsPrimaryLoginSession(ctx) || p.AgentID != "" || p.TaskID != "" || !id.Valid || row.ReviewID != id || row.ApprovedAt.Valid {
 		return Card{}, ErrReview
 	}
-	actor, err := util.ParseUUID(p.UserID)
-	if err != nil {
-		return Card{}, ErrReview
-	}
+	actor, actorErr := util.ParseUUID(p.UserID)
 	ws, err := util.ParseUUID(d.Target.Workspace)
-	if err != nil {
+	if actorErr != nil || err != nil {
 		return Card{}, ErrReview
 	}
 	tx, err := r.Pool.Begin(ctx)
