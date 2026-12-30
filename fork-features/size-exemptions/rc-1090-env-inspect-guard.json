@@ -1,4 +1,0 @@
-{
-  "lines": 110,
-  "repayment": "RC-1090 refuses a container inspect that would print environment values in task runs. Repay through upstream adoption of an equivalent guard and removal of this one, or equivalent production deletions."
-}

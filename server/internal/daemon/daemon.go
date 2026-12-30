@@ -36,6 +36,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -10930,6 +10931,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	transcriptEnv := sanitizeAgentEnv(agentEnvOverrides)
 	var managedConfig string
 	if started.ModelConnection {
+		if task.Agent == nil || !modelconnection.SupportsModel(task.Agent.Model) {
+			return TaskResult{}, errors.New("the workspace connection requires Claude Sonnet 5.6 or Opus 5.6 as the agent model")
+		}
 		if !slices.Contains(taskCapabilities, modelLeaseCapability) {
 			return TaskResult{}, errors.New("managed Claude requires a supported built-in CLI, HTTPS and a host without Claude managed policies")
 		}
@@ -11502,9 +11506,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if model == "" {
 		model = entry.Model
-	}
-	if managedConfig != "" {
-		model = managedClaudeModel
 	}
 	if provider == "codex" && env.CodexHome != "" {
 		var customEnv map[string]string
