@@ -421,7 +421,9 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
-	ProviderWaitReason string `json:"provider_wait_reason,omitempty"`
+	ProviderWaitReason         string `json:"provider_wait_reason,omitempty"`
+	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
+
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	observeDifficulty         func(context.Context, *AgentTaskResponse) error
@@ -1048,6 +1050,8 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		handoffNote = t.HandoffNote.String
 	}
 	return AgentTaskResponse{
+		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
+
 		// Task-scoped provenance must not transfer through copied retry context.
 		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
 		ReassignedToTaskID: func() string {

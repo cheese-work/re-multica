@@ -1191,6 +1191,7 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}} 已满，运行已移至 {{to}}。",
     "link": "查看时间线",
     "open_issue": "打开 {{issue}}",
     "this_run": "本次运行",

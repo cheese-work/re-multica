@@ -197,3 +197,20 @@ func TestProviderLimitPolicyInterleaving(t *testing.T) {
 		t.Fatal("policy writer must wait for admission", err)
 	}
 }
+
+func TestProviderLimitSpilledRun(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	id := f.queue("queued", nil)
+	if err := f.svc.ObserveRuntimeCapacity(t.Context(), capacitySpillReports(f)); err != nil {
+		t.Fatal(err)
+	}
+	f.limit("claude", "stop", f.now.Add(time.Hour))
+	if got := f.claimOn(1); got != "" {
+		t.Fatalf("spilled task claimed during stop: %s", got)
+	}
+	f.limit("claude", "normal", f.now.Add(time.Hour))
+	if got := f.claimOn(1); got != id {
+		t.Fatalf("expected %s after release, got %s", id, got)
+	}
+}
