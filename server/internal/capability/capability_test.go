@@ -47,9 +47,10 @@ func TestBuiltInParity(t *testing.T) {
 		"delivery.reconcile":    "OA",
 		"run_preset.manage.any": "OA",
 
-		"workspace.read": "OAMG", "workspace.update": "OA", "workspace.delete": "O",
 		"github.read_grant.manage": "O",
-		"member.read":              "OAMG", "member.invite": "OA", "member.manage": "OA", "role.manage": "O",
+		"workspace.config.approve": "O",
+		"workspace.read":           "OAMG", "workspace.update": "OA", "workspace.delete": "O",
+		"member.read": "OAMG", "member.invite": "OA", "member.manage": "OA", "role.manage": "O",
 		"project.read": "OAMG", "project.create": "OAM", "project.access.manage": "OA", "project.recover": "O",
 		"issue.read": "OAMG", "issue.create": "OAM", "issue.update": "OAM", "issue.delete.any": "OA",
 		"comment.create": "OAMG", "comment.moderate": "OA",

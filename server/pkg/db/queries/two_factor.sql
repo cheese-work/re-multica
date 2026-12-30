@@ -237,11 +237,12 @@ WHERE user_id = $1;
 
 -- name: CreatePasskeyCeremony :one
 -- user_id is NULL for a direct_sign_in ceremony, and only for that one.
-INSERT INTO user_passkey_ceremony (user_id, purpose, login_token_hash, session, expires_at)
+INSERT INTO user_passkey_ceremony (user_id, purpose, login_token_hash, confirmation_binding, session, expires_at)
 VALUES (
     sqlc.narg(user_id),
     sqlc.arg(purpose),
     sqlc.narg(login_token_hash),
+    sqlc.narg(confirmation_binding),
     sqlc.arg(session),
     now() + make_interval(secs => sqlc.arg(ttl_seconds)::double precision)
 )
@@ -256,6 +257,7 @@ WHERE id = sqlc.arg(id)
   AND user_id = sqlc.arg(user_id)
   AND purpose = sqlc.arg(purpose)
   AND login_token_hash IS NOT DISTINCT FROM sqlc.narg(login_token_hash)
+  AND confirmation_binding IS NOT DISTINCT FROM sqlc.narg(confirmation_binding)
   AND expires_at > now()
 RETURNING *;
 
@@ -277,7 +279,8 @@ WHERE user_id = sqlc.arg(user_id)
   AND (
     expires_at <= now()
     OR (purpose = sqlc.arg(purpose)
-        AND login_token_hash IS NOT DISTINCT FROM sqlc.narg(login_token_hash))
+        AND login_token_hash IS NOT DISTINCT FROM sqlc.narg(login_token_hash)
+        AND confirmation_binding IS NOT DISTINCT FROM sqlc.narg(confirmation_binding))
   );
 
 -- name: DeletePasskeyCeremoniesByPurpose :exec

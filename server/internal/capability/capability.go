@@ -8,6 +8,8 @@ import "strings"
 type Capability string
 
 const (
+	WorkspaceConfigApprove Capability = "workspace.config.approve"
+
 	WorkspaceReadFull    Capability = "workspace.read.full"
 	ProjectReadWorkspace Capability = "project.read.workspace"
 	MCPLogWrite          Capability = "mcp.log.write"
@@ -113,6 +115,8 @@ type definition struct {
 type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	WorkspaceConfigApprove: {"O", false},
+
 	WorkspaceReadFull:    {"OAM", true},
 	ProjectReadWorkspace: {"OAM", true},
 	MCPLogWrite:          {"OAM", true},
