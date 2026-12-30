@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -48,7 +49,7 @@ func (h *Handler) GetProjectAccessMap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var target pgtype.UUID
-	canViewAs := projectaccess.IsManagerRole(viewer.Role)
+	canViewAs := capability.Can(viewer.Role, capability.ProjectAccessManage, capability.Resource{Visible: true, Listed: true})
 	if raw := r.URL.Query().Get("view_as"); raw != "" {
 		if !canViewAs {
 			writeError(w, http.StatusForbidden, "only workspace owners and admins can preview access")
