@@ -304,6 +304,15 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 			wait = class
 		}
 	}
+	report, err := h.checkReleaseCandidates(ctx, issue, d.Target)
+	if report != "" && h.noteReleaseCandidate(ctx, issue, report) != nil {
+		return
+	}
+	if err != nil {
+		slog.Warn("pr auto-complete: release candidate gate refused transition", "issue_id", uuidToString(issueID), "err", err)
+		return
+	}
+	ctx = context.WithValue(ctx, releaseCandidatesContextKey{}, report != "")
 	h.moveIssueFromPullRequests(ctx, nil, ws, issue, d, wait)
 }
 
@@ -341,6 +350,16 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, tx pgx.Tx, ws d
 		defer tx.Rollback(ctx)
 	}
 	qtx := h.Queries.WithTx(tx)
+	if ctx.Value(releaseCandidatesContextKey{}) == true {
+		// The membership used for the RC decision must survive the write.
+		if _, err := qtx.LockIssueByIDForUpdate(ctx, issueID); err != nil {
+			return
+		}
+		prs, err := qtx.ListIssueLinkedPullRequestStates(ctx, issueID)
+		if err != nil || !samePullRequests(d.PRs, prs) {
+			return
+		}
+	}
 	updated, err := qtx.MoveIssueFromPullRequests(ctx, db.MoveIssueFromPullRequestsParams{
 		ID:             issue.ID,
 		WorkspaceID:    issue.WorkspaceID,

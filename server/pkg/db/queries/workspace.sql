@@ -74,6 +74,7 @@ UPDATE workspace SET
     context = COALESCE(sqlc.narg('context'), context),
     settings = CASE WHEN settings->'github_read_grants' IS NULL
                          AND sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+                         AND sqlc.narg('runtime_capacity_spill_enabled')::bool IS NULL
                          AND sqlc.narg('transition_evidence_gate')::jsonb IS NULL
         THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
         ELSE COALESCE(CASE WHEN settings->'github_read_grants' IS NULL
@@ -84,6 +85,8 @@ UPDATE workspace SET
                 ELSE jsonb_build_object('github_read_grants', settings->'github_read_grants') END
             || CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_observe', sqlc.narg('runtime_capacity_spill_observe')::bool) END
+            || CASE WHEN sqlc.narg('runtime_capacity_spill_enabled')::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_enabled', sqlc.narg('runtime_capacity_spill_enabled')::bool) END
             || CASE WHEN sqlc.narg('transition_evidence_gate')::jsonb IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('transition_evidence_gate',
                     COALESCE(NULLIF((CASE WHEN settings->'github_read_grants' IS NULL

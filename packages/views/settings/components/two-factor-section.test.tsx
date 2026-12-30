@@ -913,6 +913,16 @@ describe("TwoFactorSection", () => {
         expect(await screen.findByText("7 unused")).toBeInTheDocument();
       });
 
+      it("names the address for replacing passkeys registered elsewhere", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue({
+          ...onAuthenticatorOnly,
+          passkey_replacement_host: "app.example.test",
+        });
+        renderSection();
+        expect(await screen.findByText(/registered for another address/i)).toHaveTextContent("app.example.test");
+        expect(screen.getByRole("button", { name: "Add passkey" })).toBeInTheDocument();
+      });
+
       it("shows the page host when the browser rejects passkey setup for this address", async () => {
         vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
         vi.mocked(createPasskey).mockRejectedValueOnce(

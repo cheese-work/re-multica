@@ -500,6 +500,7 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 type UpdateWorkspaceRequest struct {
 	TransitionEvidenceGate      *transitiongate.Switch `json:"transition_evidence_gate"`
+	RuntimeCapacitySpillEnabled *bool                  `json:"runtime_capacity_spill_enabled"`
 	RuntimeCapacitySpillObserve *bool                  `json:"runtime_capacity_spill_observe"`
 	Name                        *string                `json:"name"`
 	Description                 *string                `json:"description"`
@@ -582,6 +583,9 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.TransitionEvidenceGate, _ = json.Marshal(gate)
+	}
+	if req.RuntimeCapacitySpillEnabled != nil {
+		params.RuntimeCapacitySpillEnabled = pgtype.Bool{Bool: *req.RuntimeCapacitySpillEnabled, Valid: true}
 	}
 	if req.RuntimeCapacitySpillObserve != nil {
 		params.RuntimeCapacitySpillObserve = pgtype.Bool{Bool: *req.RuntimeCapacitySpillObserve, Valid: true}

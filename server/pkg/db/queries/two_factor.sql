@@ -303,3 +303,6 @@ WHERE user_id IS NULL
 -- name: DeletePasskeyCeremoniesByUser :exec
 DELETE FROM user_passkey_ceremony
 WHERE user_id = $1;
+
+-- name: HasPasskeysForAnotherRP :one
+SELECT EXISTS (SELECT 1 FROM user_passkey WHERE user_id = $1 AND rp_id <> $2);
