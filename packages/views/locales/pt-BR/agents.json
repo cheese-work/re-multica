@@ -455,6 +455,7 @@
     "runtime_search_placeholder": "Buscar máquinas...",
     "runtime_no_results": "Nenhuma máquina encontrada",
     "runtime_group_online": "{{online}}/{{total}} online",
+    "host_runtime_group_online": "{{online}}/{{total}} runtimes online",
     "duplicate_copy_suffix": " (Cópia)",
     "squad_join_failed_toast": "O agente \"{{name}}\" foi criado, mas não conseguiu entrar no squad: {{error}}. Você pode adicioná-lo manualmente em Membros.",
     "instructions": {
@@ -1253,6 +1254,8 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "runtime_order": {
+    "move_up": "Mover {{name}} para cima",
+    "move_down": "Mover {{name}} para baixo",
     "place": {
       "moved": "Movido para cá a partir de {{from}}.",
       "next": "Próxima reserva: {{name}}",

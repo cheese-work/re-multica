@@ -7578,12 +7578,11 @@ func (h *Handler) GetActiveTaskForIssue(w http.ResponseWriter, r *http.Request) 
 		for i := range resp {
 			resp[i] = guestTaskView(resp[i])
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"tasks": resp})
-		return
+	} else {
+		// Same issue-facing attribution surface as ListTasksByIssue — hydrate names.
+		h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 	}
-	// Same issue-facing attribution surface as ListTasksByIssue — hydrate names.
-	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
-
+	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": resp})
 }
 
@@ -7633,6 +7632,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	// Keep this issue-scoped surface consistent with the list endpoints so a
 	// cancelled row keeps its resolved "on behalf of" name in the UI.
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
