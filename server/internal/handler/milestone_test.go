@@ -32,12 +32,12 @@ func TestMilestoneLinkedBases(t *testing.T) {
 }
 func TestMilestoneStart(t *testing.T) {
 	names := []string{"SA004 1.3.0", "SA004 1.4.0"}
-	err := requireMilestone(nil, names)
+	err := requireMilestone(nil, names, "in_progress")
 	if err == nil || !strings.Contains(err.Error(), "SA004 1.3.0") || !strings.Contains(err.Error(), "SA004 1.4.0") {
 		t.Fatal(err)
 	}
 	for _, v := range []string{"No release", names[0]} {
-		if err := requireMilestone([]string{v}, names); err != nil {
+		if err := requireMilestone([]string{v}, names, "in_progress"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -92,6 +92,14 @@ func TestMilestoneWorkflow(t *testing.T) {
 		t.Fatal(res.Body.String())
 	}
 	wantGateRefusal(t, res, "milestone_required")
+	agent := dbfx.Agent(t, "milestone worker", dbfx.Runtime(t, "milestone runtime"))
+	queued := dbfx.Issue(t, "queued", testutil.Cols{"project_id": project, "status": "backlog", "assignee_type": "agent", "assignee_id": agent})
+	refused := updateIssueForTest(t, queued, map[string]any{"status": "todo"})
+	wantGateRefusal(t, refused, "milestone_required")
+	if !strings.Contains(refused.Body.String(), `"target_status":"todo"`) || !strings.Contains(refused.Body.String(), "SA004 1.3.0, SA004 1.4.0, No release") {
+		t.Fatal(refused.Body.String())
+	}
+	wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"assignee_type": "agent", "assignee_id": agent}), "milestone_required")
 	var first string
 	pr := mergedPRForDeployTest(t, issue, app, "sa004-vpn", 17)
 	set := func(name string) {

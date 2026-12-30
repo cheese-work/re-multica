@@ -30,11 +30,11 @@ func milestoneNames(repo string, bases []string) []string {
 	return slices.Compact(names)
 }
 
-func requireMilestone(selected, names []string) error {
+func requireMilestone(selected, names []string, status string) error {
 	if slices.Equal(selected, []string{"No release"}) || len(selected) > 0 && !slices.ContainsFunc(selected, func(s string) bool { return !slices.Contains(names, s) }) {
 		return nil
 	}
-	return &transitiongate.Rejection{Code: "milestone_required", Status: "in_progress", Reason: "Set Milestone before starting work. Choose " + strings.Join(append(names, "No release"), ", ") + ".", Hint: "Use No release for CI or research."}
+	return &transitiongate.Rejection{Status: status, Code: "milestone_required", Reason: "Set Milestone before starting work. Choose " + strings.Join(append(names, "No release"), ", ") + ".", Hint: "Use No release for CI or research."}
 }
 
 func (h *Handler) MilestoneRepo(ctx context.Context, ws, project pgtype.UUID) (string, string, error) {
@@ -50,16 +50,14 @@ func (h *Handler) MilestoneRepo(ctx context.Context, ws, project pgtype.UUID) (s
 	if len(repos) == 0 {
 		return "", "", errors.New("app scope unavailable")
 	}
-	for _, repo := range repos {
-		if strings.EqualFold(repo, p.Title) {
-			return org, repo, nil
-		}
+	if i := slices.IndexFunc(repos, func(repo string) bool { return strings.EqualFold(repo, p.Title) }); i >= 0 {
+		return org, repos[i], nil
 	}
 	return "", "", nil
 }
 
 // Serialize option creation per workspace. Never adopt a user's property of the same name.
-func (h *Handler) milestoneCatalog(ctx context.Context, ws pgtype.UUID, names []string) (db.IssueProperty, error) {
+func (h *Handler) milestoneCatalog(ctx context.Context, ws pgtype.UUID, names []string, status string) (db.IssueProperty, error) {
 	var def db.IssueProperty
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
@@ -71,7 +69,7 @@ func (h *Handler) milestoneCatalog(ctx context.Context, ws pgtype.UUID, names []
  ON CONFLICT (workspace_id,lower(name)) DO UPDATE SET name=issue_property.name
  WHERE issue_property.id=excluded.id AND issue_property.name=excluded.name AND issue_property.type=excluded.type AND issue_property.archived_at IS NULL RETURNING id, config`, ws, uuid.NewSHA1(uuid.UUID(ws.Bytes), []byte("issue-property:milestone"))).Scan(&def.ID, &def.Config)
 	if errors.Is(err, pgx.ErrNoRows) || isUniqueViolation(err) {
-		return def, &transitiongate.Rejection{Code: "milestone_unavailable", Status: "in_progress", Reason: "Ask a workspace admin to restore the original Milestone property and rename any conflicting property."}
+		return def, &transitiongate.Rejection{Status: status, Code: "milestone_unavailable", Reason: "Ask a workspace admin to restore the original Milestone property and rename any conflicting property."}
 	}
 	if err != nil {
 		return def, err
@@ -96,10 +94,10 @@ func (h *Handler) milestoneCatalog(ctx context.Context, ws pgtype.UUID, names []
 	return def, err
 }
 
-func (h *Handler) startMilestone(ctx context.Context, ws, project pgtype.UUID, properties []byte, id pgtype.UUID) error {
+func (h *Handler) startMilestone(ctx context.Context, ws, project pgtype.UUID, properties []byte, id pgtype.UUID, status string) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	org, repo, bases, def, err := h.milestoneContext(ctx, ws, project, id)
+	org, repo, bases, def, err := h.milestoneContext(ctx, ws, project, id, status)
 	if repo == "" || err != nil {
 		return err
 	}
@@ -110,7 +108,7 @@ func (h *Handler) startMilestone(ctx context.Context, ws, project pgtype.UUID, p
 			selected = append(selected, o.Name)
 		}
 	}
-	if requireMilestone(selected, milestoneNames(repo, bases)) == nil {
+	if requireMilestone(selected, milestoneNames(repo, bases), status) == nil {
 		return nil
 	}
 	installs, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, ws)
@@ -120,19 +118,19 @@ func (h *Handler) startMilestone(ctx context.Context, ws, project pgtype.UUID, p
 	var refs []struct{ Ref string }
 	i := slices.IndexFunc(installs, func(inst db.GithubInstallation) bool { return strings.EqualFold(inst.AccountLogin, org) })
 	if i < 0 || h.PRRefresh == nil || !h.PRRefresh.Client().Enabled() || h.PRRefresh.Client().GetFreshJSON(ctx, installs[i].InstallationID, "/repos/"+org+"/"+repo+"/git/matching-refs/heads/release/", &refs) != nil {
-		return &transitiongate.Rejection{Code: "milestone_unavailable", Status: "in_progress", Reason: "Cannot list release branches. Retry or choose No release for CI or research."}
+		return &transitiongate.Rejection{Status: status, Code: "milestone_unavailable", Reason: "Cannot list release branches. Retry or choose No release for CI or research."}
 	}
 	for _, r := range refs {
 		bases = append(bases, strings.TrimPrefix(r.Ref, "refs/heads/"))
 	}
 	names := milestoneNames(repo, bases)
-	if _, err = h.milestoneCatalog(ctx, ws, names); err != nil {
+	if _, err = h.milestoneCatalog(ctx, ws, names, status); err != nil {
 		return err
 	}
-	return requireMilestone(selected, names)
+	return requireMilestone(selected, names, status)
 }
 
-func (h *Handler) milestoneContext(ctx context.Context, ws, project, id pgtype.UUID) (org, repo string, bases []string, def db.IssueProperty, err error) {
+func (h *Handler) milestoneContext(ctx context.Context, ws, project, id pgtype.UUID, status string) (org, repo string, bases []string, def db.IssueProperty, err error) {
 	org, repo, err = h.MilestoneRepo(ctx, ws, project)
 	if repo == "" || err != nil {
 		return
@@ -148,7 +146,7 @@ func (h *Handler) milestoneContext(ctx context.Context, ws, project, id pgtype.U
 			}
 		}
 	}
-	def, err = h.milestoneCatalog(ctx, ws, milestoneNames(repo, bases))
+	def, err = h.milestoneCatalog(ctx, ws, milestoneNames(repo, bases), status)
 	return
 }
 
@@ -160,12 +158,12 @@ func (h *Handler) syncMilestonePR(ctx context.Context, pr db.GithubPullRequest, 
 	if err != nil {
 		return
 	}
-	for id := range touched {
-		if !slices.Contains(ids, id) {
+	for _, id := range ids {
+		if _, exists := touched[id]; !exists {
 			h.syncMilestone(ctx, id)
 		}
 	}
-	for _, id := range ids {
+	for id := range touched {
 		h.syncMilestone(ctx, id)
 	}
 }
@@ -181,7 +179,7 @@ func (h *Handler) ApplyMilestone(ctx context.Context, id pgtype.UUID) error {
 	if err != nil {
 		return err
 	}
-	_, repo, bases, def, err := h.milestoneContext(ctx, issue.WorkspaceID, issue.ProjectID, id)
+	_, repo, bases, def, err := h.milestoneContext(ctx, issue.WorkspaceID, issue.ProjectID, id, issue.Status)
 	if repo == "" || err != nil {
 		return err
 	}

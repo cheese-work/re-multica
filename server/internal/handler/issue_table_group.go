@@ -382,12 +382,8 @@ END, ''))`,
 			propertyType:  property.Type,
 			activeOptions: map[string]struct{}{},
 		}
-		switch property.Type {
-		case "select", "multi_select":
-			if property.Type == "multi_select" && property.Name != "Milestone" {
-				writeIssueTableUnsupportedGroup(w, "property_type_unsupported", "This property type cannot be used for grouping.")
-				return resolvedIssueTableGroup{}, false
-			}
+		switch {
+		case property.Type == "select" || property.Type == "multi_select" && property.Name == "Milestone":
 			config := parsePropertyConfig(property.Config)
 			resolved.activeOptionOrder = make([]string, 0, len(config.Options))
 			for _, option := range config.Options {
@@ -404,7 +400,7 @@ END, ''))`,
   WHEN jsonb_typeof(i.properties -> %s) = 'string' THEN 'unavailable:' || (i.properties ->> %s)
   ELSE 'unavailable:'
 END`, quotedKey, quotedKey, quotedKey, quotedKey, quotedKey, quotedKey)
-		case "checkbox":
+		case property.Type == "checkbox":
 			resolved.groupExpr = fmt.Sprintf(`CASE
   WHEN NOT (i.properties ? %s) THEN 'unset:'
   WHEN jsonb_typeof(i.properties -> %s) = 'boolean' THEN 'value:' || (i.properties ->> %s)
