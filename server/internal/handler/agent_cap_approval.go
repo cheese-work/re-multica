@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,7 +30,11 @@ func canProposeAgentCap(ctx context.Context, q *db.Queries, target db.Agent, ori
 }
 
 func agentTaskCapRevision(agent db.Agent) string {
-	return sha256Hex(agent.UpdatedAt.Time.UTC().Format(time.RFC3339Nano))
+	// Run reconciliation changes updated_at without changing cap configuration.
+	fields, _ := json.Marshal([]any{
+		uuidToString(agent.ID), uuidToString(agent.OwnerID), uuidToString(agent.RuntimeID), agent.MaxConcurrentTasks,
+	})
+	return sha256Hex(string(fields))
 }
 
 func checkAgentTaskCap(w http.ResponseWriter, r *http.Request, q *db.Queries, p db.AgentConfigProposal, agent db.Agent, task db.AgentTaskQueue, generation string) (agentTaskCapChange, bool) {

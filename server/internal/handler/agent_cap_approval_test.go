@@ -20,6 +20,15 @@ func TestAgentCapPasskeyApproval(t *testing.T) {
 			t.Setenv("MULTICA_CONFIG_WRITE_MODE", mode)
 			t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "cap-approval-test")
 			f := newProposalFixture(t)
+			targetRun := dbfx.Task(t, f.targetID, testutil.Cols{"status": "running", "issue_id": f.issueID, "runtime_id": f.codexRuntime})
+			reconcileTarget := func(want string) {
+				t.Helper()
+				agent, err := testHandler.Queries.RefreshAgentStatusFromTasks(t.Context(), parseUUID(f.targetID))
+				if err != nil || agent.Status != want {
+					t.Fatalf("reconcile target run: status = %q, err = %v, want %q", agent.Status, err, want)
+				}
+			}
+			reconcileTarget("working")
 			capOfAgent := func() int32 {
 				t.Helper()
 				var cap int32
@@ -63,13 +72,23 @@ func TestAgentCapPasskeyApproval(t *testing.T) {
 			if capOfAgent() != before {
 				t.Fatal("a challenge for another proposal changed the cap")
 			}
+			var otherCeremony passkeyCeremony
+			call(testHandler.BeginConfigApproval, http.MethodPost, other, nil).Want(http.StatusOK).JSON(&otherCeremony)
+			otherProof := map[string]any{"ceremony": otherCeremony.Ceremony, "credential": key.get(t, otherCeremony.Options)}
+			if _, err := testPool.Exec(t.Context(), `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, targetRun); err != nil {
+				t.Fatal(err)
+			}
+			reconcileTarget("idle")
 			call(testHandler.ApplyConfigApproval, http.MethodPost, created.ID, proof).Want(http.StatusOK)
 			if capOfAgent() != 7 {
 				t.Fatal("valid approval did not apply the stored cap")
 			}
 			call(testHandler.ApplyConfigApproval, http.MethodPost, created.ID, proof).Want(http.StatusConflict)
 			call(testHandler.BeginConfigApproval, http.MethodPost, other, nil).Want(http.StatusConflict)
-			call(testHandler.ApplyConfigApproval, http.MethodPost, other, proof).Want(http.StatusConflict)
+			call(testHandler.ApplyConfigApproval, http.MethodPost, other, otherProof).Want(http.StatusConflict)
+			if capOfAgent() != 7 {
+				t.Fatal("a stale approval overwrote the new cap")
+			}
 			call(testHandler.GetConfigApprovalReceipt, http.MethodGet, created.ID, nil).Want(http.StatusOK)
 			t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "")
 			got := call(testHandler.GetConfigApprovalReceipt, http.MethodGet, created.ID, nil).Want(http.StatusOK).Map()
