@@ -1244,11 +1244,10 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 	}
 	// A schedule or webhook fire is derived; a person's "run now" is not.
 	if err := admitWorkspaceRun(ctx, s.Queries, ap.WorkspaceID); err != nil {
-		reason, declined := AdmissionReason(err)
-		if !autopilotAttr.HumanAction || reason == dispatch.ReasonWorkspaceStopped {
-			if declined {
-				return &errDispatchSkipped{reason: formatAdmissionReason(ap, err.Error()), code: reason}
-			}
+		switch reason, declined := AdmissionReason(err); {
+		case reason == dispatch.ReasonWorkspaceStopped || (declined && !autopilotAttr.HumanAction):
+			return &errDispatchSkipped{reason: formatAdmissionReason(ap, err.Error()), code: reason}
+		case !autopilotAttr.HumanAction:
 			return err
 		}
 	}

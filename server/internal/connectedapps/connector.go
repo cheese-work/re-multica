@@ -136,11 +136,10 @@ func (c *Connector) get(ctx context.Context, path string, query url.Values, out 
 func (c *Connector) run(ctx context.Context, q Query, now time.Time) ([]Row, error) {
 	if c.stopState != nil {
 		workspaceID, _ := util.ParseUUID(c.WorkspaceID)
-		state, err := c.stopState(ctx, workspaceID)
-		if err != nil {
+		switch state, err := c.stopState(ctx, workspaceID); {
+		case err != nil:
 			return nil, errors.New("connector workspace is unavailable")
-		}
-		if state.Stopped {
+		case state.Stopped:
 			return nil, errConnectorStopped
 		}
 	}
