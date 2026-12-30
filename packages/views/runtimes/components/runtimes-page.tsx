@@ -594,7 +594,7 @@ export function RuntimesPage({
             rowMenu={(row) =>
               (row.kind === "machine" && !row.daemons) ||
               (row.kind === "qoder" && row.connection.configured) ? (
-                <RuntimeRowMenu row={row} members={members} />
+                <RuntimeRowMenu row={row} />
               ) : null
             }
             getRowTitle={(row) =>
@@ -911,10 +911,8 @@ function RuntimeNameCell({
 // get `null` from the `rowMenu` callback instead.
 function RuntimeRowMenu({
   row,
-  members,
 }: {
   row: Extract<RuntimeRow, { kind: "machine" | "qoder" }>;
-  members: MemberWithUser[];
 }) {
   const { t } = useT("runtimes");
   const { t: tCommon } = useT("common");
@@ -950,8 +948,7 @@ function RuntimeRowMenu({
   );
   const first = runtimes[0];
   const locator = daemonLocator(machine);
-  const canManage = members.some((m) => m.user_id === userId && (m.role === "owner" || m.role === "admin"));
-  const editable = runtimes.find((runtime) => canManage || runtime.owner_id === userId);
+  const editable = runtimes.find((runtime) => userId && runtime.owner_id === userId);
   const editableSlots = runtimes.find((runtime) => runtime.owner_id === userId && runtime.status === "online" && runtime.daemon_slots);
   const dialogTitle = row.daemon && first ? daemonLabel(first) : machine.title;
   return (
@@ -965,7 +962,7 @@ function RuntimeRowMenu({
           <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
-        {first?.daemon_id && !isDesktopShell() && (
+        {editable?.daemon_id && !isDesktopShell() && (
           <DropdownMenuItem onClick={() => setActionsOpen(true)}>
             {t(($) => $.sandbox.daemon_actions)}
           </DropdownMenuItem>
