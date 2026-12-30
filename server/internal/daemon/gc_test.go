@@ -3101,7 +3101,7 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 		Retained  map[string]int64 `json:"retained_bytes"`
 	}
 	for _, line := range strings.Split(logs.String(), "\n") {
-		if strings.Contains(line, `"msg":"gc: cycle complete"`) {
+		if strings.Contains(line, `"msg":"gc: retention"`) {
 			if err := json.Unmarshal([]byte(line), &cycle); err != nil {
 				t.Fatal(err)
 			}

@@ -111,6 +111,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 	stats := &gcStats{byPattern: map[string]int{}}
 	if !dryRun {
 		stats.retained = make(map[string]string)
+		defer d.logGCRetention(ctx, stats)
 	}
 	if rc != nil {
 		rc.stats = stats
@@ -255,30 +256,28 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 			}
 		}
 
-		free, _, freeKnown := d.diskSpace()
-		d.logger.Info("gc: cycle complete",
-			"cleaned", stats.cleaned,
-			"orphaned", stats.orphaned,
-			"skipped", stats.skipped,
-			"local_directories_retained", stats.localDirectoriesRetained,
-			"codex_homes_reclaimed", stats.codexHomesReclaimed,
-			"checkouts_reclaimed", stats.checkoutsReclaimed,
-			"artifact_dirs", stats.artifactDirs,
-			"artifact_removed", stats.artifactRemoved,
-			"codex_session_stores_reclaimed", stats.storesReclaimed,
-			"claude_orphan_sessions_reclaimed", stats.claudeSessionsReclaimed,
-			"hermes_memory_stores_reclaimed", stats.hermesMemoryStoresReclaimed,
-			"hermes_session_stores_reclaimed", stats.hermesSessionStoresReclaimed,
-			"repo_caches_reclaimed", stats.repoCachesReclaimed,
-			"task_temp_dirs_reclaimed", stats.taskTempDirsReclaimed,
-			"task_root_index_entries_reclaimed", stats.taskRootIndexEntriesReclaimed,
-			"go_cache_entries_reclaimed", stats.goCacheEntriesReclaimed,
-			"bytes_reclaimed", stats.bytesReclaimed,
-			"by_pattern", stats.byPattern,
-			"retained_bytes", stats.retainedBytes(ctx),
-			"free_bytes", free,
-			"free_bytes_known", freeKnown,
-		)
+		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 || stats.goCacheEntriesReclaimed > 0 {
+			d.logger.Info("gc: cycle complete",
+				"cleaned", stats.cleaned,
+				"orphaned", stats.orphaned,
+				"skipped", stats.skipped,
+				"local_directories_retained", stats.localDirectoriesRetained,
+				"codex_homes_reclaimed", stats.codexHomesReclaimed,
+				"checkouts_reclaimed", stats.checkoutsReclaimed,
+				"artifact_dirs", stats.artifactDirs,
+				"artifact_removed", stats.artifactRemoved,
+				"codex_session_stores_reclaimed", stats.storesReclaimed,
+				"claude_orphan_sessions_reclaimed", stats.claudeSessionsReclaimed,
+				"hermes_memory_stores_reclaimed", stats.hermesMemoryStoresReclaimed,
+				"hermes_session_stores_reclaimed", stats.hermesSessionStoresReclaimed,
+				"repo_caches_reclaimed", stats.repoCachesReclaimed,
+				"task_temp_dirs_reclaimed", stats.taskTempDirsReclaimed,
+				"task_root_index_entries_reclaimed", stats.taskRootIndexEntriesReclaimed,
+				"go_cache_entries_reclaimed", stats.goCacheEntriesReclaimed,
+				"bytes_reclaimed", stats.bytesReclaimed,
+				"by_pattern", stats.byPattern,
+			)
+		}
 	}
 	return stats.bytesReclaimed
 }

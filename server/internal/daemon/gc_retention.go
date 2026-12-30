@@ -26,6 +26,16 @@ func (s *gcStats) keepCheckout(checkout workdirCheckoutInfo) {
 	}
 }
 
+func (d *Daemon) logGCRetention(ctx context.Context, stats *gcStats) {
+	kept := stats.retainedBytes(ctx)
+	free, _, known := d.diskSpace()
+	d.logger.Info("gc: retention",
+		"retained_bytes", kept,
+		"free_bytes", free,
+		"free_bytes_known", known,
+	)
+}
+
 func (s *gcStats) retainedBytes(ctx context.Context) map[string]int64 {
 	totals := map[string]int64{
 		"active": 0, "nested_checkout": 0, "tracked": 0,
