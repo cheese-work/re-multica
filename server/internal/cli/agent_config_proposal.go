@@ -12,18 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const AgentProfileProposalOperation = "agent.profile.update.v1"
+
 // AgentConfigProposal is the body of POST /api/agents/{id}/config-proposals,
 // shared by `multica agent propose-update` and the task-local MCP tool
 // propose_agent_update so both submit the same proposal. A nil field keeps the
 // current value; "" clears a text field and an empty list clears custom_args.
 type AgentConfigProposal struct {
-	RuntimeID     *string   `json:"runtime_id,omitempty"`
-	Model         *string   `json:"model,omitempty"`
-	ThinkingLevel *string   `json:"thinking_level,omitempty"`
-	ServiceTier   *string   `json:"service_tier,omitempty"`
-	CustomArgs    *[]string `json:"custom_args,omitempty"`
-	Reason        string    `json:"reason"`
-	RequestKey    string    `json:"request_key,omitempty"`
+	RuntimeID            *string         `json:"runtime_id,omitempty"`
+	Model                *string         `json:"model,omitempty"`
+	ThinkingLevel        *string         `json:"thinking_level,omitempty"`
+	ServiceTier          *string         `json:"service_tier,omitempty"`
+	CustomArgs           *[]string       `json:"custom_args,omitempty"`
+	Operation            string          `json:"operation,omitempty"`
+	Description          *string         `json:"description,omitempty"`
+	ConversationStarters json.RawMessage `json:"conversation_starters,omitempty"`
+	Reason               string          `json:"reason"`
+	RequestKey           string          `json:"request_key,omitempty"`
 }
 
 // ProposeAgentUpdate records a pending proposal for the agent. The server binds

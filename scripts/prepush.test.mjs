@@ -55,6 +55,7 @@ test("database packages are reported and slow ones run only their changed tests"
     "server/cmd/multica/cmd_auth_test.go",
   ], "base");
   assert.deepEqual(result.skipped, ["internal/handler (needs a database)", "internal/daemon (slow, no changed test)",
+    "PR feature coverage (set PR_TITLE and PR_BODY to the planned PR text)",
     "Fork size (missing upstream/main; fetch the upstream main ref)"]);
   const slow = result.checks.find((check) => check.name === "Changed tests in cmd/multica");
   const run = new RegExp(slow.args[slow.args.indexOf("-run") + 1]);
@@ -115,4 +116,15 @@ test("fork size is reported locally for a feature without receipts", async (t) =
   const cli = spawnSync(process.execPath, ["scripts/prepush.mjs"], { cwd, env, encoding: "utf8" });
   assert.match(cli.stdout, /NOT-RUN Fork size \(missing upstream\/main/, cli.stderr);
   assert.doesNotMatch(cli.stdout, /PASS Fork size/);
+  put("scripts/check-fork-features.mjs", "");
+  commit(); git("update-ref", "refs/remotes/origin/main", "HEAD");
+  put("server/feature.go", "changed\n");
+  git("config", "url.file:///nonexistent-upstream-for-test.insteadOf", "https://github.com/multica-ai/multica.git");
+  const offline = spawnSync(process.execPath, ["scripts/prepush.mjs"], { cwd, encoding: "utf8", env: {
+    ...env, PR_TITLE: "", PR_BODY: "",
+  } });
+  assert.equal(offline.status, 1, offline.stderr);
+  assert.match(offline.stderr, /could not fetch upstream\/main/);
+  assert.match(offline.stdout, /PASS Fork entries/);
+  assert.match(offline.stdout, /NOT-RUN PR feature coverage .*PR_TITLE and PR_BODY/);
 });

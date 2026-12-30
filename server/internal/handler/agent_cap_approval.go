@@ -93,6 +93,15 @@ func (h *Handler) writeApprovedAgentSettings(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "failed to verify the agent settings update")
 		return target, false
 	}
+	if p.Operation.String == agentProfileOperation {
+		var saved agentProfileChange
+		actual, readErr := readAgentProfile(updated)
+		if json.Unmarshal(p.Changes, &saved) != nil || readErr != nil ||
+			actual.Description != saved.After.Description || !slices.Equal(actual.ConversationStarters, saved.After.ConversationStarters) {
+			writeError(w, http.StatusInternalServerError, "failed to verify the agent profile update")
+			return target, false
+		}
+	}
 	if settings.args != nil {
 		if args, err := h.agentCustomArgs(updated); err != nil || !slices.Equal(args, *settings.args) {
 			writeError(w, http.StatusInternalServerError, "failed to verify the agent argument update")
