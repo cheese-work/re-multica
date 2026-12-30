@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -2611,6 +2612,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
 	resp.AskGuardNotice = h.askGuardNotice(r, issue.WorkspaceID, authorType, req.Question, comment.Content)
+	resp.addCauseNotice(authorType)
 	resp.NoAgentRoute = unrouted && h.commentMissedAgent(r.Context(), issue, parentComment, authorType, authorID)
 	if !steer.empty() {
 		applyCommentSupplements(&resp, h.listCommentSupplements(r.Context(), issue.WorkspaceID, []pgtype.UUID{comment.ID})[uuidToString(comment.ID)])
@@ -4548,8 +4550,18 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// The broadcast above intentionally omits trigger_outcomes — it is the
 	// editor's private feedback, not shared timeline state (MUL-4525 §2).
 	resp.TriggerOutcomes = retriggerEditedComment()
+	resp.addCauseNotice(actorType)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// Only the writer gets the notice, after the shared event has been published.
+func (resp *CommentResponse) addCauseNotice(actor string) {
+	if actor == "agent" {
+		if notice := ciguard.CauseNotice(resp.Content); notice != "" {
+			resp.AskGuardNotice = strings.TrimSpace(resp.AskGuardNotice + "\n" + notice)
+		}
+	}
 }
 
 func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
