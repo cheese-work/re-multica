@@ -72,7 +72,7 @@ func (h *Handler) repositoryProjects(w http.ResponseWriter, r *http.Request, tx 
 	rows, err := tx.Query(ctx, `SELECT p.id::text,p.title,COALESCE(rr.resource_ref->>'url','')
  FROM project p LEFT JOIN project_resource rr ON rr.workspace_id=p.workspace_id
  AND rr.project_id=p.id AND rr.resource_type='github_repo'
- WHERE p.workspace_id=$1 AND (p.visibility='workspace' OR EXISTS (
+ WHERE p.workspace_id=$1 AND p.archived_at IS NULL AND (p.visibility='workspace' OR EXISTS (
  SELECT 1 FROM project_member m WHERE m.workspace_id=$1 AND m.project_id=p.id AND m.user_id=$2))
  ORDER BY p.id,rr.position`, ws, user)
 	if err != nil {

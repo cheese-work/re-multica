@@ -61,6 +61,16 @@ func TestCreateProjectFromRepository(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("links after retry = %d", count)
 	}
+	dbfx.Exec(t, "UPDATE project SET archived_at=now() WHERE id=$1", created.ID)
+	replacement := submit("Beacon API", url)
+	var active ProjectResponse
+	if replacement.Code != 201 || json.Unmarshal(replacement.Body.Bytes(), &active) != nil || active.ID == created.ID {
+		t.Fatalf("create after archive = %d, want a new project", replacement.Code)
+	}
+	cleanupRepositoryProject(t, active.ID)
+	if retry := submit("Beacon API", url); retry.Code != 409 {
+		t.Fatalf("active replacement replay = %d", retry.Code)
+	}
 }
 
 func TestRepositoryProjectVisibility(t *testing.T) {
