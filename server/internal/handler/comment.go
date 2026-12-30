@@ -5383,6 +5383,14 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	// Use the same issue lock as the done transition so concurrent manual
+	// and automatic resolutions cannot leave two resolutions in a thread.
+	if _, err := qtx.LockIssueForWrite(r.Context(), db.LockIssueForWriteParams{
+		ID: comment.IssueID, WorkspaceID: comment.WorkspaceID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve comment")
+		return
+	}
 
 	cleared, err := qtx.ClearOtherThreadResolutions(r.Context(), db.ClearOtherThreadResolutionsParams{
 		TargetID:    comment.ID,
