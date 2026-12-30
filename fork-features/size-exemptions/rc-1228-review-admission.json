@@ -1,6 +1,6 @@
 {
   "approval": "01a2c4c0-12af-7cc9-8736-88ee52892fd1",
   "pr": 597,
-  "lines": 417,
+  "lines": 418,
   "repayment": "Remove the fork review admission gate when upstream covers the same triggers, or repay through equivalent production deletions."
 }
