@@ -2928,6 +2928,7 @@
     "save_failed": "Could not confirm the change. Refresh Stop status before trying again.",
     "passkey_required": "Add a passkey in your account settings before changing Stop.",
     "passkey_unavailable": "Use a browser with passkey support to change Stop.",
+    "retry": "Retry",
     "refresh": "Refresh status",
     "ending": "Runs still ending",
     "empty": "No visible runs are still ending."

@@ -2928,6 +2928,7 @@
     "save_failed": "Não foi possível confirmar a alteração. Atualize o status do bloqueio antes de tentar novamente.",
     "passkey_required": "Adicione uma chave de acesso nas configurações da sua conta antes de alterar o bloqueio.",
     "passkey_unavailable": "Use um navegador compatível com chaves de acesso para alterar o bloqueio.",
+    "retry": "Tentar novamente",
     "refresh": "Atualizar status",
     "ending": "Execuções aguardando conclusão",
     "empty": "Nenhuma execução visível está aguardando conclusão."

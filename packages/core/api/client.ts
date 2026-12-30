@@ -747,6 +747,8 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  WorkspaceStopSchema,
+  type WorkspaceStopStatus,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
@@ -4905,10 +4907,11 @@ export class ApiClient {
     });
   }
 
-  async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopIntent & {
-    runs: { id: string; title: string; agent: string }[];
-  }> {
-    return this.fetch(`/api/workspaces/${id}/stop`, { signal });
+  async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop`, { signal });
+    return parseWithFallback<WorkspaceStopStatus | null>(raw, WorkspaceStopSchema, null, {
+      endpoint: "GET /api/workspaces/{id}/stop",
+    });
   }
 
   async beginWorkspaceStop(id: string, intent: WorkspaceStopIntent): Promise<PasskeyCeremony> {

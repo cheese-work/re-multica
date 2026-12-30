@@ -2928,6 +2928,7 @@
     "save_failed": "No se pudo confirmar el cambio. Actualiza el estado del bloqueo antes de volver a intentarlo.",
     "passkey_required": "Añade una llave de acceso en la configuración de tu cuenta antes de cambiar el bloqueo.",
     "passkey_unavailable": "Usa un navegador compatible con llaves de acceso para cambiar el bloqueo.",
+    "retry": "Reintentar",
     "refresh": "Actualizar estado",
     "ending": "Ejecuciones que aún pueden terminar",
     "empty": "No hay ejecuciones visibles pendientes de terminar."

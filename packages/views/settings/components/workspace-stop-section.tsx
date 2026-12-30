@@ -34,7 +34,12 @@ export function WorkspaceStopSection({ workspace, viewerId, canManage }: {
   const [failure, setFailure] = useState("");
   const status = useQuery({
     queryKey: ["workspace-stop", workspace.id, viewerId, canManage],
-    queryFn: ({ signal }) => api.getWorkspaceStop(workspace.id, signal),
+    queryFn: async ({ signal }) => {
+      const state = await api.getWorkspaceStop(workspace.id, signal);
+      if (state === null) throw new Error("Invalid workspace Stop status");
+      return state;
+    },
+    staleTime: 0,
     refetchInterval: 15_000,
     retry: false,
   });
@@ -104,10 +109,10 @@ export function WorkspaceStopSection({ workspace, viewerId, canManage }: {
           {failure || statusError ? (
             <div className="space-y-2">
               <p role="alert" className="text-caption text-destructive">{statusError || failure}</p>
-              <Button variant="outline" className="min-h-11" disabled={offline || status.isFetching} onClick={() => {
+              <Button variant="outline" className="min-h-11" disabled={status.isFetching} onClick={() => {
                 setFailure("");
                 void status.refetch();
-              }}>{t(($) => $.workspace_stop.refresh)}</Button>
+              }}>{offline ? t(($) => $.workspace_stop.retry) : t(($) => $.workspace_stop.refresh)}</Button>
             </div>
           ) : null}
           {canManage && state ? (
@@ -115,7 +120,7 @@ export function WorkspaceStopSection({ workspace, viewerId, canManage }: {
               if (!busy) setIntent(open ? { stopped: !state.stopped, revision: state.revision } : null);
             }}>
               <AlertDialogTrigger
-                disabled={offline}
+                disabled={Boolean(statusError)}
                 render={<Button variant={stopped ? "outline" : "destructive"} className="min-h-11 w-full sm:w-auto" />}
               >{action(!stopped)}</AlertDialogTrigger>
               <AlertDialogContent>
@@ -130,7 +135,7 @@ export function WorkspaceStopSection({ workspace, viewerId, canManage }: {
                 {busy ? <p role="status">{t(($) => $.workspace_stop.verifying)}</p> : null}
                 <AlertDialogFooter>
                   <AlertDialogCancel className="min-h-11" disabled={busy}>{common(($) => $.cancel)}</AlertDialogCancel>
-                  <Button className="min-h-11" disabled={busy || offline} onClick={() => void confirm()}>
+                  <Button className="min-h-11" disabled={busy || Boolean(statusError)} onClick={() => void confirm()}>
                     {t(($) => $.workspace_stop.passkey)}
                   </Button>
                 </AlertDialogFooter>

@@ -2928,6 +2928,7 @@
     "save_failed": "Impossible de confirmer le changement. Actualisez l’état du blocage avant de réessayer.",
     "passkey_required": "Ajoutez une clé d’accès dans les paramètres de votre compte avant de modifier le blocage.",
     "passkey_unavailable": "Utilisez un navigateur compatible avec les clés d’accès pour modifier le blocage.",
+    "retry": "Réessayer",
     "refresh": "Actualiser l’état",
     "ending": "Exécutions pouvant encore se terminer",
     "empty": "Aucune exécution visible n’est en cours de finalisation."

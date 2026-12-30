@@ -24,8 +24,7 @@ const run = { id: "run-1", title: "Prepare issue summary", agent: "Ada" };
 const workspace = { id: "ws-1", name: "Example" };
 const queryKey = ["workspace-stop", workspace.id, "viewer", true];
 
-function show(canManage = true) {
-  const client = new QueryClient();
+function show(canManage = true, client = new QueryClient()) {
   render(
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={{ en: { settings: enSettings, common: enCommon } }}>
@@ -51,6 +50,21 @@ describe("Workspace Stop", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText(run.title)).toBeNull();
     expect(screen.queryByText(copy.ending)).toBeNull();
+  });
+
+  it("reads the current status when Workspace settings reopens", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const read = vi.mocked(api.getWorkspaceStop)
+      .mockResolvedValueOnce({ stopped: false, revision: 4, runs: [] })
+      .mockResolvedValueOnce({ stopped: true, revision: 5, runs: [run] });
+    show(true, client);
+    expect(await screen.findByText(copy.off)).toBeVisible();
+
+    cleanup();
+    show(true, client);
+
+    expect(await screen.findByText(copy.on)).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it("uses a passkey for both directions and refreshes the state and ending runs", async () => {
