@@ -123,6 +123,9 @@ export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   }
   // No short timeout: the agentsecret guard compiles packages while it runs.
   checks.push(...GUARDS.map((guard) => goTest(`Guard ${basename(guard[0])}`, "-count=1", ...guard)));
+  if (files.includes(".multica/environments.toml")) {
+    checks.push(goTest("Guard TestRepositoryConfigParses", "-count=1", "-run", "^TestRepositoryConfigParses$", "./internal/daemon/localenv"));
+  }
   checks.push(...NAMED_GUARDS.map(([pkg, name]) => goTest(`Guard ${name}`, "-count=1", "-run", `^${name}$`, pkg)));
   return { checks, skipped: units.skipped };
 }
