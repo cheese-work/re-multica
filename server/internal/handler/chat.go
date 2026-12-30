@@ -2512,6 +2512,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	resp := CancelTaskByUserResponse{
 		AgentTaskResponse: taskToResponse(cancelled.Task, workspaceID),
 	}
+	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp.AgentTaskResponse)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.AgentTaskResponse.Attribution})
 	if cancelled.CancelledChatMessage != nil {
 		h.deleteS3Objects(r.Context(), cancelled.CancelledChatMessage.DeletedAttachmentURLs)
