@@ -58,16 +58,13 @@ func recordProviderRefusal(ctx context.Context, q *db.Queries, task db.AgentTask
 	if err != nil || sent {
 		return err
 	}
-	members, err := q.ListMembers(ctx, ws.ID)
+	owners, err := q.ListProviderRefusalNoticeOwners(ctx, ws.ID)
 	if err != nil {
 		return err
 	}
-	for _, member := range members {
-		if member.Role != "owner" {
-			continue
-		}
+	for _, owner := range owners {
 		_, _, err := inbox.Deliver(ctx, q, pending, inbox.Notification{IgnorePreferences: true, Params: db.CreateInboxItemParams{
-			ID: dbid.NewV7(), WorkspaceID: ws.ID, RecipientType: "member", RecipientID: member.UserID,
+			ID: dbid.NewV7(), WorkspaceID: ws.ID, RecipientType: "member", RecipientID: owner,
 			Type: "task_failed", Severity: "attention", Title: "Provider safety refusals",
 			Body:      pgtype.Text{String: fmt.Sprintf("Providers refused %d runs in this workspace in the last 24 hours.", count), Valid: true},
 			ActorType: pgtype.Text{String: "system", Valid: true}, Details: []byte(`{"provider_safety_refusal":true}`),

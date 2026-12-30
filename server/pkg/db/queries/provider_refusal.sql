@@ -30,3 +30,6 @@ WHERE a.workspace_id = $1 AND t.status = 'failed'
 SELECT EXISTS (SELECT 1 FROM inbox_item
 WHERE workspace_id = $1 AND details @> '{"provider_safety_refusal":true}'
   AND created_at >= statement_timestamp() - interval '24 hours');
+
+-- name: ListProviderRefusalNoticeOwners :many
+SELECT user_id FROM member WHERE workspace_id = $1 AND role = 'owner';

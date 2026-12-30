@@ -35,6 +35,30 @@ func (q *Queries) HasRecentProviderRefusalNotice(ctx context.Context, workspaceI
 	return exists, err
 }
 
+const listProviderRefusalNoticeOwners = `-- name: ListProviderRefusalNoticeOwners :many
+SELECT user_id FROM member WHERE workspace_id = $1 AND role = 'owner'
+`
+
+func (q *Queries) ListProviderRefusalNoticeOwners(ctx context.Context, workspaceID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listProviderRefusalNoticeOwners, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var user_id pgtype.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recentProviderRefusalCount = `-- name: RecentProviderRefusalCount :one
 SELECT count(*)::int FROM agent_task_queue t JOIN agent a ON a.id = t.agent_id
 WHERE a.workspace_id = $1 AND t.status = 'failed'
