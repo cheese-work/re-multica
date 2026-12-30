@@ -75,6 +75,7 @@ var guestRoutes = compileGuestRoutes([]string{
 	"GET /api/projects/*/progress",
 	"GET /api/projects/*/activity",
 	"GET /api/projects/*/resources",
+	"GET /api/projects/*/access-map",
 	"GET /api/projects/*/subscription",
 	"PUT /api/projects/*/subscription",
 	"DELETE /api/projects/*/subscription",

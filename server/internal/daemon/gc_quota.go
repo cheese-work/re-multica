@@ -56,6 +56,7 @@ func (r *ManualGCReport) record(item ManualGCItem) {
 }
 
 type gcRunContext struct {
+	stats    *gcStats // shared with the regular pass when this is a full cycle
 	dryRun   bool
 	maxBytes int64
 	// diskShortfall is how far the volume is below its low watermark when a
@@ -197,7 +198,7 @@ func (d *Daemon) runArtifactsOnlyGC(ctx context.Context, dryRun bool, report *Ma
 			if meta, metaErr := execenv.ReadGCMeta(taskDir); metaErr == nil && meta.LocalDirectory {
 				activeMatcher = managedOnlyMatcher
 			}
-			removed, bytes, perPattern, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, activeMatcher, dryRun)
+			removed, bytes, perPattern, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, activeMatcher, dryRun, nil)
 			if release != nil {
 				release()
 			}
@@ -475,7 +476,7 @@ func (d *Daemon) evictQuotaArtifacts(ctx context.Context, taskDir string, matche
 		}
 	}
 
-	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun)
+	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun, stats)
 	if removed == 0 {
 		return 0
 	}
@@ -537,6 +538,7 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 			break
 		}
 		if !match(c.State) {
+			stats.keepCheckout(c)
 			continue
 		}
 		absCheckout, err := filepath.Abs(c.Path)

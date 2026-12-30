@@ -114,6 +114,7 @@ import {
 } from "@multica/core/workspace/queries";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
+import roleFacts from "../../locales/role-facts.generated.json";
 import { ObjectSectionEmpty } from "../../layout/object-page";
 import {
   SETTINGS_SEARCH_INPUT_CLASS,
@@ -244,25 +245,36 @@ function useRoleLabels() {
   return {
     owner: {
       label: t(($) => $.members.roles.owner.label),
-      description: t(($) => $.members.roles.owner.description),
       icon: ROLE_ICONS.owner,
     },
     admin: {
       label: t(($) => $.members.roles.admin.label),
-      description: t(($) => $.members.roles.admin.description),
       icon: ROLE_ICONS.admin,
     },
     member: {
       label: t(($) => $.members.roles.member.label),
-      description: t(($) => $.members.roles.member.description),
       icon: ROLE_ICONS.member,
     },
     guest: {
       label: t(($) => $.members.roles.guest.label),
-      description: t(($) => $.members.roles.guest.description),
       icon: ROLE_ICONS.guest,
     },
   } as const;
+}
+
+function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
+  const { t } = useT("settings");
+  const lines = [
+    facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
+      : facts.open_own_agent_secrets ? t(($) => $.members.role_facts.open_own)
+        : showRestrictions && t(($) => $.members.role_facts.open_none),
+    facts.edit_any_agent ? t(($) => $.members.role_facts.edit_any) : showRestrictions && t(($) => $.members.role_facts.edit_restricted),
+    facts.manage_members ? t(($) => $.members.role_facts.manage_members) : showRestrictions && t(($) => $.members.role_facts.no_manage_members),
+    facts.delete_any_project ? t(($) => $.members.role_facts.delete_any) : showRestrictions && t(($) => $.members.role_facts.delete_restricted),
+  ];
+  return lines.map((line) => line && (
+    <span className="block text-caption font-normal text-muted-foreground" key={line}>{line}</span>
+  ));
 }
 
 function MemberRow({
@@ -355,7 +367,7 @@ function MemberRow({
               </IconButton>
             }
           />
-          <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
             {canEditRole && (
               <DropdownMenuGroup>
                 <DropdownMenuLabel>{t(($) => $.members.change_role)}</DropdownMenuLabel>
@@ -377,17 +389,14 @@ function MemberRow({
                         if (!current && !wouldDemoteLastOwner) onRoleChange(role);
                       }}
                       disabled={wouldDemoteLastOwner}
-                      title={
-                        wouldDemoteLastOwner
-                          ? t(($) => $.members.cannot_demote_last_owner_title)
-                          : roleConfig[role].description
-                      }
+                      title={wouldDemoteLastOwner ? t(($) => $.members.cannot_demote_last_owner_title) : undefined}
                     >
                       {current ? <Check className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
                       <span>
                         {isGuest && role === "member"
                           ? t(($) => $.members.make_member)
                           : roleConfig[role].label}
+                        <RolePermissions facts={roleFacts[role]} />
                       </span>
                       {seatHint ? (
                         <span className="ml-auto pl-3 text-caption text-muted-foreground">{seatHint}</span>
@@ -1626,6 +1635,20 @@ export function MembersTab() {
           </div>
         </div>
 
+        {isPeopleView && currentMember && (
+          <SettingsCard>
+            <div className="grid gap-3 p-4 sm:grid-cols-2">
+              {(Object.keys(roleConfig) as MemberRole[]).filter((role) =>
+                canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?.role,
+              ).map((role) => (
+                <div key={role} className="text-body font-medium">
+                  {roleConfig[role].label}
+                  <RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
+                </div>
+              ))}
+            </div>
+          </SettingsCard>
+        )}
         {isPeopleView ? (
           membersInitialLoading ? (
             <MembersListSkeleton label={t(($) => $.members.loading_members)} />
@@ -1864,9 +1887,7 @@ export function MembersTab() {
                                     </Badge>
                                   ) : null}
                                 </span>
-                                <span className="block text-caption text-muted-foreground">
-                                  {roleConfig[role].description}
-                                </span>
+                                <RolePermissions facts={roleFacts[role]} />
                               </span>
                             </label>
                           ))}
@@ -2059,6 +2080,7 @@ export function MembersTab() {
                   ))}
                 </SelectContent>
               </Select>
+              <RolePermissions facts={roleFacts[shareLinkRole]} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="share-link-expiry">{t(($) => $.members.expiry_label)}</Label>

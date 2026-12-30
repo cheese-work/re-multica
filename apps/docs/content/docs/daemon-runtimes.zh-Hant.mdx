@@ -240,6 +240,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 任務仍未關閉時，執行完成 12 小時後只刪可以重新生成的內容：`workdir/` 下匹配預設規則的建置與依賴快取目錄（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始終保護被 Git 追蹤的檔案、巢狀倉庫與符號連結，通用目錄名還須在 Git 檢出內經 `.gitignore` 確認），以及 `codex-home` 下的四個精確路徑：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。若 `MULTICA_GC_ARTIFACT_PATTERNS` 包含 `.pnpm-store`，守護程序也會清理執行目錄根層級的同名快取。其他檔案（包括 SQLite 資料庫和 WAL 檔案）保留。未關閉任務的乾淨唯讀 `workdir/<repo>` 檢出在執行完成 24 小時後（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）會僅回收程式碼目錄，保留 `logs/` 與 `output/`。受管的任務執行目錄預設還會在執行完成 14 天後整體刪除，不論任務是否關閉。
 
+清理符合規則的快取時，守護程序會保留巢狀的 Git 檢出及其路徑，並清理同層目錄。它也會辨識位於 `workdir/` 直屬層級、Git 檢出之外的任務前綴快取名稱，例如 `rc123-pnpm-store`。
+
 未歸檔的聊天如果使用 Multica 管理的工作目錄，守護程序預設會在最後一次執行結束 12 小時後按同樣的規則清理可重新生成的內容，並在閒置超過 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）後回收乾淨且已推送的 `workdir/<repo>` 檢出，同時保留聊天中繼資料與歷史。建置產物清理成功後，守護程序會略過該次執行的重複掃描；後續執行結束並經過相同等待時間後就會再次符合清理條件。聊天直接在專案本地目錄執行時，只清理上述精確路徑中的 Codex 快取。
 
 當工作目錄根目錄總佔用超過 `MULTICA_GC_MAX_BYTES`（預設 `50GiB`，設 `0` 關閉）時，守護程序按 4 級安全優先級從最久未活躍開始 LRU 驅逐：已終態執行目錄 → 可再生建置產物 → 乾淨無改動/已合入 worktree → 最久未活躍的乾淨已推送 worktree。配額驅逐永遠不會移除執行中任務、活躍本地環境、直接執行記錄目錄，以及含未提交或未推送改動的檢出。你也可以透過 `multica daemon gc`（支援 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需預覽或執行清理。

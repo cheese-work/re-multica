@@ -74,16 +74,17 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 
 // gcStats accumulates byte counts and per-pattern hit counts for one GC cycle.
 type gcStats struct {
-	cleaned                  int // whole task dirs removed by a parent-lifecycle or completed-task policy
-	orphaned                 int // whole task dirs removed (no meta / unreachable issue)
-	skipped                  int // task dirs retained, possibly after partial cleanup
-	localDirectoriesRetained int // local-directory task roots preserved for daemon logs and output
-	codexHomesReclaimed      int // expired local-directory Codex homes removed without their linked stores
-	checkoutsReclaimed       int // clean workdir/<repo> checkouts reclaimed while preserving envRoot logs/output/metadata
-	artifactDirs             int // task dirs that had at least one artifact reclaimed
-	artifactRemoved          int // count of removed artifact subdirs
-	storesReclaimed          int // per-conversation Codex session stores reclaimed past their TTL
-	claudeSessionsReclaimed  int // orphan Claude project transcript dirs reclaimed past their TTL
+	retained                 map[string]string // surviving paths and the reason GC kept them
+	cleaned                  int               // whole task dirs removed by a parent-lifecycle or completed-task policy
+	orphaned                 int               // whole task dirs removed (no meta / unreachable issue)
+	skipped                  int               // task dirs retained, possibly after partial cleanup
+	localDirectoriesRetained int               // local-directory task roots preserved for daemon logs and output
+	codexHomesReclaimed      int               // expired local-directory Codex homes removed without their linked stores
+	checkoutsReclaimed       int               // clean workdir/<repo> checkouts reclaimed while preserving envRoot logs/output/metadata
+	artifactDirs             int               // task dirs that had at least one artifact reclaimed
+	artifactRemoved          int               // count of removed artifact subdirs
+	storesReclaimed          int               // per-conversation Codex session stores reclaimed past their TTL
+	claudeSessionsReclaimed  int               // orphan Claude project transcript dirs reclaimed past their TTL
 	// hermesMemoryStoresReclaimed is counted separately from storesReclaimed:
 	// the two stores hold different things on different TTLs, so folding them
 	// into one number would make either figure unreadable for an operator.
@@ -108,6 +109,13 @@ func (d *Daemon) runGC(ctx context.Context) {
 func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 	dryRun := rc != nil && rc.dryRun
 	stats := &gcStats{byPattern: map[string]int{}}
+	if !dryRun {
+		stats.retained = make(map[string]string)
+		defer d.logGCRetention(ctx, stats)
+	}
+	if rc != nil {
+		rc.stats = stats
+	}
 	if !dryRun {
 		// Build output is the cheapest thing on the disk to lose, so it goes
 		// before anything a task directory holds. It lives outside
@@ -299,6 +307,7 @@ func (d *Daemon) gcWorkspaceWithContext(ctx context.Context, wsDir string, stats
 		}
 		taskDir := filepath.Join(wsDir, entry.Name())
 		if d.isActiveEnvRoot(taskDir) || d.environments.servesFrom(taskDir) {
+			stats.keep(taskDir, "active")
 			stats.skipped++
 			if rc != nil && rc.report != nil {
 				rc.report.SkippedActive++
@@ -425,7 +434,7 @@ func (d *Daemon) gcWorkspaceIssuesWithContext(ctx context.Context, workspaceID s
 				rc.terminalTaskDirs[candidate.taskDir] = true
 			}
 		}
-		action, removal := d.gcDecisionIssueResultContext(ctx, candidate.taskDir, candidate.meta, result)
+		action, removal := d.gcDecisionIssueResultContext(ctx, candidate.taskDir, candidate.meta, result, stats)
 		action = d.applyLocalDirectoryGCOverride(candidate.taskDir, candidate.meta, action)
 		action = d.applyManagedArtifactFallback(candidate.taskDir, candidate.meta, action)
 		cleaned += d.applyGCActionWithContext(ctx, candidate.taskDir, action, stats, candidate.meta, removal, rc)
@@ -676,7 +685,7 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 		return 1
 	case gcActionCleanArtifacts:
 		matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
-		removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun)
+		removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun, stats)
 		if !dryRun {
 			recordArtifactCleanup(stats, removed, bytes, perPattern)
 		} else if removed > 0 {
@@ -697,7 +706,7 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 	case gcActionCleanChatArtifacts:
 		if dryRun {
 			matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
-			removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, true)
+			removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, true, nil)
 			if removed > 0 {
 				for p, sz := range removedPaths {
 					rc.dryRunArtifactByte[p] = sz
@@ -727,7 +736,7 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 	case gcActionCleanManagedArtifacts:
 		if dryRun {
 			matcher := newArtifactMatcher(nil, execenv.ManagedReclaimableArtifactSubpaths())
-			removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, true)
+			removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, true, nil)
 			if removed > 0 {
 				for p, sz := range removedPaths {
 					rc.dryRunArtifactByte[p] = sz
@@ -819,7 +828,7 @@ func (d *Daemon) applyCleanWorkdirCheckouts(ctx context.Context, taskDir string,
 	// dirty checkout's build outputs) once GCArtifactTTL has elapsed.
 	if d.cfg.GCArtifactTTL > 0 && idle > d.cfg.GCArtifactTTL {
 		matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
-		removed, artBytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun)
+		removed, artBytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun, stats)
 		if !dryRun {
 			recordArtifactCleanup(stats, removed, artBytes, perPattern)
 		} else if removed > 0 {
@@ -1130,14 +1139,18 @@ func (d *Daemon) gcDecisionIssueWithContext(ctx context.Context, taskDir string,
 			rc.terminalTaskDirs[taskDir] = true
 		}
 	}
-	return d.gcDecisionIssueResultContext(ctx, taskDir, meta, result)
+	var stats *gcStats
+	if rc != nil {
+		stats = rc.stats
+	}
+	return d.gcDecisionIssueResultContext(ctx, taskDir, meta, result, stats)
 }
 
 func (d *Daemon) gcDecisionIssueResult(taskDir string, meta *execenv.GCMeta, result IssueGCCheckResult) (gcAction, gcRemovalDetails) {
-	return d.gcDecisionIssueResultContext(context.Background(), taskDir, meta, result)
+	return d.gcDecisionIssueResultContext(context.Background(), taskDir, meta, result, nil)
 }
 
-func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir string, meta *execenv.GCMeta, result IssueGCCheckResult) (gcAction, gcRemovalDetails) {
+func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir string, meta *execenv.GCMeta, result IssueGCCheckResult, stats *gcStats) (gcAction, gcRemovalDetails) {
 	if !result.Found {
 		return d.orphanByMTime(taskDir, "issue not accessible")
 	}
@@ -1180,6 +1193,12 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 			// Only the merged rule removes the whole task directory.
 			repos := scanTaskWorkdir(ctx, taskDir, canReclaimMerged)
 			checkouts := repos.checkouts
+			for _, checkout := range checkouts {
+				stats.keepCheckout(checkout)
+			}
+			for _, checkout := range repos.others {
+				stats.keepCheckout(checkout)
+			}
 			if len(checkouts) > 0 {
 				if canReclaimMerged && !repos.hasNonCheckoutContent &&
 					allCheckoutsMatch(checkouts, func(s checkoutGitState) bool {
@@ -1699,11 +1718,11 @@ func (d *Daemon) cleanTaskArtifactsMatching(ctx context.Context, taskDir string,
 }
 
 func (d *Daemon) sweepTaskArtifacts(ctx context.Context, taskDir string, matcher artifactMatcher) (removed int, bytes int64, perPattern map[string]int, complete bool) {
-	removed, bytes, perPattern, complete, _ = d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, false)
+	removed, bytes, perPattern, complete, _ = d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, false, nil)
 	return
 }
 
-func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string, matcher artifactMatcher, dryRun bool) (removed int, bytes int64, perPattern map[string]int, complete bool, removedPaths map[string]int64) {
+func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string, matcher artifactMatcher, dryRun bool, stats *gcStats) (removed int, bytes int64, perPattern map[string]int, complete bool, removedPaths map[string]int64) {
 	perPattern = map[string]int{}
 	removedPaths = map[string]int64{}
 	if taskDir == "" || ctx.Err() != nil {
@@ -1720,6 +1739,8 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 	}
 
 	complete = true
+	splitPaths := make(map[string]string)
+	protectedGitPaths := make(map[string]struct{})
 	walkErr := filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -1751,22 +1772,54 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 		}
 		pattern, ok := matcher.matchDirectory(absRoot, path, entry)
 		if !ok {
-			return nil
+			pattern = splitPaths[filepath.Dir(path)]
+			if pattern == "" {
+				return nil
+			}
 		}
 		rel, relErr := filepath.Rel(absRoot, path)
 		if relErr != nil {
 			return relErr
 		}
 		if _, managed := matcher.exactPaths[rel]; !managed {
+			if _, protected := protectedGitPaths[path]; protected {
+				stats.keep(path, "nested_checkout")
+				return filepath.SkipDir
+			}
 			preserve, preserveErr := artifactDirectoryNeedsPreservation(ctx, absRoot, path)
 			if preserveErr != nil {
 				// Fail closed. A malformed or temporarily unreadable checkout is not
 				// evidence that a matched directory is safe to remove.
+				stats.keep(path, "undetermined")
 				d.logger.Warn("gc: artifact retained because git tracking could not be determined", "path", path, "error", preserveErr)
 				complete = false
 				return filepath.SkipDir
 			}
-			if preserve {
+			if preserve == artifactContainsCheckout {
+				if _, ambiguous := ambiguousArtifactPatterns[entry.Name()]; !ambiguous {
+					// Resolve dependencies before visiting any sibling. Git
+					// storage can sort before the checkout that refers to it.
+					if splitPaths[filepath.Dir(path)] == "" {
+						if err := protectArtifactGitDependencies(ctx, path, protectedGitPaths); err != nil {
+							stats.keep(path, "undetermined")
+							d.logger.Warn("gc: artifact retained because git dependencies could not be determined", "path", path, "error", err)
+							complete = false
+							return filepath.SkipDir
+						}
+					}
+					splitPaths[path] = pattern
+					return nil
+				}
+			}
+			if preserve != artifactRemovable {
+				switch preserve {
+				case artifactCheckout, artifactContainsCheckout:
+					stats.keep(path, "nested_checkout")
+				case artifactTracked:
+					stats.keep(path, "tracked")
+				default:
+					stats.keep(path, "undetermined")
+				}
 				if d.logger.Enabled(ctx, slog.LevelDebug) {
 					retainedBytes, _ := dirSizeContext(ctx, path)
 					d.logger.DebugContext(ctx, "gc: artifact directory retained to preserve git content", "path", path, "pattern", pattern, "retained_bytes", retainedBytes)
@@ -1817,49 +1870,59 @@ var ambiguousArtifactPatterns = map[string]struct{}{
 	"coverage": {},
 }
 
+type artifactPreservation int
+
+const (
+	artifactRemovable artifactPreservation = iota
+	artifactCheckout
+	artifactContainsCheckout
+	artifactTracked
+	artifactAmbiguous
+)
+
 // artifactDirectoryNeedsPreservation protects tracked content, unignored
 // ambiguous directories, and Git checkout boundaries. The index, not git
 // status, decides whether content is tracked: a clean checkout containing a
 // committed .next directory must stay. A nested checkout's files need not
 // appear in the outer repository's index, so its metadata must also be checked
 // before deleting the entire subtree.
-func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactPath string) (bool, error) {
+func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactPath string) (artifactPreservation, error) {
 	if ctx.Err() != nil {
-		return false, context.Cause(ctx)
+		return artifactRemovable, context.Cause(ctx)
 	}
 	absRoot, err := filepath.Abs(taskRoot)
 	if err != nil {
-		return false, err
+		return artifactRemovable, err
 	}
 	absArtifact, err := filepath.Abs(artifactPath)
 	if err != nil {
-		return false, err
+		return artifactRemovable, err
 	}
 	if !isPathWithin(absRoot, absArtifact) {
-		return false, fmt.Errorf("artifact path escapes task root")
+		return artifactRemovable, fmt.Errorf("artifact path escapes task root")
 	}
 
 	repoRoot, err := containingGitCheckout(absRoot, absArtifact)
 	if err != nil {
-		return false, err
+		return artifactRemovable, err
 	}
 	if repoRoot == absArtifact {
-		return true, nil // the removal target is itself an entire checkout
+		return artifactCheckout, nil // the removal target is itself an entire checkout
 	}
 	if repoRoot == "" {
 		// Outside a Git checkout we have no `.gitignore` proof that a generic
 		// directory name (`dist`, `build`, `out`, `target`, `venv`, `coverage`)
 		// is regenerable rather than user/agent output. Fail closed.
 		if _, ambiguous := ambiguousArtifactPatterns[filepath.Base(absArtifact)]; ambiguous {
-			return true, nil
+			return artifactAmbiguous, nil
 		}
 	} else {
 		rel, err := filepath.Rel(repoRoot, absArtifact)
 		if err != nil {
-			return false, fmt.Errorf("resolve artifact path relative to git checkout: %w", err)
+			return artifactRemovable, fmt.Errorf("resolve artifact path relative to git checkout: %w", err)
 		}
 		if !isPathWithin(repoRoot, absArtifact) {
-			return false, fmt.Errorf("artifact path is not below git checkout")
+			return artifactRemovable, fmt.Errorf("artifact path is not below git checkout")
 		}
 		slashRel := filepath.ToSlash(rel)
 		// -- ends option parsing, not pathspec magic. These are filesystem
@@ -1867,18 +1930,18 @@ func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactP
 		// NUL output also makes whitespace-only tracked names unambiguous.
 		out, err := runGitGCReadOnlyCommandContext(ctx, repoRoot, "--literal-pathspecs", "ls-files", "-z", "--", slashRel)
 		if err != nil {
-			return false, fmt.Errorf("list tracked files below %s: %w", rel, err)
+			return artifactRemovable, fmt.Errorf("list tracked files below %s: %w", rel, err)
 		}
 		if out != "" {
-			return true, nil
+			return artifactTracked, nil
 		}
 		if _, ambiguous := ambiguousArtifactPatterns[filepath.Base(absArtifact)]; ambiguous {
 			ignored, ignoreErr := gitPathIsIgnoredContext(ctx, repoRoot, slashRel)
 			if ignoreErr != nil {
-				return false, fmt.Errorf("check gitignore for %s: %w", rel, ignoreErr)
+				return artifactRemovable, fmt.Errorf("check gitignore for %s: %w", rel, ignoreErr)
 			}
 			if !ignored {
-				return true, nil
+				return artifactAmbiguous, nil
 			}
 		}
 	}
@@ -1907,9 +1970,12 @@ func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactP
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("inspect artifact subtree for git checkouts: %w", err)
+		return artifactRemovable, fmt.Errorf("inspect artifact subtree for git checkouts: %w", err)
 	}
-	return found, nil
+	if found {
+		return artifactContainsCheckout, nil
+	}
+	return artifactRemovable, nil
 }
 
 // gitPathIsIgnoredContext reports whether slashRel (a directory relative to

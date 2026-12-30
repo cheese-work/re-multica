@@ -50,6 +50,7 @@ import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
 import { DaemonMirrorSection } from "./daemon-mirror-section";
+import { WorkspaceStopSection } from "./workspace-stop-section";
 import { DispatchPauseSection } from "./dispatch-pause-section";
 import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { daemonMirrorOptions } from "@multica/core/runtimes";
@@ -360,6 +361,10 @@ export function WorkspaceTab() {
         />
       }
     >
+      {membersFetched && user?.id ? (
+        <WorkspaceStopSection key={`${workspace.id}:${user.id}:${canManageWorkspace}`}
+          workspace={workspace} viewerId={user.id} canManage={canManageWorkspace} />
+      ) : null}
       {readOnly ? <SettingsReadOnlyNotice wsId={workspace.id} /> : null}
       <SettingsSection>
         <SettingsCard>
