@@ -13,6 +13,7 @@ import (
 type projectAccessMapPerson struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type projectAccessMapResponse struct {
@@ -74,17 +75,46 @@ func (h *Handler) GetProjectAccessMap(w http.ResponseWriter, r *http.Request) {
 		CanViewAs: canViewAs, ViewAs: uuidToPtr(target),
 		People: make([]projectAccessMapPerson, 0, len(members)), Sources: []ProjectResourceResponse{},
 	}
-	viewerInRoom, targetInRoom := false, !target.Valid
+	inRoom := make(map[pgtype.UUID]bool, len(members))
 	for _, member := range members {
-		viewerInRoom = viewerInRoom || member.UserID == viewer.UserID
-		targetInRoom = targetInRoom || member.UserID == target
+		inRoom[member.UserID] = true
 		resp.People = append(resp.People, projectAccessMapPerson{
-			ID: uuidToString(member.UserID), Name: member.UserName,
+			ID: uuidToString(member.UserID), Name: member.UserName, Kind: "member",
 		})
 	}
-	if !viewerInRoom || !targetInRoom {
+	if !inRoom[viewer.UserID] || (target.Valid && !inRoom[target]) {
 		writeError(w, http.StatusNotFound, "project not found")
 		return
+	}
+
+	preview := viewer
+	if target.Valid {
+		preview, err = h.getWorkspaceMember(ctx, uuidToString(target), workspaceID)
+		if err != nil {
+			writeProjectAccessError(w, r, workspaceID, err)
+			return
+		}
+	}
+	run := capability.Resource{Visible: true, Listed: true}
+	if capability.Can(viewer.Role, capability.AgentRun, run) && capability.Can(preview.Role, capability.AgentRun, run) {
+		agents, err := h.Queries.ListAgents(ctx, project.WorkspaceID)
+		if err != nil {
+			writeProjectAccessError(w, r, workspaceID, err)
+			return
+		}
+		targets, ok := h.loadInvocationTargetsByAgent(ctx, agents)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, "failed to load agent access")
+			return
+		}
+		for _, agent := range agents {
+			id := uuidToString(agent.ID)
+			if inRoom[agent.OwnerID] &&
+				memberOwnsAgentOrMatchesTargets(agent.OwnerID, agent.PermissionMode, targets[id], resp.ViewerID) &&
+				memberOwnsAgentOrMatchesTargets(agent.OwnerID, agent.PermissionMode, targets[id], uuidToString(preview.UserID)) {
+				resp.People = append(resp.People, projectAccessMapPerson{ID: id, Name: agent.Name, Kind: "agent"})
+			}
+		}
 	}
 
 	resources, err := h.Queries.ListProjectResourcesInWorkspace(ctx, db.ListProjectResourcesInWorkspaceParams{

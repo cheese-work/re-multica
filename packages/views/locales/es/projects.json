@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "Una aplicación",
+    "description": "Consulta quién puede acceder a las fuentes de {{name}} a través de Multica.",
+    "sources": "Fuentes",
+    "people": "Personas y agentes",
+    "room": "Sala de la aplicación",
+    "map": "Mapa de acceso",
+    "clear": "Quitar selección",
+    "last": "Última lectura no disponible",
+    "failed": "No se pudo cargar el acceso. Comprueba la conexión e inténtalo de nuevo.",
+    "person": "Persona",
+    "agent": "Agente",
+    "access": "Ver acceso",
+    "reach": "Ver alcance",
+    "agents": "Agentes que puedes invocar"
+  },
   "lead_reply": "Nueva respuesta del responsable",
   "lead_failed": "Falló la ejecución del responsable",
   "wakeup": {

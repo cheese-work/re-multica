@@ -47,7 +47,14 @@ func TestProjectAccessMapKeepsOtherRoomsAbsent(t *testing.T) {
 		return testutil.Call(t, inboxWorkspaceHandler(testHandler.GetProjectAccessMap), withGuestCapability(req))
 	}
 
-	visible := func(resp *testutil.Response) {
+	shared := dbfx.Agent(t, "Shared sample", "", testutil.Cols{"owner_id": app.insider, "permission_mode": "public_to"})
+	outside := dbfx.Agent(t, "Other sample", "", testutil.Cols{"owner_id": numbers.insider, "permission_mode": "public_to"})
+	private := dbfx.Agent(t, "Personal sample", "", testutil.Cols{"owner_id": app.insider})
+	for _, id := range []string{shared, outside} {
+		dbfx.Insert(t, "agent_invocation_target", testutil.Cols{"agent_id": id, "target_type": "workspace", "target_id": testWorkspaceID})
+	}
+
+	visible := func(resp *testutil.Response, wantShared, wantPrivate bool) {
 		t.Helper()
 		resp.Want(http.StatusOK)
 		if got := resp.Header().Get("Cache-Control"); got != "no-store" {
@@ -59,16 +66,29 @@ func TestProjectAccessMapKeepsOtherRoomsAbsent(t *testing.T) {
 			*graph.Sources[0].Label != "visible-example" {
 			t.Fatalf("unexpected sources: %+v", graph.Sources)
 		}
-		if len(graph.People) != 4 || strings.Contains(resp.Body.String(), numbers.projectID) ||
+		agents := map[string]bool{}
+		members := 0
+		for _, person := range graph.People {
+			if person.Kind == "agent" {
+				agents[person.ID] = true
+			} else {
+				members++
+			}
+		}
+		if agents[shared] != wantShared || agents[private] != wantPrivate || agents[outside] {
+			t.Fatalf("unexpected agent visibility: %v", agents)
+		}
+		if members != 4 || strings.Contains(resp.Body.String(), numbers.projectID) ||
 			strings.Contains(resp.Body.String(), "numbers-only-marker") {
 			t.Fatalf("unexpected app graph: %s", resp.Body.String())
 		}
 	}
-	visible(read(app.projectID, app.insider, "", true))
-	visible(read(app.projectID, guest, "", true))
+	visible(read(app.projectID, app.insider, "", true), true, true)
+	visible(read(app.projectID, guest, "", true), false, false)
 	read(numbers.projectID, guest, "", true).Want(http.StatusNotFound)
 	read(app.projectID, guest, app.insider, true).Want(http.StatusForbidden)
-	visible(read(app.projectID, app.outsideAdmin, app.insider, true))
+	visible(read(app.projectID, app.outsideAdmin, app.insider, true), true, false)
+	visible(read(app.projectID, app.outsideAdmin, guest, true), false, false)
 	read(numbers.projectID, app.outsideAdmin, app.insider, true).Want(http.StatusNotFound)
 	read(app.projectID, app.outsideAdmin, numbers.insider, true).Want(http.StatusNotFound)
 	read(app.projectID, app.insider, app.outsideAdmin, true).Want(http.StatusForbidden)
