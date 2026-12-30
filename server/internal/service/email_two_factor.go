@@ -87,13 +87,14 @@ type twoFactorEmailCopy struct {
 	notices map[TwoFactorEvent]twoFactorNoticeCopy
 	// %d: codes left. The One form is used for exactly one and may be empty
 	// when the language has no plural.
-	codesLeft     string
-	codesLeftOne  string
-	codesLeftNone string
-	when          string // %s: time
-	noticeNotYou  string
-	noticeFooter  string // %s: email
-	timeLayout    string
+	codesLeft      string
+	codesLeftOne   string
+	codesLeftNone  string
+	when           string // %s: time
+	noticeNotYou   string
+	securityAction string
+	noticeFooter   string // %s: email
+	timeLayout     string
 }
 
 // twoFactorEmailLocale picks the copy for a user's language preference.
@@ -163,14 +164,14 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 			body:    "Codes from the authenticator app for %s no longer work.",
 		},
 	},
-	codesLeft:     "You have %d recovery codes left.",
-	codesLeftOne:  "You have 1 recovery code left. Generate a new set in Settings.",
-	codesLeftNone: "You have no recovery codes left. Generate a new set in Settings.",
-	when:          "This happened on %s.",
-	noticeNotYou:  "Wasn't you?",
-
-	noticeFooter: "You received this email because the sign-in settings of %s changed.",
-	timeLayout:   "January 2, 2006 at 15:04 UTC",
+	codesLeft:      "You have %d recovery codes left.",
+	codesLeftOne:   "You have 1 recovery code left. Generate a new set in Settings.",
+	codesLeftNone:  "You have no recovery codes left. Generate a new set in Settings.",
+	when:           "This happened on %s.",
+	noticeNotYou:   "Wasn't you?",
+	securityAction: "Review sign-in settings",
+	noticeFooter:   "You received this email because the sign-in settings of %s changed.",
+	timeLayout:     "January 2, 2006 at 15:04 UTC",
 }
 
 var twoFactorEmailZhHans = twoFactorEmailCopy{
@@ -226,13 +227,13 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 			body:    "%s 的身份验证器应用验证码已失效。",
 		},
 	},
-	codesLeft:     "你还剩 %d 个恢复码。",
-	codesLeftNone: "你的恢复码已用完，请在设置中重新生成。",
-	when:          "操作时间：%s。",
-	noticeNotYou:  "不是你本人操作？",
-
-	noticeFooter: "你收到这封邮件，是因为 %s 的登录设置发生了变化。",
-	timeLayout:   "2006年1月2日 15:04 (UTC)",
+	codesLeft:      "你还剩 %d 个恢复码。",
+	codesLeftNone:  "你的恢复码已用完，请在设置中重新生成。",
+	when:           "操作时间：%s。",
+	noticeNotYou:   "不是你本人操作？",
+	securityAction: "检查登录设置",
+	noticeFooter:   "你收到这封邮件，是因为 %s 的登录设置发生了变化。",
+	timeLayout:     "2006年1月2日 15:04 (UTC)",
 }
 
 var twoFactorEmailZhHant = twoFactorEmailCopy{
@@ -288,13 +289,13 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 			body:    "%s 的驗證器應用驗證碼已失效。",
 		},
 	},
-	codesLeft:     "你還剩 %d 個復原碼。",
-	codesLeftNone: "你的復原碼已用完，請在設定中重新產生。",
-	when:          "操作時間：%s。",
-	noticeNotYou:  "不是你本人操作？",
-
-	noticeFooter: "你收到這封郵件，是因為 %s 的登入設定發生了變化。",
-	timeLayout:   "2006年1月2日 15:04 (UTC)",
+	codesLeft:      "你還剩 %d 個復原碼。",
+	codesLeftNone:  "你的復原碼已用完，請在設定中重新產生。",
+	when:           "操作時間：%s。",
+	noticeNotYou:   "不是你本人操作？",
+	securityAction: "檢查登入設定",
+	noticeFooter:   "你收到這封郵件，是因為 %s 的登入設定發生了變化。",
+	timeLayout:     "2006年1月2日 15:04 (UTC)",
 }
 
 func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string) (subject, body string) {
@@ -313,7 +314,7 @@ func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string) (subjec
 		emailBorder, emailCanvas, emailText, html.EscapeString(msg.Code))
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 28px 0;font-size:13px;line-height:20px;color:%s;text-align:center;">%s</td></tr>`,
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.codeHint, minutes)))
-	writeTwoFactorNotYou(&b, c.codeNotYouTitle, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(c.lang, appURL))
+	writeTwoFactorNotYou(&b, c.codeNotYouTitle, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(appURL, c.securityAction))
 
 	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), html.EscapeString(c.codeFooter))
 }
@@ -340,7 +341,7 @@ func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string) (subject
 	}
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 24px 0;font-size:14px;line-height:22px;color:%s;">%s</td></tr>`,
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.when, at.UTC().Format(c.timeLayout))))
-	writeTwoFactorNotYou(&b, c.noticeNotYou, emailSecurityButton(c.lang, appURL))
+	writeTwoFactorNotYou(&b, c.noticeNotYou, emailSecurityButton(appURL, c.securityAction))
 
 	footer := html.EscapeString(fmt.Sprintf(c.noticeFooter, msg.To))
 	return notice.subject, accountEmailLayout(c.lang, notice.title, b.String(), footer)

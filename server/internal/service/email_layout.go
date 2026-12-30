@@ -15,16 +15,9 @@ func emailButton(href, label string) string {
 		html.EscapeString(href), html.EscapeString(label))
 }
 
-func emailSecurityButton(lang, appURL string) string {
+func emailSecurityButton(appURL, label string) string {
 	if appURL == "" {
 		return ""
-	}
-	label := "Review sign-in settings"
-	switch lang {
-	case "zh-Hans":
-		label = "检查登录设置"
-	case "zh-Hant":
-		label = "檢查登入設定"
 	}
 	return "<div>" + emailButton(appURL+"/account/security", label) + "</div>"
 }
@@ -63,26 +56,30 @@ func emailPlainText(body string) string {
 		switch tokens.Next() {
 		case nethtml.ErrorToken:
 			return strings.TrimSpace(text.String())
-		case nethtml.StartTagToken, nethtml.EndTagToken:
+		case nethtml.StartTagToken:
 			tag := tokens.Token()
-			switch tag.Data {
-			case "table":
+			if tag.Data == "table" {
 				visible = true
-			case "a":
-				if tag.Type == nethtml.StartTagToken {
-					for _, attr := range tag.Attr {
-						if attr.Key == "href" && !strings.HasPrefix(attr.Val, "mailto:") {
-							href = attr.Val
-						}
+			}
+			if tag.Data == "a" {
+				for _, attr := range tag.Attr {
+					if attr.Key == "href" && !strings.HasPrefix(attr.Val, "mailto:") {
+						href = attr.Val
 					}
-				} else if href != "" {
+				}
+			}
+			if tag.Data == "br" {
+				text.WriteByte('\n')
+			}
+		case nethtml.EndTagToken:
+			switch tokens.Token().Data {
+			case "a":
+				if href != "" {
 					fmt.Fprintf(&text, "\n%s\n", href)
 					href = ""
 				}
-			case "br":
-				text.WriteByte('\n')
 			case "div", "p", "h2", "tr", "li":
-				if visible && tag.Type == nethtml.EndTagToken {
+				if visible {
 					text.WriteByte('\n')
 				}
 			}

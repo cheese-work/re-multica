@@ -355,7 +355,7 @@ func buildAccountDeletionCodeEmail(msg AccountDeletionCodeEmail, appURL string) 
 
 	// Not you.
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 8px 0;"><table role="presentation" width="100%%" cellspacing="0" cellpadding="0"><tr><td style="padding:16px 18px;border-radius:10px;background:%s;border:1px solid %s;"><div style="font-size:14px;line-height:22px;font-weight:700;color:%s;padding-bottom:4px;">%s</div><div style="font-size:14px;line-height:22px;color:%s;">%s</div></td></tr></table></td></tr>`,
-		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.codeNotYouTitle), emailText, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(c.lang, appURL))
+		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.codeNotYouTitle), emailText, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(appURL, twoFactorEmailLocale(c.lang).securityAction))
 
 	footer := html.EscapeString(fmt.Sprintf(c.codeFooter, msg.To))
 	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), footer)
