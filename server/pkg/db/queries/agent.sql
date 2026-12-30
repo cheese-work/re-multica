@@ -1938,6 +1938,9 @@ SET status = 'failed',
     wait_reason = NULL,
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = $1 AND
+      ((r.pilot_generation IS NULL AND agent_task_queue.pilot_runtime_id IS NULL)
+       OR pilot_route_allows(agent_task_queue, r, true)))
 RETURNING *;
 
 -- name: FailStaleTasks :many
