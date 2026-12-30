@@ -26,6 +26,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/selfexec"
@@ -1650,7 +1651,7 @@ func stopRunningDaemon(profile string, healthPort int, health map[string]any) er
 	// GenerateConsoleCtrlEvent can't reach it; HTTP works on both
 	// platforms and triggers the same context-cancel path the daemon
 	// already uses for self-restart.
-	if err := requestDaemonShutdown(healthPort); err != nil {
+	if err := requestDaemonShutdown(profile, healthPort); err != nil {
 		fmt.Fprintf(os.Stderr, "Graceful shutdown request failed: %v — falling back to forced kill.\n", err)
 		preventSupervisorRestart(profile)
 		// bootout's SIGTERM may already have ended it.
@@ -1681,13 +1682,17 @@ func stopRunningDaemon(profile string, healthPort int, health map[string]any) er
 // requestDaemonShutdown POSTs to the daemon's /shutdown endpoint to ask it
 // to exit gracefully. Returns an error if the request could not be delivered
 // (network error, non-2xx status, or the endpoint predates this change).
-func requestDaemonShutdown(healthPort int) error {
+func requestDaemonShutdown(profile string, healthPort int) error {
 	url := fmt.Sprintf("http://127.0.0.1:%d/shutdown", healthPort)
 	req, err := http.NewRequest(http.MethodPost, url, nil)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
+	if err := authorizeDaemonControl(req, profile); err != nil {
+		return err
+	}
+	client := controlauth.Client()
+	client.Timeout = 2 * time.Second
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -1697,6 +1702,14 @@ func requestDaemonShutdown(healthPort int) error {
 		return fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func authorizeDaemonControl(req *http.Request, profile string) error {
+	dir, err := cli.ProfileDir(profile)
+	if err != nil {
+		return err
+	}
+	return controlauth.Authorize(req, dir)
 }
 
 // --- daemon status ---

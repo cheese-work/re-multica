@@ -100,6 +100,7 @@ export type V1InboxWorkingEntry =
 const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   // An agent stopped until the viewer answers.
   agent_question: "ask",
+  config_approval_requested: "ask",
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
