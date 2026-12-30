@@ -59,6 +59,7 @@ export type CreateCommentSubIssueRequest =
   | CreateCommentSubIssueAgentRequest;
 
 export interface UpdateIssueRequest {
+  cancel_runs?: "stop" | "keep";
   confirm_audience_expansion?: boolean;
  blocked_by?: string[];
  remove_blocked_by?: string[];
@@ -138,6 +139,7 @@ export interface BatchIssueResult {
   outcome: BatchIssueOutcome;
   code?: string;
   message?: string;
+  run_ids?: string[];
 }
 
 export interface BatchUpdateIssuesResponse {
