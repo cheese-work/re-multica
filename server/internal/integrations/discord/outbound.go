@@ -286,7 +286,7 @@ func chatDoneContent(payload any) string {
 // Review reconstructs the exact destination and reply from the server.
 func (o *Outbound) Review(ctx context.Context, ws, taskID, id pgtype.UUID, send bool) (outboundguard.Card, error) {
 	var empty outboundguard.Card
-	if o.Reviews == nil || o.guard.Terms == nil || o.guard.Meaning == nil {
+	if o == nil || o.Reviews == nil || o.guard.Terms == nil || o.guard.Meaning == nil {
 		return empty, outboundguard.ErrReview
 	}
 	q := db.New(o.Reviews.Pool)

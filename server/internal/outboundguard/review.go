@@ -133,13 +133,22 @@ func (r *Reviews) Decide(ctx context.Context, t db.AgentTaskQueue, row db.Channe
 	if err != nil {
 		return Card{}, ErrReview
 	}
-	q := db.New(r.Pool)
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
+		return Card{}, ErrReview
+	}
+	defer tx.Rollback(ctx)
+	q := db.New(tx)
+	owners, err := q.LockWorkspaceOwners(ctx, ws)
+	if err != nil {
+		return Card{}, ErrReview
+	}
 	m, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ws, UserID: actor})
-	if err != nil || !eligible(ctx, q, m, t) {
+	if err != nil || !slices.Contains(owners, m.ID) || !eligible(ctx, q, m, t) {
 		return Card{}, ErrReview
 	}
 	d.Messages = slices.Clone(d.Messages)
-	if t.ID != row.TaskID || msg.TaskID != t.ID || msg.ChatSessionID != t.ChatSessionID || msg.Role != "assistant" || strings.Join(d.Messages, "") != msg.Content || !validBatch(d.Messages) || d.HasMedia || d.PrivateOwner || !SameReview(row, d) {
+	if t.ID != row.TaskID || msg.TaskID != t.ID || msg.ChatSessionID != t.ChatSessionID || strings.Join(d.Messages, "") != msg.Content || !validBatch(d.Messages) || d.HasMedia || d.PrivateOwner || !SameReview(row, d) {
 		return Card{}, ErrReview
 	}
 	if deliver == nil {
@@ -147,8 +156,8 @@ func (r *Reviews) Decide(ctx context.Context, t db.AgentTaskQueue, row db.Channe
 		question := agentquestion.Question{ID: "outbound", Type: agentquestion.TypeSingle, Title: "Send this exact reply once?", AllowOther: &allowOther, Options: []agentquestion.Option{{ID: "hold", Label: "Keep held", Recommended: true}, {ID: "send", Label: "Send once"}}}
 		return Card{Target: d.Target, Messages: d.Messages, Reason: Reason(row.ReviewReason.String), Question: agentquestion.Payload{Questions: []agentquestion.Question{question}}}, nil
 	}
-	n, err := q.ConsumeOutboundReview(ctx, db.ConsumeOutboundReviewParams{WorkspaceID: ws, TaskID: t.ID, ActorID: actor, ReviewID: id, Digest: digest(d), MessageID: msg.ID, Content: msg.Content, Roles: capability.BuiltInGrantees(capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true})})
-	if err != nil || n != 1 {
+	n, err := q.ConsumeOutboundReview(ctx, db.ConsumeOutboundReviewParams{WorkspaceID: ws, TaskID: t.ID, ActorID: actor, ReviewID: id, Digest: digest(d), MessageID: msg.ID, Content: msg.Content})
+	if err != nil || n != 1 || tx.Commit(ctx) != nil {
 		return Card{}, ErrReview
 	}
 	return Card{}, deliver(CheckedDelivery{d})

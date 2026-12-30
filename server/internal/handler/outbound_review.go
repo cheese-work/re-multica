@@ -21,15 +21,10 @@ func (h *Handler) ReviewOutbound(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	const missing = "outbound review unavailable"
-	if h.DiscordOutbound == nil {
-		writeError(w, http.StatusNotFound, missing)
-		return
-	}
 	send := r.Method == http.MethodPost
 	card, err := h.DiscordOutbound.Review(r.Context(), member.WorkspaceID, task, review, send)
 	if err != nil {
-		writeError(w, http.StatusConflict, missing)
+		writeError(w, http.StatusConflict, "outbound review unavailable")
 		return
 	}
 	if send {
