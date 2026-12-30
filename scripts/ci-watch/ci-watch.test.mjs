@@ -8,3 +8,9 @@ test("CI watcher reports only runner incidents and lints hosted jobs", () => {
   assert.match(execFileSync("python3", ["-B", path], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }),
     /runner incidents and hosted policy passed/);
 });
+
+test("queue wait counts only jobs that asked for our runners", () => {
+  const path = fileURLToPath(new URL("./queue_wait.test.py", import.meta.url));
+  assert.match(execFileSync("python3", ["-B", path], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }),
+    /queue wait passed/);
+});

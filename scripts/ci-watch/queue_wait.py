@@ -1,0 +1,101 @@
+"""Queue wait of self-hosted CI jobs, so that before and after use one method (RC-1353).
+
+A wait is job.started_at - job.created_at for every job that got a runner and was
+created inside the window. Percentiles are nearest-rank. A run is looked up if it
+was created up to one day before the window, which covers late jobs and reruns.
+
+  python3 -I scripts/ci-watch/queue_wait.py --hours 24 [--end 2026-12-30T09:00:00Z]
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import json
+import math
+from pathlib import Path
+import runpy
+import sys
+
+WATCH = runpy.run_path(str(Path(__file__).with_name("watch.py")))
+api, runs_between, when, Failure, ORG = (WATCH[name] for name in ("api", "runs_between", "when", "Failure", "ORG"))
+SLOW = 60
+
+
+def repo_jobs(gh, repo, label, start, end):
+    url = f"repos/{repo}/actions/runs"
+    runs = runs_between(gh, f"{url}?exclude_pull_requests=true", start - timedelta(days=1), end)
+    rows = []
+    for run in runs:
+        # A skipped run never asks for a runner.
+        if run["conclusion"] == "skipped":
+            continue
+        for job in gh(f"{url}/{run['id']}/jobs?filter=all&per_page=100"):
+            if label not in job["labels"] or not start <= when(job["created_at"]) <= end:
+                continue
+            assigned = bool(job["runner_id"] or job["runner_name"])
+            if not assigned and job["status"] != "queued":
+                continue
+            until = when(job["started_at"]) if assigned else end
+            rows.append(dict(repo=repo, job=job["name"], labels=",".join(sorted(job["labels"])), assigned=assigned,
+                             runner=job["runner_name"], created_at=job["created_at"], started_at=job["started_at"],
+                             completed_at=job["completed_at"], wait=max(0, (until - when(job["created_at"])).total_seconds())))
+    return rows
+
+
+def stats(waits):
+    waits = sorted(waits)
+    rank = lambda share: waits[math.ceil(share * len(waits)) - 1] if waits else None
+    return dict(jobs=len(waits), over_60s=sum(wait > SLOW for wait in waits), p50=rank(0.5), p90=rank(0.9),
+                max=waits[-1] if waits else None)
+
+
+def measure(gh, repos, label, start, end):
+    """Return (summary, rows). A repository that cannot be read is named in summary["errors"]."""
+    def read(repo):
+        try:
+            return repo, repo_jobs(gh, repo, label, start, end), None
+        except (Failure, KeyError, TypeError, ValueError) as error:
+            return repo, [], f"{type(error).__name__}: {error}"
+
+    rows, errors = [], {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for repo, found, error in pool.map(read, repos):
+            rows += found
+            if error:
+                errors[repo] = error
+    started = [row for row in rows if row["assigned"]]
+    summary = dict(start=start.isoformat(), end=end.isoformat(), label=label, **stats([row["wait"] for row in started]))
+    summary["still_queued_over_60s"] = sum(not row["assigned"] and row["wait"] > SLOW for row in rows)
+    summary["by_labels"] = {labels: stats([row["wait"] for row in started if row["labels"] == labels])
+                            for labels in sorted({row["labels"] for row in started})}
+    summary["errors"] = errors
+    return summary, rows
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--hours", type=float, default=24)
+    parser.add_argument("--end", type=when, help="end of the window, ISO 8601 (default: now)")
+    parser.add_argument("--label", default="cheese-x99")
+    parser.add_argument("--repo", action="append", help=f"owner/name, repeatable (default: all of {ORG})")
+    parser.add_argument("--dump", type=Path, help="also write one JSON line per job to this file")
+    args = parser.parse_args(argv)
+    end = args.end or datetime.now(timezone.utc).replace(microsecond=0)
+    try:
+        repos = args.repo or [repo["full_name"] for repo in api(f"orgs/{ORG}/repos?type=all&per_page=100")
+                              if not repo["archived"] and not repo["disabled"]]
+        if not repos:
+            raise Failure("no repositories visible")
+    except Failure as error:
+        print(f"cannot list repositories: {error}", file=sys.stderr)
+        return 2
+    summary, rows = measure(api, repos, args.label, end - timedelta(hours=args.hours), end)
+    summary["repos"] = len(repos)
+    if args.dump:
+        args.dump.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    print(json.dumps(summary, indent=2))
+    # A partial number must not pass as a measurement.
+    return 2 if summary["errors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
