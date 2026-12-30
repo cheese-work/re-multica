@@ -84,10 +84,8 @@ func configureGHGuard(env map[string]string, dir, repos string) error {
 		env[ghGuardTitlesEnv] = "required"
 	}
 	env[ghGuardDirEnv] = dir
-	for _, key := range []string{ciguard.AppScopeOrgEnv, ciguard.AppScopeSourceEnv} {
-		if value, ok := os.LookupEnv(key); ok {
-			env[key] = value
-		}
+	if value, ok := os.LookupEnv(ciguard.AppScopeOrgEnv); ok {
+		env[ciguard.AppScopeOrgEnv] = value
 	}
 	if repos != "" {
 		env[ghGuardReposEnv] = repos

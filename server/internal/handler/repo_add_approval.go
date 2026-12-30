@@ -19,9 +19,9 @@ import (
 
 const passkeyCeremonyConfigApproval = "config_approval"
 
-func (h *Handler) BeginRepoAddApproval(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	member, sessionID, generation, ok := h.authorizeRepoApproval(w, r)
+	member, sessionID, generation, ok := h.authorizeConfigApproval(w, r)
 	if !ok {
 		return
 	}
@@ -29,22 +29,34 @@ func (h *Handler) BeginRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	proposal, err := h.Queries.GetRepoAddApproval(ctx, db.GetRepoAddApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
+	proposal, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
 	if err != nil {
 		writeError(w, http.StatusNotFound, "repository proposal not found")
 		return
 	}
-	if _, ok := reviewRepoAddSource(w, r, h.Queries, h.DB, proposal, member, false, "repository proposal not found"); !ok {
+	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "repository proposal not found")
+	if !ok {
 		return
 	}
-	workspace, err := h.Queries.GetWorkspace(ctx, member.WorkspaceID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "workspace not found")
-		return
-	}
-	if !repoApprovalCurrent(proposal, workspace, generation) {
-		writeError(w, http.StatusConflict, "repository proposal is no longer current")
-		return
+	if proposal.Operation.String == agentTaskCapOperation {
+		target, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: proposal.TargetAgentID, WorkspaceID: member.WorkspaceID})
+		if err != nil {
+			writeError(w, http.StatusNotFound, "configuration proposal not found")
+			return
+		}
+		if _, ok := checkAgentTaskCap(w, r, h.Queries, proposal, target, task, generation); !ok {
+			return
+		}
+	} else {
+		workspace, err := h.Queries.GetWorkspace(ctx, member.WorkspaceID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "workspace not found")
+			return
+		}
+		if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
+			writeError(w, http.StatusConflict, "repository proposal is no longer current")
+			return
+		}
 	}
 	if !h.requirePasskeysAvailable(w) {
 		return
@@ -58,20 +70,20 @@ func (h *Handler) BeginRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read the passkey setup")
 		return
 	}
-	h.beginPasskeyAssertion(w, r, user, repoApprovalScope(proposal, sessionID, period))
+	h.beginPasskeyAssertion(w, r, user, configApprovalScope(proposal, sessionID, period))
 }
 
-func (h *Handler) authorizeRepoApproval(w http.ResponseWriter, r *http.Request) (db.Member, string, string, bool) {
+func (h *Handler) authorizeConfigApproval(w http.ResponseWriter, r *http.Request) (db.Member, string, string, bool) {
 	generation := strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
 	if generation == "" {
 		http.NotFound(w, r)
 		return db.Member{}, "", "", false
 	}
-	member, sessionID, ok := h.repoApprovalOwner(w, r)
+	member, sessionID, ok := h.configApprovalOwner(w, r)
 	return member, sessionID, generation, ok
 }
 
-func (h *Handler) repoApprovalOwner(w http.ResponseWriter, r *http.Request) (db.Member, string, bool) {
+func (h *Handler) configApprovalOwner(w http.ResponseWriter, r *http.Request) (db.Member, string, bool) {
 	token, _ := sessionTokenFromRequest(r)
 	sessionID := auth.SessionIDFromToken(token)
 	if !middleware.IsPrimaryLoginSession(r.Context()) || sessionID == "" {
@@ -89,12 +101,12 @@ func (h *Handler) repoApprovalOwner(w http.ResponseWriter, r *http.Request) (db.
 	return member, sessionID, true
 }
 
-func repoApprovalCurrent(p db.AgentConfigProposal, ws db.Workspace, generation string) bool {
+func configApprovalCurrent(p db.AgentConfigProposal, currentHash, generation string) bool {
 	return p.Status == "pending" && p.ApprovalGeneration.String == generation &&
-		p.ExpiresAt.Valid && p.ExpiresAt.Time.After(time.Now()) && p.BeforeHash == sha256Hex(string(ws.Repos))
+		p.ExpiresAt.Valid && p.ExpiresAt.Time.After(time.Now()) && p.BeforeHash == currentHash
 }
 
-func repoApprovalScope(p db.AgentConfigProposal, sessionID string, period twoFactorPeriod) passkeyCeremonyScope {
+func configApprovalScope(p db.AgentConfigProposal, sessionID string, period twoFactorPeriod) passkeyCeremonyScope {
 	binding, _ := json.Marshal([]string{
 		uuidToString(p.WorkspaceID), uuidToString(p.ID), p.Operation.String,
 		p.InputDigest, p.BeforeHash, p.ApprovalGeneration.String,
@@ -105,7 +117,7 @@ func repoApprovalScope(p db.AgentConfigProposal, sessionID string, period twoFac
 	}
 }
 
-func reviewRepoAddSource(w http.ResponseWriter, r *http.Request, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, member db.Member, lockAccess bool, notFound string) (db.AgentTaskQueue, bool) {
+func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, member db.Member, lockAccess bool, notFound string) (db.AgentTaskQueue, bool) {
 	ctx := r.Context()
 	task, err := q.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{ID: p.TaskID, WorkspaceID: p.WorkspaceID})
 	if err != nil || task.AgentID != p.RequesterAgentID || task.DocID.Valid || (task.Status == "cancelled" && p.Status != "applied") {
@@ -119,7 +131,7 @@ func reviewRepoAddSource(w http.ResponseWriter, r *http.Request, q *db.Queries, 
 			return db.AgentTaskQueue{}, false
 		}
 	}
-	if !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+	if p.Operation.String == workspaceRepoAddOperation && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
 		writeError(w, http.StatusNotFound, notFound)
 		return db.AgentTaskQueue{}, false
 	}

@@ -158,7 +158,7 @@ func (c *hermesClient) acpTerminalCreate(params json.RawMessage) (map[string]any
 		}
 		return ""
 	}
-	if reason := cmp.Or(ciguard.CheckEnvDump(command), ciguard.CheckGitWrites(command, cwd, ciguard.TaskAppScope(taskEnv, c.terminalEnv))); reason != "" {
+	if reason := cmp.Or(ciguard.CheckEnvDump(command), ciguard.CheckGitWrites(command, cwd, ciguard.TaskAppScope(taskEnv))); reason != "" {
 		return nil, fmt.Errorf("%s", reason)
 	}
 	env := append([]string(nil), c.terminalEnv...)
