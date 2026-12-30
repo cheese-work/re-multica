@@ -54,6 +54,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
+	"provider-safety-hold/{taskId}":    func(f *privateRouteFixture, _ string) string { return f.providerSafetyHold() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
@@ -160,9 +161,10 @@ var routePrefixesNotProbed = map[string]string{
 // privateProjectRoutesNotProbed lists routes ("METHOD pattern") declaring a
 // project-scoped parameter that the probe cannot judge, each with the reason.
 var privateProjectRoutesNotProbed = map[string]string{
-	"GET /api/attachments/{id}/signed-download": "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
-	"POST /api/projects/{id}/join":              "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
-	"POST /api/projects/{id}/checkin/silent":    "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/resend": "requires the original task bearer; TestAgentSecretResendUsesOriginalTaskRoute checks that another task gets the missing-ID response",
+	"GET /api/attachments/{id}/signed-download":                   "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
+	"POST /api/projects/{id}/join":                                "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
+	"POST /api/projects/{id}/checkin/silent":                      "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
 }
 
 // privateRouteRequest shapes the probe for a route an empty request cannot
@@ -321,6 +323,15 @@ func (f *privateRouteFixture) pullRequest() string {
 		f.fx.InsertNoID(f.t, "issue_pull_request", dbfx.Cols{"issue_id": issueID, "pull_request_id": prID},
 			"issue_id = $1 AND pull_request_id = $2", issueID, prID)
 		return prID
+	})
+}
+
+func (f *privateRouteFixture) providerSafetyHold() string {
+	return f.once("providerSafetyHold", func() string {
+		issueID, taskID := f.issue(), f.issueRun()
+		f.fx.InsertNoID(f.t, "issue_provider_refusal", dbfx.Cols{"issue_id": issueID, "task_id": taskID},
+			"issue_id = $1", issueID)
+		return taskID
 	})
 }
 

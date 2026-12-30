@@ -94,6 +94,16 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		writeError(w, status, msg)
 		return
 	}
+	if req.Operation == agentModelArgsResendOperation {
+		if _, ok := taskSecretCredential(r); !ok {
+			writeError(w, http.StatusForbidden, "the original task bearer is required")
+			return
+		}
+		if !h.AgentSecrets.WritesSealed() {
+			writeError(w, http.StatusServiceUnavailable, "sealed argument storage is unavailable")
+			return
+		}
+	}
 	changes, _ := json.Marshal(req.proposedAgentConfig)
 	inputValues := []any{uuidToString(target.ID), json.RawMessage(changes), req.Reason}
 	var generation string
@@ -120,6 +130,9 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 	}
 	input, _ := json.Marshal(inputValues)
 	digest := sha256Hex(string(input))
+	if req.Operation == agentModelArgsResendOperation {
+		digest = agentSecretRequestDigest(r, target.ID, req)
+	}
 	p := db.CreateAgentConfigProposalParams{WorkspaceID: target.WorkspaceID, TargetAgentID: target.ID, RequesterAgentID: task.AgentID,
 		TaskID: task.ID, SourceKind: sourceKind, SourceID: sourceID, RequestKey: cmp.Or(req.RequestKey, "auto:"+digest),
 		InputDigest: digest, Changes: changes, Reason: req.Reason}
@@ -144,11 +157,23 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		} else {
 			state, code, message := h.validateAgentConfigProposal(r, h.Queries, target, req.proposedAgentConfig, nil)
 			if code != 0 {
+				if isAgentModelApproval(req.Operation) && (strings.HasPrefix(message, "thinking_level ") || strings.HasPrefix(message, "service_tier ")) {
+					message = "the current thinking level or service tier does not fit this model; choose a compatible model or update the override in Agent Settings, then propose again"
+				}
 				writeError(w, code, message)
 				return
 			}
-			if req.Operation == agentModelArgsOperation {
-				p.Changes, _ = json.Marshal(modelArgsPreview(target, req.proposedAgentConfig, state))
+			if isAgentModelApproval(req.Operation) {
+				preview := modelArgsPreview(target, req.proposedAgentConfig, state)
+				if req.Operation == agentModelArgsResendOperation {
+					if err := agent.ValidateCustomArgs(state.Runtime.Provider, *req.CustomArgs); err != nil {
+						writeError(w, http.StatusBadRequest, "the runtime does not allow the requested argument")
+						return
+					}
+					preview.CustomArgs = nil
+					preview.SecretArgument = "--api-key"
+				}
+				p.Changes, _ = json.Marshal(preview)
 				p.BeforeHash = agentModelArgsRevision(target, state)
 			} else {
 				before, _ := json.Marshal([]any{uuidToString(target.ID), uuidToString(target.OwnerID), target.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
@@ -213,7 +238,7 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 	return row, code, 0, ""
 }
 
-// decodeAgentConfigProposal accepts one object of exact, unique, non-null, credential-free fields.
+// decodeAgentConfigProposal accepts one object of exact, unique, non-null fields.
 func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, error) {
 	var req agentConfigProposalRequest
 	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key", "operation", "max_concurrent_tasks")
@@ -239,7 +264,9 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 		return req, errors.New("reason is required and must be 500 characters or fewer")
 	case len(req.RequestKey) > 128:
 		return req, errors.New("request_key must be 128 characters or fewer")
-	case c.CustomArgs != nil && len(*c.CustomArgs) > 0:
+	case req.Operation == agentModelArgsResendOperation && !validAgentSecretRequest(req):
+		return req, errors.New("secret resend accepts only one --api-key=value argument and an optional model; omit the secret from other fields")
+	case req.Operation != agentModelArgsResendOperation && c.CustomArgs != nil && len(*c.CustomArgs) > 0:
 		return req, errors.New("custom_args can only be cleared with []; no approved argument list exists to propose")
 	}
 	for _, v := range []*string{&req.Reason, &req.RequestKey, c.RuntimeID, c.Model, c.ThinkingLevel, c.ServiceTier} {

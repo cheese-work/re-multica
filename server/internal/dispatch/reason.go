@@ -113,12 +113,13 @@ const (
 	// Run admission declines (RC-329): the workspace's settings.dispatch
 	// policy refused the run, so nothing is queued. run_cap also moves the
 	// issue to Blocked; wip_full leaves it in todo until a slot frees.
-	ReasonDispatchPaused   ReasonCode = "paused"
-	ReasonWorkspaceStopped ReasonCode = "workspace_stopped"
-	ReasonUnchanged        ReasonCode = "unchanged"
-	ReasonHeadAnswered     ReasonCode = "head_answered"
-	ReasonRunCap           ReasonCode = "run_cap"
-	ReasonWIPFull          ReasonCode = "wip_full"
+	ReasonDispatchPaused     ReasonCode = "paused"
+	ReasonWorkspaceStopped   ReasonCode = "workspace_stopped"
+	ReasonProviderSafetyHold ReasonCode = "provider_safety_hold"
+	ReasonUnchanged          ReasonCode = "unchanged"
+	ReasonHeadAnswered       ReasonCode = "head_answered"
+	ReasonRunCap             ReasonCode = "run_cap"
+	ReasonWIPFull            ReasonCode = "wip_full"
 	// ReasonInternalError: an unexpected server error prevented a clean decision.
 	ReasonInternalError ReasonCode = "internal_error"
 )

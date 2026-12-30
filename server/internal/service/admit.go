@@ -34,9 +34,10 @@ type DispatchPolicy struct {
 	Unchanged bool `json:"unchanged,omitempty"`
 	// HeadAnswered declines another agent's request for a pull request head the
 	// agent already answered.
-	HeadAnswered bool `json:"head_answered,omitempty"`
-	RunCap7d     int  `json:"run_cap_7d,omitempty"` // runs per issue in 7 days; 0: off
-	WIPCap       int  `json:"wip_cap,omitempty"`    // started issues per agent; 0: off
+	HeadAnswered              bool `json:"head_answered,omitempty"`
+	RunCap7d                  int  `json:"run_cap_7d,omitempty"` // runs per issue in 7 days; 0: off
+	ProviderRefusalAlertCount *int `json:"provider_refusal_alert_count,omitempty"`
+	WIPCap                    int  `json:"wip_cap,omitempty"` // started issues per agent; 0: off
 }
 
 // AdmitFacts is everything Admit decides on.
@@ -86,6 +87,9 @@ func ParseDispatchPolicy(settings []byte) (*DispatchPolicy, error) {
 	}
 	if p := s.Dispatch; p != nil && (p.RunCap7d < 0 || p.WIPCap < 0) {
 		return nil, errors.New("settings.dispatch: caps must not be negative")
+	}
+	if p := s.Dispatch; p != nil && p.ProviderRefusalAlertCount != nil && *p.ProviderRefusalAlertCount < 1 {
+		return nil, errors.New("settings.dispatch: provider_refusal_alert_count must be positive")
 	}
 	return s.Dispatch, nil
 }
@@ -154,6 +158,11 @@ func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string
 			return "", fmt.Errorf("run admission: %w", err)
 		}
 		return "", admitWorkspaceRun(ctx, q, agent.WorkspaceID)
+	}
+	if err := checkIssueProviderRefusal(ctx, q, req.IssueID); errors.Is(err, ErrProviderPolicyReplay) {
+		return "", &RunNotAdmittedError{Reason: dispatch.ReasonProviderSafetyHold}
+	} else if err != nil {
+		return "", err
 	}
 	params := db.GetRunAdmissionFactsParams{IssueID: req.IssueID, AgentID: req.AgentID, HeadSha: req.HeadSHA, Instruction: req.Instruction}
 	row, err := q.GetRunAdmissionFacts(ctx, params)

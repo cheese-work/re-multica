@@ -904,7 +904,8 @@ SELECT EXISTS (SELECT 1 FROM agent_task_queue
 WHERE status = 'failed' AND agent_id = $1
   AND (id IN ($2::uuid, $3::uuid)
        OR (context->>'wakeup_id' = $4::text AND context->>'wakeup_revision' = ($5::bigint)::text))
-  AND (error ILIKE '%this content was flagged for possible cybersecurity risk%'
+  AND (starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
+       OR error ILIKE '%this content was flagged for possible cybersecurity risk%'
        OR error ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$))
 `
 

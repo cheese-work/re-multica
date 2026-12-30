@@ -384,10 +384,11 @@ func TestIssueWakeupStopsAfterCyberPolicyOnRetry(t *testing.T) {
 	if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE parent_task_id=$1", retry); n != 0 {
 		t.Fatalf("policy refusal spawned %d retries", n)
 	}
+	f.Cleanup(t, "DELETE FROM issue_provider_refusal WHERE issue_id=$1", issue)
 	other := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "check a different request"})
 	f.Comment(t, util.UUIDToString(issue), "independent")
 	wakeDispatch(t, s, other)
-	if n := wakeRuns(t, f, other.ID); n != 1 {
-		t.Fatalf("independent wakeup started %d runs, want one", n)
+	if n := wakeRuns(t, f, other.ID); n != 0 {
+		t.Fatalf("different wakeup on the held issue started %d runs", n)
 	}
 }

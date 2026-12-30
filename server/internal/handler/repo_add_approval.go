@@ -44,7 +44,7 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "configuration proposal not found")
 			return
 		}
-		if _, ok := h.validateAgentSettingsApproval(w, r, h.Queries, proposal, target, task, generation, nil); !ok {
+		if _, ok := h.validateAgentSettingsApproval(w, r, h.Queries, proposal, target, task, generation, nil, nil); !ok {
 			return
 		}
 	} else {
@@ -102,7 +102,11 @@ func (h *Handler) configApprovalOwner(w http.ResponseWriter, r *http.Request) (d
 }
 
 func configApprovalCurrent(p db.AgentConfigProposal, currentHash, generation string) bool {
-	return p.Status == "pending" && p.ApprovalGeneration.String == generation &&
+	return p.Status == "pending" && configApprovalMatches(p, currentHash, generation)
+}
+
+func configApprovalMatches(p db.AgentConfigProposal, currentHash, generation string) bool {
+	return p.ApprovalGeneration.String == generation &&
 		p.ExpiresAt.Valid && p.ExpiresAt.Time.After(time.Now()) && p.BeforeHash == currentHash
 }
 
@@ -120,7 +124,7 @@ func configApprovalScope(p db.AgentConfigProposal, sessionID string, period twoF
 func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, member db.Member, lockAccess bool, notFound string) (db.AgentTaskQueue, bool) {
 	ctx := r.Context()
 	task, err := q.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{ID: p.TaskID, WorkspaceID: p.WorkspaceID})
-	if err != nil || task.AgentID != p.RequesterAgentID || task.DocID.Valid || (task.Status == "cancelled" && p.Status != "applied") {
+	if err != nil || task.AgentID != p.RequesterAgentID || task.DocID.Valid || (task.Status == "cancelled" && p.Status != "applied" && p.Status != configApprovalAwaitingCaller) {
 		writeError(w, http.StatusNotFound, notFound)
 		return db.AgentTaskQueue{}, false
 	}

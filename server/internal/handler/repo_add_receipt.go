@@ -13,19 +13,19 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-type repoAddContinuation struct {
+type configContinuation struct {
 	State    string `json:"state"`
 	WakeupID string `json:"wakeup_id,omitempty"`
 	TaskID   string `json:"task_id,omitempty"`
 }
 
 type repoAddReceipt struct {
-	ID           string              `json:"id"`
-	Status       string              `json:"status"`
-	Repo         workspaceRepoRef    `json:"repo"`
-	AppliedBy    string              `json:"applied_by"`
-	AppliedAt    time.Time           `json:"applied_at"`
-	Continuation repoAddContinuation `json:"continuation"`
+	ID           string             `json:"id"`
+	Status       string             `json:"status"`
+	Repo         workspaceRepoRef   `json:"repo"`
+	AppliedBy    string             `json:"applied_by"`
+	AppliedAt    time.Time          `json:"applied_at"`
+	Continuation configContinuation `json:"continuation"`
 }
 
 // GetConfigApprovalReceipt recovers a committed approval after a lost response. It
@@ -50,7 +50,7 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to read repository approval receipt")
 		return
 	}
-	if proposal.Status != "applied" || !proposal.AppliedAt.Valid || !proposal.AppliedBy.Valid {
+	if proposal.Status != configApprovalAwaitingCaller && (proposal.Status != "applied" || !proposal.AppliedAt.Valid || !proposal.AppliedBy.Valid) {
 		writeError(w, http.StatusNotFound, "repository approval receipt not found")
 		return
 	}
@@ -58,8 +58,16 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if proposal.Operation.String == agentModelArgsResendOperation {
+		if proposal.Status == configApprovalAwaitingCaller {
+			writeAgentSecretAwaitingReceipt(w, proposal, task, http.StatusOK)
+		} else {
+			writeRecoveredSecretReceipt(w, r, h.Queries, proposal, task)
+		}
+		return
+	}
 	if isAgentSettingsApproval(proposal.Operation.String) {
-		writeAgentSettingsReceipt(w, proposal)
+		writeAgentSettingsReceipt(w, proposal, nil)
 		return
 	}
 	var stored []workspaceRepoRef
@@ -67,7 +75,7 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to read the approved repository")
 		return
 	}
-	continuation, err := readRepoAddContinuation(ctx, h.Queries, proposal, task)
+	continuation, err := readConfigContinuation(ctx, h.Queries, proposal, task)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read repository continuation")
 		return
@@ -75,28 +83,31 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 	writeRepoAddReceipt(w, proposal, stored[0], continuation)
 }
 
-func writeRepoAddReceipt(w http.ResponseWriter, proposal db.AgentConfigProposal, repo workspaceRepoRef, next repoAddContinuation) {
+func writeRepoAddReceipt(w http.ResponseWriter, proposal db.AgentConfigProposal, repo workspaceRepoRef, next configContinuation) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, repoAddReceipt{ID: uuidToString(proposal.ID), Status: proposal.Status, Repo: repo,
 		AppliedBy: uuidToString(proposal.AppliedBy), AppliedAt: proposal.AppliedAt.Time, Continuation: next})
 }
 
-// queueRepoAddContinuation records one native one-shot wakeup using the receipt
-// ID. The scheduler checks invocation, source policy and scope before a run.
-func queueRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.AgentConfigProposal, task db.AgentTaskQueue, repo workspaceRepoRef) (repoAddContinuation, error) {
+func repoAddInstruction(repo workspaceRepoRef) string {
+	return fmt.Sprintf("Repository %q was added to the workspace registry. Refresh the repository list and verify access before continuing the original task.", repo.URL)
+}
+
+// queueConfigContinuation uses the receipt ID for the one-shot wakeup. The
+// scheduler checks invocation, source policy and scope before starting a run.
+func queueConfigContinuation(ctx context.Context, q *db.Queries, proposal db.AgentConfigProposal, task db.AgentTaskQueue, title, instruction string) (configContinuation, error) {
 	var err error
 	runAt := proposal.AppliedAt
-	instruction := fmt.Sprintf("Repository %q was added to the workspace registry. Refresh the repository list and verify access before continuing the original task.", repo.URL)
 	switch proposal.SourceKind {
 	case "comment":
 		issue, issueErr := q.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: task.IssueID, WorkspaceID: proposal.WorkspaceID})
 		if issueErr != nil {
-			return repoAddContinuation{}, issueErr
+			return configContinuation{}, issueErr
 		}
 		var active bool
 		active, err = service.IssueAllowsWakeups(ctx, q, issue)
 		if err != nil || !active {
-			return repoAddContinuation{State: "unavailable"}, err
+			return configContinuation{State: "unavailable"}, err
 		}
 		_, err = q.CreateIssueWakeup(ctx, db.CreateIssueWakeupParams{
 			ID: proposal.ID, WorkspaceID: proposal.WorkspaceID, IssueID: task.IssueID,
@@ -108,26 +119,26 @@ func queueRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.Ag
 		_, err = q.CreateChatWakeup(ctx, db.CreateChatWakeupParams{
 			ID: proposal.ID, WorkspaceID: proposal.WorkspaceID, ChatSessionID: task.ChatSessionID,
 			AgentID: task.AgentID, RequesterID: task.OriginatorUserID, SourceTaskID: task.ID,
-			SourceMessageID: proposal.SourceID, Title: "Repository approved", Instruction: instruction, Kind: "at",
+			SourceMessageID: proposal.SourceID, Title: title, Instruction: instruction, Kind: "at",
 			FireAt: runAt, NextEvalAt: runAt, ExpiresAt: pgtype.Timestamptz{Time: runAt.Time.Add(24 * time.Hour), Valid: true},
 		})
 	default:
-		return repoAddContinuation{}, fmt.Errorf("unsupported repository proposal source %q", proposal.SourceKind)
+		return configContinuation{}, fmt.Errorf("unsupported repository proposal source %q", proposal.SourceKind)
 	}
 	if err != nil {
-		return repoAddContinuation{}, err
+		return configContinuation{}, err
 	}
-	return repoAddContinuation{State: "scheduled", WakeupID: uuidToString(proposal.ID)}, nil
+	return configContinuation{State: "scheduled", WakeupID: uuidToString(proposal.ID)}, nil
 }
 
-func readRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.AgentConfigProposal, task db.AgentTaskQueue) (repoAddContinuation, error) {
+func readConfigContinuation(ctx context.Context, q *db.Queries, proposal db.AgentConfigProposal, task db.AgentTaskQueue) (configContinuation, error) {
 	var runID pgtype.UUID
 	var waiting bool
 	switch proposal.SourceKind {
 	case "comment":
 		w, err := q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{WorkspaceID: proposal.WorkspaceID, ID: proposal.ID})
 		if err != nil && !isNotFound(err) {
-			return repoAddContinuation{}, err
+			return configContinuation{}, err
 		}
 		if w.SourceTaskID == task.ID && w.IssueID == task.IssueID {
 			runID, waiting = w.LastTaskID, w.Enabled && !w.DisabledAt.Valid
@@ -135,7 +146,7 @@ func readRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.Age
 	case "chat_message":
 		w, err := q.GetChatWakeupInSession(ctx, db.GetChatWakeupInSessionParams{ID: proposal.ID, ChatSessionID: task.ChatSessionID})
 		if err != nil && !isNotFound(err) {
-			return repoAddContinuation{}, err
+			return configContinuation{}, err
 		}
 		if w.SourceTaskID == task.ID && w.WorkspaceID == proposal.WorkspaceID {
 			runID, waiting = w.LastTaskID, w.Status == "active"
@@ -143,10 +154,10 @@ func readRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.Age
 	}
 	switch {
 	case runID.Valid:
-		return repoAddContinuation{State: "started", WakeupID: uuidToString(proposal.ID), TaskID: uuidToString(runID)}, nil
+		return configContinuation{State: "started", WakeupID: uuidToString(proposal.ID), TaskID: uuidToString(runID)}, nil
 	case waiting:
-		return repoAddContinuation{State: "scheduled", WakeupID: uuidToString(proposal.ID)}, nil
+		return configContinuation{State: "scheduled", WakeupID: uuidToString(proposal.ID)}, nil
 	default:
-		return repoAddContinuation{State: "unavailable"}, nil
+		return configContinuation{State: "unavailable"}, nil
 	}
 }
