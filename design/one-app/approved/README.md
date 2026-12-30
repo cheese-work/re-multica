@@ -6,7 +6,7 @@ Direction A, r2.2. The independent UX review passed on Doop snapshot `IW45WOtaf8
 - Prototype starts at `4fBUtUptEO` on desktop and `bh23dDK6LP` on PWA. Open Doop to use its click-through navigation.
 - The local HTML renders the approved states with components and tokens expanded. Use the dimensions in the manifest. Exports use fallback fonts and a generic app name.
 
-The App-room viewer frames preserve the approved baseline. The follow-up should show Mira Chen in the list and map as App room only. The View as flow has a separate design approval.
+See [View as r2.3](view-as/README.md) for the approved preview flow and corrected App-room viewer states. The exports below preserve r2.2.
 
 ## Screen docs
 
