@@ -196,6 +196,20 @@ func TestWorkspaceSetupCopiesTeam(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSetupCopiesReadableEmptySquadInstructions(t *testing.T) {
+	s := newSetupServer(t)
+	source := s.rows["ws-src/squads"][0]
+	source["instructions"] = ""
+	source["instructions_redacted"] = false
+
+	if err := runSetupForTest(t, "--no-check"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.rows["ws-new/squads"][0]["instructions"]; got != "" {
+		t.Fatalf("copied instructions = %v, want empty", got)
+	}
+}
+
 func TestWorkspaceSetupResumeDoesNotDuplicate(t *testing.T) {
 	s := newSetupServer(t)
 	s.failSquads = true
@@ -226,6 +240,11 @@ func TestWorkspaceSetupStopsBeforeCreating(t *testing.T) {
 		{"unknown exclusion", func(*setupServer) {}, []string{"--exclude-agent", "Nobody"}, "no agent named Nobody"},
 		{"nothing to resume", func(*setupServer) {}, []string{"--resume"}, "run without --resume"},
 		{"same workspace", func(*setupServer) {}, []string{"--slug", "src", "--resume"}, "must differ"},
+		{"hidden squad instructions", func(s *setupServer) {
+			source := s.rows["ws-src/squads"][0]
+			source["instructions"] = ""
+			source["instructions_redacted"] = true
+		}, nil, `squad "Delivery": instructions are hidden`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -265,7 +265,8 @@ func wakeupUUID(s string) (pgtype.UUID, error) {
 	return id, nil
 }
 
-func wakeupIssueActive(ctx context.Context, q *db.Queries, i db.Issue) (bool, error) {
+// IssueAllowsWakeups reports whether the issue status permits wakeup dispatch.
+func IssueAllowsWakeups(ctx context.Context, q *db.Queries, i db.Issue) (bool, error) {
 	category, err := issuestatus.CategoryWithError(ctx, q, i.WorkspaceID, i.Status)
 	if err != nil {
 		return false, err
@@ -286,7 +287,7 @@ const WakeupEndStatusParked = "status_parked"
 // after that write locked the issue row, so the close and this cleanup commit
 // together. The returned runs are for the caller's post-commit broadcast.
 func StopClosedIssueWakeups(ctx context.Context, q *db.Queries, issue db.Issue) ([]db.AgentTaskQueue, error) {
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return nil, err
 	}
@@ -413,7 +414,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if err != nil {
 		return out, err
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return out, err
 	}
@@ -1159,7 +1160,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if w.Revision != prev.Revision {
 		return tx.Commit(ctx)
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return err
 	}
@@ -1713,7 +1714,7 @@ func (s *IssueWakeupService) Restore(ctx context.Context, issueID, id, member pg
 	if w.Enabled {
 		return w, tx.Commit(ctx)
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return out, err
 	}

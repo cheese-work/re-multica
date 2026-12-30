@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -248,6 +249,7 @@ type AutopilotRunResponse struct {
 
 // ── Converters ──────────────────────────────────────────────────────────────
 
+// autopilotToResponse builds the shared summary used by workspace events.
 func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) AutopilotResponse {
 	assigneeType := a.AssigneeType
 	if assigneeType == "" {
@@ -268,7 +270,6 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		ID:                  uuidToString(a.ID),
 		WorkspaceID:         uuidToString(a.WorkspaceID),
 		Title:               a.Title,
-		Description:         textToPtr(a.Description),
 		ProjectID:           uuidToPtr(a.ProjectID),
 		AssigneeType:        assigneeType,
 		AssigneeID:          uuidToString(a.AssigneeID),
@@ -277,7 +278,6 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		ExecutionMode:       a.ExecutionMode,
 		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
 		QuietHours:          a.QuietHours,
-		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
 		CreatedByType:       a.CreatedByType,
 		CreatedByID:         uuidToString(a.CreatedByID),
 		LastRunAt:           timestampToPtr(a.LastRunAt),
@@ -285,6 +285,24 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		UpdatedAt:           timestampToString(a.UpdatedAt),
 		Subscribers:         subResp,
 	}
+}
+
+func (h *Handler) canReadAutopilotSetup(r *http.Request, workspaceID pgtype.UUID) bool {
+	member, ok := ctxMember(r.Context())
+	if !ok {
+		var err error
+		member, err = h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
+		if err != nil {
+			return false
+		}
+	}
+	return member.WorkspaceID == workspaceID && uuidToString(member.UserID) == requestUserID(r) &&
+		capability.Can(member.Role, capability.AutopilotRead, capability.Resource{Visible: true, Listed: true})
+}
+
+func (resp *AutopilotResponse) includeSetup(a db.Autopilot) {
+	resp.Description = textToPtr(a.Description)
+	resp.IssueTitleTemplate = textToPtr(a.IssueTitleTemplate)
 }
 
 func (h *Handler) triggerToResponse(t db.AutopilotTrigger) AutopilotTriggerResponse {
@@ -607,9 +625,13 @@ func (h *Handler) ListAutopilots(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	canReadSetup := h.canReadAutopilotSetup(r, parseUUID(workspaceID))
 	resp := make([]AutopilotResponse, len(autopilots))
 	for i, row := range autopilots {
 		r := autopilotToResponse(row.Autopilot, subsByAutopilot[uuidToString(row.Autopilot.ID)])
+		if canReadSetup {
+			r.includeSetup(row.Autopilot)
+		}
 		r.TriggerKinds = row.TriggerKinds
 		r.Schedules = schedulesByAutopilot[row.Autopilot.ID]
 		if row.NextRunAt.Valid {
@@ -647,6 +669,9 @@ func (h *Handler) GetAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := autopilotToResponse(autopilot, subs)
+	if h.canReadAutopilotSetup(r, autopilot.WorkspaceID) {
+		resp.includeSetup(autopilot)
+	}
 
 	// Resolve the acting caller's write access once: it both stamps can_write and
 	// gates webhook-secret exposure. Webhook tokens are trigger-granting
@@ -1101,6 +1126,9 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		"manual",
 		"manual",
 	))
+	if h.canReadAutopilotSetup(r, autopilot.WorkspaceID) {
+		resp.includeSetup(autopilot)
+	}
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -1212,6 +1240,14 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	var rawFields map[string]json.RawMessage
 	json.Unmarshal(bodyBytes, &rawFields)
+
+	canReadSetup := h.canReadAutopilotSetup(r, prev.WorkspaceID)
+	_, editsDescription := rawFields["description"]
+	_, editsTitleTemplate := rawFields["issue_title_template"]
+	if !canReadSetup && (editsDescription || editsTitleTemplate) {
+		writeError(w, http.StatusForbidden, "editing autopilot setup requires permission to read it")
+		return
+	}
 
 	params := db.UpdateAutopilotParams{
 		ID:                  prev.ID,
@@ -1505,6 +1541,9 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := autopilotToResponse(autopilot, subs)
 	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{"autopilot": resp})
+	if canReadSetup {
+		resp.includeSetup(autopilot)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

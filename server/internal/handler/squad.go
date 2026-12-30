@@ -41,6 +41,8 @@ type SquadResponse struct {
 	ArchivedBy    *string                      `json:"archived_by"`
 	MemberCount   int                          `json:"member_count"`
 	MemberPreview []SquadMemberPreviewResponse `json:"member_preview"`
+
+	InstructionsRedacted bool `json:"instructions_redacted"`
 }
 
 type SquadMemberPreviewResponse struct {
@@ -80,6 +82,8 @@ func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
 		ArchivedAt:    timestampToPtr(s.ArchivedAt),
 		ArchivedBy:    uuidToPtr(s.ArchivedBy),
 		MemberPreview: []SquadMemberPreviewResponse{},
+
+		InstructionsRedacted: true,
 	}
 }
 
@@ -218,6 +222,7 @@ func (h *Handler) squadToResponseWithPreview(ctx context.Context, squad db.Squad
 func (h *Handler) writeSquadResponse(w http.ResponseWriter, r *http.Request, status int, resp SquadResponse, squad db.Squad) {
 	if h.canReadSquadInstructions(r, squad.WorkspaceID) {
 		resp.Instructions = squad.Instructions
+		resp.InstructionsRedacted = false
 	}
 	writeJSON(w, status, resp)
 }
@@ -258,6 +263,7 @@ func (h *Handler) ListSquads(w http.ResponseWriter, r *http.Request) {
 		resp[i] = h.squadToResponse(s)
 		if canReadInstructions {
 			resp[i].Instructions = s.Instructions
+			resp[i].InstructionsRedacted = false
 		}
 		applySquadMemberSummary(&resp[i], summaries[uuidToString(s.ID)])
 	}
@@ -482,6 +488,10 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		params.Description = pgtype.Text{String: *req.Description, Valid: true}
 	}
 	if req.Instructions != nil {
+		if !h.canReadSquadInstructions(r, wsUUID) {
+			writeError(w, http.StatusForbidden, "editing squad instructions requires permission to read them")
+			return
+		}
 		params.Instructions = pgtype.Text{String: *req.Instructions, Valid: true}
 	}
 	if req.HandoffMode != nil {
