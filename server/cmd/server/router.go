@@ -2746,6 +2746,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/tasks/{taskId}/cancel", h.CancelTask)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements", h.CreateTaskSupplement)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements/{commentId}/retry", h.RetryTaskSupplement)
+					r.Get("/provider-safety-hold", h.GetIssueProviderRefusal)
+					nonConfigWrite(r).With(handler.RequireWorkspaceAction(capability.WorkspaceUpdate)).Delete("/provider-safety-hold/{taskId}", h.ReleaseIssueProviderRefusal)
 					nonConfigWrite(r).Post("/rerun", h.RerunIssue)
 					nonConfigWrite(r).Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
 					nonConfigWrite(r).Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)
