@@ -27,6 +27,15 @@ describe("sandbox readings", () => {
     expect(screen.getByText(/sandbox = "on"/)).toBeTruthy();
   });
 
+  it("keeps the Hermes recovery step in a compact mixed reading", () => {
+    render(<SandboxReadings scope="machine" now={now} compact explainUnknown entries={[
+      { runtime: { status: "online", provider: "claude", metadata: {} } },
+      { runtime: { status: "online", provider: "hermes", metadata: {} } },
+    ]} />);
+    expect(screen.getByText("Mixed sandbox states")).toBeInTheDocument();
+    expect(screen.getByText("Hermes does not report sandbox status. Check it on the machine.")).toBeInTheDocument();
+  });
+
   it("keeps maintenance, stale, offline and missing reports distinct", () => {
     render(<SandboxReadings scope="agent" now={now} entries={[
       { name: "Cedar", runtime: runtime("on") },
