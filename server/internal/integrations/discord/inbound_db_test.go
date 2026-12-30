@@ -321,6 +321,11 @@ func TestDiscordInboundGateDB(t *testing.T) {
 		t.Fatal("approved changed destination")
 	}
 	update("UPDATE channel_task_delivery SET channel_chat_id='server' WHERE task_id=$1", taskID)
+	reviewWithoutGate := NewOutbound(q, outboundguard.Gate{}, box.Open, provider.URL, logger)
+	reviewWithoutGate.Reviews = outbound.Reviews
+	if _, err := reviewWithoutGate.Review(ownerCtx, row.WorkspaceID, taskKey, delivery.ReviewID, true); err == nil {
+		t.Fatal("approved with inactive gate")
+	}
 	if len(replies) != 0 {
 		t.Fatal("posted before valid approval")
 	}

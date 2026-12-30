@@ -139,8 +139,12 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	draft := replyDraft(inst, delivery, content)
 	draft.PrivateOwner = o.privateOwner(ctx, api, inst, delivery, task.OriginatorUserID, chatID)
 	// Replaying a completion cannot clear a pending decision.
-	if delivery.ReviewID.Valid && outboundguard.SameReview(delivery, draft) {
-		return nil
+	if delivery.ReviewID.Valid {
+		if o.Reviews == nil || o.guard.Terms == nil || o.guard.Meaning == nil || outboundguard.SameReview(delivery, draft) {
+			return nil
+		}
+		o.logger.InfoContext(ctx, "outbound held", "channel", draft.Target.Channel, "task_id", taskID, "reason", "revised")
+		return o.Reviews.Request(ctx, task, draft, outboundguard.Revised)
 	}
 	reason, err := o.guard.Dispatch(ctx, draft, func(ctx context.Context, checked outboundguard.CheckedDelivery) error {
 		return o.post(ctx, api, delivery, checked)

@@ -35,6 +35,8 @@ type Card struct {
 	Question agentquestion.Payload
 }
 
+const Revised Reason = "revised"
+
 var ErrReview = errors.New("outbound review unavailable")
 
 func digest(d Draft) []byte {
@@ -64,7 +66,7 @@ func eligible(ctx context.Context, q *db.Queries, m db.Member, t db.AgentTaskQue
 // the actual text through an authenticated preview, never a push notification.
 func (r *Reviews) Request(ctx context.Context, t db.AgentTaskQueue, d Draft, reason Reason) error {
 	switch reason {
-	case IssueKey, InternalLink, InternalTerm, PrivateAddress, Secret, Meaning:
+	case Revised, IssueKey, InternalLink, InternalTerm, PrivateAddress, Secret, Meaning:
 	default:
 		return nil
 	}
