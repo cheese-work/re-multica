@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -120,4 +120,37 @@ test("the stop hook removes the selected preview and can be retried", (t) => {
     `volume exists ${instance}-uploads`,
     `volume rm ${instance}-uploads`,
   ]);
+});
+
+test("start requires verified prebuilt images before creating preview state", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "multica-preview-images-"));
+  t.after(() => rmSync(repo, { force: true, recursive: true }));
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const trace = join(repo, "podman-calls");
+  writeFileSync(join(repo, "podman"), `#!/bin/sh
+printf '%s\n' "$1 $2" >> "$TRACE"
+case "$1" in
+  info) echo true ;;
+  image) exit 125 ;;
+  build) exit 23 ;;
+esac
+`, { mode: 0o755 });
+  // Make the previous fallback reach its attempted build without the real tailnet.
+  writeFileSync(join(repo, "tailscale"), `#!/bin/sh
+echo '{"BackendState":"Running","Self":{"DNSName":"machine.tailnet.ts.net.","TailscaleIPs":["100.64.0.1"]}}'
+`, { mode: 0o755 });
+
+  const script = fileURLToPath(new URL("./preview-environment.sh", import.meta.url));
+  const start = spawnSync("bash", [script, "start"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 5000,
+    env: {
+      ...process.env, PATH: `${repo}:${process.env.PATH}`, TRACE: trace,
+      MULTICA_PORT: "41220", MULTICA_ENVIRONMENT: "preview",
+    },
+  });
+  assert.notEqual(start.status, 0);
+  assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["info --format", "image inspect"]);
+  assert.match(start.stderr, /Load the verified preview-images artifact/);
 });

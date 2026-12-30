@@ -35,7 +35,8 @@ ttl = "24h"
 # rootless Podman, Node and jq. The preview uses the node's tailnet IPv4 address
 # to keep sign-in cookies separate from applications on its DNS name.
 # Sign in with an @example.test address and the code in the private file named
-# in the log. The build helper can also prebuild the two SHA-tagged local images.
+# in the log. For a same-repository PR with a branch ending in -preview, the
+# Preview images workflow builds both tags. Load its verified artifact first.
 # Stop with multica env stop preview, or let the daemon stop it after two hours.
 [environments.preview]
 label = "Private preview"

@@ -67,6 +67,14 @@ fi
 
 [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] ||
   { echo "The preview requires rootless Podman." >&2; exit 1; }
+for image in "$api_image" "$web_image"; do
+  labels=$(podman image inspect --format '{{index .Labels "org.opencontainers.image.revision"}} {{index .Labels "org.opencontainers.image.version"}}' "$image" 2>/dev/null) || labels=
+  if [[ $labels != "$sha $version" ]]; then
+    echo "Load the verified preview-images artifact for $sha ($version). Image missing or mismatched: $image" >&2
+    exit 1
+  fi
+done
+
 read -r dns ip < <(tailscale status --json | jq -er '
   select(.BackendState == "Running") | .Self |
   [(.DNSName | rtrimstr(".")), (.TailscaleIPs[] | select(test("^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.")))] | @tsv')
@@ -74,14 +82,6 @@ read -r dns ip < <(tailscale status --json | jq -er '
 origin="http://$ip:$port"
 web_port=$((port + 1))
 api_port=$((port + 2))
-
-build_is_present() {
-  [[ $(podman image inspect --format '{{index .Labels "org.opencontainers.image.revision"}} {{index .Labels "org.opencontainers.image.version"}}' "$1") == "$sha $version" ]]
-}
-if ! build_is_present "$api_image" 2>/dev/null || ! build_is_present "$web_image" 2>/dev/null; then
-  PREVIEW_IMAGE_BUILDER=podman build_images
-fi
-build_is_present "$api_image" && build_is_present "$web_image"
 
 flock 9
 mkdir -- "$state"
