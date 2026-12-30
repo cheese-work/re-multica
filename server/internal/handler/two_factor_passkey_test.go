@@ -978,6 +978,16 @@ func TestPasskeyLimitAndRename(t *testing.T) {
 	if status := twoFactorStatusOf(t, userID); len(status.Passkeys) != 1 {
 		t.Fatalf("passkeys listed = %d, want only the one for this relying party", len(status.Passkeys))
 	}
+	addPasskey(t, userID, passkeyProof(t, userID, passkey), "Tablet")
+}
+
+func TestPasskeyReplacementWarning(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	userID, email := newTwoFactorUser(t)
+	_, registered := enrollPasskey(t, userID, email)
+	dbfx.Exec(t, `UPDATE user_passkey SET rp_id = 'old.example.test' WHERE user_id = $1`, userID)
+
 	alternate := *testHandler
 	alternate.cfg.AppURL = "https://192.0.2.1"
 	relyingParty, err := auth.NewPasskeyRelyingParty(alternate.cfg.AppURL, testPasskeyRPID, []string{testPasskeyOrigin})
@@ -1005,7 +1015,16 @@ func TestPasskeyLimitAndRename(t *testing.T) {
 	if n := addressRows(); n != 0 {
 		t.Fatalf("deleted address notice returned: %d rows", n)
 	}
-	addPasskey(t, userID, passkeyProof(t, userID, passkey), "Tablet")
+	addPasskey(t, userID, map[string]string{
+		"method": twoFactorMethodRecoveryCode, "code": registered.RecoveryCodes[0],
+	}, "Tablet")
+	status := twoFactorStatusOf(t, userID)
+	if len(status.Passkeys) != 1 || status.PasskeyReplacementHost != "" {
+		t.Errorf("after replacement: %d passkeys, host %q, want one usable passkey and no warning", len(status.Passkeys), status.PasskeyReplacementHost)
+	}
+	if got, _ := passEmailFirstFactor(t, email).Want(http.StatusForbidden).Map()["passkey_replacement_host"].(string); got != "" {
+		t.Errorf("sign-in still recommends replacing the passkey on %q", got)
+	}
 }
 
 func TestResetRemovesPasskeys(t *testing.T) {

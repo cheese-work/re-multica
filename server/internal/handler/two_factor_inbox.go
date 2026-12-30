@@ -48,8 +48,8 @@ func (h *Handler) notifyTwoFactorInbox(ctx context.Context, userID pgtype.UUID, 
 	h.writeAccountSecurityInbox(ctx, userID, title, body, "")
 }
 
-func (h *Handler) passkeyReplacementHost(ctx context.Context, userID pgtype.UUID) string {
-	if h.Passkeys == nil {
+func (h *Handler) passkeyReplacementHost(ctx context.Context, userID pgtype.UUID, hasUsablePasskey bool) string {
+	if h.Passkeys == nil || hasUsablePasskey {
 		return ""
 	}
 	rpID := h.Passkeys.Config.RPID

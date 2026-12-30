@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -275,7 +276,7 @@ func (h *Handler) twoFactorStatus(ctx context.Context, userID pgtype.UUID) (TwoF
 		status.TOTPEnabledAt = timestampToPtr(methods.totp.ConfirmedAt)
 		status.TOTPAvailable = methods.totpUsable
 	}
-	status.PasskeyReplacementHost = h.passkeyReplacementHost(ctx, userID)
+	status.PasskeyReplacementHost = h.passkeyReplacementHost(ctx, userID, len(methods.passkeys) > 0)
 	for _, passkey := range methods.passkeys {
 		status.Passkeys = append(status.Passkeys, passkeyToResponse(passkey.row))
 	}
@@ -1377,7 +1378,7 @@ func (h *Handler) requireSecondFactorForLogin(w http.ResponseWriter, r *http.Req
 	}
 
 	slog.Info("sign-in waiting for second factor", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID), "first_factor", firstFactor)...)
-	host := h.passkeyReplacementHost(r.Context(), user.ID)
+	host := h.passkeyReplacementHost(r.Context(), user.ID, slices.Contains(methods, twoFactorMethodPasskey))
 	h.notifyPasskeyAddress(r.Context(), user.ID, host)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusForbidden, map[string]any{
