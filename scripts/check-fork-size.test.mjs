@@ -1155,6 +1155,11 @@ test("RC-661 grants up to 300 net production lines once, only to dashboard PR #2
 
 const singlePRGrants = [
   {
+    issue: "RC-1151", name: "rc-1151-comment-run-lock", pr: 1001, max: 300, scope: "comments",
+    branch: "agent/devpool/rc-1151-comment-run-lock",
+    summary: "lock comments after their run ends", approval: "01a2c508-73f3-7011-8843-8410a9d0b350",
+  },
+  {
     issue: "RC-1297", name: "rc-1297-comment-verification", pr: 801, max: 500, scope: "comments",
     branch: "agent/devpool/rc-1297-comment-verification",
     summary: "independently verify shell blocks", approval: "01a2c52e-618b-7cf4-9194-2c00429aa99a",
