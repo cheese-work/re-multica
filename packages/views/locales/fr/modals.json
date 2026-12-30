@@ -132,6 +132,9 @@
     "toast_member_add_failed": "Échec de l'ajout de {{name}} : {{error}}"
   },
   "create_project": {
+    "lookup_failed": "Vérifiez votre connexion et vos accès pour voir les projets liés.",
+    "name_taken": "Nom utilisé. Ouvrez un projet ou choisissez un autre nom.",
+    "unfiled": "Dossiers indisponibles. Retrouvez le projet dans Projets.",
     "title": "Nouveau projet",
     "title_breadcrumb": "Nouveau projet",
     "icon_tooltip": "Choisir une icône",
