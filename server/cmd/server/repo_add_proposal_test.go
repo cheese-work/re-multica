@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
@@ -34,6 +37,13 @@ func TestRepoAddProposalUsesTaskSourceWithoutWritingRepos(t *testing.T) {
 			t.Fatal(err)
 		}
 		return result
+	}
+	ownerSession, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": testUserID, "sid": uuid.NewString(), "exp": time.Now().Add(time.Hour).Unix(),
+		auth.SessionClientClaim: auth.SessionClientLoginToken,
+	}).SignedString(auth.JWTSecret())
+	if err != nil {
+		t.Fatal(err)
 	}
 	before := repos()
 	path := "/api/workspaces/" + testWorkspaceID + "/repo-add-proposals"
@@ -74,6 +84,23 @@ func TestRepoAddProposalUsesTaskSourceWithoutWritingRepos(t *testing.T) {
 			receipt.Header.Set("Authorization", "Bearer "+token)
 			receipt.Header.Set("X-Workspace-ID", testWorkspaceID)
 			dbfx.Call(t, router.ServeHTTP, receipt).Want(http.StatusForbidden)
+			decline := dbfx.JSONRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/confirmations/"+view.ID+"/decline", nil)
+			decline.Header.Set("Authorization", "Bearer "+token)
+			decline.Header.Set("X-Workspace-ID", testWorkspaceID)
+			dbfx.Call(t, router.ServeHTTP, decline).Want(http.StatusForbidden)
+			decline.Header.Set("Authorization", "Bearer "+ownerSession)
+			for range 2 {
+				result := dbfx.Call(t, router.ServeHTTP, decline).Want(http.StatusOK).Map()
+				if result["id"] != view.ID || result["status"] != "declined" {
+					t.Fatalf("wrong decline outcome: %+v", result)
+				}
+			}
+			var storedStatus string
+			if err := testPool.QueryRow(t.Context(), "SELECT status FROM agent_config_proposal WHERE id = $1", view.ID).Scan(&storedStatus); err != nil || storedStatus != "declined" {
+				t.Fatalf("decline was not recorded: %q, %v", storedStatus, err)
+			}
+			apply.Header.Set("Authorization", "Bearer "+ownerSession)
+			dbfx.Call(t, router.ServeHTTP, apply).Want(http.StatusConflict)
 			input["url"] = "https://github.com/example/other"
 			call(token, input).Want(http.StatusConflict)
 			mixed := map[string]any{"url": "https://github.com/example/safe", "reason": "mixed", "settings": map[string]any{}}

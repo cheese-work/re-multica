@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -78,29 +79,41 @@ func writeRepoAddReceipt(w http.ResponseWriter, proposal db.AgentConfigProposal,
 
 // queueRepoAddContinuation records one native one-shot wakeup using the receipt
 // ID. The scheduler checks invocation, source policy and scope before a run.
-func queueRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.AgentConfigProposal, task db.AgentTaskQueue, repo workspaceRepoRef) error {
+func queueRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.AgentConfigProposal, task db.AgentTaskQueue, repo workspaceRepoRef) (repoAddContinuation, error) {
+	var err error
 	runAt := proposal.AppliedAt
 	instruction := fmt.Sprintf("Repository %q was added to the workspace registry. Refresh the repository list and verify access before continuing the original task.", repo.URL)
 	switch proposal.SourceKind {
 	case "comment":
-		_, err := q.CreateIssueWakeup(ctx, db.CreateIssueWakeupParams{
+		issue, issueErr := q.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: task.IssueID, WorkspaceID: proposal.WorkspaceID})
+		if issueErr != nil {
+			return repoAddContinuation{}, issueErr
+		}
+		var active bool
+		active, err = service.IssueAllowsWakeups(ctx, q, issue)
+		if err != nil || !active {
+			return repoAddContinuation{State: "unavailable"}, err
+		}
+		_, err = q.CreateIssueWakeup(ctx, db.CreateIssueWakeupParams{
 			ID: proposal.ID, WorkspaceID: proposal.WorkspaceID, IssueID: task.IssueID,
 			AgentID: task.AgentID, CreatedBy: task.OriginatorUserID, SourceTaskID: task.ID,
 			ParentCommentID: proposal.SourceID, Instruction: instruction, Kind: "at", Mode: "once",
 			Timezone: "UTC", NextFireAt: runAt, EventTypes: []string{},
 		})
-		return err
 	case "chat_message":
-		_, err := q.CreateChatWakeup(ctx, db.CreateChatWakeupParams{
+		_, err = q.CreateChatWakeup(ctx, db.CreateChatWakeupParams{
 			ID: proposal.ID, WorkspaceID: proposal.WorkspaceID, ChatSessionID: task.ChatSessionID,
 			AgentID: task.AgentID, RequesterID: task.OriginatorUserID, SourceTaskID: task.ID,
 			SourceMessageID: proposal.SourceID, Title: "Repository approved", Instruction: instruction, Kind: "at",
 			FireAt: runAt, NextEvalAt: runAt, ExpiresAt: pgtype.Timestamptz{Time: runAt.Time.Add(24 * time.Hour), Valid: true},
 		})
-		return err
 	default:
-		return fmt.Errorf("unsupported repository proposal source %q", proposal.SourceKind)
+		return repoAddContinuation{}, fmt.Errorf("unsupported repository proposal source %q", proposal.SourceKind)
 	}
+	if err != nil {
+		return repoAddContinuation{}, err
+	}
+	return repoAddContinuation{State: "scheduled", WakeupID: uuidToString(proposal.ID)}, nil
 }
 
 func readRepoAddContinuation(ctx context.Context, q *db.Queries, proposal db.AgentConfigProposal, task db.AgentTaskQueue) (repoAddContinuation, error) {
