@@ -23,8 +23,10 @@ export function TaskModelSource({ taskId, open, models, error }: {
     retry: false,
   });
   const managed = data === "multica";
+  const gatewayFailure = /model gateway (?:is unavailable|refused the connection|rate limit|refused the request|request failed|returned an unsupported response)/;
+  const leaseFailure = /model (?:run lease (?:has ended|is unavailable)|run is busy or expired|connection credential is unavailable)/;
   const connectionFailed = !!error && (error.startsWith("managed Claude") ||
-    (managed && /model (?:run lease|connection credential) (?:has ended|is unavailable)/.test(error)));
+    (managed && (gatewayFailure.test(error) || leaseFailure.test(error))));
   const spend = managed && error?.match(/workspace_model_spend_limit: spent (\d+), remaining (\d+), required (\d+) microusd/);
   const settings = useQuery({
     queryKey: ["model-connection", workspaceId],
