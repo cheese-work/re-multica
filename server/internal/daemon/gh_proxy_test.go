@@ -1861,3 +1861,107 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
+
+func TestGHAuthHeadroomCoversWarmAndColdReads(t *testing.T) {
+	var mints, checks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/daemon/workspaces/ws/github/repo-read/graphql":
+			checks.Add(1)
+			w.Header().Set("Retry-After", "90")
+			http.Error(w, "github read deferred to reserve write quota", http.StatusTooManyRequests)
+		case "/api/daemon/workspaces/ws/github/repo-token":
+			mints.Add(1)
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "test"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	d := New(Config{ServerBaseURL: srv.URL}, discardLogger())
+	d.client = NewClient(srv.URL)
+	d.workspaces["ws"] = newWorkspaceState("ws", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+	d.registerActiveRepoCheckoutTask("bearer", activeRepoCheckoutTask{
+		WorkspaceID: "ws", TaskID: "task", AgentGitIdentityMode: "bot",
+		RuntimeMode: "local", RuntimeOwnerID: "owner", InitiatorID: "owner",
+	})
+	auth := func(bucket string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"repo_url":"https://github.com/acme/repo","read_bucket":%q}`, bucket)
+		req := httptest.NewRequest(http.MethodPost, "/repo/gh-auth", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer bearer")
+		w := httptest.NewRecorder()
+		d.ghAuthHandler()(w, req)
+		return w
+	}
+	for _, warm := range []bool{false, true} {
+		if warm {
+			d.storeGHRepoToken("task", "https://github.com/acme/repo", "cached")
+		}
+		if w := auth("graphql"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "90" {
+			t.Errorf("warm=%v: status=%d body=%s retry=%q", warm, w.Code, w.Body, w.Header().Get("Retry-After"))
+		}
+	}
+	if got := mints.Load(); got != 0 {
+		t.Errorf("reads attempted %d token mints", got)
+	}
+	if w := auth(""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"mode":"bot"`) {
+		t.Errorf("write status=%d body=%s", w.Code, w.Body)
+	}
+	if got := checks.Load(); got != 2 {
+		t.Errorf("quota checks = %d, want 2", got)
+	}
+}
+
+func TestGHAuthReadQuotaFailure(t *testing.T) {
+	const repo = "https://github.com/acme/repo"
+	for _, tc := range []struct {
+		name      string
+		status    int
+		wantMode  string
+		wantMints int
+	}{
+		{"timeout", 0, "bot", 1},
+		{"server error", http.StatusServiceUnavailable, "bot", 1},
+		{"older server", http.StatusNotFound, "bot", 1},
+		{"forbidden", http.StatusForbidden, "blocked", 0},
+		{"unauthorized", http.StatusUnauthorized, "blocked", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := New(Config{}, discardLogger())
+			d.client = NewClient("https://example.invalid")
+			d.workspaces["ws"] = newWorkspaceState("ws", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+			task := activeRepoCheckoutTask{WorkspaceID: "ws", TaskID: "task", AgentGitIdentityMode: "bot"}
+			req := ghAuthRequest{RepoURL: repo, ReadBucket: "mixed"}
+			var mints, checks int
+			d.client.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				w := httptest.NewRecorder()
+				switch r.URL.Path {
+				case "/api/daemon/workspaces/ws/github/repo-read/mixed":
+					checks++
+					if tc.status == 0 {
+						return nil, context.DeadlineExceeded
+					}
+					w.WriteHeader(tc.status)
+				case "/api/daemon/workspaces/ws/github/repo-token":
+					mints++
+					_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "minted"})
+				default:
+					t.Fatalf("unexpected request %s", r.URL.Path)
+				}
+				return w.Result(), nil
+			})
+			for _, token := range []string{"minted", "cached"} {
+				if token == "cached" {
+					d.storeGHRepoToken(task.TaskID, repo, token)
+				}
+				got := d.resolveGHAuth(t.Context(), task, req)
+				if got.Mode != tc.wantMode || (got.Mode == "bot" && got.Token != token) {
+					t.Errorf("%s: mode=%s reason=%s, want %s", token, got.Mode, got.Reason, tc.wantMode)
+				}
+			}
+			if checks != 2 || mints != tc.wantMints {
+				t.Errorf("checks=%d mints=%d", checks, mints)
+			}
+		})
+	}
+}

@@ -2004,22 +2004,29 @@
     "change_role": "更改角色",
     "remove_action": "從工作區移除",
     "cannot_demote_last_owner_title": "請先把另一位成員升級為所有者——工作區必須至少保留一位所有者。",
+    "role_facts": {
+      "open_any": "可查看任何智慧體的密鑰",
+      "open_own": "只能查看自己擁有的智慧體的密鑰",
+      "open_none": "無法查看智慧體的密鑰",
+      "edit_any": "可編輯任何智慧體",
+      "edit_restricted": "無法編輯他人的智慧體",
+      "manage_members": "可管理成員",
+      "no_manage_members": "無法管理成員",
+      "delete_any": "可刪除任何專案",
+      "delete_restricted": "無法刪除他人建立的專案"
+    },
     "roles": {
       "owner": {
-        "label": "所有者",
-        "description": "完全訪問權限，可管理所有設定"
+        "label": "所有者"
       },
       "admin": {
-        "label": "管理員",
-        "description": "管理成員與設定"
+        "label": "管理員"
       },
       "member": {
-        "label": "成員",
-        "description": "建立並處理任務"
+        "label": "成員"
       },
       "guest": {
-        "label": "訪客",
-        "description": "只能查看和評論分享給他的專案，不能執行智慧體。"
+        "label": "訪客"
       }
     },
     "share_links_create_title": "建立通用連結",

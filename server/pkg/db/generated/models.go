@@ -2114,12 +2114,19 @@ type MetricPoint struct {
 }
 
 type ModelConnection struct {
-	WorkspaceID     pgtype.UUID `json:"workspace_id"`
-	RuntimeID       pgtype.UUID `json:"runtime_id"`
-	PilotGeneration int64       `json:"pilot_generation"`
-	Credential      []byte      `json:"credential"`
-	Enabled         bool        `json:"enabled"`
-	Revision        int64       `json:"revision"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	RuntimeID              pgtype.UUID        `json:"runtime_id"`
+	PilotGeneration        int64              `json:"pilot_generation"`
+	Credential             []byte             `json:"credential"`
+	Enabled                bool               `json:"enabled"`
+	Revision               int64              `json:"revision"`
+	KeySavedAt             pgtype.Timestamptz `json:"key_saved_at"`
+	KeySavedBy             pgtype.UUID        `json:"key_saved_by"`
+	EnabledAt              pgtype.Timestamptz `json:"enabled_at"`
+	TestedAt               pgtype.Timestamptz `json:"tested_at"`
+	SonnetCheck            pgtype.Text        `json:"sonnet_check"`
+	OpusCheck              pgtype.Text        `json:"opus_check"`
+	TestedCredentialDigest []byte             `json:"tested_credential_digest"`
 }
 
 type ModelRunBudget struct {

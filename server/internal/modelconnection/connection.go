@@ -95,22 +95,48 @@ func readKeys(path string) (*datakey.Keyring, error) {
 }
 
 type Connection struct {
-	Available  bool   `json:"available"`
-	Configured bool   `json:"configured"`
-	Enabled    bool   `json:"enabled"`
-	RuntimeID  string `json:"runtime_id,omitempty"`
+	Available   bool       `json:"available"`
+	Configured  bool       `json:"configured"`
+	Enabled     bool       `json:"enabled"`
+	RuntimeID   string     `json:"runtime_id,omitempty"`
+	Revision    int64      `json:"revision"`
+	KeySavedAt  *time.Time `json:"key_saved_at,omitempty"`
+	KeySavedBy  string     `json:"key_saved_by,omitempty"`
+	EnabledAt   *time.Time `json:"enabled_at,omitempty"`
+	ActiveRuns  int        `json:"active_runs"`
+	EligibleIDs []string   `json:"eligible_runtime_ids"`
+	ModelChecks
 }
 
+const eligibleRuntime = `r.provider='claude' AND r.profile_id IS NULL AND r.pilot_generation IS NOT NULL`
+const currentChecks = `c.tested_credential_digest=sha256(c.credential)`
+const passedChecks = currentChecks + ` AND c.sonnet_check='passed' AND c.opus_check='passed'`
+
 func (s *Service) Get(ctx context.Context, workspace pgtype.UUID) (Connection, error) {
+	c := Connection{EligibleIDs: []string{}}
 	if s == nil {
-		return Connection{}, nil
+		return c, nil
 	}
-	c := Connection{Available: s.upstream != "" && s.keys.HasKey()}
-	err := s.db.QueryRow(ctx, `SELECT runtime_id::text, enabled FROM model_connection WHERE workspace_id=$1`, workspace).Scan(&c.RuntimeID, &c.Enabled)
-	c.Configured = err == nil
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = nil
-	}
+	c.Available = s.upstream != "" && s.keys.HasKey()
+	err := s.db.QueryRow(ctx, `
+		SELECT COALESCE(c.runtime_id::text, ''), COALESCE(c.enabled, false), COALESCE(c.revision, 0),
+		  c.key_saved_at, COALESCE(u.name, ''), c.enabled_at,
+		  COALESCE(CASE WHEN `+currentChecks+` THEN c.sonnet_check END, ''),
+		  COALESCE(CASE WHEN `+currentChecks+` THEN c.opus_check END, ''),
+		  CASE WHEN `+currentChecks+` THEN c.tested_at END,
+		  ARRAY(SELECT r.id::text FROM agent_runtime r WHERE r.workspace_id=$1 AND `+eligibleRuntime+`),
+		  (SELECT count(*) FROM model_run_lease l
+		   JOIN agent_task_queue t ON t.id=l.task_id AND t.runtime_id=l.runtime_id
+		     AND t.dispatched_at=l.claim_at AND t.status='running'
+		   WHERE l.workspace_id=$1 AND l.runtime_id=c.runtime_id AND l.connection_revision=c.revision
+		     AND c.enabled AND NOT l.closed AND l.expires_at>clock_timestamp()
+		     AND l.issued_at+interval '8 hours'>clock_timestamp())
+		FROM (SELECT $1::uuid AS id) w
+		LEFT JOIN model_connection c ON c.workspace_id=w.id
+		LEFT JOIN "user" u ON u.id=c.key_saved_by`, workspace).
+		Scan(&c.RuntimeID, &c.Enabled, &c.Revision, &c.KeySavedAt, &c.KeySavedBy, &c.EnabledAt,
+			&c.Sonnet, &c.Opus, &c.TestedAt, &c.EligibleIDs, &c.ActiveRuns)
+	c.Configured = c.Revision != 0
 	return c, err
 }
 
@@ -118,78 +144,62 @@ func (s *Service) aad(workspace string) []byte {
 	return []byte("model_connection:" + workspace + ":" + s.upstream + ":" + credentialContext)
 }
 
-func (s *Service) Save(ctx context.Context, workspace, runtime pgtype.UUID, workspaceID, credential string, enabled bool) error {
+type Update struct {
+	Credential string
+	Enabled    bool
+	Revision   *int64
+	Actor      pgtype.UUID
+}
+
+func (s *Service) Save(ctx context.Context, workspace, runtime pgtype.UUID, workspaceID string, input Update) error {
 	if s.upstream == "" || !s.keys.HasKey() {
 		return datakey.ErrNoKey
 	}
-	if credential == "" {
+	if input.Credential == "" {
 		tag, err := s.db.Exec(ctx, `
 			UPDATE model_connection c SET enabled=$3,
-				revision=revision + CASE WHEN c.enabled <> $3 THEN 1 ELSE 0 END
+			  enabled_at=CASE WHEN NOT $3 THEN NULL WHEN NOT c.enabled THEN clock_timestamp() ELSE c.enabled_at END,
+			  revision=revision + CASE WHEN c.enabled <> $3 THEN 1 ELSE 0 END
 			FROM agent_runtime r WHERE c.workspace_id=$1 AND c.runtime_id=$2 AND r.id=$2
-			  AND r.workspace_id=$1 AND r.provider='claude' AND r.profile_id IS NULL
-			  AND r.pilot_generation=c.pilot_generation`, workspace, runtime, enabled)
-		if err == nil && tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
-		}
-		return err
+			  AND r.workspace_id=$1 AND `+eligibleRuntime+`
+			  AND r.pilot_generation=c.pilot_generation AND ($4::bigint IS NULL OR c.revision=$4)
+			  AND (NOT $3 OR c.enabled OR (`+passedChecks+`))`, workspace, runtime, input.Enabled, input.Revision)
+		return mutationResult(tag, err)
 	}
-	sealed, err := s.keys.Seal(s.aad(workspaceID), []byte(credential))
+	sealed, err := s.keys.Seal(s.aad(workspaceID), []byte(input.Credential))
 	if err != nil {
 		return err
 	}
 	tag, err := s.db.Exec(ctx, `
 		WITH locked_workspace AS (SELECT id FROM workspace WHERE id=$1 FOR KEY SHARE)
-		INSERT INTO model_connection (workspace_id, runtime_id, pilot_generation, credential, enabled)
-		SELECT w.id, r.id, r.pilot_generation, $3, $4
+		INSERT INTO model_connection AS c
+		  (workspace_id, runtime_id, pilot_generation, credential, key_saved_at, key_saved_by)
+		SELECT w.id, r.id, r.pilot_generation, $3, clock_timestamp(), $4
 		FROM locked_workspace w JOIN agent_runtime r ON r.workspace_id=w.id
-		WHERE r.id=$2 AND r.provider='claude' AND r.profile_id IS NULL
-		  AND r.pilot_generation IS NOT NULL
+		WHERE r.id=$2 AND `+eligibleRuntime+`
+		  AND (COALESCE($5::bigint, 0)=0 OR EXISTS (SELECT 1 FROM model_connection WHERE workspace_id=$1 AND revision=$5))
 		ON CONFLICT (workspace_id) DO UPDATE
-		SET runtime_id=EXCLUDED.runtime_id, credential=EXCLUDED.credential, enabled=EXCLUDED.enabled,
-		    pilot_generation=EXCLUDED.pilot_generation, revision=model_connection.revision+1`, workspace, runtime, sealed, enabled)
+		SET runtime_id=EXCLUDED.runtime_id, credential=EXCLUDED.credential,
+		    pilot_generation=EXCLUDED.pilot_generation, revision=c.revision+1,
+		    key_saved_at=EXCLUDED.key_saved_at, key_saved_by=EXCLUDED.key_saved_by,
+		    sonnet_check=NULL, opus_check=NULL, tested_at=NULL, tested_credential_digest=NULL
+		WHERE ($5 IS NULL OR c.revision=$5) AND (NOT c.enabled OR c.runtime_id=EXCLUDED.runtime_id)`,
+		workspace, runtime, sealed, input.Actor, input.Revision)
+	return mutationResult(tag, err)
+}
+
+func mutationResult(tag pgconn.CommandTag, err error) error {
 	if err == nil && tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
 	return err
 }
 
-func (s *Service) Disable(ctx context.Context, workspace pgtype.UUID) error {
-	_, err := s.db.Exec(ctx, `UPDATE model_connection SET enabled=false, revision=revision+1 WHERE workspace_id=$1 AND enabled`, workspace)
-	return err
-}
-
-func (s *Service) Test(ctx context.Context, workspace pgtype.UUID, workspaceID string) bool {
-	if s.upstream == "" || !s.keys.HasKey() {
-		return false
+func (s *Service) Disable(ctx context.Context, workspace pgtype.UUID, revision *int64) error {
+	tag, err := s.db.Exec(ctx, `UPDATE model_connection SET enabled=false, enabled_at=NULL,
+		revision=revision+CASE WHEN enabled THEN 1 ELSE 0 END WHERE workspace_id=$1 AND ($2::bigint IS NULL OR revision=$2)`, workspace, revision)
+	if revision == nil || *revision == 0 {
+		return err
 	}
-	var sealed []byte
-	if err := s.db.QueryRow(ctx, `SELECT credential FROM model_connection WHERE workspace_id=$1`, workspace).Scan(&sealed); err != nil {
-		return false
-	}
-	key, err := s.keys.Open(s.aad(workspaceID), sealed)
-	if err != nil {
-		return false
-	}
-	defer clear(key)
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	response, err := s.request(ctx, http.MethodGet, "models", key, nil)
-	if err != nil {
-		return false
-	}
-	defer response.Body.Close()
-	var result struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result) != nil {
-		return false
-	}
-	available := make(map[string]bool, len(result.Data))
-	for _, entry := range result.Data {
-		available[entry.ID] = true
-	}
-	return available[Sonnet] && available[Opus]
+	return mutationResult(tag, err)
 }
