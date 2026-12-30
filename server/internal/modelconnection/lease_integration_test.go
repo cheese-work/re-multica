@@ -3,6 +3,7 @@ package modelconnection
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/datakey"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -74,15 +76,21 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 			return
 		}
 		switch r.URL.Path {
-		case "/v1/models":
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"data":[{"id":%q},{"id":%q}]}`, Sonnet, Opus)
 		case "/v1/messages/count_tokens":
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"input_tokens":100}`)
 		case "/v1/messages":
-			var request struct{ Model string }
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != model {
+			var request struct {
+				Model     string
+				MaxTokens int `json:"max_tokens"`
+			}
+			err := json.NewDecoder(r.Body).Decode(&request)
+			if err == nil && request.MaxTokens == 1 && SupportsModel(request.Model) {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"type":"message","model":%q}`, request.Model)
+				return
+			}
+			if err != nil || request.Model != model {
 				t.Errorf("dispatched model %q, want %q", request.Model, model)
 			}
 			if override := reply.Load(); override != nil {
@@ -120,8 +128,11 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 
 	s := &Service{db: pool, keys: keys, upstream: upstream.URL, client: upstream.Client()}
 	replica := *s
-	if err := s.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, dummyKey, true); err != nil {
+	if err := s.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, Update{Credential: dummyKey}); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, Update{Enabled: true}); err == nil {
+		t.Fatal("an untested key enabled the connection")
 	}
 	legacy, err := keys.Seal([]byte("model_connection:"+f.WorkspaceID+":"+upstream.URL+":claude-haiku-4-5-20251001"), []byte(dummyKey))
 	if err != nil {
@@ -130,8 +141,12 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 	f.Exec(t, "UPDATE model_connection SET credential=$2 WHERE workspace_id=$1", ws, legacy)
 	var stored []byte
 	f.QueryRow(t, "SELECT credential FROM model_connection WHERE workspace_id=$1", ws).Scan(&stored)
-	if bytes.Contains(stored, []byte(dummyKey)) || !s.Test(ctx, ws, f.WorkspaceID) {
-		t.Fatal("encrypted connection did not pass its read-only Test")
+	checks, err := s.Test(ctx, ws, f.WorkspaceID)
+	if bytes.Contains(stored, []byte(dummyKey)) || err != nil || !checks.Passed() {
+		t.Fatalf("encrypted connection did not pass its model checks: %+v, %v", checks, err)
+	}
+	if err := s.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, Update{Enabled: true}); err != nil {
+		t.Fatal(err)
 	}
 	if selected, err := s.Selected(ctx, ws, runtimeIDValue); !selected || err != nil {
 		t.Fatalf("selected = %v, %v", selected, err)
@@ -146,7 +161,7 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 	if _, err := replica.Open(ctx, ws, runtimeIDValue, task, claim, f.WorkspaceID); err == nil {
 		t.Fatal("replayed open minted another token")
 	}
-	if err := replica.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, "", true); err != nil {
+	if err := replica.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, Update{Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Renew(ctx, task, runtimeIDValue, claim, token); err != nil {
@@ -299,7 +314,31 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 		t.Fatalf("request after usage exceeded the budget: %d %s", w.Code, w.Body)
 	}
 	reply.Store(nil)
-	if err := s.Disable(ctx, ws); err != nil {
+	settings, err := s.Get(ctx, ws)
+	if err != nil || settings.ActiveRuns < 1 {
+		t.Fatalf("active run count = %d, error = %v", settings.ActiveRuns, err)
+	}
+	if err := s.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, Update{Credential: dummyKey, Revision: &settings.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(&replica, newToken, ""); w.Code != 401 {
+		t.Fatalf("replacement did not revoke active token: %d", w.Code)
+	}
+	if selected, err := s.Selected(ctx, ws, runtimeIDValue); err != nil || !selected {
+		t.Fatalf("key replacement silently switched credentials: %v %v", selected, err)
+	}
+	freshTask := fixtureID(t, f.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "running", "dispatched_at": claim}))
+	if _, err := s.Open(ctx, ws, runtimeIDValue, freshTask, claim, f.WorkspaceID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("new run could use untested replacement: %v", err)
+	}
+	if checks, err := s.Test(ctx, ws, f.WorkspaceID); err != nil || !checks.Passed() {
+		t.Fatalf("replacement did not pass: %+v %v", checks, err)
+	}
+	newToken, err = s.Open(ctx, ws, runtimeIDValue, freshTask, claim, f.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Disable(ctx, ws, nil); err != nil {
 		t.Fatal(err)
 	}
 	if w := request(&replica, newToken, ""); w.Code != 401 {

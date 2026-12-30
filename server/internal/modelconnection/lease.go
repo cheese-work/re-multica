@@ -41,7 +41,8 @@ func (s *Service) Open(ctx context.Context, workspace, runtime, task pgtype.UUID
 	err := s.db.QueryRow(ctx, `
 		SELECT c.revision, c.credential FROM model_connection c JOIN agent_runtime r
 		  ON r.id=c.runtime_id AND r.workspace_id=c.workspace_id AND r.pilot_generation=c.pilot_generation
-		WHERE c.workspace_id=$1 AND c.runtime_id=$2 AND c.enabled AND r.profile_id IS NULL AND r.provider='claude'`,
+		WHERE c.workspace_id=$1 AND c.runtime_id=$2 AND c.enabled AND r.profile_id IS NULL AND r.provider='claude'
+		  AND (c.key_saved_at IS NULL OR (`+passedChecks+`))`,
 		workspace, runtime).Scan(&revision, &sealed)
 	if err != nil {
 		return "", err
