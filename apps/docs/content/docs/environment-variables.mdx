@@ -95,12 +95,14 @@ Self-hosted deployments must set `FRONTEND_ORIGIN`. Without it, invitation links
 
 ## Email and sign-in
 
+Set `MULTICA_SUPPORT_EMAIL` to a public support address for emails and account settings. If left blank, users are directed to contact their workspace owner.
+
 ### Resend
 
 | Variable | Default | Description |
 |---|---|---|
 | `RESEND_API_KEY` | empty | Setting it enables Resend |
-| `RESEND_FROM_EMAIL` | `noreply@multica.ai` | Sender address; must belong to a verified domain |
+| `RESEND_FROM_EMAIL` | — | Sender address; must belong to a verified domain |
 
 ### SMTP
 

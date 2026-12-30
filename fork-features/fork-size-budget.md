@@ -8,7 +8,7 @@
 - **Scope:** The PR report measures from the PR merge base and keeps PR additions visible when upstream deletions reduce the net total. Each fork total is measured from its merge base with upstream. Local prepush reports the same counts when the upstream ref is available. The workflow also reports main’s size on Mondays at 02:00 UTC and on manual dispatch.
 - **Retire when:** The fork has no production delta or upstream ships an equivalent report.
 - **Rollback:** Revert the reporting change.
-- **Upstream checked:** 98f82d25ebcbb6de25272703246563fd1640ba07 2026-12-30; nearest: none (searched: check-fork-size, fork-size); lacks: a report for this fork’s production delta.
+- **Upstream checked:** 9441cea4ae8d4ffa205d467376eefe07adc604e9 2026-12-30; nearest: none (searched: check-fork-size, fork-size); lacks: a report for this fork’s production delta.
 
 #### RC-1158 cumulative grant
 
@@ -33,7 +33,7 @@ child issue, step, measured lines, receipt, and cumulative total before merge.
 The prerequisite consumes zero lines. Set the marker to `closed` when
 steps 2–4 are complete. The fork-size workflow remains reporting-only.
 
-- **Last RC-1158 grant PR:** #643 (147 of 700 net production lines used)
+- **Last RC-1158 grant PR:** #655 (252 of 700 net production lines used)
 
 #### RC-1214 one-time grant
 

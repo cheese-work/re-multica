@@ -11,6 +11,7 @@ import {
   useSendAccountDeletionCode,
 } from "@multica/core/account-deletion";
 import { useReducedMotion } from "@multica/core/appearance";
+import { useConfigStore } from "@multica/core/config";
 import { useAuthStore } from "@multica/core/auth";
 import { paths } from "@multica/core/paths";
 import type {
@@ -595,6 +596,8 @@ function BlockerItem({
   onNavigate: () => void;
 }) {
   const { t } = useT("settings");
+  const supportEmail = useConfigStore((s) => s.supportEmail);
+  const contact = supportEmail || t(($) => $.account.delete.dialog.blocker.workspace_owner);
   const ws = blocker.workspace;
   // Every action reads the same, whether it opens a page or runs the check again.
   const actionClassName = "font-medium text-foreground underline underline-offset-3 hover:text-brand";
@@ -627,7 +630,7 @@ function BlockerItem({
       // The payer of a workspace that is gone, or that they left: there is
       // no settings page to send them to, so support cancels it by its ID.
       if (!ws || !ws.slug || !ws.role) {
-        text = t(($) => $.account.delete.dialog.blocker.billing_payer_unavailable);
+        text = t(($) => $.account.delete.dialog.blocker.billing_payer_unavailable, { contact });
         actions = ws ? (
           <span className="text-muted-foreground">
             {t(($) => $.account.delete.dialog.blocker.workspace_id)}{" "}
@@ -656,7 +659,7 @@ function BlockerItem({
       );
       break;
     case "billing_check_failed":
-      text = t(($) => $.account.delete.dialog.blocker.billing_check_failed);
+      text = t(($) => $.account.delete.dialog.blocker.billing_check_failed, { contact });
       actions = (
         <Button
           type="button"

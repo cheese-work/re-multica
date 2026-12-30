@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -196,9 +198,8 @@ func TestReportTaskMessagesReadsServerInterval(t *testing.T) {
 	}
 }
 
-// A report that fails with a retryable error goes out again with the next
-// flush, under the same keys, so the server stores each message once even
-// when the failed attempt had in fact committed.
+// Keep the same keys on retry, so the server stores each message once
+// even when a failed attempt had in fact committed.
 func TestExecuteAndDrain_RetriesFailedReportWithSameKeys(t *testing.T) {
 	t.Parallel()
 	d, srv := newBatchServer(t, func(n int, w http.ResponseWriter) {
@@ -262,15 +263,20 @@ func TestExecuteAndDrain_DoesNotRetryRejectedReport(t *testing.T) {
 }
 
 func TestExecuteAndDrain_BoundsReportRetries(t *testing.T) {
-	t.Parallel()
-	d, srv := newBatchServer(t, func(_ int, w http.ResponseWriter) {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient("https://daemon.test")
+		attempts := 0
+		client.client.Transport = startTaskTransport(func(req *http.Request) (*http.Response, error) {
+			req.Body.Close()
+			attempts++
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+		})
+		start := time.Now()
+		runDrain(t, &Daemon{client: client, logger: slog.Default()}, scriptedBackend{messages: textMessages(1, "a"), pause: 900 * time.Millisecond})
+		if attempts != taskMessageReportAttempts || time.Since(start) > 30*time.Second {
+			t.Fatalf("persistent 503 took %d attempts over %v", attempts, time.Since(start))
+		}
 	})
-	// One message, then several ticks with nothing new.
-	runDrain(t, d, scriptedBackend{messages: textMessages(1, "a"), pause: 900 * time.Millisecond})
-	if got := len(srv.snapshot()); got != taskMessageReportAttempts {
-		t.Fatalf("sent the failing batch %d times, want %d", got, taskMessageReportAttempts)
-	}
 }
 
 // largeFrameBackend sends one short text, waits until it was reported, then
@@ -340,4 +346,85 @@ func TestExecuteAndDrain_FlushesLargeFrameBeforeTick(t *testing.T) {
 	if got := deliveredText(batches); got != "first"+strings.Repeat("y", 40*1024) {
 		t.Fatalf("delivered %d bytes, want all of them in order", len(got))
 	}
+}
+
+// A write outage can outlast many flush ticks. Cover both the first visible
+// report while the run is streaming and a notice sealed only at shutdown.
+func TestExecuteAndDrain_RecoversFromMessageWriteOutage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		backend scriptedBackend
+		want    string
+	}{
+		{"streaming", scriptedBackend{messages: []agent.Message{
+			{Type: agent.MessageText, Content: "a"},
+			{Type: agent.MessageThinking, Content: "b"},
+			{Type: agent.MessageText, Content: "c"},
+		}, pause: time.Second}, "abc"},
+		{"tail", scriptedBackend{messages: []agent.Message{{Type: agent.MessageNotice, Content: "end"}}}, "end\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := NewClient("https://daemon.test")
+				start := time.Now()
+				var attempts int
+				var first TaskMessageData
+				var accepted []reportedBatch
+				client.client.Transport = startTaskTransport(func(req *http.Request) (*http.Response, error) {
+					defer req.Body.Close()
+					var b reportedBatch
+					if err := json.NewDecoder(req.Body).Decode(&b); err != nil || len(b.Messages) == 0 {
+						return nil, fmt.Errorf("empty or invalid report: %v", err)
+					}
+					attempts++
+					if attempts == 1 {
+						first = b.Messages[0]
+					}
+					lead := b.Messages[0]
+					if len(accepted) == 0 && (first.IdempotencyKey == "" || first.IdempotencyKey != lead.IdempotencyKey || first.Seq != lead.Seq) {
+						t.Errorf("first unacknowledged message changed on attempt %d", attempts)
+					}
+					status := http.StatusInternalServerError
+					if time.Since(start) >= 22*time.Second {
+						status = http.StatusOK
+						accepted = append(accepted, b)
+					}
+					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				})
+				runDrain(t, &Daemon{client: client, logger: slog.Default()}, tc.backend)
+				if got := deliveredText(accepted); got != tc.want {
+					t.Fatalf("after %d attempts delivered %q, want %q before completion", attempts, got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestExecuteAndDrain_CancelDuringTailRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := NewClient("https://daemon.test")
+		attempts := 0
+		client.client.Transport = startTaskTransport(func(req *http.Request) (*http.Response, error) {
+			req.Body.Close()
+			attempts++
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-time.After(4 * time.Second):
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			}
+		})
+		d := &Daemon{lifecycleCtx: ctx, client: client, logger: slog.Default()}
+		backend := scriptedBackend{messages: []agent.Message{{Type: agent.MessageNotice, Content: "end"}}}
+		// The result has arrived and the reporter is retrying the tail.
+		start := time.Now()
+		time.AfterFunc(time.Second, cancel)
+		_, _, err := d.executeAndDrain(ctx, backend, "p", agent.ExecOptions{}, slog.Default(), "task-"+t.Name(), "", new(atomic.Int32))
+		synctest.Wait()
+		if elapsed := time.Since(start) - time.Second; err != nil || attempts < 2 || elapsed > 5*time.Second {
+			t.Fatalf("after cancellation waited %v, attempts %d, err %v", elapsed, attempts, err)
+		}
+	})
 }

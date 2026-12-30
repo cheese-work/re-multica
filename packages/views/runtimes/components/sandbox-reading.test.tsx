@@ -19,6 +19,19 @@ const runtime = (state: string, observedAt = now, status = "online", hostMainten
 });
 
 describe("sandbox readings", () => {
+  it("names blocked runtimes on mixed machines and clears stale warnings", () => {
+    const blocked = { ...runtime("unknown"), provider: "muse", metadata: {
+      sandbox: { state: "unknown", observed_at_ms: now, claim_blocked: true },
+    } };
+    const entries = [{ runtime: runtime("on") }, { name: "Muse", runtime: blocked }];
+    const { rerender } = render(<SandboxReadings scope="machine" compact explainUnknown now={now} entries={entries} />);
+    expect(screen.getByText("Sandbox required · Runs blocked")).toBeInTheDocument();
+    rerender(<SandboxReadings scope="machine" now={now} entries={entries} />);
+    expect(screen.getByText("Muse · Sandbox required · Runs blocked")).toBeInTheDocument();
+    rerender(<SandboxReadings scope="machine" now={now + 181_000} entries={entries} />);
+    expect(screen.queryByText(/Runs blocked/)).toBeNull();
+  });
+
   it("shows changed machine reports and warns about an ordinary off report", () => {
     const { rerender } = render(<SandboxReadings scope="machine" now={now} entries={[{ runtime: runtime("on") }]} />);
     expect(screen.getByText("Sandbox on")).toBeTruthy();
