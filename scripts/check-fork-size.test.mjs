@@ -1147,6 +1147,10 @@ const singlePRGrants = [
     issue: "RC-166", name: "rc-166-issue-metadata", pr: 491, max: 150, scope: "issues",
     summary: "bound issue metadata and validate pointers", approval: "01a2c0eb-ae2a-7cf3-8179-47f5dd268cd8",
   },
+  {
+    issue: "RC-1053", name: "rc-1053-workspace-stop", pr: 585, max: 250, scope: "access",
+    summary: "enforce workspace Stop on the server", approval: "01a2c4c2-768e-7038-a152-5a03b155224c",
+  },
 ];
 for (const { issue, name, pr, max, scope, summary, approval } of singlePRGrants) {
   test(`${issue} grants at most ${max} net production lines once, only to PR #${pr}`, (t) => {

@@ -343,6 +343,11 @@ try {
       approval: "01a2c0eb-ae2a-7cf3-8179-47f5dd268cd8", number: 491, max: 150, scope: "issues",
       feature: "issue metadata",
     },
+    {
+      issue: "RC-1053", path: "fork-features/size-exemptions/rc-1053-workspace-stop.json",
+      approval: "01a2c4c2-768e-7038-a152-5a03b155224c", number: 585, max: 250, scope: "access",
+      feature: "workspace Stop server enforcement",
+    },
   ];
   let singlePRGrant;
   for (const grant of singlePRGrants) {
