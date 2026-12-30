@@ -99,6 +99,14 @@ func (h *Handler) writeApprovedAgentSettings(w http.ResponseWriter, r *http.Requ
 			return target, false
 		}
 	}
+	if params.Model.Valid || settings.args != nil {
+		if err := q.SyncApprovedAgentFallbackSettings(ctx, db.SyncApprovedAgentFallbackSettingsParams{
+			AgentID: target.ID, SetModel: params.Model.Valid, SetArgs: settings.args != nil,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update the active runtime entry")
+			return target, false
+		}
+	}
 	return updated, true
 }
 

@@ -42,7 +42,7 @@ WITH failed AS (
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
-       p.healthy, p.health_changed_at, p.authorized_by, p.approval_id,
+       p.healthy, p.health_changed_at, p.authorized_by, p.approval_id, p.updated_at,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
        COALESCE(rt.status = 'online', false)::bool AS online,
@@ -195,20 +195,32 @@ FROM unnest(@runtime_ids::uuid[]) WITH ORDINALITY e(runtime_id, position)
 WHERE p.agent_id = @agent_id AND p.runtime_id = e.runtime_id AND p.position IS NOT NULL;
 
 -- name: ApprovedRuntimeOrderCurrent :one
-SELECT COALESCE(bool_and(p.approval_id IS NOT NULL AND p.approval_id = @approval_id
-    AND (p.runtime_id <> a.runtime_id OR
-      (p.model, p.thinking_level, p.service_tier, p.custom_args, p.custom_args_sealed)
-        IS NOT DISTINCT FROM (a.model, a.thinking_level, a.service_tier, a.custom_args, a.custom_args_sealed))
-    AND p.authorized_by = approval.applied_by
-    AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = a.workspace_id AND m.user_id = p.authorized_by FOR SHARE OF m NOWAIT))
-    AND to_jsonb(array_agg(p.runtime_id ORDER BY p.position, p.runtime_id)) = approval.changes->'runtime_order', false)::bool AS is_current
-FROM agent_runtime_pool_member p JOIN agent a ON a.id = p.agent_id
+SELECT a.custom_args AS agent_args, a.custom_args_sealed AS agent_args_sealed,
+       active.custom_args AS entry_args, active.custom_args_sealed AS entry_args_sealed
+FROM agent a
+JOIN agent_runtime_pool_member active ON active.agent_id = a.id AND active.runtime_id = a.runtime_id AND active.position IS NOT NULL
 JOIN agent_config_proposal approval ON approval.id = @approval_id AND approval.target_agent_id = a.id AND approval.workspace_id = a.workspace_id
     AND approval.operation = 'agent.runtime-order.update.v1' AND approval.status = 'applied'
     AND approval.changes->>'agent_owner_id' = a.owner_id::text
-WHERE a.id = @agent_id AND p.position IS NOT NULL
-GROUP BY approval.changes;
+WHERE a.id = @agent_id
+  AND (active.model, active.thinking_level, active.service_tier) IS NOT DISTINCT FROM (a.model, a.thinking_level, a.service_tier)
+  AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = a.workspace_id AND m.user_id = approval.applied_by FOR SHARE OF m NOWAIT)
+  AND EXISTS (
+    SELECT 1 FROM agent_runtime_pool_member p WHERE p.agent_id = a.id AND p.position IS NOT NULL
+    HAVING bool_and(p.approval_id IS NOT DISTINCT FROM approval.id AND p.authorized_by IS NOT DISTINCT FROM approval.applied_by)
+       AND to_jsonb(array_agg(p.runtime_id ORDER BY p.position, p.runtime_id)) = approval.changes->'runtime_order'
+  );
 
--- name: RuntimeOrderHasApproval :one
+-- name: RuntimeFallbackDestinationCurrent :one
 SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member
-    WHERE agent_id = $1 AND position IS NOT NULL AND approval_id IS NOT NULL);
+    WHERE agent_id = @agent_id AND runtime_id = @runtime_id AND position IS NOT NULL AND updated_at = @updated_at);
+
+-- name: SyncApprovedAgentFallbackSettings :exec
+-- Apply only the fields approved by the settings card to the active entry.
+UPDATE agent_runtime_pool_member p
+SET model = CASE WHEN @set_model::bool THEN a.model ELSE p.model END,
+    custom_args = CASE WHEN @set_args::bool THEN a.custom_args ELSE p.custom_args END,
+    custom_args_sealed = CASE WHEN @set_args::bool THEN a.custom_args_sealed ELSE p.custom_args_sealed END,
+    updated_at = clock_timestamp()
+FROM agent a
+WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL;

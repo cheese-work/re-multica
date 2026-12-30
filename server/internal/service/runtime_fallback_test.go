@@ -445,15 +445,18 @@ func TestRuntimeFallbackUsesApprovedOrderRevision(t *testing.T) {
 				t.Fatalf("a plan sampled before approval should be discarded, got %v", err)
 			}
 			f.exec("UPDATE agent SET model = 'changed-during-plan' WHERE id = $1", f.agentID)
-			if err := f.svc.applyRuntimeFallback(ctx, to, move); !errors.Is(err, errFallbackStale) {
-				t.Fatalf("changed settings should discard the fallback plan, got %v", err)
-			}
-			f.wantAt(0, "stale configuration")
-			f.exec("UPDATE agent SET model = 'model-0' WHERE id = $1", f.agentID)
 			if err := f.svc.applyRuntimeFallback(ctx, to, move); err != nil {
-				t.Fatal(err)
+				t.Fatalf("model edit should keep quota fallback working: %v", err)
 			}
-			f.wantAt(2, "approved quota fallback")
+			f.wantAt(2, "quota fallback after model edit")
+			f.exec("UPDATE agent_task_queue SET failure_reason = NULL WHERE id = $1", taskID)
+			f.setOnline(2, false)
+			f.sweep(30 * time.Second)
+			f.wantAt(0, "offline fallback after leaving the edited entry")
+			got, err := f.svc.Queries.GetAgent(ctx, agentID)
+			if err != nil || got.Model.String != "changed-during-plan" {
+				t.Fatalf("restore edited model: %q, %v", got.Model.String, err)
+			}
 		})
 	}
 }

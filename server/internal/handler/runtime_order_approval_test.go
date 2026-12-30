@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -18,7 +19,7 @@ func TestRuntimeOrderPasskeyApproval(t *testing.T) {
 		t.Skip("database not available")
 	}
 	enablePasskeys(t)
-	enableAgentSecretsForTest(t, 0x32)
+	codec := enableAgentSecretsForTest(t, 0x32)
 	owner, email := newTwoFactorUser(t)
 	dbfx.Member(t, testWorkspaceID, owner, "owner")
 	key, _ := enrollPasskey(t, owner, email)
@@ -26,7 +27,7 @@ func TestRuntimeOrderPasskeyApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"off", "log"} {
+	for _, mode := range []string{"off", "log", "enforce"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("MULTICA_CONFIG_WRITE_MODE", mode)
 			t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "runtime-order-test")
@@ -36,6 +37,18 @@ func TestRuntimeOrderPasskeyApproval(t *testing.T) {
 			for i, id := range []string{f.codexRuntime, f.codexRuntime2} {
 				dbfx.Exec(t, `INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, position, authorized_by, custom_args)
 					VALUES ($1,$2,$3,$4,$5,'["--token=runtime-fixture-arg"]')`, f.targetID, id, testWorkspaceID, i, testUserID)
+			}
+			const approvedArgs = `["--search"]`
+			if mode == "enforce" {
+				sealed, err := codec.Seal(agentsecret.FieldAgentCustomArgs, parseUUID(testWorkspaceID), []byte(approvedArgs))
+				if err != nil {
+					t.Fatal(err)
+				}
+				dbfx.Exec(t, `UPDATE agent SET thinking_level = NULL, service_tier = NULL, custom_args = '[]',
+					custom_args_sealed = $2 WHERE id = $1`, f.targetID, sealed)
+				dbfx.Exec(t, `UPDATE agent_runtime_pool_member p
+					SET model = a.model, custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed
+					FROM agent a WHERE a.id = $1 AND p.agent_id = a.id AND p.runtime_id = a.runtime_id`, f.targetID)
 			}
 			ids := []string{f.codexRuntime2, f.codexRuntime}
 			propose := func(order []string, requestKey string, status int) *testutil.Response {
@@ -85,6 +98,41 @@ func TestRuntimeOrderPasskeyApproval(t *testing.T) {
 			receipt := call(testHandler.GetConfigApprovalReceipt, http.MethodGet, created.ID, nil).Want(http.StatusOK)
 			if receipt.Map()["applied_by"] != owner || strings.Contains(receipt.Body.String(), "runtime-fixture-arg") {
 				t.Fatal("receipt did not record owner or disclosed launch arguments")
+			}
+			if mode == "enforce" {
+				r := f.request(`{"operation":"agent.model-args.update.v1","model":"gpt-5.4","reason":"Review the model settings"}`)
+				r = r.WithContext(middleware.WithPrincipal(r.Context(), middleware.Principal{CredentialType: middleware.CredentialTaskToken, UserID: testUserID}))
+				model, _ := proposalChanges(t, testutil.Call(t, testHandler.CreateAgentConfigProposal, r).Want(http.StatusCreated))
+				call(testHandler.ApplyConfigApproval, http.MethodPost, model.ID, proof(model.ID)).Want(http.StatusOK)
+
+				var workspaceSettings []byte
+				dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&workspaceSettings)
+				dbfx.Cleanup(t, `UPDATE workspace SET settings = $2 WHERE id = $1`, testWorkspaceID, workspaceSettings)
+				dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}') || '{"runtime_fallback_enabled":true}' WHERE id = $1`, testWorkspaceID)
+				dbfx.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, f.codexRuntime)
+				setArgs := func(args string) {
+					t.Helper()
+					sealed, err := codec.Seal(agentsecret.FieldAgentCustomArgs, parseUUID(testWorkspaceID), []byte(args))
+					if err != nil {
+						t.Fatal(err)
+					}
+					dbfx.Exec(t, `UPDATE agent SET custom_args_sealed = $2 WHERE id = $1`, f.targetID, sealed)
+				}
+				checkRuntime := func(want string) {
+					t.Helper()
+					if _, _, err := testHandler.TaskService.RunRuntimeFallback(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					var got string
+					dbfx.QueryRow(t, `SELECT runtime_id FROM agent WHERE id = $1`, f.targetID).Scan(&got)
+					if got != want {
+						t.Fatalf("runtime = %s, want %s", got, want)
+					}
+				}
+				setArgs(`["--unapproved"]`)
+				checkRuntime(f.codexRuntime)
+				setArgs(approvedArgs)
+				checkRuntime(f.codexRuntime2)
 			}
 			cleared, _ := proposalChanges(t, propose([]string{}, "remove-order", http.StatusCreated))
 			call(testHandler.ApplyConfigApproval, http.MethodPost, cleared.ID, proof(cleared.ID)).Want(http.StatusOK)
