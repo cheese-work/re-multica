@@ -13,3 +13,10 @@ WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3;
 -- name: GetRepoAddApproval :one
 SELECT * FROM agent_config_proposal
 WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1';
+
+-- name: RecordRepoAddApproval :one
+UPDATE agent_config_proposal
+SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
+WHERE id = $1 AND operation = 'workspace.repo.add.v1'
+    AND status = 'pending' AND expires_at > clock_timestamp()
+RETURNING id, status, applied_by, applied_at;

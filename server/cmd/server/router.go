@@ -2258,6 +2258,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/", h.GetWorkspace)
 					nonConfigWrite(r).Post("/repo-add-proposals", h.CreateRepoAddProposal)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/passkey-begin", h.BeginRepoAddApproval)
+					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyRepoAddApproval)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
 					r.With(handler.RequireHumanActor).Post("/setups", h.ApplyWorkspaceSetup)
