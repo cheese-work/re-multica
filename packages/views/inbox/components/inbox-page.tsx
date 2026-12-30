@@ -155,6 +155,7 @@ import {
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
+import { ConfigApprovalCard } from "../../common/config-approval-card";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
@@ -1876,6 +1877,9 @@ export function InboxPage() {
           {detailItem.body}
         </div>
       ) : null}
+      {detailItem.type === "config_approval_requested" && detailItem.details?.proposal_id && (
+        <ConfigApprovalCard workspaceId={wsId} proposalId={detailItem.details.proposal_id} />
+      )}
       {detailItem.details?.request_id && detailItem.type.startsWith("app_") && (
         <InboxAppRequest
           requestId={detailItem.details.request_id}
