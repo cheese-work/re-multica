@@ -90,11 +90,12 @@ func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs [
 // ── Response types ──────────────────────────────────────────────────────────
 
 type AutopilotResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	Title       string  `json:"title"`
-	Description *string `json:"description"`
-	ProjectID   *string `json:"project_id"`
+	ID            string  `json:"id"`
+	WorkspaceID   string  `json:"workspace_id"`
+	Title         string  `json:"title"`
+	Description   *string `json:"description"`
+	SetupRedacted bool    `json:"setup_redacted"`
+	ProjectID     *string `json:"project_id"`
 	// AssigneeType is "agent" or "squad". Path A from MUL-2429: when set
 	// to "squad", AssigneeID points at squad(id) rather than agent(id) and
 	// dispatch resolves to squad.leader_id at run time.
@@ -284,25 +285,57 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		CreatedAt:           timestampToString(a.CreatedAt),
 		UpdatedAt:           timestampToString(a.UpdatedAt),
 		Subscribers:         subResp,
+		SetupRedacted:       true,
 	}
 }
 
-func (h *Handler) canReadAutopilotSetup(r *http.Request, workspaceID pgtype.UUID) bool {
+func (h *Handler) autopilotViewer(r *http.Request, workspaceID pgtype.UUID) (db.Member, bool) {
 	member, ok := ctxMember(r.Context())
 	if !ok {
 		var err error
 		member, err = h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
 		if err != nil {
-			return false
+			return db.Member{}, false
 		}
 	}
-	return member.WorkspaceID == workspaceID && uuidToString(member.UserID) == requestUserID(r) &&
-		capability.Can(member.Role, capability.AutopilotRead, capability.Resource{Visible: true, Listed: true})
+	return member, member.WorkspaceID == workspaceID && uuidToString(member.UserID) == requestUserID(r)
+}
+
+func (h *Handler) canReadAutopilotSetup(r *http.Request, workspaceID pgtype.UUID) bool {
+	member, ok := h.autopilotViewer(r, workspaceID)
+	return ok && capability.Can(member.Role, capability.AutopilotRead, capability.Resource{Visible: true, Listed: true})
+}
+
+type autopilotRunVisibility struct {
+	payload bool
+	output  bool
+}
+
+func (h *Handler) autopilotRunVisibility(r *http.Request, workspaceID pgtype.UUID) autopilotRunVisibility {
+	member, ok := h.autopilotViewer(r, workspaceID)
+	resource := capability.Resource{Visible: true, Listed: true}
+	payload := ok && capability.Can(member.Role, capability.RunRead, resource)
+	return autopilotRunVisibility{
+		payload: payload,
+		output:  payload && capability.Can(member.Role, capability.RunToolOutputRead, resource),
+	}
+}
+
+func (v autopilotRunVisibility) projectRun(resp AutopilotRunResponse) AutopilotRunResponse {
+	if !v.payload {
+		resp.TriggerPayload = nil
+	}
+	if !v.output {
+		resp.Result = nil
+		resp.FailureReason = nil
+	}
+	return resp
 }
 
 func (resp *AutopilotResponse) includeSetup(a db.Autopilot) {
 	resp.Description = textToPtr(a.Description)
 	resp.IssueTitleTemplate = textToPtr(a.IssueTitleTemplate)
+	resp.SetupRedacted = false
 }
 
 func (h *Handler) triggerToResponse(t db.AutopilotTrigger) AutopilotTriggerResponse {
@@ -2745,9 +2778,10 @@ func (h *Handler) ListAutopilotRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	visibility := h.autopilotRunVisibility(r, autopilot.WorkspaceID)
 	resp := make([]AutopilotRunResponse, len(runs))
 	for i, run := range runs {
-		resp[i] = runToResponseSlim(run)
+		resp[i] = visibility.projectRun(runToResponseSlim(run))
 	}
 	total, err := h.Queries.CountAutopilotRuns(r.Context(), autopilot.ID)
 	if err != nil {
@@ -2789,7 +2823,8 @@ func (h *Handler) GetAutopilotRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, runToResponse(run))
+	visibility := h.autopilotRunVisibility(r, autopilot.WorkspaceID)
+	writeJSON(w, http.StatusOK, visibility.projectRun(runToResponse(run)))
 }
 
 // ── Manual trigger ──────────────────────────────────────────────────────────
@@ -2889,7 +2924,8 @@ func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 	// Carry the typed admission reason (decided at its source, MUL-4525) straight
 	// into the response — no reverse-engineering from failure_reason text. The
 	// UI branches on run status + this code for the "run now" toast.
-	resp := runToResponse(*run)
+	visibility := h.autopilotRunVisibility(r, autopilot.WorkspaceID)
+	resp := visibility.projectRun(runToResponse(*run))
 	if reasonCode != "" {
 		c := string(reasonCode)
 		resp.ReasonCode = &c
