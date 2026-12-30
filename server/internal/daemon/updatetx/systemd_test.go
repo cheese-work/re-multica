@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 type unit struct {
@@ -41,6 +43,10 @@ func newUnit(t *testing.T) *unit {
 			t.Fatal(err)
 		}
 	}
+	token, err := controlauth.LoadOrCreate(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	u := &unit{}
 	u.props = map[string]string{
 		"LoadState": "loaded", "KillMode": "control-group", "MainPID": "42", "ControlGroup": "/app.slice/multica.service",
@@ -55,6 +61,7 @@ func newUnit(t *testing.T) *unit {
 			id, err := Pending(root)
 			switch {
 			case err != nil || id == "" || r.Method != http.MethodPost ||
+				r.Header.Get("Authorization") != "Bearer "+token ||
 				r.Header.Get("X-Multica-Update-Attempt") != id ||
 				r.Header.Get("X-Multica-Daemon-Pid") != "42":
 				w.WriteHeader(http.StatusBadRequest)
@@ -67,7 +74,7 @@ func newUnit(t *testing.T) *unit {
 		}
 		json.NewEncoder(w).Encode(u.health)
 	}))
-	u.Systemd = Systemd{Unit: "multica.service", Health: server.URL, Journal: root, Live: live}
+	u.Systemd = Systemd{Unit: "multica.service", Health: server.URL, Journal: root, ControlDir: root, Live: live}
 	oldCtl, oldRoot, oldPoll, oldOS := systemctl, cgroupRoot, pollEvery, hostOS
 	t.Cleanup(func() { server.Close(); systemctl, cgroupRoot, pollEvery, hostOS = oldCtl, oldRoot, oldPoll, oldOS })
 	cgroupRoot, pollEvery, hostOS = root, time.Millisecond, "linux"

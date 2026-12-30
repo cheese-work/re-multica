@@ -32,6 +32,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
@@ -2444,7 +2445,15 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// "starting" until d.ready is set after preflight, so a slow or *failing*
 	// preflight is never misreported as a started daemon. resolveAuth has
 	// already run, so a missing token still fails fast before we begin serving.
-	go d.serveHealth(ctx, healthLn, time.Now())
+	profileDir, err := cli.ProfileDir(d.cfg.Profile)
+	if err != nil {
+		return err
+	}
+	controlToken, err := controlauth.LoadOrCreate(profileDir)
+	if err != nil {
+		return fmt.Errorf("initialize daemon control credential: %w", err)
+	}
+	go d.serveHealth(ctx, healthLn, time.Now(), controlToken)
 
 	// Before the workspace sync below has the server retry the tasks of an
 	// earlier daemon.

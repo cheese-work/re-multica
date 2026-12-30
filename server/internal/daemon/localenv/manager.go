@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -48,6 +49,8 @@ const (
 	stopGrace      = 10 * time.Second
 	stopCmdTimeout = time.Minute
 )
+
+var ErrSandboxed = errors.New("declared environments cannot start outside the run sandbox on this daemon")
 
 // ErrUnsupported is returned on platforms without process groups.
 var ErrUnsupported = errors.New("local environments are not supported on this platform yet")
@@ -151,6 +154,8 @@ type Manager struct {
 	now    func() time.Time
 	client *http.Client
 
+	restrictCommands atomic.Bool
+
 	mu   sync.Mutex
 	envs map[string]*entry
 	// removing holds the checkouts being removed; nothing may start in them.
@@ -158,8 +163,8 @@ type Manager struct {
 	lastLogSwep time.Time
 }
 
-func NewManager(dir string, logger *slog.Logger) *Manager {
-	return &Manager{
+func NewManager(dir string, logger *slog.Logger, restrictCommands bool) *Manager {
+	m := &Manager{
 		dir:      dir,
 		logger:   logger,
 		now:      time.Now,
@@ -167,6 +172,8 @@ func NewManager(dir string, logger *slog.Logger) *Manager {
 		envs:     make(map[string]*entry),
 		removing: make(map[string]bool),
 	}
+	m.restrictCommands.Store(restrictCommands)
+	return m
 }
 
 // Load adopts the environments a previous daemon process left running. They
@@ -228,9 +235,26 @@ func reapInherited(pid int) {
 	}
 }
 
+// BlockCommands keeps repository shell commands disabled after a sandbox
+// launcher is discovered, including across subsequent availability changes.
+func (m *Manager) BlockCommands() {
+	m.restrictCommands.Store(true)
+}
+
+// CheckStart rejects declared launches before callers inspect a checkout.
+func (m *Manager) CheckStart() error {
+	if m.restrictCommands.Load() {
+		return ErrSandboxed
+	}
+	return nil
+}
+
 // Start starts the named environment from the repository config found at or
 // above dir. Starting one that is already running returns it unchanged.
 func (m *Manager) Start(task Task, dir, name, pathEnv string) (Environment, error) {
+	if err := m.CheckStart(); err != nil {
+		return Environment{}, err
+	}
 	if !supported {
 		return Environment{}, ErrUnsupported
 	}
@@ -571,7 +595,7 @@ func (m *Manager) stop(e *entry, detail string) {
 	rec := e.rec
 	m.mu.Unlock()
 
-	if rec.Stop != "" {
+	if rec.Stop != "" && !m.restrictCommands.Load() {
 		ctx, cancel := context.WithTimeout(context.Background(), stopCmdTimeout)
 		cmd := shellCommand(rec.Stop)
 		cmd.Dir = rec.RepoRoot

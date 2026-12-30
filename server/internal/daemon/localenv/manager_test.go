@@ -68,7 +68,7 @@ start = "%s"
 [environments.broken]
 start = "%s"
 `, helperCommand("serve"), helperCommand("crash")))
-	m := NewManager(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := NewManager(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)), false)
 	task := Task{TaskID: "task-1", IssueID: "issue-1", WorkspaceID: "ws-1", RootDir: root}
 	t.Cleanup(func() {
 		for _, env := range m.Snapshot() {
@@ -159,7 +159,7 @@ func TestManagerWaitsForAHealthyReadyCheck(t *testing.T) {
 	defer srv.Close()
 	root := t.TempDir()
 	writeConfig(t, root, fmt.Sprintf("[environments.web]\nstart = \"exec sleep 60\"\nurl = %q\n", srv.URL))
-	m := NewManager(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := NewManager(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)), false)
 	task := Task{TaskID: "task-1", IssueID: "issue-1", WorkspaceID: "ws-1", RootDir: root}
 	env, err := m.Start(task, root, "web", os.Getenv("PATH"))
 	if err != nil {
@@ -209,7 +209,7 @@ func TestManagerAdoptsEnvironmentsAfterRestart(t *testing.T) {
 	}
 	waitReady(t, m, env.Key)
 
-	restarted := NewManager(m.dir, m.logger)
+	restarted := NewManager(m.dir, m.logger, false)
 	if err := restarted.Load(); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestManagerOwnsAServerDetachedIntoItsOwnProcessGroup(t *testing.T) {
 [environments.web]
 start = "LOCALENV_PID_FILE='%s' %s"
 `, pidFile, helperCommand("detach")))
-	m := NewManager(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := NewManager(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)), false)
 	task := Task{TaskID: "task-1", IssueID: "issue-1", WorkspaceID: "ws-1", RootDir: root}
 	env, err := m.Start(task, root, "web", os.Getenv("PATH"))
 	if err != nil {
@@ -387,7 +387,7 @@ start = "LOCALENV_PID_FILE='%s' %s"
 start = "%s"
 `, pidFile, helperCommand("detach"), helperCommand("serve")))
 			dir := t.TempDir()
-			m := NewManager(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			m := NewManager(dir, slog.New(slog.NewTextHandler(io.Discard, nil)), false)
 			task := Task{TaskID: "task-1", IssueID: "issue-1", WorkspaceID: "ws-1", RootDir: root}
 			keys := map[string]string{}
 			for _, name := range []string{"api", "web"} {
@@ -423,7 +423,7 @@ start = "%s"
 			}
 
 			// The ownership survives a daemon restart.
-			restarted := NewManager(dir, m.logger)
+			restarted := NewManager(dir, m.logger, false)
 			if err := restarted.Load(); err != nil {
 				t.Fatalf("Load: %v", err)
 			}
