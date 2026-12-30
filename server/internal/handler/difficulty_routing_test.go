@@ -411,15 +411,15 @@ func TestDifficultyRoutingAstraClaim(t *testing.T) {
 func TestDifficultyRoutingHourlyCheck(t *testing.T) {
 	at := time.Date(2042, 3, 1, 14, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		difficulty, reason, model string
+		name, difficulty, reason, model string
 	}{
-		{"hard", "astra_selected", "gpt-6.2-sol"},
-		{"medium", "preset_not_configured", "gpt-6.3-astra"},
-		{"hard", "astra_selected", "gpt-6.3-astra"},
-		{"hard", "astra_rejected", "gpt-6.2-sol"},
-		{"easy", "session_affinity", "gpt-6.3-astra"},
+		{"silent fallback", "hard", "astra_selected", "gpt-6.2-sol"},
+		{"normal Astra", "medium", "preset_not_configured", "gpt-6.3-astra"},
+		{"hard Astra", "hard", "astra_selected", "gpt-6.3-astra"},
+		{"known fallback", "hard", "astra_rejected", "gpt-6.2-sol"},
+		{"resume control", "easy", "session_affinity", "gpt-6.3-astra"},
 	} {
-		fx := newStepPresetFixture(t, tc.difficulty+" "+tc.reason+" "+tc.model, map[string]string{"in_progress": ""}, "gpt-small", "gpt-normal", "gpt-large", "gpt-normal")
+		fx := newStepPresetFixture(t, tc.name, map[string]string{"in_progress": ""}, "gpt-small", "gpt-normal", "gpt-large", "gpt-normal")
 		task := claimStep(t, fx, "in_progress")
 		if task == nil {
 			t.Fatal("missing claim")
