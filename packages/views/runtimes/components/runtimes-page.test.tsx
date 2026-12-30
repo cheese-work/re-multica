@@ -9,7 +9,7 @@ import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
 import { qoderOptions, type QoderConnection } from "@multica/core/runtimes/qoder";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
-import type { Agent, AgentRuntime } from "@multica/core/types";
+import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
 import {
   agentListOptions,
   memberListOptions,
@@ -133,12 +133,14 @@ function qoder(overrides: Partial<QoderConnection> = {}): QoderConnection {
 function renderPage({
   runtimes = [makeRuntime()],
   agents = [],
+  tasks = [],
   connection = qoder(),
   desktop = false,
 }: {
   /** `null` leaves the runtime list unseeded, so the page renders loading. */
   runtimes?: AgentRuntime[] | null;
   agents?: Agent[];
+  tasks?: AgentTask[];
   connection?: QoderConnection;
   desktop?: boolean;
 } = {}) {
@@ -149,7 +151,7 @@ function renderPage({
   qc.setQueryData(runtimeProfileListOptions(WS).queryKey, []);
   qc.setQueryData(agentListOptions(WS).queryKey, agents);
   qc.setQueryData(memberListOptions(WS).queryKey, []);
-  qc.setQueryData(agentTaskSnapshotOptions(WS).queryKey, []);
+  qc.setQueryData(agentTaskSnapshotOptions(WS).queryKey, tasks);
   qc.setQueryData(chatSessionsOptions(WS).queryKey, []);
   qc.setQueryData(qoderOptions(WS).queryKey, connection);
   return render(
@@ -202,8 +204,77 @@ describe("RuntimesPage", () => {
         makeRuntime({ id: "rt-codex", provider: "codex", daemon_slots: { max: 10, active: 2 }, max_concurrent_tasks: 16 }),
       ],
     });
-    expect(screen.getByText("2 / 10")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Runtime concurrency \(16\) exceeds daemon concurrency \(10\)/ })).toBeInTheDocument();
+    const warning = screen.getByRole("img", { name: /Runtime concurrency \(16\) exceeds daemon concurrency \(10\)/ });
+    expect(warning.closest('[role="gridcell"]')).toHaveTextContent("2 / 10");
+  });
+
+  it("shows one machine for two daemons, with combined slots and an offline warning", () => {
+    const x99 = { host_id: "fixture-host-x99" };
+    const sandbox = { state: "on", observed_at_ms: NOW };
+    const maintenance = { state: "off", host_maintenance: true, observed_at_ms: NOW };
+    renderPage({
+      agents: [
+        makeAgent({ id: "a-sandbox", runtime_id: "rt-claude" }),
+        makeAgent({ id: "a-maint", runtime_id: "rt-maintenance" }),
+      ],
+      tasks: [
+        { agent_id: "a-sandbox", status: "running" } as AgentTask,
+        { agent_id: "a-maint", status: "queued" } as AgentTask,
+      ],
+      runtimes: [
+        makeRuntime({
+          name: "Claude (congvc-x99)",
+          metadata: { ...x99, sandbox },
+          daemon_slots: { max: 12, active: 7 },
+        }),
+        makeRuntime({
+          id: "rt-codex",
+          name: "Codex (congvc-x99)",
+          provider: "codex",
+          metadata: {},
+          daemon_slots: { max: 12, active: 7 },
+        }),
+        makeRuntime({
+          id: "rt-maintenance",
+          daemon_id: "daemon-maintenance",
+          name: "Claude (congvc-x99-rc-sysadmin)",
+          metadata: { ...x99, sandbox: maintenance },
+          status: "offline",
+          paused_at: new Date(NOW).toISOString(),
+          last_seen_at: new Date(NOW - 3 * 60 * 60_000).toISOString(),
+          daemon_slots: { max: 1, active: 0 },
+        }),
+        makeRuntime({
+          id: "rt-neighbor",
+          daemon_id: "daemon-neighbor",
+          name: "Claude (congvc-x99-spare)",
+          metadata: { host_id: "fixture-host-x99-spare", host_name: "X99 Spare" },
+          daemon_slots: { max: 4, active: 1 },
+        }),
+      ],
+    });
+
+    const hostRows = screen.getAllByRole("row").filter((row) =>
+      within(row).queryByText(/^(?:congvc-)?x99(?:$|[ -])/i),
+    );
+    expect(hostRows).toHaveLength(2);
+    const primary = screen.getByText("X99").closest<HTMLElement>('[role="row"], tr')!;
+    expect(within(primary).getAllByText("7 / 13")[0]).toBeInTheDocument();
+    expect(within(primary).getByText(/offline/i)).toBeInTheDocument();
+    expect(within(primary).getByText("2", { selector: '[role="gridcell"]' })).toBeInTheDocument();
+    expect(within(primary).getAllByText(/1 running.*1 queued/i)[0]).toBeInTheDocument();
+    expect(within(primary).getByText("1 paused")).toBeInTheDocument();
+    expect(screen.queryByText("Ngoài sandbox · SysAdminus")).toBeNull();
+    const disclosure = within(primary).getByRole("button", { name: "Show daemons for X99" });
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    const daemon = screen.getByText("Ngoài sandbox · SysAdminus").closest<HTMLElement>('[role="row"]')!;
+    expect(within(daemon).getAllByText("0 / 1")[0]).toBeInTheDocument();
+    expect(within(daemon).queryByText("Sandbox on")).toBeNull();
+    fireEvent.click(disclosure);
+    expect(daemon).not.toBeInTheDocument();
+    const spare = screen.getByText("X99 Spare").closest<HTMLElement>('[role="row"], tr')!;
+    expect(within(spare).getAllByText("1 / 4")[0]).toBeInTheDocument();
   });
 
   it("leaves daemon:register to realtime sync", () => {

@@ -3,9 +3,11 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
-import { GripVertical, Settings2, Trash2 } from "@multica/ui/icons";
+import type { AgentRuntime } from "@multica/core/types";
+import { ArrowDown, ArrowUp, GripVertical, Settings2, Trash2 } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Badge } from "@multica/ui/components/ui/badge";
+import { SandboxReadings } from "../../../runtimes/components/sandbox-reading";
 import { useT } from "../../../i18n";
 
 export function RuntimeOrderRow({
@@ -17,6 +19,10 @@ export function RuntimeOrderRow({
   current,
   lockedReason,
   disabled,
+  runtime,
+  daemonLabel,
+  onMoveUp,
+  onMoveDown,
   onEdit,
   onRemove,
 }: {
@@ -29,10 +35,15 @@ export function RuntimeOrderRow({
   current: boolean;
   lockedReason: string | null;
   disabled: boolean;
+  runtime?: AgentRuntime;
+  daemonLabel?: string;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const { t } = useT("agents");
+  const actionName = daemonLabel ? `${label} · ${daemonLabel}` : label;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.runtime_id,
     disabled,
@@ -41,12 +52,12 @@ export function RuntimeOrderRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-surface" : ""}`}
+      className={`relative flex min-h-12 flex-wrap items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-surface" : ""}`}
     >
       <button
         type="button"
         disabled={disabled}
-        aria-label={t(($) => $.runtime_order.drag, { name: label })}
+        aria-label={t(($) => $.runtime_order.drag, { name: actionName })}
         className="flex size-6 shrink-0 touch-none items-center justify-center rounded-md cursor-grab text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring active:cursor-grabbing [@media(pointer:coarse)]:size-11"
         {...attributes}
         {...listeners}
@@ -66,8 +77,9 @@ export function RuntimeOrderRow({
       <div className="min-w-0 flex-1">
         <p className="truncate text-body">{title}</p>
         <p className="text-caption text-muted-foreground">
-          {[detail, entry.model, lockedReason].filter(Boolean).join(" · ")}
+          {[daemonLabel ?? detail, entry.model, lockedReason].filter(Boolean).join(" · ")}
         </p>
+        {runtime && <SandboxReadings scope="machine" compact explainUnknown entries={[{ runtime }]} />}
       </div>
       {current && <Badge variant="secondary">{t(($) => $.runtime_order.in_use)}</Badge>}
       {/* A new entry has no state until it is saved. */}
@@ -80,8 +92,14 @@ export function RuntimeOrderRow({
             : t(($) => $.runtime_order.ready)}
         </Badge>
       )}
+      <div className="flex shrink-0">
+        <IconButton label={t(($) => $.runtime_order.move_up, { name: actionName })} size="icon-sm"
+          disabled={disabled || !onMoveUp} onClick={onMoveUp}><ArrowUp /></IconButton>
+        <IconButton label={t(($) => $.runtime_order.move_down, { name: actionName })} size="icon-sm"
+          disabled={disabled || !onMoveDown} onClick={onMoveDown}><ArrowDown /></IconButton>
+      </div>
       <IconButton
-        label={t(($) => $.runtime_order.settings_open, { name: label })}
+        label={t(($) => $.runtime_order.settings_open, { name: actionName })}
         size="icon-sm"
         disabled={disabled}
         onClick={onEdit}
@@ -89,7 +107,7 @@ export function RuntimeOrderRow({
         <Settings2 />
       </IconButton>
       <IconButton
-        label={t(($) => $.runtime_order.remove, { name: label })}
+        label={t(($) => $.runtime_order.remove, { name: actionName })}
         size="icon-sm"
         disabled={disabled || lockedReason !== null}
         onClick={onRemove}

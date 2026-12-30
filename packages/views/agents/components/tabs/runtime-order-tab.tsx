@@ -29,6 +29,8 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import { isDesktopShell } from "../../../platform/local-directory";
+import { useDaemonLabel } from "../../../runtimes/components/sandbox-reading";
 import { HelpPopover } from "../../../common/help-popover";
 import { useT } from "../../../i18n";
 import {
@@ -74,7 +76,8 @@ export function RuntimeOrderTab({
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const names = useMemo(() => runtimeNames(runtimes), [runtimes]);
+  const names = useMemo(() => runtimeNames(runtimes, !isDesktopShell()), [runtimes]);
+  const daemonLabel = useDaemonLabel();
   const labelOf = (id: string | null) => {
     const name = id ? names.get(id) : undefined;
     return name ? toolOn(name) : t(($) => $.runtime_order.unknown_runtime);
@@ -90,6 +93,11 @@ export function RuntimeOrderTab({
   const entries = (draft ?? order.entries).map((entry: RuntimeOrderEntry) =>
     entry.runtime_id === agent.runtime_id && entry.keep_settings !== false ? { ...entry, ...agentRuntimeSettings(agent) } : entry,
   );
+  // Positions belong to the saved list, including when another host separates two daemons.
+  const groups = Map.groupBy(entries.map((entry, index) => ({ entry, index })), ({ entry }) => {
+    const id = names.get(entry.runtime_id)?.machineId;
+    return id?.startsWith("host:") ? id : entry.runtime_id;
+  });
   const listed = new Set(entries.map((entry) => entry.runtime_id));
   const addable = runtimes.filter((r) => !listed.has(r.id) && r.provider !== "qoder_cloud");
   const edited = entries.find((entry) => entry.runtime_id === editing);
@@ -142,25 +150,36 @@ export function RuntimeOrderTab({
             <p className="px-4 py-3 text-body text-muted-foreground">{t(($) => $.runtime_order.empty)}</p>
           )}
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-            <SortableContext items={entries.map((e) => e.runtime_id)} strategy={verticalListSortingStrategy}>
-              {entries.map((entry, index) => (
-                <RuntimeOrderRow
-                  key={entry.runtime_id}
-                  entry={entry}
-                  position={index + 1}
-                  label={labelOf(entry.runtime_id)}
-                  {...(runtimeRow(names, entry.runtime_id) ?? { title: labelOf(entry.runtime_id), detail: null })}
-                  current={entry.runtime_id === agent.runtime_id}
-                  // The runtime in use may go only when the whole list goes.
-                  lockedReason={
-                    entry.runtime_id === agent.runtime_id && entries.length > 1
-                      ? t(($) => $.runtime_order.remove_current_locked)
-                      : null
-                  }
-                  disabled={save.isPending}
-                  onEdit={() => setEditing(entry.runtime_id)}
-                  onRemove={() => setDraft(entries.filter((e) => e !== entry))}
-                />
+            <SortableContext items={Array.from(groups.values()).flatMap((group) => group.map(({ entry }) => entry.runtime_id))} strategy={verticalListSortingStrategy}>
+              {Array.from(groups, ([key, group]) => (
+                <div key={key}>
+                  {key.startsWith("host:") && (
+                    <h3 className="px-4 pt-2 text-caption font-medium">{names.get(group[0]!.entry.runtime_id)?.short}</h3>
+                  )}
+                  {group.map(({ entry, index }) => (
+                    <RuntimeOrderRow
+                      key={entry.runtime_id}
+                      entry={entry}
+                      position={index + 1}
+                      label={labelOf(entry.runtime_id)}
+                      {...(runtimeRow(names, entry.runtime_id) ?? { title: labelOf(entry.runtime_id), detail: null })}
+                      runtime={key.startsWith("host:") ? names.get(entry.runtime_id)?.runtime : undefined}
+                      daemonLabel={key.startsWith("host:") ? daemonLabel(names.get(entry.runtime_id)!.runtime) : undefined}
+                      onMoveUp={index > 0 ? () => setDraft(arrayMove(entries, index, index - 1)) : undefined}
+                      onMoveDown={index < entries.length - 1 ? () => setDraft(arrayMove(entries, index, index + 1)) : undefined}
+                      current={entry.runtime_id === agent.runtime_id}
+                      // The runtime in use may go only when the whole list goes.
+                      lockedReason={
+                        entry.runtime_id === agent.runtime_id && entries.length > 1
+                          ? t(($) => $.runtime_order.remove_current_locked)
+                          : null
+                      }
+                      disabled={save.isPending}
+                      onEdit={() => setEditing(entry.runtime_id)}
+                      onRemove={() => setDraft(entries.filter((e) => e !== entry))}
+                    />
+                  ))}
+                </div>
               ))}
             </SortableContext>
           </DndContext>

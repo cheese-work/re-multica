@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Cloud, Loader2, Lock, Search } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
+import { isDesktopShell } from "../../platform/local-directory";
+import { SandboxReadings } from "../../runtimes/components/sandbox-reading";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -78,6 +80,7 @@ export function RuntimePicker({
   const machines = useMemo(() => {
     const all = buildRuntimeMachines(filteredRuntimes, {
       now: Date.now(),
+      groupByHost: !isDesktopShell(),
       currentUserId,
     });
     return filterRuntimeMachines(all, search, "all");
@@ -243,6 +246,9 @@ export function RuntimePicker({
                       })}
                     </span>
                   </div>
+                  {machine.id.startsWith("host:") && <div className="px-2">
+                    <SandboxReadings scope="machine" compact explainUnknown entries={machine.runtimes.map((runtime) => ({ runtime }))} />
+                  </div>}
                   {machine.runtimes.map((device) => {
                     const ownerMember = getOwnerMember(device.owner_id);
                     const disabled = !isRuntimeUsableForUser(

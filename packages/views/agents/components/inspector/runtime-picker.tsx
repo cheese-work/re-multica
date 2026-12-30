@@ -16,6 +16,8 @@ import {
   PickerItem,
   PropertyPicker,
 } from "../../../issues/components/pickers";
+import { isDesktopShell } from "../../../platform/local-directory";
+import { SandboxReadings, useDaemonLabel } from "../../../runtimes/components/sandbox-reading";
 import { ProviderLogo } from "../../../runtimes/components/provider-logo";
 import {
   buildRuntimeMachines,
@@ -64,6 +66,7 @@ export function RuntimePicker({
   onChange: (runtimeId: string) => Promise<void> | void;
 }) {
   const { t } = useT("agents");
+  const daemonLabel = useDaemonLabel();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>("mine");
   // Level 2 target. `null` shows the machine list; a machine id shows that
@@ -83,7 +86,7 @@ export function RuntimePicker({
   // runtime's machine for the trigger label regardless of the Mine/All
   // scope, and is reused as-is for the list whenever the scope is "all".
   const allMachines = useMemo(
-    () => buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId }),
+    () => buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId, groupByHost: !isDesktopShell() }),
     [runtimes, currentUserId],
   );
   const machines = useMemo(
@@ -91,7 +94,7 @@ export function RuntimePicker({
       filter === "mine" && currentUserId
         ? buildRuntimeMachines(
             runtimes.filter((r) => r.owner_id === currentUserId),
-            { now: Date.now(), currentUserId },
+            { now: Date.now(), currentUserId, groupByHost: !isDesktopShell() },
           )
         : allMachines,
     [runtimes, filter, currentUserId, allMachines],
@@ -210,7 +213,7 @@ export function RuntimePicker({
         nextFilter === "mine" && currentUserId
           ? buildRuntimeMachines(
               runtimes.filter((r) => r.owner_id === currentUserId),
-              { now: Date.now(), currentUserId },
+              { now: Date.now(), currentUserId, groupByHost: !isDesktopShell() },
             )
           : allMachines;
       const landing = selected
@@ -359,6 +362,7 @@ export function RuntimePicker({
           const rtOnline = rt.status === "online";
           const locked = isDisabled(rt);
           const label = runtimeRowLabel(rt, drilled.title);
+          const showSandbox = drilled.id.startsWith("host:");
           const tooltip = [
             label,
             owner ? t(($) => $.pickers.runtime_owned_by, { name: owner.name }) : null,
@@ -382,8 +386,11 @@ export function RuntimePicker({
                 provider={rt.provider}
                 className="h-4 w-4 shrink-0"
               />
-              <span className="min-w-0 flex-1 truncate text-body font-medium">
-                {label}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-body font-medium">
+                  {showSandbox ? `${daemonLabel(rt)} · ${label}` : label}
+                </span>
+                {showSandbox && <SandboxReadings scope="machine" compact explainUnknown entries={[{ runtime: rt }]} />}
               </span>
               {rt.runtime_mode === "cloud" && (
                 <span className="shrink-0 rounded-xs bg-info/10 px-1 text-micro font-medium text-info">
@@ -469,6 +476,8 @@ export function RuntimePicker({
                     </span>
                   )}
                 </div>
+                {machine.id.startsWith("host:") && <SandboxReadings scope="machine" compact explainUnknown
+                  entries={machine.runtimes.map((runtime) => ({ runtime }))} />}
               </div>
               <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
                 {onlineCountLabel(machine)}

@@ -1253,6 +1253,9 @@
     "unrecorded_other": "{{count}} with no recorded use"
   },
   "runtime_order": {
+    "move_up": "Move {{name}} up",
+    "move_down": "Move {{name}} down",
+
     "place": {
       "moved": "Moved here from {{from}}.",
       "next": "Next backup: {{name}}",

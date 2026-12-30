@@ -1,5 +1,14 @@
 {
   "sandbox": {
+    "daemon_sandbox": "Bac à sable",
+    "daemon_maintenance": "Hors du bac à sable · SysAdminus",
+    "unknown_recovery": "Aucun rapport récent. Vérifiez le démon et mettez-le à jour si nécessaire.",
+    "offline_daemons": "{{count}} hors ligne",
+    "paused_daemons": "{{count}} en pause",
+    "show_daemons": "Afficher les démons de {{name}}",
+    "close": "Fermer",
+    "daemon_actions": "Actions du démon",
+
     "on": "Bac à sable activé",
     "off": "Bac à sable désactivé",
     "inside": "Dans le bac à sable",

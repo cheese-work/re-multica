@@ -1253,6 +1253,9 @@
     "unrecorded_other": "{{count}} sans utilisation enregistrée"
   },
   "runtime_order": {
+    "move_up": "Monter {{name}}",
+    "move_down": "Descendre {{name}}",
+
     "place": {
       "moved": "Déplacé ici depuis {{from}}.",
       "next": "Prochain secours : {{name}}",
