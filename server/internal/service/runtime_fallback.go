@@ -69,6 +69,8 @@ func RuntimeFallbackBlocked(e fallbackEntry) string {
 		return RuntimeMoveExhausted
 	case e.ProviderHeld:
 		return RuntimeMoveProviderHeld
+	case e.LimitMode != "":
+		return "provider_" + e.LimitMode
 	case e.CacheHeld:
 		return RuntimeMoveCacheHeld
 	}

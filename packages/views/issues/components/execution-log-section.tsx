@@ -281,7 +281,10 @@ export function ActiveTaskRow({
   const [cancelling, setCancelling] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const tone = STATUS_TONE[task.status];
-  const label = useStatusLabel(task.status);
+  const statusLabel = useStatusLabel(task.status);
+  const label = task.status === "queued" && task.provider_wait_reason
+    ? `${statusLabel} · ${task.provider_wait_reason}`
+    : statusLabel;
   const trigger = useTriggerText(task);
 
   // Running rows show a live-ticking elapsed timer (the ticking digits carry

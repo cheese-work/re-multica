@@ -72,7 +72,8 @@ UPDATE workspace SET
     name = COALESCE(sqlc.narg('name'), name),
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
-    settings = CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+    -- Only ApplyApprovedWorkspaceSettings can replace human limits.
+    settings = (CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
                          AND sqlc.narg('transition_evidence_gate')::jsonb IS NULL
         THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
         ELSE COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb)
@@ -82,7 +83,8 @@ UPDATE workspace SET
                 ELSE jsonb_build_object('transition_evidence_gate',
                     COALESCE(NULLIF(COALESCE(sqlc.narg('settings')::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
                     || sqlc.narg('transition_evidence_gate')::jsonb) END
-    END,
+    END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
+        THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
     avatar_url = COALESCE(sqlc.narg('avatar_url'), avatar_url),

@@ -421,6 +421,7 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	ProviderWaitReason string `json:"provider_wait_reason,omitempty"`
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	observeDifficulty         func(context.Context, *AgentTaskResponse) error
@@ -3400,6 +3401,28 @@ const HeaderAgentTasksNextCursor = "X-Agent-Tasks-Next-Cursor"
 const defaultAgentTasksLimit = 200
 const maxAgentTasksLimit = 200
 
+func (h *Handler) providerWaitReasons(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	var ids []pgtype.UUID
+	index := map[pgtype.UUID]int{}
+	for i, t := range tasks {
+		if t.Status == "queued" {
+			ids = append(ids, t.ID)
+			index[t.ID] = i
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListProviderWaitReasons(ctx, ids)
+	if err != nil {
+		slog.Warn("read provider wait reasons", "error", err)
+		return
+	}
+	for _, r := range rows {
+		resp[index[r.ID]].ProviderWaitReason = r.Reason
+	}
+}
+
 func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)
@@ -3490,6 +3513,7 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			taskIDs[i] = t.ID
 		}
 	}
+	h.providerWaitReasons(r.Context(), tasks, resp)
 	if err := h.redactForeignChatTaskContent(r.Context(), h.privateViewerID(r), tasks, resp); err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -3929,6 +3953,7 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		resp = append(resp, taskToResponse(t, workspaceID))
 		kept = append(kept, t)
 	}
+	h.providerWaitReasons(r.Context(), kept, resp)
 	if err := h.redactForeignChatTaskContent(r.Context(), h.privateViewerID(r), kept, resp); err != nil {
 		slog.Warn("agent task snapshot: resolve chat owners failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")

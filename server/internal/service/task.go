@@ -4479,6 +4479,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			return fmt.Errorf("claim task: %w", err)
 		}
 
+		if held, err := providerRequeued(ctx, qtx, task); err != nil || held {
+			outcome = "provider_limit"
+			return err
+		}
 		// An idle task-owned direct-chat row may already be visible as the
 		// positional queue head. Normal completion reanchors a successor beside
 		// the assistant outcome before commit; this claim-time query is the
@@ -5389,6 +5393,23 @@ type TaskStartCapabilities struct {
 	ProcessCleanup bool
 }
 
+// The claim/start transaction holds the task first, then the workspace
+// policy until commit. Never undo a running task or a newer generation.
+func providerRequeued(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
+	if task.StartedAt.Valid || !task.RuntimeID.Valid {
+		return false, nil
+	}
+	if _, err := q.LockProviderPolicy(ctx, task.RuntimeID); err != nil {
+		return false, err
+	}
+	rows, err := q.ListProviderWaitReasons(ctx, []pgtype.UUID{task.ID})
+	if err != nil || len(rows) == 0 || rows[0].Reason == "" {
+		return false, err
+	}
+	n, err := q.RequeueProviderWait(ctx, task.ID)
+	return n == 1, err
+}
+
 // StartTask transitions a dispatched task to running.
 // Local agents manage issue status via the CLI; Qoder runs use guarded server transitions.
 func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabilities ...TaskStartCapabilities) (*db.AgentTaskQueue, error) {
@@ -5399,7 +5420,13 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 	var task db.AgentTaskQueue
 	var change *qoderIssueChange
 	err := s.runInTx(ctx, func(q *db.Queries) error {
-		var err error
+		locked, err := q.GetAgentTaskForDelegatedFailureUpdate(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if held, err := providerRequeued(ctx, q, locked); err != nil || held {
+			return err
+		}
 		task, err = q.StartAgentTaskWithSupplement(ctx, db.StartAgentTaskWithSupplementParams{TaskID: taskID, EnableTaskSupplement: offered.Supplement, EnableProcessCleanup: offered.ProcessCleanup})
 		if err != nil {
 			return err
@@ -5409,6 +5436,9 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start task: %w", err)
+	}
+	if !task.ID.Valid {
+		return nil, pgx.ErrNoRows
 	}
 	s.publishQoderIssueChange(ctx, change)
 	s.taskStarted(ctx, task)
@@ -5435,6 +5465,14 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 	var change *qoderIssueChange
 	replay := task.Status == "running"
 	if !replay {
+		if held, err := providerRequeued(ctx, qtx, task); err != nil {
+			return nil, err
+		} else if held {
+			if err := tx.Commit(ctx); err != nil {
+				return nil, err
+			}
+			return nil, pgx.ErrNoRows
+		}
 		var offered TaskStartCapabilities
 		if len(capabilities) > 0 {
 			offered = capabilities[0]

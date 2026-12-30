@@ -716,7 +716,8 @@ UPDATE workspace SET
     name = COALESCE($2, name),
     description = COALESCE($3, description),
     context = COALESCE($4, context),
-    settings = CASE WHEN $5::bool IS NULL
+    -- Only ApplyApprovedWorkspaceSettings can replace human limits.
+    settings = (CASE WHEN $5::bool IS NULL
                          AND $6::jsonb IS NULL
         THEN COALESCE($7::jsonb, settings)
         ELSE COALESCE($7::jsonb, settings, '{}'::jsonb)
@@ -726,7 +727,8 @@ UPDATE workspace SET
                 ELSE jsonb_build_object('transition_evidence_gate',
                     COALESCE(NULLIF(COALESCE($7::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
                     || $6::jsonb) END
-    END,
+    END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
+        THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
     repos = COALESCE($8, repos),
     issue_prefix = COALESCE($9, issue_prefix),
     avatar_url = COALESCE($10, avatar_url),

@@ -336,6 +336,7 @@ export interface TaskCancellationActor {
 }
 
 export interface AgentTask {
+  provider_wait_reason?: string;
   /** Owning issue labels supplied by subtree execution-history reads. */
   issue_identifier?: string;
   issue_title?: string;

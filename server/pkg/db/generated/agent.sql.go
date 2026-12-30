@@ -2199,6 +2199,7 @@ WHERE id = (
             -- Only a current pilot pin can override the agent binding.
             AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -7828,6 +7829,7 @@ JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
     LIMIT 1
 ) queued ON TRUE
@@ -7838,6 +7840,7 @@ LEFT JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND r.status = 'online'
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
@@ -8558,6 +8561,37 @@ func (q *Queries) ListPendingTasksByRuntime(ctx context.Context, runtimeID pgtyp
 			&i.FirstHumanID,
 			&i.RunProjectResolved,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProviderWaitReasons = `-- name: ListProviderWaitReasons :many
+SELECT t.id, COALESCE(provider_wait_reason(t,r),'')::text AS reason
+FROM agent_task_queue t JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE t.id = ANY($1::uuid[]) AND t.started_at IS NULL
+`
+
+type ListProviderWaitReasonsRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Reason string      `json:"reason"`
+}
+
+func (q *Queries) ListProviderWaitReasons(ctx context.Context, ids []pgtype.UUID) ([]ListProviderWaitReasonsRow, error) {
+	rows, err := q.db.Query(ctx, listProviderWaitReasons, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProviderWaitReasonsRow{}
+	for rows.Next() {
+		var i ListProviderWaitReasonsRow
+		if err := rows.Scan(&i.ID, &i.Reason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -9674,6 +9708,20 @@ func (q *Queries) LockAgentTaskStartClaim(ctx context.Context, arg LockAgentTask
 		&i.RunProjectResolved,
 	)
 	return i, err
+}
+
+const lockProviderPolicy = `-- name: LockProviderPolicy :one
+SELECT w.id FROM workspace w JOIN agent_runtime r ON r.workspace_id = w.id
+WHERE r.id = $1 FOR SHARE OF w
+`
+
+// Lock after the task. A separate statement then sees any policy committed
+// while acquiring this lock, and the approval writer waits until commit.
+func (q *Queries) LockProviderPolicy(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockProviderPolicy, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const lockQueuedIssueTaskForReassign = `-- name: LockQueuedIssueTaskForReassign :one
@@ -11420,6 +11468,7 @@ WITH candidates AS MATERIALIZED (
           WHERE a.id = atq.agent_id
             AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
@@ -11936,6 +11985,22 @@ func (q *Queries) RequeueAgentTaskAfterClaimFailure(ctx context.Context, arg Req
 		&i.RunProjectResolved,
 	)
 	return i, err
+}
+
+const requeueProviderWait = `-- name: RequeueProviderWait :execrows
+UPDATE agent_task_queue SET status = 'queued', dispatched_at = NULL,
+    first_dispatched_at = NULL, prepare_lease_expires_at = NULL,
+    wait_reason = NULL, delivered_comment_ids = '{}'
+WHERE id = $1 AND status IN ('dispatched','waiting_local_directory') AND started_at IS NULL
+`
+
+// Caller holds the exact start generation FOR UPDATE.
+func (q *Queries) RequeueProviderWait(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, requeueProviderWait, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const restoreAgent = `-- name: RestoreAgent :one
