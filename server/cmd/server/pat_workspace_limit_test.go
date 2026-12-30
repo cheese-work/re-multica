@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -87,6 +91,7 @@ func TestPATWorkspaceLimit(t *testing.T) {
 		}
 	}
 
+	patCount := fx.Count(t, "SELECT count(*) FROM personal_access_token WHERE user_id = $1", testUserID)
 	change(token, testWorkspaceID, false, http.StatusForbidden, id)
 	change(testToken, testWorkspaceID, false, http.StatusNoContent, id, mcpID)
 	assertScope(id, testWorkspaceID)
@@ -105,9 +110,6 @@ func TestPATWorkspaceLimit(t *testing.T) {
 	}
 	if _, err := client.GetWorkspaceRepos(ctx, otherWorkspace); err == nil {
 		t.Fatal("limited token accessed a different workspace's repository settings")
-	}
-	if repos, err := client.GetWorkspaceRepos(ctx, testWorkspaceID); err != nil || repos.WorkspaceID != testWorkspaceID {
-		t.Fatalf("workspace repository settings: %v", err)
 	}
 
 	daemonID := uuid.NewString()
@@ -148,6 +150,7 @@ func TestPATWorkspaceLimit(t *testing.T) {
 	if _, err := client.StartTask(ctx, *tasks[0]); err != nil {
 		t.Fatalf("start task: %v", err)
 	}
+	checkoutWithLimitedProfile(t, fx, client, taskID)
 	if err := client.CompleteTask(ctx, taskID, "Fixture complete", "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
@@ -163,6 +166,9 @@ func TestPATWorkspaceLimit(t *testing.T) {
 	if _, err := client.GetWorkspaceRepos(ctx, otherWorkspace); err != nil {
 		t.Fatalf("workspace access after undo: %v", err)
 	}
+	if got := fx.Count(t, "SELECT count(*) FROM personal_access_token WHERE user_id = $1", testUserID); got != patCount {
+		t.Fatalf("personal token count = %d, want %d", got, patCount)
+	}
 }
 
 func workspaceLimitTokenID(t *testing.T, token string) string {
@@ -172,4 +178,46 @@ func workspaceLimitTokenID(t *testing.T, token string) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+func checkoutWithLimitedProfile(t *testing.T, fx *testutil.Fixture, client *daemon.Client, taskID string) {
+	t.Helper()
+	ctx := t.Context()
+	upstream := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main", upstream},
+		{"-C", upstream, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "fixture"},
+	} {
+		if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("build fixture repo: %v: %s", err, out)
+		}
+	}
+
+	var previous []byte
+	fx.QueryRow(t, "SELECT repos FROM workspace WHERE id = $1", fx.WorkspaceID).Scan(&previous)
+	next, err := json.Marshal([]daemon.RepoData{{URL: upstream, Ref: "main"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.Exec(t, "UPDATE workspace SET repos = $1 WHERE id = $2", next, fx.WorkspaceID)
+	fx.Cleanup(t, "UPDATE workspace SET repos = $1 WHERE id = $2", previous, fx.WorkspaceID)
+	repos, err := client.GetWorkspaceRepos(ctx, fx.WorkspaceID)
+	if err != nil || repos.WorkspaceID != fx.WorkspaceID || len(repos.Repos) != 1 || repos.Repos[0].URL != upstream {
+		t.Fatalf("load checkout repository with limited profile: %v", err)
+	}
+	repo := repos.Repos[0]
+	cache := repocache.New(t.TempDir(), slog.New(slog.DiscardHandler))
+	if err := cache.SyncContext(ctx, fx.WorkspaceID, []repocache.RepoInfo{{URL: repo.URL}}); err != nil {
+		t.Fatalf("sync checkout repository: %v", err)
+	}
+	result, err := cache.CreateWorktreeContext(ctx, repocache.WorktreeParams{
+		WorkspaceID: fx.WorkspaceID, RepoURL: repo.URL, Ref: repo.Ref,
+		TaskID: taskID, AgentName: "Fixture agent", WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("checkout repository for claimed task: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(result.Path, ".git")); err != nil {
+		t.Fatalf("checkout result: %v", err)
+	}
 }

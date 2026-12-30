@@ -1364,7 +1364,25 @@
       "done": "完成"
     },
     "purpose": "用於 CLI 和 API 身份驗證。",
-    "usage_help": "使用方法"
+    "usage_help": "使用方法",
+    "workspace_limit": {
+      "count_other": "{{count}} 個 API Token 未限制工作區",
+      "unlimited": "未限制工作區",
+      "single_workspace": "已限制到一個工作區",
+      "limit": "限制",
+      "limit_named": "限制 {{name}}",
+      "limit_all": "全部限制",
+      "undo": "撤銷限制",
+      "undo_named": "撤銷 {{name}} 的限制",
+      "undo_all": "撤銷所有限制",
+      "limit_title": "限制 API Token 的存取範圍？",
+      "undo_title": "撤銷工作區限制？",
+      "confirm_limit_other": "{{count}} 個 API Token 將只能在「{{workspace}}」中使用。",
+      "confirm_undo_other": "限制在「{{workspace}}」的 {{count}} 個 API Token 將恢復對你所有工作區的存取。",
+      "limited": "已限制 API Token 的存取範圍",
+      "undone": "已撤銷工作區限制",
+      "failed": "無法更新 API Token 的存取範圍"
+    }
   },
   "workspace": {
     "section_general": "工作區資訊",

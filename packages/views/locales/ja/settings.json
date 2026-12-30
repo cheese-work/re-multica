@@ -1364,7 +1364,25 @@
       "done": "完了"
     },
     "purpose": "CLI と API の認証に使用します。",
-    "usage_help": "使い方"
+    "usage_help": "使い方",
+    "workspace_limit": {
+      "count_other": "ワークスペース制限のないトークンが {{count}} 件",
+      "unlimited": "ワークスペース制限なし",
+      "single_workspace": "ワークスペース制限あり",
+      "limit": "制限する",
+      "limit_named": "{{name}} を制限",
+      "limit_all": "すべて制限する",
+      "undo": "制限を解除",
+      "undo_named": "{{name}} の制限を解除",
+      "undo_all": "すべての制限を解除",
+      "limit_title": "トークンのアクセスを制限しますか？",
+      "undo_title": "ワークスペースの制限を解除しますか？",
+      "confirm_limit_other": "{{count}} 件のトークンが {{workspace}} でのみ利用できるようになります。",
+      "confirm_undo_other": "{{workspace}} に限定されていた {{count}} 件のトークンが、すべてのワークスペースで再び利用できるようになります。",
+      "limited": "トークンのアクセスを制限しました",
+      "undone": "ワークスペースの制限を解除しました",
+      "failed": "トークンのアクセスを更新できませんでした"
+    }
   },
   "workspace": {
     "section_general": "ワークスペース情報",
