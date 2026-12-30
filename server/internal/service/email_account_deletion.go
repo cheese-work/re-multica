@@ -20,6 +20,7 @@ type OutboundEmail struct {
 	To      string
 	Subject string
 	HTML    string
+	Text    string
 	Code    string
 }
 
@@ -43,8 +44,8 @@ type AccountDeletedEmail struct {
 	DeletedWorkspaces []string
 }
 
-// SetAccountEmailSender installs an optional override for the account
-// deletion emails, for tests. Passing nil clears it.
+// SetAccountEmailSender installs an optional override for rendered
+// messages, for tests. Passing nil clears it.
 func (s *EmailService) SetAccountEmailSender(fn func(OutboundEmail) error) {
 	s.codeSenderMu.Lock()
 	s.accountSender = fn
@@ -55,8 +56,8 @@ func (s *EmailService) SetAccountEmailSender(fn func(OutboundEmail) error) {
 // Like the sign-in code, it is printed to stdout only when no email backend
 // is configured.
 func (s *EmailService) SendAccountDeletionCode(msg AccountDeletionCodeEmail) error {
-	subject, body := buildAccountDeletionCodeEmail(msg)
-	return s.deliverAccountEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body, Code: msg.Code},
+	subject, body := buildAccountDeletionCodeEmail(msg, s.appURL)
+	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body, Code: msg.Code},
 		fmt.Sprintf("[DEV] Account deletion code for %s: %s", msg.To, msg.Code))
 }
 
@@ -64,11 +65,12 @@ func (s *EmailService) SendAccountDeletionCode(msg AccountDeletionCodeEmail) err
 // account used.
 func (s *EmailService) SendAccountDeletedEmail(msg AccountDeletedEmail) error {
 	subject, body := buildAccountDeletedEmail(msg)
-	return s.deliverAccountEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
+	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
 		fmt.Sprintf("[DEV] Account deleted email to %s", msg.To))
 }
 
-func (s *EmailService) deliverAccountEmail(msg OutboundEmail, devLine string) error {
+func (s *EmailService) deliverEmail(msg OutboundEmail, devLine string) error {
+	msg.Text = emailPlainText(msg.HTML)
 	s.codeSenderMu.RLock()
 	sender := s.accountSender
 	s.codeSenderMu.RUnlock()
@@ -82,11 +84,16 @@ func (s *EmailService) deliverAccountEmail(msg OutboundEmail, devLine string) er
 		fmt.Println(devLine)
 		return nil
 	}
-	_, err := s.client.Emails.Send(&resend.SendEmailRequest{
-		From:    s.fromEmail,
+	from, err := emailSender(s.fromEmail, false)
+	if err != nil {
+		return err
+	}
+	_, err = s.client.Emails.Send(&resend.SendEmailRequest{
+		From:    from.String(),
 		To:      []string{msg.To},
 		Subject: msg.Subject,
 		Html:    msg.HTML,
+		Text:    msg.Text,
 	})
 	return err
 }
@@ -122,7 +129,7 @@ type accountEmailCopy struct {
 	codeWorkspacesBody     string
 	codeRejoin             string // %s: email
 	codeNotYouTitle        string
-	codeNotYouBody         string // %s: support email
+	codeNotYouBody         string
 	codeFooter             string // %s: email
 
 	doneSubject      string
@@ -136,7 +143,7 @@ type accountEmailCopy struct {
 	doneKept         string
 	doneRejoin       string // %s: email
 	doneNotYouTitle  string
-	doneNotYouBody   string // %s: support email
+	doneNotYouBody   string
 	doneFooter       string
 	timeLayout       string
 
@@ -147,8 +154,6 @@ type accountEmailPoint struct {
 	Lead string
 	Body string
 }
-
-const accountSupportEmail = "support@multica.ai"
 
 // maxListedWorkspaces caps the workspace names an email lists; the rest are
 // summarized as a count.
@@ -168,7 +173,7 @@ var accountEmailEn = accountEmailCopy{
 	codeHint:      "This code expires in %d minutes. Only use it if you're sure.",
 	codeWillTitle: "Deleting your account will:",
 	codeWill: []accountEmailPoint{
-		{Lead: "Take effect immediately and can't be undone.", Body: "There is no grace period. Multica support can't restore your account or anything deleted with it."},
+		{Lead: "Take effect immediately and can't be undone.", Body: "There is no grace period. Your account and anything deleted with it cannot be restored."},
 		{Lead: "Sign you out everywhere and revoke your access.", Body: "Every session ends, and your personal access tokens, CLI sign-ins and the runtimes connected with your account stop working."},
 		{Lead: "Delete your private data.", Body: "Your private chats with agents, your connected apps and personal integrations, your settings and your profile are deleted."},
 		{Lead: "Remove you from your other workspaces.", Body: "Issues, comments and docs you wrote there stay, but no longer show your name as the author."},
@@ -178,7 +183,7 @@ var accountEmailEn = accountEmailCopy{
 	codeWorkspacesBody:     "You're the only member, so everything in them is deleted too: issues, docs, agents, autopilots and files.",
 	codeRejoin:             "Signing up again with %s later creates a new, empty account. None of your current data comes back.",
 	codeNotYouTitle:        "Didn't ask to delete your account?",
-	codeNotYouBody:         "Don't enter or share this code. Your account stays as it is unless this code is entered. The request came from a device signed in to your account, so sign out of devices you don't recognize and contact <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>.",
+	codeNotYouBody:         "Don't enter or share this code. Your account stays as it is unless this code is entered. If someone else may have access, review your sign-in settings.",
 	codeFooter:             "Multica will never ask you for this code. You received this email because account deletion was requested for %s.",
 
 	doneSubject:      "Your Multica account has been deleted",
@@ -195,7 +200,7 @@ var accountEmailEn = accountEmailCopy{
 	doneKept:        "Issues, comments and docs you wrote in shared workspaces stay with those workspaces, but no longer show your name as the author.",
 	doneRejoin:      "You're welcome back any time: signing up with %s creates a new, empty account.",
 	doneNotYouTitle: "Didn't delete your account?",
-	doneNotYouBody:  "Contact <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a> right away.",
+	doneNotYouBody:  "Ask for help right away using the contact below.",
 	doneFooter:      "This is the last email you'll receive about this account.",
 	timeLayout:      "January 2, 2006 at 15:04 UTC",
 
@@ -221,7 +226,7 @@ var accountEmailZhHans = accountEmailCopy{
 	codeWorkspacesBody:  "这些工作区只有你一个成员，里面的所有内容都会被删除：任务、文档、智能体、自动化和文件。",
 	codeRejoin:          "之后用 %s 重新注册，会得到一个全新的空账号，现在的数据不会恢复。",
 	codeNotYouTitle:     "不是你本人操作？",
-	codeNotYouBody:      "请不要输入或把验证码告诉任何人。只要不输入这个验证码，你的账号就不会被删除。这个请求来自一台登录了你账号的设备，请退出你不认识的设备，并联系 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	codeNotYouBody:      "请不要输入或把验证码告诉任何人。只要不输入这个验证码，你的账号就不会被删除。如果其他人可能访问了你的账号，请检查登录设置。",
 	codeFooter:          "Multica 不会向你索要这个验证码。你收到这封邮件，是因为有人为 %s 申请了删除账号。",
 
 	doneSubject:      "你的 Multica 账号已删除",
@@ -238,7 +243,7 @@ var accountEmailZhHans = accountEmailCopy{
 	doneKept:        "你在共享工作区中写的任务、评论和文档会留在这些工作区中，但作者处不再显示你的名字。",
 	doneRejoin:      "欢迎随时回来：用 %s 注册会得到一个全新的空账号。",
 	doneNotYouTitle: "不是你本人删除的？",
-	doneNotYouBody:  "请立即联系 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	doneNotYouBody:  "请立即通过下方的联系方式寻求帮助。",
 	doneFooter:      "这是你会收到的关于这个账号的最后一封邮件。",
 	timeLayout:      "2006年1月2日 15:04 (UTC)",
 
@@ -264,7 +269,7 @@ var accountEmailZhHant = accountEmailCopy{
 	codeWorkspacesBody:  "這些工作區只有你一個成員，裡面的所有內容都會被刪除：任務、文件、AI 代理、自動化和檔案。",
 	codeRejoin:          "之後用 %s 重新註冊，會得到一個全新的空帳號，現在的資料不會復原。",
 	codeNotYouTitle:     "不是你本人操作？",
-	codeNotYouBody:      "請不要輸入或把驗證碼告訴任何人。只要不輸入這個驗證碼，你的帳號就不會被刪除。這個請求來自一台登入了你帳號的裝置，請在你不認識的裝置上退出登入，並聯絡 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	codeNotYouBody:      "請不要輸入或把驗證碼告訴任何人。只要不輸入這個驗證碼，你的帳號就不會被刪除。如果其他人可能存取了你的帳號，請檢查登入設定。",
 	codeFooter:          "Multica 不會向你索取這個驗證碼。你收到這封郵件，是因為有人為 %s 申請了刪除帳號。",
 
 	doneSubject:      "你的 Multica 帳號已刪除",
@@ -281,14 +286,14 @@ var accountEmailZhHant = accountEmailCopy{
 	doneKept:        "你在共用工作區中撰寫的任務、評論和文件會留在這些工作區中，但作者處不再顯示你的名字。",
 	doneRejoin:      "歡迎隨時回來：用 %s 註冊會得到一個全新的空帳號。",
 	doneNotYouTitle: "不是你本人刪除的？",
-	doneNotYouBody:  "請立即聯絡 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	doneNotYouBody:  "請立即透過下方的聯絡方式尋求協助。",
 	doneFooter:      "這是你會收到關於這個帳號的最後一封郵件。",
 	timeLayout:      "2006年1月2日 15:04 (UTC)",
 
 	andMore: "以及另外 %d 個",
 }
 
-// Palette. Email clients ignore stylesheets, so every style is inline.
+// Inline defaults for email clients that strip stylesheets.
 const (
 	emailFontStack  = `-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Helvetica, Arial, sans-serif`
 	emailText       = "#18181b"
@@ -301,7 +306,7 @@ const (
 	emailDangerLine = "#fecaca"
 )
 
-func buildAccountDeletionCodeEmail(msg AccountDeletionCodeEmail) (subject, body string) {
+func buildAccountDeletionCodeEmail(msg AccountDeletionCodeEmail, appURL string) (subject, body string) {
 	c := accountEmailLocale(msg.Language)
 	email := html.EscapeString(msg.To)
 	minutes := int(msg.ExpiresIn.Round(time.Minute) / time.Minute)
@@ -350,7 +355,7 @@ func buildAccountDeletionCodeEmail(msg AccountDeletionCodeEmail) (subject, body 
 
 	// Not you.
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 8px 0;"><table role="presentation" width="100%%" cellspacing="0" cellpadding="0"><tr><td style="padding:16px 18px;border-radius:10px;background:%s;border:1px solid %s;"><div style="font-size:14px;line-height:22px;font-weight:700;color:%s;padding-bottom:4px;">%s</div><div style="font-size:14px;line-height:22px;color:%s;">%s</div></td></tr></table></td></tr>`,
-		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.codeNotYouTitle), emailText, fmt.Sprintf(c.codeNotYouBody, accountSupportEmail))
+		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.codeNotYouTitle), emailText, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(c.lang, appURL))
 
 	footer := html.EscapeString(fmt.Sprintf(c.codeFooter, msg.To))
 	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), footer)
@@ -391,7 +396,7 @@ func buildAccountDeletedEmail(msg AccountDeletedEmail) (subject, body string) {
 		emailMuted, html.EscapeString(fmt.Sprintf(c.doneRejoin, msg.To)))
 
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 8px 0;"><table role="presentation" width="100%%" cellspacing="0" cellpadding="0"><tr><td style="padding:16px 18px;border-radius:10px;background:%s;border:1px solid %s;"><div style="font-size:14px;line-height:22px;font-weight:700;color:%s;padding-bottom:4px;">%s</div><div style="font-size:14px;line-height:22px;color:%s;">%s</div></td></tr></table></td></tr>`,
-		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.doneNotYouTitle), emailText, fmt.Sprintf(c.doneNotYouBody, accountSupportEmail))
+		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.doneNotYouTitle), emailText, html.EscapeString(c.doneNotYouBody))
 
 	return c.doneSubject, accountEmailLayout(c.lang, c.donePreheader, b.String(), html.EscapeString(c.doneFooter))
 }
@@ -421,15 +426,18 @@ func workspaceListHTML(c accountEmailCopy, names []string) string {
 // accountEmailLayout wraps rows in the shared frame: a hidden preheader for
 // the inbox preview, the wordmark, a white card and a footer.
 func accountEmailLayout(lang, preheader, rows, footerHTML string) string {
+	if footerHTML != "" {
+		footerHTML += "<br>"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<!DOCTYPE html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Multica</title></head>`, lang)
-	fmt.Fprintf(&b, `<body style="margin:0;padding:0;background:%s;font-family:%s;-webkit-font-smoothing:antialiased;">`, emailCanvas, emailFontStack)
+	fmt.Fprintf(&b, `<!DOCTYPE html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Multica</title>%s</head>`, lang, emailDarkStyle)
+	fmt.Fprintf(&b, `<body style="margin:0;padding:0;background:%s;color:%s;font-family:%s;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased;">`, emailCanvas, emailText, emailFontStack)
 	fmt.Fprintf(&b, `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">%s</div>`, html.EscapeString(preheader))
 	fmt.Fprintf(&b, `<table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="background:%s;"><tr><td align="center" style="padding:32px 16px;">`, emailCanvas)
 	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;">`)
 	fmt.Fprintf(&b, `<tr><td style="padding:0 4px 16px 4px;font-size:18px;line-height:24px;font-weight:800;letter-spacing:-0.01em;color:%s;">Multica</td></tr>`, emailText)
-	fmt.Fprintf(&b, `<tr><td style="background:#ffffff;border:1px solid %s;border-radius:14px;padding:32px 32px 24px 32px;"><table role="presentation" width="100%%" cellspacing="0" cellpadding="0">%s</table></td></tr>`, emailBorder, rows)
-	fmt.Fprintf(&b, `<tr><td style="padding:16px 4px 0 4px;font-size:12px;line-height:18px;color:%s;">%s</td></tr>`, emailSubtle, footerHTML)
+	fmt.Fprintf(&b, `<tr><td style="background:#ffffff;border:1px solid %s;border-radius:14px;padding:24px;"><table role="presentation" width="100%%" cellspacing="0" cellpadding="0">%s</table></td></tr>`, emailBorder, rows)
+	fmt.Fprintf(&b, `<tr><td style="padding:16px 4px 0 4px;font-size:12px;line-height:18px;color:%s;">%s</td></tr>`, emailSubtle, footerHTML+emailSupportFooter(lang))
 	b.WriteString(`</table></td></tr></table></body></html>`)
 	return b.String()
 }

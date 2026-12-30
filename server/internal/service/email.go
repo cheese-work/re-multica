@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log/slog"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -19,6 +23,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/multica-ai/multica/server/internal/publiclinks"
 	"github.com/resend/resend-go/v2"
 )
 
@@ -30,6 +35,7 @@ const maxSubjectFieldRunes = 60
 type EmailService struct {
 	client          *resend.Client
 	fromEmail       string
+	appURL          string
 	smtpHost        string
 	smtpPort        string
 	smtpUsername    string
@@ -139,16 +145,37 @@ func smtpAuthWithFallback(c smtpAuthClient, host, username, password string) (bo
 
 func resolveFromEmail(smtpHost string) string {
 	resendFrom := strings.TrimSpace(os.Getenv("RESEND_FROM_EMAIL"))
-	if smtpHost == "" {
-		if resendFrom != "" {
-			return resendFrom
-		}
-		return "noreply@multica.ai"
-	}
-	if smtpFrom := strings.TrimSpace(os.Getenv("SMTP_FROM_EMAIL")); smtpFrom != "" {
-		return smtpFrom
+	if from := strings.TrimSpace(os.Getenv("SMTP_FROM_EMAIL")); smtpHost != "" && from != "" {
+		return from
 	}
 	return resendFrom
+}
+
+func emailAppURL() string {
+	raw := strings.TrimSpace(os.Getenv("MULTICA_APP_URL"))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || publiclinks.IsUpstreamHost(u.Hostname()) {
+		return ""
+	}
+	return strings.TrimRight(u.String(), "/")
+}
+
+func emailSender(raw string, smtpEnabled bool) (*mail.Address, error) {
+	addr, err := mail.ParseAddress(raw)
+	if err != nil || strings.ContainsAny(raw, "\r\n") || publiclinks.IsUpstreamHost(addr.Address[strings.LastIndex(addr.Address, "@")+1:]) {
+		if smtpEnabled {
+			return nil, errors.New("SMTP_FROM_EMAIL or RESEND_FROM_EMAIL is required when SMTP_HOST is set")
+		}
+		return nil, errors.New("configure RESEND_FROM_EMAIL with an instance sender address")
+	}
+	if addr.Name == "" {
+		addr.Name = "Multica"
+	}
+	return addr, nil
 }
 
 func (s *EmailService) openSMTPClient() (*smtp.Client, error) {
@@ -211,6 +238,15 @@ func NewEmailService() *EmailService {
 	smtpPassword := os.Getenv("SMTP_PASSWORD")
 	smtpTLSInsecure := os.Getenv("SMTP_TLS_INSECURE") == "true"
 	from := resolveFromEmail(smtpHost)
+	appURL := emailAppURL()
+	if smtpHost != "" || apiKey != "" {
+		if _, err := emailSender(from, smtpHost != ""); err != nil {
+			slog.Error("EmailService: " + err.Error())
+		}
+		if appURL == "" {
+			slog.Error("EmailService: configure MULTICA_APP_URL or FRONTEND_ORIGIN with an instance web URL")
+		}
+	}
 
 	// EHLO/HELO name, only relevant on the SMTP relay send path. net/smtp defaults
 	// to "localhost", which strict relays (e.g. smtp-relay.gmail.com) reject from a
@@ -266,6 +302,7 @@ func NewEmailService() *EmailService {
 	return &EmailService{
 		client:          client,
 		fromEmail:       from,
+		appURL:          appURL,
 		smtpHost:        smtpHost,
 		smtpPort:        smtpPort,
 		smtpUsername:    smtpUsername,
@@ -276,13 +313,14 @@ func NewEmailService() *EmailService {
 	}
 }
 
-// sendSMTP delivers an HTML email via an SMTP server.
+// sendSMTP delivers a multipart email via an SMTP server.
 // Supports unauthenticated relay (SMTP_USERNAME empty) and authenticated SMTP.
 // Upgrades to STARTTLS when advertised by the server.
 // Set SMTP_TLS_INSECURE=true for self-signed or private CA certificates.
 func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
-	if strings.TrimSpace(s.fromEmail) == "" {
-		return fmt.Errorf("SMTP_FROM_EMAIL or RESEND_FROM_EMAIL is required when SMTP_HOST is set")
+	from, err := emailSender(s.fromEmail, true)
+	if err != nil {
+		return err
 	}
 
 	c, err := s.openSMTPClient()
@@ -311,28 +349,34 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 		}
 	}
 
-	// Probe 8BITMIME after (possible) STARTTLS so the extension list is current.
-	// Use quoted-printable for relays that don't advertise 8BITMIME — safer for
-	// non-ASCII workspace/inviter names crossing strict or older SMTP hops.
-	has8Bit, _ := c.Extension("8BITMIME")
 	encodedSubject := mime.QEncoding.Encode("utf-8", subject)
 	msgID := fmt.Sprintf("<%d@%s>", time.Now().UnixNano(), s.smtpHost)
-
-	var bodyBytes []byte
-	var cte string
-	if has8Bit {
-		bodyBytes = []byte(htmlBody)
-		cte = "8bit"
-	} else {
-		var buf strings.Builder
-		qpw := quotedprintable.NewWriter(&buf)
-		_, _ = qpw.Write([]byte(htmlBody))
-		_ = qpw.Close()
-		bodyBytes = []byte(buf.String())
-		cte = "quoted-printable"
+	var body strings.Builder
+	parts := multipart.NewWriter(&body)
+	for _, part := range []struct{ mime, content string }{
+		{"text/plain", emailPlainText(htmlBody)},
+		{"text/html", htmlBody},
+	} {
+		w, err := parts.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {part.mime + "; charset=UTF-8"},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		if err != nil {
+			return err
+		}
+		qp := quotedprintable.NewWriter(w)
+		if _, err := qp.Write([]byte(part.content)); err != nil {
+			return err
+		}
+		if err := qp.Close(); err != nil {
+			return err
+		}
+	}
+	if err := parts.Close(); err != nil {
+		return err
 	}
 
-	if err = c.Mail(s.fromEmail); err != nil {
+	if err = c.Mail(from.Address); err != nil {
 		return fmt.Errorf("smtp MAIL FROM: %w", err)
 	}
 	if err = c.Rcpt(to); err != nil {
@@ -342,16 +386,15 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 	if err != nil {
 		return fmt.Errorf("smtp DATA: %w", err)
 	}
-	headers := "From: " + s.fromEmail + "\r\n" +
+	headers := "From: " + from.String() + "\r\n" +
 		"To: " + to + "\r\n" +
 		"Subject: " + encodedSubject + "\r\n" +
 		"Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n" +
 		"Message-ID: " + msgID + "\r\n" +
 		"MIME-Version: 1.0\r\n" +
-		"Content-Type: text/html; charset=UTF-8\r\n" +
-		"Content-Transfer-Encoding: " + cte + "\r\n" +
+		"Content-Type: multipart/alternative; boundary=" + parts.Boundary() + "\r\n" +
 		"\r\n"
-	if _, err = fmt.Fprintf(w, "%s%s", headers, bodyBytes); err != nil {
+	if _, err = fmt.Fprintf(w, "%s%s", headers, body.String()); err != nil {
 		return fmt.Errorf("smtp write body: %w", err)
 	}
 	if err = w.Close(); err != nil {
@@ -374,51 +417,21 @@ func (s *EmailService) SendVerificationCode(to, code string) error {
 		return sender(to, code)
 	}
 
-	body := fmt.Sprintf(
-		`<div style="font-family: sans-serif; max-width: 400px; margin: 0 auto;">
-			<h2>Your verification code</h2>
-			<p style="font-size: 32px; font-weight: bold; letter-spacing: 8px; margin: 24px 0;">%s</p>
-			<p>This code expires in 10 minutes.</p>
-			<p style="color: #666; font-size: 14px;">If you didn't request this code, you can safely ignore this email.</p>
-		</div>`, code)
-
-	if s.smtpHost != "" {
-		return s.sendSMTP(to, "Your Multica verification code", body)
-	}
-	if s.client == nil {
-		fmt.Printf("[DEV] Verification code for %s: %s\n", to, code)
-		return nil
-	}
-	params := &resend.SendEmailRequest{
-		From:    s.fromEmail,
-		To:      []string{to},
-		Subject: "Your Multica verification code",
-		Html:    body,
-	}
-	_, err := s.client.Emails.Send(params)
-	return err
+	const title = "Your verification code"
+	rows := fmt.Sprintf(`<tr><td><h2>%s</h2><p style="font-size:32px;font-weight:700;letter-spacing:8px;">%s</p><p>This code expires in 10 minutes.</p><p>If you didn't request this code, you can safely ignore this email.</p></td></tr>`, title, html.EscapeString(code))
+	return s.deliverEmail(OutboundEmail{To: to, Subject: "Your Multica verification code", HTML: accountEmailLayout("en", title, rows, ""), Code: code},
+		fmt.Sprintf("[DEV] Verification code for %s: %s", to, code))
 }
 
-// SendInvitationEmail notifies the invitee that they have been invited to a workspace.
-// invitationID is included in the URL so the email deep-links to /invite/{id}.
+// SendInvitationEmail deep-links to the invitation on this instance.
 func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invitationID string) error {
-	appURL := strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
-	if appURL == "" {
-		appURL = "https://multica.ai"
+	if s.appURL == "" {
+		return errors.New("email invitation requires MULTICA_APP_URL or FRONTEND_ORIGIN")
 	}
-	inviteURL := fmt.Sprintf("%s/invite/%s", appURL, invitationID)
-
-	if s.smtpHost != "" {
-		params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
-		return s.sendSMTP(to, params.Subject, params.Html)
-	}
-	if s.client == nil {
-		fmt.Printf("[DEV] Invitation email to %s: %s invited you to %s — %s\n", to, inviterName, workspaceName, inviteURL)
-		return nil
-	}
+	inviteURL := s.appURL + "/invite/" + url.PathEscape(invitationID)
 	params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
-	_, err := s.client.Emails.Send(params)
-	return err
+	return s.deliverEmail(OutboundEmail{To: to, Subject: params.Subject, HTML: params.Html},
+		fmt.Sprintf("[DEV] Invitation email to %s: %s invited you to %s — %s", to, inviterName, workspaceName, inviteURL))
 }
 
 // buildInvitationParams assembles the email request for an invitation.
@@ -434,15 +447,9 @@ func buildInvitationParams(from, to, inviterName, workspaceName, inviteURL strin
 		From:    from,
 		To:      []string{to},
 		Subject: fmt.Sprintf("%s invited you to %s on Multica", subjectInviter, subjectWorkspace),
-		Html: fmt.Sprintf(
-			`<div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
-				<h2>You're invited to join %s</h2>
-				<p><strong>%s</strong> invited you to collaborate in the <strong>%s</strong> workspace on Multica.</p>
-				<p style="margin: 24px 0;">
-					<a href="%s" style="display: inline-block; padding: 12px 24px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 500;">Accept invitation</a>
-				</p>
-				<p style="color: #666; font-size: 14px;">You'll need to sign in to accept or decline the invitation.</p>
-			</div>`, safeWorkspace, safeInviter, safeWorkspace, inviteURL),
+		Html: accountEmailLayout("en", "Workspace invitation", fmt.Sprintf(
+			`<tr><td><h2>You're invited to join %s</h2><p><strong>%s</strong> invited you to collaborate in the <strong>%s</strong> workspace on Multica.</p><p>%s</p><p>Sign in to accept or decline the invitation.</p></td></tr>`,
+			safeWorkspace, safeInviter, safeWorkspace, emailButton(inviteURL, "Accept invitation")), ""),
 	}
 }
 
