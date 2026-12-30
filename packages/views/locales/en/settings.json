@@ -20,7 +20,7 @@
     "enable": "Turn on connection",
     "test": "Test models",
     "disable": "Turn off connection",
-    "save_failed": "Could not save. Check the key and runtime enrollment.",
+    "save_failed": "Could not save the connection. Check the key and try again.",
     "testing": "Testing the saved key...",
     "test_failed": "Could not test the key. Refresh the settings and try again.",
     "run_source": "Model source: Multica",

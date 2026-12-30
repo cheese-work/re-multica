@@ -20,7 +20,7 @@
     "enable": "开启连接",
     "test": "测试模型",
     "disable": "关闭连接",
-    "save_failed": "无法保存。请检查密钥和运行环境的注册状态。",
+    "save_failed": "无法保存连接。请检查密钥并重试。",
     "testing": "正在测试已保存的密钥...",
     "test_failed": "无法测试密钥。请刷新设置并重试。",
     "run_source": "模型来源：Multica",

@@ -20,7 +20,7 @@
     "enable": "Activer la connexion",
     "test": "Tester les modèles",
     "disable": "Désactiver la connexion",
-    "save_failed": "Impossible d’enregistrer. Vérifiez la clé et l’inscription de l’environnement.",
+    "save_failed": "Impossible d’enregistrer la connexion. Vérifiez la clé et réessayez.",
     "testing": "Test de la clé enregistrée...",
     "test_failed": "Impossible de tester la clé. Actualisez les paramètres et réessayez.",
     "run_source": "Source du modèle : Multica",

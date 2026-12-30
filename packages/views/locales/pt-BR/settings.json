@@ -20,7 +20,7 @@
     "enable": "Ativar conexão",
     "test": "Testar modelos",
     "disable": "Desativar conexão",
-    "save_failed": "Não foi possível salvar. Verifique a chave e o registro do ambiente.",
+    "save_failed": "Não foi possível salvar a conexão. Verifique a chave e tente novamente.",
     "testing": "Testando a chave salva...",
     "test_failed": "Não foi possível testar a chave. Atualize as configurações e tente novamente.",
     "run_source": "Fonte do modelo: Multica",

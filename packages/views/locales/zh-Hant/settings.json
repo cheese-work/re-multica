@@ -20,7 +20,7 @@
     "enable": "開啟連線",
     "test": "測試模型",
     "disable": "關閉連線",
-    "save_failed": "無法儲存。請檢查金鑰和執行環境的註冊狀態。",
+    "save_failed": "無法儲存連線。請檢查金鑰並重試。",
     "testing": "正在測試已儲存的金鑰...",
     "test_failed": "無法測試金鑰。請重新整理設定並重試。",
     "run_source": "模型來源：Multica",
