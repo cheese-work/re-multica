@@ -147,6 +147,8 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 | `agent_timeout` | L'outil a été arrêté après être resté trop longtemps sans réponse | Relancez ou réduisez le périmètre de la tâche |
 | `unknown` | Échec non classé | Consultez l'erreur brute dans l'enregistrement de l'exécution |
 
+Un refus de sécurité terminal de Codex ou Claude suspend les nouvelles exécutions du ticket. `GET /api/issues/{id}/provider-safety-hold` indique le motif et l’identifiant de l’exécution. Un propriétaire ou administrateur connecté peut lever la suspension avec `DELETE /api/issues/{id}/provider-safety-hold/{taskId}`. Par défaut, trois refus en 24 heures déclenchent une seule notification au propriétaire. Le seuil se règle dans `settings.dispatch.provider_refusal_alert_count`.
+
 </Tab>
 </Tabs>
 

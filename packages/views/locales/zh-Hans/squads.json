@@ -135,6 +135,7 @@
     "more_members_other": "还有 {{count}} 人"
   },
   "instructions_tab": {
+    "redacted": "你没有权限阅读这些指示。",
     "description": "队长和每位智能体成员处理指派给此小队的任务时，都会读取这些指令。",
     "unsaved_changes": "有未保存的修改",
     "save_button": "保存",

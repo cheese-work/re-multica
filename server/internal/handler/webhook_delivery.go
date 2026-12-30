@@ -156,6 +156,19 @@ func deliveryToResponse(d db.WebhookDelivery, detail bool) WebhookDeliveryRespon
 	return resp
 }
 
+func (v autopilotRunVisibility) projectDelivery(resp WebhookDeliveryResponse) WebhookDeliveryResponse {
+	if !v.payload {
+		resp.RawBody = nil
+		resp.SelectedHeaders = nil
+		resp.PayloadConditionFailure = nil
+	}
+	if !v.output {
+		resp.ResponseBody = nil
+		resp.Error = nil
+	}
+	return resp
+}
+
 // ── Handlers ────────────────────────────────────────────────────────────────
 
 // ListAutopilotDeliveries returns recent deliveries for an autopilot. Slim
@@ -198,9 +211,10 @@ func (h *Handler) ListAutopilotDeliveries(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	visibility := h.autopilotRunVisibility(r, autopilot.WorkspaceID)
 	resp := make([]WebhookDeliveryResponse, len(rows))
 	for i, row := range rows {
-		resp[i] = slimDeliveryToResponse(row)
+		resp[i] = visibility.projectDelivery(slimDeliveryToResponse(row))
 	}
 	total, err := h.Queries.CountWebhookDeliveriesByAutopilot(r.Context(), db.CountWebhookDeliveriesByAutopilotParams{
 		AutopilotID: autopilot.ID,
@@ -231,7 +245,8 @@ func (h *Handler) GetAutopilotDelivery(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, deliveryToResponse(delivery, true))
+	visibility := h.autopilotRunVisibility(r, autopilot.WorkspaceID)
+	writeJSON(w, http.StatusOK, visibility.projectDelivery(deliveryToResponse(delivery, true)))
 }
 
 // ReplayAutopilotDelivery creates a NEW queued delivery row from a prior one;
@@ -306,10 +321,11 @@ func (h *Handler) ReplayAutopilotDelivery(w http.ResponseWriter, r *http.Request
 		idempotencyKey = service.NewRequestIdempotencyKey()
 	}
 	keyText := pgtype.Text{String: idempotencyKey, Valid: true}
+	visibility := h.autopilotRunVisibility(r, autopilot.WorkspaceID)
 	if existing, lookupErr := h.Queries.GetWebhookReplayByIdempotencyKey(r.Context(), db.GetWebhookReplayByIdempotencyKeyParams{
 		ReplayedFromDeliveryID: original.ID, ReplayIdempotencyKey: keyText,
 	}); lookupErr == nil {
-		writeJSON(w, http.StatusAccepted, deliveryToResponse(existing, true))
+		writeJSON(w, http.StatusAccepted, visibility.projectDelivery(deliveryToResponse(existing, true)))
 		return
 	} else if !errors.Is(lookupErr, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to inspect replay request")
@@ -352,7 +368,7 @@ func (h *Handler) ReplayAutopilotDelivery(w http.ResponseWriter, r *http.Request
 				ReplayedFromDeliveryID: original.ID, ReplayIdempotencyKey: keyText,
 			})
 			if lookupErr == nil {
-				writeJSON(w, http.StatusAccepted, deliveryToResponse(existing, true))
+				writeJSON(w, http.StatusAccepted, visibility.projectDelivery(deliveryToResponse(existing, true)))
 				return
 			}
 		}
@@ -367,7 +383,7 @@ func (h *Handler) ReplayAutopilotDelivery(w http.ResponseWriter, r *http.Request
 	if slot.Delay <= 0 && h.WebhookDeliveryWorker != nil {
 		h.WebhookDeliveryWorker.Notify()
 	}
-	writeJSON(w, http.StatusAccepted, deliveryToResponse(replay, true))
+	writeJSON(w, http.StatusAccepted, visibility.projectDelivery(deliveryToResponse(replay, true)))
 }
 
 // loadDeliveryForAutopilot returns the delivery row when it exists in the

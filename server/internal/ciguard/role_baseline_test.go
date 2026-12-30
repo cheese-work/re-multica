@@ -133,13 +133,30 @@ var roleDataLines = map[string]string{
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// The transcript target query returns membership data. These call sites
+	// pass it into taskRunAccessForRole, whose decisions use capability.Can.
+	"server/pkg/db/queries/task_message.sql": `SELECT jsonb_object_agg(m.user_id::text, m.role)
+) END)::jsonb AS transcript_member_roles`,
+	"server/internal/handler/daemon.go":        `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
+	"server/internal/handler/agent.go":         `taskRunAccessForRole(member.Role).projectRuns(resp)`,
+	"server/internal/handler/plugin_action.go": `access = taskRunAccessForRole(actor.Member.Role)`,
+	"server/internal/handler/task_run_projection.go": `func taskRunAccessForRole(role string) taskRunAccess {
+return taskRunAccessForRole(member.Role)
+func taskTranscriptReaders(rawRoles []byte) map[string]bool {
+var roles map[string]string
+if len(rawRoles) == 0 {
+if err := json.Unmarshal(rawRoles, &roles); err != nil {
+slog.Warn("decode task transcript member roles", "error", err)
+for userID, role := range roles {
+access := taskRunAccessForRole(role)`,
 	// Inbox queries apply capability.BuiltInGrantees to the current database
 	// snapshot. The bound sets come from Go's policy, including after demotion.
 	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
 AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
 AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
 	// This is the inbox recipient discriminator, which is separate from its grants.
-	"server/cmd/server/read_volume_inbox.go": `RecipientType: "member",`,
+	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
@@ -355,6 +372,15 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issuePackageRunToken"}: {
 			purpose: "Package-run dispatch with a resolved workspace caller",
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
+		},
+		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
+			purpose: "Read the configured workspace-approved policy for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
 		},
 		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {
 			purpose: "Metadata grant for a running issue task and one repository in its effective project scope",

@@ -42,7 +42,7 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // caller's own, like a notification. Every route declaring one of these is
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
-	"confirmations/{proposalId}":       func(f *privateRouteFixture, _ string) string { return f.repositoryProposal() },
+	"confirmations/{proposalId}":       func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
@@ -54,6 +54,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
+	"provider-safety-hold/{taskId}":    func(f *privateRouteFixture, _ string) string { return f.providerSafetyHold() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
@@ -160,9 +161,10 @@ var routePrefixesNotProbed = map[string]string{
 // privateProjectRoutesNotProbed lists routes ("METHOD pattern") declaring a
 // project-scoped parameter that the probe cannot judge, each with the reason.
 var privateProjectRoutesNotProbed = map[string]string{
-	"GET /api/attachments/{id}/signed-download": "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
-	"POST /api/projects/{id}/join":              "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
-	"POST /api/projects/{id}/checkin/silent":    "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/resend": "requires the original task bearer; TestAgentSecretResendUsesOriginalTaskRoute checks that another task gets the missing-ID response",
+	"GET /api/attachments/{id}/signed-download":                   "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
+	"POST /api/projects/{id}/join":                                "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
+	"POST /api/projects/{id}/checkin/silent":                      "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
 }
 
 // privateRouteRequest shapes the probe for a route an empty request cannot
@@ -175,7 +177,14 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"GET /api/workspaces/{id}/confirmations/{proposalId}/receipt": {ownerOnly: true, params: map[string]privateRouteResolver{
+		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(true) },
+	}},
 	"POST /api/workspaces/{id}/confirmations/{proposalId}/passkey-begin": {ownerOnly: true},
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/apply":         {ownerOnly: true},
+	"POST /api/workspaces/{id}/confirmations/{proposalId}/decline": {ownerOnly: true, params: map[string]privateRouteResolver{
+		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
+	}},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},
@@ -317,21 +326,34 @@ func (f *privateRouteFixture) pullRequest() string {
 	})
 }
 
-func (f *privateRouteFixture) repositoryProposal() string {
+func (f *privateRouteFixture) providerSafetyHold() string {
+	return f.once("providerSafetyHold", func() string {
+		issueID, taskID := f.issue(), f.issueRun()
+		f.fx.InsertNoID(f.t, "issue_provider_refusal", dbfx.Cols{"issue_id": issueID, "task_id": taskID},
+			"issue_id = $1", issueID)
+		return taskID
+	})
+}
+
+func (f *privateRouteFixture) repositoryProposal(applied bool) string {
 	return f.once("repositoryProposal", func() string {
 		comment := f.comment()
 		task := f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
 			"issue_id": f.issue(), "trigger_comment_id": comment, "runtime_id": f.shared.runtimeID, "status": "completed",
 			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
 		})
-		return f.fx.Insert(f.t, "agent_config_proposal", dbfx.Cols{
+		fields := dbfx.Cols{
 			"workspace_id": f.fx.WorkspaceID, "task_id": task, "requester_agent_id": f.shared.agentID,
 			"source_kind": "comment", "source_id": comment, "request_key": "private-route-probe",
 			"input_digest": "fixture", "before_hash": "fixture", "reason": "Private route probe",
 			"changes":   dbfx.Raw(`'[{"url":"https://example.test/project/repo"}]'::jsonb`),
 			"operation": "workspace.repo.add.v1", "approval_generation": "private-route-probe",
 			"expires_at": dbfx.Raw("now() + interval '1 hour'"),
-		})
+		}
+		if applied {
+			fields["status"], fields["applied_by"], fields["applied_at"] = "applied", f.shared.insiderID, dbfx.Raw("now()")
+		}
+		return f.fx.Insert(f.t, "agent_config_proposal", fields)
 	})
 }
 

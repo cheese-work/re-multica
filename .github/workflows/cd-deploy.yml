@@ -32,9 +32,13 @@ on:
         type: boolean
         default: true
       adopt:
-        description: Take the healthy running E5 stack as the baseline (first run or after a suspension).
+        description: Adopt the already-running qualified commit and digests as the E5 baseline.
         type: boolean
         default: false
+      workflow_sha:
+        description: Full commit of main this run must execute. Required with adopt.
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -74,6 +78,8 @@ jobs:
       - name: Check who may deploy which commit
         id: gate
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Owner approval needed
@@ -111,6 +117,8 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
@@ -164,6 +172,8 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
@@ -225,14 +235,17 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
         run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
-      - name: Check E5 still serves the deployed digests, recreating dead containers once
+      - name: Check E5 serves the baseline, with recovery after a cutover
         id: verify
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+          DEPLOY_STATE: ${{ needs.deploy.outputs.state }}
         run: node scripts/cd-deploy.mjs verify
       - name: Publish the signed daemon policy for the served build
         # Rollback reports its served predecessor. Never publish a failed candidate.
