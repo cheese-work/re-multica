@@ -25,7 +25,7 @@ var daemonDrainCmd = &cobra.Command{
 		"reporting for the tasks it owns, releases the profile lock and exits once they finish.\n" +
 		"Nothing is killed. Start the replacement with 'multica daemon start' afterwards; it\n" +
 		"claims at once and leaves the predecessor's slots free. If the handoff fails, run\n" +
-		"'multica daemon drain --cancel' before the replacement starts to resume claiming.\n\n" +
+		"'multica daemon drain --cancel <ID>' before the replacement starts to resume claiming.\n\n" +
 		"If no replacement holds the profile lock after five minutes, claiming resumes\n" +
 		"automatically. This checks current ownership, even if a replacement started and stopped.\n" +
 		"The deadline is tried once; if the lock is held then, later resumption needs --cancel.\n" +
@@ -35,23 +35,26 @@ var daemonDrainCmd = &cobra.Command{
 }
 
 func init() {
-	daemonDrainCmd.Flags().Bool("cancel", false, "Resume claiming on a draining daemon whose handoff failed")
+	daemonDrainCmd.Flags().String("cancel", "", "Resume claiming for the given drain ID after a failed handoff")
 	daemonDrainCmd.Flags().Duration("wait", 30*time.Second, "How long to retry while the drain is deferred")
 	daemonCmd.AddCommand(daemonDrainCmd)
 }
 
 func runDaemonDrain(cmd *cobra.Command, _ []string) error {
 	profile := resolveProfile(cmd)
-	cancel, _ := cmd.Flags().GetBool("cancel")
+	id, _ := cmd.Flags().GetString("cancel")
 	wait, _ := cmd.Flags().GetDuration("wait")
 	method := http.MethodPost
-	if cancel {
+	if cmd.Flags().Changed("cancel") {
+		if id == "" {
+			return fmt.Errorf("--cancel requires a drain ID")
+		}
 		method = http.MethodDelete
 	}
 	port := resolveHealthPort(profile)
 	deadline := time.Now().Add(wait)
 	for {
-		res, code, err := requestDaemonDrain(method, port)
+		res, code, err := requestDaemonDrain(method, port, id)
 		if err != nil {
 			return fmt.Errorf("daemon %s is not reachable: %w", describeProfile(profile), err)
 		}
@@ -60,7 +63,7 @@ func runDaemonDrain(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintln(cmd.OutOrStdout(), "Claiming resumed.")
 			return nil
 		case code == http.StatusOK:
-			fmt.Fprintf(cmd.OutOrStdout(), "Draining: %d task(s) still running. Start the replacement daemon now.\n", res.ActiveTasks)
+			fmt.Fprintf(cmd.OutOrStdout(), "Draining: %d task(s) still running. Start the replacement daemon now.\nDrain ID: %s\n", res.ActiveTasks, res.DrainID)
 			return nil
 		case res.Status == "deferred" && time.Now().Before(deadline):
 			time.Sleep(time.Second)
@@ -70,7 +73,7 @@ func runDaemonDrain(cmd *cobra.Command, _ []string) error {
 	}
 }
 
-func requestDaemonDrain(method string, port int) (daemon.DrainResult, int, error) {
+func requestDaemonDrain(method string, port int, id string) (daemon.DrainResult, int, error) {
 	var res daemon.DrainResult
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -78,6 +81,7 @@ func requestDaemonDrain(method string, port int) (daemon.DrainResult, int, error
 	if err != nil {
 		return res, 0, err
 	}
+	req.Header.Set("X-Multica-Drain-ID", id)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return res, 0, err

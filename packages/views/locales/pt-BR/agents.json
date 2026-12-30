@@ -455,6 +455,7 @@
     "runtime_search_placeholder": "Buscar máquinas...",
     "runtime_no_results": "Nenhuma máquina encontrada",
     "runtime_group_online": "{{online}}/{{total}} online",
+    "host_runtime_group_online": "{{online}}/{{total}} runtimes online",
     "duplicate_copy_suffix": " (Cópia)",
     "squad_join_failed_toast": "O agente \"{{name}}\" foi criado, mas não conseguiu entrar no squad: {{error}}. Você pode adicioná-lo manualmente em Membros.",
     "instructions": {
@@ -1242,7 +1243,7 @@
     "now": "Agora",
     "handoff": "Passagem às {{time}}",
     "no_note": "{{name}} não deixou nenhuma nota.",
-    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "empty": "Não há uso de skills, ferramentas ou plugins para exibir.",
     "not_started": "Esta execução ainda não começou",
     "not_found": "Execução não encontrada",
     "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
@@ -1253,6 +1254,8 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "runtime_order": {
+    "move_up": "Mover {{name}} para cima",
+    "move_down": "Mover {{name}} para baixo",
     "place": {
       "moved": "Movido para cá a partir de {{from}}.",
       "next": "Próxima reserva: {{name}}",

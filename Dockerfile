@@ -57,6 +57,8 @@ RUN apk add --no-cache ca-certificates tzdata
 
 WORKDIR /app
 
+RUN apk add --no-cache git
+
 COPY --from=builder /src/server/bin/server .
 COPY --from=builder /src/server/bin/multica .
 COPY --from=builder /src/server/bin/migrate .

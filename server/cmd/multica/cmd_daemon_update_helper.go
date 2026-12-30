@@ -161,24 +161,41 @@ func (c helperConfig) channel(current, server string) releasechannel.Config {
 	}
 }
 
-// postIncident reports success only when the collector itself answers 2xx.
-func postIncident(url string) func(context.Context, updatetx.Incident) error {
+// postIncident reports success only when the collector itself answers 2xx. A
+// Multica webhook also answers 200 to an event it drops, and says so in status.
+func postIncident(target string) func(context.Context, updatetx.Incident) error {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, in updatetx.Incident) error {
 		body, _ := json.Marshal(in)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+		// These errors reach the journal, so they are fixed text: the URL can be a
+		// credential, and a cause or an answer can repeat it.
 		if err != nil {
-			return err
+			return errors.New("collector_url is not a valid URL")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		res, err := client.Do(req)
 		if err != nil {
-			return err
+			return errors.New("collector not reached, or its answer is not valid HTTP")
 		}
 		defer res.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		const maxAnswer = 64 << 10
+		answer, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1)) // one more tells a full answer from a cut one
 		if res.StatusCode < 200 || res.StatusCode > 299 {
 			return fmt.Errorf("collector answered HTTP %d", res.StatusCode)
+		}
+		if len(answer) > maxAnswer {
+			return fmt.Errorf("collector answer exceeds %d bytes", maxAnswer)
+		}
+		var ack map[string]any
+		if err == nil && bytes.HasPrefix(bytes.TrimSpace(answer), []byte("{")) {
+			err = json.Unmarshal(answer, &ack)
+		}
+		if err != nil {
+			return errors.New("collector answer is incomplete or not valid JSON")
+		}
+		if status, ok := ack["status"]; ok && status != "accepted" {
+			return errors.New("collector did not accept the incident")
 		}
 		return nil
 	}

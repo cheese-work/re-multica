@@ -22,12 +22,15 @@ func TestWithRemoteAuthFor_ScopesHeaderToRemoteURL(t *testing.T) {
 
 	const remote = "https://github.com/acme/demo.git"
 	var asked []string
-	ctx := WithRemoteAuth(context.Background(), func(_ context.Context, remoteURL string) (string, string, bool) {
+	ctx := WithRemoteAuth(context.Background(), func(_ context.Context, remoteURL string) (string, string, bool, error) {
 		asked = append(asked, remoteURL)
-		return "x-access-token", "ghs_scoped", remoteURL == remote
+		return "x-access-token", "ghs_scoped", remoteURL == remote, nil
 	})
 
-	authed := withRemoteAuthFor(ctx, remote)
+	authed, err := withRemoteAuthFor(ctx, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:ghs_scoped"))
 	get := func(ctx context.Context, url string) string {
 		out, _ := newGitCommandContext(ctx, "config", "--get-urlmatch", "http.extraheader", url).Output()
@@ -44,13 +47,21 @@ func TestWithRemoteAuthFor_ScopesHeaderToRemoteURL(t *testing.T) {
 	}
 
 	// A remote the func declines gets no header, and no func means no lookup.
-	if got := get(withRemoteAuthFor(ctx, "https://github.com/acme/other.git"), "https://github.com/acme/other.git/info/refs"); got != "" {
+	declined, err := withRemoteAuthFor(ctx, "https://github.com/acme/other.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := get(declined, "https://github.com/acme/other.git/info/refs"); got != "" {
 		t.Fatalf("declined remote got a header: %q", got)
 	}
 	if len(asked) != 2 {
 		t.Fatalf("auth func calls = %v, want 2", asked)
 	}
-	if _, ok := remoteAuthFromContext(withRemoteAuthFor(context.Background(), remote)); ok {
+	withoutAuth, err := withRemoteAuthFor(context.Background(), remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := remoteAuthFromContext(withoutAuth); ok {
 		t.Fatal("expected no credentials without a RemoteAuthFunc")
 	}
 }
@@ -66,9 +77,10 @@ func isolateRemoteAuthGitConfig(t *testing.T) {
 }
 
 func tokenContext(remote, token string) context.Context {
-	return withRemoteAuthFor(WithRemoteAuth(context.Background(), func(_ context.Context, remoteURL string) (string, string, bool) {
-		return "x-access-token", token, remoteURL == remote
+	ctx, _ := withRemoteAuthFor(WithRemoteAuth(context.Background(), func(_ context.Context, remoteURL string) (string, string, bool, error) {
+		return "x-access-token", token, remoteURL == remote, nil
 	}), remote)
+	return ctx
 }
 
 // Git keeps sending extraHeader after a redirect without matching the new URL,

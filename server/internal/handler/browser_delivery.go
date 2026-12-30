@@ -238,7 +238,9 @@ func (h *Handler) sendBrowserPush(ctx context.Context, d db.ListBrowserPushRow, 
 	send, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	sub := webpush.Subscription{Endpoint: d.Endpoint, Keys: webpush.Keys{Auth: d.AuthSecret, P256dh: d.P256dh}}
-	res, err := webpush.SendNotificationWithContext(send, data, &sub, &webpush.Options{
+	// webpush-go appends padding to the payload. Limit capacity so concurrent
+	// sends allocate their own padding instead of writing to the shared buffer.
+	res, err := webpush.SendNotificationWithContext(send, data[:len(data):len(data)], &sub, &webpush.Options{
 		HTTPClient: cfg.client, Subscriber: cfg.contact,
 		VAPIDPublicKey: cfg.public, VAPIDPrivateKey: cfg.private,
 		TTL: 300, Urgency: webpush.UrgencyHigh,

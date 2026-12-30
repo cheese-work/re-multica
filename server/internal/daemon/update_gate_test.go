@@ -13,8 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -395,4 +397,123 @@ func TestHealthReportsWorkSettled(t *testing.T) {
 			check(true)
 		})
 	}
+}
+
+func TestManagedSettlementRemembersUnconfirmedTask(t *testing.T) {
+	d := newDrainDaemon(t, t.TempDir(), 2).d
+	d.updateGate = newUpdateGate(t.TempDir())
+	d.holdTask("missing-report")
+	d.releaseHeldTask("missing-report")
+	d.claimMu.Lock()
+	settled := d.workSettledLocked()
+	d.claimMu.Unlock()
+	if settled {
+		t.Fatal("a run without a callback or durable report was treated as settled")
+	}
+}
+
+func TestManagedDrainVerifiesUnconfirmedWorkAndRejectsSecondRequest(t *testing.T) {
+	var status atomic.Value
+	status.Store("running")
+	checked := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/daemon/tasks/unfinished/status" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": status.Load()})
+		select {
+		case checked <- struct{}{}:
+		default:
+		}
+	}))
+	defer server.Close()
+	d := newDrainDaemonOn(t, &drainFixture{}, t.TempDir(), 2, server.URL)
+	journal := t.TempDir()
+	d.updateGate = newUpdateGate(journal)
+	if !d.tryEnterClaim() {
+		t.Fatal("could not start a claim before the update")
+	}
+	d.holdTask("unfinished")
+	d.activeTasks.Store(1)
+	d.exitClaim()
+
+	req := func(ctx context.Context, method, id string) int {
+		r := httptest.NewRequestWithContext(ctx, method, "/update-drain", nil)
+		r.Header.Set("X-Multica-Update-Attempt", id)
+		r.Header.Set("X-Multica-Daemon-Pid", strconv.Itoa(os.Getpid()))
+		w := httptest.NewRecorder()
+		d.managedDrainHandler(w, r)
+		return w.Code
+	}
+	writeUpdatePhase(t, journal, "swap")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	first := make(chan int, 1)
+	go func() { first <- req(ctx, http.MethodPost, "a1") }()
+	waitDrain(t, "daemon accepting the managed attempt", func() bool {
+		d.claimMu.Lock()
+		defer d.claimMu.Unlock()
+		return d.managedDrainID == "a1"
+	})
+	if got := req(ctx, http.MethodPost, "a1"); got != http.StatusConflict {
+		t.Fatalf("second drain returned %d", got)
+	}
+	if got := req(ctx, http.MethodDelete, "a1"); got != http.StatusMethodNotAllowed || d.tryEnterClaim() {
+		t.Fatalf("managed drain reopened claims after DELETE, response %d", got)
+	}
+	select {
+	case <-checked:
+		t.Fatal("looked for terminal status while the run was active")
+	default:
+	}
+
+	// Simulate the run finishing after claims were held, with neither a
+	// successful callback nor a durable report.
+	d.releaseHeldTask("unfinished")
+	d.activeTasks.Store(0)
+	select {
+	case <-checked:
+	case <-ctx.Done():
+		t.Fatal("daemon did not check the server for the finished run")
+	}
+	select {
+	case code := <-first:
+		t.Fatalf("drain returned %d while the server still had a running task", code)
+	default:
+	}
+	status.Store("completed")
+	if code := <-first; code != http.StatusNoContent {
+		t.Fatalf("drain returned %d after server settlement", code)
+	}
+	if d.tryEnterClaim() {
+		t.Fatal("daemon admitted another claim before the install finished")
+	}
+}
+
+func TestManagedDrainTimeoutLeavesRunAndReopensClaimsAfterAbort(t *testing.T) {
+	f := newDrainDaemon(t, t.TempDir(), 2)
+	d := f.d
+	dir := t.TempDir()
+	d.updateGate = newUpdateGate(dir)
+	d.activeTasks.Store(1)
+	d.holdTask("still-running")
+	writeUpdatePhase(t, dir, "swap")
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/update-drain", nil)
+	r.Header.Set("X-Multica-Update-Attempt", "a1")
+	r.Header.Set("X-Multica-Daemon-Pid", strconv.Itoa(os.Getpid()))
+	w := httptest.NewRecorder()
+	d.managedDrainHandler(w, r)
+	if w.Code != http.StatusConflict || f.cancelled.Load() != 0 || d.activeTasks.Load() != 1 || len(d.heldTaskIDs()) != 1 || d.tryEnterClaim() {
+		t.Fatalf("timed-out drain returned %d or changed its active run/claim gate", w.Code)
+	}
+	if err := os.Remove(filepath.Join(dir, "journal.json")); err != nil {
+		t.Fatal(err)
+	}
+	if !d.tryEnterClaim() {
+		t.Fatal("claims did not reopen when the update transaction aborted")
+	}
+	d.exitClaim()
 }

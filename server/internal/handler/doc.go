@@ -283,6 +283,7 @@ func (h *Handler) loadDoc(w http.ResponseWriter, r *http.Request, wsUUID pgtype.
 		writeError(w, http.StatusNotFound, "doc not found")
 		return db.Doc{}, false
 	}
+	h.observeRunRoom(r, uuidToString(wsUUID), doc.ProjectID)
 	return doc, true
 }
 
@@ -520,6 +521,7 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.observeRunRoom(r, workspaceID, doc.ProjectID)
 	h.publishDocEvent(protocol.EventDocCreated, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{"doc": docToSummary(doc)})
 	writeJSON(w, http.StatusCreated, DocResponse{DocSummaryResponse: docToSummary(doc), Content: doc.Content})
 }
@@ -667,6 +669,7 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.observeRunRoom(r, workspaceID, updated.ProjectID)
 	h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, updated.Visibility, updated.OwnerID, updated.ProjectID, map[string]any{
 		"doc":     docToSummary(updated),
 		"version": number,
@@ -791,6 +794,10 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.observeRunRoom(r, workspaceID, existing.ProjectID)
+	if doc.ProjectID != existing.ProjectID {
+		h.observeRunRoom(r, workspaceID, doc.ProjectID)
+	}
 	summary := docToSummary(doc)
 	if visibilityChanged && doc.Visibility != docVisibilityWorkspace {
 		// Cancel active runs on this doc originated by other members now that it is private.
@@ -860,6 +867,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "failed to delete doc")
 		return
 	}
+	h.observeRunRoom(r, workspaceID, doc.ProjectID)
 	// Runs answering the doc's discussions have nothing left to answer.
 	if err := h.TaskService.CancelTasksForDoc(ctx, id); err != nil {
 		slog.Warn("delete doc: cancel doc runs failed", "doc_id", uuidToString(id), "error", err)
