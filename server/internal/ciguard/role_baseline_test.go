@@ -405,9 +405,17 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
 		},
 		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
-		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readRepositoryJSON"}: {
-			purpose: "Read the configured workspace-approved policy for an authorized running task",
-			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "workspaceAppScopePolicy"}: {
+			purpose: "Read app scope for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope"},
+		},
+		{handler + "release_candidate.go", "releaseCandidateRepos", "workspaceAppScopePolicy"}: {
+			purpose: "Resolve app scope for release candidate enforcement in the issue workspace",
+			checks:  []string{"GetWorkspace", "githubFeaturesEnabled"},
+		},
+		{handler + "app_scope_policy.go", "workspaceAppScopePolicy", "readRepositoryJSON"}: {
+			purpose: "Read the configured policy from the workspace-approved repository",
+			checks:  []string{"parseWorkspaceRepos", "managedRepoTokenAllows"},
 		},
 		{handler + "repository_checkout.go", "RepositoryCheckout", "readRepositoryJSON"}: {
 			purpose: "Read-only check for one visible project resource listed in this member's workspace",
