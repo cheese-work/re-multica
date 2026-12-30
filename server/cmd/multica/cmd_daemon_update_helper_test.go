@@ -247,9 +247,21 @@ func TestPostIncidentKeepsTheCollectorURLOutOfErrors(t *testing.T) {
 	const secret = "/api/webhooks/autopilots/s3cr3t-token"
 	refuse := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }
 	hangUp := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
-	for name, handler := range map[string]http.HandlerFunc{"refused": refuse, "hung up": hangUp, "not listening": nil, "malformed": nil, "accepted": func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"status":"accepted"}`)
-	}} {
+	// What the collector sends back is not ours to print either: a proxy can echo the request.
+	redirect := func(to string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header()["Location"] = []string{to}
+			w.WriteHeader(http.StatusFound)
+		}
+	}
+	answer := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }
+	}
+	for name, handler := range map[string]http.HandlerFunc{"refused": refuse, "hung up": hangUp, "not listening": nil, "malformed": nil,
+		"redirect": redirect("https://elsewhere.test" + secret), "malformed redirect": redirect("https://elsewhere.test:s3cr3t/%zz"),
+		"echoed status": answer(`{"status":"s3cr3t"}`), "echoed text": answer(`{"s3cr3t`), "accepted": func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"status":"accepted"}`)
+		}} {
 		srv := httptest.NewServer(handler)
 		target := srv.URL + secret
 		if handler == nil {

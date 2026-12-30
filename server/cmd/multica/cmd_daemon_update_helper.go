@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -169,16 +168,15 @@ func postIncident(target string) func(context.Context, updatetx.Incident) error 
 	return func(ctx context.Context, in updatetx.Incident) error {
 		body, _ := json.Marshal(in)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
-		if err != nil { // never quoted: the URL can be a credential, and errors reach the journal
+		// These errors reach the journal, so they are fixed text: the URL can be a
+		// credential, and a cause or an answer can repeat it.
+		if err != nil {
 			return errors.New("collector_url is not a valid URL")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		res, err := client.Do(req)
-		if uerr := (*url.Error)(nil); errors.As(err, &uerr) {
-			err = uerr.Err // the cause without the URL
-		}
 		if err != nil {
-			return fmt.Errorf("collector not reached: %w", err)
+			return errors.New("collector not reached, or its answer is not valid HTTP")
 		}
 		defer res.Body.Close()
 		const maxAnswer = 64 << 10
@@ -194,10 +192,10 @@ func postIncident(target string) func(context.Context, updatetx.Incident) error 
 			err = json.Unmarshal(answer, &ack)
 		}
 		if err != nil {
-			return fmt.Errorf("collector answer is incomplete: %w", err)
+			return errors.New("collector answer is incomplete or not valid JSON")
 		}
 		if status, ok := ack["status"]; ok && status != "accepted" {
-			return fmt.Errorf("collector did not accept the incident: %v", status)
+			return errors.New("collector did not accept the incident")
 		}
 		return nil
 	}
