@@ -714,9 +714,9 @@ describe("AgentDetailPage layout", () => {
 
 describe("AgentDetailPage deep links", () => {
   it("shows Env history from the detail even with a list row and refreshes it after a reveal", async () => {
-    membersRef.current = [{ user_id: "user-1", role: "admin" }];
+    membersRef.current = [{ user_id: "user-1", role: "owner" }];
     const lastReveal = { actor_name: "Previous Viewer", created_at: "2026-12-29T05:12:00Z", keys: ["BUILD_TOKEN"] };
-    const detail = { ...baseAgent, env_access: { workspace_roles: ["owner", "admin"], can_reveal: true, last_reveal: lastReveal } };
+    const detail = { ...baseAgent, env_access: { workspace_roles: ["owner"], can_reveal: true, last_reveal: lastReveal } };
     const refreshed = { ...detail, env_access: { ...detail.env_access, last_reveal: { ...lastReveal, actor_name: "Current Viewer" } } };
     mockGetAgent.mockResolvedValue(detail);
     mockGetAgentEnv.mockImplementation(async () => {
@@ -908,8 +908,8 @@ describe("AgentDetailPage DM button", () => {
 });
 
 describe("AgentDetailPage more actions", () => {
-  it("offers Archive for Mika and says the Mika prompt stops", async () => {
-    agentsRef.current = [{ ...baseAgent, system_key: "mika" }];
+  it("offers Archive to Mika’s agent owner and says the Mika prompt stops", async () => {
+    agentsRef.current = [{ ...baseAgent, owner_id: "user-1", system_key: "mika" }];
     membersRef.current = [{ user_id: "user-1", role: "admin" }];
     renderPage();
 
@@ -923,10 +923,10 @@ describe("AgentDetailPage more actions", () => {
   });
 
   it("keeps Settings and copy actions but no Archive for other system agents", async () => {
-    // An admin passes `canEditAgent`, so only the system key keeps Archive
+    // A workspace owner passes `canEditAgent`, so only the system key keeps Archive
     // out of the menu.
     agentsRef.current = [{ ...baseAgent, system_key: "agent_builder:abc" }];
-    membersRef.current = [{ user_id: "user-1", role: "admin" }];
+    membersRef.current = [{ user_id: "user-1", role: "owner" }];
     renderPage();
 
     await screen.findByRole("button", { name: "Assign work" });

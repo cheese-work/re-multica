@@ -391,7 +391,7 @@ func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) 
 		return db.Agent{}, false
 	}
 	if !canManageAgentEnv(agent, member) {
-		writeError(w, http.StatusForbidden, "insufficient permissions")
+		writeError(w, http.StatusForbidden, "only the agent owner or workspace owner can change MCP server assignments")
 		return db.Agent{}, false
 	}
 	return agent, true

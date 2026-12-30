@@ -32,21 +32,17 @@ const guestDenied = (message: string) => deny("guest_role", message);
 
 // ---- Agents ----------------------------------------------------------------
 
-/**
- * Update / archive / restore agent fields. The backend gates archive and
- * restore identically to edit (`server/internal/handler/agent.go:519-535`),
- * so callers can use `canEditAgent` for all three.
- */
+/** Full agent settings include execution fields restricted to owners. */
 export function canEditAgent(agent: Agent, ctx: PermissionContext): Decision {
   if (ctx.userId === null) {
     return deny("not_authenticated", "Sign in to edit this agent.");
   }
   if (ctx.role === "guest") return guestDenied("Guests can't edit agents.");
-  if (isAdminLike(ctx.role)) return ALLOW;
+  if (canManageSharedExecution(ctx).allowed) return ALLOW;
   if (agent.owner_id !== null && agent.owner_id === ctx.userId) return ALLOW;
   return deny(
     "not_resource_owner",
-    "Only the agent owner and workspace admins can edit this agent.",
+    "Only the agent owner or workspace owner can edit execution settings.",
   );
 }
 
@@ -207,12 +203,20 @@ export function canUpdateWorkspaceSettings(ctx: PermissionContext): Decision {
   );
 }
 
-export function canDeleteWorkspace(ctx: PermissionContext): Decision {
+function requireWorkspaceOwner(ctx: PermissionContext, message: string): Decision {
   if (ctx.role === "owner") return ALLOW;
   return deny(
     "not_owner_role",
-    "Only the workspace owner can delete this workspace.",
+    message,
   );
+}
+
+export function canManageSharedExecution(ctx: PermissionContext): Decision {
+  return requireWorkspaceOwner(ctx, "Only the workspace owner can change shared execution settings.");
+}
+
+export function canDeleteWorkspace(ctx: PermissionContext): Decision {
+  return requireWorkspaceOwner(ctx, "Only the workspace owner can delete this workspace.");
 }
 
 /**

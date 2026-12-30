@@ -43,6 +43,11 @@ func TestForeignAgentExecutionSettings(t *testing.T) {
 	// Exercise the real shared-server dependency.
 	call(ownerID, http.MethodPost, agentPath+"/mcp-servers", map[string]any{"server_id": serverID}, testHandler.AddAgentMcpServer, agentParams, http.StatusOK)
 
+	profilePath := workspacePath + "/runtime-profiles/" + profileID
+	call(adminID, http.MethodPatch, profilePath, map[string]string{"display_name": "Renamed profile"}, testHandler.UpdateRuntimeProfile, workspaceParams, http.StatusOK)
+	call(adminID, http.MethodPatch, profilePath, map[string]string{"daemon_id": "other"}, testHandler.UpdateRuntimeProfile, workspaceParams, http.StatusForbidden)
+	call(adminID, http.MethodPatch, profilePath, map[string]bool{"enabled": false}, testHandler.UpdateRuntimeProfile, workspaceParams, http.StatusForbidden)
+	call(adminID, http.MethodDelete, profilePath, nil, testHandler.DeleteRuntimeProfile, workspaceParams, http.StatusForbidden)
 	for _, tc := range []struct {
 		method, path string
 		body         any
@@ -51,6 +56,10 @@ func TestForeignAgentExecutionSettings(t *testing.T) {
 	}{
 		{http.MethodGet, agentPath + "/env", nil, testHandler.GetAgentEnv, agentParams},
 		{http.MethodPut, agentPath + "/env", map[string]any{"custom_env": map[string]string{}}, testHandler.UpdateAgentEnv, agentParams},
+		{http.MethodPut, agentPath, map[string]any{"model": "other"}, testHandler.UpdateAgent, agentParams},
+		{http.MethodPut, agentPath, map[string]any{"thinking_level": "high"}, testHandler.UpdateAgent, agentParams},
+		{http.MethodPut, agentPath, map[string]any{"service_tier": "fast"}, testHandler.UpdateAgent, agentParams},
+		{http.MethodPut, agentPath, map[string]any{"conversation_starters": []AgentConversationStarter{{Label: "Hello", Prompt: "Hello"}}}, testHandler.UpdateAgent, agentParams},
 		{http.MethodPut, agentPath, map[string]any{"inſtructions": "A new instruction"}, testHandler.UpdateAgent, agentParams},
 		{http.MethodPut, agentPath, map[string]any{"runtime_config": map[string]any{}}, testHandler.UpdateAgent, agentParams},
 		{http.MethodPut, agentPath, map[string]any{"custom_args": []string{}}, testHandler.UpdateAgent, agentParams},

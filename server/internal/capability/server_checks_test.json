@@ -193,7 +193,6 @@
   {"path":"server/internal/service/issue_wakeup.go","source":"if out.SystemRule.Valid || (out.CreatedBy != member && membership.Role != \"owner\" && membership.Role != \"admin\") {","capability":"wakeup.manage.any","roles":"OA","occurrence":1},
   {"path":"server/internal/service/issue_wakeup.go","source":"if w.SystemRule.Valid || (w.CreatedBy != member && membership.Role != \"owner\" && membership.Role != \"admin\") {","capability":"wakeup.manage.any","roles":"OA","occurrence":2},
   {"path":"server/internal/service/issue_wakeup_manage.go","source":"if w.CreatedBy != member && membership.Role != \"owner\" && membership.Role != \"admin\" {","capability":"wakeup.manage.any","roles":"OA","occurrence":1},
-  {"path":"server/internal/service/member_departure.go","source":"if m.UserID == actor && (m.Role == \"owner\" || m.Role == \"admin\") {","invariant":"Departure approver selection, not caller permission.","occurrence":1},
   {"path":"server/internal/service/member_departure.go","source":"if m.Role == \"owner\" && m.UserID != departing {","invariant":"Successor owner selection.","occurrence":1},
   {"path":"server/internal/service/plugin_read_grants.go","source":"if err != nil || !capability.Can(member.Role, capability.PluginManage, capability.Resource{Visible: true}) {","capability":"plugin.manage","roles":"OA","occurrence":1},
   {"path":"server/internal/service/project_checkin.go","source":"isAdmin = member.Role == \"owner\" || member.Role == \"admin\"","capability":"agent.manage.any","roles":"OA","occurrence":1},

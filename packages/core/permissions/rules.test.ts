@@ -112,9 +112,10 @@ describe("canEditAgent", () => {
       true,
     );
   });
-  it("allows workspace admin", () => {
+  it("allows admins only on their own agent", () => {
+    expect(canEditAgent(agent, { userId: ALICE, role: "admin" }).allowed).toBe(true);
     expect(canEditAgent(agent, { userId: BOB, role: "admin" }).allowed).toBe(
-      true,
+      false,
     );
   });
   it("denies non-owner member", () => {
@@ -133,10 +134,10 @@ describe("canEditAgent", () => {
       canEditAgent(orphan, { userId: ALICE, role: "member" }).allowed,
     ).toBe(false);
   });
-  it("admin can still edit an orphan (owner_id null) agent", () => {
+  it("admin cannot edit an orphan (owner_id null) agent", () => {
     const orphan = makeAgent({ owner_id: null });
     expect(canEditAgent(orphan, { userId: BOB, role: "admin" }).allowed).toBe(
-      true,
+      false,
     );
   });
 });
