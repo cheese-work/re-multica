@@ -63,6 +63,8 @@
     "examples/plugins/**",
     ".env.example",
     "docker-compose.selfhost.yml",
+    "deploy/helm/multica/values.yaml",
+    "packages/views/locales/*/settings.json",
     "docker/daemon-mirror.sh",
     "scripts/daemon-release.mjs",
     "scripts/agent-cli-command-names.txt",

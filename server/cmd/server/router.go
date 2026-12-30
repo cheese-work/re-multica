@@ -1581,6 +1581,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
 			if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
 				appsCfg.SecretBox, appsCfg.DB = box, pool
+				h.GA4 = connectedapps.GA4FromEnv()
 			} else {
 				slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
 			}
@@ -3307,6 +3308,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/team/access/{memberId}", h.TeamConnectionAccess)
 				r.Put("/team/access/{memberId}", h.TeamConnectionAccess)
 				r.With(handler.RequireLoginSession).Post("/team/connect", h.ConnectTeamApp)
+				r.Get("/team/ga4/access", h.CheckGA4Access)
 				r.Get("/team/impact", h.GetTeamAppImpact)
 				r.With(handler.RequireLoginSession).Delete("/team/connections/{id}", h.DisconnectTeamApp)
 				r.Post("/team/requests", h.RequestTeamApp)

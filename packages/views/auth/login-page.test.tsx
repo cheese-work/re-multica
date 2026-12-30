@@ -886,13 +886,14 @@ describe("LoginPage", () => {
   // -------------------------------------------------------------------------
 
   describe("two-step verification", () => {
-    const twoFactorRequired = (methods: string[] = ["totp", "recovery_code"]) =>
+    const twoFactorRequired = (methods: string[] = ["totp", "recovery_code"], replacementHost?: string) =>
       new ApiError("two-step verification required", 403, "Forbidden", {
         error: "two-step verification required",
         code: "two_factor_required",
         challenge: "challenge-1",
         methods,
         expires_in: 600,
+        passkey_replacement_host: replacementHost,
       });
 
     // Email, then the emailed code, which the account answers with a challenge.
@@ -908,6 +909,17 @@ describe("LoginPage", () => {
         expect(screen.getByText("Two-step verification")).toBeInTheDocument();
       });
     }
+
+    it("explains where to replace an older passkey only after the email code", async () => {
+      const host = "app.example.test";
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(["recovery_code"], host));
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      expect(screen.queryByText(/registered for another address/i)).not.toBeInTheDocument();
+
+      await reachSecondStep(userEvent.setup());
+      expect(screen.getByText(/registered for another address/i)).toHaveTextContent(host);
+      expect(screen.getByRole("textbox", { name: "Recovery code" })).toBeInTheDocument();
+    });
 
     it("asks for an authenticator code after the email code, then finishes sign-in", async () => {
       mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
