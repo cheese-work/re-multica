@@ -1184,7 +1184,7 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 					attemptOpts.ResumeExpected = true
 				}
 			}
-			b.cfg.Logger.Warn("codex retry scheduled", "reason", retryReason, "attempt", attempt, "next_attempt", attempt+1, "backoff", backoff.String(), "next_model", attemptOpts.Model)
+			b.cfg.Logger.Warn("codex retry scheduled", "reason", retryReason, "attempt", attempt, "next_attempt", attempt+1, "backoff", backoff.String())
 			select {
 			case <-ctx.Done():
 				flushHeldPins()
@@ -2124,13 +2124,6 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		return c.getThreadID() != "" && c.activeTurnID() != ""
 	}
 	return &Session{SleepActivity: sleep.snapshot, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
-}
-
-func codexModelUnavailable(message string) bool {
-	lower := strings.ToLower(message)
-	return !taskfailure.ProviderSafetyRefusal(message) && strings.Contains(lower, "model") &&
-		(taskfailure.Classify(message) == taskfailure.ReasonAgentModelNotFoundOrUnavailable ||
-			strings.Contains(lower, "model is not available") || strings.Contains(lower, "model is unavailable"))
 }
 
 func supplementCodexTurn(ctx context.Context, c *codexClient, instruction string) error {
