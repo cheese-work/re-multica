@@ -54,6 +54,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
+	"provider-safety-hold/{taskId}":    func(f *privateRouteFixture, _ string) string { return f.providerSafetyHold() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
@@ -321,6 +322,15 @@ func (f *privateRouteFixture) pullRequest() string {
 		f.fx.InsertNoID(f.t, "issue_pull_request", dbfx.Cols{"issue_id": issueID, "pull_request_id": prID},
 			"issue_id = $1 AND pull_request_id = $2", issueID, prID)
 		return prID
+	})
+}
+
+func (f *privateRouteFixture) providerSafetyHold() string {
+	return f.once("providerSafetyHold", func() string {
+		issueID, taskID := f.issue(), f.issueRun()
+		f.fx.InsertNoID(f.t, "issue_provider_refusal", dbfx.Cols{"issue_id": issueID, "task_id": taskID},
+			"issue_id = $1", issueID)
+		return taskID
 	})
 }
 
