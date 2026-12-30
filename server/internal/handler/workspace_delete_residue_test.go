@@ -28,6 +28,10 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 	fx := testutil.New(testPool, wsID, testUserID)
 	seedEveryWorkspaceFencedTable(t, fx)
 
+	var membership string
+	fx.QueryRow(t, "SELECT id FROM member WHERE workspace_id=$1 LIMIT 1", wsID).Scan(&membership)
+	fx.Exec(t, "INSERT INTO team_connection_access(member_id,enabled,revision) VALUES ($1,true,1)", membership)
+
 	const searchBodyCount = `SELECT count(*) FROM comment_search_body WHERE workspace_id = $1`
 	if n := fx.Count(t, searchBodyCount, wsID); n != 1 {
 		t.Fatalf("comment search rows before teardown = %d, want 1", n)
@@ -43,6 +47,9 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 
 	if n := fx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, wsID); n != 0 {
 		t.Fatal("workspace still exists after teardown")
+	}
+	if n := fx.Count(t, "SELECT count(*) FROM team_connection_access WHERE member_id=$1", membership); n != 0 {
+		t.Fatal("workspace teardown left a team connection grant")
 	}
 	if n := fx.Count(t, searchBodyCount, wsID); n != 0 {
 		t.Fatalf("comment search rows after teardown = %d, want 0", n)

@@ -86,4 +86,11 @@ func TestTeamConnectionGrant(t *testing.T) {
 	if _, err = f.h.ConnectedApps.CompleteRemoteConnect(t.Context(), redirect.Query().Get("state"), "auth-code", ""); err == nil {
 		t.Fatal("revoked callback admitted")
 	}
+
+	if err := f.h.Queries.DeleteMember(t.Context(), member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := dbfx.Count(t, "SELECT count(*) FROM team_connection_access WHERE member_id=$1", member.ID); n != 0 {
+		t.Fatal("removed membership retained its connection setting")
+	}
 }

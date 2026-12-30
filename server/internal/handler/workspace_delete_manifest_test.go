@@ -145,6 +145,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	// Teardown triggers queue grants for revocation or expiry.
 	"managed_github_grant":               workspaceDeleteSettle,
 	"member":                             workspaceDelete,
+	"team_connection_access":             workspaceDelete,
 	"member_search_access":               workspaceDelete,
 	"push_subscription":                  workspaceDeleteKeep, // A person's browser across all workspaces, not workspace-owned.
 	"member_delegation_day":              workspaceDeleteKeep, // user-scoped telemetry ledger, no workspace_id

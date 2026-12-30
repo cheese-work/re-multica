@@ -80,6 +80,7 @@ type outsideProjectParam struct {
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"setups/{setupID}":               {why: "an owner-scoped workspace setup receipt, not a project object"},
 	"workspaces/{id}":                {why: "the workspace itself", value: func(f *privateRouteFixture) string { return f.fx.WorkspaceID }},
+	"access/{memberId}":              {why: "team connection access belongs to a workspace membership"},
 	"members/{memberId}":             {why: "a workspace membership"},
 	"invitations/{id}":               {why: "the caller's own workspace invitation"},
 	"invitations/{invitationId}":     {why: "a workspace invitation"},
