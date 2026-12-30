@@ -44,6 +44,14 @@ func replayManagedClaude(t *testing.T, model string) {
 	var opens, closes, repoCalls atomic.Int32
 	requests := make(chan []byte, 8)
 	repoEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An ephemeral loopback listener can receive local health and browser
+		// debug probes. Count inference, credentials and any other traffic.
+		if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/json/version") &&
+			r.URL.RawQuery == "" && r.ContentLength == 0 && r.Header.Get("Authorization") == "" &&
+			r.Header.Get("X-Api-Key") == "" && r.Header.Get("Cookie") == "" {
+			http.NotFound(w, r)
+			return
+		}
 		repoCalls.Add(1)
 		http.Error(w, "wrong fixture endpoint", 418)
 	}))
