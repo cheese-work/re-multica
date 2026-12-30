@@ -1,5 +1,34 @@
 {
   "sandbox": {
+    "daemon_sandbox": "Bac à sable",
+    "daemon_maintenance": "Hors du bac à sable · SysAdminus",
+    "unknown_recovery": "Aucun rapport récent. Vérifiez la version du daemon et la configuration du bac à sable.",
+    "paused_daemons": "{{count}} en pause",
+    "show_daemons": "Afficher les daemons de {{name}}",
+    "close": "Fermer",
+    "daemon_actions": "Actions du daemon",
+    "offline_recovery": "Vérifiez le processus du démon et sa connexion réseau.",
+    "daemon_taking_runs": "Ce démon accepte les nouvelles exécutions.",
+    "daemon_pause_effect": "La mise en pause empêche ce démon d’accepter de nouvelles exécutions.",
+    "pause_daemon": "Mettre le démon {{name}} en pause ?",
+    "rename_daemon": "Renommer le démon",
+    "rename_daemon_description": "Utilisé pour ce démon et tous ses environnements d’exécution.",
+    "daemon_renamed": "Démon renommé",
+    "daemon_name_cleared": "Nom du démon effacé",
+    "daemon_rename_failed": "Impossible de renommer le démon",
+    "edit_slots": "Modifier les créneaux",
+    "daemon_drain_effect": "Le drainage met ce démon en pause et transfère ses exécutions vers les secours. Rien n’est annulé.",
+    "daemon_drain_failed": "Impossible de drainer le démon. Réessayez.",
+    "daemon_runs_failed": "Impossible de lister les exécutions de ce démon.",
+    "daemon_runs": "Exécutions sur ce démon",
+    "daemon_slots_usage": "{{active}} / {{max}} tâches en cours sur ce démon",
+    "daemon_slots_hint": "Partagé par tous les environnements d’exécution de ce démon ({{min}}–{{max}}).",
+    "slots_wait": "Les créneaux pourront être enregistrés lorsque le démon se reconnectera et indiquera sa limite.",
+    "select_daemon": "Sélectionner",
+    "offline_named": "Hors ligne · {{names}}",
+    "setup_unconfirmed": "Configuration du bac à sable non confirmée. Vérifiez rc-run sur la machine.",
+    "hermes_no_report": "Hermes ne signale pas l’état du bac à sable. Vérifiez-le sur la machine.",
+
     "on": "Bac à sable activé",
     "off": "Bac à sable désactivé",
     "inside": "Dans le bac à sable",
@@ -13,6 +42,7 @@
     "recovery": "Mettez en pause les nouvelles exécutions et définissez sandbox = \"on\" dans le fichier rc-run.toml de cette machine."
   },
   "page": {
+    "add_machine": "Ajouter une machine",
     "title": "Runtimes",
     "scope_mine": "Les miens",
     "scope_all": "Tous",
@@ -43,6 +73,10 @@
       "qoder_manage_hint": "Connecté · gérer la connexion"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "En cours",
+      "queued": "En attente",
+      "slots": "Places",
       "name": "Nom",
       "harness": "CLI",
       "agents": "Agents",
@@ -51,6 +85,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "{{count}} daemons",
         "title": "Machines"
       },
       "cloud": {
