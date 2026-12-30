@@ -7222,7 +7222,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	_, clientVersion, _ := middleware.ClientMetadataFromContext(r.Context())
 	h.Metrics.RecordTaskMessageBatch(clientVersion, req.FlushIntervalMs, n)
 
-	if workspaceID != "" {
+	if workspaceID != "" && len(created) > 0 {
 		// CreateTaskMessages orders its result by seq, which is the daemon's
 		// own within-batch ordering — so this publishes in the same order the
 		// per-message loop did. A bare INSERT ... RETURNING has no row-order
@@ -7242,6 +7242,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			memberPrivateUserID = scope.DocOwnerID
 		}
 		audience := target.audience
+		readers := taskTranscriptReaders(task.TranscriptMemberRoles)
 		// The issue's project as this request read it, so the realtime layer
 		// narrows a private project's transcript from the same read on every
 		// replica (MUL-11337). Unknown when the issue row was not joined (the
@@ -7267,6 +7268,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
 				ToolDetailReaders:     audience.readers,
+				TaskTranscriptReaders: readers,
 				IssueProjectKnown:     issueProjectKnown,
 				IssueProjectID:        issueProjectID,
 			})
@@ -7868,6 +7870,7 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -8100,6 +8103,12 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	workspaceID := middleware.WorkspaceIDFromContext(r.Context())
+	access := h.taskRunAccessForRequest(r, workspaceID)
+	if !access.transcript {
+		writeError(w, http.StatusForbidden, "run transcript access denied")
+		return
+	}
 	taskID := chi.URLParam(r, "taskId")
 	taskUUID := task.ID
 
@@ -8134,7 +8143,7 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	}
 	reader := ""
 	if audience.restricted {
-		reader = h.toolDetailsReader(r, middleware.WorkspaceIDFromContext(r.Context()))
+		reader = h.toolDetailsReader(r, workspaceID)
 	}
 
 	issueID := uuidToString(task.IssueID)
@@ -8142,6 +8151,9 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	resp := make([]protocol.TaskMessagePayload, len(messages))
 	for i, m := range messages {
 		resp[i] = audience.payloadFor(reader, taskMessageToPayload(m, taskID, issueID))
+		if !access.output {
+			resp[i] = resp[i].WithoutToolDetails()
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)

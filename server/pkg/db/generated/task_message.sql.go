@@ -264,7 +264,13 @@ SELECT
             UNION
             SELECT a.owner_id WHERE a.owner_id IS NOT NULL
         )
-    ELSE '{}'::uuid[] END::uuid[] AS tool_detail_readers
+    ELSE '{}'::uuid[] END::uuid[] AS tool_detail_readers,
+    (CASE WHEN t.transcript_purged_at IS NULL THEN (
+        SELECT jsonb_object_agg(m.user_id::text, m.role)
+        FROM member m
+        WHERE m.workspace_id = rt.workspace_id
+          AND (t.chat_session_id IS NULL OR m.user_id = cs.creator_id AND NOT cs.is_project_channel)
+    ) END)::jsonb AS transcript_member_roles
 FROM agent_task_queue AS t
 LEFT JOIN issue AS i ON i.id = t.issue_id
 LEFT JOIN chat_session AS cs ON cs.id = t.chat_session_id
@@ -288,6 +294,7 @@ type GetTaskMessageReportTargetRow struct {
 	RuntimeOwnerID         pgtype.UUID        `json:"runtime_owner_id"`
 	ToolDetailsVisibility  string             `json:"tool_details_visibility"`
 	ToolDetailReaders      []pgtype.UUID      `json:"tool_detail_readers"`
+	TranscriptMemberRoles  []byte             `json:"transcript_member_roles"`
 }
 
 // Everything ReportTaskMessages reads before it writes a batch, in one round
@@ -326,6 +333,7 @@ func (q *Queries) GetTaskMessageReportTarget(ctx context.Context, id pgtype.UUID
 		&i.RuntimeOwnerID,
 		&i.ToolDetailsVisibility,
 		&i.ToolDetailReaders,
+		&i.TranscriptMemberRoles,
 	)
 	return i, err
 }

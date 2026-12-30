@@ -270,3 +270,64 @@ func TestRestrictedToolCallUsesPrivateIssueAudience(t *testing.T) {
 		wantStripped(t, ppShared, frames[realtime.WorkspaceMemberScopeID(ppWorkspace, ppShared)])
 	}
 }
+
+func TestTaskTranscriptFramesFollowWorkspaceReadPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		audience   stubAudience
+		chatOwner  string
+		wantReader bool
+	}{
+		{name: "workspace", wantReader: true},
+		{name: "private project", audience: stubAudience{private: true, recipients: []string{"admin", "guest"}}, wantReader: true},
+		{name: "outside private project", audience: stubAudience{private: true, recipients: []string{"guest"}}},
+		{name: "authorized chat owner", chatOwner: "admin", wantReader: true},
+		{name: "unauthorized chat owner", chatOwner: "guest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := events.New()
+			b := &fakeBroadcaster{}
+			registerListeners(bus, b, tc.audience)
+			e := restrictedToolEvent(tc.chatOwner)
+			e.TaskTranscriptReaders = map[string]bool{"admin": true, "member": false}
+
+			bus.Publish(e)
+
+			frames := memberFrames(b)
+			if len(b.workspaceCalls) != 0 || frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "guest")] != nil {
+				t.Fatal("transcript delivered outside its authorized audience")
+			}
+			admin := frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "admin")]
+			if tc.wantReader {
+				wantFull(t, "admin", admin)
+			} else if admin != nil {
+				t.Fatal("admin received a transcript outside their resource audience")
+			}
+			if tc.name == "workspace" {
+				wantStripped(t, "member", frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "member")])
+			}
+		})
+	}
+}
+
+func TestTaskTranscriptTextNeverUsesWorkspaceBroadcast(t *testing.T) {
+	bus := events.New()
+	b := &fakeBroadcaster{}
+	registerListeners(bus, b)
+	e := restrictedToolEvent("")
+	e.ToolDetailsRestricted = false
+	e.TaskTranscriptReaders = map[string]bool{"member": false}
+	e.Payload = protocol.TaskMessagePayload{TaskID: "task-1", Seq: 1, Type: "text", Content: "sample transcript"}
+	bus.Publish(e)
+
+	frames := memberFrames(b)
+	if len(b.workspaceCalls) != 0 || len(frames) != 1 {
+		t.Fatal("text was not scoped to the authorized transcript reader")
+	}
+	var message struct {
+		Payload protocol.TaskMessagePayload
+	}
+	if err := json.Unmarshal(frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "member")], &message); err != nil || message.Payload.Content != "sample transcript" {
+		t.Fatalf("authorized reader lost transcript content: %v", err)
+	}
+}
