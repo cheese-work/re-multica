@@ -307,6 +307,9 @@ type AgentTaskQueue struct {
 	PilotModel           pgtype.Text        `json:"pilot_model"`
 	ClaimedProjectID     pgtype.UUID        `json:"claimed_project_id"`
 	IssueProjectCaptured bool               `json:"issue_project_captured"`
+	RunProjectID         pgtype.UUID        `json:"run_project_id"`
+	FirstHumanID         pgtype.UUID        `json:"first_human_id"`
+	RunProjectResolved   bool               `json:"run_project_resolved"`
 }
 
 type AgentTaskRunPreset struct {
@@ -2160,17 +2163,18 @@ type NotificationPreference struct {
 }
 
 type PersonalAccessToken struct {
-	ID          pgtype.UUID        `json:"id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	Name        string             `json:"name"`
-	TokenHash   string             `json:"token_hash"`
-	TokenPrefix string             `json:"token_prefix"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
-	Revoked     bool               `json:"revoked"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	Scopes      []string           `json:"scopes"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ID                     pgtype.UUID        `json:"id"`
+	UserID                 pgtype.UUID        `json:"user_id"`
+	Name                   string             `json:"name"`
+	TokenHash              string             `json:"token_hash"`
+	TokenPrefix            string             `json:"token_prefix"`
+	ExpiresAt              pgtype.Timestamptz `json:"expires_at"`
+	LastUsedAt             pgtype.Timestamptz `json:"last_used_at"`
+	Revoked                bool               `json:"revoked"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	Scopes                 []string           `json:"scopes"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	WorkspaceLimitUndoable bool               `json:"workspace_limit_undoable"`
 }
 
 type PilotRuntimePin struct {

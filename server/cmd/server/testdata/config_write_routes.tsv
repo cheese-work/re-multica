@@ -397,6 +397,7 @@ http	POST	/api/tasks/{taskId}/retry-source-context	non-config	RetrySourceContext
 http	POST	/api/telegram/binding/redeem	gated	RedeemTelegramBindingToken
 http	POST	/api/tokens/	gated	CreatePersonalAccessToken
 http	POST	/api/tokens/current/renew	non-config	RenewCurrentPersonalAccessToken
+http	POST	/api/tokens/workspace-limit	gated	ChangePersonalAccessTokenWorkspaceLimit
 http	POST	/api/upload-file	non-config	UploadFile
 http	POST	/api/w/{slug}/mcp	protocol	*publicmcp.Service
 http	POST	/api/webhooks/autopilots/{token}	protocol	HandleAutopilotWebhook

@@ -1577,6 +1577,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		return db.AgentTaskQueue{}, err
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	if forceFreshSession && actorUserID.Valid {
+		attrEvidenceKind = pgtype.Text{String: string(attribution.EvidenceRerun), Valid: true}
+	}
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
 	createParams := db.CreateAgentTaskParams{
 		ID:                   dbid.NewV7(),
@@ -1833,6 +1836,9 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		return db.AgentTaskQueue{}, err
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	if forceFreshSession && actorUserID.Valid {
+		attrEvidenceKind = pgtype.Text{String: string(attribution.EvidenceRerun), Valid: true}
+	}
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
 	params := db.CreateAgentTaskParams{
 		ID:                   dbid.NewV7(),
@@ -9737,8 +9743,16 @@ func (s *TaskService) publishAgentComment(ctx context.Context, issue db.Issue, c
 // never desync (one of the bugs Emacs flagged on PR #2300). Errors are logged
 // — the reply itself already committed, the desync is recoverable on next read.
 func (s *TaskService) AutoUnresolveThreadOnReply(ctx context.Context, parent *db.Comment, workspaceID, actorType, actorID string, sourceTaskID pgtype.UUID) {
-	if parent == nil || !parent.ResolvedAt.Valid {
+	if parent == nil {
 		return
+	}
+	if !parent.ResolvedAt.Valid {
+		// The issue can enter done while comment creation waits for its issue
+		// lock. Look for that automatic resolution after the reply commits.
+		current, err := s.Queries.GetComment(ctx, parent.ID)
+		if err != nil || !current.ResolvedAt.Valid || current.ResolvedByType.String != "system" {
+			return
+		}
 	}
 	// This follow-up write is a consequence of the reply's run, not a new
 	// system action. Preserve that lineage for event subscriptions as well.

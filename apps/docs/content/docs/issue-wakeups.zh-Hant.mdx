@@ -209,6 +209,12 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "檢�
 - 之後仍然停住，或沒有可啟動的 AI 代理時，任務會帶上 **Stopped (auto)** 標籤。即使隱藏了標籤，看板卡片和清單列也會顯示它。任務再次有動靜後標籤會移除。
 - 同一任務每天最多喚醒一次，且不會傳送收件箱通知。
 
+啟用 `stopped_issue_check` 後，如果沒有下一步，已完成的執行或沒有剩餘自動重試次數的失敗執行可以立即喚醒負責人一次。
+
+即時復原適用於 `in_progress` 任務，也適用於目前負責的 AI 代理已有一次工作執行完成或失敗的 `todo` 任務。如果工作還沒開始，或者 AI 代理只回覆過留言，`todo` 任務會繼續排隊。
+
+活動執行、有效喚醒規則、未回答問題、阻擋項目或未關閉子任務會阻止復原。復原執行不會再次啟動自身。
+
 ## 和自動化的區別 [#vs-autopilots]
 
 [自動化](/autopilots)按時間表或 Webhook 反覆開始新的工作，每次可以新建一條任務；喚醒掛在一條已有任務上，讓 AI 代理在約定的時間或事件之後回到這條任務接著做，任務結束時它也跟著結束。
@@ -220,4 +226,4 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "檢�
 - [執行](/tasks) — 檢視喚醒開始的執行。
 - [任務](/issues) — 子任務和階段。
 
-超過兩小時的計時器會顯示 CLI 提示：等待已儲存的事實時，使用 `--until-pr`、`--until-deployed` 或 `--until-issue`。計時器保持不變。啟用 `stopped_issue_check` 後，已完成但沒有下一步的執行可立即喚醒負責人一次。活動執行、有效喚醒規則、未回答問題、阻擋項目或未關閉子任務會阻止復原。復原執行不會再次啟動自身。
+超過兩小時的計時器會顯示 CLI 提示：等待已儲存的事實時，使用 `--until-pr`、`--until-deployed` 或 `--until-issue`。計時器保持不變。

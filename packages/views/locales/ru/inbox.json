@@ -139,6 +139,7 @@
     "autopilot_quota_exceeded": "Достигнут лимит запусков Автопилота",
     "app_tool_calls_quota_exceeded": "Лимит вызовов приложений исчерпан",
     "agent_cache_alarm": "Потерян кэш промптов",
+    "config_approval_requested": "Запрошено подтверждение изменения настроек",
     "managed_github_revocation_failed": "Не удалось отозвать учётные данные GitHub",
     "app_action_requested": "Требуется ваше подтверждение",
     "agent_question": "Ждёт вашего ответа",

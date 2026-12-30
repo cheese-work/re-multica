@@ -1,3 +1,4 @@
+-- old-version-safe: The previous server uses explicit workspace columns, and the two new columns have defaults. The new function has no trigger and is called only by newer queries. Image rollback leaves the schema in place, and the previous server does not enforce Workspace Stop.
 ALTER TABLE workspace ADD COLUMN IF NOT EXISTS stopped boolean NOT NULL DEFAULT false;
 ALTER TABLE workspace ADD COLUMN stop_revision bigint NOT NULL DEFAULT 0;
 

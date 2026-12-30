@@ -45,8 +45,12 @@ func (h *Handler) DeclineRepoAddApproval(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	const missing = "repository proposal not found"
-	proposal, err := q.GetRepoAddApproval(ctx, db.GetRepoAddApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
+	proposal, err := q.GetConfigApproval(ctx, db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
 	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, missing)
+		return
+	}
+	if err == nil && proposal.Operation.String != workspaceRepoAddOperation && proposal.Operation.String != agentProfileOperation {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
