@@ -26,7 +26,7 @@ if bash test-db.sh start "$name" >/dev/null 2>&1; then
 fi
 [[ $("$TEST_DB_ENGINE" exec "$name" stat -f -c %T /var/lib/postgresql/data) == tmpfs ]]
 [[ $("$TEST_DB_ENGINE" exec "$name" stat -f -c %T /var/lib/postgresql/data/pg_wal) == tmpfs ]]
-[[ $("$TEST_DB_ENGINE" exec "$name" df -Pk /var/lib/postgresql/data | awk 'NR==2 {print $2}') == 1048576 ]]
+[[ $("$TEST_DB_ENGINE" exec "$name" df -Pk /var/lib/postgresql/data | awk 'NR==2 {print $2}') == 2097152 ]]
 
 sql() {
   "$TEST_DB_ENGINE" exec --user postgres "$name" psql -XAt -v ON_ERROR_STOP=1 -d postgres -c "$1"

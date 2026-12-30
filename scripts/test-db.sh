@@ -47,7 +47,7 @@ password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
 container=$(POSTGRES_PASSWORD="$password" "$engine" create \
   --name "$name" --label "$label=true" --log-driver none \
   --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD \
-  --tmpfs /var/lib/postgresql/data:rw,size=1g \
+  --tmpfs /var/lib/postgresql/data:rw,size=2g \
   docker.io/pgvector/pgvector:pg17 -c fsync=off)
 
 trap '"$engine" rm --force --volumes "$container" >/dev/null' EXIT
