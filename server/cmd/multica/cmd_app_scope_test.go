@@ -1,10 +1,14 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/cli"
@@ -37,7 +41,7 @@ func TestCIWaitHookAppScope(t *testing.T) {
 }
 
 func TestManagedGHAppScope(t *testing.T) {
-	appScopeFixture(t)
+	policyUnavailable := appScopeFixture(t)
 	t.Setenv("MULTICA_GH_GUARD_DIR", t.TempDir())
 	t.Setenv("GH_HOST", "github.com")
 	t.Setenv("GH_REPO", "acme/xy002-prod-one")
@@ -82,7 +86,7 @@ func TestManagedGHAppScope(t *testing.T) {
 	if err := checkManagedGH(strings.Fields("pr merge 17 -R acme/xy001-prod-two"), os.Getenv); err != nil {
 		t.Fatalf("issue exception refused: %v", err)
 	}
-	t.Setenv("MULTICA_APP_SCOPE_SOURCE", "repos/config-owner/policy/contents/404.json?ref=main")
+	policyUnavailable.Store(true)
 	if err := checkManagedGH(strings.Fields("pr merge 17 -R acme/xy002-prod-one"), os.Getenv); err == nil ||
 		!strings.Contains(err.Error(), "cannot read the approved repositories") {
 		t.Fatalf("unavailable policy must refuse app merges: %v", err)
@@ -92,13 +96,78 @@ func TestManagedGHAppScope(t *testing.T) {
 	}
 }
 
-func appScopeFixture(t *testing.T) {
+func TestAppScopeSingleRepoProject(t *testing.T) {
+	dir, git, _ := secretRepo(t)
+	t.Chdir(dir)
+	appScopeFixture(t)
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	// The run's gh can only access its own app repository. The policy
+	// repository is outside that scope for every project in this replay.
+	t.Setenv("MULTICA_GH_PATH", filepath.Join(dir, "missing-gh"))
+	policy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repo/app-scope-policy" ||
+			r.Header.Get("Authorization") != "Bearer single-repo-task" {
+			http.Error(w, "unexpected policy request", http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(w, `{"version":1,"repository_allowlist":{"acme":["xy002-prod-one"]}}`)
+	}))
+	defer policy.Close()
+	t.Setenv("MULTICA_DAEMON_PORT", policy.URL[strings.LastIndex(policy.URL, ":")+1:])
+	t.Setenv("MULTICA_TOKEN", "single-repo-task")
+
+	for _, tc := range []struct{ repo, refusal string }{
+		{"xy002-prod-one", ""},
+		{"xy001-prod-two", "outside the approved app scope"},
+		{"code-android-template", ""},
+	} {
+		t.Run(tc.repo, func(t *testing.T) {
+			target := "acme/" + tc.repo
+			git("config", "remote.origin.pushurl", "https://github.com/"+target+".git")
+			expected := func(out string) bool {
+				if tc.refusal == "" {
+					return out == ""
+				}
+				return strings.Contains(out, tc.refusal)
+			}
+			if out := runCIWaitHook(t, bashHookInput("git push origin HEAD")); !expected(out) {
+				t.Errorf("push: got %q, want refusal %q", out, tc.refusal)
+			}
+			for _, args := range [][]string{
+				{"pr", "merge", "17", "-R", target, "--squash"},
+				{"api", "-X", "PUT", "repos/" + target + "/pulls/17/merge"},
+			} {
+				err := checkManagedGH(args, os.Getenv)
+				var out string
+				if err != nil {
+					out = err.Error()
+				}
+				if !expected(out) {
+					t.Errorf("%v: got %v, want refusal %q", args, err, tc.refusal)
+				}
+			}
+		})
+	}
+}
+
+func appScopeFixture(t *testing.T) *atomic.Bool {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
 	}
 	t.Setenv("MULTICA_APP_SCOPE_ORG", "acme")
-	t.Setenv("MULTICA_APP_SCOPE_SOURCE", "repos/config-owner/policy/contents/policy.json?ref=main")
+	var unavailable atomic.Bool
+	policy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repo/app-scope-policy" || r.Header.Get("Authorization") != "Bearer app-scope-task" ||
+			unavailable.Load() {
+			http.Error(w, "unavailable", http.StatusBadGateway)
+			return
+		}
+		fmt.Fprint(w, `{"version":1,"repository_allowlist":{"acme":["xy002-prod-one"]},"app_scope_exceptions":[{"repository":"acme/xy001-prod-two","issue_id":"11111111-1111-4111-8111-111111111111"}]}`)
+	}))
+	t.Cleanup(policy.Close)
+	t.Setenv("MULTICA_DAEMON_PORT", strings.TrimPrefix(policy.URL, "http://127.0.0.1:"))
+	t.Setenv("MULTICA_TOKEN", "app-scope-task")
 	gh := filepath.Join(t.TempDir(), "gh")
 	script := "#!/bin/sh\n" +
 		"if [ \"$2\" = graphql ]; then\n" +
@@ -107,12 +176,11 @@ func appScopeFixture(t *testing.T) {
 		"    id=fixture-prod-one) echo acme/xy002-prod-one;;\n" +
 		"    id=fixture-sdk) echo acme/mobile-sdk;;\n" +
 		"    *) exit 1;;\n" +
-		"  esac\n  exit 0\nfi\n" +
-		"[ \"$2\" = 'repos/config-owner/policy/contents/policy.json?ref=main' ] || exit 1\n" +
-		"printf '%s' '{\"version\":1,\"repository_allowlist\":{\"acme\":[\"xy002-prod-one\"]},\"app_scope_exceptions\":[{\"repository\":\"acme/xy001-prod-two\",\"issue_id\":\"11111111-1111-4111-8111-111111111111\"}]}'\n"
+		"  esac\n  exit 0\nfi\nexit 1\n"
 	if err := os.WriteFile(gh, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MULTICA_GH_PATH", gh)
 	t.Setenv("MULTICA_ISSUE_ID", "22222222-2222-4222-8222-222222222222")
+	return &unavailable
 }

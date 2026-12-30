@@ -23,7 +23,7 @@ var shortCommitOption = regexp.MustCompile(`^-([anqsv]*)(?:([mFS])(.*))?$`)
 var addedLine = regexp.MustCompile(`\+(\d+)`)
 
 // CheckGitWrites checks push destinations and scans literal git commit/push additions.
-// Only the scope check reads remote policy, through the task GH proxy. Like the command guard, this is not a shell sandbox: aliases,
+// Only the scope check reads remote policy, through the daemon. Like the command guard, this is not a shell sandbox: aliases,
 // generated scripts and runtime expansions require repository push protection.
 // The complete scan has a budget shorter than the managed Codex hook timeout.
 func CheckGitWrites(command, cwd string, scope AppScope) string {
