@@ -114,7 +114,12 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	var settings approvedAgentSettings
 	var stored []workspaceRepoRef
-	if isAgentSettingsApproval(proposal.Operation.String) {
+	if proposal.Operation.String == agentRuntimeOrderOperation {
+		settings, ok = h.checkRuntimeOrderApproval(w, r, q, tx, proposal, target, task, member, generation)
+		if !ok {
+			return
+		}
+	} else if isAgentSettingsApproval(proposal.Operation.String) {
 		if isAgentModelApproval(proposal.Operation.String) {
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM agent_runtime WHERE id = $1 AND workspace_id = $2 FOR SHARE NOWAIT`, target.RuntimeID, member.WorkspaceID); err != nil {
 				writeError(w, http.StatusConflict, "the agent runtime changed; try again")

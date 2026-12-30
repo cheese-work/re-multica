@@ -62,8 +62,12 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 		if proposal.Status == configApprovalAwaitingCaller {
 			writeAgentSecretAwaitingReceipt(w, proposal, task, http.StatusOK)
 		} else {
-			writeRecoveredSecretReceipt(w, r, h.Queries, proposal, task)
+			writeRecoveredAgentContinuationReceipt(w, r, h.Queries, proposal, task)
 		}
+		return
+	}
+	if proposal.Operation.String == agentRuntimeOrderOperation {
+		writeRecoveredAgentContinuationReceipt(w, r, h.Queries, proposal, task)
 		return
 	}
 	if isAgentSettingsApproval(proposal.Operation.String) {

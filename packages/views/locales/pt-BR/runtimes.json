@@ -1,5 +1,33 @@
 {
   "sandbox": {
+    "daemon_sandbox": "Sandbox",
+    "daemon_maintenance": "Fora da sandbox · SysAdminus",
+    "unknown_recovery": "Sem relatório recente. Verifique a versão do daemon e a configuração da sandbox.",
+    "paused_daemons": "{{count}} em pausa",
+    "show_daemons": "Mostrar daemons de {{name}}",
+    "close": "Fechar",
+    "daemon_actions": "Ações do daemon",
+    "offline_recovery": "Verifique o processo do daemon e sua conexão de rede.",
+    "daemon_taking_runs": "Este daemon aceita novas execuções.",
+    "daemon_pause_effect": "Pausar impede este daemon de aceitar novas execuções.",
+    "pause_daemon": "Pausar o daemon {{name}}?",
+    "rename_daemon": "Renomear daemon",
+    "rename_daemon_description": "Usado para este daemon e todos os seus runtimes.",
+    "daemon_renamed": "Daemon renomeado",
+    "daemon_name_cleared": "Nome do daemon removido",
+    "daemon_rename_failed": "Não foi possível renomear o daemon",
+    "edit_slots": "Editar slots",
+    "daemon_drain_effect": "Drenar pausa este daemon e move suas execuções para os backups. Nada é cancelado.",
+    "daemon_drain_failed": "Não foi possível drenar o daemon. Tente novamente.",
+    "daemon_runs_failed": "Não foi possível listar as execuções deste daemon.",
+    "daemon_runs": "Execuções neste daemon",
+    "daemon_slots_usage": "{{active}} / {{max}} tarefas em execução neste daemon",
+    "daemon_slots_hint": "Compartilhado por todos os runtimes deste daemon ({{min}}–{{max}}).",
+    "slots_wait": "Os slots podem ser salvos quando o daemon se reconectar e informar seu limite.",
+    "select_daemon": "Selecionar",
+    "offline_named": "Offline · {{names}}",
+    "setup_unconfirmed": "Configuração da sandbox não confirmada. Verifique o rc-run na máquina.",
+    "hermes_no_report": "O Hermes não informa o estado da sandbox. Verifique-o na máquina.",
     "on": "Sandbox ativado",
     "off": "Sandbox desativado",
     "inside": "Dentro do sandbox",
@@ -13,6 +41,7 @@
     "recovery": "Pause as novas execuções e defina sandbox = \"on\" no arquivo rc-run.toml desta máquina."
   },
   "page": {
+    "add_machine": "Adicionar máquina",
     "title": "Runtimes",
     "scope_mine": "Meus",
     "scope_all": "Todos",
@@ -43,6 +72,10 @@
       "qoder_manage_hint": "Conectado · gerenciar conexão"
     },
     "columns": {
+      "clis": "CLIs",
+      "running": "Em execução",
+      "queued": "Na fila",
+      "slots": "Vagas",
       "name": "Nome",
       "harness": "CLI",
       "agents": "Agentes",
@@ -51,6 +84,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "{{count}} daemons",
         "title": "Máquinas"
       },
       "cloud": {
@@ -461,6 +495,7 @@
     "backup_count": "+{{count}} como reserva"
   },
   "profiles": {
+    "close": "Fechar",
     "cta": "Adicionar runtime",
     "add_custom": "Adicionar runtime personalizado",
     "this_machine": "esta máquina",
@@ -470,7 +505,6 @@
     "dialog_description": "Runtimes personalizados pertencem a uma única máquina.",
     "create_dialog_description": "Apenas {{machine}} registrará este comando personalizado.",
     "learn_more": "Ver guia de configuração",
-    "close": "Fechar",
     "add_new": "Novo runtime personalizado",
     "list_title": "Runtimes base",
     "custom_section_title": "Runtimes personalizados ({{count}})",

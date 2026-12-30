@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -590,12 +591,19 @@ func (s *TaskService) notifyIssueRunsEnded(tasks ...db.AgentTaskQueue) {
 	// The request that ended the run may be gone by now.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	wakeups := &IssueWakeupService{Tasks: s}
 	for _, task := range tasks {
 		if s.OnInterruptedIssueRun != nil && (task.Status == "failed" || task.Status == "cancelled") {
 			s.OnInterruptedIssueRun(ctx, task.IssueID)
 		}
+		// Failure paths have already committed retry and delegation decisions.
+		// Check for recovery before reporting the child as idle to its parent.
+		if task.Status == "failed" {
+			if err := wakeups.RecoverFinishedIssue(ctx, task); err != nil {
+				slog.Warn("failed-issue recovery could not enqueue a run", "task_id", util.UUIDToString(task.ID), "error", err)
+			}
+		}
 	}
-	wakeups := &IssueWakeupService{Tasks: s}
 	if parents, err := s.Queries.ListParentsOfChangedChildren(ctx, issues); err == nil {
 		_ = wakeups.ProcessChildEvents(ctx, parents...)
 	}

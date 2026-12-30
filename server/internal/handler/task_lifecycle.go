@@ -292,8 +292,9 @@ func (h *Handler) rerunIssue(w http.ResponseWriter, r *http.Request, issue db.Is
 		"agent_id": uuidToString(task.AgentID),
 		"fresh":    freshStr,
 	})
-	resp := taskToResponse(*task, uuidToString(issue.WorkspaceID))
+	resp := taskToResponse(*task, workspaceID)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp)
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
@@ -348,8 +349,10 @@ func (h *Handler) RetrySourceContextQuickCreate(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "retry source context quick create")
 		return
 	}
-	resp := taskToResponse(*task, uuidToString(workspaceID))
+	workspaceIDStr := uuidToString(workspaceID)
+	resp := taskToResponse(*task, workspaceIDStr)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	h.taskRunAccessForRequest(r, workspaceIDStr).projectRun(&resp)
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
@@ -523,6 +526,9 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 	cancelledResp := taskToResponse(res.CancelledTask, workspaceIDStr)
 	newResp := taskToResponse(res.Task, workspaceIDStr)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{cancelledResp.Attribution, newResp.Attribution})
+	access := h.taskRunAccessForRequest(r, workspaceIDStr)
+	access.projectRun(&cancelledResp)
+	access.projectRun(&newResp)
 
 	writeJSON(w, http.StatusOK, ReassignTaskResponse{
 		CancelledTask:   cancelledResp,

@@ -114,6 +114,7 @@ const (
 	// policy refused the run, so nothing is queued. run_cap also moves the
 	// issue to Blocked; wip_full leaves it in todo until a slot frees.
 	ReasonDispatchPaused     ReasonCode = "paused"
+	ReasonWorkspaceStopped   ReasonCode = "workspace_stopped"
 	ReasonProviderSafetyHold ReasonCode = "provider_safety_hold"
 	ReasonUnchanged          ReasonCode = "unchanged"
 	ReasonHeadAnswered       ReasonCode = "head_answered"

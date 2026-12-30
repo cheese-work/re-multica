@@ -211,6 +211,7 @@ type AgentRuntimePoolMember struct {
 	AuthorizedBy     pgtype.UUID        `json:"authorized_by"`
 	Healthy          bool               `json:"healthy"`
 	HealthChangedAt  pgtype.Timestamptz `json:"health_changed_at"`
+	ApprovalID       pgtype.UUID        `json:"approval_id"`
 }
 
 type AgentSkill struct {
@@ -3127,6 +3128,8 @@ type Workspace struct {
 	// When TRUE, an agent run that resolves to no precise accountable human (would be owner_fallback) is refused at enqueue instead of degrading to the agent owner (MUL-4302 §3.5). Default FALSE = owner_fallback. Never affects authorization (originator_user_id).
 	AttributionFailClosed bool               `json:"attribution_fail_closed"`
 	DeletionPendingAt     pgtype.Timestamptz `json:"deletion_pending_at"`
+	Stopped               bool               `json:"stopped"`
+	StopRevision          int64              `json:"stop_revision"`
 }
 
 type WorkspaceAppSetting struct {
