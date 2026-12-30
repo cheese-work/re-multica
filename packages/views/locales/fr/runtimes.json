@@ -2,11 +2,14 @@
   "sandbox": {
     "daemon_sandbox": "Bac à sable",
     "daemon_maintenance": "Hors du bac à sable · SysAdminus",
-    "unknown_recovery": "Aucun rapport récent. Vérifiez le démon.",
-    "offline_daemons": "{{count}} hors ligne",
+    "unknown_recovery": "Aucun rapport récent. Vérifiez la version du daemon et la configuration du bac à sable.",
     "paused_daemons": "{{count}} en pause",
-    "show_daemons": "Afficher les démons de {{name}}",
+    "show_daemons": "Afficher les daemons de {{name}}",
     "close": "Fermer",
+    "daemon_actions": "Actions du daemon",
+    "offline_named": "Hors ligne · {{names}}",
+    "setup_unconfirmed": "Configuration du bac à sable non confirmée. Vérifiez rc-run sur la machine.",
+    "hermes_no_report": "Hermes ne signale pas l’état du bac à sable. Vérifiez-le sur la machine.",
     "daemon_actions": "Actions du démon",
 
     "on": "Bac à sable activé",
@@ -22,6 +25,7 @@
     "recovery": "Mettez en pause les nouvelles exécutions et définissez sandbox = \"on\" dans le fichier rc-run.toml de cette machine."
   },
   "page": {
+    "add_machine": "Ajouter une machine",
     "title": "Runtimes",
     "scope_mine": "Les miens",
     "scope_all": "Tous",
@@ -52,6 +56,10 @@
       "qoder_manage_hint": "Connecté · gérer la connexion"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "En cours",
+      "queued": "En attente",
+      "slots": "Places",
       "name": "Nom",
       "harness": "CLI",
       "agents": "Agents",
@@ -60,6 +68,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "{{count}} daemons",
         "title": "Machines"
       },
       "cloud": {

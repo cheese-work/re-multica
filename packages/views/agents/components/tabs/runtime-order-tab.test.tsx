@@ -143,16 +143,16 @@ describe("RuntimeOrderTab", () => {
   });
 
   it("moves the offline daemon past the adjacent stored entry on another machine", async () => {
-    const x99 = { host_id: "fixture-x99", host_name: "X99" };
+    const x99 = { host_id: "fixture-x99" };
     await renderTab(order({ entries: [entry("rt-1"), entry("rt-2"), entry("rt-3", { blocked: "offline" })] }), "owner", [
-      { ...runtime("rt-1"), metadata: x99 },
+      { ...runtime("rt-1"), name: "Claude (congvc-x99)", metadata: x99 },
       runtime("rt-2"),
-      { ...runtime("rt-3", "codex"), metadata: x99, status: "offline" },
+      { ...runtime("rt-3", "codex"), name: "Codex (congvc-x99-rc-sysadmin)", metadata: x99, status: "offline" },
     ]);
     expect(screen.getByRole("heading", { name: "X99" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Move Claude · X99 · rt-1 up" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Move Codex · X99 · rt-3 down" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Move Codex · X99 · rt-3 up" }));
+    expect(screen.getByRole("button", { name: "Move Claude · X99 · congvc-x99 up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Codex · X99 · congvc-x99-rc-sysadmin down" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move Codex · X99 · congvc-x99-rc-sysadmin up" }));
     fireEvent.click(screen.getByRole("button", { name: text.save }));
     await waitFor(() => expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
       { runtime_id: "rt-1" }, { runtime_id: "rt-3" }, { runtime_id: "rt-2" },

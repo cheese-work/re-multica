@@ -1,5 +1,15 @@
 {
   "sandbox": {
+    "daemon_sandbox": "沙箱",
+    "daemon_maintenance": "沙箱外 · SysAdminus",
+    "unknown_recovery": "没有近期报告。请检查守护进程版本和沙箱配置。",
+    "paused_daemons": "{{count}} 个已暂停",
+    "show_daemons": "显示 {{name}} 的守护进程",
+    "close": "关闭",
+    "daemon_actions": "守护进程操作",
+    "offline_named": "离线 · {{names}}",
+    "setup_unconfirmed": "沙箱配置尚未确认。请在机器上检查 rc-run。",
+    "hermes_no_report": "Hermes 不报告沙箱状态。请在机器上检查。",
     "on": "沙箱已开启",
     "off": "沙箱已关闭",
     "inside": "在沙箱内",
@@ -13,6 +23,7 @@
     "recovery": "暂停启动新的运行，并在此机器的 rc-run.toml 中设置 sandbox = \"on\"。"
   },
   "page": {
+    "add_machine": "添加机器",
     "title": "运行时",
     "scope_mine": "我的",
     "scope_all": "全部",
@@ -43,6 +54,10 @@
       "qoder_manage_hint": "已连接 · 管理连接"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "运行中",
+      "queued": "排队中",
+      "slots": "槽位",
       "name": "名称",
       "harness": "CLI",
       "agents": "智能体",
@@ -51,6 +66,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "{{count}} 个守护进程",
         "title": "机器"
       },
       "cloud": {
@@ -451,6 +467,7 @@
     "backup_count": "+{{count}} 备用"
   },
   "profiles": {
+    "close": "关闭",
     "cta": "添加运行时",
     "add_custom": "添加自定义运行时",
     "this_machine": "这台机器",
@@ -460,7 +477,6 @@
     "dialog_description": "自定义运行时只属于一台机器。",
     "create_dialog_description": "只有 {{machine}} 会注册这个自定义命令。",
     "learn_more": "查看配置指南",
-    "close": "关闭",
     "add_new": "新建自定义运行时",
     "list_title": "基础运行时",
     "custom_section_title": "自定义运行时（{{count}}）",

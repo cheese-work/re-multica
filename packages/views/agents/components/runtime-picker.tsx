@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Cloud, Loader2, Lock, Search } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { isDesktopShell } from "../../platform/local-directory";
-import { SandboxReadings } from "../../runtimes/components/sandbox-reading";
+import { SandboxReadings, useDaemonLabel } from "../../runtimes/components/sandbox-reading";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -56,6 +56,7 @@ export function RuntimePicker({
   autoSelect?: boolean;
 }) {
   const { t } = useT("agents");
+  const daemonLabel = useDaemonLabel();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<RuntimeFilter>("mine");
   const [search, setSearch] = useState("");
@@ -240,7 +241,7 @@ export function RuntimePicker({
                   <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-2 text-micro font-medium text-muted-foreground">
                     <span className="min-w-0 truncate">{machine.title}</span>
                     <span className="shrink-0 tabular-nums">
-                      {t(($) => $.create_dialog.runtime_group_online, {
+                      {t(($) => machine.id.startsWith("host:") ? $.create_dialog.host_runtime_group_online : $.create_dialog.runtime_group_online, {
                         online: machine.onlineCount,
                         total: machine.runtimes.length,
                       })}
@@ -283,7 +284,9 @@ export function RuntimePicker({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
                               <span className="truncate font-medium">
-                                {runtimeRowLabel(device, machine.title)}
+                                {machine.id.startsWith("host:") && machine.runtimes.some((runtime) => runtime.daemon_id !== device.daemon_id)
+                                  ? `${daemonLabel(device)} · ${runtimeRowLabel(device, machine.title)}`
+                                  : runtimeRowLabel(device, machine.title)}
                               </span>
                               {device.runtime_mode === "cloud" && (
                                 <Badge variant="info" size="sm">

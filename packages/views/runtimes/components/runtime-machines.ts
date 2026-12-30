@@ -242,7 +242,7 @@ function finalizeRuntimeMachine(
       (matchesLocalName(draft.daemonId) ||
         runtimes.some((r) => matchesLocalName(runtimeDeviceName(r)))));
   const physical = draft.id.startsWith("host:");
-  const title = (physical ? reportedHostName(runtimes) : null) ?? machineTitle(runtimes, {
+  const title = (physical ? sharedCustomName(runtimes) ?? physicalHostName(runtimes) : null) ?? machineTitle(runtimes, {
     isCurrent,
     localMachineName: options.localMachineName,
   });
@@ -309,11 +309,7 @@ export function runtimeMachineId(runtime: AgentRuntime): string {
   return `${runtime.runtime_mode}:runtime:${runtime.id}`;
 }
 
-function reportedHostName(runtimes: AgentRuntime[]): string | null {
-  for (const runtime of runtimes) {
-    const name = runtime.metadata?.host_name;
-    if (typeof name === "string" && name.trim()) return name.trim();
-  }
+function physicalHostName(runtimes: AgentRuntime[]): string | null {
   const names = runtimes.map(runtimeDeviceName).filter((name): name is string => !!name);
   const name = names.toSorted((a, b) => a.length - b.length || a.localeCompare(b))[0];
   // Shorten the fleet's registered labels for display. Grouping uses host_id.

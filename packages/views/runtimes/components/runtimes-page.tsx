@@ -36,7 +36,7 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { SandboxReadings, useDaemonLabel } from "./sandbox-reading";
+import { DaemonWarnings, SandboxReadings, useDaemonLabel } from "./sandbox-reading";
 import { daemonSlotsRefetchInterval, runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
@@ -45,6 +45,7 @@ import {
 import type { AgentRuntime, MemberWithUser } from "@multica/core/types";
 import type { QoderConnection } from "@multica/core/runtimes/qoder";
 import { Badge } from "@multica/ui/components/ui/badge";
+import { Progress } from "@multica/ui/components/ui/progress";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -284,6 +285,7 @@ export function RuntimesPage({
   const listLoading = isAuthLoading || runtimesLoading || profilesLoading || !!identityLoading;
 
   const isDesktop = hasLocalMachine === true;
+  const isWeb = !isDesktop && !isDesktopShell();
   const qoder = qoderConnection ?? null;
   const qoderHref = paths.runtimeDetail(QODER_RUNTIME_LOCATOR);
   // Qoder's runtime registers like a machine, but it is listed once, as a
@@ -365,7 +367,7 @@ export function RuntimesPage({
     onQoder: openQoder,
   };
 
-  const showSlots = visibleMachines.some((machine) => machineSlotsRuntime(machine.runtimes));
+  const showSlots = isWeb || visibleMachines.some((machine) => machineSlotsRuntime(machine.runtimes));
   const columns = useMemo<CollectionColumn<RuntimeRow>[]>(
     () => [
       {
@@ -374,6 +376,7 @@ export function RuntimesPage({
         cell: (row) => (
           <RuntimeNameCell
             row={row}
+            isWeb={isWeb}
             currentUserId={currentUserId ?? null}
             members={members}
             onToggle={() => setExpanded((current) => current === row.id ? null : row.id)}
@@ -383,7 +386,7 @@ export function RuntimesPage({
       },
       {
         key: "harness",
-        header: t(($) => $.page.columns.harness),
+        header: isWeb ? t(($) => $.page.columns.clis) : t(($) => $.page.columns.harness),
         width: 112,
         cell: (row) =>
           row.kind === "machine" ? (
@@ -414,22 +417,30 @@ export function RuntimesPage({
               ? <CollectionEmptyValue />
               : null,
       },
-      {
+      ...(isWeb ? (["running", "queued"] as const).map((key) => ({
+        key,
+        header: t(($) => $.page.columns[key]),
+        width: 72,
+        cell: (row: RuntimeRow) => row.kind === "machine"
+          ? (key === "running" ? row.machine.runningCount : row.machine.queuedCount)
+          : row.kind === "qoder" && row.connection.configured
+            ? (key === "running" ? row.connection.activeRuns : row.connection.queuedRuns) : null,
+      })) : [{
         key: "workload",
         header: t(($) => $.page.columns.workload),
         width: 112,
-        cell: (row) => <RuntimeWorkloadCell row={row} />,
-      },
+        cell: (row: RuntimeRow) => <RuntimeWorkloadCell row={row} />,
+      }]),
       ...(showSlots
         ? [
             {
               key: "slots",
-              header: t(($) => $.list.col_slots),
+              header: isWeb ? t(($) => $.page.columns.slots) : t(($) => $.list.col_slots),
               width: 128,
               cell: (row: RuntimeRow) => {
                 if (row.kind === "qoder") return <CollectionEmptyValue />;
                 if (row.kind !== "machine") return null;
-                if (row.daemons) return <span className="font-mono">{combinedSlots(row.daemons)}</span>;
+                if (row.daemons) return <SlotsSummary daemons={row.daemons} />;
                 const runtime = machineSlotsRuntime(row.machine.runtimes);
                 return runtime ? <DaemonSlotsCell runtime={runtime} /> : <CollectionEmptyValue />;
               },
@@ -439,12 +450,12 @@ export function RuntimesPage({
       {
         key: "status",
         header: t(($) => $.page.columns.status),
-        width: 120,
+        width: isWeb ? 100 : 120,
         core: true,
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
     ],
-    [t, currentUserId, members, bootstrapping, showSlots],
+    [t, currentUserId, members, bootstrapping, showSlots, isWeb],
   );
 
   const machineRow = (machine: RuntimeMachine): Extract<RuntimeRow, { kind: "machine" }> => ({
@@ -522,7 +533,9 @@ export function RuntimesPage({
         {
           key: "machines",
           label: t(($) => $.page.groups.machines.title),
-          count: machineList.length,
+          count: isWeb ? <>{machineList.length} · {t(($) => $.page.groups.machines.daemons, {
+            count: new Set(machineList.flatMap((machine) => machine.runtimes.map(runtimeMachineId))).size,
+          })}</> : machineList.length,
           rows: machineRows,
         },
         {
@@ -555,7 +568,9 @@ export function RuntimesPage({
             }))}
           />
         }
-        actions={<AddRuntimeMenu {...addMenuProps} />}
+        actions={<AddRuntimeMenu {...addMenuProps} trigger={isWeb ? (
+          <Button size="sm" variant="outline"><Plus aria-hidden="true" />{t(($) => $.page.add_machine)}</Button>
+        ) : undefined} />}
       />
 
       {showIntro ? (
@@ -779,21 +794,27 @@ function daemonLocator(machine: RuntimeMachine) {
   return machine.id.startsWith("host:") && first ? runtimeMachineId(first) : machine.id;
 }
 
-function combinedSlots(daemons: RuntimeMachine[]) {
+function SlotsSummary({ daemons }: { daemons: RuntimeMachine[] }) {
   const reports = daemons.flatMap((daemon) => machineSlotsRuntime(daemon.runtimes)?.daemon_slots ?? []);
   const active = reports.reduce((sum, slot) => sum + slot.active, 0);
   const max = reports.reduce((sum, slot) => sum + slot.max, 0);
-  return reports.length ? `${active} / ${max}` : null;
+  if (!reports.length) return <CollectionEmptyValue />;
+  return <span className="grid gap-1 font-mono">
+    <span>{active} / {max}</span>
+    {max > 0 && <Progress aria-hidden="true" value={Math.min(active, max)} max={max} />}
+  </span>;
 }
 
 function RuntimeNameCell({
   row,
+  isWeb,
   currentUserId,
   members,
   onConnectQoder,
   onToggle,
 }: {
   row: RuntimeRow;
+  isWeb: boolean;
   currentUserId: string | null;
   members: MemberWithUser[];
   onConnectQoder: () => void;
@@ -829,18 +850,21 @@ function RuntimeNameCell({
           ) : <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
           title={
             <span className="flex min-w-0 flex-col leading-4">
-              <span className={cn("flex min-w-0 gap-x-2", row.daemon ? "flex-col @2xl:flex-row" : "items-center")}>
+              <span className={cn("flex min-w-0 gap-x-2", row.daemon ? "flex-col" : "items-center")}>
                 <span className={row.daemon ? "whitespace-normal @2xl:truncate" : "truncate"}>{title}</span>
-                <span className="truncate font-normal text-muted-foreground">{description}</span>
+                <span className={cn("font-normal text-muted-foreground", row.daemon ? "whitespace-normal wrap-anywhere" : "truncate")}>{description}</span>
               </span>
-              <SandboxReadings scope="machine" compact explainUnknown={!isDesktopShell()}
+              <SandboxReadings scope="machine" compact explainUnknown={isWeb}
                 entries={machine.runtimes.map((runtime) => ({ runtime }))} />
-              {!isDesktopShell() && (
-                <span className="flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground @2xl:hidden">
-                  <ProviderIconStack providers={machine.providerNames} />
-                  <span className="font-mono">{combinedSlots(row.daemons ?? [machine])}</span>
+              {isWeb && (
+                <span className="flex flex-wrap gap-x-2 gap-y-1 text-caption text-muted-foreground @2xl:hidden">
+                  <span className="flex w-full flex-wrap items-center gap-1">{t(($) => $.page.columns.clis)}
+                    <ProviderIconStack providers={machine.providerNames} />
+                  </span>
                   <span>{t(($) => $.page.columns.agents)} {row.agentCount}</span>
-                  <WorkloadText running={machine.runningCount} queued={machine.queuedCount} />
+                  <span>{t(($) => $.page.columns.running)} {machine.runningCount}</span>
+                  <span>{t(($) => $.page.columns.queued)} {machine.queuedCount}</span>
+                  <span className="w-full">{t(($) => $.page.columns.slots)} <SlotsSummary daemons={row.daemons ?? [machine]} /></span>
                 </span>
               )}
             </span>
@@ -953,7 +977,7 @@ function RuntimeRowMenu({
   const dialogTitle = row.daemon && first ? daemonLabel(first) : machine.title;
   return (
     <>
-      <CollectionRowMenu label={t(($) => $.list.row_actions_aria)}>
+      <CollectionRowMenu label={t(($) => $.list.row_actions_aria)} triggerClassName={row.daemon ? "opacity-100" : undefined}>
         <DropdownMenuItem
           onClick={() =>
             intentNavigate(paths.runtimeDetail(locator), "foreground-tab", machine.title)
@@ -1065,16 +1089,11 @@ function RuntimeStatusCell({
         );
       }
       const online = machine.health === "online";
-      const offline = row.daemons?.filter((daemon) => daemon.health !== "online") ?? [];
-      const paused = row.daemons?.filter((daemon) => daemon.runtimes.some((runtime) => runtime.paused_at)).length ?? 0;
-      if (offline.length || paused) {
-        return <span className="flex flex-col text-warning">
-          {offline.length > 0 && <span title={offline.map((daemon) => daemon.title).join(", ")}>{t(($) => $.sandbox.offline_daemons, { count: offline.length })}</span>}
-          {paused > 0 && <span>{t(($) => $.sandbox.paused_daemons, { count: paused })}</span>}
-        </span>;
+      if (row.daemons?.some((daemon) => daemon.health !== "online" || daemon.paused)) {
+        return <DaemonWarnings daemons={row.daemons} />;
       }
       const label = (
-        <span className={cn("truncate", online && "text-foreground")}>
+        <span className={cn(machine.paused ? "whitespace-normal" : "truncate", online && "text-foreground")}>
           {healthLabel(machine.health)}
           {!online && machine.lastSeenAt ? ` · ${timeAgo(machine.lastSeenAt)}` : ""}
           {machine.paused ? ` · ${t(($) => $.machine.pause.badge)}` : ""}

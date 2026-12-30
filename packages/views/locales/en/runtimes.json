@@ -2,11 +2,14 @@
   "sandbox": {
     "daemon_sandbox": "Sandbox",
     "daemon_maintenance": "Ngoài sandbox · SysAdminus",
-    "unknown_recovery": "No current sandbox report. Check the daemon.",
-    "offline_daemons": "{{count}} offline",
+    "unknown_recovery": "No current sandbox report. Check the daemon version and sandbox setup.",
     "paused_daemons": "{{count}} paused",
     "show_daemons": "Show daemons for {{name}}",
     "close": "Close",
+    "daemon_actions": "Daemon actions",
+    "offline_named": "Offline · {{names}}",
+    "setup_unconfirmed": "Sandbox setup unconfirmed. Check rc-run on the machine.",
+    "hermes_no_report": "Hermes does not report sandbox status. Check it on the machine.",
     "daemon_actions": "Daemon actions",
 
     "on": "Sandbox on",
@@ -22,6 +25,7 @@
     "recovery": "Pause new runs and set sandbox = \"on\" in rc-run.toml on this machine."
   },
   "page": {
+    "add_machine": "Add machine",
     "title": "Runtimes",
     "scope_mine": "Mine",
     "scope_all": "All",
@@ -52,6 +56,10 @@
       "qoder_manage_hint": "Connected · manage connection"
     },
     "columns": {
+      "clis": "CLIs",
+      "running": "Running",
+      "queued": "Queued",
+      "slots": "Slots",
       "name": "Name",
       "harness": "CLI",
       "agents": "Agents",
@@ -60,6 +68,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "{{count}} daemons",
         "title": "Machines"
       },
       "cloud": {

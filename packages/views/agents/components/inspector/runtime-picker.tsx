@@ -21,6 +21,7 @@ import { SandboxReadings, useDaemonLabel } from "../../../runtimes/components/sa
 import { ProviderLogo } from "../../../runtimes/components/provider-logo";
 import {
   buildRuntimeMachines,
+  runtimeMachineId,
   runtimeRowLabel,
   type RuntimeMachine,
 } from "../../../runtimes/components/runtime-machines";
@@ -237,18 +238,17 @@ export function RuntimePicker({
 
   const onlineCountLabel = (machine: RuntimeMachine) => (
     <>
-      {t(($) => $.create_dialog.runtime_group_online, {
+      {t(($) => machine.id.startsWith("host:") ? $.create_dialog.host_runtime_group_online : $.create_dialog.runtime_group_online, {
         online: machine.onlineCount,
         total: machine.runtimes.length,
       })}
       {machine.id.startsWith("host:") && (
-        <span className="block max-w-32">
-          <SandboxReadings
-            scope="machine"
-            compact
-            explainUnknown
-            entries={machine.runtimes.map((runtime) => ({ runtime }))}
-          />
+        <span className="block max-w-44 whitespace-normal">
+          {new Set(machine.runtimes.map(runtimeMachineId)).size > 1 && (
+            <span>{[...new Set(machine.runtimes.map((runtime) => daemonLabel(runtime)))].join(" · ")}</span>
+          )}
+          <SandboxReadings scope="machine" compact explainUnknown
+            entries={machine.runtimes.map((runtime) => ({ runtime }))} />
         </span>
       )}
     </>
@@ -264,6 +264,7 @@ export function RuntimePicker({
           : "w-auto min-w-[18rem] max-w-md"
       }
       align="start"
+      listMaxHeight={!isDesktopShell() ? "max-h-96" : undefined}
       tooltip={triggerTitle}
       triggerRender={
         <button
@@ -376,6 +377,7 @@ export function RuntimePicker({
           const locked = isDisabled(rt);
           const label = runtimeRowLabel(rt, drilled.title);
           const showSandbox = drilled.id.startsWith("host:");
+          const hasDaemonChoices = drilled.runtimes.some((runtime) => runtimeMachineId(runtime) !== runtimeMachineId(rt));
           const tooltip = [
             label,
             owner ? t(($) => $.pickers.runtime_owned_by, { name: owner.name }) : null,
@@ -400,8 +402,8 @@ export function RuntimePicker({
                 className="h-4 w-4 shrink-0"
               />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-body font-medium">
-                  {showSandbox ? `${daemonLabel(rt)} · ${label}` : label}
+                <span className="block text-body font-medium">
+                  {showSandbox && hasDaemonChoices ? `${daemonLabel(rt)} · ${label}` : label}
                 </span>
                 {showSandbox && <SandboxReadings scope="machine" compact explainUnknown entries={[{ runtime: rt }]} />}
               </span>

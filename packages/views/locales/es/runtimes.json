@@ -1,5 +1,15 @@
 {
   "sandbox": {
+    "daemon_sandbox": "Entorno aislado",
+    "daemon_maintenance": "Fuera del entorno aislado · SysAdminus",
+    "unknown_recovery": "No hay un informe reciente. Comprueba la versión del daemon y la configuración del entorno aislado.",
+    "paused_daemons": "{{count}} en pausa",
+    "show_daemons": "Mostrar los daemons de {{name}}",
+    "close": "Cerrar",
+    "daemon_actions": "Acciones del daemon",
+    "offline_named": "Sin conexión · {{names}}",
+    "setup_unconfirmed": "Configuración del entorno aislado sin confirmar. Comprueba rc-run en la máquina.",
+    "hermes_no_report": "Hermes no informa del estado del entorno aislado. Compruébalo en la máquina.",
     "on": "Entorno aislado activado",
     "off": "Entorno aislado desactivado",
     "inside": "Dentro del entorno aislado",
@@ -13,6 +23,7 @@
     "recovery": "Pausa las nuevas ejecuciones y establece sandbox = \"on\" en el archivo rc-run.toml de este equipo."
   },
   "page": {
+    "add_machine": "Añadir máquina",
     "title": "Runtimes",
     "scope_mine": "Míos",
     "scope_all": "Todos",
@@ -43,6 +54,10 @@
       "qoder_manage_hint": "Conectado · gestionar la conexión"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "En ejecución",
+      "queued": "En cola",
+      "slots": "Plazas",
       "name": "Nombre",
       "harness": "CLI",
       "agents": "Agentes",
@@ -51,6 +66,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "{{count}} daemons",
         "title": "Máquinas"
       },
       "cloud": {
@@ -461,6 +477,7 @@
     "backup_count": "+{{count}} como respaldo"
   },
   "profiles": {
+    "close": "Cerrar",
     "cta": "Añadir runtime",
     "add_custom": "Añadir runtime personalizado",
     "this_machine": "esta máquina",
@@ -470,7 +487,6 @@
     "dialog_description": "Cada runtime personalizado pertenece a una sola máquina.",
     "create_dialog_description": "Solo {{machine}} registrará este comando personalizado.",
     "learn_more": "Ver guía de configuración",
-    "close": "Cerrar",
     "add_new": "Runtime personalizado nuevo",
     "list_title": "Runtimes base",
     "custom_section_title": "Runtimes personalizados ({{count}})",

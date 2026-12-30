@@ -30,7 +30,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { isDesktopShell } from "../../../platform/local-directory";
-import { useDaemonLabel } from "../../../runtimes/components/sandbox-reading";
+import { buildRuntimeMachines } from "../../../runtimes/components/runtime-machines";
+import { DaemonWarnings, useDaemonLabel } from "../../../runtimes/components/sandbox-reading";
 import { HelpPopover } from "../../../common/help-popover";
 import { useT } from "../../../i18n";
 import {
@@ -94,9 +95,13 @@ export function RuntimeOrderTab({
     entry.runtime_id === agent.runtime_id && entry.keep_settings !== false ? { ...entry, ...agentRuntimeSettings(agent) } : entry,
   );
   // Positions belong to the saved list, including when another host separates two daemons.
-  const groups = Map.groupBy(entries.map((entry, index) => ({ entry, index })), ({ entry }) => {
+  const groups = new Map<string, { entry: RuntimeOrderEntry; index: number }[]>();
+  entries.forEach((entry, index) => {
     const id = names.get(entry.runtime_id)?.machineId;
-    return id?.startsWith("host:") ? id : entry.runtime_id;
+    const key = id?.startsWith("host:") ? id : entry.runtime_id;
+    const group = groups.get(key) ?? [];
+    group.push({ entry, index });
+    groups.set(key, group);
   });
   const listed = new Set(entries.map((entry) => entry.runtime_id));
   const addable = runtimes.filter((r) => !listed.has(r.id) && r.provider !== "qoder_cloud");
@@ -154,7 +159,12 @@ export function RuntimeOrderTab({
               {Array.from(groups, ([key, group]) => (
                 <div key={key}>
                   {key.startsWith("host:") && (
-                    <h3 className="px-4 pt-2 text-caption font-medium">{names.get(group[0]!.entry.runtime_id)?.short}</h3>
+                    <div className="px-4 pt-2 text-caption">
+                      <h3 className="font-medium">{names.get(group[0]!.entry.runtime_id)?.short}</h3>
+                      <DaemonWarnings daemons={buildRuntimeMachines(
+                        runtimes.filter((runtime) => names.get(runtime.id)?.machineId === key), { now: Date.now() },
+                      )} />
+                    </div>
                   )}
                   {group.map(({ entry, index }) => (
                     <RuntimeOrderRow
@@ -164,7 +174,7 @@ export function RuntimeOrderTab({
                       label={labelOf(entry.runtime_id)}
                       {...(runtimeRow(names, entry.runtime_id) ?? { title: labelOf(entry.runtime_id), detail: null })}
                       runtime={key.startsWith("host:") ? names.get(entry.runtime_id)?.runtime : undefined}
-                      daemonLabel={key.startsWith("host:") ? daemonLabel(names.get(entry.runtime_id)!.runtime) : undefined}
+                      daemonLabel={key.startsWith("host:") ? daemonLabel(names.get(entry.runtime_id)!.runtime, group.length === 1 ? names.get(entry.runtime_id)?.short : undefined) : undefined}
                       onMoveUp={index > 0 ? () => setDraft(arrayMove(entries, index, index - 1)) : undefined}
                       onMoveDown={index < entries.length - 1 ? () => setDraft(arrayMove(entries, index, index + 1)) : undefined}
                       current={entry.runtime_id === agent.runtime_id}

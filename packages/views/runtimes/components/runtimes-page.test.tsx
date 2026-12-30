@@ -247,8 +247,8 @@ describe("RuntimesPage", () => {
         makeRuntime({
           id: "rt-neighbor",
           daemon_id: "daemon-neighbor",
-          name: "Claude (congvc-x99-spare)",
-          metadata: { host_id: "fixture-host-x99-spare", host_name: "X99 Spare" },
+          name: "Claude (X99 Spare)",
+          metadata: { host_id: "fixture-host-x99-spare" },
           daemon_slots: { max: 4, active: 1 },
         }),
       ],
@@ -260,9 +260,10 @@ describe("RuntimesPage", () => {
     expect(hostRows).toHaveLength(2);
     const primary = screen.getByText("X99").closest<HTMLElement>('[role="row"], tr')!;
     expect(within(primary).getAllByText("7 / 13")[0]).toBeInTheDocument();
-    expect(within(primary).getByText(/offline/i)).toBeInTheDocument();
-    expect(within(primary).getByText("2", { selector: '[role="gridcell"]' })).toBeInTheDocument();
-    expect(within(primary).getAllByText(/1 running.*1 queued/i)[0]).toBeInTheDocument();
+    expect(within(primary).getByText("Offline · Ngoài sandbox · SysAdminus")).toBeInTheDocument();
+    expect(within(primary).getAllByText("2", { selector: '[role="gridcell"]' })).toHaveLength(1);
+    expect(within(primary).getByText("Running 1")).toBeInTheDocument();
+    expect(within(primary).getByText("Queued 1")).toBeInTheDocument();
     expect(within(primary).getByText("1 paused")).toBeInTheDocument();
     expect(screen.queryByText("Ngoài sandbox · SysAdminus")).toBeNull();
     const disclosure = within(primary).getByRole("button", { name: "Show daemons for X99" });
@@ -275,6 +276,30 @@ describe("RuntimesPage", () => {
     expect(daemon).not.toBeInTheDocument();
     const spare = screen.getByText("X99 Spare").closest<HTMLElement>('[role="row"], tr')!;
     expect(within(spare).getAllByText("1 / 4")[0]).toBeInTheDocument();
+  });
+
+  it("uses the saved name for a single-daemon physical machine", () => {
+    renderPage({ runtimes: [makeRuntime({
+      name: "Claude (congvc-e5-congvc2)",
+      metadata: { host_id: "e5" },
+      custom_name: "Build box",
+    })] });
+    expect(screen.getByText("Build box")).toBeInTheDocument();
+  });
+
+  it("distinguishes an unconfirmed setup from a missing report and Hermes", () => {
+    renderPage({ runtimes: [
+      makeRuntime({ metadata: { host_id: "old", cli_version: "0.1.0" } }),
+      makeRuntime({ id: "mac", daemon_id: "mac", name: "Codex (Mac mini)", provider: "codex",
+        metadata: { host_id: "mac", sandbox: { state: "unknown", observed_at_ms: NOW } } }),
+      makeRuntime({ id: "c00", daemon_id: "c00", name: "Hermes (congvc-c00-rc-sysadminus)",
+        metadata: { host_id: "c00" }, provider: "hermes", paused_at: new Date(NOW).toISOString() }),
+    ] });
+    expect(screen.getByText("No current sandbox report. Check the daemon version and sandbox setup.")).toBeInTheDocument();
+    expect(screen.getByText("Sandbox setup unconfirmed. Check rc-run on the machine.")).toBeInTheDocument();
+    expect(screen.getByText("Hermes does not report sandbox status. Check it on the machine.")).toBeInTheDocument();
+    expect(screen.getByText(/Online · Paused/i)).toBeInTheDocument();
+    expect(screen.queryByText("Sandbox on")).toBeNull();
   });
 
   it("leaves daemon:register to realtime sync", () => {
@@ -316,23 +341,23 @@ describe("RuntimesPage", () => {
     expect(screen.queryByText("Machines")).not.toBeInTheDocument();
   });
 
-  it("keeps the top bar to one row of icon tools with a single icon add action", () => {
+  it("shows one labeled add action in the web header", () => {
     renderPage();
 
     const header = screen.getByRole("banner");
     expect(screen.getAllByRole("banner")).toHaveLength(1);
     expect(within(header).queryByText("Learn more →")).not.toBeInTheDocument();
     expect(within(header).queryByText("2")).not.toBeInTheDocument();
-    const add = within(header).getByRole("button", { name: "Add runtime" });
-    expect(add).not.toHaveTextContent("Add runtime");
+    const add = within(header).getByRole("button", { name: "Add machine" });
+    expect(add).toHaveTextContent("Add machine");
     expect(screen.queryByRole("button", { name: /^Offline/ })).not.toBeInTheDocument();
   });
 
-  it("lists every add option behind the + icon", async () => {
+  it("lists every add option behind Add machine", async () => {
     const user = userEvent.setup();
     renderPage({ connection: qoder({ configured: true, enabled: true, status: "online" }) });
 
-    await user.click(screen.getByRole("button", { name: "Add runtime" }));
+    await user.click(screen.getByRole("button", { name: "Add machine" }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("Machines")).toBeInTheDocument();
     expect(within(menu).getByText("This computer")).toBeInTheDocument();

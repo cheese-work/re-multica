@@ -1,5 +1,15 @@
 {
   "sandbox": {
+    "daemon_sandbox": "샌드박스",
+    "daemon_maintenance": "샌드박스 외부 · SysAdminus",
+    "unknown_recovery": "최근 보고가 없습니다. 데몬 버전과 샌드박스 설정을 확인하세요.",
+    "paused_daemons": "{{count}}개 일시 중지됨",
+    "show_daemons": "{{name}}의 데몬 표시",
+    "close": "닫기",
+    "daemon_actions": "데몬 작업",
+    "offline_named": "오프라인 · {{names}}",
+    "setup_unconfirmed": "샌드박스 설정이 확인되지 않았습니다. 머신에서 rc-run을 확인하세요.",
+    "hermes_no_report": "Hermes는 샌드박스 상태를 보고하지 않습니다. 머신에서 확인하세요.",
     "on": "샌드박스 켜짐",
     "off": "샌드박스 꺼짐",
     "inside": "샌드박스 내부",
@@ -13,6 +23,7 @@
     "recovery": "새 실행을 일시 중지하고 이 머신의 rc-run.toml에 sandbox = \"on\"을 설정하세요."
   },
   "page": {
+    "add_machine": "머신 추가",
     "title": "런타임",
     "scope_mine": "내 것",
     "scope_all": "전체",
@@ -43,6 +54,10 @@
       "qoder_manage_hint": "연결됨 · 연결 관리"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "실행 중",
+      "queued": "대기 중",
+      "slots": "슬롯",
       "name": "이름",
       "harness": "CLI",
       "agents": "에이전트",
@@ -51,6 +66,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "데몬 {{count}}개",
         "title": "머신"
       },
       "cloud": {
@@ -451,6 +467,7 @@
     "backup_count": "+{{count}} 백업"
   },
   "profiles": {
+    "close": "닫기",
     "cta": "런타임 추가",
     "add_custom": "사용자 지정 런타임 추가",
     "this_machine": "이 기기",
@@ -460,7 +477,6 @@
     "dialog_description": "사용자 지정 런타임은 한 컴퓨터에만 속합니다.",
     "create_dialog_description": "이 사용자 지정 명령은 {{machine}}에서만 등록됩니다.",
     "learn_more": "설정 가이드 보기",
-    "close": "닫기",
     "add_new": "새 사용자 지정 런타임",
     "list_title": "기본 런타임",
     "custom_section_title": "사용자 지정 런타임({{count}})",
