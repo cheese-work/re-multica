@@ -6283,6 +6283,20 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/restore" });
   }
 
+  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map`, { headers: workspaceHeader(wsId), signal });
+    const base = z.object({ id: z.string().min(1), project_id: z.literal(id), workspace_id: z.literal(wsId), label: z.string().nullish() });
+    const schema = z.object({
+      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: z.null(), name: z.string(),
+      people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["person", "agent"]).default("person") })),
+      sources: z.array(z.discriminatedUnion("resource_type", [
+        base.extend({ resource_type: z.literal("github_repo"), resource_ref: z.object({ url: z.string().min(1) }) }),
+        base.extend({ resource_type: z.literal("local_directory"), resource_ref: z.object({ local_path: z.string().min(1), label: z.string().optional() }) }),
+      ])),
+    });
+    return parseWithFallback<z.infer<typeof schema> | null>(raw, schema.nullable().catch(null), null, { endpoint: "GET /api/projects/:id/access-map" });
+  }
+
   async getProjectMembers(id: string): Promise<ListProjectMembersResponse> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/members`);
     return parseWithFallback(raw, ListProjectMembersResponseSchema, { members: [], total: 0, manager_id: null }, {
