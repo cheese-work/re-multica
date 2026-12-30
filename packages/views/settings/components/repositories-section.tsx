@@ -69,6 +69,8 @@ import type {
   Workspace,
   WorkspaceRepo,
 } from "@multica/core/types";
+import { RepoProject } from "./repo-project";
+import { isDesktopShell } from "../../platform";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection } from "./settings-layout";
@@ -137,6 +139,7 @@ interface RepositoryDraft {
  */
 export function RepositoriesSection({ connection }: { connection: ReturnType<typeof useConnectGitHub> }) {
   const { t } = useT("settings");
+  const { t: modal } = useT("modals");
   const workspace = useCurrentWorkspace();
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
@@ -145,6 +148,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
   const canManageWorkspace = role === "owner" || role === "admin";
   const repositories = workspace?.repos ?? EMPTY_REPOSITORIES;
 
+  const [source, setSource] = useState<{ url: string; path: string } | null>(null);
   const [draft, setDraft] = useState<RepositoryDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [pendingRemovalURL, setPendingRemovalURL] = useState<string | null>(null);
@@ -516,7 +520,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
             return (
               <div
                 key={`${index}:${repository.url}`}
-                className="flex min-h-14 items-center gap-3 px-4 py-3"
+                className="flex min-h-14 flex-wrap items-center gap-3 px-4 py-3"
               >
                 <span
                   aria-hidden="true"
@@ -540,6 +544,11 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                     </p>
                   ) : null}
                 </div>
+                {!isDesktopShell() && identity && /^github\.com\/[\w-]+\/[\w.-]+$/.test(identity) && (
+                  <Button variant="outline" className="min-h-11 max-sm:order-last max-sm:w-full" onClick={() => setSource({ url: repository.url, path: identity.slice(11) })}>
+                    {modal($ => $.create_project.submit)}
+                  </Button>
+                )}
                 {canManageWorkspace ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger
@@ -584,6 +593,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         )}
       </SettingsCard>
 
+      {source && <RepoProject key={wsId} {...source} close={() => setSource(null)} />}
       <Dialog
         open={draft !== null}
         onOpenChange={(open) => {
