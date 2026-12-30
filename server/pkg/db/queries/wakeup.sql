@@ -371,6 +371,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -579,3 +580,28 @@ SELECT count(*) FROM agent_task_queue WHERE id=ANY(@ids::uuid[]) AND agent_id= @
 -- from the rule instead.
 UPDATE issue_wakeup SET parent_comment_id=NULL
 WHERE workspace_id= @workspace_id AND parent_comment_id=ANY(@comment_ids::uuid[]);
+
+-- name: ListArmedWakeupsForStrandedCheck :many
+-- System rules count while delivery is pending or a child is still open.
+SELECT w.* FROM issue_wakeup w
+WHERE w.workspace_id = @workspace_id AND w.issue_id = ANY(@issue_ids::uuid[])
+  AND w.enabled AND w.paused_reason IS NULL
+  AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
+      SELECT 1 FROM issue c
+      WHERE c.workspace_id = w.workspace_id AND c.parent_issue_id = w.issue_id
+        AND c.status NOT IN ('done', 'cancelled')
+        AND NOT EXISTS (
+            SELECT 1 FROM issue_status s
+            WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
+        )
+  )))
+ORDER BY (w.condition IS NOT NULL AND w.system_rule IS NULL), w.id;
+
+-- name: IssueWakeupHasCyberRefusal :one
+SELECT EXISTS (SELECT 1 FROM agent_task_queue
+WHERE status = 'failed' AND agent_id = @agent_id
+  AND (id IN (sqlc.narg(last_task)::uuid, sqlc.narg(source_task)::uuid)
+       OR (context->>'wakeup_id' = @wakeup_id::text AND context->>'wakeup_revision' = (@revision::bigint)::text))
+  AND (starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
+       OR error ILIKE '%this content was flagged for possible cybersecurity risk%'
+       OR error ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$));

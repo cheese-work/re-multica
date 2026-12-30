@@ -134,6 +134,53 @@ func TestAgentEnv_AgentOwnerMemberCanRevealAndUpdate(t *testing.T) {
 	}
 }
 
+func TestAgentEnvHistoryShowsOnlyTheLastRevealMetadata(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID, ownerID := agentEnvOwnerFixture(t, "env-audit-history", "env-audit-history@multica.test")
+	otherID := createPermissionTestMember(t, "env-audit-other@multica.test")
+	getDetail := func(userID string) *agentEnvAccess {
+		t.Helper()
+		req := withURLParam(newRequestAs(userID, http.MethodGet, "/api/agents/"+agentID, nil), "id", agentID)
+		w := httptest.NewRecorder()
+		testHandler.GetAgent(w, req)
+		var body struct {
+			Access *agentEnvAccess `json:"env_access"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Access == nil {
+			t.Fatalf("expected agent details with env access, got status %d", w.Code)
+		}
+		if strings.Contains(w.Body.String(), "secret-value") {
+			t.Fatal("agent details carried an environment value")
+		}
+		return body.Access
+	}
+	if access := getDetail(ownerID); !access.CanReveal || access.LastReveal != nil {
+		t.Fatal("expected an empty reveal history for the agent owner")
+	}
+	req := withURLParam(newRequestAs(ownerID, http.MethodGet, "/api/agents/"+agentID+"/env", nil), "id", agentID)
+	w := httptest.NewRecorder()
+	testHandler.GetAgentEnv(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reveal: got status %d", w.Code)
+	}
+	history := getDetail(ownerID).LastReveal
+	if history == nil || strings.Join(history.Keys, ",") != "API_KEY" || history.ActorName == "" || history.CreatedAt == "" {
+		t.Fatal("expected the reveal's actor, time and key name")
+	}
+	if access := getDetail(otherID); access.CanReveal || access.LastReveal != nil {
+		t.Fatal("a workspace member received another owner's reveal metadata")
+	}
+	var reveals int
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT count(*) FROM activity_log WHERE workspace_id = $1
+		  AND action = 'agent_env_revealed' AND details->>'agent_id' = $2
+	`, testWorkspaceID, agentID).Scan(&reveals); err != nil || reveals != 1 {
+		t.Fatalf("expected one intentional reveal, got %d (%v)", reveals, err)
+	}
+}
+
 // TestAgentEnv_UnrelatedMemberForbidden keeps the blast radius of
 // MUL-5438 at exactly one agent: ownership, not membership, is what
 // opens the endpoint. A member who owns some other agent still gets 403

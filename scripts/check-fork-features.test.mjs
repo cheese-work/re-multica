@@ -205,7 +205,9 @@ test("the PR check requires a real ledger entry for a product feature", (t) => {
     assert.match(result.stderr, /needs a fork ledger entry/);
   }
   for (const body of ["Fork-Feature: S0", "Fork-Feature: `existing`\r\n"]) {
-    const result = prCheck(r, title, body);
+    assert.match(prCheck(r, title, body).stderr, /Add this standalone PR description line: Upstream checked:/);
+    const receipt = "Upstream checked: " + "a".repeat(40) + " 2026-12-29; nearest: none (searched: workflow); lacks: automatic dispatch";
+    const result = prCheck(r, title, body.trimEnd() + "\n" + receipt);
     assert.equal(result.status, 0, result.stderr);
   }
   assert.equal(prCheck(r, "fix(server): repair behavior", null).status, 0);

@@ -654,6 +654,18 @@ func (h *Handler) ListLabelsForSkill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.canReadSkillSetup(r, skill.WorkspaceID) {
+		writeSkillAccessDenied(w)
+		return
+	}
+	h.writeSkillLabels(w, r, skill, true)
+}
+
+func (h *Handler) writeSkillLabels(w http.ResponseWriter, r *http.Request, skill db.Skill, canRead bool) {
+	if !canRead {
+		writeJSON(w, http.StatusOK, map[string]any{"labels": []LabelResponse{}})
+		return
+	}
 	labels, err := h.Queries.ListLabelsBySkill(r.Context(), db.ListLabelsBySkillParams{
 		SkillID: skill.ID, WorkspaceID: skill.WorkspaceID,
 	})
@@ -690,7 +702,7 @@ func (h *Handler) AttachLabelToSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publish(protocol.EventLabelUpdated, uuidToString(skill.WorkspaceID), "member", requestUserID(r), map[string]any{"label": labelToResponse(label)})
-	h.ListLabelsForSkill(w, r)
+	h.writeSkillLabels(w, r, skill, h.canReadSkillSetup(r, skill.WorkspaceID))
 }
 
 func (h *Handler) DetachLabelFromSkill(w http.ResponseWriter, r *http.Request) {
@@ -709,5 +721,5 @@ func (h *Handler) DetachLabelFromSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publish(protocol.EventLabelUpdated, uuidToString(skill.WorkspaceID), "member", requestUserID(r), map[string]any{"label_id": uuidToString(labelID), "resource_type": "skill"})
-	h.ListLabelsForSkill(w, r)
+	h.writeSkillLabels(w, r, skill, h.canReadSkillSetup(r, skill.WorkspaceID))
 }

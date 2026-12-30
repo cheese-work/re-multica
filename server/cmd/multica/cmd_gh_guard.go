@@ -75,6 +75,9 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 		return 0, err
 	}
 	if getenv(agent.ManagedGHProxyEnv) != "1" {
+		if err := checkGHAppScope(args, getenv); err != nil {
+			return 0, err
+		}
 		if err := checkGHReady(args, getenv, ghReadyReader(gh, nil, nil)); err != nil {
 			return 0, err
 		}
@@ -196,7 +199,10 @@ func checkManagedGH(args []string, getenv func(string) string) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	return checkGHRules(args, getenv)
+	if err := checkGHRules(args, getenv); err != nil {
+		return err
+	}
+	return checkGHAppScope(args, getenv)
 }
 
 // runGHRelayHelper is the warm gh relay (`multica __multica-gh-relay <gh>
@@ -298,7 +304,13 @@ func tevoPRDestination(c prtitle.Call, getenv func(string) string) bool {
 	if host != "" && !strings.EqualFold(host, "github.com") && strings.Count(repo, "/") == 1 && !strings.Contains(repo, ":") {
 		return false
 	}
-	return strings.HasPrefix(normalizeGHRepoSpec(repo), "https://github.com/tevo-studio/")
+	spec := normalizeGHRepoSpec(repo)
+	if spec == "" {
+		if host, name := upstreampr.Split(repo); host == "github.com" {
+			spec = normalizeGHRepoSpec(name)
+		}
+	}
+	return strings.HasPrefix(spec, "https://github.com/tevo-studio/")
 }
 
 var tevoTrackingKey = regexp.MustCompile(`(?i)\b(?:RC|MUL|CHE)-[0-9]+\b`)

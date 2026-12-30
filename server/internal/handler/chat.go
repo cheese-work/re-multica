@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -397,6 +398,9 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 	if session.IsProjectMain && session.ProjectID.Valid &&
 		!h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "chat session not found") {
 		return db.ChatSession{}, false
+	}
+	if !session.IsProjectMain || !session.ProjectID.Valid {
+		h.observeRunRoom(r, workspaceID, session.ProjectID)
 	}
 	return session, true
 }
@@ -1064,13 +1068,15 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.ChatSendMode)
 	}
 	if err != nil {
-		switch {
+		switch reason, _ := service.AdmissionReason(err); {
 		case errors.Is(err, service.ErrChatSubmissionConflict):
 			h.writeChatSubmissionError(w, err)
 		case submissionID.Valid && errors.Is(err, service.ErrChatSessionNotFound):
 			writeError(w, http.StatusNotFound, "chat session not found")
 		case errors.Is(err, service.ErrQuotedMessageUnavailable):
 			writeErrorCode(w, http.StatusConflict, "quoted_message_unavailable", service.ErrQuotedMessageUnavailable.Error())
+		case reason == dispatch.ReasonWorkspaceStopped:
+			writeErrorCode(w, http.StatusConflict, string(reason), "workspace Stop is on")
 		case errors.Is(err, service.ErrChatSessionArchived):
 			writeError(w, http.StatusConflict, "chat session is archived")
 		case errors.Is(err, service.ErrChatSessionAgentChanged):
@@ -2506,6 +2512,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	resp := CancelTaskByUserResponse{
 		AgentTaskResponse: taskToResponse(cancelled.Task, workspaceID),
 	}
+	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp.AgentTaskResponse)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.AgentTaskResponse.Attribution})
 	if cancelled.CancelledChatMessage != nil {
 		h.deleteS3Objects(r.Context(), cancelled.CancelledChatMessage.DeletedAttachmentURLs)

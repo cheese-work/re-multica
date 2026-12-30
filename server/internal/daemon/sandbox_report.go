@@ -10,9 +10,35 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// rc-run loads the configuration next to the wrapper at each start. A
-// recognized shim with an unreadable configuration has an unknown state.
-func readSandboxState(path, provider string) (state string, plainCLI bool) {
+// hostCommandsRestricted uses daemon-owned launcher configuration. The
+// restriction also covers rc-run while its sandbox setting is being changed.
+func hostCommandsRestricted(agents map[string]AgentEntry) bool {
+	if os.Getenv("MULTICA_DAEMON_BLOCK_HOST_COMMANDS") == "true" {
+		return true
+	}
+	for provider, agent := range agents {
+		if rcRunPath(agent.Path, provider) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// rcRunPath resolves one of the shipped rc-run entrypoints to its wrapper.
+func rcRunPath(path, provider string) string {
+	wrapper, _ := inspectLauncher(path, provider)
+	return wrapper
+}
+
+// Keep broken rc-run shims distinct from plain CLIs on maintenance hosts.
+func inspectLauncher(path, provider string) (wrapper string, plainCLI bool) {
+	switch provider {
+	case "antigravity":
+		provider = "agy"
+	case "agy", "claude", "codex":
+	default:
+		return "", false
+	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", false
@@ -31,9 +57,17 @@ func readSandboxState(path, provider string) (state string, plainCLI bool) {
 	if !bytes.Contains(shim, []byte("exec \"$(dirname \"$0\")/../rc-run\" "+provider+" \"$@\"\n")) {
 		return "", !bytes.Contains(shim, []byte("../rc-run"))
 	}
-	wrapper, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), "..", "rc-run"))
+	wrapper, err = filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), "..", "rc-run"))
 	if err != nil {
 		return "", false
+	}
+	return wrapper, false
+}
+
+func readSandboxState(path, provider string) (state string, plainCLI bool) {
+	wrapper, plainCLI := inspectLauncher(path, provider)
+	if wrapper == "" {
+		return "", plainCLI
 	}
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(wrapper), "rc-run.toml"))
 	var config struct {
@@ -46,15 +80,10 @@ func readSandboxState(path, provider string) (state string, plainCLI bool) {
 }
 
 func (d *Daemon) sandboxReport(provider string) *protocol.SandboxReport {
-	shimProvider := provider
-	switch provider {
-	case "claude", "codex":
-	case "antigravity":
-		shimProvider = "agy"
-	default:
+	if provider != "claude" && provider != "codex" && provider != "antigravity" && provider != "agy" {
 		return nil
 	}
-	state, plainCLI := readSandboxState(d.agents()[provider].Path, shimProvider)
+	state, plainCLI := readSandboxState(d.agents()[provider].Path, provider)
 	maintenance := os.Getenv("MULTICA_SANDBOX_PURPOSE") == "host_maintenance"
 	if plainCLI && maintenance {
 		state = "off"

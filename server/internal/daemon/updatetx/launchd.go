@@ -24,6 +24,7 @@ type Launchd struct {
 	Label, Plist  string // the job and the file it is loaded from
 	Health        string // the daemon's /health URL
 	Journal, Live string
+	ControlDir    string
 	Guard         string // if set, the only executable the job may guard with
 }
 
@@ -115,6 +116,21 @@ func (l Launchd) Preflight(ctx context.Context) error {
 		return fmt.Errorf("update: %s is not loaded from %s", l.Label, l.Plist)
 	}
 	return checkDaemon(ctx, l.Health, l.Journal, l.Label, pid)
+}
+
+func (l Launchd) Drain(ctx context.Context, id string) error {
+	_, pid, loaded, err := l.job(ctx)
+	if err != nil || !loaded {
+		return fmt.Errorf("update: launchd job unavailable: %w", err)
+	}
+	if err := drainDaemon(ctx, l.Health, strconv.Itoa(pid), id, l.ControlDir); err != nil {
+		return err
+	}
+	_, current, loaded, err := l.job(ctx)
+	if err != nil || !loaded || current != pid {
+		return fmt.Errorf("update: launchd daemon changed during drain: %w", err)
+	}
+	return nil
 }
 
 // groups returns pid's process group and any an unproven stop left behind, and

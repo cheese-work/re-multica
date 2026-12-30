@@ -58,6 +58,10 @@ func TestSandboxReportAntigravityUsesAgyShim(t *testing.T) {
 	}
 
 	d := &Daemon{cfg: Config{Agents: map[string]AgentEntry{"antigravity": {Path: shim}}}}
+	t.Setenv("MULTICA_DAEMON_BLOCK_HOST_COMMANDS", "")
+	if !hostCommandsRestricted(d.agents()) {
+		t.Error("Antigravity rc-run must restrict host commands")
+	}
 	reports := d.registerSandboxReports([]map[string]string{{"type": "antigravity"}})
 	if report := reports["antigravity"]; report == nil || report.State != "on" || report.HostMaintenance {
 		t.Fatalf("Antigravity registration sandbox report = %+v, want on", report)

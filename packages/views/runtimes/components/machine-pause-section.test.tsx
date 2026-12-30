@@ -53,7 +53,7 @@ function run(patch: object = {}) {
   };
 }
 
-function renderSection(runtimes: AgentRuntime[], editableRuntimeId: string | null = "rt-1", agentOwner = "u-1") {
+function renderSection(runtimes: AgentRuntime[], editableRuntimeId: string | null = "rt-1", agentOwner = "u-1", daemon = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
   client.setQueryData(agentListOptions("ws-1").queryKey, [
     { id: "a-1", name: "Release writer", runtime_id: "rt-1", owner_id: agentOwner, model: "model-x", custom_args: ["--flag"] },
@@ -68,7 +68,7 @@ function renderSection(runtimes: AgentRuntime[], editableRuntimeId: string | nul
       <QueryClientProvider client={client}>
         <WorkspaceSlugProvider slug="acme">
           <NavigationProvider value={navigation}>
-            <MachinePauseSection wsId="ws-1" machineName="Studio" runtimes={runtimes} editableRuntimeId={editableRuntimeId} />
+            <MachinePauseSection wsId="ws-1" machineName="Studio" runtimes={runtimes} editableRuntimeId={editableRuntimeId} daemon={daemon} />
           </NavigationProvider>
         </WorkspaceSlugProvider>
       </QueryClientProvider>
@@ -84,6 +84,15 @@ describe("MachinePauseSection", () => {
     drainMachine.mockReset().mockResolvedValue(undefined);
     getAgentRuntimeOrder.mockReset().mockResolvedValue({ enabled: true, held: false, entries: [], last_move: null });
     updateAgentRuntimeOrder.mockReset().mockResolvedValue({ enabled: true, held: false, entries: [], last_move: null });
+  });
+
+  it("shows recovery and disables Pause for an offline daemon while keeping Drain available", async () => {
+    renderSection([runtime("rt-1", { status: "offline" })], "rt-1", "u-1", true);
+    expect(screen.getByText("Offline")).toBeInTheDocument();
+    expect(screen.getByText("Check the daemon process and its network connection.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: text.pause })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: drain.drain })).toBeEnabled();
+    expect(updateRuntime).not.toHaveBeenCalled();
   });
 
   it("states the effect of a drain and drains the machine in one click", async () => {

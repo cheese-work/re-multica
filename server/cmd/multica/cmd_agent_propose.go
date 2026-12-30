@@ -19,7 +19,7 @@ var agentProposeUpdateCmd = &cobra.Command{
 		"run's source comment or chat message and changes no setting. Omit a flag to keep " +
 		"the value, pass \"\" to clear model, thinking level or service tier, and " +
 		"--custom-args '[]' to clear arguments. Repeating the same proposal returns the " +
-		"saved one. The task-local MCP tool propose_agent_update takes the same fields.",
+		"saved one. To request a profile approval, pass both --description and --conversation-starters.",
 	Args: exactArgs(1),
 	RunE: runAgentProposeUpdate,
 }
@@ -35,6 +35,8 @@ func addAgentProposeUpdateFlags(cmd *cobra.Command) {
 	cmd.Flags().String("thinking-level", "", `Thinking level to use; "" clears it`)
 	cmd.Flags().String("service-tier", "", `Service tier to use; "" clears it`)
 	cmd.Flags().String("custom-args", "", "Custom arguments as a JSON array; only '[]' (clear) is accepted")
+	cmd.Flags().String("description", "", "Replacement agent description")
+	cmd.Flags().String("conversation-starters", "", "Replacement conversation starters as a JSON array; '[]' clears them")
 	cmd.Flags().String("reason", "", "Why the change is needed (required, at most 500 characters)")
 	cmd.Flags().String("request-key", "", "Idempotency key; defaults to a digest of the proposal")
 	cmd.Flags().String("output", "json", "Output format: json or table")
@@ -56,6 +58,20 @@ func runAgentProposeUpdate(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--custom-args must be a JSON array of strings, such as '[]'")
 		}
 		p.CustomArgs = &list
+	}
+	if cmd.Flags().Changed("description") || cmd.Flags().Changed("conversation-starters") {
+		if !cmd.Flags().Changed("description") || !cmd.Flags().Changed("conversation-starters") {
+			return fmt.Errorf("a profile proposal requires both --description and --conversation-starters")
+		}
+		description, _ := cmd.Flags().GetString("description")
+		raw, _ := cmd.Flags().GetString("conversation-starters")
+		starters, err := parseConversationStarters(raw)
+		if err != nil {
+			return err
+		}
+		p.Operation = cli.AgentProfileProposalOperation
+		p.Description = &description
+		p.ConversationStarters, _ = json.Marshal(starters)
 	}
 	p.Reason, _ = cmd.Flags().GetString("reason")
 	p.RequestKey, _ = cmd.Flags().GetString("request-key")

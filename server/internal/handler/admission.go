@@ -122,6 +122,8 @@ func (h *Handler) writeDispatchBlocked(w http.ResponseWriter, status int, code D
 // to show to a caller who is not allowed to know whether the target exists.
 func dispatchBlockedFallbackMessage(code DispatchReasonCode) string {
 	switch code {
+	case dispatch.ReasonProviderSafetyHold:
+		return "issue runs are held after a provider safety refusal"
 	case ReasonInvocationNotAllowed:
 		return "you don't have permission to use this target"
 	case ReasonTargetUnavailable:

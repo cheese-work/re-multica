@@ -201,3 +201,89 @@ func TestRESTMergeGateDoesNotJoinSnapshotRead(t *testing.T) {
 		}
 	})
 }
+
+func TestReviewDecisionGraphQLHeadroom(t *testing.T) {
+	reset := time.Now().Add(time.Hour)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/installations/1/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"test","permissions":{"statuses":"write"}}`)
+		case "/graphql":
+			hits.Add(1)
+			w.Header().Set("X-RateLimit-Resource", "graphql")
+			w.Header().Set("X-RateLimit-Limit", "5000")
+			w.Header().Set("X-RateLimit-Remaining", "499")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+			fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"headRefOid":"sha","reviewDecision":"APPROVED"}}}}`)
+		case "/repos/o/r/statuses/sha":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, "{}")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("GITHUB_API_HEADROOM_FLOOR", "")
+	c := newTestClient(t, srv.URL)
+	if got := fetchReviewDecision(t.Context(), c, 1, "o", "r", 1, "sha"); got == nil || *got != "APPROVED" {
+		t.Fatalf("initial GraphQL decision = %v", got)
+	}
+	if got := fetchReviewDecision(t.Context(), c, 1, "o", "r", 1, "sha"); got != nil || hits.Load() != 1 {
+		t.Fatalf("below-floor GraphQL decision = %v, requests = %d", got, hits.Load())
+	}
+	if err := c.PostCommitStatus(t.Context(), 1, "/repos/o/r/statuses/sha", "success", "ci", "passed"); err != nil {
+		t.Fatalf("write below floor: %v", err)
+	}
+}
+
+func TestProxyReadQuotaBuckets(t *testing.T) {
+	t.Setenv("GITHUB_API_HEADROOM_FLOOR", "500")
+	now := time.Now()
+	reset := now.Add(time.Hour).Unix()
+	var probes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/installations/1/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"test"}`)
+		case "/rate_limit":
+			probes.Add(1)
+			fmt.Fprintf(w, `{"resources":{"core":{"limit":6000,"remaining":900,"reset":%d},"graphql":{"limit":5000,"remaining":400,"reset":%d}}}`, reset, reset)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+	c.now = func() time.Time { return now }
+	if wait := c.AdmitProxyRead(t.Context(), 1, "graphql"); wait <= 0 {
+		t.Fatal("cold GraphQL read was admitted below the floor")
+	}
+	if wait := c.AdmitProxyRead(t.Context(), 1, "core"); wait != 0 {
+		t.Fatalf("REST read was deferred for %s with core quota above its floor", wait)
+	}
+	c.CountRepoGrant(1)
+	core, graphql, rows := c.QuotaStatus(t.Context(), []int64{1})
+	if probes.Load() != 1 || core[1].Remaining != 900 || core[1].Throttled || graphql[1].Remaining != 400 || !graphql[1].Throttled {
+		t.Fatalf("probes=%d core=%+v graphql=%+v", probes.Load(), core[1], graphql[1])
+	}
+	want := []CallerStat{
+		{Class: "broker repo grant", Network: 1},
+		{Class: "gh read core", Admitted: 1},
+		{Class: "gh read graphql", Shed: 1},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("callers = %+v, want %+v", rows, want)
+	}
+	for i := range want {
+		if rows[i] != want[i] {
+			t.Fatalf("caller = %+v, want %+v", rows[i], want[i])
+		}
+	}
+	now = time.Unix(reset+1, 0)
+	if wait := c.AdmitProxyRead(t.Context(), 1, "graphql"); wait != 0 {
+		t.Fatalf("read still deferred for %s after reset", wait)
+	}
+}

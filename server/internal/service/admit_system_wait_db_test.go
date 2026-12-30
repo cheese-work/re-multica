@@ -10,6 +10,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // systemWait is a parent whose platform rule is waiting for its last sub-issue
@@ -134,6 +135,39 @@ func TestRunAdmissionKeepsSystemSignals(t *testing.T) {
 			c.lift(t, `{}`)
 			if n := wakeRuns(t, c.principalFixture, c.rule); n != 0 {
 				t.Fatalf("withdrawn signal started %d runs", n)
+			}
+		})
+	}
+}
+
+func TestProviderSafetyHoldKeepsSystemSignals(t *testing.T) {
+	for _, rule := range []string{SystemRuleChildDone, SystemRuleBlockersDone} {
+		t.Run(rule, func(t *testing.T) {
+			c := newSystemWait(t, rule, `{}`)
+			c.Cleanup(t, "DELETE FROM issue_provider_refusal WHERE issue_id=$1", c.issue)
+			run := wakeWaitingRun(t, c.principalFixture, c.issue, c.agent, c.UserID)
+			wakeStart(t, c.principalFixture, run)
+			taskID := parseTestUUID(t, run)
+			if _, err := c.s.Tasks.FailTask(t.Context(), taskID, taskfailure.ClaudeModelRefusalMarker, "", "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+
+			c.setOther(t, "done")
+			if n := wakeRuns(t, c.principalFixture, c.rule); n != 0 {
+				t.Fatalf("held signal queued %d runs", n)
+			}
+			if n := c.waited(t, dispatch.ReasonProviderSafetyHold); n != 1 {
+				t.Fatalf("hold timeline entries = %d, want 1", n)
+			}
+
+			n, err := c.q.ReleaseIssueProviderRefusal(t.Context(), db.ReleaseIssueProviderRefusalParams{IssueID: c.issue, TaskID: taskID})
+			if err != nil || n != 1 {
+				t.Fatalf("release: rows=%d, err=%v", n, err)
+			}
+			c.pass(t)
+			c.pass(t)
+			if n := wakeRuns(t, c.principalFixture, c.rule); n != 1 {
+				t.Fatalf("signal queued %d runs after release, want 1", n)
 			}
 		})
 	}

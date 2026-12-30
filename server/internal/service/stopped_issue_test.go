@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,7 +135,7 @@ func TestStoppedIssueCheck(t *testing.T) {
 	// The issue moved after it was listed: no run.
 	moved := newIssue("moved meanwhile", "agent", agent)
 	f.Exec(t, "UPDATE issue SET status='in_review' WHERE id=$1", moved)
-	outcome, err := s.wakeStoppedIssue(ctx, db.ListStoppedIssuesRow{ID: moved, Status: "in_progress", AssigneeType: pgtype.Text{String: "agent", Valid: true}})
+	outcome, err := s.wakeStoppedIssue(ctx, db.ListStoppedIssuesRow{ID: moved, Status: "in_progress", AssigneeType: pgtype.Text{String: "agent", Valid: true}}, nil)
 	if err != nil || outcome != stoppedHeld || runs(moved) != 0 {
 		t.Fatalf("moved issue: outcome=%d err=%v runs=%d", outcome, err, runs(moved))
 	}
@@ -284,4 +285,24 @@ func TestStoppedCheeseDecisionCheck(t *testing.T) {
 	sweep()
 	sweep()
 	assertState(quietIssue, 1, false)
+}
+
+func TestStoppedIssueCheckExplainsConflictOnlyWait(t *testing.T) {
+	f, s, issue, agent := wakeFixture(t)
+	ws := parseTestUUID(t, f.WorkspaceID)
+	f.Cleanup(t, "DELETE FROM issue_label WHERE workspace_id=$1", ws)
+	f.Cleanup(t, "DELETE FROM issue_to_label WHERE issue_id=$1", issue)
+	f.Exec(t, "UPDATE issue SET status='in_progress', assignee_type='agent', assignee_id=$2 WHERE id=$1", issue, agent)
+	wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Handle conflicts",
+		Condition: condition(t, map[string]any{"type": "pull_request", "event": "conflicts"})})
+
+	n, err := s.checkStoppedIssues(t.Context(), ws, true, time.Now().Add(time.Minute))
+	if err != nil || n != 1 {
+		t.Fatalf("stopped issue check woke %d agents, want 1 (err %v)", n, err)
+	}
+	var note string
+	f.QueryRow(t, "SELECT handoff_note FROM agent_task_queue WHERE issue_id=$1", issue).Scan(&note)
+	if !strings.Contains(note, "Wakeup only watches for merge conflicts") {
+		t.Fatalf("handoff note missing the wakeup reason: %q", note)
+	}
 }

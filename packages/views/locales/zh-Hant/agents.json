@@ -436,6 +436,7 @@
     "runtime_search_placeholder": "搜尋機器…",
     "runtime_no_results": "沒有匹配的機器",
     "runtime_group_online": "{{online}}/{{total}} 線上",
+    "host_runtime_group_online": "{{online}}/{{total}} 個執行環境在線",
     "duplicate_copy_suffix": "（副本）",
     "squad_join_failed_toast": "AI 代理\"{{name}}\"已建立，但加入小隊失敗：{{error}}。你可以在 Members 標籤裡手動新增。",
     "instructions": {
@@ -526,6 +527,12 @@
       "not_revealed_title_other": "已配置 {{count}} 個變數",
       "not_revealed_empty": "尚未配置環境變數。",
       "not_revealed_hint": "在解鎖前所有值保持隱藏。每次解鎖與編輯都會寫入工作區審計日誌。",
+      "reveal_rule_admins": "工作區擁有者、管理員及此智慧體的擁有者可以查看變數值。",
+      "reveal_rule_owners": "工作區擁有者和此智慧體的擁有者可以查看變數值。",
+      "reveal_history_unavailable": "無法顯示查看記錄。",
+      "last_reveal": "上次查看：{{name}}，{{date}}",
+      "unknown_revealer": "未知成員",
+      "no_reveals": "暫無查看記錄。",
       "reveal_action": "解鎖並編輯",
       "revealing": "正在解鎖…",
       "reveal_failed_toast": "載入環境變數值失敗",
@@ -1196,7 +1203,7 @@
     "now": "現在",
     "handoff": "{{time}} 交接",
     "no_note": "{{name}} 沒有留下交接說明。",
-    "empty": "本次執行沒有使用 Skill、工具或外掛。",
+    "empty": "沒有可顯示的 Skill、工具或外掛使用記錄。",
     "not_started": "本次執行尚未開始",
     "not_found": "找不到這次執行",
     "not_found_hint": "它可能已不存在，或者你無權存取它的任務。",
@@ -1205,6 +1212,8 @@
     "unrecorded_other": "無使用紀錄 {{count}} 項"
   },
   "runtime_order": {
+    "move_up": "上移 {{name}}",
+    "move_down": "下移 {{name}}",
     "place": {
       "moved": "已從 {{from}} 移到這裡。",
       "next": "下一個備用：{{name}}",

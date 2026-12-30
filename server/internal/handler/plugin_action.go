@@ -548,6 +548,17 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// App-level task scopes stand on their own. Delegated reads also require
+	// the member's workspace rights.
+	access := taskRunAccess{transcript: true, output: true}
+	if actor.isMember() {
+		access = taskRunAccessForRole(actor.Member.Role)
+	}
+	if !access.transcript {
+		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "forbidden", "run transcript access denied")
+		return
+	}
+
 	var messages []db.TaskMessage
 	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
 		sinceSeq, parseErr := strconv.Atoi(sinceStr)
@@ -586,7 +597,11 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		if !includeThinking && m.Type == "thinking" {
 			continue
 		}
-		resp = append(resp, audience.payloadFor("", taskMessageToPayload(m, taskID, issueID)))
+		payload := audience.payloadFor("", taskMessageToPayload(m, taskID, issueID))
+		if !access.output {
+			payload = payload.WithoutToolDetails()
+		}
+		resp = append(resp, payload)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": resp})
 }

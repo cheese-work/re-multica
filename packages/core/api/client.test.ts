@@ -43,6 +43,19 @@ describe("ApiClient agent avatar suggestion", () => {
   });
 });
 
+describe("ApiClient workspace Stop", () => {
+  it("keeps a valid status and ending runs, and falls back to unknown when runs are missing", async () => {
+    const status = { stopped: true, revision: 5, runs: [{ id: "run", title: "Build", agent: "Ada" }] };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.json({ stopped: true, revision: 5 })));
+    const client = new ApiClient("https://api.example.test");
+
+    expect(await client.getWorkspaceStop("workspace")).toEqual(status);
+    expect(await client.getWorkspaceStop("workspace")).toBeNull();
+  });
+});
+
 describe("ApiClient agent task snapshot", () => {
   const snapshot = (body: unknown) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
@@ -3150,6 +3163,58 @@ describe("ApiClient skill mutation receipts", () => {
       `https://api.example.test${path}`,
       expect.objectContaining({ method }),
     );
+  });
+});
+
+describe("ApiClient runtime-local skill import polling", () => {
+  it("opts in to receipts on both the import request and its poll", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      id: "request-1",
+      runtime_id: "runtime-1",
+      skill_key: "sample",
+      status: "pending",
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = new ApiClient("https://api.example.test");
+    await api.initiateImportLocalSkill("runtime-1", { skill_key: "sample" });
+    await api.getImportLocalSkillResult("runtime-1", "request-1");
+
+    const base = "https://api.example.test/api/runtimes/runtime-1/local-skills/import";
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${base}?supports_receipt=true`,
+      `${base}/request-1?supports_receipt=true`,
+    ]);
+  });
+
+  it("preserves a completed import receipt", async () => {
+    const skill = { id: "skill-1", revision: 2 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "request-1",
+      runtime_id: "runtime-1",
+      skill_key: "sample",
+      action: "overwrite",
+      status: "completed",
+      skill,
+    }))));
+    const api = new ApiClient("https://api.example.test");
+    await expect(api.getImportLocalSkillResult("runtime-1", "request-1")).resolves.toMatchObject({
+      status: "completed", action: "overwrite", skill,
+    });
+  });
+
+  it("does not treat a malformed receipt as a completed import", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "request-1",
+      runtime_id: "runtime-1",
+      skill_key: "sample",
+      status: "completed",
+      skill: { id: "skill-1", revision: "2" },
+    }))));
+    const api = new ApiClient("https://api.example.test");
+    await expect(api.getImportLocalSkillResult("runtime-1", "request-1")).resolves.toMatchObject({
+      status: "failed",
+      error: expect.any(String),
+    });
   });
 });
 

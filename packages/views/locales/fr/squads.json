@@ -137,6 +137,7 @@
     "more_members_other": "+{{count}} de plus"
   },
   "instructions_tab": {
+    "redacted": "Vous n’avez pas l’autorisation de lire ces instructions.",
     "description": "Le chef et chaque agent membre lisent ces instructions chaque fois qu’ils travaillent sur une tâche assignée à ce squad.",
     "unsaved_changes": "Modifications non enregistrées",
     "save_button": "Enregistrer",

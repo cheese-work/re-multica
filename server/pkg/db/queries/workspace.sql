@@ -338,3 +338,23 @@ UPDATE member
 SET pinned_at = CASE WHEN @pinned::bool THEN COALESCE(pinned_at, now()) ELSE NULL END
 WHERE workspace_id = @workspace_id AND user_id = @user_id
 RETURNING pinned_at;
+
+-- name: LockWorkspaceForRepoApproval :one
+SELECT * FROM workspace WHERE id = $1 AND deletion_pending_at IS NULL FOR NO KEY UPDATE;
+
+-- name: AppendApprovedWorkspaceRepo :one
+UPDATE workspace
+SET repos = repos || sqlc.arg(change)::jsonb, updated_at = clock_timestamp()
+WHERE id = sqlc.arg(id) AND repos = sqlc.arg(before_repos)::jsonb
+RETURNING sqlc.embed(workspace),
+    (repos = sqlc.arg(before_repos)::jsonb || sqlc.arg(change)::jsonb)::bool AS verified;
+
+-- name: ApplyApprovedWorkspaceSettings :one
+UPDATE workspace
+SET context = COALESCE(sqlc.narg(context)::text, context),
+    settings = COALESCE(sqlc.narg(settings)::jsonb, settings),
+    updated_at = clock_timestamp()
+WHERE id = sqlc.arg(id)
+RETURNING sqlc.embed(workspace),
+    ((sqlc.narg(context)::text IS NULL OR context IS NOT DISTINCT FROM sqlc.narg(context)::text)
+     AND (sqlc.narg(settings)::jsonb IS NULL OR settings = sqlc.narg(settings)::jsonb))::bool AS verified;

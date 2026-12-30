@@ -127,7 +127,9 @@ export function isInboxNotice(type: InboxItem["type"]): boolean {
   return (
     type === "autopilot_quota_exceeded" ||
     type === "app_tool_calls_quota_exceeded" ||
+    type === "managed_github_revocation_failed" ||
     type === "agent_cache_alarm" ||
+    type === "read_volume_alert" ||
     type === "autopilot_paused" ||
     type === "project_owner_joined"
   );

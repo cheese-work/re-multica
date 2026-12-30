@@ -5,7 +5,7 @@ import { dirname, join, matchesGlob, posix, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkGate, decideScopes, filters } from "./ci-scope.mjs";
+import { checkGate, decideScopes, filters, prepareMain } from "./ci-scope.mjs";
 
 // The filters use only literal paths, * and **; Node's matcher exercises those
 // against realistic changes, including files removed or renamed by a PR.
@@ -166,6 +166,59 @@ test("missing, malformed and unsupported filter results fail closed", () => {
   assert.throws(() => decideScopes("unknown", filterFiles([])), /Unsupported/);
 });
 
+test("a quiet main push validates from the previous full green before a deploy slot", async () => {
+  const sha = "3".repeat(40);
+  const lightSha = "2".repeat(40);
+  const greenSha = "1".repeat(40);
+  const created_at = "2026-12-24T04:33:00Z";
+  const cutoff = "actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1&created=%3C%3D2026-12-24T06%3A32%3A00Z";
+  const routes = {
+    [cutoff]: { workflow_runs: [{ id: 3, head_sha: sha }] },
+    "actions/runs/3": { created_at },
+    "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100": {
+      workflow_runs: [
+        { id: 2, run_number: 2, run_attempt: 1, head_sha: lightSha, updated_at: created_at },
+        { id: 1, run_number: 1, run_attempt: 1, head_sha: greenSha, updated_at: created_at },
+      ],
+    },
+    "actions/runs/2/attempts/1/jobs?per_page=100": { jobs: [
+      { name: "backend", conclusion: "success", head_sha: lightSha },
+      { name: "frontend", conclusion: "success", head_sha: greenSha },
+    ] },
+    "actions/runs/1/attempts/1/jobs?per_page=100": { jobs: ["backend", "frontend"].map((name) =>
+      ({ name, conclusion: "success", head_sha: greenSha })) },
+  };
+  const request = async (path) => {
+    assert.ok(Object.hasOwn(routes, path), path);
+    return routes[path];
+  };
+  const now = () => Date.parse(created_at);
+  const result = await prepareMain({ sha, runId: 3 }, request, async (ms) => {
+    assert.equal(new Date(now() + ms).toISOString(), "2026-12-24T06:32:00.000Z");
+  }, now);
+  assert.deepEqual(result, { deferred: "false", sha: greenSha });
+
+  const newest = "4".repeat(40);
+  const stale = await prepareMain({ sha, runId: 3 }, request, async () => {
+    routes[cutoff].workflow_runs = [{ id: 4, head_sha: newest }];
+  }, now);
+  assert.deepEqual(stale, { deferred: "true", sha: "" });
+  // The queued push was created in the same window. It starts immediately.
+  routes["actions/runs/4"] = { created_at: "2026-12-24T06:31:00Z" };
+  // A post-cutoff push can never supersede the winner of this batch.
+  routes[cutoff.replace("06%3A32", "08%3A32")] = { workflow_runs: [{ id: 5, head_sha: "5".repeat(40) }] };
+  const queued = (api) => prepareMain({ sha: newest, runId: 4 }, api, async () => {
+    assert.fail("a queued run must not wait for the next cutoff");
+  }, () => Date.parse("2026-12-24T06:33:00Z"));
+  assert.deepEqual(await queued(request), { deferred: "false", sha: greenSha });
+  routes["actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100"].workflow_runs.pop();
+  assert.deepEqual(await queued(request), { deferred: "false", sha: "" });
+  await assert.rejects(queued(async (path) => {
+    if (path.endsWith("jobs?per_page=100")) throw new Error("GitHub API failed");
+    return request(path);
+  }), /GitHub API failed/);
+});
+
 // Read the production wiring without installing workspace dependencies in the
 // lightweight changes job. These fields deliberately use single-line syntax;
 // unsupported formatting fails the assertions instead of being silently ignored.
@@ -195,7 +248,7 @@ function productionNeeds(gate, outputs) {
 for (const gate of ["frontend", "backend"]) {
   test(`production ${gate} gate matches every dependency, condition and scope output`, () => {
     const mapping = productionMapping(gate);
-    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) \}\}$/m);
+    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.deferred != 'true' \}\}$/m);
     assert.match(jobs[gate], /^          NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
     assert.match(jobs[gate], /^        run: node scripts\/ci-scope\.mjs gate$/m);
     for (const scope of Object.values(mapping)) {
@@ -266,22 +319,38 @@ test("no gated job or shared quality step continues past a failure", () => {
   assert.doesNotMatch(action, /continue-on-error:/);
 });
 
-test("a main push checks everything since the last green run, not only its own commits", (t) => {
+test("a main batch reports every intervening merge and passes the validated base to path filtering", (t) => {
   assert.match(jobs.changes, /^      actions: read$/m);
-  const step = jobs.changes.slice(jobs.changes.indexOf("id: green"), jobs.changes.indexOf("- name: Filter paths"));
-  assert.match(step, /event=push&status=success&per_page=1/);
+  assert.match(jobs.changes, /^      queue: max$/m);
+  assert.match(jobs.changes, /^        run: node scripts\/ci-scope\.mjs prepare-main$/m);
+  const step = jobs.changes.slice(jobs.changes.indexOf("id: green"), jobs.changes.indexOf("# Path selection"));
+  assert.match(step, /^          GREEN_SHA: \$\{\{ steps\.batch\.outputs\.sha \}\}$/m);
   const script = field(step, /^        run: \|\n((?:          .+\n)+)/m);
   const directory = mkdtempSync(join(tmpdir(), "ci-green-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const output = join(directory, "output");
-  const run = (gh) => {
-    writeFileSync(join(directory, "gh"), `#!/bin/sh\n${gh}\n`, { mode: 0o755 });
-    writeFileSync(output, "");
-    return spawnSync("bash", ["-e", "-c", script], { env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" } }).status;
+  const git = (...args) => {
+    const r = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
   };
-  assert.equal(run("echo abc123"), 0);
-  assert.equal(readFileSync(output, "utf8"), "sha=abc123\n");
-  assert.notEqual(run("exit 1"), 0, "an API failure must not narrow the check");
+  git("init", "-q");
+  for (const subject of ["green baseline", "red backend merge", "new docs merge"]) {
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", subject);
+  }
+  const base = git("rev-parse", "HEAD~2");
+  const head = git("rev-parse", "HEAD");
+  const output = join(directory, "output");
+  const summary = join(directory, "summary");
+  const result = spawnSync("bash", ["-e", "-c", script], {
+    cwd: directory,
+    env: { PATH: process.env.PATH, GREEN_SHA: base, PUSH_BEFORE: git("rev-parse", "HEAD~1"),
+      GITHUB_SHA: head, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(output, "utf8"), `sha=${base}\n`);
+  assert.match(readFileSync(summary, "utf8"), /red backend merge/);
+  assert.match(readFileSync(summary, "utf8"), /new docs merge/);
 });
 
 // Without a green run there is nothing to compare against: a failed, cancelled
@@ -302,28 +371,8 @@ test("a main push with no green baseline runs every scope", (t) => {
     assert.equal(result.status, 0, String(result.stderr));
     return readFileSync(output, "utf8");
   };
-  const script = field(jobs.changes, /^        run: \|\n((?:          .+\n)+)/m);
-  // gh stands in for the API: it honours the status filter of the query.
-  const baseline = (runs) => {
-    writeFileSync(join(directory, "gh"), `#!${process.execPath}
-const runs = ${JSON.stringify(runs)};
-const wanted = new URL(process.argv[3], "https://api/").searchParams.get("status");
-console.log(runs.filter((run) => !wanted || run.conclusion === wanted)[0]?.head_sha ?? "");
-`, { mode: 0o755 });
-    writeFileSync(output, "");
-    assert.equal(spawnSync("bash", ["-e", "-c", script], { env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" } }).status, 0);
-    return readFileSync(output, "utf8").trim().slice("sha=".length);
-  };
-  for (const [name, runs] of [
-    ["failed backend run", [{ head_sha: "a", conclusion: "failure" }]],
-    ["cancelled backend run", [{ head_sha: "a", conclusion: "cancelled" }]],
-    ["backend run missing, an older one red", [{ head_sha: "0", conclusion: "failure" }]],
-    ["first run ever", []],
-  ]) {
-    const scopes = decide(String(baseline(runs) === ""));
-    for (const scope of Object.keys(filters)) assert.match(scopes, new RegExp(`^${scope}=true$`, "m"), `${name}: ${scope}`);
-  }
-  assert.equal(baseline([{ head_sha: "a", conclusion: "failure" }, { head_sha: "g", conclusion: "success" }]), "g");
+  const scopes = decide("true");
+  for (const scope of Object.keys(filters)) assert.match(scopes, new RegExp(`^${scope}=true$`, "m"));
   assert.match(decide("false"), /^backend=false$/m, "a green baseline still narrows");
 });
 

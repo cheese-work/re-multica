@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Template: replace REPO, HOST, LIVE_URL, CHROMIUM and HOME (see README.md). StartInterval also
+<!-- Template: replace REPO, HOST, LIVE_URL, DOOP_CANVAS_URL, DOOP_MCP_SERVER, CHROMIUM and HOME (see README.md). StartInterval also
      fires once after the Mac wakes from sleep. -->
 <plist version="1.0">
 <dict>
@@ -12,6 +12,8 @@
     <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
     <key>BASELINE_HOST</key><string>HOST</string>
     <key>BASELINE_LIVE</key><string>LIVE_URL</string>
+    <key>BASELINE_DOOP_CANVAS_URL</key><string>DOOP_CANVAS_URL</string>
+    <key>BASELINE_DOOP_MCP_SERVER</key><string>DOOP_MCP_SERVER</string>
     <key>BASELINE_CHROMIUM</key><string>CHROMIUM</string>
   </dict>
   <key>StartInterval</key><integer>900</integer>

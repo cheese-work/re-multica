@@ -1288,6 +1288,10 @@
         "label": "新しいタスク",
         "description": "購読中のプロジェクトでタスクが作成されたとき"
       },
+      "agent_handoffs": {
+        "label": "エージェントの引き継ぎ",
+        "description": "エージェントが別のエージェントやスクワッドにタスクを割り当てたとき"
+      },
       "agent_activity": {
         "label": "エージェントのアクティビティ",
         "description": "エージェントの実行が失敗したとき、またはエージェントが求めたアプリ操作がブロックされたか期限切れになったとき"
@@ -1320,7 +1324,7 @@
   "tokens": {
     "title": "API トークン",
     "description": "個人アクセストークンを使うと、CLI や外部連携があなたのアカウントで認証できます。multica login --token で使用するか、API 呼び出し時に Bearer トークンとして送信します。",
-    "security_note": "トークンはアカウントへのフルアクセスを付与します。パスワードと同じように厳重に管理してください。",
+    "security_note": "API トークンはパスワードと同じように管理してください。",
     "empty": "API トークンはありません。",
     "load_failed": "API トークンを読み込めませんでした。ページを再読み込みしてもう一度お試しください。",
     "name_placeholder": "トークン名（例: My CLI）",
@@ -1360,7 +1364,25 @@
       "done": "完了"
     },
     "purpose": "CLI と API の認証に使用します。",
-    "usage_help": "使い方"
+    "usage_help": "使い方",
+    "workspace_limit": {
+      "count_other": "ワークスペース制限のないトークンが {{count}} 件",
+      "unlimited": "ワークスペース制限なし",
+      "single_workspace": "ワークスペース制限あり",
+      "limit": "制限する",
+      "limit_named": "{{name}} を制限",
+      "limit_all": "すべて制限する",
+      "undo": "制限を解除",
+      "undo_named": "{{name}} の制限を解除",
+      "undo_all": "すべての制限を解除",
+      "limit_title": "トークンのアクセスを制限しますか？",
+      "undo_title": "ワークスペースの制限を解除しますか？",
+      "confirm_limit_other": "{{count}} 件のトークンが {{workspace}} でのみ利用できるようになります。",
+      "confirm_undo_other": "{{workspace}} に限定されていた {{count}} 件のトークンが、すべてのワークスペースで再び利用できるようになります。",
+      "limited": "トークンのアクセスを制限しました",
+      "undone": "ワークスペースの制限を解除しました",
+      "failed": "トークンのアクセスを更新できませんでした"
+    }
   },
   "workspace": {
     "section_general": "ワークスペース情報",
@@ -1686,6 +1708,11 @@
     "scan_error_rate_limited": "試行回数が多すぎます。数分待ってから再試行してください。",
     "byo_failed_toast": "WeCom ボットを接続できませんでした"
   },
+    "discord": {
+      "page_description": "Discord でエージェントと対話し、/issue でタスクを作成できます。",
+      "section_title": "Discord",
+      "bot_token_label": "ボットトークン"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Telegram でエージェントと対話し、/issue でタスクを作成できます。",
@@ -1977,22 +2004,29 @@
     "change_role": "ロールを変更",
     "remove_action": "ワークスペースから削除",
     "cannot_demote_last_owner_title": "先に別のメンバーを owner に昇格させてください。ワークスペースには少なくとも 1 人の owner が必要です。",
+    "role_facts": {
+      "open_any": "すべてのエージェントのシークレットを表示できます",
+      "open_own": "自分のエージェントのシークレットのみ表示できます",
+      "open_none": "エージェントのシークレットは表示できません",
+      "edit_any": "すべてのエージェントを編集できます",
+      "edit_restricted": "他の人のエージェントは編集できません",
+      "manage_members": "メンバーを管理できます",
+      "no_manage_members": "メンバーは管理できません",
+      "delete_any": "すべてのプロジェクトを削除できます",
+      "delete_restricted": "他の人が作成したプロジェクトは削除できません"
+    },
     "roles": {
       "owner": {
-        "label": "オーナー",
-        "description": "フルアクセス、すべての設定を管理"
+        "label": "オーナー"
       },
       "admin": {
-        "label": "管理者",
-        "description": "メンバーと設定を管理"
+        "label": "管理者"
       },
       "member": {
-        "label": "メンバー",
-        "description": "タスクの作成と作業"
+        "label": "メンバー"
       },
       "guest": {
-        "label": "ゲスト",
-        "description": "共有されたプロジェクトの閲覧とコメントのみ。エージェントは実行できません。"
+        "label": "ゲスト"
       }
     },
     "share_links_create_title": "共通リンクを作成",
@@ -2877,6 +2911,29 @@
       "skill_labels": "スキルラベル",
       "properties": "プロパティ"
     }
+  },
+  "workspace_stop": {
+    "title": "新規実行とコネクターの読み取りを停止",
+    "off": "停止はオフです",
+    "on": "停止はオンです",
+    "blocked": "新規実行とコネクターの読み取りはブロックされています。すでにランタイムに送信された実行は完了できます。",
+    "read_only": "停止を切り替えられるのは、ワークスペースのオーナーと管理者だけです。",
+    "turn_on": "停止をオンにする",
+    "turn_off": "停止をオフにする",
+    "confirm_on": "{{workspace}} の新規実行とコネクターの読み取りがブロックされます。すでにランタイムに送信された実行は完了できます。",
+    "confirm_off": "{{workspace}} で新規実行とコネクターの読み取りが再び許可されます。ワークスペースの他の制御は引き続き適用されます。",
+    "passkey": "パスキーで確認",
+    "verifying": "パスキーによる確認を待っています...",
+    "loading": "停止の状態を確認しています...",
+    "offline": "オフラインです。再接続して停止の状態を更新してください。",
+    "load_failed": "停止の状態を更新できませんでした。",
+    "save_failed": "変更を確認できませんでした。停止の状態を更新してから再試行してください。",
+    "passkey_required": "停止を切り替える前に、アカウント設定でパスキーを追加してください。",
+    "passkey_unavailable": "停止を切り替えるには、パスキーに対応するブラウザーを使用してください。",
+    "retry": "再試行",
+    "refresh": "状態を更新",
+    "ending": "完了を待っている実行",
+    "empty": "表示できる実行のうち、完了を待っているものはありません。"
   },
   "dispatch_pause": {
     "title": "エージェント実行の一時停止",

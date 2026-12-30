@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -268,5 +271,110 @@ func TestRestrictedToolCallUsesPrivateIssueAudience(t *testing.T) {
 		}
 		wantFull(t, ppMember, frames[realtime.WorkspaceMemberScopeID(ppWorkspace, ppMember)])
 		wantStripped(t, ppShared, frames[realtime.WorkspaceMemberScopeID(ppWorkspace, ppShared)])
+	}
+}
+
+func TestTaskTranscriptFramesFollowWorkspaceReadPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		audience   stubAudience
+		chatOwner  string
+		wantReader bool
+	}{
+		{name: "workspace", wantReader: true},
+		{name: "private project", audience: stubAudience{private: true, recipients: []string{"admin", "guest"}}, wantReader: true},
+		{name: "outside private project", audience: stubAudience{private: true, recipients: []string{"guest"}}},
+		{name: "authorized chat owner", chatOwner: "admin", wantReader: true},
+		{name: "unauthorized chat owner", chatOwner: "guest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := events.New()
+			b := &fakeBroadcaster{}
+			registerListeners(bus, b, tc.audience)
+			e := restrictedToolEvent(tc.chatOwner)
+			e.TaskTranscriptReaders = map[string]bool{"admin": true, "member": false}
+
+			bus.Publish(e)
+
+			frames := memberFrames(b)
+			if len(b.workspaceCalls) != 0 || frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "guest")] != nil {
+				t.Fatal("transcript delivered outside its authorized audience")
+			}
+			admin := frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "admin")]
+			if tc.wantReader {
+				wantFull(t, "admin", admin)
+			} else if admin != nil {
+				t.Fatal("admin received a transcript outside their resource audience")
+			}
+			if tc.name == "workspace" {
+				wantStripped(t, "member", frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "member")])
+			}
+		})
+	}
+}
+
+func TestTaskTranscriptTextScopesReadersWithDifferentAccess(t *testing.T) {
+	bus := events.New()
+	b := &fakeBroadcaster{}
+	registerListeners(bus, b)
+	e := restrictedToolEvent("")
+	e.ToolDetailsRestricted = false
+	e.TaskTranscriptReaders = map[string]bool{"member": false}
+	e.Payload = protocol.TaskMessagePayload{TaskID: "task-1", Seq: 1, Type: "text", Content: "sample transcript"}
+	bus.Publish(e)
+
+	frames := memberFrames(b)
+	if len(b.workspaceCalls) != 0 || len(frames) != 1 {
+		t.Fatal("text was not scoped to the authorized transcript reader")
+	}
+	var message struct {
+		Payload protocol.TaskMessagePayload
+	}
+	if err := json.Unmarshal(frames[realtime.WorkspaceMemberScopeID(toolDetailsWS, "member")], &message); err != nil || message.Payload.Content != "sample transcript" {
+		t.Fatalf("authorized reader lost transcript content: %v", err)
+	}
+}
+
+func TestTaskTranscriptDefaultRolesBroadcastOnce(t *testing.T) {
+	fx := workspaceFixture(t)
+	for _, role := range []string{"admin", "member", "guest"} {
+		user := fx.User(t, role, "transcript-fanout-"+role+"@example.test")
+		fx.Member(t, testWorkspaceID, user, role)
+	}
+	var agentID, runtimeID string
+	fx.QueryRow(t, `SELECT id, runtime_id FROM agent WHERE workspace_id = $1 AND name = 'Integration Test Agent'`, testWorkspaceID).Scan(&agentID, &runtimeID)
+	issueID := fx.Issue(t, "Workspace transcript", nil)
+	taskID := fx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id": agentID, "runtime_id": runtimeID, "issue_id": issueID, "status": "running",
+		"dispatched_at": testutil.Raw("now()"), "started_at": testutil.Raw("now()"),
+	})
+
+	bus := events.New()
+	broadcaster := &fakeBroadcaster{}
+	registerListeners(bus, broadcaster)
+	_, h := NewRouterWithOptions(testPool, realtime.NewHub(), bus, analytics.NoopClient{}, nil, RouterOptions{})
+
+	const transcript = "sample workspace transcript"
+	report := testutil.JSONRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/messages",
+		map[string]any{"messages": []any{map[string]any{"seq": 1, "type": "text", "content": transcript}}})
+	report = testutil.WithURLParams(report, "taskId", taskID)
+	report.Header.Set("X-User-ID", testUserID)
+	testutil.Call(t, h.ReportTaskMessages, report).Want(http.StatusOK)
+
+	if len(broadcaster.workspaceCalls) != 1 || len(broadcaster.scopeCalls) != 0 {
+		t.Fatalf("transcript fanout workspace=%d member=%d, want workspace=1 member=0",
+			len(broadcaster.workspaceCalls), len(broadcaster.scopeCalls))
+	}
+	call := broadcaster.workspaceCalls[0]
+	var frame struct {
+		Type    string
+		Payload protocol.TaskMessagePayload
+	}
+	if err := json.Unmarshal(call.msg, &frame); err != nil {
+		t.Fatal(err)
+	}
+	if call.workspaceID != testWorkspaceID || frame.Type != protocol.EventTaskMessage ||
+		frame.Payload.TaskID != taskID || frame.Payload.Content != transcript {
+		t.Fatalf("workspace broadcast did not carry the transcript: %+v", frame)
 	}
 }

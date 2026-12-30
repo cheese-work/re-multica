@@ -30,12 +30,13 @@ func buildCommentSearchInput(phrase string, terms []string, hasNum bool, phraseC
       SELECT %[1]s FROM %[2]s JOIN comment_probe cp ON cp.comment_id = c.id
       WHERE (SELECT count(*) FROM comment_probe)<64
       UNION ALL
-      SELECT %[1]s FROM %[2]s WHERE %[3]s AND (SELECT count(*) FROM comment_probe)=64
-     ) c`, commentProjection, commentJoin, commentWhere)
+      SELECT %[1]s FROM %[2]s WHERE %[3]s AND %[4]s AND (SELECT count(*) FROM comment_probe)=64
+     ) c`, commentProjection, commentJoin, commentWhere,
+			strings.ReplaceAll(predicate, "c.folded_content", "f.folded_content"))
 	} else if !hasNum && len(termContainsParams) > 1 {
 		// A match must contain each term somewhere on the issue. If one term
 		// has a usable trigram, first find its issues across title/description
-		// and comments, then keep ALL comments on those issues for short terms.
+		// and comments, then test every term on the stored folds on those issues.
 		for n, term := range terms {
 			if !indexableSearchTerms(term, nil) {
 				continue
@@ -45,7 +46,21 @@ func buildCommentSearchInput(phrase string, terms []string, hasNum bool, phraseC
        UNION SELECT c.issue_id FROM comment_search_body c WHERE %s AND c.folded_content LIKE %s
       ),`, n, n, commentWhere, indexedFoldSQL(termContainsParams[n]))
 			commentWhere += " AND c.issue_id IN (SELECT issue_id FROM short_term_issues)"
-			break
+			patterns := append([]string{phraseContainsParam}, termContainsParams...)
+			predicates := make([]string, 0, len(patterns))
+			for _, pattern := range patterns {
+				predicates = append(predicates, "f.folded_content LIKE "+foldParam(pattern))
+			}
+			// Keep the issue scope before the mixed-length LIKE filter and
+			// fetch raw text for exact-spelling rank only for matching folds.
+			commentInput = fmt.Sprintf(`(
+				SELECT %s FROM (
+					SELECT f.* FROM (
+						SELECT c.* FROM comment_search_body c WHERE %s OFFSET 0
+					) f WHERE (%s) OFFSET 0
+				) f JOIN comment c ON c.id = f.comment_id AND c.workspace_id = f.workspace_id
+			) c`, commentProjection, commentWhere, strings.Join(predicates, " OR "))
+			return commentProbe, commentInput, "TRUE"
 		}
 	}
 	return commentProbe, commentInput, commentWhere
