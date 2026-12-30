@@ -245,3 +245,55 @@ func readPilotClaim(t *testing.T, task, agent, runtime, issue, raw string) map[s
 	}
 	return map[string]any{"runtime_id": runtime, "dispatched_at": c["dispatched_at"], "capabilities": []string{"task-supplement-v1"}}
 }
+
+func TestPilotCommentCompletion(t *testing.T) {
+	for _, midRun := range []bool{false, true} {
+		t.Run(map[bool]string{false: "trigger only", true: "new mention"}[midRun], func(t *testing.T) {
+			f := testutil.New(testPool, testWorkspaceID, testUserID)
+			f.WorkspaceID = f.Workspace(t, "Pilot comments", "pilot-"+uuid.NewString())
+			f.Member(t, f.WorkspaceID, f.UserID, "owner")
+			daemon := uuid.NewString()
+			runtime := f.Runtime(t, "Pilot", testutil.Cols{"provider": "codex", "daemon_id": daemon, "pilot_generation": 1})
+			linux := f.Runtime(t, "Linux", testutil.Cols{"provider": "claude", "daemon_id": daemon})
+			agent := f.Agent(t, "Fixture", linux)
+			issue := f.Issue(t, "Pilot issue")
+			f.Exec(t, `INSERT INTO pilot_runtime_pin (workspace_id,issue_id,agent_id,runtime_id,generation,model) VALUES ($1,$2,$3,$4,1,'approved')`, f.WorkspaceID, issue, agent, runtime)
+			f.Cleanup(t, "DELETE FROM pilot_runtime_pin WHERE issue_id=$1", issue)
+			mention := "[@Fixture](mention://agent/" + agent + ")"
+			trigger := f.Comment(t, issue, mention)
+			task := f.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": linux, "trigger_comment_id": trigger, "comment_thread_id": trigger, "originator_user_id": f.UserID, "accountable_user_id": f.UserID})
+			token := insertPilotTestToken(t, f, "mdt_", "daemon_token", runtime, testutil.Cols{"daemon_id": daemon, "owner_id": f.UserID})
+			router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+			post := func(path string, body any) string {
+				t.Helper()
+				req := testutil.JSONRequest("POST", "/api/daemon/"+path, body)
+				req.Header.Set("Authorization", "Bearer "+token)
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				if rec.Code != 200 {
+					t.Fatalf("%s got %d", path, rec.Code)
+				}
+				return rec.Body.String()
+			}
+			claim := post("runtimes/"+runtime+"/tasks/claim", nil)
+			post("tasks/"+task+"/start", readPilotClaim(t, task, agent, runtime, issue, claim))
+			var later string
+			if midRun {
+				later = f.Comment(t, issue, mention+" follow up", testutil.Cols{"parent_id": trigger})
+			}
+			f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1 AND status='queued'", issue)
+			post("tasks/"+task+"/complete", map[string]string{"output": "ok"})
+			const queued = "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND status='queued'"
+			want := 0
+			if midRun {
+				want = 1
+				if f.Count(t, queued+" AND trigger_comment_id=$2 AND NOT ($3 = ANY(coalesced_comment_ids))", issue, later, trigger) != 1 {
+					t.Error("expected the new mention to trigger the follow-up")
+				}
+			}
+			if got := f.Count(t, queued, issue); got != want {
+				t.Fatalf("queued %d follow-ups, want %d", got, want)
+			}
+		})
+	}
+}

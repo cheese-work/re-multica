@@ -6517,6 +6517,9 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 	scheduled := 0
 	for i := range comments {
 		c := comments[i]
+		if task.PilotRuntimeID.Valid && slices.Contains(plannedCommentIDs, c.ID) {
+			continue // Pilot claims omit receipts. Replaying planned inputs would loop forever.
+		}
 		if _, ok := delivered[uuidToString(c.ID)]; ok {
 			// Already delivered to this run (trigger or pre-claim coalesced).
 			continue
