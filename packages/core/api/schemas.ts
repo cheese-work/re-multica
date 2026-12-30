@@ -4003,6 +4003,7 @@ export const TwoFactorStatusSchema = z
     totp_enabled: z.boolean().optional(),
     totp_enabled_at: z.string().nullable().optional(),
     passkeys_available: z.boolean().catch(false).default(false),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     // One unreadable passkey leaves the list empty rather than partly shown:
     // which methods remain decides what may be removed.
     passkeys: z.array(TwoFactorPasskeySchema).catch([]).default([]),
@@ -4100,6 +4101,7 @@ const TwoFactorRequiredBodySchema = z
     // than none. An empty or unknown-only list is kept as sent: the server
     // did say what it accepts, and this client cannot provide it.
     methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     expires_in: z.number().positive().nullable().catch(null),
   })
   .loose();
@@ -4112,8 +4114,11 @@ const TwoFactorRequiredBodySchema = z
 export function parseTwoFactorRequired(body: unknown): TwoFactorChallenge | null {
   const result = TwoFactorRequiredBodySchema.safeParse(body);
   if (!result.success) return null;
-  const { challenge, methods, expires_in } = result.data;
-  return { challenge, methods, expiresIn: expires_in };
+  const { challenge, methods, expires_in, passkey_replacement_host } = result.data;
+  return {
+    challenge, methods, expiresIn: expires_in,
+    ...(passkey_replacement_host ? { passkeyReplacementHost: passkey_replacement_host } : {}),
+  };
 }
 
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).

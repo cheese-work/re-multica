@@ -486,7 +486,7 @@ func (q *Queries) GetUserTOTP(ctx context.Context, userID pgtype.UUID) (UserTotp
 
 const getUserTwoFactor = `-- name: GetUserTwoFactor :one
 
-SELECT user_id, enabled_at, consecutive_failures, locked_until, created_at, updated_at, period_id FROM user_two_factor
+SELECT user_id, enabled_at, consecutive_failures, locked_until, created_at, updated_at, period_id, notified_passkey_addresses FROM user_two_factor
 WHERE user_id = $1
 `
 
@@ -503,8 +503,25 @@ func (q *Queries) GetUserTwoFactor(ctx context.Context, userID pgtype.UUID) (Use
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PeriodID,
+		&i.NotifiedPasskeyAddresses,
 	)
 	return i, err
+}
+
+const hasPasskeysForAnotherRP = `-- name: HasPasskeysForAnotherRP :one
+SELECT EXISTS (SELECT 1 FROM user_passkey WHERE user_id = $1 AND rp_id <> $2)
+`
+
+type HasPasskeysForAnotherRPParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	RpID   string      `json:"rp_id"`
+}
+
+func (q *Queries) HasPasskeysForAnotherRP(ctx context.Context, arg HasPasskeysForAnotherRPParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPasskeysForAnotherRP, arg.UserID, arg.RpID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listUserPasskeys = `-- name: ListUserPasskeys :many
