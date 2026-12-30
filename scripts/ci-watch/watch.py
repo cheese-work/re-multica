@@ -16,6 +16,8 @@ ORG = "cheese-work"
 QUEUE = timedelta(minutes=20)
 RECENT = timedelta(hours=1)
 RETENTION = timedelta(days=7)
+WEBHOOK_LIMIT = 256 * 1024
+BATCH_HEADER_ROOM = 1024
 BILLING_CAUSE = "refused:billing"
 PULL_EVENTS = {"pull_request", "pull_request_target"}
 BILLING = "recent account payments have failed or your spending limit needs to be increased"
@@ -190,8 +192,59 @@ def scan(gh, now, pending):
     return found, recovered, errors
 
 
+def report_parts(payload):
+    """Split the full JSON so one oversized field cannot block delivery."""
+    report = json.dumps(payload)
+    limit = WEBHOOK_LIMIT - BATCH_HEADER_ROOM
+    if len(report) <= limit:
+        return [payload]
+    # json.dumps uses printable ASCII here. Wrapping a fragment as a JSON
+    # string can at most double its size (escaping quotes and backslashes).
+    width = limit // 2
+    return [dict(action="report", fragment=report[start:start + width])
+            for start in range(0, len(report), width)]
+
+
+def save_state(path, state):
+    tmp = path.with_suffix(".new")
+    with tmp.open("w") as output:
+        json.dump(state, output)
+        output.flush()
+        os.fsync(output.fileno())
+    tmp.replace(path)
+
+
+def deliver(path, state, post):
+    outbox = state["outbox"]
+    while outbox["parts"]:
+        payload = outbox["parts"][0]
+        batch = outbox["batch"]
+        key = batch["id"]
+        if batch["total"] > 1:
+            payload = {**payload, "batch": dict(batch)}
+            key += f":{batch['index']}"
+        if outbox["retry"]:
+            key += f":retry-{outbox['retry']}"
+        status, run_id = post(key, payload)
+        if status != "accepted" or (batch["total"] > 1 and not run_id):
+            if status in {"ignored", "skipped", "duplicate"}:
+                outbox["retry"] += 1
+                save_state(path, state)
+            print("RC-1305: report not accepted", file=sys.stderr)
+            return 1
+        outbox["parts"].pop(0)
+        batch.update(index=batch["index"] + 1, previous_run_id=run_id)
+        outbox["retry"] = 0
+        if not outbox["parts"]:
+            del state["outbox"]
+        save_state(path, state)
+    return int(bool(state["errors"]))
+
+
 def publish(path, now, gh, post):
     state = json.loads(path.read_text()) if path.exists() else {}
+    if "outbox" in state:
+        return deliver(path, state, post)
     stored = state.get("pending", {})
     expired = {key: row for key, row in stored.items() if now - when(row["since"]) > RETENTION}
     pending = {key: row for key, row in stored.items() if key not in expired}
@@ -213,19 +266,15 @@ def publish(path, now, gh, post):
         return int(bool(errors))
     payload = {"action": "report", "incidents": incidents, "errors": errors, "previous_errors": bool(state.get("errors"))}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
-    key = f"rc1305:{digest}:{state.get('sequence', 0)}"
-    status = post(key, payload)
-    tmp = path.with_suffix(".new")
-    if status != "accepted":
-        if status in {"ignored", "skipped", "duplicate"}:
-            tmp.write_text(json.dumps({**state, "sequence": state.get("sequence", 0) + 1}))
-            tmp.replace(path)
-        print("RC-1305: report not accepted", file=sys.stderr)
-        return 1
+    sequence = state.get("sequence", 0)
+    parts = report_parts(payload)
+    batch = dict(id=f"rc1305:{digest}:{sequence}", index=1, total=len(parts), previous_run_id=None)
     resolved.update({key: pending[key]["since"] for key in cleared})
-    tmp.write_text(json.dumps(dict(pending=next_pending, resolved=resolved, errors=errors, sequence=state.get("sequence", 0) + 1)))
-    tmp.replace(path)
-    return int(bool(errors))
+    # Persist both the scan result and its unsent reports before any request.
+    state = dict(pending=next_pending, resolved=resolved, errors=errors, sequence=sequence + 1,
+                 outbox=dict(parts=parts, batch=batch, retry=0))
+    save_state(path, state)
+    return deliver(path, state, post)
 
 
 def run_live(legacy_path, hook_path, state_path):
@@ -238,8 +287,8 @@ def run_live(legacy_path, hook_path, state_path):
         result = legacy["post"](hook, key, {"X-Event-Type": "rc1305.runner-watch"}, payload)
         print("RC-1305:", key, result.get("status"), result.get("run_id", ""))
         if result.get("status") == "accepted" or (result.get("status") == "duplicate" and result.get("run_id")):
-            return "accepted"
-        return result.get("status")
+            return "accepted", result.get("run_id")
+        return result.get("status"), None
 
     with path.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

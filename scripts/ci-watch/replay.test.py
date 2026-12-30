@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     def post(key, payload):
         deliveries.append((key, payload))
-        return "accepted"
+        return "accepted", None
 
     assert publish(state, NOW, gh_fixture, post) == 0
     assert len(deliveries) == 1 and len(deliveries[0][1]["incidents"]["refused:billing"]["blocked"]) == 3
@@ -175,7 +175,7 @@ def test_idle_billing_prs():
 
         def post(key, payload):
             deliveries.append(payload)
-            return "accepted"
+            return "accepted", None
 
         assert publish(state, NOW, gh_fixture, post) == 0
 
@@ -210,12 +210,12 @@ def test_idle_billing_prs():
 def test_expire_pending():
     with tempfile.TemporaryDirectory() as directory:
         state = Path(directory) / "state.json"
-        assert publish(state, NOW, gh_fixture, lambda *_: "accepted") == 0
+        assert publish(state, NOW, gh_fixture, lambda *_: ("accepted", None)) == 0
         deliveries = []
 
         def post(key, payload):
             deliveries.append(payload)
-            return "accepted"
+            return "accepted", None
 
         assert publish(state, NOW + timedelta(days=8), gh_fixture, post) == 0
         assert not json.loads(state.read_text())["pending"]
@@ -225,7 +225,82 @@ def test_expire_pending():
         assert len(incidents["no-runner:linux,self-hosted"]["expired"]) == 1
 
 
-scenarios = {"busy": test_busy_repo, "billing": test_idle_billing_prs, "expiry": test_expire_pending}
+def test_large_report():
+    restored = NOW + timedelta(days=2)
+    repo, cause = ORG + "one", "refused:billing"
+    ids = set(range(1000, 2000))
+    deliveries, attempts = [], []
+    fail_after = None
+
+    def fixture(route, healthy=False):
+        path = route.split("?")[0]
+        if path.startswith("orgs/"):
+            return [dict(gh_fixture(route)[0], private=True)]
+        if path.endswith("/actions/runs"):
+            template = gh_fixture(route)[0]
+            if healthy:
+                return [dict(template, id=9, conclusion="success", updated_at=restored.isoformat())]
+            return [dict(template, id=i, pull_requests=[{"number": i}]) for i in range(1, 5)]
+        if path.endswith("/jobs"):
+            template = gh_fixture(route)[0]
+            if healthy:
+                return [dict(template, id=99, runner_id=42, runner_group_name="GitHub Actions",
+                             steps=[{}], started_at=restored.isoformat(), conclusion="success")]
+            start = 1000 + (int(path.split("/")[-4]) - 1) * 250
+            return [dict(template, id=i) for i in range(start, start + 250)]
+        return [dict(path=".github", annotation_level="failure", message=BILLING + " 🧪" * 30)]
+
+    def post(key, payload):
+        assert len(json.dumps(payload).encode()) <= 256 * 1024, "webhook would return HTTP 413"
+        attempts.append(key)
+        if len(deliveries) == fail_after:
+            return "error 503", None
+        run_id = f"run-{len(deliveries)}"
+        deliveries.append((run_id, payload))
+        return "accepted", run_id
+
+    def check_parts(field, parts):
+        assert len(parts) > 1
+        for index, (_, body) in enumerate(parts):
+            batch = body["batch"]
+            assert batch["id"] == parts[0][1]["batch"]["id"]
+            assert (batch["index"], batch["total"]) == (index + 1, len(parts))
+            assert batch["previous_run_id"] == (parts[index - 1][0] if index else None)
+        report = json.loads("".join(body["fragment"] for _, body in parts))
+        rows = report["incidents"][cause][field]
+        assert {row["job_id"] for row in rows} == ids and len(rows) == len(ids)
+        return report["incidents"][cause]
+
+    with tempfile.TemporaryDirectory() as directory:
+        state = Path(directory) / "state.json"
+        assert publish(state, NOW, fixture, post) == 0
+        assert set(check_parts("blocked", deliveries)["new_job_ids"]) == ids
+        expiry = Path(directory) / "expiry.json"
+        expiry.write_bytes(state.read_bytes())
+
+        offset = len(deliveries)
+        fail_after = offset + 1
+        assert publish(state, restored, lambda route: fixture(route, healthy=True), post) == 1
+        assert len(deliveries) == fail_after
+        failed_key = attempts[-1]
+        fail_after = None
+
+        def must_not_scan(_):
+            raise AssertionError("resume the durable report before scanning GitHub")
+
+        assert publish(state, NOW + timedelta(days=8), must_not_scan, post) == 0
+        assert attempts[offset + 2] == failed_key
+        recovered = check_parts("rerun", deliveries[offset:])["recovered"]
+        assert {row["job_id"] for row in recovered} == ids
+        assert not json.loads(state.read_text())["pending"]
+
+        offset = len(deliveries)
+        assert publish(expiry, NOW + timedelta(days=8), lambda route: fixture(route, healthy=True), post) == 0
+        check_parts("expired", deliveries[offset:])
+        assert not json.loads(expiry.read_text())["pending"]
+
+
+scenarios = {"busy": test_busy_repo, "billing": test_idle_billing_prs, "expiry": test_expire_pending, "large": test_large_report}
 for scenario in sys.argv[1:] or scenarios:
     scenarios[scenario]()
 
