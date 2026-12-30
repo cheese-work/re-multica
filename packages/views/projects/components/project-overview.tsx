@@ -239,7 +239,7 @@ export function ProjectOverviewBody({
           />
         </ObjectSection>
 
-        <ProjectResourcesSection projectId={project.id} />
+        <ProjectResourcesSection projectId={project.id} readOnly={!!project.archived_at} />
       </div>
     </div>
   );

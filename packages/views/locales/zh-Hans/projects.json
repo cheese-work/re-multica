@@ -200,6 +200,16 @@
     }
   },
   "resources": {
+    "verify": "验证检出",
+    "checking": "正在验证…",
+    "unknown": "无法验证。请重试。",
+    "pending": "仓库导入正在等待批准。",
+    "import_repo": "请工作区管理员选择添加、从 GitHub 选择并导入此仓库。",
+    "configure": "请 GitHub 管理员在已安装应用的仓库访问设置中添加此仓库。",
+    "verified": "已验证 GitHub 读取权限。尚未测试智能体运行环境。",
+    "unchecked": "尚未验证检出。",
+    "admin": "打开设置",
+    "unfiled": "无文件夹。请在项目列表中查找。",
     "section_header": "资源",
     "add": "添加",
     "add_repo": "GitHub 仓库",

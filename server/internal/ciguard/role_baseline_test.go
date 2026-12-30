@@ -400,12 +400,16 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
 		},
 		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
-		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readRepositoryJSON"}: {
 			purpose: "Read the configured workspace-approved policy for an authorized running task",
 			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
 		},
-		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
-			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+		{handler + "repository_checkout.go", "RepositoryCheckout", "readRepositoryJSON"}: {
+			purpose: "Read-only check for one visible project resource listed in this member's workspace",
+			checks:  []string{"loadProjectForResource", "canProposeWorkspaceRepo", "GetProjectResourceInWorkspace", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readRepositoryJSON", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on one approved repository through a linked workspace installation",
 			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
 		},
 		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {

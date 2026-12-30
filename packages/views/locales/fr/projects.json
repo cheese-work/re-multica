@@ -202,6 +202,16 @@
     }
   },
   "resources": {
+    "verify": "Vérifier l’accès",
+    "checking": "Vérification…",
+    "unknown": "Vérification impossible. Réessayez.",
+    "pending": "L’import du dépôt attend une approbation.",
+    "import_repo": "Un administrateur doit ajouter le dépôt depuis GitHub et choisir Importer.",
+    "configure": "L’administrateur GitHub doit ajouter le dépôt aux accès de l’application installée.",
+    "verified": "Lecture GitHub vérifiée. Agent non testé.",
+    "unchecked": "Accès non vérifié.",
+    "admin": "Ouvrir les paramètres",
+    "unfiled": "Sans dossier. Voir Projets.",
     "section_header": "Ressources",
     "add": "Ajouter",
     "add_repo": "Dépôt GitHub",

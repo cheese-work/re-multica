@@ -55,7 +55,7 @@ func (h *Handler) GetDaemonAppScopePolicy(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusForbidden, "app scope policy source is outside the workspace repository list")
 		return
 	}
-	raw, err := h.readAppScopePolicy(ctx, ws.ID, owner, repo, source)
+	raw, err := h.readRepositoryJSON(ctx, ws.ID, owner, repo, source)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "app scope policy unreadable")
 		return
@@ -68,7 +68,7 @@ func (h *Handler) GetDaemonAppScopePolicy(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, json.RawMessage(raw))
 }
 
-func (h *Handler) readAppScopePolicy(ctx context.Context, workspaceID pgtype.UUID, owner, repo, source string) ([]byte, error) {
+func (h *Handler) readRepositoryJSON(ctx context.Context, workspaceID pgtype.UUID, owner, repo, source string) ([]byte, error) {
 	jwt, err := signGitHubAppJWT(time.Now())
 	if err != nil || jwt == "" {
 		return nil, errors.New("GitHub App unavailable")
@@ -95,14 +95,16 @@ func (h *Handler) readAppScopePolicy(ctx context.Context, workspaceID pgtype.UUI
 			_ = revokeGitHubInstallationToken(&http.Client{Timeout: time.Second}, token.Token)
 		}()
 		if len(token.Permissions) != 2 || token.Permissions["contents"] != "read" || token.Permissions["metadata"] != "read" {
-			return nil, errors.New("unexpected app scope policy token permissions")
+			return nil, errors.New("unexpected repository token permissions")
 		}
-		return fetchAppScopePolicy(ctx, source, token.Token)
+		return fetchRepositoryJSON(ctx, source, token.Token)
 	}
 	return nil, errGitHubRepositoryNotCovered
 }
 
-func fetchAppScopePolicy(ctx context.Context, source, token string) ([]byte, error) {
+var errRepositoryReadDenied = errors.New("GitHub refused the repository read")
+
+func fetchRepositoryJSON(ctx context.Context, source, token string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(githubAPIBase, "/")+"/"+source, nil)
 	if err != nil {
 		return nil, err
@@ -117,12 +119,15 @@ func fetchAppScopePolicy(ctx context.Context, source, token string) ([]byte, err
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusForbidden && res.Header.Get("X-RateLimit-Remaining") != "0" {
+		return nil, errRepositoryReadDenied
+	}
 	if res.StatusCode != http.StatusOK {
-		return nil, errors.New("GitHub refused the app scope policy read")
+		return nil, errors.New("GitHub repository read failed")
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, ciguard.AppScopePolicyLimit+1))
 	if err != nil || len(raw) > ciguard.AppScopePolicyLimit || !json.Valid(raw) {
-		return nil, errors.New("invalid app scope policy response")
+		return nil, errors.New("invalid repository response")
 	}
 	return raw, nil
 }
