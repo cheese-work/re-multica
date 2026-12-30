@@ -201,7 +201,7 @@
   },
   "resources": {
     "verify": "验证检出",
-    "checking": "正在验证…",
+    "checking": "正在验证...",
     "unknown": "无法验证。请重试。",
     "pending": "仓库导入正在等待批准。",
     "import_repo": "请工作区管理员选择添加、从 GitHub 选择并导入此仓库。",
