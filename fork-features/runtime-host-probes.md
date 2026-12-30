@@ -2,7 +2,7 @@
 
 - **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #630
 - **Gap:** The daemon reports Linux CPU time and basic host gauges but does not sample graphics devices.
 - **Reproduce:** Enable `MULTICA_RESOURCE_METRICS` and run a daemon heartbeat on a Linux or macOS host. Linux reports interval CPU utilization and macOS reports host RAM. When `nvidia-smi` is installed and readable, the daemon also reports GPU utilization, used and total VRAM, and the hottest reported temperature.
 - **Retire when:** Upstream reports equivalent gauges through the existing host sampling loop.
