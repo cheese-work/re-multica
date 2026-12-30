@@ -204,7 +204,7 @@ func TestAgentConfigProposal_ValidatesKeptValues(t *testing.T) {
 	dbfx.Cleanup(t, `DELETE FROM agent_runtime_pool_member WHERE agent_id=$1`, f.targetID)
 	dbfx.Exec(t, `INSERT INTO agent_runtime_pool_member(agent_id, runtime_id, workspace_id, custom_args)
 		VALUES ($1, $2, $3, '["--listen", "stdio://"]')`, f.targetID, f.codexRuntime2, testWorkspaceID)
-	f.propose(t, move, http.StatusBadRequest)
+	f.propose(t, `{"runtime_id":"`+f.codexRuntime2+`",`+cleared+`,"reason":"check saved arguments","request_key":"destination"}`, http.StatusBadRequest)
 }
 
 func TestAgentConfigProposal_DeduplicatesByRequestKey(t *testing.T) {

@@ -42,7 +42,7 @@ func TestRuntimeArgs(t *testing.T) {
 	dbfx.Exec(t, `UPDATE agent SET runtime_id=NULL WHERE id=$1`, id)
 	patch(a, nil, 200)
 	check(a, first)
-	// The unbind query must snapshot even a later edit and leave a fresh runtime empty.
+	// The unbind query must snapshot the current arguments and leave a fresh runtime empty.
 	if _, err := testHandler.Queries.UnbindUserAgentsFromRuntime(t.Context(), mustTestUUID(t, a)); err != nil {
 		t.Fatal(err)
 	}
