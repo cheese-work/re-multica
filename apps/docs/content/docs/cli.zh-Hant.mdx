@@ -69,6 +69,8 @@ multica auth status
 multica daemon status
 ```
 
+使用 `multica login` 或 `multica setup` 透過瀏覽器登入時（包括使用 `--remote` 時），只會為一個工作區建立權杖。如果你加入了多個工作區，請加上 `--workspace-id <UUID>`。如果還沒有工作區，請先在瀏覽器中建立一個。`--token` 會保留所提供權杖的權限。
+
 如果只需要重新登入，不想覆蓋其他配置，執行 `multica login`。
 
 在沒有瀏覽器的機器上（例如 SSH 工作階段、容器或雲端主機），加上 `--remote`（`multica setup` 同樣支援）：
@@ -743,7 +745,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 檢視認證狀態；`logout` 只刪除本地儲存的令牌，不弔銷服務端令牌 | |
 | `user` | `profile get/update` | 檢視或更新當前使用者資料 | |
-| `login` | — | 瀏覽器登入並自動配置全部工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入） |
+| `login` | — | 透過瀏覽器登入一個工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入） |
 | `setup` | `cloud`（預設）、`self-host` | 儲存服務地址、完成登入並啟動守護程序 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下載附件或在對話回覆中附加本機檔案 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 檢視或修改當前 profile 的本地配置 | 優先順序：命令列 flag > 環境變數 > `config.json` > 內建預設；設為空串可清除 |
