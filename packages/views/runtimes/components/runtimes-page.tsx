@@ -9,6 +9,8 @@ import {
 } from "react";
 import {
   Check,
+  ChevronRight,
+  XIcon,
   Download,
   ExternalLink,
   Laptop,
@@ -34,7 +36,7 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { SandboxReadings } from "./sandbox-reading";
+import { DaemonWarnings, SandboxReadings, useDaemonLabel } from "./sandbox-reading";
 import { daemonSlotsRefetchInterval, runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
@@ -43,10 +45,12 @@ import {
 import type { AgentRuntime, MemberWithUser } from "@multica/core/types";
 import type { QoderConnection } from "@multica/core/runtimes/qoder";
 import { Badge } from "@multica/ui/components/ui/badge";
+import { Progress } from "@multica/ui/components/ui/progress";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogClose,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -85,6 +89,7 @@ import {
   useIntentNavigate,
   useNavigation,
 } from "../../navigation";
+import { isDesktopShell } from "../../platform/local-directory";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { getMikaOnboarding, pickContentLang } from "../../onboarding/templates";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
@@ -92,6 +97,9 @@ import { QODER_RUNTIME_LOCATOR } from "./qoder-detail-page";
 import { RemoteRuntimeDialog } from "./remote-runtime-dialog";
 import { ConnectRemoteDialog } from "./connect-remote-dialog";
 import { ProviderLogo } from "./provider-logo";
+import { MachinePauseSection } from "./machine-pause-section";
+import { RenameMachineDialog } from "./rename-machine-dialog";
+import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
 import { DaemonSlotsCell, machineSlotsRuntime } from "./runtime-daemon-slots";
 import { RuntimeList, buildWorkloadIndex } from "./runtime-list";
 import { RuntimesIntro } from "./runtimes-intro";
@@ -102,6 +110,8 @@ import {
 import {
   buildRuntimeMachines,
   runtimeRowLabel,
+  sharedCustomName,
+  runtimeMachineId,
   type RuntimeMachine,
 } from "./runtime-machines";
 import { MachineMirrorBadge } from "./mirror-status";
@@ -135,7 +145,7 @@ const COMING_SOON_SERVICES = [
 ];
 
 type RuntimeRow =
-  | { kind: "machine"; id: string; machine: RuntimeMachine; agentCount: number; backupCount: number }
+  | { kind: "machine"; id: string; machine: RuntimeMachine; agentCount: number; backupCount: number; daemons?: RuntimeMachine[]; daemon?: boolean; expanded?: boolean }
   | { kind: "qoder"; id: string; connection: QoderConnection; agentCount: number }
   | { kind: "coming-soon"; id: string; provider: string; name: string; vendor: string }
   | {
@@ -199,6 +209,7 @@ export function RuntimesPage({
   const [qoderDialogOpen, setQoderDialogOpen] = useState(false);
   const [showConnectDialog, setShowConnectDialog] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [expanded, setExpanded] = useState<string | null>(null);
   const restoreScrollRef = useRestoredScrollRef("runtimes");
 
   const { data: runtimes = [], isLoading: runtimesLoading } = useQuery(
@@ -239,6 +250,7 @@ export function RuntimesPage({
     () =>
       buildRuntimeMachines(runtimes, {
         now,
+        groupByHost: !hasLocalMachine && !isDesktopShell(),
         localDaemonId,
         localMachineName,
         currentUserId,
@@ -272,6 +284,7 @@ export function RuntimesPage({
   const listLoading = isAuthLoading || runtimesLoading || profilesLoading || !!identityLoading;
 
   const isDesktop = hasLocalMachine === true;
+  const isWeb = !isDesktop && !isDesktopShell();
   const qoder = qoderConnection ?? null;
   const qoderHref = paths.runtimeDetail(QODER_RUNTIME_LOCATOR);
   // Qoder's runtime registers like a machine, but it is listed once, as a
@@ -353,24 +366,27 @@ export function RuntimesPage({
     onQoder: openQoder,
   };
 
-  const showSlots = visibleMachines.some((machine) => machineSlotsRuntime(machine.runtimes));
+  const showSlots = isWeb || visibleMachines.some((machine) => machineSlotsRuntime(machine.runtimes));
   const columns = useMemo<CollectionColumn<RuntimeRow>[]>(
     () => [
       {
         key: "name",
         header: t(($) => $.page.columns.name),
+        className: "@max-2xl:group-[.runtime-machine-row]/row:col-span-2",
         cell: (row) => (
           <RuntimeNameCell
             row={row}
+            isWeb={isWeb}
             currentUserId={currentUserId ?? null}
             members={members}
+            onToggle={() => setExpanded((current) => current === row.id ? null : row.id)}
             onConnectQoder={() => setQoderDialogOpen(true)}
           />
         ),
       },
       {
         key: "harness",
-        header: t(($) => $.page.columns.harness),
+        header: isWeb ? t(($) => $.page.columns.clis) : t(($) => $.page.columns.harness),
         width: 112,
         cell: (row) =>
           row.kind === "machine" ? (
@@ -401,21 +417,30 @@ export function RuntimesPage({
               ? <CollectionEmptyValue />
               : null,
       },
-      {
+      ...(isWeb ? (["running", "queued"] as const).map((key) => ({
+        key,
+        header: t(($) => $.page.columns[key]),
+        width: 72,
+        cell: (row: RuntimeRow) => row.kind === "machine"
+          ? (key === "running" ? row.machine.runningCount : row.machine.queuedCount)
+          : row.kind === "qoder" && row.connection.configured
+            ? (key === "running" ? row.connection.activeRuns : row.connection.queuedRuns) : null,
+      })) : [{
         key: "workload",
         header: t(($) => $.page.columns.workload),
         width: 112,
-        cell: (row) => <RuntimeWorkloadCell row={row} />,
-      },
+        cell: (row: RuntimeRow) => <RuntimeWorkloadCell row={row} />,
+      }]),
       ...(showSlots
         ? [
             {
               key: "slots",
-              header: t(($) => $.list.col_slots),
+              header: isWeb ? t(($) => $.page.columns.slots) : t(($) => $.list.col_slots),
               width: 128,
               cell: (row: RuntimeRow) => {
                 if (row.kind === "qoder") return <CollectionEmptyValue />;
                 if (row.kind !== "machine") return null;
+                if (row.daemons) return <SlotsSummary daemons={row.daemons} />;
                 const runtime = machineSlotsRuntime(row.machine.runtimes);
                 return runtime ? <DaemonSlotsCell runtime={runtime} /> : <CollectionEmptyValue />;
               },
@@ -425,15 +450,16 @@ export function RuntimesPage({
       {
         key: "status",
         header: t(($) => $.page.columns.status),
-        width: 120,
+        width: isWeb ? 100 : 120,
         core: true,
+        className: "@max-2xl:group-[.runtime-machine-row]/row:col-start-2 @max-2xl:group-[.runtime-machine-row]/row:col-span-2 @max-2xl:group-[.runtime-machine-row]/row:row-start-2",
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
     ],
-    [t, currentUserId, members, bootstrapping, showSlots],
+    [t, currentUserId, members, bootstrapping, showSlots, isWeb],
   );
 
-  const machineRows: RuntimeRow[] = visibleMachines.map((machine) => ({
+  const machineRow = (machine: RuntimeMachine): Extract<RuntimeRow, { kind: "machine" }> => ({
     kind: "machine",
     id: machine.id,
     machine,
@@ -446,7 +472,16 @@ export function RuntimesPage({
       (sum, runtime) => sum + (agentCountByRuntime.get(runtime.id) ?? 0),
       0,
     ),
-  }));
+  });
+  const machineRows: RuntimeRow[] = visibleMachines.flatMap((machine) => {
+    const row = machineRow(machine);
+    if (!machine.id.startsWith("host:")) return [row];
+    const daemons = buildRuntimeMachines(machine.runtimes, { now, workloadByRuntimeId: workloadIndex });
+    if (daemons.length < 2) return [row];
+    row.daemons = daemons;
+    row.expanded = expanded === row.id;
+    return row.expanded ? [row, ...daemons.map((daemon) => ({ ...machineRow(daemon), daemon: true }))] : [row];
+  });
   if (showThisComputerRow) {
     machineRows.push({
       kind: "action",
@@ -499,7 +534,9 @@ export function RuntimesPage({
         {
           key: "machines",
           label: t(($) => $.page.groups.machines.title),
-          count: machineList.length,
+          count: isWeb ? <>{machineList.length} · {t(($) => $.page.groups.machines.daemons, {
+            count: new Set(machineList.flatMap((machine) => machine.runtimes.map(runtimeMachineId))).size,
+          })}</> : machineList.length,
           rows: machineRows,
         },
         {
@@ -511,7 +548,7 @@ export function RuntimesPage({
       ];
   const rowHref = (row: RuntimeRow) =>
     row.kind === "machine"
-      ? paths.runtimeDetail(row.machine.id)
+      ? row.daemons ? null : paths.runtimeDetail(daemonLocator(row.machine))
       : row.kind === "qoder" && row.connection.configured
         ? qoderHref
         : null;
@@ -532,7 +569,9 @@ export function RuntimesPage({
             }))}
           />
         }
-        actions={<AddRuntimeMenu {...addMenuProps} />}
+        actions={<AddRuntimeMenu {...addMenuProps} trigger={isWeb ? (
+          <Button size="sm" variant="outline"><Plus aria-hidden="true" />{t(($) => $.page.add_machine)}</Button>
+        ) : undefined} />}
       />
 
       {showIntro ? (
@@ -566,8 +605,10 @@ export function RuntimesPage({
             loading={listLoading || (machineList.length === 0 && qoderLoading)}
             getRowId={(row) => row.id}
             getRowHref={rowHref}
+            getRowClassName={(row) => row.kind === "machine" && !isDesktop
+              ? "runtime-machine-row min-h-14 h-auto gap-y-1 py-1" : undefined}
             rowMenu={(row) =>
-              row.kind === "machine" ||
+              (row.kind === "machine" && !row.daemons) ||
               (row.kind === "qoder" && row.connection.configured) ? (
                 <RuntimeRowMenu row={row} />
               ) : null
@@ -749,18 +790,39 @@ function AddMenuItem({
   );
 }
 
+function daemonLocator(machine: RuntimeMachine) {
+  const first = machine.runtimes[0];
+  return machine.id.startsWith("host:") && first ? runtimeMachineId(first) : machine.id;
+}
+
+function SlotsSummary({ daemons }: { daemons: RuntimeMachine[] }) {
+  const reports = daemons.flatMap((daemon) => machineSlotsRuntime(daemon.runtimes)?.daemon_slots ?? []);
+  const active = reports.reduce((sum, slot) => sum + slot.active, 0);
+  const max = reports.reduce((sum, slot) => sum + slot.max, 0);
+  if (!reports.length) return <CollectionEmptyValue />;
+  return <span className="grid gap-1 font-mono">
+    <span>{active} / {max}</span>
+    {max > 0 && <Progress aria-hidden="true" value={Math.min(active, max)} max={max} />}
+  </span>;
+}
+
 function RuntimeNameCell({
   row,
+  isWeb,
   currentUserId,
   members,
   onConnectQoder,
+  onToggle,
 }: {
   row: RuntimeRow;
+  isWeb: boolean;
   currentUserId: string | null;
   members: MemberWithUser[];
   onConnectQoder: () => void;
+  onToggle: () => void;
 }) {
   const { t } = useT("runtimes");
+  const daemonLabel = useDaemonLabel();
   switch (row.kind) {
     case "machine": {
       const { machine } = row;
@@ -770,29 +832,53 @@ function RuntimeNameCell({
         ownerId && ownerId === currentUserId
           ? t(($) => $.page.rows.owner_you)
           : (members.find((member) => member.user_id === ownerId)?.name ?? null);
-      const description =
-        [machine.deviceSummary, owner].filter(Boolean).join(" · ") ||
+      const first = machine.runtimes[0];
+      const title = row.daemon && first ? daemonLabel(first) : machine.title;
+      const description = !row.daemon && (
+        [machine.deviceSummary, owner].filter((part) => part && part !== title).join(" · ") ||
         (machine.section === "cloud"
           ? t(($) => $.machine.metrics.cloud_worker)
-          : t(($) => $.machine.metrics.local_daemon));
+          : t(($) => $.machine.metrics.local_daemon))
+      );
       return (
-        <CollectionNameCell
-          icon={<Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
-          title={
-            <span className="flex min-w-0 flex-col leading-4">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate">{machine.title}</span>
-                <span className="truncate font-normal text-muted-foreground">{description}</span>
+        <div className={cn("flex w-full min-w-0 flex-col", isWeb && "gap-1 @2xl:gap-0")}>
+          <CollectionNameCell
+            className={row.daemon ? "pl-5" : undefined}
+            icon={row.daemons ? (
+              <Button variant="ghost" size="icon" className="size-11 shrink-0"
+                aria-label={t(($) => $.sandbox.show_daemons, { name: title })} aria-expanded={row.expanded}
+                onClick={onToggle}>
+                <ChevronRight className={cn("transition-transform duration-200 ease-ui-out motion-reduce:transition-none", row.expanded && "rotate-90")} />
+              </Button>
+            ) : <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
+            title={
+              <span className="flex min-w-0 items-center gap-x-2">
+                <span className={row.daemon ? "whitespace-normal" : "truncate"}>{title}</span>
+                {description && <span className="truncate font-normal text-muted-foreground">{description}</span>}
               </span>
-              <SandboxReadings scope="machine" compact entries={machine.runtimes.map((runtime) => ({ runtime }))} />
+            }
+            badges={machine.isCurrent ? <CollectionTag>{t(($) => $.machine.this_machine)}</CollectionTag> : undefined}
+          />
+          <div className={cn(
+            isWeb ? "@2xl:ml-6" : "ml-6",
+            row.daemons && "@2xl:ml-13",
+            row.daemon && "@2xl:ml-11",
+          )}>
+            <SandboxReadings scope="machine" compact explainUnknown={isWeb}
+              entries={machine.runtimes.map((runtime) => ({ runtime }))} />
+          </div>
+          {isWeb && (
+            <span className="flex flex-wrap gap-x-2 gap-y-1 text-caption text-muted-foreground @2xl:hidden">
+              <span className="flex w-full flex-wrap items-center gap-1">{t(($) => $.page.columns.clis)}
+                <ProviderIconStack providers={machine.providerNames} />
+              </span>
+              <span>{t(($) => $.page.columns.agents)} {row.agentCount}</span>
+              <span>{t(($) => $.page.columns.running)} {machine.runningCount}</span>
+              <span>{t(($) => $.page.columns.queued)} {machine.queuedCount}</span>
+              <span className="w-full">{t(($) => $.page.columns.slots)} <SlotsSummary daemons={row.daemons ?? [machine]} /></span>
             </span>
-          }
-          badges={
-            machine.isCurrent ? (
-              <CollectionTag>{t(($) => $.machine.this_machine)}</CollectionTag>
-            ) : undefined
-          }
-        />
+          )}
+        </div>
       );
     }
     case "qoder": {
@@ -860,6 +946,11 @@ function RuntimeRowMenu({
   const { t: tCommon } = useT("common");
   const paths = useWorkspacePaths();
   const intentNavigate = useIntentNavigate();
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const userId = useAuthStore((state) => state.user?.id);
+  const wsId = useWorkspaceId();
+  const daemonLabel = useDaemonLabel();
   if (row.kind === "qoder") {
     return (
       <CollectionRowMenu label={t(($) => $.list.row_actions_aria)}>
@@ -883,34 +974,67 @@ function RuntimeRowMenu({
   const runtimes = machine.runtimes.filter(
     (runtime) => !isPendingCustomRuntime(runtime),
   );
+  const first = runtimes[0];
+  const locator = daemonLocator(machine);
+  const editable = runtimes.find((runtime) => userId && runtime.owner_id === userId);
+  const editableSlots = runtimes.find((runtime) => runtime.owner_id === userId && runtime.status === "online" && runtime.daemon_slots);
+  const slotsRuntime = editableSlots ?? (row.daemon ? editable : undefined);
+  const dialogTitle = row.daemon && first ? daemonLabel(first) : machine.title;
   return (
-    <CollectionRowMenu label={t(($) => $.list.row_actions_aria)}>
-      <DropdownMenuItem
-        onClick={() =>
-          intentNavigate(paths.runtimeDetail(machine.id), "foreground-tab", machine.title)
-        }
-      >
-        <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-        {tCommon(($) => $.navigation.open_in_new_tab)}
-      </DropdownMenuItem>
-      {runtimes.length > 0 && (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>{t(($) => $.page.rows.runtime_settings)}</DropdownMenuLabel>
-            {runtimes.map((runtime) => (
-              <DropdownMenuItem
-                key={runtime.id}
-                render={<AppLink href={paths.runtimeSettings(machine.id, runtime.id)} />}
-              >
-                <ProviderLogo provider={runtime.provider} className="size-3.5 shrink-0" />
-                {runtimeRowLabel(runtime, machine.title)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuGroup>
-        </>
+    <>
+      <CollectionRowMenu label={t(($) => $.list.row_actions_aria)} triggerClassName={row.daemon ? "opacity-100" : undefined}>
+        <DropdownMenuItem
+          onClick={() =>
+            intentNavigate(paths.runtimeDetail(locator), "foreground-tab", machine.title)
+          }
+        >
+          <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+          {tCommon(($) => $.navigation.open_in_new_tab)}
+        </DropdownMenuItem>
+        {editable?.daemon_id && !isDesktopShell() && (
+          <DropdownMenuItem onClick={() => setActionsOpen(true)}>
+            {t(($) => $.sandbox.daemon_actions)}
+          </DropdownMenuItem>
+        )}
+        {runtimes.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{t(($) => $.page.rows.runtime_settings)}</DropdownMenuLabel>
+              {runtimes.map((runtime) => (
+                <DropdownMenuItem
+                  key={runtime.id}
+                  render={<AppLink href={paths.runtimeSettings(locator, runtime.id)} />}
+                >
+                  <ProviderLogo provider={runtime.provider} className="size-3.5 shrink-0" />
+                  {runtimeRowLabel(runtime, machine.title)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </>
+        )}
+      </CollectionRowMenu>
+      <Dialog open={actionsOpen} onOpenChange={(next) => {
+        setActionsOpen(next);
+        if (!next) setRenameOpen(false);
+      }}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader className="flex-row items-center justify-between">
+            <DialogTitle>{dialogTitle}</DialogTitle>
+            <DialogClose render={<Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label={t(($) => $.sandbox.close)} />}>
+              <XIcon />
+            </DialogClose>
+          </DialogHeader>
+          <MachinePauseSection wsId={wsId} machineName={dialogTitle} runtimes={runtimes} editableRuntimeId={editable?.id ?? null} daemon={!!row.daemon} />
+          {editable && <Button variant="outline" onClick={() => setRenameOpen(true)}>{t(($) => row.daemon ? $.sandbox.rename_daemon : $.machine.rename_dialog.title)}</Button>}
+          {slotsRuntime && <RuntimeConcurrencyField runtime={slotsRuntime} target="daemon" canEdit allowOfflineDraft={!!row.daemon} />}
+        </DialogContent>
+      </Dialog>
+      {actionsOpen && editable && (
+        <RenameMachineDialog open={renameOpen} onOpenChange={setRenameOpen} wsId={wsId}
+          runtimeId={editable.id} currentName={sharedCustomName(runtimes) ?? ""} daemon={!!row.daemon} />
       )}
-    </CollectionRowMenu>
+    </>
   );
 }
 
@@ -970,8 +1094,11 @@ function RuntimeStatusCell({
         );
       }
       const online = machine.health === "online";
+      if (row.daemons?.some((daemon) => daemon.health !== "online" || daemon.paused)) {
+        return <DaemonWarnings daemons={row.daemons} />;
+      }
       const label = (
-        <span className={cn("truncate", online && "text-foreground")}>
+        <span className={cn(machine.paused ? "whitespace-normal" : "truncate", online && "text-foreground")}>
           {healthLabel(machine.health)}
           {!online && machine.lastSeenAt ? ` · ${timeAgo(machine.lastSeenAt)}` : ""}
           {machine.paused ? ` · ${t(($) => $.machine.pause.badge)}` : ""}

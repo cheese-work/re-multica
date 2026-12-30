@@ -422,6 +422,7 @@
     "runtime_search_placeholder": "Buscar máquinas…",
     "runtime_no_results": "No hay máquinas coincidentes",
     "runtime_group_online": "{{online}}/{{total}} en línea",
+    "host_runtime_group_online": "{{online}}/{{total}} entornos en línea",
     "duplicate_copy_suffix": " (Copia)",
     "squad_join_failed_toast": "El agente \"{{name}}\" se creó pero no pudo unirse al squad: {{error}}. Puedes añadirlo manualmente desde Miembros.",
     "instructions": {
@@ -1253,6 +1254,8 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "runtime_order": {
+    "move_up": "Subir {{name}}",
+    "move_down": "Bajar {{name}}",
     "place": {
       "moved": "Se movió aquí desde {{from}}.",
       "next": "Siguiente respaldo: {{name}}",
