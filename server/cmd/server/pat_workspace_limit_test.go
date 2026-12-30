@@ -25,7 +25,7 @@ import (
 
 func TestPATWorkspaceLimit(t *testing.T) {
 	fx := testutil.New(testPool, testWorkspaceID, testUserID)
-	t.Setenv("MULTICA_CONFIG_WRITE_MODE", "enforce")
+	t.Setenv("MULTICA_CONFIG_WRITE_MODE", "off")
 	var opts RouterOptions
 	var cache *auth.PATCache
 	if endpoint := os.Getenv("REDIS_TEST_URL"); endpoint != "" {
