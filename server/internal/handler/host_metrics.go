@@ -37,7 +37,8 @@ func (h *Handler) storeHostMetrics(ctx context.Context, runtimeIDs []string, sam
 			statement_timestamp(), $2::jsonb
 		FROM agent_runtime rt
 		CROSS JOIN (VALUES (false, interval '1 minute'), (true, interval '10 minutes')) tier(coarse, width)
-		WHERE rt.id IN (SELECT unnest($1::text[])::uuid) AND rt.runtime_mode = 'local' AND rt.daemon_id IS NOT NULL
+		WHERE rt.id IN (SELECT unnest($1::text[])::uuid) AND rt.runtime_mode = 'local'
+			AND rt.daemon_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 		ON CONFLICT (workspace_id, machine, coarse, bucket) DO UPDATE
 			SET sampled_at = EXCLUDED.sampled_at, gauges = EXCLUDED.gauges
 			WHERE runtime_host_sample.sampled_at < EXCLUDED.sampled_at`, runtimeIDs, values)
