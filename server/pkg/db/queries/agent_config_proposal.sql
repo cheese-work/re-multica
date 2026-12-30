@@ -16,7 +16,7 @@ WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1';
 
 -- name: GetConfigApproval :one
 SELECT * FROM agent_config_proposal
-WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1');
+WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1', 'agent.runtime-order.update.v1');
 
 -- name: RecordConfigApproval :one
 UPDATE agent_config_proposal
