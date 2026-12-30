@@ -1144,6 +1144,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 	}
 	if err = lockRunAdmission(ctx, q, prev.IssueID, prev.AgentID); err != nil {
+		// A deleted issue has no admission facts. Clean up its pending wakeup.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return qCleanupMissingWakeup(ctx, tx, prev.ID)
+		}
 		return err
 	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
