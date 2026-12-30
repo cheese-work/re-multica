@@ -1,6 +1,7 @@
 package connectedapps
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,6 @@ type Connector struct {
 	Slug, Name, Category string
 	WorkspaceID          string
 	BaseURL              string
-	baseURLForPath       func(string) string
 	client               *http.Client
 	RunReadable          bool
 	stopState            func(context.Context, pgtype.UUID) (db.GetWorkspaceStopRow, error)
@@ -118,21 +118,14 @@ var credentialShape = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}|\badmin-[0-9a-
 // get reports errors without the URL or the transport's message: both reach
 // agents and logs.
 func (c *Connector) get(ctx context.Context, path string, query url.Values, out any) error {
-	baseURL, client := c.BaseURL, connectorHTTP
-	if c.baseURLForPath != nil {
-		baseURL = c.baseURLForPath(path)
-	}
-	if c.client != nil {
-		client = c.client
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+path+"?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+path+"?"+query.Encode(), nil)
 	if err != nil {
 		return errors.New("connector: invalid request")
 	}
 	if c.Header != "" {
 		req.Header.Set(c.Header, c.Secret)
 	}
-	res, err := client.Do(req)
+	res, err := cmp.Or(c.client, connectorHTTP).Do(req)
 	if err != nil {
 		return fmt.Errorf("%s: request failed", c.Slug)
 	}
