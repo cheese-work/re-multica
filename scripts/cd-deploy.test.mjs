@@ -306,12 +306,12 @@ function history(largeHistory = false, appliedSQL = "create table y (id int); AL
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
   const h = history(largeHistory, appliedSQL);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
-    "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
+    "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", `READY_SECONDS=${readySeconds}`, `OBSERVE_SECONDS=${observeSeconds}`, ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
   const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed, [dg("7")]: h.additive, [dg("8")]: h.destructive, [dg("9")]: h.marked };
   const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], images: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
@@ -350,9 +350,11 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
   };
   const fetchImpl = async (url) => {
     if (host.dead.has(url.startsWith("http://127.0.0.1:3000/") ? "fe" : "be")) throw new TypeError("fetch failed");
+    const response = host.onFetch?.(url);
+    if (response) return response;
     if (url.startsWith("http://127.0.0.1:3000/")) return { ok: !(url.endsWith("/api/config") && host.dead.has("be")) };
     const d = host.running.be.split("@")[1];
-    if (url.endsWith("/readyz")) return unready.includes(d) ? { ok: false, status: 503 } : { ok: true, json: async () => ({ status: "ok" }) };
+    if (url.endsWith("/readyz")) return unready.includes(d) ? badReadiness() : { ok: true, json: async () => ({ status: "ok" }) };
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
   const logs = [];
@@ -387,6 +389,73 @@ test("an eligible candidate reaches E5 by pinned digest only and becomes the new
   assert.deepEqual([m.state, m.sha, m.backend, m.web], ["clear", h.plain, ref("backend", "1"), ref("web", "1")]);
   assert.deepEqual(m.job, { run: "200", attempt: "1", runner: "e5-1" });
   assert.equal(m.previous.sha, h.live, "keeps the rollback marker to the predecessor");
+});
+
+test("one bad final observation sample deploys after the next sample passes", async () => {
+  const e = e5();
+  let samples = 0;
+  e.host.onSleep = () => { samples++; };
+  e.host.onFetch = (url) => {
+    if (samples === 2 && url.endsWith("/api/config")) throw new DOMException("timed out", "TimeoutError");
+  };
+  assert.equal(await e.go(release(e, e.h.plain)), "deployed");
+  assert.equal(samples, 3);
+  assert.match(e.logs.join("\n"), /observation.*\/api\/config: timeout/);
+  assert.equal(e.read().sha, e.h.plain);
+});
+
+const badReadiness = () => ({
+  ok: false,
+  status: 503,
+  json: async () => ({ status: "not_ready", checks: { db: "error", migrations: "ok" } }),
+});
+
+test("three consecutive bad observation samples name the probe and restore the predecessor", async () => {
+  const e = e5({ observeSeconds: 40 });
+  let samples = 0;
+  e.host.onSleep = () => { if (e.host.running.be === ref("backend", "1")) samples++; };
+  e.host.onFetch = (url) => {
+    if (e.host.running.be === ref("backend", "1") && url.endsWith("/readyz") && [1, 2, 4, 5, 6].includes(samples)) return badReadiness();
+  };
+  await assert.rejects(e.go(release(e, e.h.plain)), /observation.*\/readyz: HTTP 503.*3 consecutive bad samples.*rolled back to/);
+  const failed = e.logs.filter((line) => line.includes("observation window sample failed"));
+  assert.equal(samples, 6, "the healthy third sample resets the first streak");
+  assert.equal(failed.length, 5);
+  for (const line of failed) assert.match(line, /\/readyz: HTTP 503, checks=\{"db":"error","migrations":"ok"\}/);
+  assert.deepEqual([e.read().state, e.read().sha, e.read().rolledBackFrom], ["suspended", e.h.live, e.h.plain]);
+});
+
+test("observation rolls back on the first changed digest or commit even when readiness fails", async () => {
+  for (const changed of ["web", "commit"]) {
+    const e = e5();
+    let samples = 0;
+    e.host.onSleep = () => {
+      if (e.host.running.be !== ref("backend", "1")) return;
+      samples++;
+      if (changed === "web") e.host.running.fe = ref("web", "9");
+    };
+    e.host.onFetch = (url) => {
+      if (!samples || e.host.running.be !== ref("backend", "1")) return;
+      if (url.endsWith("/readyz")) return badReadiness();
+      if (changed === "commit" && url.endsWith("/health")) {
+        return { ok: true, status: 200, json: async () => ({ status: "ok", commit: e.h.live }) };
+      }
+    };
+    await assert.rejects(e.go(release(e, e.h.plain)), new RegExp(`observation.*${changed} changed.*rolled back to`));
+    assert.equal(samples, 1);
+    assert.equal(e.read().sha, e.h.live);
+  }
+});
+
+test("readback logs a bad readiness sample while waiting for startup", async () => {
+  const e = e5({ readySeconds: 5 });
+  let failures = 0;
+  e.host.onFetch = (url) => {
+    if (e.host.running.be === ref("backend", "1") && url.endsWith("/readyz") && failures++ === 0) return badReadiness();
+  };
+  assert.equal(await e.go(release(e, e.h.plain)), "deployed");
+  assert.equal(e.logs.filter((line) => line.startsWith("E5 readback failed")).length, 1);
+  assert.match(e.logs.join("\n"), /readback failed: \/readyz: HTTP 503, checks=\{"db":"error","migrations":"ok"\}/);
 });
 
 test("a deployment removes older images of the two packages and keeps the live and previous release", async () => {
@@ -571,7 +640,7 @@ test("nothing the cutover or its rollback starts carries the runner's tracking i
 test("a web container that is Up but whose port does not answer is not healthy", async () => {
   const { h, host, go, read } = e5();
   host.dead.add("fe");
-  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: web unreadable/);
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: \/login: request failed/);
   assert.equal(read().state, "suspended");
   const late = e5();
   late.host.onSleep = () => { late.host.onSleep = () => {}; late.host.dead.add("fe"); };
@@ -788,10 +857,10 @@ test("the record job writes the served SHA to live and to E5 history for a forwa
 
 test("a stopped container is not a healthy deployment, even though its image digest still reads back", async () => {
   const { h, go, read } = e5({ exited: [dg("2")] });
-  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "2") }), /web none.*rolled back to/s);
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "2") }), /web container fe: state exited.*rolled back to/s);
   assert.equal(read().state, "suspended");
   const drift = e5({ exited: [dg("a")] });
-  await assert.rejects(drift.go({ sha: drift.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: .*backend unreadable/);
+  await assert.rejects(drift.go({ sha: drift.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: .*backend container be: state exited/);
 });
 
 test("a container that stops during the observation window fails the cutover and restores the predecessor", async () => {
@@ -816,7 +885,7 @@ test("a renumbered migration still counts as a new migration: backup first, no r
 
 test("a live but unready E5 (database or migrations) is not a healthy deployment", async () => {
   const { h, go, read } = e5({ unready: [dg("1")] });
-  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /commit none \(unhealthy\).*rolled back to/s);
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /readback found \/readyz: HTTP 503.*rolled back to/);
   assert.equal(read().state, "suspended");
   const late = e5();
   const flaky = e5({ unready: [dg("a")], marker: null });

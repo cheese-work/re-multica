@@ -325,33 +325,68 @@ export async function cutover(o, deps = {}) {
     renameSync(`${markerPath}.tmp`, markerPath);
   };
   const job = { run: o.run, attempt: o.attempt, runner: o.runner };
-  const running = (c) => {
-    const r = run(podman, ["inspect", c, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000, env });
-    const [name = "", digest = "", status = ""] = r.status === 0 ? r.stdout.trim().split("|") : [];
-    return name && digest && status === "running" ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
+  const inspect = (kind, container) => {
+    const r = run(podman, ["inspect", container, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000, env });
+    if (r.error || r.status !== 0) {
+      return { error: `${kind} container ${container}: inspect ${r.error?.code === "ETIMEDOUT" ? "timeout" : "failed"}` };
+    }
+    const [name, digest, status] = r.stdout.trim().split("|");
+    const image = name && digest ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
+    const error = status !== "running" ? `state ${status || "unknown"}` : !image ? "image digest unreadable" : "";
+    return { image, error: error && `${kind} container ${container}: ${error}` };
   };
-  const get = (url) => fetchImpl(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
-  // podman reports a container as running while its port forwarder is dead, so ask the published
-  // port for a page and for an API call that the web container passes on to the backend.
-  const webServes = async () => {
-    const base = publishedOrigin(run, podman, cfg.WEB_CONTAINER, env);
-    if (!base) return false;
-    return (await Promise.all([get(`${base}/login`), get(`${base}/api/config`)])).every((p) => p?.ok);
+  const probe = async (name, url) => {
+    const signal = AbortSignal.timeout(10_000);
+    let status;
+    try {
+      const res = await fetchImpl(url, { signal });
+      status = `HTTP ${res.status}`;
+      if (res.ok && name === "/health") {
+        const body = await res.json();
+        const sha = typeof body?.commit === "string" && SHA.test(body.commit) ? body.commit : "";
+        return { sha, error: body?.status === "ok" && sha ? "" : `${name}: ${status}, missing healthy commit` };
+      }
+      if (res.ok) return {};
+      const checks = name === "/readyz" ? (await res.json())?.checks : undefined;
+      return { error: `${name}: ${status}${checks ? `, checks=${JSON.stringify(checks)}` : ""}` };
+    } catch (err) {
+      const reason = signal.aborted || err.name === "TimeoutError" ? "timeout" : status ? "invalid JSON" : "request failed";
+      return { error: `${name}: ${status ? `${status}, ` : ""}${reason}` };
+    }
   };
   const live = async () => {
-    const [res, ready, web] = await Promise.all([get(cfg.HEALTH_URL), get(cfg.READY_URL), webServes()]);
-    const h = res?.ok && ready?.ok ? await res.json().catch(() => ({})) : {};
-    return { sha: h.status === "ok" ? (h.commit ?? "") : "", backend: running(cfg.BACKEND_CONTAINER), web: web ? running(cfg.WEB_CONTAINER) : "" };
+    // Ask the published port for both a page and an API call it proxies to the backend.
+    const base = publishedOrigin(run, podman, cfg.WEB_CONTAINER, env);
+    const [health, ready, login, config] = await Promise.all([
+      probe("/health", cfg.HEALTH_URL),
+      probe("/readyz", cfg.READY_URL),
+      base && probe("/login", `${base}/login`),
+      base && probe("/api/config", `${base}/api/config`),
+    ]);
+    // Read identity independently of health so a failed probe can't hide drift.
+    const backend = inspect("backend", cfg.BACKEND_CONTAINER);
+    const web = inspect("web", cfg.WEB_CONTAINER);
+    const errors = [health.error, ready.error, login?.error, config?.error,
+      !base && "web /login and /api/config: published port unavailable", backend.error, web.error].filter(Boolean);
+    return { sha: health.sha, backend: backend.image, web: web.image, errors, backendReady: !health.error && !ready.error && !backend.error };
   };
-  const same = (a, b) => a.sha === b.sha && a.backend === b.backend && a.web === b.web;
   const pick = ({ sha, backend, web }) => ({ sha, backend, web });
+  const changes = (s, t) => ["sha", "backend", "web"]
+    .filter((k) => s[k] && s[k] !== t[k])
+    .map((k) => `${k === "sha" ? "commit" : k} changed: ${s[k]} != ${t[k]}`);
+  const same = (s, t) => !s.errors.length && !changes(s, t).length;
+  const found = (s, t) => [...changes(s, t), ...s.errors].join("; ");
   const readySeconds = seconds(cfg.READY_SECONDS, 180);
   const settle = async (t, wait = readySeconds) => {
-    let s = await live();
-    for (const end = Date.now() + wait * 1000; !same(s, t) && Date.now() < end; s = await live()) await sleep(1000);
-    return s;
+    const end = Date.now() + wait * 1000;
+    for (;;) {
+      const s = await live();
+      if (same(s, t)) return s;
+      log(`E5 readback failed: ${found(s, t)}`);
+      if (changes(s, t).length || Date.now() >= end) return s;
+      await sleep(1000);
+    }
   };
-  const found = (s) => `commit ${s.sha || "none (unhealthy)"}, backend ${s.backend || "none"}, web ${s.web || "none (stopped or not answering)"}`;
   const override = join(cfg.STATE_DIR, "images.yml");
   const up = (t) => {
     // podman-compose starts neither container before both have stopped. The backend stops at once, but the
@@ -392,36 +427,37 @@ export async function cutover(o, deps = {}) {
     if (m.state !== "clear") errors.push(`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}`);
     if (m.sha !== o.sha) errors.push(`the E5 baseline is ${m.sha}, not the candidate ${o.sha}`);
     for (const [kind, name] of [["backend", cfg.BACKEND_CONTAINER], ["web", cfg.WEB_CONTAINER]]) {
-      const image = running(name);
+      const observed = s[kind];
+      const image = observed && observed !== m[kind] ? observed : inspect(kind, name).image;
       if (image && image !== m[kind]) errors.push(`${kind} ${image} is not the pinned ${m[kind]}`);
     }
+    if (s.sha && s.sha !== m.sha) errors.push(`commit ${s.sha} is not the baseline ${m.sha}`);
     // `served` goes to the record job: this candidate after a passed check, or the commit its
     // rollback restored. That second case still fails, because deployments are suspended.
     const rolledBack = m.rolledBackFrom === o.sha;
     if (same(s, m) && (!errors.length || rolledBack)) served(m.sha, rolledBack && m.job?.run === o.run);
     if (same(s, m)) return (fail(errors), "verified");
-    const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s)}`;
+    const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s, m)}`;
     if (errors.length) fail([dead, ...errors, "not recreated: only a finished deployment of this candidate is"]);
     // Safe with migrations: the deploy job saw these digests ready, so their migrations are applied and
     // the entrypoint's migrate step has nothing to do. `up` alone keeps a container that looks Up, and
     // one without conmon cannot be restarted. The job fails either way, because E5 was down.
-    const backendDead = s.sha !== m.sha || s.backend !== m.backend;
+    const backendDead = !s.backendReady || s.backend !== m.backend;
     for (const c of [cfg.WEB_CONTAINER, ...(backendDead ? [cfg.BACKEND_CONTAINER] : [])]) exec(podman, ["rm", "-f", "--ignore", c]);
     up(m);
     const after = await settle(m);
-    fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after)}`}`]);
+    fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after, m)}`}`]);
   }
   const now = await live();
   if (o.adopt) {
-    fail(SHA.test(now.sha) && now.backend && now.web ? [] : ["cannot adopt: E5 is not healthy or a running image digest is unreadable"]);
-    m = { state: "clear", ...now, adopted: true, job };
+    fail(now.errors.length ? [`cannot adopt: ${now.errors.join("; ")}`] : []);
+    m = { state: "clear", ...pick(now), adopted: true, job };
     save(m);
   }
   if (!m) fail(["no runner baseline on E5; an allowed actor must check E5 and dispatch with adopt"]);
   if (m.state !== "clear") fail([`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}; an allowed actor must check E5 and dispatch with adopt`]);
-  const drift = ["sha", "backend", "web"].filter((k) => now[k] !== m[k]).map((k) => `${k} ${now[k] || "unreadable"} != ${m[k]}`);
-  if (drift.length) {
-    const reason = `E5 differs from the last runner deployment: ${drift.join(", ")}`;
+  if (!same(now, m)) {
+    const reason = `E5 differs from the last runner deployment: ${found(now, m)}`;
     save({ ...m, state: "suspended", reason, job });
     fail([reason]);
   }
@@ -461,10 +497,20 @@ export async function cutover(o, deps = {}) {
     } finally {
       release();
     }
-    if (!same(s, t)) return `readback found ${found(s)}`;
-    for (let left = seconds(cfg.OBSERVE_SECONDS, 120); left > 0; left -= 10) {
+    if (!same(s, t)) return `readback found ${found(s, t)}`;
+    // Extend observation past the deadline only to resolve an outstanding failure.
+    let bad = 0;
+    for (let left = seconds(cfg.OBSERVE_SECONDS, 120); left > 0 || bad > 0; left -= 10) {
       await sleep(10_000);
-      if (!same(await live(), t)) return "E5 became unhealthy or changed during the observation window";
+      const sample = await live();
+      if (same(sample, t)) {
+        bad = 0;
+        continue;
+      }
+      const reason = `E5 observation window sample failed: ${found(sample, t)}`;
+      log(reason);
+      if (changes(sample, t).length) return reason;
+      if (++bad === 3) return `${reason} (3 consecutive bad samples)`;
     }
     return "";
   };
