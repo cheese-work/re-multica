@@ -140,9 +140,12 @@ func (h *Handler) sealAgentCustomArgs(workspaceID pgtype.UUID, raw []byte) ([]by
 	return h.AgentSecrets.Write(agentsecret.FieldAgentCustomArgs, workspaceID, raw, agentArgsPlaceholder)
 }
 
-func (h *Handler) setAgentUpdateCustomArgs(params *db.UpdateAgentParams, workspaceID pgtype.UUID, raw []byte) error {
+func (h *Handler) setAgentUpdateCustomArgs(params *db.UpdateAgentParams, workspaceID pgtype.UUID, raw []byte, requireSealed bool) error {
 	var err error
 	params.CustomArgs, params.CustomArgsSealed, err = h.sealAgentCustomArgs(workspaceID, raw)
+	if err == nil && requireSealed && len(params.CustomArgsSealed) == 0 {
+		return agentsecret.ErrKeyUnavailable
+	}
 	return err
 }
 

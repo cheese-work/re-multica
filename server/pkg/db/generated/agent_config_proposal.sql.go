@@ -17,7 +17,7 @@ INSERT INTO agent_config_proposal (
     request_key, input_digest, changes, reason, before_hash, operation, expires_at, approval_generation
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (workspace_id, task_id, request_key) DO NOTHING
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id
 `
 
 type CreateAgentConfigProposalParams struct {
@@ -75,6 +75,8 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 		&i.ApprovalGeneration,
 		&i.AppliedBy,
 		&i.AppliedAt,
+		&i.ApprovedBy,
+		&i.ApprovalPeriodID,
 	)
 	return i, err
 }
@@ -102,7 +104,7 @@ func (q *Queries) DeclineRepoAddApproval(ctx context.Context, arg DeclineRepoAdd
 }
 
 const getAgentConfigProposalByRequestKey = `-- name: GetAgentConfigProposalByRequestKey :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id FROM agent_config_proposal
 WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3
 `
 
@@ -135,13 +137,15 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 		&i.ApprovalGeneration,
 		&i.AppliedBy,
 		&i.AppliedAt,
+		&i.ApprovedBy,
+		&i.ApprovalPeriodID,
 	)
 	return i, err
 }
 
 const getConfigApproval = `-- name: GetConfigApproval :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
-WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1')
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id FROM agent_config_proposal
+WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1')
 `
 
 type GetConfigApprovalParams struct {
@@ -172,12 +176,14 @@ func (q *Queries) GetConfigApproval(ctx context.Context, arg GetConfigApprovalPa
 		&i.ApprovalGeneration,
 		&i.AppliedBy,
 		&i.AppliedAt,
+		&i.ApprovedBy,
+		&i.ApprovalPeriodID,
 	)
 	return i, err
 }
 
 const getRepoAddApproval = `-- name: GetRepoAddApproval :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id FROM agent_config_proposal
 WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1'
 `
 
@@ -209,6 +215,8 @@ func (q *Queries) GetRepoAddApproval(ctx context.Context, arg GetRepoAddApproval
 		&i.ApprovalGeneration,
 		&i.AppliedBy,
 		&i.AppliedAt,
+		&i.ApprovedBy,
+		&i.ApprovalPeriodID,
 	)
 	return i, err
 }
@@ -217,8 +225,9 @@ const recordConfigApproval = `-- name: RecordConfigApproval :one
 UPDATE agent_config_proposal
 SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
 WHERE id = $1 AND operation = $3
-    AND status = 'pending' AND expires_at > clock_timestamp()
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at
+    AND status = CASE WHEN operation = 'agent.model-args.resend.v1' THEN 'approved_awaiting_caller' ELSE 'pending' END
+    AND expires_at > clock_timestamp()
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id
 `
 
 type RecordConfigApprovalParams struct {
@@ -250,6 +259,52 @@ func (q *Queries) RecordConfigApproval(ctx context.Context, arg RecordConfigAppr
 		&i.ApprovalGeneration,
 		&i.AppliedBy,
 		&i.AppliedAt,
+		&i.ApprovedBy,
+		&i.ApprovalPeriodID,
+	)
+	return i, err
+}
+
+const recordConfigAwaitingCaller = `-- name: RecordConfigAwaitingCaller :one
+UPDATE agent_config_proposal
+SET status = 'approved_awaiting_caller', approved_by = $2, approval_period_id = $3,
+    expires_at = LEAST(expires_at, clock_timestamp() + interval '5 minutes')
+WHERE id = $1 AND operation = 'agent.model-args.resend.v1' AND status = 'pending'
+    AND expires_at > clock_timestamp()
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id
+`
+
+type RecordConfigAwaitingCallerParams struct {
+	ID               pgtype.UUID `json:"id"`
+	ApprovedBy       pgtype.UUID `json:"approved_by"`
+	ApprovalPeriodID pgtype.UUID `json:"approval_period_id"`
+}
+
+func (q *Queries) RecordConfigAwaitingCaller(ctx context.Context, arg RecordConfigAwaitingCallerParams) (AgentConfigProposal, error) {
+	row := q.db.QueryRow(ctx, recordConfigAwaitingCaller, arg.ID, arg.ApprovedBy, arg.ApprovalPeriodID)
+	var i AgentConfigProposal
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TargetAgentID,
+		&i.RequesterAgentID,
+		&i.TaskID,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.RequestKey,
+		&i.InputDigest,
+		&i.Changes,
+		&i.Reason,
+		&i.BeforeHash,
+		&i.Status,
+		&i.CreatedAt,
+		&i.Operation,
+		&i.ExpiresAt,
+		&i.ApprovalGeneration,
+		&i.AppliedBy,
+		&i.AppliedAt,
+		&i.ApprovedBy,
+		&i.ApprovalPeriodID,
 	)
 	return i, err
 }

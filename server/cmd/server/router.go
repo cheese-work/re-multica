@@ -2260,6 +2260,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/repo-add-proposals", h.CreateRepoAddProposal)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/passkey-begin", h.BeginConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
+					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineRepoAddApproval)
 					r.Get("/confirmations/{proposalId}/receipt", h.GetConfigApprovalReceipt)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
