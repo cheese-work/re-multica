@@ -15,6 +15,7 @@ type githubRateLimitResponse struct {
 	Installations []struct {
 		AccountLogin string                 `json:"account_login"`
 		Quota        *ghsnapshot.RateStatus `json:"quota"`
+		GraphQL      *ghsnapshot.RateStatus `json:"graphql,omitempty"`
 	} `json:"installations"`
 	Callers []ghsnapshot.CallerStat `json:"callers"`
 }
@@ -56,23 +57,30 @@ func runGitHubRateLimit(cmd *cobra.Command, _ []string) error {
 	}
 	rows := make([][]string, 0, len(report.Installations))
 	for _, in := range report.Installations {
-		if in.Quota == nil {
-			rows = append(rows, []string{in.AccountLogin, "no observation", "-", "-", "-", "-"})
-			continue
+		for _, bucket := range []struct {
+			name  string
+			quota *ghsnapshot.RateStatus
+		}{
+			{"core", in.Quota}, {"graphql", in.GraphQL},
+		} {
+			q := bucket.quota
+			if q == nil {
+				rows = append(rows, []string{in.AccountLogin, bucket.name, "no observation", "-", "-", "-", "-"})
+				continue
+			}
+			rows = append(rows, []string{in.AccountLogin, bucket.name, fmt.Sprintf("%d/%d", q.Remaining, q.Limit),
+				q.ResetAt.UTC().Format(time.RFC3339), q.ObservedAt.UTC().Format(time.RFC3339), strconv.Itoa(q.Floor), strconv.FormatBool(q.Throttled)})
 		}
-		q := in.Quota
-		rows = append(rows, []string{in.AccountLogin, fmt.Sprintf("%d/%d", q.Remaining, q.Limit),
-			q.ResetAt.UTC().Format(time.RFC3339), q.ObservedAt.UTC().Format(time.RFC3339), strconv.Itoa(q.Floor), strconv.FormatBool(q.Throttled)})
 	}
-	cli.PrintTable(w, []string{"ACCOUNT", "REMAINING", "RESET", "OBSERVED", "FLOOR", "THROTTLED"}, rows)
+	cli.PrintTable(w, []string{"ACCOUNT", "RESOURCE", "REMAINING", "RESET", "OBSERVED", "FLOOR", "THROTTLED"}, rows)
 	callers := make([][]string, 0, len(report.Callers))
 	for _, c := range report.Callers {
 		callers = append(callers, []string{c.Class, strconv.FormatInt(c.Network, 10), strconv.FormatInt(c.NotModified, 10),
-			strconv.FormatInt(c.Deduped, 10), strconv.FormatInt(c.Shed, 10)})
+			strconv.FormatInt(c.Deduped, 10), strconv.FormatInt(c.Admitted, 10), strconv.FormatInt(c.Shed, 10)})
 	}
 	if len(callers) > 0 {
 		fmt.Fprintln(w)
-		cli.PrintTable(w, []string{"CALLER", "NETWORK", "304", "DEDUPED", "SHED"}, callers)
+		cli.PrintTable(w, []string{"CALLER", "NETWORK", "304", "DEDUPED", "ADMITTED", "SHED"}, callers)
 	}
 	return nil
 }

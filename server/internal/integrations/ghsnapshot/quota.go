@@ -36,9 +36,12 @@ func (c *Client) floorFor(limit int) int {
 	return max(500, limit/10)
 }
 
-func (c *Client) observeRate(id int64, h http.Header) {
-	// The installation's REST budget is its core resource.
-	if resource := h.Get("X-RateLimit-Resource"); resource != "" && resource != "core" {
+func (c *Client) observeRate(id int64, graphql bool, h http.Header) {
+	resource := "core"
+	if graphql {
+		resource = "graphql"
+	}
+	if reported := h.Get("X-RateLimit-Resource"); reported != "" && reported != resource {
 		return
 	}
 	remaining, remErr := strconv.Atoi(h.Get("X-RateLimit-Remaining"))
@@ -48,14 +51,18 @@ func (c *Client) observeRate(id int64, h http.Header) {
 		return
 	}
 	window.limit, _ = strconv.Atoi(h.Get("X-RateLimit-Limit"))
-	c.recordRate(id, window)
+	c.recordRate(id, graphql, window)
 }
 
-func (c *Client) recordRate(id int64, window rateWindow) {
+func (c *Client) recordRate(id int64, graphql bool, window rateWindow) {
 	window.observed = c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	prev := c.rates[id]
+	rates := &c.rates
+	if graphql {
+		rates = &c.graphqlRates
+	}
+	prev := (*rates)[id]
 	if window.reset.Before(prev.reset) {
 		return
 	}
@@ -66,10 +73,10 @@ func (c *Client) recordRate(id int64, window rateWindow) {
 	if window.limit <= 0 {
 		window.limit = prev.limit
 	}
-	if c.rates == nil {
-		c.rates = make(map[int64]rateWindow)
+	if *rates == nil {
+		*rates = make(map[int64]rateWindow)
 	}
-	c.rates[id] = window
+	(*rates)[id] = window
 }
 
 // Sweeps use twice the normal floor to leave room for targeted reads.
@@ -77,8 +84,15 @@ func (c *Client) readPause(id int64, multiplier int) time.Duration {
 	if c == nil {
 		return 0
 	}
+	return c.bucketPause(id, false, multiplier)
+}
+
+func (c *Client) bucketPause(id int64, graphql bool, multiplier int) time.Duration {
 	c.mu.Lock()
 	window := c.rates[id]
+	if graphql {
+		window = c.graphqlRates[id]
+	}
 	c.mu.Unlock()
 	floor := c.floorFor(window.limit)
 	left := window.reset.Sub(c.now())
