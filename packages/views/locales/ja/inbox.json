@@ -83,6 +83,7 @@
     "open_questions_other": "未回答の質問 {{count}} 件"
   },
   "detail": {
+    "open_security_settings": "セキュリティ設定を開く",
     "select_prompt": "詳細を表示する通知を選択してください",
     "restore": "インボックスに戻す",
     "more_actions": "その他の通知操作",
@@ -103,6 +104,7 @@
     "open_doc": "ドキュメントを開く"
   },
   "types": {
+    "account_security": "アカウントのセキュリティ",
     "read_volume_alert": "異常な読み取り量",
     "issue_assigned": "割り当て済み",
     "issue_subscribed": "購読済み",

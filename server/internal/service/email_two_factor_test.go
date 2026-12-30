@@ -12,7 +12,7 @@ func TestTwoFactorSetupCodeEmail(t *testing.T) {
 		To:        "alex+<b>@example.com",
 		Code:      "482915",
 		ExpiresIn: 10 * time.Minute,
-	})
+	}, "https://workspace.example.test")
 	if subject != "Your code to turn on two-step verification" {
 		t.Fatalf("subject = %q", subject)
 	}
@@ -21,7 +21,7 @@ func TestTwoFactorSetupCodeEmail(t *testing.T) {
 		"alex+&lt;b&gt;@example.com",
 		"This code expires in 10 minutes.",
 		"Didn&#39;t ask for this?",
-		"support@multica.ai",
+		"owner of your workspace",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body is missing %q", want)
@@ -50,11 +50,11 @@ func TestTwoFactorNoticeEmailsSayWhatHappened(t *testing.T) {
 	} {
 		subject, body := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{
 			To: "alex@example.com", Event: tc.event, At: at, RecoveryCodesLeft: 4,
-		})
+		}, "https://workspace.example.test")
 		if subject != tc.subject {
 			t.Errorf("%s: subject = %q, want %q", tc.event, subject, tc.subject)
 		}
-		for _, want := range []string{tc.want, "alex@example.com", "March 4, 2026 at 09:30 UTC", "Wasn&#39;t you?", "support@multica.ai"} {
+		for _, want := range []string{tc.want, "alex@example.com", "March 4, 2026 at 09:30 UTC", "Wasn&#39;t you?", "owner of your workspace"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: body is missing %q", tc.event, want)
 			}
@@ -81,7 +81,7 @@ func TestTwoFactorNoticeCountsRecoveryCodesLeft(t *testing.T) {
 	} {
 		_, body := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{
 			To: "a@example.com", Language: tc.lang, Event: TwoFactorRecoveryCodeUsed, RecoveryCodesLeft: tc.left,
-		})
+		}, "https://workspace.example.test")
 		if !strings.Contains(body, tc.want) {
 			t.Errorf("%q with %d left: body is missing %q", tc.lang, tc.left, tc.want)
 		}
@@ -93,7 +93,7 @@ func TestTwoFactorNoticeLeavesOutACountItDoesNotKnow(t *testing.T) {
 	for _, lang := range []string{"", "zh-Hans", "zh-Hant"} {
 		_, body := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{
 			To: "a@example.com", Language: lang, Event: TwoFactorRecoveryCodeUsed, RecoveryCodesLeft: -1,
-		})
+		}, "https://workspace.example.test")
 		c := twoFactorEmailLocale(lang)
 		if !strings.Contains(body, html.EscapeString(c.notices[TwoFactorRecoveryCodeUsed].title)) {
 			t.Errorf("%q: the notice lost its title", lang)
@@ -113,8 +113,8 @@ func TestTwoFactorEmailsFollowTheUsersLanguage(t *testing.T) {
 		{"ja", "Your code to turn on two-step verification", "Two-step verification is on for your Multica account"},
 		{"", "Your code to turn on two-step verification", "Two-step verification is on for your Multica account"},
 	} {
-		codeSubject, _ := buildTwoFactorSetupCodeEmail(TwoFactorCodeEmail{To: "a@example.com", Code: "111111", Language: tc.lang})
-		enabledSubject, _ := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{To: "a@example.com", Language: tc.lang, Event: TwoFactorEnabled})
+		codeSubject, _ := buildTwoFactorSetupCodeEmail(TwoFactorCodeEmail{To: "a@example.com", Code: "111111", Language: tc.lang}, "https://workspace.example.test")
+		enabledSubject, _ := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{To: "a@example.com", Language: tc.lang, Event: TwoFactorEnabled}, "https://workspace.example.test")
 		if codeSubject != tc.codeSubject || enabledSubject != tc.enabledSubject {
 			t.Errorf("%q: subjects = %q / %q", tc.lang, codeSubject, enabledSubject)
 		}
