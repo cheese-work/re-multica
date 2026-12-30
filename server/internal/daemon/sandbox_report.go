@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -26,64 +27,127 @@ func hostCommandsRestricted(agents map[string]AgentEntry) bool {
 
 // rcRunPath resolves one of the shipped rc-run entrypoints to its wrapper.
 func rcRunPath(path, provider string) string {
-	if provider != "claude" && provider != "codex" && provider != "agy" {
-		return ""
-	}
-	path, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return ""
-	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
-		return ""
-	}
-	shim, err := os.ReadFile(path)
-	if err != nil || !bytes.Contains(shim, []byte("exec \"$(dirname \"$0\")/../rc-run\" "+provider+" \"$@\"\n")) {
-		return ""
-	}
-	wrapper, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), "..", "rc-run"))
-	if err != nil {
-		return ""
-	}
+	wrapper, _ := inspectLauncher(path, provider)
 	return wrapper
 }
 
-// rc-run loads the configuration next to the wrapper at each start. A stock
-// CLI, custom profile, or unfamiliar wrapper has no report.
+// Keep broken rc-run shims distinct from plain CLIs on maintenance hosts.
+func inspectLauncher(path, provider string) (wrapper string, plainCLI bool) {
+	switch provider {
+	case "antigravity":
+		provider = "agy"
+	case "agy", "claude", "codex":
+	default:
+		return "", false
+	}
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	if info.Size() > 4096 {
+		return "", true
+	}
+	shim, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	// Match a complete command line, including the first line of a bare shim.
+	command := []byte("\nexec \"$(dirname \"$0\")/../rc-run\" " + provider + " \"$@\"\n")
+	if !(bytes.HasPrefix(shim, command[1:]) || bytes.Contains(shim, command)) {
+		return "", !bytes.Contains(shim, []byte("../rc-run"))
+	}
+	wrapper, err = filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), "..", "rc-run"))
+	if err != nil {
+		return "", false
+	}
+	return wrapper, false
+}
+
 func readSandboxState(path, provider string) string {
-	wrapper := rcRunPath(path, provider)
+	state, _ := inspectSandboxState(path, provider)
+	return state
+}
+
+func inspectSandboxState(path, provider string) (state string, plainCLI bool) {
+	wrapper, plainCLI := inspectLauncher(path, provider)
 	if wrapper == "" {
-		return ""
+		return "", plainCLI
 	}
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(wrapper), "rc-run.toml"))
 	var config struct {
 		Sandbox string `toml:"sandbox"`
 	}
 	if err == nil && toml.Unmarshal(data, &config) == nil && (config.Sandbox == "on" || config.Sandbox == "off") {
-		return config.Sandbox
+		return config.Sandbox, false
 	}
-	return ""
+	return "", false
 }
 
-func (d *Daemon) sandboxReport(provider string) *protocol.SandboxReport {
-	if provider != "claude" && provider != "codex" && provider != "agy" {
-		return nil
+// Treat an unrecognized setting as required. Only the host daemon's
+// environment controls this policy, never a task or a cached heartbeat.
+func sandboxRequired() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MULTICA_SANDBOX_REQUIRED"))) {
+	case "", "0", "false", "off":
+		return false
+	default:
+		return true
 	}
-	state := readSandboxState(d.agents()[provider].Path, provider)
+}
+
+func sandboxObservation(state string) *protocol.SandboxReport {
 	if state == "" {
 		state = "unknown"
 	}
+	maintenance := state == "off" && os.Getenv("MULTICA_SANDBOX_PURPOSE") == "host_maintenance"
 	return &protocol.SandboxReport{
-		State: state, ObservedAtMS: time.Now().UnixMilli(),
-		HostMaintenance: state == "off" && os.Getenv("MULTICA_SANDBOX_PURPOSE") == "host_maintenance",
+		State: state, ObservedAtMS: time.Now().UnixMilli(), HostMaintenance: maintenance,
+		ClaimBlocked: sandboxRequired() && state != "on" && !maintenance,
+	}
+}
+
+// Match the launcher's path selection without probing or starting a CLI.
+func (d *Daemon) sandboxPath(provider string) string {
+	d.resolvedPathsMu.RLock()
+	healed := d.resolvedPaths[provider]
+	d.resolvedPathsMu.RUnlock()
+	if agentExecutablePresent(healed.path) {
+		return healed.path
+	}
+	return d.agents()[provider].Path
+}
+
+func (d *Daemon) sandboxReport(provider string) *protocol.SandboxReport {
+	switch provider {
+	case "claude", "codex", "antigravity", "agy":
+		state, plain := inspectSandboxState(d.sandboxPath(provider), provider)
+		report := sandboxObservation(state)
+		// Reporting a plain maintenance CLI must never grant permission to claim.
+		if plain && os.Getenv("MULTICA_SANDBOX_PURPOSE") == "host_maintenance" {
+			report.State, report.HostMaintenance = "off", true
+		}
+		return report
+	case "codebuddy", "copilot", "opencode", "codearts", "deveco", "openclaw", "hermes", "pi",
+		"cursor", "kimi", "reasonix", "dsh", "kiro", "qoder", "qoderclicn", "traecli", "grok", "qwen",
+		"qwenpaw", "droid", "amp", "mcode", "muse", "dim", "devin", "zeroclaw", "museapp", "zcode", "omp":
+		return sandboxObservation("unknown")
+	default:
+		return nil
 	}
 }
 
 func (d *Daemon) runtimeSandboxReport(id string) *protocol.SandboxReport {
 	if rt := d.findRuntime(id); rt != nil && rt.ProfileID == "" {
-		return d.sandboxReport(rt.Provider)
+		if report := d.sandboxReport(rt.Provider); report != nil {
+			return report
+		}
 	}
-	return nil
+	// Missing runtimes, new providers and custom executables cannot inherit
+	// the built-in provider's launcher observation.
+	return sandboxObservation("unknown")
 }
 
 func (d *Daemon) registerSandboxReports(runtimes []map[string]string) map[string]*protocol.SandboxReport {

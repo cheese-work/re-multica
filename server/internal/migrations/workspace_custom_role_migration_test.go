@@ -8,8 +8,8 @@ import (
 )
 
 func TestWorkspaceCustomRoleMigration(t *testing.T) {
-	up := readMigrationFile(t, "990111_workspace_custom_role.up.sql")
-	down := readMigrationFile(t, "990111_workspace_custom_role.down.sql")
+	up := readMigrationFile(t, "990115_workspace_custom_role.up.sql")
+	down := readMigrationFile(t, "990115_workspace_custom_role.down.sql")
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("integration test requires Postgres at DATABASE_URL")

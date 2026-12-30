@@ -95,12 +95,14 @@ Implantações self-hosted precisam definir `FRONTEND_ORIGIN`. Sem ela, links de
 
 ## E-mail e login
 
+Defina `MULTICA_SUPPORT_EMAIL` para exibir um endereço público de suporte nos e-mails e nas configurações da conta. Se deixar a variável em branco, os usuários serão orientados a entrar em contato com o proprietário do espaço de trabalho.
+
 ### Resend
 
 | Variável | Padrão | Descrição |
 |---|---|---|
 | `RESEND_API_KEY` | vazio | Defini-la habilita o Resend |
-| `RESEND_FROM_EMAIL` | `noreply@multica.ai` | Endereço remetente; precisa pertencer a um domínio verificado |
+| `RESEND_FROM_EMAIL` | — | Endereço remetente; precisa pertencer a um domínio verificado |
 
 ### SMTP
 
