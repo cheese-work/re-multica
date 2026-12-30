@@ -342,6 +342,11 @@ try {
       feature: "workspace Stop server enforcement",
     },
     {
+      issue: "RC-1149", path: "fork-features/size-exemptions/rc-1149-reader-flag.json",
+      approval: "01a2c528-f0f9-75a6-a9ac-dcf4ee22a272", number: 490, max: 90, scope: "access",
+      feature: "restricted tool details reader flag",
+    },
+    {
       issue: "RC-1141", path: "fork-features/size-exemptions/rc-1141-vault-projects.json",
       approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305", number: 478, max: 100, scope: "access",
       feature: "vault-projects",
@@ -355,6 +360,12 @@ try {
       issue: "RC-1228", path: "fork-features/size-exemptions/rc-1228-review-admission.json",
       approval: "01a2c4c0-12af-7cc9-8736-88ee52892fd1", max: 450, scope: "review",
       branch: "agent/devpool/rc-1228-review-admission", feature: "server review admission",
+    },
+    {
+      issue: "RC-1297", path: "fork-features/size-exemptions/rc-1297-comment-verification.json",
+      approval: "01a2c52e-618b-7cf4-9194-2c00429aa99a", max: 500, scope: "comments",
+      branch: "agent/devpool/rc-1297-comment-verification", feature: "server shell-block verification",
+      maxChanged: 500,
     },
   ];
   let singlePRGrant;
@@ -379,6 +390,11 @@ try {
     if (receipt.approval !== approval || addedReceipts.length !== 1 ||
         receipt.lines !== debtIncrease || size <= 0 || size > max || changed) {
       throw new Error(`${issue} requires one approved receipt for the measured debt and 1–${max} net production lines at the existing ceiling`);
+    }
+    if (grant.maxChanged) {
+      const lines = Array.from(productionDiff(ancestor, head))
+        .reduce((total, [added, deleted]) => total + added + deleted, 0);
+      if (lines > grant.maxChanged) throw new Error(`${issue} allows a maximum of ${grant.maxChanged} changed production lines`);
     }
     if (git("log", "-1", "--full-history", "--format=%H", main, "--", path)) {
       throw new Error(`${issue} grant is already spent`);

@@ -43,6 +43,11 @@ test("checks follow the changed files", () => {
   assert.ok(names(["packages/core/index.ts"]).includes("Typecheck and lint changed packages"));
 });
 
+test("environment declaration changes run the daemon's repository config test", () => {
+  assert.ok(names([".multica/environments.toml"]).includes("Guard TestRepositoryConfigParses"));
+  assert.ok(!names(["README.md"]).includes("Guard TestRepositoryConfigParses"));
+});
+
 test("database packages are reported and slow ones run only their changed tests", () => {
   const result = selectChecks(root, [
     "server/internal/handler/issue.go",
