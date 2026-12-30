@@ -1648,6 +1648,12 @@ type IssueProperty struct {
 	Icon        string             `json:"icon"`
 }
 
+type IssueProviderRefusal struct {
+	IssueID    pgtype.UUID        `json:"issue_id"`
+	TaskID     pgtype.UUID        `json:"task_id"`
+	ReleasedAt pgtype.Timestamptz `json:"released_at"`
+}
+
 type IssuePullRequest struct {
 	IssueID       pgtype.UUID        `json:"issue_id"`
 	PullRequestID pgtype.UUID        `json:"pull_request_id"`

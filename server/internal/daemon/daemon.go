@@ -12360,7 +12360,7 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 		return false
 	}
 	// Positive evidence: the backend proved the resume was refused.
-	if taskfailure.ProviderCyberRefusal(result.Error) || strings.HasPrefix(result.Error, taskfailure.ClaudeModelRefusalMarker) {
+	if taskfailure.ProviderSafetyRefusal(result.Error) {
 		return false
 	}
 	if result.ResumeRejected || result.ResumeRejectedTransient {
@@ -12526,7 +12526,7 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 	case retryErr != nil:
 		first.Usage = firstUsage
 		return first, firstTools
-	case retry.SessionID != "" || taskfailure.ProviderCyberRefusal(retry.Error):
+	case retry.SessionID != "" || taskfailure.ProviderSafetyRefusal(retry.Error):
 		// The server blocks the issue on a refused resume, so a fresh
 		// session that fails too must still name it (RC-726).
 		if retry.Status != "completed" && retry.Status != "cancelled" && taskfailure.RefusedResume(first.Error) {

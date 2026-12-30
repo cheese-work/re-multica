@@ -147,6 +147,8 @@ The `agent_error.` prefix is omitted in this table.
 | `agent_timeout` | The tool was terminated after going unresponsive for too long | Retry or narrow the issue scope |
 | `unknown` | Unclassified failure | Check the raw error in the run record |
 
+A terminal safety refusal from Codex or Claude holds new runs on that issue. Use `GET /api/issues/{id}/provider-safety-hold` to see the reason and run ID. A signed-in workspace owner or admin can clear that hold with `DELETE /api/issues/{id}/provider-safety-hold/{taskId}`. By default, three refusals in 24 hours notify the workspace owner once. Set `settings.dispatch.provider_refusal_alert_count` to change the alert count.
+
 </Tab>
 </Tabs>
 

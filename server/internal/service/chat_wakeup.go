@@ -1220,7 +1220,7 @@ func chatWakeupTaskPolicyRefusal(ctx context.Context, q *db.Queries, sessionID, 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	return outcome.Status == "failed" && taskfailure.ProviderCyberRefusal(outcome.Error.String), err
+	return outcome.Status == "failed" && taskfailure.ProviderSafetyRefusal(outcome.Error.String), err
 }
 
 // CheckClaim re-applies session/project/Lead ownership, workspace rollout

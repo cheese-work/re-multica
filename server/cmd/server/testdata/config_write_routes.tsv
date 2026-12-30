@@ -37,6 +37,7 @@ http	DELETE	/api/issues/{id}/	non-config	DeleteIssue
 http	DELETE	/api/issues/{id}/labels/{labelId}	non-config	DetachLabel
 http	DELETE	/api/issues/{id}/metadata/{key}	non-config	DeleteIssueMetadataKey
 http	DELETE	/api/issues/{id}/properties/{propertyId}	non-config	DeleteIssueProperty
+http	DELETE	/api/issues/{id}/provider-safety-hold/{taskId}	non-config	ReleaseIssueProviderRefusal
 http	DELETE	/api/issues/{id}/pull-requests/{prId}	non-config	UnlinkIssuePullRequest
 http	DELETE	/api/issues/{id}/reactions	non-config	RemoveIssueReaction
 http	DELETE	/api/issues/{id}/wakeups/{wakeupID}	non-config	DeleteIssueWakeup

@@ -3652,6 +3652,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 	}
+	if task.IssueID.Valid {
+		blocked, err := h.Queries.TaskBlockedByIssueProviderRefusal(r.Context(), db.TaskBlockedByIssueProviderRefusalParams{
+			IssueID: task.IssueID, TaskCreatedAt: task.CreatedAt,
+		})
+		if err != nil {
+			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "provider safety hold", "")
+		}
+		if blocked {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_safety_hold", "issue runs are held after a provider safety refusal")
+		}
+	}
 	sourceID := task.RetryOfTaskID
 	if !sourceID.Valid {
 		sourceID = task.RerunOfTaskID
@@ -3661,13 +3672,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "retry source", uuidToString(sourceID))
 		}
-		if source.Status == "failed" && taskfailure.ProviderCyberRefusal(source.Error.String) {
-			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "code: cyber_policy (source run "+uuidToString(sourceID)+")", taskfailure.ReasonAgentProviderContentFilter, "provider_content_filter", http.StatusConflict, "provider policy blocked the source run")
+		if source.Status == "failed" && taskfailure.ProviderSafetyRefusal(source.Error.String) {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
 		}
 	}
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
 		if errors.Is(err, service.ErrProviderPolicyReplay) {
-			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "code: cyber_policy ("+err.Error()+")", taskfailure.ReasonAgentProviderContentFilter, "provider_content_filter", http.StatusConflict, "provider policy blocked the source run")
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
 		}
 		if !errors.Is(err, service.ErrWakeupForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "wakeup", resp.WakeupID)
@@ -3676,7 +3687,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	if err := (&service.ChatWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
 		if errors.Is(err, service.ErrProviderPolicyReplay) {
-			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "code: cyber_policy ("+err.Error()+")", taskfailure.ReasonAgentProviderContentFilter, "provider_content_filter", http.StatusConflict, "provider policy blocked the source run")
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
 		}
 		if errors.Is(err, service.ErrProjectChannelInactive) {
 			// Cancel without writing a private wakeup failure into a shared thread.
