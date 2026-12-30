@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -80,4 +82,42 @@ test("keeps DNS-host cookies off the preview and forwards only same-origin WebSo
   const upgrade = { host, connection: "Upgrade", upgrade: "websocket" };
   assert.equal((await send(port, "/ws", { ...upgrade, origin: `http://${dns}:${port}` })).statusCode, 403);
   assert.equal((await send(port, "/ws", { ...upgrade, origin: `http://${host}` })).statusCode, 101);
+});
+
+test("the stop hook removes the selected preview and can be retried", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "multica-preview-test-"));
+  t.after(() => rmSync(repo, { force: true, recursive: true }));
+  execFileSync("git", ["init", "-q", repo]);
+
+  const state = join(repo, ".git", "multica-preview");
+  const current = join(state, "41220");
+  const other = join(state, "41230");
+  const instance = "multica-preview-" + "a".repeat(32);
+  mkdirSync(current, { recursive: true });
+  mkdirSync(other);
+  writeFileSync(join(current, "instance"), instance + "\n");
+  writeFileSync(join(other, "instance"), "multica-preview-" + "b".repeat(32) + "\n");
+
+  const trace = join(repo, "podman-calls");
+  writeFileSync(join(repo, "podman"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TRACE"\n', { mode: 0o755 });
+  const script = fileURLToPath(new URL("./preview-environment.sh", import.meta.url));
+  const stop = () => execFileSync("bash", [script, "stop"], {
+    cwd: repo,
+    env: {
+      ...process.env, PATH: `${repo}:${process.env.PATH}`, TRACE: trace,
+      MULTICA_PORT: "41220", MULTICA_ENVIRONMENT: "preview",
+    },
+  });
+
+  stop();
+  stop();
+  assert.equal(existsSync(current), false);
+  assert.equal(existsSync(other), true);
+  assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), [
+    `pod rm --force --ignore --time 5 ${instance}`,
+    `volume exists ${instance}-db`,
+    `volume rm ${instance}-db`,
+    `volume exists ${instance}-uploads`,
+    `volume rm ${instance}-uploads`,
+  ]);
 });
