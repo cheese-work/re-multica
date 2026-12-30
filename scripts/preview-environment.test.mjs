@@ -25,18 +25,20 @@ async function listen(server) {
   return server.address().port;
 }
 
-function send(port, path, headers) {
+function send(port, path, headers, body) {
   return new Promise((resolve, reject) => {
-    const req = request({ hostname: "127.0.0.1", port, path, headers }, (res) => {
-      res.resume();
-      resolve(res);
+    const req = request({ hostname: "127.0.0.1", port, path, headers, method: body === undefined ? "GET" : "POST" }, (res) => {
+      res.setEncoding("utf8");
+      res.body = "";
+      res.on("data", (chunk) => { res.body += chunk; });
+      res.on("end", () => resolve(res));
     });
     req.on("upgrade", (res, socket) => {
       socket.destroy();
       resolve(res);
     });
     req.on("error", reject);
-    req.end();
+    req.end(body);
   });
 }
 
@@ -83,6 +85,111 @@ test("keeps DNS-host cookies off the preview and forwards only same-origin WebSo
   const upgrade = { host, connection: "Upgrade", upgrade: "websocket" };
   assert.equal((await send(port, "/ws", { ...upgrade, origin: `http://${dns}:${port}` })).statusCode, 403);
   assert.equal((await send(port, "/ws", { ...upgrade, origin: `http://${host}` })).statusCode, 101);
+});
+
+test("an approved phone request delivers a code once to the initiating browser", { timeout: 5000 }, async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "multica-preview-phone-"));
+  t.after(() => rmSync(repo, { force: true, recursive: true }));
+  execFileSync("git", ["init", "-q", repo]);
+
+  const reservation = createServer();
+  const port = await listen(reservation);
+  await new Promise((resolve) => reservation.close(resolve));
+  const state = join(repo, ".git", "multica-preview", String(port));
+  const code = "012345";
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, "instance"), "multica-preview-" + "a".repeat(32) + "\n");
+  writeFileSync(join(state, "code"), code + "\n", { mode: 0o600 });
+
+  const dns = "preview.example.test";
+  const ip = "100.64.0.1";
+  const host = `${ip}:${port}`;
+  const page = "/__preview_phone";
+  const gateway = spawn(process.execPath, [
+    fileURLToPath(new URL("./preview-gateway.mjs", import.meta.url)),
+    port, 1, 1, dns, ip, "", "7200", state,
+  ]);
+  const exited = once(gateway, "exit");
+  t.after(async () => { gateway.kill(); await exited; });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const ready = await send(port, "/__preview_ready", { host: `127.0.0.1:${port}` });
+      assert.equal(ready.statusCode, 204);
+      break;
+    } catch (error) {
+      if (error.code !== "ECONNREFUSED" || attempt === 40) throw error;
+      await setTimeout(25);
+    }
+  }
+  assert.equal((await send(port, page, { host: "lan.example.test" })).statusCode, 421);
+  const get = () => send(port, page, { host });
+  const request = await get();
+  assert.equal(request.statusCode, 200);
+  assert.match(request.headers["cache-control"], /no-store/);
+  assert.match(request.headers["content-security-policy"], /frame-ancestors 'none'/);
+  assert.ok(!request.body.includes(`<code>${code}</code>`));
+  const id = /<code>([a-f0-9]{32})<\/code>/.exec(request.body)?.[1];
+  const token = /name="token" value="([a-f0-9]{32})"/.exec(request.body)?.[1];
+  assert.ok(id && token && id !== token);
+  const post = (token, origin = `http://${host}`) => send(port, page, {
+    host, origin, "content-type": "application/x-www-form-urlencoded", "content-length": 38,
+  }, `token=${token}`);
+  assert.equal((await post(token)).statusCode, 202);
+
+  const script = fileURLToPath(new URL("./preview-environment.sh", import.meta.url));
+  const approve = (id) => spawnSync("bash", [script, "approve-phone", id], {
+    cwd: repo, encoding: "utf8",
+    env: { ...process.env, MULTICA_PORT: String(port), MULTICA_ENVIRONMENT: "preview" },
+  });
+  assert.notEqual(approve("../code").status, 0);
+  const approval = approve(id);
+  assert.equal(approval.status, 0, approval.stderr);
+  assert.ok(!approval.stdout.includes(code));
+  assert.equal((await post(token, "http://unrelated.test")).statusCode, 403);
+  assert.equal((await post(id)).statusCode, 202);
+  assert.ok(!(await get()).body.includes(`<code>${code}</code>`));
+
+  const results = await Promise.all([post(token), post(token)]);
+  assert.deepEqual(results.map(({ statusCode }) => statusCode).sort(), [200, 202]);
+  const approved = results.find(({ statusCode }) => statusCode === 200);
+  assert.match(approved.body, /<code>012345<\/code>/);
+  assert.match(approved.body, /href="\/login"/);
+  assert.equal(approved.headers["set-cookie"], undefined);
+});
+
+test("preview workflow checks same-repository PRs without requiring a branch suffix", (t) => {
+  const workflow = readFileSync(new URL("../.github/workflows/preview-images.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^    if: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name == github\.repository \}\}$/m);
+  assert.match(workflow, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/);
+
+  const select = /id: changes\n[\s\S]*?run: \|\n([\s\S]*?)      - name: Build/.exec(workflow)?.[1];
+  assert.ok(select);
+  const repo = mkdtempSync(join(tmpdir(), "multica-preview-diff-"));
+  t.after(() => rmSync(repo, { force: true, recursive: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "web-change");
+  const commit = () => {
+    git("add", "-A");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Fixture");
+  };
+  mkdirSync(join(repo, "apps/web"), { recursive: true });
+  writeFileSync(join(repo, "apps/web/client.ts"), "before");
+  commit();
+  const base = git("rev-parse", "HEAD");
+  const output = join(repo, "selection");
+  const check = (expected) => {
+    execFileSync("bash", ["-c", select.replace(/^ {10}/gm, "")], {
+      cwd: repo, env: { ...process.env, BASE_SHA: base, GITHUB_OUTPUT: output },
+    });
+    assert.equal(readFileSync(output, "utf8").trim(), `build=${expected}`);
+    rmSync(output);
+  };
+  writeFileSync(join(repo, "README.md"), "Docs only");
+  commit();
+  check(false);
+  git("mv", "apps/web/client.ts", "moved.ts");
+  commit();
+  check(true);
 });
 
 test("the stop hook removes the selected preview and can be retried", (t) => {

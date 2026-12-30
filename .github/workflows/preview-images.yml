@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && endsWith(github.head_ref, '-preview') }}
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -21,7 +21,28 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check for web or preview changes
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # Compare the whole PR so large diffs and renamed-away files are covered.
+          if git diff --quiet --no-renames "$BASE_SHA...HEAD" -- \
+              apps/web packages apps/mobile/patches patches Dockerfile.web .dockerignore \
+              package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json .npmrc LICENSE NOTICE \
+              .github/workflows/preview-images.yml .multica/environments.toml \
+              scripts/preview-environment.sh scripts/preview-gateway.mjs; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [[ $status != 1 ]]; then exit "$status"; fi
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build and package the PR head
+        if: steps.changes.outputs.build == 'true'
         shell: bash
         env:
           PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
@@ -36,6 +57,7 @@ jobs:
           cd "$RUNNER_TEMP"
           sha256sum preview-images.tar.gz preview-image-bytes > preview-images.sha256
       - uses: actions/upload-artifact@v4.6.2
+        if: steps.changes.outputs.build == 'true'
         with:
           name: preview-images-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
           path: |

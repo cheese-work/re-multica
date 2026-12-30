@@ -1,12 +1,77 @@
 // Keep the preview session on the tailnet IP. Cookies are scoped to hosts,
 // so using the daemon's DNS name here would share cookies with other apps there.
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { createServer, request } from "node:http";
 import { connect } from "node:tls";
 
-const [port, webPort, apiPort, dns, ip, parent, ttl = "7200"] = process.argv.slice(2);
+const [port, webPort, apiPort, dns, ip, parent, ttl = "7200", state] = process.argv.slice(2);
 const browserHost = `${ip}:${port}`;
 const loopbackHost = `127.0.0.1:${port}`;
 const origin = `http://${browserHost}`;
+const phonePath = "/__preview_phone";
+const instance = state ? readFileSync(join(state, "instance"), "utf8").trim() : "";
+
+function phonePage(res, status, body) {
+  res.writeHead(status, {
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+    "content-type": "text/html; charset=utf-8",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+  }).end(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private preview sign-in</title><main>
+<h1>Private preview sign-in</h1>${body}
+<p><a href="/login">Open sign-in</a></p></main></html>`);
+}
+
+async function phoneApproval(req, res) {
+  let token;
+  if (req.method === "GET") {
+    token = randomBytes(16).toString("hex");
+  } else if (req.method === "POST" && req.headers.origin === origin) {
+    // A browser submits exactly one fixed-size field. Keep the token out of URLs.
+    if (req.headers["content-length"] !== "38") {
+      res.writeHead(400).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    token = /^token=([a-f0-9]{32})$/.exec(body)?.[1];
+    if (!token) {
+      res.writeHead(400).end();
+      return;
+    }
+  } else {
+    res.writeHead(403).end();
+    return;
+  }
+
+  const id = createHash("sha256").update(instance + token).digest("hex").slice(0, 32);
+  if (req.method === "POST") {
+    try {
+      // Consuming the approval before reading the code limits it to one response.
+      unlinkSync(join(state, `phone-${id}`));
+      const code = readFileSync(join(state, "code"), "utf8").trim();
+      if (!/^[0-9]{6}$/.test(code)) throw new Error("Invalid preview code");
+      phonePage(res, 200, `<p>Your sign-in code is <code>${code}</code>.</p>
+<p>Copy the code, then sign in with an @example.test address.</p>`);
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+
+  const pending = req.method === "POST";
+  phonePage(res, pending ? 202 : 200, `<p>Share this request ID with the preview operator.</p>
+<p><code>${id}</code></p>
+${pending ? "<p>Approval is pending.</p>" : ""}
+<form method="post" action="${phonePath}">
+<input type="hidden" name="token" value="${token}">
+<button type="submit">Check approval</button></form>`);
+}
 
 function upstream(req, targetPort) {
   return request({
@@ -35,6 +100,10 @@ const gateway = createServer((req, res) => {
     } else {
       res.writeHead(421).end();
     }
+    return;
+  }
+  if (state && req.url === phonePath) {
+    phoneApproval(req, res).catch(() => res.writeHead(500).end());
     return;
   }
   const target = upstream(req, webPort);
