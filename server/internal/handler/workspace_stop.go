@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -160,5 +161,5 @@ func (h *Handler) ConfirmWorkspaceStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func canChangeWorkspaceStop(member db.Member) bool {
-	return member.Role == "owner" || member.Role == "admin"
+	return capability.Can(member.Role, capability.WorkspaceUpdate, capability.Resource{Visible: true, Listed: true})
 }
