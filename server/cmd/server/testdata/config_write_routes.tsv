@@ -187,6 +187,7 @@ http	POST	/api/cloud-subscriptions/seats/purchase-preview	non-config	PreviewClou
 http	POST	/api/cloud-subscriptions/seats/purchases	gated	PurchaseCloudWorkspaceSubscriptionSeats
 http	POST	/api/cloud-subscriptions/seats/reconcile	gated	ReconcileCloudWorkspaceSubscriptionSeats
 http	POST	/api/cloud-subscriptions/trial	gated	StartCloudWorkspaceSubscriptionTrial
+http	POST	/api/comments/{commentId}/code-block-verifications	non-config	RequestCodeBlockVerification
 http	POST	/api/comments/{commentId}/pin	non-config	PinComment
 http	POST	/api/comments/{commentId}/question-answer	non-config	AnswerCommentQuestion
 http	POST	/api/comments/{commentId}/question-dismiss	non-config	DismissCommentQuestion

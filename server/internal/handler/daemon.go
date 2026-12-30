@@ -5119,6 +5119,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, true); failure != nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 			}
+			if qc.CodeVerification {
+				if !h.codeVerificationEnabled(r.Context()) || !requestHasClientCapability(r, protocol.DaemonCapabilityCodeVerificationV1) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "code_verification_unavailable", "code verification unavailable")
+				}
+				prompt, err := h.codeVerificationPrompt(r.Context(), *task, agent, runtime)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "code_verification_stale", "code block unavailable")
+				}
+				if err != nil {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.rejectClaimSourceLoad(r.Context(), task, err, "code block", "")
+				}
+				resp.CodeVerification, resp.QuickCreatePrompt, resp.ThreadName = true, prompt, "Shell block verification"
+				resp.Agent.CustomArgs, resp.Agent.CustomEnv, resp.Agent.RuntimeConfig = nil, nil, nil
+			}
 			if qc.SourceContextID != "" {
 				workspaceID, workspaceErr := util.ParseUUID(qc.WorkspaceID)
 				contextID, contextIDErr := util.ParseUUID(qc.SourceContextID)
@@ -6259,8 +6276,18 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to complete task")
 		return
 	}
-	if !transitioned {
+	respond := func() {
+		var qc service.QuickCreateContext
+		if task.Status == "completed" && json.Unmarshal(task.Context, &qc) == nil && qc.CodeVerification {
+			if err := h.saveCodeVerification(r.Context(), *task, workspaceID); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to save code verification")
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+	}
+	if !transitioned {
+		respond()
 		return
 	}
 
@@ -6293,7 +6320,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("task completed", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
-	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+	respond()
 }
 
 // emitIssueExecutedOnFirstCompletion atomically flips issue.first_executed_at
