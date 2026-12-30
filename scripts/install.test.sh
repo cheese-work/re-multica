@@ -31,6 +31,23 @@ case "$2" in
   https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh)
     cat "$MULTICA_TEST_FIXTURE/install.sh"
     ;;
+  https://claude.ai/install.sh|https://chatgpt.com/codex/install.sh)
+    case "$2" in
+      https://claude.ai/install.sh) agent=claude ;;
+      https://chatgpt.com/codex/install.sh) agent=codex ;;
+    esac
+    printf '%s\n' "$agent" >>"$MULTICA_TEST_FIXTURE/vendor-called"
+    [ "${MULTICA_TEST_VENDOR_FAIL:-}" != 1 ] || exit 22
+    printf 'agent=%s\n' "$agent"
+    cat <<'VENDOR'
+echo "Installing $agent from fixture"
+target="${CODEX_INSTALL_DIR:-$HOME/.local/bin}"
+mkdir -p "$target"
+printf '#!/bin/sh\necho "%s version fixture"\n' "$agent" >"$target/$agent"
+chmod +x "$target/$agent"
+VENDOR
+    ;;
+  http://localhost:*/health) exit 0 ;;
   "$repo/releases/latest")
     printf 'HTTP/2 302\r\nlocation: %s/releases/tag/%s\r\n' "$repo" "${MULTICA_TEST_LATEST:-$tag}"
     ;;
@@ -167,6 +184,178 @@ test_copied_command_selects_in_place_upgrade() (
   cp "$tmp/homebrew-bin/multica" "$tmp/.local/bin/multica"
   _require_copied_command_selects_fork "$tmp" "$tmp/system-bin/multica"
   [ "$("$tmp/.local/bin/multica" version)" = upstream ]
+)
+
+# Read the same command users paste and run it with a controlling terminal.
+# Keep the actual installer's stdin occupied by the script from curl.
+test_copied_command_agent_install() (
+  local tmp fixture scenario choice installed login bin_dir tool copied
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  copied="$(sed -n "s/^[[:space:]]*'\(.*re-multica\/main\/scripts\/install.sh.*\)',$/\1/p" \
+    "$ROOT_DIR/packages/views/common/cli-install-command.tsx")"
+  [ -n "$copied" ]
+
+  for scenario in found skip claude claude-upgrade codex no-terminal ci failed-download with-server; do
+    fixture="$tmp/$scenario"
+    if [ "$scenario" = with-server ]; then
+      _setup_server_sandbox "$fixture"
+      cp "$fixture/server/.env.example" "$fixture/server/.env"
+    fi
+    _setup_mac_sandbox "$fixture"
+    # Exclude any agent CLIs installed on the test runner.
+    for tool in awk bash cat chmod cp grep gzip mkdir mktemp mv rm sed seq sh shasum tail tar; do
+      ln -s "$(command -v "$tool")" "$fixture/stub-bin/$tool"
+    done
+
+    bin_dir="$fixture/.local/bin"
+    choice='' installed='' login=''
+    case "$scenario" in
+      found)
+        printf '#!/bin/sh\nexit 0\n' >"$fixture/stub-bin/opencode"
+        chmod +x "$fixture/stub-bin/opencode"
+        ;;
+      claude) choice=1 installed=claude login=claude ;;
+      claude-upgrade)
+        choice=1 installed=claude login=claude
+        bin_dir="$fixture/system-bin"
+        mkdir -p "$fixture/.local/bin"
+        cp "$fixture/homebrew-bin/multica" "$bin_dir/multica"
+        cp "$fixture/homebrew-bin/multica" "$fixture/.local/bin/multica"
+        ;;
+      codex)
+        choice=2 installed=codex login='codex login'
+        bin_dir="$fixture/system-bin"
+        cp "$fixture/homebrew-bin/multica" "$bin_dir/multica"
+        ;;
+      failed-download) choice=1 ;;
+      with-server) choice=1 installed=claude login=claude ;;
+    esac
+
+    python3 - "$fixture" "$copied" "$scenario" "$choice" "$bin_dir" "$installed" \
+      >"$fixture/transcript" <<'PYTHON' || { cat "$fixture/transcript" >&2; return 1; }
+import errno
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+import time
+
+fixture, copied, scenario, choice, directory, installed = sys.argv[1:]
+env = dict(
+    HOME=fixture,
+    SHELL="/bin/zsh",
+    PATH=f"{fixture}/homebrew-bin:{fixture}/stub-bin:{fixture}/system-bin",
+    MULTICA_TEST_FIXTURE=fixture,
+    MULTICA_TEST_PLATFORM="darwin-arm64",
+    MULTICA_TEST_EXPECTED_BIN=directory,
+    MULTICA_TEST_INSTALLED=installed,
+)
+if scenario == "ci":
+    env["CI"] = "true"
+if scenario == "failed-download":
+    env["MULTICA_TEST_VENDOR_FAIL"] = "1"
+
+command = copied + r""" && [ "$multica_bin_dir" = "$MULTICA_TEST_EXPECTED_BIN" ] \
+  && multica version \
+  && { [ -z "$MULTICA_TEST_INSTALLED" ] || "$MULTICA_TEST_INSTALLED" --version; }
+"""
+if scenario == "with-server":
+    env.update(MULTICA_INSTALL_DIR=f"{fixture}/server", MULTICA_SELFHOST_REF="main")
+    command = r"""bash "$MULTICA_TEST_FIXTURE/install.sh" --with-server &&
+      "$MULTICA_TEST_EXPECTED_BIN/multica" version
+    """
+args = ["/bin/bash", "-c", command]
+
+if scenario == "no-terminal":
+    result = subprocess.run(args, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, start_new_session=True, timeout=20)
+    sys.stdout.buffer.write(result.stdout)
+    sys.exit(result.returncode)
+
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve(args[0], args, env)
+
+deadline = time.monotonic() + 20
+transcript = bytearray()
+answered = False
+try:
+    while select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            break
+        if not chunk:
+            break
+        transcript.extend(chunk)
+        if not answered and b"Enter to skip" in transcript:
+            os.write(fd, f"{choice}\n".encode())
+            answered = True
+    else:
+        os.kill(pid, signal.SIGKILL)
+        raise SystemExit(f"{scenario}: installer timed out")
+finally:
+    os.close(fd)
+    sys.stdout.buffer.write(transcript)
+    _, status = os.waitpid(pid, 0)
+sys.exit(0 if status == 0 else 1)
+PYTHON
+
+    grep -Fq 'multica 0.3.2-20261228-1500' "$fixture/transcript"
+    case "$scenario" in
+      found|no-terminal|ci)
+        if grep -Fq 'Install an agent CLI?' "$fixture/transcript"; then
+          echo "$scenario: unexpected terminal prompt" >&2
+          return 1
+        fi
+        ;;
+      *)
+        grep -Fq 'Install an agent CLI?' "$fixture/transcript" ||
+          { echo "$scenario: installer did not offer an agent CLI" >&2; return 1; }
+        ;;
+    esac
+    case "$scenario" in
+      claude|claude-upgrade|codex|with-server)
+        [ "$(cat "$fixture/vendor-called")" = "$installed" ]
+        [ -x "$fixture/.local/bin/$installed" ]
+        if [ "$scenario" != with-server ]; then
+          grep -Fq "$installed version fixture" "$fixture/transcript"
+        fi
+        grep -Fq "Run '$login' to sign in" "$fixture/transcript"
+        ;;
+      failed-download)
+        [ "$(cat "$fixture/vendor-called")" = claude ]
+        [ ! -e "$fixture/.local/bin/claude" ]
+        grep -Fq 'Could not install claude' "$fixture/transcript"
+        ;;
+      *) [ ! -e "$fixture/vendor-called" ] ;;
+    esac
+    case "$scenario" in
+      skip|no-terminal|ci|failed-download)
+        grep -Fq 'https://code.claude.com/docs/en/setup' "$fixture/transcript"
+        grep -Fq 'https://github.com/openai/codex#quickstart' "$fixture/transcript"
+        ;;
+    esac
+    if [ "$scenario" != found ]; then
+      grep -Fq 'multica daemon start' "$fixture/transcript"
+    fi
+    if [ "$scenario" = claude-upgrade ]; then
+      # Start with the original PATH and load only the installer-written profile.
+      HOME="$fixture" PATH="$fixture/stub-bin:$fixture/system-bin" \
+        /bin/bash -c '. "$HOME/.zshrc" && claude --version && [ "$(command -v multica)" = "$1" ]' \
+        _ "$bin_dir/multica" >/dev/null ||
+        { echo 'A fresh shell did not find Claude Code and the upgraded Multica' >&2; return 1; }
+    fi
+    if [ "$scenario" = with-server ]; then
+      [ -f "$fixture/server/.stub-stack-up" ]
+    fi
+    printf 'Agent CLI installer (%s): passed\n' "$scenario"
+  done
 )
 
 test_remote_ssh_install_prints_token_login_hint() {
@@ -940,6 +1129,7 @@ test_install_when_deploy_release_is_latest
 
 test_clean_mac_installs_to_a_writable_path
 test_copied_command_selects_in_place_upgrade
+test_copied_command_agent_install
 test_remote_ssh_install_prints_token_login_hint
 test_local_install_does_not_print_token_login_hint
 test_with_server_uses_compose_published_ports

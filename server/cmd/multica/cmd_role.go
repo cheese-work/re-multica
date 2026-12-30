@@ -10,7 +10,7 @@ import (
 )
 
 func newRoleCommand() *cobra.Command {
-	root := &cobra.Command{Use: "role", Short: "Look up or edit workspace job roles (JSON output)"}
+	root := &cobra.Command{Use: "role", GroupID: groupCore, Short: "Look up or edit workspace job roles (JSON output)"}
 	root.AddCommand(
 		&cobra.Command{Use: "list", Short: "List job roles and their holders", Args: cobra.NoArgs, RunE: runRole},
 		&cobra.Command{Use: "resolve <key> <ask|notify|handover|approve>", Short: "Resolve recipients for an action", Args: cobra.ExactArgs(2), RunE: runRole},

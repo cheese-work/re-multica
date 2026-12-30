@@ -1288,6 +1288,10 @@
         "label": "新任務",
         "description": "你訂閱的專案中有新任務建立時"
       },
+      "agent_handoffs": {
+        "label": "AI 代理交接",
+        "description": "AI 代理將任務分配給其他 AI 代理或小隊時"
+      },
       "agent_activity": {
         "label": "AI 代理活動",
         "description": "AI 代理執行失敗，或 AI 代理請求的應用操作被攔截、過期時"
@@ -1686,6 +1690,11 @@
     "scan_error_rate_limited": "嘗試次數過多，請幾分鐘後再試。",
     "byo_failed_toast": "無法連線企業微信機器人"
   },
+    "discord": {
+      "page_description": "在 Discord 中與 AI 代理對話，或用 /issue 建立任務。",
+      "section_title": "Discord",
+      "bot_token_label": "機器人 token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "在 Telegram 中與 AI 代理對話，或用 /issue 建立任務。",

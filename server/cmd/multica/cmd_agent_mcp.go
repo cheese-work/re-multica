@@ -19,10 +19,7 @@ var agentMcpCmd = &cobra.Command{
 	Long: "Assigns MCP servers from the workspace library to an agent. A library " +
 		"entry does nothing until it is added to an agent here, and each " +
 		"assignment carries its own on/off toggle — the same shape as workspace " +
-		"skills.\n\n" +
-		"This is separate from the agent's OWN mcp_config ('agent update " +
-		"--mcp-config'), which holds servers private to that agent. Both are " +
-		"merged at claim time; the agent's own entry wins on a name collision.",
+		"skills.",
 }
 
 var agentMcpListCmd = &cobra.Command{

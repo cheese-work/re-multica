@@ -117,6 +117,21 @@ func (l Launchd) Preflight(ctx context.Context) error {
 	return checkDaemon(ctx, l.Health, l.Journal, l.Label, pid)
 }
 
+func (l Launchd) Drain(ctx context.Context, id string) error {
+	_, pid, loaded, err := l.job(ctx)
+	if err != nil || !loaded {
+		return fmt.Errorf("update: launchd job unavailable: %w", err)
+	}
+	if err := drainDaemon(ctx, l.Health, strconv.Itoa(pid), id); err != nil {
+		return err
+	}
+	_, current, loaded, err := l.job(ctx)
+	if err != nil || !loaded || current != pid {
+		return fmt.Errorf("update: launchd daemon changed during drain: %w", err)
+	}
+	return nil
+}
+
 // groups returns pid's process group and any an unproven stop left behind, and
 // records them all.
 func (l Launchd) groups(pid int) ([]int, error) {

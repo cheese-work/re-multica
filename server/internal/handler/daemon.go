@@ -41,7 +41,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/agent"
+	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -968,7 +968,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 						DaemonID:    strToText(req.DaemonID),
 						Name:        name,
 						RuntimeMode: "local",
-						Provider:    agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
+						Provider:    agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 						Status:      status,
 						DeviceInfo:  deviceInfo,
 						Metadata:    metadata,
@@ -1011,7 +1011,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to register runtime")
 				return
 			}
-			provider = agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
+			provider = agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
 			inserted = prow.Inserted
 			registered = db.AgentRuntime{
 				ID:             prow.ID,
@@ -1208,7 +1208,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					DaemonID:        strToText(req.DaemonID),
 					Name:            name,
 					RuntimeMode:     "local",
-					Provider:        agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
+					Provider:        agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 					Status:          "offline",
 					DeviceInfo:      strings.TrimSpace(req.DeviceName),
 					Metadata:        metadata,
@@ -3091,7 +3091,7 @@ func (h *Handler) finalizeClaimDelivery(
 		if aerr != nil {
 			return fmt.Errorf("re-read agent for delivery authorization: %w", aerr)
 		}
-		if agent.RuntimeID != task.RuntimeID {
+		if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
 			return &service.ClaimDeliveryAuthzError{
 				Reason: "error_agent_runtime_changed",
 				Detail: "agent runtime changed before delivery",
@@ -3175,6 +3175,10 @@ func (h *Handler) finalizeClaimDelivery(
 		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
 			"This agent's runtime cannot apply the run preset reserved for this task. Update the Multica CLI on that machine, then rerun it.",
 			taskfailure.ReasonAgentRuntimeVersionUnsupported, authzErr.Reason, http.StatusConflict, "daemon does not support run presets"), nil
+	case "error_pilot_route_ineligible":
+		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
+			"The runtime reservation or task pin changed before delivery.",
+			taskfailure.ReasonInvalidTaskIdentity, authzErr.Reason, http.StatusConflict, authzErr.Detail), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -3648,13 +3652,43 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 	}
+	if task.IssueID.Valid {
+		blocked, err := h.Queries.TaskBlockedByIssueProviderRefusal(r.Context(), db.TaskBlockedByIssueProviderRefusalParams{
+			IssueID: task.IssueID, TaskCreatedAt: task.CreatedAt,
+		})
+		if err != nil {
+			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "provider safety hold", "")
+		}
+		if blocked {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_safety_hold", "issue runs are held after a provider safety refusal")
+		}
+	}
+	sourceID := task.RetryOfTaskID
+	if !sourceID.Valid {
+		sourceID = task.RerunOfTaskID
+	}
+	if sourceID.Valid {
+		source, err := h.Queries.GetAgentTask(r.Context(), sourceID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "retry source", uuidToString(sourceID))
+		}
+		if source.Status == "failed" && taskfailure.ProviderSafetyRefusal(source.Error.String) {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
+		}
+	}
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
+		if errors.Is(err, service.ErrProviderPolicyReplay) {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
+		}
 		if !errors.Is(err, service.ErrWakeupForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "wakeup", resp.WakeupID)
 		}
 		return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "Wakeup is disabled or its authorization is no longer available.", taskfailure.ReasonInvalidTaskIdentity, "wakeup_unavailable", http.StatusConflict, "wakeup unavailable")
 	}
 	if err := (&service.ChatWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
+		if errors.Is(err, service.ErrProviderPolicyReplay) {
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "provider_content_filter", "provider policy blocked the source run")
+		}
 		if errors.Is(err, service.ErrProjectChannelInactive) {
 			// Cancel without writing a private wakeup failure into a shared thread.
 			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "project_channel_inactive", err.Error())
@@ -3743,7 +3777,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// changing task state, but Agent mutations do not stay locked through HTTP
 	// response assembly. Recheck the freshly loaded Agent here so a rebind or
 	// owner change that committed after the claim cannot reach the daemon.
-	if agent.RuntimeID != task.RuntimeID {
+	if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
 		slog.Warn("daemon claim: agent runtime changed before delivery; refusing dispatch",
 			"task_id", uuidToString(task.ID),
 			"agent_id", uuidToString(task.AgentID),
@@ -3784,7 +3818,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// ever shown to humans.
 	legacySkillRedirects := !requestHasClientCapability(r, protocol.DaemonCapabilityPlatformSkillV1)
 	// A sealed setting that cannot be opened never launches: running without
-	// its credentials (or its MCP servers) would act as a different,
+	// its credentials (or its workspace MCP servers) would act as a different,
 	// misconfigured agent. A key this replica has not loaded yet (another
 	// replica already sealed with a newer key) is transient, so the claim is
 	// returned to the queue; any other failure is a key problem retrying
@@ -3812,44 +3846,41 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
-	var mcpConfig json.RawMessage
-	var mcpErr error
-	if !isQuickCreateClaim {
-		mcpConfig, mcpErr = h.agentMcpConfig(agent)
-	}
-	if err := errors.Join(envErr, argsErr, mcpErr); err != nil {
+	if err := errors.Join(envErr, argsErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
-	// Fold in the workspace MCP servers this agent has been explicitly
-	// given (GH #6062). Skipped on quick-create (MUL-11485): filing an issue
-	// only runs `multica issue create` and never calls external MCP tools.
+	for key := range customEnv {
+		if isMcpConfigEnv(key) {
+			delete(customEnv, key)
+		}
+	}
+	var mcpConfig json.RawMessage
+	// Quick-create only runs the issue creation command.
 	if !isQuickCreateClaim {
-		if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
-			slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
+		bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID)
+		if err != nil {
+			slog.Warn("daemon claim: load workspace MCP bindings failed",
 				"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-		} else if len(bound) > 0 {
-			bindings := make([]WorkspaceMcpBinding, 0, len(bound))
-			for _, server := range bound {
-				// A sealed entry that cannot be opened is a key problem, not a
-				// broken entry: fail like the agent's own settings rather than
-				// launch without a server the agent was given.
-				config, err := h.boundMcpServerConfig(agent.ID, server)
-				if err != nil {
-					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
-				}
-				bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
+		}
+		servers := make(map[string]json.RawMessage, len(bound))
+		for _, server := range bound {
+			config, err := h.boundMcpServerConfig(agent.ID, server)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 			}
-			if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
-				slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
+			if server.Name != "" && hasManagedJSON(config) {
+				servers[server.Name] = config
+			}
+		}
+		if len(servers) > 0 {
+			mcpConfig, err = json.Marshal(map[string]any{"mcpServers": servers})
+			if err != nil {
+				slog.Warn("daemon claim: encode workspace MCP bindings failed",
 					"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-			} else {
-				mcpConfig = resolved
 			}
 		}
 	}
-	// Layer the per-task overlay (set at enqueue from the initiator
-	// user's active integrations — currently Composio) on top of the
-	// agent's saved mcp_config. Skipped on quick-create (MUL-11485).
+	// Connected Apps supplies its own task-scoped gateway configuration.
 	var overlay json.RawMessage
 	var mcpConfigWithoutApps json.RawMessage
 	appsOverlayMerged := false
@@ -3882,7 +3913,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
-			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; falling back to agent mcp_config", "task_id", uuidToString(task.ID), "error", err)
+			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; keeping workspace MCP bindings", "task_id", uuidToString(task.ID), "error", err)
 		} else {
 			mcpConfigWithoutApps, appsOverlayMerged = mcpConfig, true
 			mcpConfig = merged
@@ -3907,7 +3938,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		Name:                  agent.Name,
 		Instructions:          agentInstructions,
 		CustomEnv:             customEnv,
-		CustomArgs:            customArgs,
+		CustomArgs:            agentpkg.WithoutMcpConfigOverrides(customArgs),
 		McpConfig:             mcpConfig,
 		AppsOverlayMerged:     appsOverlayMerged,
 		McpConfigWithoutApps:  mcpConfigWithoutApps,
@@ -3916,6 +3947,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		ServiceTier:           agent.ServiceTier.String,
 		RuntimeConfig:         runtimeConfig,
 		DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
+	}
+	if task.PilotModel.Valid {
+		resp.Agent.Model = task.PilotModel.String
 	}
 	// Snapshot the agent's persistent OpenClaw model override for this claim.
 	// It applies to every claim until changed or cleared; later edits do not
@@ -4088,7 +4122,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		legacyRuntimeRules := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusRulesV1)
 		stepCommands := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusMapV1)
 		projectWorkflow := h.claimProjectWorkflow(r.Context(), issue, task, legacyRuntimeRules, stepCommands)
-		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); err != nil {
+		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); errors.Is(err, errStepPresetCatalogPending) {
+			// Stale reclaim gives discovery time and preserves the first delivery
+			// deadline if the runtime keeps failing to report a usable catalog.
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+				outcome:           "waiting_step_preset_catalog",
+				status:            http.StatusServiceUnavailable,
+				message:           err.Error(),
+				awaitStaleReclaim: true,
+			}
+		} else if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "step run preset", task.WorkflowStep.String)
 		} else if denied != "" {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task,
@@ -4376,7 +4419,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 
 		// Resolve the prior agent session / workdir to resume when the
 		// agent's issue session policy allows it.
-		allowIssueResume := !agentStartsFreshIssueSessions(agent.RuntimeConfig)
+		allowIssueResume := !task.PilotRuntimeID.Valid && !agentStartsFreshIssueSessions(agent.RuntimeConfig)
 		if allowIssueResume && task.RerunOfTaskID.Valid && !service.IsFreshRerun(*task) {
 			// Manual retry: resume precisely from the source task the user
 			// clicked, NOT the most-recent (agent, issue) row — a parallel task
@@ -4679,7 +4722,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// Agent on the same runtime from inheriting the outgoing Lead's
 			// CLI provider session (MUL-11612).
 			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
-				resp.PriorSessionID = cs.SessionID.String
+				// An old server may have pinned a session after a cyber-policy failure.
+				var diagnostic pgtype.Text
+				err := h.DB.QueryRow(r.Context(), `SELECT error FROM agent_task_queue
+					WHERE chat_session_id=$1 AND session_id=$2 AND agent_id=$3 AND runtime_id=$4
+					  AND completed_at IS NOT NULL AND status IN ('failed', 'completed', 'cancelled')
+					ORDER BY completed_at DESC LIMIT 1`, cs.ID, cs.SessionID, task.AgentID, task.RuntimeID).Scan(&diagnostic)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "chat session outcome", uuidToString(cs.ID))
+				}
+				if taskfailure.ProviderCyberRefusal(diagnostic.String) {
+					resp.PriorSessionResumeUnavailable = true
+				} else {
+					resp.PriorSessionID = cs.SessionID.String
+				}
 			}
 			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
@@ -6219,6 +6275,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
+	h.recheckCIReview(r.Context(), task.IssueID, true)
 	// Reconcile deliberate inputs first: their follow-up is already a next step.
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).RecoverFinishedIssue(r.Context(), *task); err != nil {
 		slog.Warn("finished-issue recovery failed; stopped-issue check remains available", "error", err, "task_id", taskID)
@@ -6973,7 +7030,6 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
-	h.TaskService.NotifyTaskFinished(*task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
 	// rationale as CompleteTask — eager deletion shrinks the post-
@@ -7180,7 +7236,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	_, clientVersion, _ := middleware.ClientMetadataFromContext(r.Context())
 	h.Metrics.RecordTaskMessageBatch(clientVersion, req.FlushIntervalMs, n)
 
-	if workspaceID != "" {
+	if workspaceID != "" && len(created) > 0 {
 		// CreateTaskMessages orders its result by seq, which is the daemon's
 		// own within-batch ordering — so this publishes in the same order the
 		// per-message loop did. A bare INSERT ... RETURNING has no row-order
@@ -7200,6 +7256,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			memberPrivateUserID = scope.DocOwnerID
 		}
 		audience := target.audience
+		readers := taskTranscriptReaders(task.TranscriptMemberRoles)
 		// The issue's project as this request read it, so the realtime layer
 		// narrows a private project's transcript from the same read on every
 		// replica (MUL-11337). Unknown when the issue row was not joined (the
@@ -7225,6 +7282,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
 				ToolDetailReaders:     audience.readers,
+				TaskTranscriptReaders: readers,
 				IssueProjectKnown:     issueProjectKnown,
 				IssueProjectID:        issueProjectID,
 			})
@@ -7826,6 +7884,7 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -8058,6 +8117,12 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	workspaceID := middleware.WorkspaceIDFromContext(r.Context())
+	access := h.taskRunAccessForRequest(r, workspaceID)
+	if !access.transcript {
+		writeError(w, http.StatusForbidden, "run transcript access denied")
+		return
+	}
 	taskID := chi.URLParam(r, "taskId")
 	taskUUID := task.ID
 
@@ -8092,7 +8157,7 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	}
 	reader := ""
 	if audience.restricted {
-		reader = h.toolDetailsReader(r, middleware.WorkspaceIDFromContext(r.Context()))
+		reader = h.toolDetailsReader(r, workspaceID)
 	}
 
 	issueID := uuidToString(task.IssueID)
@@ -8100,6 +8165,9 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	resp := make([]protocol.TaskMessagePayload, len(messages))
 	for i, m := range messages {
 		resp[i] = audience.payloadFor(reader, taskMessageToPayload(m, taskID, issueID))
+		if !access.output {
+			resp[i] = resp[i].WithoutToolDetails()
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)

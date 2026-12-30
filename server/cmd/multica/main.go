@@ -123,6 +123,7 @@ func init() {
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(apiCmd)
 
+	rootCmd.AddCommand(newBootstrapCommand())
 	initHelp(rootCmd)
 }
 

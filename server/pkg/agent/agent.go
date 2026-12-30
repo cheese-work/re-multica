@@ -500,6 +500,9 @@ type Config struct {
 	// the same conversation for supported backends (Codex, Claude Code). Nil
 	// disables pooling and preserves one-process-per-turn behavior.
 	WarmPool *WarmSessionPool
+	// PinWarmToolOutputDir makes the spool path a launch input for a wrapper
+	// that mounts it at process startup.
+	PinWarmToolOutputDir bool
 }
 
 // New creates a Backend for the given agent type.

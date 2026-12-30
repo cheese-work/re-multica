@@ -8,6 +8,7 @@ export type NotificationGroupKey =
   | "reactions"
   | "updates"
   | "new_issues"
+  | "agent_handoffs"
   | "agent_activity"
   | "system_notifications"
   | AutoArchiveKey;

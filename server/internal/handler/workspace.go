@@ -496,14 +496,15 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateWorkspaceRequest struct {
-	RuntimeCapacitySpillObserve *bool   `json:"runtime_capacity_spill_observe"`
-	Name                        *string `json:"name"`
-	Description                 *string `json:"description"`
-	Context                     *string `json:"context"`
-	Settings                    any     `json:"settings"`
-	Repos                       any     `json:"repos"`
-	IssuePrefix                 *string `json:"issue_prefix"`
-	AvatarURL                   *string `json:"avatar_url"`
+	TransitionEvidenceGate      *transitiongate.Switch `json:"transition_evidence_gate"`
+	RuntimeCapacitySpillObserve *bool                  `json:"runtime_capacity_spill_observe"`
+	Name                        *string                `json:"name"`
+	Description                 *string                `json:"description"`
+	Context                     *string                `json:"context"`
+	Settings                    any                    `json:"settings"`
+	Repos                       any                    `json:"repos"`
+	IssuePrefix                 *string                `json:"issue_prefix"`
+	AvatarURL                   *string                `json:"avatar_url"`
 }
 
 type workspaceRepoRef struct {
@@ -546,11 +547,7 @@ func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
 		normalized = append(normalized, repo)
 	}
 
-	out, err := json.Marshal(normalized)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return json.Marshal(normalized)
 }
 
 // workspaceQuietHours is what an autopilot without quiet hours of its own gets
@@ -575,6 +572,13 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	params := db.UpdateWorkspaceParams{
 		ID: idUUID,
+	}
+	if gate := req.TransitionEvidenceGate; gate != nil {
+		if err := gate.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.TransitionEvidenceGate, _ = json.Marshal(gate)
 	}
 	if req.RuntimeCapacitySpillObserve != nil {
 		params.RuntimeCapacitySpillObserve = pgtype.Bool{Bool: *req.RuntimeCapacitySpillObserve, Valid: true}
@@ -602,21 +606,18 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			quietBefore = &quiet
 		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
-			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := transitiongate.ValidateSetting(incoming[transitiongate.SettingKey]); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := util.ValidateAskGuardSetting(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := service.ValidateWorkspaceAutomationSettings(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
+			for _, validate := range []func(map[string]any) error{
+				validateAgentGitIdentityModeSetting,
+				func(settings map[string]any) error {
+					return transitiongate.ValidateSetting(settings[transitiongate.SettingKey])
+				},
+				util.ValidateAskGuardSetting,
+				service.ValidateWorkspaceAutomationSettings,
+			} {
+				if err := validate(incoming); err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
 			}
 			dispatchRaw, _ := json.Marshal(map[string]any{"dispatch": incoming["dispatch"]})
 			if _, err := service.ParseDispatchPolicy(dispatchRaw); err != nil {

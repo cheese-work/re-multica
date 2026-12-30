@@ -1038,21 +1038,24 @@ func setGitHubAPIHeaders(req *http.Request, token string) {
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 }
 
-func revokeGitHubInstallationToken(client *http.Client, token string) {
+func revokeGitHubInstallationToken(client *http.Client, token string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	endpoint := strings.TrimRight(githubAPIBase, "/") + "/installation/token"
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
 	if err != nil {
-		return
+		return err
 	}
 	setGitHubAPIHeaders(req, token)
 	resp, err := client.Do(req)
 	if err != nil {
-		return
+		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, githubAPIResponseLimit))
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("GitHub credential revocation returned HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // ── Qoder repository credentials from the workspace GitHub App ─────────────
@@ -1557,6 +1560,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 func (h *Handler) newPRRefresh(client *ghsnapshot.Client) *ghsnapshot.Manager {
 	m := ghsnapshot.NewManager(client, h.Queries, h.TxStarter, h.broadcastPRSnapshotApplied)
 	m.SetOnMerged(h.completeIssuesForSnapshotMerge)
+	m.SetOnRefreshed(h.reviewIssuesForCISnapshot)
 	return m
 }
 

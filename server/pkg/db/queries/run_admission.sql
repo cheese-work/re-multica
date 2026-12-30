@@ -1,7 +1,7 @@
 -- name: GetRunAdmissionFacts :one
 -- Run admission inputs (RC-329). Counts run only for a gated workspace.
 WITH t AS (
-    SELECT i.*, w.settings, COALESCE(jsonb_typeof(w.settings->'dispatch') = 'object', false) AS gated
+    SELECT i.*, w.settings, w.stopped, COALESCE(jsonb_typeof(w.settings->'dispatch') = 'object', false) AS gated
     FROM issue i JOIN workspace w ON w.id = i.workspace_id WHERE i.id = sqlc.arg('issue_id')
 ), last_run AS (
     SELECT q.context FROM agent_task_queue q, t
@@ -17,7 +17,7 @@ WITH t AS (
     SELECT concat_ws(':', p.id, p.state, p.head_sha), p.state IN ('open', 'draft')
     FROM t JOIN issue_vcs_pull_request l ON l.issue_id = t.id JOIN vcs_pull_request p ON p.id = l.pull_request_id WHERE t.gated
 )
-SELECT t.settings, t.gated::boolean AS gated,
+SELECT t.settings, t.stopped, t.gated::boolean AS gated,
     COALESCE(st.category, CASE WHEN t.status IN ('backlog', 'todo') THEN 'unstarted' END, '')::text AS status_category,
     (CASE WHEN t.gated THEN (SELECT count(*) FROM agent_task_queue q
         WHERE q.issue_id = t.id AND q.created_at > now() - interval '7 days') ELSE 0 END)::int AS runs_7d,

@@ -45,22 +45,26 @@ const onManageSkills = vi.fn();
 const onManageTools = vi.fn();
 
 function renderMap(skills = [skill("a"), skill("b"), skill("off", { enabled: false })], provider = "claude", panelShown = false) {
-  const { container } = render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const map = (currentSkills: typeof skills) => (
+    <AgentMapSection
+      agent={{ id: "a-1", model: "model-x", skills: currentSkills } as unknown as Agent}
+      provider={provider}
+      availability="online"
+      onManageSkills={onManageSkills}
+      onManageTools={onManageTools}
+    />
+  );
+  const view = render(map(skills), { wrapper: ({ children }) => (
+    <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
         <ObjectPanelShownContext.Provider value={panelShown}>
-        <AgentMapSection
-          agent={{ id: "a-1", model: "model-x", skills } as unknown as Agent}
-          provider={provider}
-          availability="online"
-          onManageSkills={onManageSkills}
-          onManageTools={onManageTools}
-        />
+          {children}
         </ObjectPanelShownContext.Provider>
       </I18nProvider>
-    </QueryClientProvider>,
-  );
-  return container;
+    </QueryClientProvider>
+  ) });
+  return { container: view.container, setSkills: (nextSkills: typeof skills) => view.rerender(map(nextSkills)) };
 }
 const rows = (list: string) => within(screen.getByRole("list", { name: list })).getAllByRole("listitem").map((row) => row.textContent);
 
@@ -85,7 +89,7 @@ describe("AgentMapSection", () => {
   });
 
   it("puts the most used first, and tells no use apart from paused", async () => {
-    const container = renderMap();
+    const { container } = renderMap();
     await screen.findByText("18 of 20");
     expect(rows("Skills")).toEqual(["skill b18 of 20", `skill a${text.not_seen}`, `skill off${text.paused}`]);
     await screen.findByText("github");
@@ -115,7 +119,7 @@ describe("AgentMapSection", () => {
     });
 
     it("counts the calls of the whole piece of work and marks the one in flight", async () => {
-      const container = renderMap();
+      const { container } = renderMap();
       await screen.findByText("2 calls, now");
       expect(rows("Skills")).toEqual(["skill a1 call", `skill b${text.not_yet}`, `skill off${text.paused}`]);
       expect(rows(text.tools)).toEqual(["github2 calls, now", "tracker1 call", `from-config${text.not_yet}`]);
@@ -128,6 +132,52 @@ describe("AgentMapSection", () => {
       expect(screen.getByText(enAgents.run_timeline.link)).toHaveAttribute("href", `/ws/agents/a-1?run=${SECOND}&issue=issue-1`);
     });
 
+    it("counts only readable assigned skills in the live map and its caption", async () => {
+      getUse.mockResolvedValue({ runs: 0, skills: [{ id: "a", name: "skill a", runs: 0 }], servers: [] });
+      listMessages.mockImplementation(async (id: string) => id === FIRST ? [] : [
+        call(SECOND, 1, "Skill", { input: { skill: "skill-a-multica" } }), answer(SECOND, 1, "Skill"),
+        call(SECOND, 3, "Skill", { input: { skill: "skill-b" } }), answer(SECOND, 3, "Skill"),
+        call(SECOND, 5, "mcp__github__get"), answer(SECOND, 5, "mcp__github__get"),
+        call(SECOND, 7, "Skill", { input: { skill: "unlisted-skill" } }),
+      ]);
+      const { container } = renderMap([skill("a"), skill("b", { restricted: true })]);
+      await screen.findByText(text.live_caption);
+      expect(rows("Skills")).toEqual(["skill a1 call", "skill b"]);
+      expect(rows(text.tools)).toEqual(["github1 call"]);
+      expect(screen.getByLabelText(enAgents.tab_body.skills.restricted_hint)).toBeInTheDocument();
+      expect(screen.queryByText(/Using /)).toBeNull();
+      expect(screen.queryByText("unlisted-skill")).toBeNull();
+      expect(container.querySelectorAll('path[stroke-dasharray="8 6"]')).toHaveLength(0);
+    });
+
+    it.each([
+      ["assignment", []],
+      ["rename", [skill("a", { name: "Old name" })]],
+    ])("refreshes live usage on %s without remounting the map", async (_name, previous) => {
+      getUse.mockResolvedValueOnce({
+        runs: 0, skills: previous.map(({ id, name }) => ({ id, name, runs: 0 })), servers: [],
+      }).mockResolvedValue({ runs: 0, skills: [{ id: "a", name: "skill a", runs: 0 }], servers: [] });
+      const { setSkills } = renderMap(previous);
+      await screen.findByText("2 calls, now");
+      setSkills([skill("a")]);
+      await vi.waitFor(() => expect(rows("Skills")).toEqual(["skill a1 call"]));
+      expect(getUse).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps live tool usage when the skill projection fails", async () => {
+      getUse.mockRejectedValue(new Error("no"));
+      renderMap();
+      await screen.findByText("2 calls, now");
+      expect(rows("Skills")).toEqual(["skill a", "skill b", `skill off${text.paused}`]);
+      expect(screen.getByText(/Using github\./)).toBeInTheDocument();
+    });
+
+    it("avoids crediting a restricted assignment's ambiguous name to a readable skill", async () => {
+      renderMap([skill("a"), skill("b", { name: "skill a-multica", restricted: true })]);
+      await screen.findByText("2 calls, now");
+      expect(rows("Skills")).toEqual(["skill a", "skill a-multica"]);
+    });
+
     it("keeps a row for the running tool when eight others come first", async () => {
       const names = Array.from({ length: 9 }, (_, index) => `tool-${index + 1}`);
       listServers.mockResolvedValue(names.map((name) => ({ id: name, name, enabled: true })));
@@ -135,7 +185,7 @@ describe("AgentMapSection", () => {
         ...names.slice(0, 8).flatMap((name, index) => [call(SECOND, index * 2 + 1, `mcp__${name}__get`), answer(SECOND, index * 2 + 1, `mcp__${name}__get`)]),
         call(SECOND, 17, "mcp__tool-9__get"),
       ]);
-      const container = renderMap();
+      const { container } = renderMap();
       await screen.findByText("1 call, now");
       expect(rows(text.tools)).toEqual([...names.slice(0, 7).map((name) => `${name}1 call`), "tool-91 call, now"]);
       expect(container.querySelectorAll('path[stroke-dasharray="8 6"]')).toHaveLength(1);

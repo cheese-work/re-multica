@@ -83,13 +83,7 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	if err != nil || children {
 		return err
 	}
-	// Use ordinary admission and attribution inside this transaction. A private
-	// bus suppresses pre-commit notifications; publish the queue event below.
-	tasks := NewTaskService(q, tx, nil, events.New())
-	tasks.FeatureFlags = s.Tasks.FeatureFlags
-	tasks.Composio = s.Tasks.Composio
-	tasks.AgentSecrets = s.Tasks.AgentSecrets
-	tasks.RecordMemberActivity = s.Tasks.RecordMemberActivity
+	tasks := s.Tasks.ForIssueHandoffTransaction(tx)
 	note := fmt.Sprintf("%s run %s finished with no next step. Continue using the current workflow, or record the durable wait that prevents progress.", stoppedIssueNotePrefix, util.UUIDToString(task.ID))
 	var next db.AgentTaskQueue
 	if target.Type == "squad" {
@@ -113,7 +107,22 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskQueued, next)
-	s.Tasks.NotifyTaskEnqueued(ctx, next)
+	s.Tasks.PublishCommittedIssueHandoff(ctx, next)
 	return nil
+}
+
+// ForIssueHandoffTransaction uses ordinary task admission inside the caller's
+// transaction. The caller publishes the queued run only after committing.
+func (s *TaskService) ForIssueHandoffTransaction(tx pgx.Tx) *TaskService {
+	tasks := NewTaskService(s.Queries.WithTx(tx), tx, nil, events.New())
+	tasks.FeatureFlags = s.FeatureFlags
+	tasks.Composio = s.Composio
+	tasks.AgentSecrets = s.AgentSecrets
+	tasks.RecordMemberActivity = s.RecordMemberActivity
+	return tasks
+}
+
+func (s *TaskService) PublishCommittedIssueHandoff(ctx context.Context, task db.AgentTaskQueue) {
+	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	s.NotifyTaskEnqueued(ctx, task)
 }

@@ -41,7 +41,9 @@ export type InboxItemType =
   | "autopilot_quota_exceeded"
   // The workspace used its monthly app tool calls; sent to owners and admins.
   | "app_tool_calls_quota_exceeded"
+  | "managed_github_revocation_failed"
   | "agent_cache_alarm"
+  | "read_volume_alert"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).
   | "children_done"
