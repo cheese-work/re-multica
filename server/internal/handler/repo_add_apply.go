@@ -42,7 +42,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var catalog *agentApprovalCatalog
-	if locator.Operation.String == agentModelArgsOperation {
+	if isAgentModelApproval(locator.Operation.String) {
 		catalog = h.readAgentApprovalCatalog(ctx, locator)
 	}
 	tx, err := h.TxStarter.Begin(ctx)
@@ -115,13 +115,13 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	var settings approvedAgentSettings
 	var stored []workspaceRepoRef
 	if isAgentSettingsApproval(proposal.Operation.String) {
-		if proposal.Operation.String == agentModelArgsOperation {
+		if isAgentModelApproval(proposal.Operation.String) {
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM agent_runtime WHERE id = $1 AND workspace_id = $2 FOR SHARE NOWAIT`, target.RuntimeID, member.WorkspaceID); err != nil {
 				writeError(w, http.StatusConflict, "the agent runtime changed; try again")
 				return
 			}
 		}
-		settings, ok = h.validateAgentSettingsApproval(w, r, q, proposal, target, task, generation, catalog)
+		settings, ok = h.validateAgentSettingsApproval(w, r, q, proposal, target, task, generation, catalog, nil)
 		if !ok {
 			return
 		}
@@ -161,8 +161,23 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "passkey assertion was rejected")
 		return
 	}
+	if proposal.Operation.String == agentModelArgsResendOperation {
+		awaiting, err := q.RecordConfigAwaitingCaller(ctx, db.RecordConfigAwaitingCallerParams{
+			ID: proposal.ID, ApprovedBy: member.UserID, ApprovalPeriodID: period.id,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusConflict, "agent settings proposal expired")
+			return
+		}
+		if err != nil || tx.Commit(ctx) != nil {
+			writeError(w, http.StatusInternalServerError, "failed to record the approval")
+			return
+		}
+		writeAgentSecretAwaitingReceipt(w, awaiting, task, http.StatusAccepted)
+		return
+	}
 	if isAgentSettingsApproval(proposal.Operation.String) {
-		h.applyApprovedAgentSettings(w, r, tx, q, proposal, member, target, settings)
+		h.applyApprovedAgentSettings(w, r, tx, q, proposal, member, target, settings, task)
 		return
 	}
 	updated, err := q.AppendApprovedWorkspaceRepo(ctx, db.AppendApprovedWorkspaceRepoParams{
@@ -177,9 +192,9 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "repository proposal is no longer current")
 		return
 	}
-	var next repoAddContinuation
+	var next configContinuation
 	if err == nil {
-		next, err = queueRepoAddContinuation(ctx, q, receipt, task, stored[0])
+		next, err = queueConfigContinuation(ctx, q, receipt, task, "Repository approved", repoAddInstruction(stored[0]))
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {

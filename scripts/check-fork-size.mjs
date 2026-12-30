@@ -332,6 +332,11 @@ try {
       feature: "Discord port",
     },
     {
+      issue: "RC-1053", path: "fork-features/size-exemptions/rc-1053-workspace-stop.json",
+      approval: "01a2c4c2-768e-7038-a152-5a03b155224c", number: 585, max: 250, scope: "access",
+      feature: "workspace Stop server enforcement",
+    },
+    {
       issue: "RC-1141", path: "fork-features/size-exemptions/rc-1141-vault-projects.json",
       approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305", number: 478, max: 100, scope: "access",
       feature: "vault-projects",

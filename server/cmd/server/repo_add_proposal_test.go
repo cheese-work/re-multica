@@ -174,3 +174,45 @@ func TestRepoAddProposalRetriesAfterChatGuidance(t *testing.T) {
 	}
 	call(implicit).Want(http.StatusConflict)
 }
+
+func TestAgentSecretResendUsesOriginalTaskRoute(t *testing.T) {
+	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "secret-resend-router")
+	t.Setenv("MULTICA_CONFIG_WRITE_MODE", "log")
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	runtime := f.Runtime(t, "Resend router fixture")
+	agent := f.Agent(t, "Resend router agent", runtime)
+	issue := f.Issue(t, "Resend router issue")
+	comment := f.Comment(t, issue, "Update provider credentials")
+	task := f.Task(t, agent, dbfx.Cols{
+		"status": "running", "runtime_id": runtime, "issue_id": issue,
+		"originator_user_id": testUserID, "accountable_user_id": testUserID, "trigger_comment_id": comment,
+	})
+	token := mintAgentTaskToken(t, agent, task, testUserID)
+	otherTask := f.Task(t, agent, dbfx.Cols{"status": "running", "runtime_id": runtime, "issue_id": issue,
+		"originator_user_id": testUserID, "accountable_user_id": testUserID, "trigger_comment_id": comment})
+	otherToken := mintAgentTaskToken(t, agent, otherTask, testUserID)
+	id := f.Insert(t, "agent_config_proposal", dbfx.Cols{
+		"workspace_id": testWorkspaceID, "target_agent_id": agent, "requester_agent_id": agent, "task_id": task,
+		"source_kind": "comment", "source_id": comment, "request_key": "resend-route-test", "input_digest": "fixture",
+		"before_hash": "fixture", "changes": dbfx.Raw("'{}'::jsonb"), "reason": "route test",
+		"operation": "agent.model-args.resend.v1",
+	})
+	router := NewRouter(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil)
+	path := "/api/workspaces/" + testWorkspaceID + "/confirmations/" + id + "/resend"
+	call := func(path, bearer string, status int) *dbfx.Response {
+		t.Helper()
+		req := dbfx.JSONRequest(http.MethodPost, path, map[string]any{})
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("X-Workspace-ID", testWorkspaceID)
+		return dbfx.Call(t, router.ServeHTTP, req).Want(status)
+	}
+	call(path, testToken, http.StatusForbidden)
+	other := call(path, otherToken, http.StatusNotFound)
+	missing := call(strings.Replace(path, id, uuid.NewString(), 1), otherToken, http.StatusNotFound)
+	if other.Body.String() != missing.Body.String() {
+		t.Fatal("another task bearer can distinguish the source proposal from a missing one")
+	}
+	if got := call(path, token, http.StatusBadRequest).Map()["error"]; got != "resend the original secret proposal body" {
+		t.Fatalf("task bearer did not reach the resend handler: %v", got)
+	}
+}
