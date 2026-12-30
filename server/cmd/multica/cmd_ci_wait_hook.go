@@ -14,13 +14,10 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon"
 )
 
-// ciWaitHookCmd is the Claude Code and Codex PreToolUse hook installed in task
-// settings. It guards Gradle user properties, scans commit/push additions,
-// and denies CI waits or whole suites
-// only in daemon task runs (MULTICA_TASK_CONFIG_ROOT set). Secret scan errors
-// deny recognized commit/push calls with metadata only. It
-// matches what the daemon's watchdog matches, so a Bash poll is refused as one
-// call here instead of ending the run there.
+// ciWaitHookCmd answers pre-tool hooks in daemon task runs
+// (MULTICA_TASK_CONFIG_ROOT set). It guards Gradle user properties, scans
+// commit and push additions, and denies CI waits or whole suites. Secret scan
+// failures refuse recognized commit and push calls with metadata only.
 var ciWaitHookCmd = &cobra.Command{
 	Use:    "ci-wait-hook",
 	Short:  "Answer a PreToolUse hook in daemon task runs",
@@ -31,12 +28,15 @@ var ciWaitHookCmd = &cobra.Command{
 			Cwd       string `json:"cwd"`
 			ToolName  string `json:"tool_name"`
 			ToolInput struct {
-				Command    string `json:"command"`
-				Workdir    string `json:"workdir"`
-				FilePath   string `json:"file_path"`
-				Path       string `json:"path"`
-				Pattern    string `json:"pattern"`
-				OutputMode string `json:"output_mode"`
+				Command          string   `json:"command"`
+				Chars            string   `json:"chars"`
+				Workdir          string   `json:"workdir"`
+				FilePath         string   `json:"file_path"`
+				OpenCodeFilePath string   `json:"filePath"`
+				Path             string   `json:"path"`
+				Paths            []string `json:"paths"`
+				Pattern          string   `json:"pattern"`
+				OutputMode       string   `json:"output_mode"`
 			} `json:"tool_input"`
 		}
 		if strings.TrimSpace(os.Getenv(cli.TaskConfigRootEnv)) == "" || json.NewDecoder(cmd.InOrStdin()).Decode(&in) != nil {
@@ -48,12 +48,30 @@ var ciWaitHookCmd = &cobra.Command{
 		switch in.ToolName {
 		case "Read":
 			reason = ciguard.CheckGradleFileRead(in.ToolInput.FilePath, cwd, "", "", false)
+		case "read", "read_file":
+			reason = ciguard.CheckGradleFileRead(cmp.Or(in.ToolInput.OpenCodeFilePath, in.ToolInput.Path), cwd, "", "", false)
+		case "grep":
+			reason = ciguard.CheckGradleFileRead(in.ToolInput.Path, cwd, "", "", true)
+		case "search":
+			paths := in.ToolInput.Paths
+			if len(paths) == 0 {
+				paths = []string{""}
+			}
+			for _, path := range paths {
+				if reason = ciguard.CheckGradleFileRead(path, cwd, "", "", true); reason != "" {
+					break
+				}
+			}
+		case "bash", "monitor":
+			reason = ciguard.CheckGradleBashRead(in.ToolInput.Command, cwd)
+		case "bash_input":
+			reason = ciguard.CheckGradleBashRead(in.ToolInput.Chars, cwd)
 		case "Grep":
 			reason = ciguard.CheckGradleFileRead(in.ToolInput.Path, cwd, in.ToolInput.Pattern, in.ToolInput.OutputMode, true)
 		case "Bash":
 			command := in.ToolInput.Command
 			reason = cmp.Or(ciguard.CheckAppleSim(command, cwd, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd), ciguard.CheckEnvDump(command),
-				ciguard.CheckSecrets(command, cwd), daemon.PollingCommand(command), ciguard.CheckWholeSuite(command))
+				ciguard.CheckGitWrites(command, cwd, ciguard.TaskAppScope(os.Getenv, nil)), daemon.PollingCommand(command), ciguard.CheckWholeSuite(command))
 		}
 		if reason != "" {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -70,7 +71,6 @@ func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
 		WorkspaceID:   uuidToString(s.WorkspaceID),
 		Name:          s.Name,
 		Description:   s.Description,
-		Instructions:  s.Instructions,
 		HandoffMode:   s.HandoffMode,
 		AvatarURL:     h.resolveAvatarURLPtr(textToPtr(s.AvatarUrl)),
 		LeaderID:      uuidToString(s.LeaderID),
@@ -191,6 +191,19 @@ func (h *Handler) loadSquadMemberSummary(ctx context.Context, squadID pgtype.UUI
 	return summary, nil
 }
 
+func (h *Handler) canReadSquadInstructions(r *http.Request, workspaceID pgtype.UUID) bool {
+	member, ok := ctxMember(r.Context())
+	if !ok {
+		var err error
+		member, err = h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
+		if err != nil {
+			return false
+		}
+	}
+	return member.WorkspaceID == workspaceID && uuidToString(member.UserID) == requestUserID(r) &&
+		capability.Can(member.Role, capability.AgentInstructionsRead, capability.Resource{Visible: true, Listed: true})
+}
+
 func (h *Handler) squadToResponseWithPreview(ctx context.Context, squad db.Squad) (SquadResponse, error) {
 	resp := h.squadToResponse(squad)
 	summary, err := h.loadSquadMemberSummary(ctx, squad.ID)
@@ -199,6 +212,14 @@ func (h *Handler) squadToResponseWithPreview(ctx context.Context, squad db.Squad
 	}
 	applySquadMemberSummary(&resp, summary)
 	return resp, nil
+}
+
+// writeSquadResponse adds instructions only to the authorized HTTP response.
+func (h *Handler) writeSquadResponse(w http.ResponseWriter, r *http.Request, status int, resp SquadResponse, squad db.Squad) {
+	if h.canReadSquadInstructions(r, squad.WorkspaceID) {
+		resp.Instructions = squad.Instructions
+	}
+	writeJSON(w, status, resp)
 }
 
 // ── Handlers ────────────────────────────────────────────────────────────────
@@ -231,9 +252,13 @@ func (h *Handler) ListSquads(w http.ResponseWriter, r *http.Request) {
 		addSquadMemberPreview(summary, row.MemberType, row.MemberID, row.Role)
 	}
 
+	canReadInstructions := h.canReadSquadInstructions(r, wsUUID)
 	resp := make([]SquadResponse, len(squads))
 	for i, s := range squads {
 		resp[i] = h.squadToResponse(s)
+		if canReadInstructions {
+			resp[i].Instructions = s.Instructions
+		}
 		applySquadMemberSummary(&resp[i], summaries[uuidToString(s.ID)])
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -396,7 +421,7 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		uuidToString(squad.ID),
 		1,
 	))
-	writeJSON(w, http.StatusCreated, resp)
+	h.writeSquadResponse(w, r, http.StatusCreated, resp, squad)
 }
 
 func (h *Handler) GetSquad(w http.ResponseWriter, r *http.Request) {
@@ -409,7 +434,7 @@ func (h *Handler) GetSquad(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load squad member preview")
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	h.writeSquadResponse(w, r, http.StatusOK, resp, squad)
 }
 
 func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
@@ -565,7 +590,7 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 			"autopilot": autopilotToResponse(autopilot, nil),
 		})
 	}
-	writeJSON(w, http.StatusOK, resp)
+	h.writeSquadResponse(w, r, http.StatusOK, resp, updated)
 }
 
 func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
@@ -1513,6 +1538,9 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list squad members")
 		return
+	}
+	if !h.canReadSquadInstructions(r, squad.WorkspaceID) {
+		squad.Instructions = ""
 	}
 	leaderBrief, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, true, leaderNoWorkflow, true)
 	if err != nil {
