@@ -92,6 +92,7 @@
     "open_questions_other": "{{count}} вопроса без ответа"
   },
   "detail": {
+    "open_security_settings": "Открыть настройки безопасности",
     "select_prompt": "Выберите уведомление, чтобы посмотреть детали",
     "restore": "Вернуть во входящие",
     "more_actions": "Другие действия с уведомлением",
@@ -112,6 +113,7 @@
     "open_doc": "Открыть документ"
   },
   "types": {
+    "account_security": "Безопасность аккаунта",
     "read_volume_alert": "Аномальный объём чтения",
     "issue_assigned": "Назначено",
     "issue_subscribed": "Подписка оформлена",

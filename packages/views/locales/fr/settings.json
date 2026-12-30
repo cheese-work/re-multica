@@ -1044,10 +1044,11 @@
         "blocker": {
           "sole_owner": "Vous êtes le seul propriétaire de {{workspace}}, qui compte d'autres membres. Nommez un autre membre propriétaire ou supprimez l'espace de travail.",
           "billing_payer": "Vous payez l'abonnement de {{workspace}}, qui se renouvelle encore. Résiliez-le d'abord.",
-          "billing_payer_unavailable": "Vous payez l'abonnement d'un espace de travail que vous ne pouvez plus ouvrir. Écrivez à support@multica.ai en indiquant son ID pour résilier l'abonnement.",
+          "workspace_owner": "le propriétaire de votre espace de travail",
+          "billing_payer_unavailable": "Vous payez l'abonnement d'un espace de travail que vous ne pouvez plus ouvrir. Contactez {{contact}} en indiquant son ID pour résilier l'abonnement.",
           "workspace_id": "ID de l'espace de travail",
           "subscription_active": "{{workspace}} serait supprimé avec votre compte, mais son abonnement se renouvelle encore. Résiliez d'abord l'abonnement.",
-          "billing_check_failed": "Impossible de vérifier si l'un de vos abonnements d'espace de travail se renouvelle encore, et votre compte ne peut pas être supprimé tant que c'est le cas. Résiliez ceux qui se renouvellent dans Paramètres → Facturation de l'espace de travail concerné (ceux dont la résiliation est déjà programmée peuvent rester tels quels), puis vérifiez de nouveau. Si la vérification échoue encore, écrivez à support@multica.ai.",
+          "billing_check_failed": "Impossible de vérifier si l'un de vos abonnements d'espace de travail se renouvelle encore, et votre compte ne peut pas être supprimé tant que c'est le cas. Résiliez ceux qui se renouvellent dans Paramètres → Facturation de l'espace de travail concerné (ceux dont la résiliation est déjà programmée peuvent rester tels quels), puis vérifiez de nouveau. Si la vérification échoue encore, contactez {{contact}}.",
           "check_again": "Vérifier de nouveau",
           "unknown": "Un autre élément bloque la suppression. Réessayez plus tard.",
           "open_members": "Membres",
@@ -1334,7 +1335,7 @@
   "tokens": {
     "title": "Jetons d'API",
     "description": "Les jetons d'accès personnels permettent au CLI et aux intégrations externes de s'authentifier avec votre compte. Utilisez-en un via multica login --token, ou comme jeton Bearer lors des appels à l'API.",
-    "security_note": "Un jeton donne un accès complet à votre compte — traitez-le comme un mot de passe.",
+    "security_note": "Protégez les jetons API comme des mots de passe.",
     "empty": "Aucun token API pour l’instant.",
     "load_failed": "Impossible de charger vos jetons d'API. Rechargez la page pour réessayer.",
     "name_placeholder": "Nom du jeton (ex. Mon CLI)",
@@ -1374,7 +1375,31 @@
       "done": "Terminé"
     },
     "purpose": "S’authentifier auprès du CLI et de l’API.",
-    "usage_help": "Utilisation"
+    "usage_help": "Utilisation",
+    "workspace_limit": {
+      "count_one": "{{count}} jeton sans limite d’espace de travail",
+      "count_other": "{{count}} jetons sans limite d’espace de travail",
+      "count_many": "{{count}} jetons sans limite d’espace de travail",
+      "unlimited": "Sans limite d’espace de travail",
+      "single_workspace": "Limité à un espace de travail",
+      "limit": "Limiter",
+      "limit_named": "Limiter {{name}}",
+      "limit_all": "Tout limiter",
+      "undo": "Annuler la limite",
+      "undo_named": "Annuler la limite de {{name}}",
+      "undo_all": "Annuler toutes les limites",
+      "limit_title": "Limiter l’accès des jetons ?",
+      "undo_title": "Annuler les limites d’espace de travail ?",
+      "confirm_limit_one": "{{count}} jeton fonctionnera uniquement dans {{workspace}}.",
+      "confirm_limit_other": "{{count}} jetons fonctionneront uniquement dans {{workspace}}.",
+      "confirm_limit_many": "{{count}} jetons fonctionneront uniquement dans {{workspace}}.",
+      "confirm_undo_one": "{{count}} jeton limité à {{workspace}} retrouvera l’accès à tous vos espaces de travail.",
+      "confirm_undo_other": "{{count}} jetons limités à {{workspace}} retrouveront l’accès à tous vos espaces de travail.",
+      "confirm_undo_many": "{{count}} jetons limités à {{workspace}} retrouveront l’accès à tous vos espaces de travail.",
+      "limited": "Accès des jetons limité",
+      "undone": "Limites d’espace de travail supprimées",
+      "failed": "Impossible de mettre à jour l’accès des jetons"
+    }
   },
   "workspace": {
     "section_general": "Détails de l'espace de travail",
@@ -2002,22 +2027,29 @@
     "change_role": "Changer de rôle",
     "remove_action": "Retirer de l'espace de travail",
     "cannot_demote_last_owner_title": "Promouvez d'abord un autre membre propriétaire — un espace de travail doit conserver au moins un propriétaire.",
+    "role_facts": {
+      "open_any": "Peut ouvrir les secrets de tous les agents",
+      "open_own": "Peut uniquement ouvrir les secrets de ses propres agents",
+      "open_none": "Ne peut pas ouvrir les secrets des agents",
+      "edit_any": "Peut modifier tous les agents",
+      "edit_restricted": "Ne peut pas modifier les agents des autres",
+      "manage_members": "Peut gérer les membres",
+      "no_manage_members": "Ne peut pas gérer les membres",
+      "delete_any": "Peut supprimer tous les projets",
+      "delete_restricted": "Ne peut pas supprimer les projets créés par d’autres"
+    },
     "roles": {
       "owner": {
-        "label": "Propriétaire",
-        "description": "Accès complet, gestion de tous les paramètres"
+        "label": "Propriétaire"
       },
       "admin": {
-        "label": "Administrateur",
-        "description": "Gestion des membres et des paramètres"
+        "label": "Administrateur"
       },
       "member": {
-        "label": "Membre",
-        "description": "Créer des tâches et y travailler"
+        "label": "Membre"
       },
       "guest": {
-        "label": "Invité",
-        "description": "Consulte et commente les projets partagés avec lui. Ne peut pas lancer d'agents."
+        "label": "Invité"
       }
     },
     "share_links_create_title": "Créer un lien général",
@@ -2909,6 +2941,29 @@
       "skill_labels": "Libellés de skills",
       "properties": "Propriétés"
     }
+  },
+  "workspace_stop": {
+    "title": "Bloquer les nouvelles exécutions et lectures des connecteurs",
+    "off": "Le blocage est désactivé",
+    "on": "Le blocage est activé",
+    "blocked": "Les nouvelles exécutions et lectures des connecteurs sont bloquées. Les exécutions déjà envoyées à leur environnement peuvent se terminer.",
+    "read_only": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier le blocage.",
+    "turn_on": "Activer le blocage",
+    "turn_off": "Désactiver le blocage",
+    "confirm_on": "Dans {{workspace}}, les nouvelles exécutions et lectures des connecteurs seront bloquées. Les exécutions déjà envoyées à leur environnement peuvent se terminer.",
+    "confirm_off": "Dans {{workspace}}, les nouvelles exécutions et lectures des connecteurs seront à nouveau autorisées. Les autres contrôles de l’espace de travail restent en vigueur.",
+    "passkey": "Confirmer avec une clé d’accès",
+    "verifying": "En attente de la confirmation par clé d’accès...",
+    "loading": "Vérification de l’état du blocage...",
+    "offline": "Vous êtes hors ligne. Reconnectez-vous pour actualiser l’état du blocage.",
+    "load_failed": "Impossible d’actualiser l’état du blocage.",
+    "save_failed": "Impossible de confirmer le changement. Actualisez l’état du blocage avant de réessayer.",
+    "passkey_required": "Ajoutez une clé d’accès dans les paramètres de votre compte avant de modifier le blocage.",
+    "passkey_unavailable": "Utilisez un navigateur compatible avec les clés d’accès pour modifier le blocage.",
+    "retry": "Réessayer",
+    "refresh": "Actualiser l’état",
+    "ending": "Exécutions pouvant encore se terminer",
+    "empty": "Aucune exécution visible n’est en cours de finalisation."
   },
   "dispatch_pause": {
     "title": "Mettre en pause les exécutions d’agents",

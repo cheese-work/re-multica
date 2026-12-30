@@ -1164,6 +1164,7 @@ export interface AppConfigResponse {
   cdn_signed?: boolean;
   allow_signup: boolean;
   google_client_id?: string;
+  support_email?: string;
   /** Whether this deployment explicitly opts in to RFC 1918 IPv4 CLI callbacks
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
@@ -1607,6 +1608,7 @@ export const AppConfigSchema = z.object({
   cdn_signed: BooleanWithDefaultSchema(false),
   allow_signup: BooleanWithDefaultSchema(true),
   google_client_id: OptionalStringSchema,
+  support_email: OptionalStringSchema,
   allow_private_cli_callback: BooleanWithDefaultSchema(false).optional(),
   posthog_key: OptionalStringSchema,
   posthog_host: OptionalStringSchema,
@@ -4003,6 +4005,7 @@ export const TwoFactorStatusSchema = z
     totp_enabled: z.boolean().optional(),
     totp_enabled_at: z.string().nullable().optional(),
     passkeys_available: z.boolean().catch(false).default(false),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     // One unreadable passkey leaves the list empty rather than partly shown:
     // which methods remain decides what may be removed.
     passkeys: z.array(TwoFactorPasskeySchema).catch([]).default([]),
@@ -4100,6 +4103,7 @@ const TwoFactorRequiredBodySchema = z
     // than none. An empty or unknown-only list is kept as sent: the server
     // did say what it accepts, and this client cannot provide it.
     methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     expires_in: z.number().positive().nullable().catch(null),
   })
   .loose();
@@ -4112,8 +4116,11 @@ const TwoFactorRequiredBodySchema = z
 export function parseTwoFactorRequired(body: unknown): TwoFactorChallenge | null {
   const result = TwoFactorRequiredBodySchema.safeParse(body);
   if (!result.success) return null;
-  const { challenge, methods, expires_in } = result.data;
-  return { challenge, methods, expiresIn: expires_in };
+  const { challenge, methods, expires_in, passkey_replacement_host } = result.data;
+  return {
+    challenge, methods, expiresIn: expires_in,
+    ...(passkey_replacement_host ? { passkeyReplacementHost: passkey_replacement_host } : {}),
+  };
 }
 
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).
@@ -6533,6 +6540,18 @@ export const WorkspaceListItemSchema = z.object({
     create_token: z.boolean().optional().catch(undefined),
   }).optional().catch(undefined),
 }).loose();
+
+export const WorkspaceStopSchema = z.object({
+  stopped: z.boolean(),
+  revision: z.number().int().nonnegative(),
+  runs: z.array(z.object({
+    id: z.string(),
+    title: z.string(),
+    agent: z.string(),
+  })),
+});
+
+export type WorkspaceStopStatus = z.infer<typeof WorkspaceStopSchema>;
 
 export const WorkspacePinnedSchema = z.object({
   pinned_at: z.iso.datetime({ offset: true }).nullable().catch(null),

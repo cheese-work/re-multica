@@ -2114,12 +2114,19 @@ type MetricPoint struct {
 }
 
 type ModelConnection struct {
-	WorkspaceID     pgtype.UUID `json:"workspace_id"`
-	RuntimeID       pgtype.UUID `json:"runtime_id"`
-	PilotGeneration int64       `json:"pilot_generation"`
-	Credential      []byte      `json:"credential"`
-	Enabled         bool        `json:"enabled"`
-	Revision        int64       `json:"revision"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	RuntimeID              pgtype.UUID        `json:"runtime_id"`
+	PilotGeneration        int64              `json:"pilot_generation"`
+	Credential             []byte             `json:"credential"`
+	Enabled                bool               `json:"enabled"`
+	Revision               int64              `json:"revision"`
+	KeySavedAt             pgtype.Timestamptz `json:"key_saved_at"`
+	KeySavedBy             pgtype.UUID        `json:"key_saved_by"`
+	EnabledAt              pgtype.Timestamptz `json:"enabled_at"`
+	TestedAt               pgtype.Timestamptz `json:"tested_at"`
+	SonnetCheck            pgtype.Text        `json:"sonnet_check"`
+	OpusCheck              pgtype.Text        `json:"opus_check"`
+	TestedCredentialDigest []byte             `json:"tested_credential_digest"`
 }
 
 type ModelRunBudget struct {
@@ -2152,17 +2159,18 @@ type NotificationPreference struct {
 }
 
 type PersonalAccessToken struct {
-	ID          pgtype.UUID        `json:"id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	Name        string             `json:"name"`
-	TokenHash   string             `json:"token_hash"`
-	TokenPrefix string             `json:"token_prefix"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
-	Revoked     bool               `json:"revoked"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	Scopes      []string           `json:"scopes"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ID                     pgtype.UUID        `json:"id"`
+	UserID                 pgtype.UUID        `json:"user_id"`
+	Name                   string             `json:"name"`
+	TokenHash              string             `json:"token_hash"`
+	TokenPrefix            string             `json:"token_prefix"`
+	ExpiresAt              pgtype.Timestamptz `json:"expires_at"`
+	LastUsedAt             pgtype.Timestamptz `json:"last_used_at"`
+	Revoked                bool               `json:"revoked"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	Scopes                 []string           `json:"scopes"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	WorkspaceLimitUndoable bool               `json:"workspace_limit_undoable"`
 }
 
 type PilotRuntimePin struct {
@@ -2952,13 +2960,14 @@ type UserTotp struct {
 }
 
 type UserTwoFactor struct {
-	UserID              pgtype.UUID        `json:"user_id"`
-	EnabledAt           pgtype.Timestamptz `json:"enabled_at"`
-	ConsecutiveFailures int32              `json:"consecutive_failures"`
-	LockedUntil         pgtype.Timestamptz `json:"locked_until"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-	PeriodID            pgtype.UUID        `json:"period_id"`
+	UserID                   pgtype.UUID        `json:"user_id"`
+	EnabledAt                pgtype.Timestamptz `json:"enabled_at"`
+	ConsecutiveFailures      int32              `json:"consecutive_failures"`
+	LockedUntil              pgtype.Timestamptz `json:"locked_until"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	PeriodID                 pgtype.UUID        `json:"period_id"`
+	NotifiedPasskeyAddresses []string           `json:"notified_passkey_addresses"`
 }
 
 type VcsCommitStatus struct {

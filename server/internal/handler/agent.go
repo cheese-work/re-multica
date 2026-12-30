@@ -105,8 +105,9 @@ type AgentResponse struct {
 	// across the API surface. Reading values requires the dedicated, audited
 	// `GET /api/agents/{id}/env` endpoint; writing requires `PUT` to the
 	// same path. agent-actor tokens are denied there. See MUL-2600.
-	HasCustomEnv      bool `json:"has_custom_env"`
-	CustomEnvKeyCount int  `json:"custom_env_key_count"`
+	HasCustomEnv      bool            `json:"has_custom_env"`
+	CustomEnvKeyCount int             `json:"custom_env_key_count"`
+	EnvAccess         *agentEnvAccess `json:"env_access,omitempty"`
 
 	// HasCustomHermesHome: custom_env sets HERMES_HOME, so a run can use a
 	// Hermes profile that model discovery never reads.
@@ -1577,6 +1578,11 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !actsAsAgent(r, actorType) {
+		if member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID); err == nil {
+			resp.EnvAccess = h.agentEnvAccessFor(r.Context(), agent, member)
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

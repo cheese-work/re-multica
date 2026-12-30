@@ -153,8 +153,11 @@ func writeAgentSettingsReceipt(w http.ResponseWriter, p db.AgentConfigProposal, 
 	w.Header().Set("Cache-Control", "no-store")
 	receipt := map[string]any{
 		"id": uuidToString(p.ID), "status": p.Status, "operation": p.Operation.String,
-		"target_agent_id": uuidToString(p.TargetAgentID), "changes": json.RawMessage(p.Changes),
+		"changes":    json.RawMessage(p.Changes),
 		"applied_by": uuidToString(p.AppliedBy), "applied_at": p.AppliedAt.Time,
+	}
+	if p.TargetAgentID.Valid {
+		receipt["target_agent_id"] = uuidToString(p.TargetAgentID)
 	}
 	if continuation != nil {
 		receipt["continuation"] = continuation
