@@ -5813,7 +5813,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// new issue by querying for the most recent issue this agent created in
 	// the requester's workspace since the task started — more robust than
 	// parsing the agent's stdout for an identifier.
-	if qc, ok := s.parseQuickCreateContext(task); ok {
+	if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification {
 		s.notifyQuickCreateCompleted(ctx, task, qc, result)
 	}
 
@@ -6619,7 +6619,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// without losing their original prompt. Skipped when an auto-retry is
 	// pending — the new attempt will write its own outcome.
 	if retried == nil {
-		if qc, ok := s.parseQuickCreateContext(task); ok {
+		if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification {
 			attached, attachedErr := s.sourceContextAttachedByTask(ctx, task, qc)
 			switch {
 			case attachedErr != nil:
@@ -9959,7 +9959,7 @@ func (s *TaskService) parseQuickCreateContext(task db.AgentTaskQueue) (QuickCrea
 	if err := json.Unmarshal(task.Context, &qc); err != nil {
 		return QuickCreateContext{}, false
 	}
-	if qc.Type != QuickCreateContextType || qc.CodeVerification {
+	if qc.Type != QuickCreateContextType {
 		return QuickCreateContext{}, false
 	}
 	return qc, true
