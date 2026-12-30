@@ -75,14 +75,14 @@ var (
 	shortFlags = map[byte]string{'a': "assignee", 'B': "base", 'b': "body", 'F': "body-file", 'H': "head", 'l': "label",
 		'm': "milestone", 'p': "project", 'r': "reviewer", 'R': "repo", 'T': "template", 't': "title",
 		'd': "draft", 'e': "editor", 'f': "fill", 'w': "web", 'h': "help"}
-	valueFlags = strings.Fields(`assignee attach base body body-file head label milestone project recover reviewer
+	valueFlags = strings.Fields(`assignee attach base body body-file head label milestone project recover reviewer subject match-head-commit author-email
 		template title repo add-assignee add-label add-project add-reviewer remove-assignee remove-label remove-project remove-reviewer`)
 	boolFlags = strings.Fields("draft dry-run editor fill fill-first fill-verbose no-maintainer-edit web remove-milestone help undo")
 )
 
 // Call is a parsed gh command line (the arguments after `gh`).
 type Call struct {
-	Command string   // "create" (gh pr create|new), "edit", "ready" or ""
+	Command string   // "create" (gh pr create|new), "edit", "ready", "merge" or ""
 	Args    []string // arguments after the subcommand, excluding flags
 	Help    bool     // last -h/--help value; waives only the missing-title rule
 	flags   map[string]string
@@ -156,11 +156,11 @@ func ParseGH(args []string) (Call, error) {
 		switch words[1] {
 		case "create", "new":
 			c.Command = "create"
-		case "edit", "ready":
+		case "edit", "ready", "merge":
 			c.Command = words[1]
 		}
 	}
-	if c.Command == "" {
+	if c.Command == "" || c.Command == "merge" {
 		bad = nil
 	}
 	return c, bad
@@ -169,7 +169,7 @@ func ParseGH(args []string) (Call, error) {
 // CheckGH: valid --title on create (help aside), no --editor/--web/--recover.
 func CheckGH(args []string) error {
 	c, err := ParseGH(args)
-	if err != nil || c.Command == "" || c.Command == "ready" {
+	if err != nil || c.Command == "" || c.Command == "ready" || c.Command == "merge" {
 		return err
 	}
 	for _, f := range []string{"editor", "web", "recover"} {

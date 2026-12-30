@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/multica-ai/multica/server/internal/ciguard"
 )
 
 // ManagedClaudeConnection is specific to one process owner and claim. The
@@ -32,6 +34,7 @@ func (c *ManagedClaudeConnection) environment(daemon map[string]string) []string
 			"PATH", "TMPDIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
 			"GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "SSH_AUTH_SOCK",
 			"GH_CONFIG_DIR", ManagedGHAuthEnv, IsolateHostGHEnv, ManagedGHProxyEnv, ManagedGHRealBinEnv,
+			ciguard.AppScopeOrgEnv, ciguard.AppScopeSourceEnv,
 			GHGuardDirEnv, "MULTICA_GH_GUARD_TITLES", "MULTICA_GH_GUARD_REPOS",
 			"MULTICA_REAL_GH_PATH", "MULTICA_HOST_GH_CONFIG_DIR", "MULTICA_ISOLATED_GH_CONFIG_DIR",
 			"MULTICA_TOKEN", "MULTICA_SERVER_URL", "MULTICA_WORKSPACE_ID", "MULTICA_WORKSPACE_SLUG",
