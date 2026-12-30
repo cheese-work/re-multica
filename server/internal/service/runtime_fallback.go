@@ -114,7 +114,11 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 			}
 			continue
 		}
-		if blocked != "" {
+		// A saver can still serve priority work. Wait for a preferred entry
+		// that recovered later, but leave immediately on a new limit.
+		returning := blocked == "provider_saver" && i < current &&
+			e.HealthChangedAt.Time.After(from.HealthChangedAt.Time)
+		if blocked != "" && !returning {
 			return from, e, blocked, true
 		}
 		if e.Healthy && now.Sub(e.HealthChangedAt.Time) >= runtimeFallbackStable {

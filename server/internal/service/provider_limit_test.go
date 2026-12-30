@@ -214,3 +214,24 @@ func TestProviderLimitSpilledRun(t *testing.T) {
 		t.Fatalf("expected %s after release, got %s", id, got)
 	}
 }
+
+func TestProviderLimitSaverReturn(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	f.setOnline(0, false)
+	f.setOnline(1, false)
+	f.limit("codex", "saver", f.now.Add(time.Hour))
+	f.sweep(time.Second)
+	f.wantAt(2, "only saver available")
+
+	f.setOnline(0, true)
+	f.sweep(time.Minute)
+	f.wantAt(2, "brief recovery")
+	f.setOnline(0, false)
+	f.sweep(time.Minute)
+	f.setOnline(0, true)
+	f.sweep(time.Minute)
+	f.sweep(9 * time.Minute)
+	f.wantAt(2, "flap resets the wait")
+	f.sweep(time.Minute)
+	f.wantAt(0, "preferred runtime stable for ten minutes")
+}
