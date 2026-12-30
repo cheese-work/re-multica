@@ -38,13 +38,13 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if proposal.Operation.String == agentTaskCapOperation {
+	if isAgentSettingsApproval(proposal.Operation.String) {
 		target, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: proposal.TargetAgentID, WorkspaceID: member.WorkspaceID})
 		if err != nil {
 			writeError(w, http.StatusNotFound, "configuration proposal not found")
 			return
 		}
-		if _, ok := checkAgentTaskCap(w, r, h.Queries, proposal, target, task, generation); !ok {
+		if _, ok := h.validateAgentSettingsApproval(w, r, h.Queries, proposal, target, task, generation, nil); !ok {
 			return
 		}
 	} else {

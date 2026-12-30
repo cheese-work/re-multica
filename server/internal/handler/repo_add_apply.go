@@ -32,6 +32,19 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	raw, proofErr := decodeConfigProposalObject(r.Body, "ceremony", "credential")
 	validProof := proofErr == nil && json.Unmarshal(raw, &proof) == nil && proof.Ceremony != "" && len(proof.Credential) != 0
 	ctx := r.Context()
+	locator, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "repository proposal not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
+		return
+	}
+	var catalog *agentApprovalCatalog
+	if locator.Operation.String == agentModelArgsOperation {
+		catalog = h.readAgentApprovalCatalog(ctx, locator)
+	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to apply repository proposal")
@@ -51,18 +64,9 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to check passkey setup")
 		return
 	}
-	locator, err := q.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
-	if isNotFound(err) {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
-		return
-	}
 	// Task enqueue and runtime switches take the agent before its workspace.
 	var target db.Agent
-	if locator.Operation.String == agentTaskCapOperation {
+	if isAgentSettingsApproval(locator.Operation.String) {
 		target, err = q.GetAgentForUpdate(ctx, locator.TargetAgentID)
 		if isNotFound(err) {
 			writeError(w, http.StatusNotFound, "configuration proposal not found")
@@ -108,10 +112,16 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var capChange agentTaskCapChange
+	var settings approvedAgentSettings
 	var stored []workspaceRepoRef
-	if proposal.Operation.String == agentTaskCapOperation {
-		capChange, ok = checkAgentTaskCap(w, r, q, proposal, target, task, generation)
+	if isAgentSettingsApproval(proposal.Operation.String) {
+		if proposal.Operation.String == agentModelArgsOperation {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM agent_runtime WHERE id = $1 AND workspace_id = $2 FOR SHARE NOWAIT`, target.RuntimeID, member.WorkspaceID); err != nil {
+				writeError(w, http.StatusConflict, "the agent runtime changed; try again")
+				return
+			}
+		}
+		settings, ok = h.validateAgentSettingsApproval(w, r, q, proposal, target, task, generation, catalog)
 		if !ok {
 			return
 		}
@@ -151,8 +161,8 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "passkey assertion was rejected")
 		return
 	}
-	if proposal.Operation.String == agentTaskCapOperation {
-		h.applyAgentTaskCap(w, r, tx, q, proposal, member, capChange)
+	if isAgentSettingsApproval(proposal.Operation.String) {
+		h.applyApprovedAgentSettings(w, r, tx, q, proposal, member, target, settings)
 		return
 	}
 	updated, err := q.AppendApprovedWorkspaceRepo(ctx, db.AppendApprovedWorkspaceRepoParams{
