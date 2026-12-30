@@ -106,8 +106,9 @@ type AgentResponse struct {
 	// across the API surface. Reading values requires the dedicated, audited
 	// `GET /api/agents/{id}/env` endpoint; writing requires `PUT` to the
 	// same path. agent-actor tokens are denied there. See MUL-2600.
-	HasCustomEnv      bool `json:"has_custom_env"`
-	CustomEnvKeyCount int  `json:"custom_env_key_count"`
+	HasCustomEnv      bool            `json:"has_custom_env"`
+	CustomEnvKeyCount int             `json:"custom_env_key_count"`
+	EnvAccess         *agentEnvAccess `json:"env_access,omitempty"`
 
 	// HasCustomHermesHome: custom_env sets HERMES_HOME, so a run can use a
 	// Hermes profile that model discovery never reads.
@@ -426,6 +427,8 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
+
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	observeDifficulty         func(context.Context, *AgentTaskResponse) error
@@ -1052,6 +1055,8 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		handoffNote = t.HandoffNote.String
 	}
 	return AgentTaskResponse{
+		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
+
 		// Task-scoped provenance must not transfer through copied retry context.
 		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
 		ReassignedToTaskID: func() string {
@@ -1584,6 +1589,11 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !actsAsAgent(r, actorType) {
+		if member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID); err == nil {
+			resp.EnvAccess = h.agentEnvAccessFor(r.Context(), agent, member)
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

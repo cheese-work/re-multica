@@ -111,6 +111,11 @@ func (d *Daemon) cliAppsActivateHandler() http.HandlerFunc {
 			return
 		}
 
+		if d.environments != nil && d.environments.manager.CheckStart() != nil {
+			writeCLIAppError(w, http.StatusForbidden, "sandbox_required", "CLI app activation is unavailable on this sandboxed daemon.", false)
+			return
+		}
+
 		var req cliAppActivateRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 			writeCLIAppError(w, http.StatusBadRequest, "invalid_request", "invalid activation request body", false)

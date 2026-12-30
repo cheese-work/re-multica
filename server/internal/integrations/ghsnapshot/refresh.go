@@ -95,7 +95,7 @@ type Manager struct {
 	pool         TxBeginner
 	onApplied    func(ctx context.Context, prID pgtype.UUID)
 	onMerged     func(ctx context.Context, prID pgtype.UUID)
-	onRefreshed  func(ctx context.Context, prID pgtype.UUID)
+	onRefreshed  func(ctx context.Context, prID pgtype.UUID, unavailable bool)
 	recorder     Recorder
 
 	concurrency    int
@@ -190,9 +190,9 @@ func (m *Manager) SetRecorder(r Recorder) {
 	m.recorder = r
 }
 
-// SetOnRefreshed registers a callback for every accepted open PR snapshot,
-// including unchanged results. Register before starting the manager.
-func (m *Manager) SetOnRefreshed(callback func(context.Context, pgtype.UUID)) {
+// SetOnRefreshed reports accepted open PR snapshots, including unchanged results,
+// and failed fetches. Register before starting the manager.
+func (m *Manager) SetOnRefreshed(callback func(context.Context, pgtype.UUID, bool)) {
 	m.onRefreshed = callback
 }
 
@@ -369,6 +369,18 @@ func (m *Manager) process(ctx context.Context, addr address) bool {
 	snap, err := m.fetch(ctx, m.client, addr.InstallationID, addr.Owner, addr.Repo, addr.Number)
 	if err != nil {
 		m.record(RefreshFailed)
+		if m.onRefreshed != nil && !errors.Is(err, ErrHeadChanged) {
+			rows, lookupErr := m.listGitHubPRRowsByAddress(ctx, db.ListGitHubPRRowsByAddressParams{
+				InstallationID: addr.InstallationID, RepoOwner: addr.Owner, RepoName: addr.Repo, PrNumber: addr.Number,
+			})
+			if lookupErr == nil {
+				for _, row := range rows {
+					if row.State == "open" || row.State == "draft" {
+						m.onRefreshed(ctx, row.ID, true)
+					}
+				}
+			}
+		}
 		var rl *RateLimitError
 		if asRateLimit(err, &rl) {
 			m.extendRateLimit(addr.InstallationID, rl.RetryAfter)
@@ -423,7 +435,7 @@ func (m *Manager) process(ctx context.Context, addr address) bool {
 			m.onApplied(ctx, row.ID)
 		}
 		if !closed && m.onRefreshed != nil {
-			m.onRefreshed(ctx, row.ID)
+			m.onRefreshed(ctx, row.ID, false)
 		}
 	}
 

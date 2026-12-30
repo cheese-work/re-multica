@@ -74,3 +74,14 @@ func TestAgentProposeUpdateRefusesMalformedCustomArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentProposeUpdateSendsProfile(t *testing.T) {
+	body, _, err := runProposeUpdate(t, "--description", "Onboarding", "--conversation-starters", "[]", "--reason", "New role")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"operation":"agent.profile.update.v1","description":"Onboarding","conversation_starters":[],"reason":"New role"}`
+	if body != want {
+		t.Fatalf("body = %s, want %s", body, want)
+	}
+}

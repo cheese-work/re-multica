@@ -48,10 +48,10 @@ const agent: Agent = {
   archived_by: null,
 };
 
-function renderTab() {
+function renderTab(testAgent: Parameters<typeof EnvTab>[0]["agent"] = agent) {
   return render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
-      <EnvTab agent={agent} />
+      <EnvTab agent={testAgent} />
     </I18nProvider>,
   );
 }
@@ -61,6 +61,19 @@ describe("EnvTab", () => {
     vi.clearAllMocks();
     getAgentEnv.mockResolvedValue({ custom_env: {} });
     updateAgentEnv.mockResolvedValue({ custom_env: {} });
+  });
+
+  it("shows the last reveal without opening environment values", async () => {
+    renderTab({ ...agent, env_access: {
+      last_reveal: { actor_name: "Ada Lovelace", created_at: "2026-12-29T05:12:00Z", keys: ["BUILD_TOKEN"] },
+      workspace_roles: ["owner", "admin"],
+      can_reveal: true,
+    } });
+
+    expect(await screen.findByText(/Last opened by Ada Lovelace/)).toBeInTheDocument();
+    expect(screen.getByText("BUILD_TOKEN")).toBeInTheDocument();
+    expect(screen.getByText(/Workspace owners and admins/)).toBeInTheDocument();
+    expect(getAgentEnv).not.toHaveBeenCalled();
   });
 
   it("turns pasted environment-file assignments into separate rows", async () => {

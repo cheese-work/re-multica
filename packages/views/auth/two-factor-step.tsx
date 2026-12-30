@@ -28,6 +28,7 @@ export interface TwoFactorStepProps {
    * not know or cannot use here are left out.
    */
   methods: readonly string[];
+  passkeyReplacementHost?: string;
   /**
    * Answers the challenge, then carries on with whatever follows sign-in.
    * Reject with the server's error to keep the person on this step. Once it
@@ -60,6 +61,7 @@ export interface TwoFactorStepProps {
 export function TwoFactorStep({
   logo,
   methods,
+  passkeyReplacementHost,
   onVerify,
   onPasskeyBegin,
   onExpired,
@@ -129,6 +131,9 @@ export function TwoFactorStep({
           {t(($) => $.two_factor.title)}
         </CardTitle>
         <CardDescription className="text-balance">{description}</CardDescription>
+        {passkeyReplacementHost && (
+          <CardDescription>{t(($) => $.two_factor.passkey_other_address, { host: passkeyReplacementHost })}</CardDescription>
+        )}
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         {method === "passkey" ? (

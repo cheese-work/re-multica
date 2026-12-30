@@ -550,6 +550,12 @@
       "not_revealed_title_other": "{{count}} variáveis configuradas",
       "not_revealed_empty": "Nenhuma variável de ambiente configurada.",
       "not_revealed_hint": "Os valores ficam ocultos até que você os revele. Cada revelação e edição é registrada no log de auditoria do espaço de trabalho.",
+      "reveal_rule_admins": "Proprietários e administradores do workspace e o proprietário deste agente podem abrir os valores.",
+      "reveal_rule_owners": "Os proprietários do workspace e deste agente podem abrir os valores.",
+      "reveal_history_unavailable": "O histórico de acesso está indisponível.",
+      "last_reveal": "Último acesso por {{name}} em {{date}}",
+      "unknown_revealer": "Membro desconhecido",
+      "no_reveals": "Nenhum acesso registrado.",
       "reveal_action": "Revelar e editar",
       "revealing": "Revelando...",
       "reveal_failed_toast": "Falha ao carregar os valores das variáveis",
@@ -1233,6 +1239,7 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}} estava sem capacidade. A execução foi movida para {{to}}.",
     "link": "Ver linha do tempo",
     "open_issue": "Abrir {{issue}}",
     "this_run": "Esta execução",

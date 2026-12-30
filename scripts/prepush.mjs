@@ -22,7 +22,7 @@ export const GUARDS = [
   ["internal/service/agent_delete_test.go"],
   ["internal/extension/boundary_test.go", "internal/extension/e2e_scope_test.go"],
   ["internal/integrations/wecom/language_lint_test.go"],
-  ["cmd/server/wecom_env_documented_test.go"],
+  ["cmd/server/wecom_env_documented_test.go", "cmd/server/app_scope_env_test.go"],
   ["./internal/ciguard"],
 ];
 
@@ -88,9 +88,11 @@ export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   if (touches(/^server\/(pkg\/db|migrations|ee|sqlc\.yaml)/)) {
     checks.push(bash("Generated SQL is current", "make sqlc SQLC_CMD=diff"));
   }
-  if (touches(/^(fork-features\/|FORK-FEATURES\.md$|(server|apps|packages)\/)/)) {
+  const productChanges = touches(/^(server|apps|packages)\//);
+  if (productChanges || touches(/^(fork-features\/|FORK-FEATURES\.md$)/)) {
     const known = hasUpstream ? ["--upstream", "upstream/main"] : [];
-    if (pr.title) known.push("--pr-env");
+    if (pr.title?.trim()) known.push("--pr-env");
+    else if (productChanges) units.skipped.push("PR feature coverage (set PR_TITLE and PR_BODY to the planned PR text)");
     checks.push(node("Fork entries", "scripts/check-fork-features.mjs", "--base", base, ...known));
   }
   if (hasUpstream) {
@@ -137,9 +139,15 @@ async function main() {
   const base = git("merge-base", flag > 0 ? process.argv[flag + 1] : "origin/main", "HEAD").trim();
   const files = [git("diff", "--name-only", "-z", base), git("ls-files", "--others", "--exclude-standard", "-z")]
     .join("").split("\0").filter(Boolean);
+  let upstreamFetchFailed = false;
   if (!git("for-each-ref", "refs/remotes/upstream/main") && files.some((file) => /^(server|apps|packages)\//.test(file))) {
-    execFileSync("git", ["fetch", "--no-tags", "https://github.com/multica-ai/multica.git", "+main:refs/remotes/upstream/main"],
-      { cwd: root, env, stdio: "inherit" });
+    try {
+      execFileSync("git", ["fetch", "--no-tags", "https://github.com/multica-ai/multica.git", "+main:refs/remotes/upstream/main"],
+        { cwd: root, env, stdio: "inherit" });
+    } catch {
+      upstreamFetchFailed = true;
+      console.error("Fork size could not fetch upstream/main. The remaining checks will still run.");
+    }
   }
   const hasUpstream = git("for-each-ref", "refs/remotes/upstream/main") !== "";
 
@@ -159,7 +167,7 @@ async function main() {
   }
   for (const reason of skipped) console.log(`NOT-RUN ${reason}`);
   console.log(`prepush: ${results.length - failed.length}/${results.length} passed in ${((performance.now() - started) / 1000).toFixed(1)}s`);
-  if (failed.length > 0) process.exitCode = 1;
+  if (failed.length > 0 || upstreamFetchFailed) process.exitCode = 1;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

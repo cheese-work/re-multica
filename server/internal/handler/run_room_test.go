@@ -2,7 +2,10 @@ package handler
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -136,4 +139,124 @@ func TestRunRoomUnknownClaimStillSucceeds(t *testing.T) {
 		!strings.Contains(out, "task_id="+task.ID) || !strings.Contains(out, `first_human_id=""`) {
 		t.Fatalf("missing unknown attribution log: %s", out)
 	}
+}
+
+func TestRunRoomAuditAdditionalCalls(t *testing.T) {
+	source := dbfx.Project(t, "Source", testutil.Cols{"visibility": "private"})
+	target := dbfx.Project(t, "Target", testutil.Cols{"visibility": "private"})
+	for _, id := range []string{source, target} {
+		dbfx.InsertNoID(t, "project_member", testutil.Cols{
+			"workspace_id": testWorkspaceID, "project_id": id, "user_id": testUserID,
+		}, "project_id = $1 AND user_id = $2", id, testUserID)
+	}
+	const marker = "diagnosticfixture"
+	sourceIssue := dbfx.Issue(t, "Source issue", testutil.Cols{"project_id": source})
+	targetIssue := dbfx.Issue(t, marker, testutil.Cols{"project_id": target})
+	runtime := handlerTestRuntimeID(t)
+	agent := dbfx.Agent(t, "Audit agent", runtime)
+	task := dbfx.Task(t, agent, testutil.Cols{
+		"runtime_id": runtime, "issue_id": sourceIssue, "status": "running",
+		"originator_source": "direct_human", "originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	token := inboxTaskCredential(t, task, agent, testWorkspaceID, testUserID)
+	call := func(t *testing.T, handler http.HandlerFunc, req *http.Request, status int) (*testutil.Response, *bytes.Buffer) {
+		t.Helper()
+		req.Header.Del("X-User-ID")
+		req.Header.Set("Authorization", "Bearer "+token)
+		q := testHandler.Queries
+		serve := middleware.Auth(q, nil, nil)(middleware.RequireWorkspaceMember(q)(handler))
+		logs := new(bytes.Buffer)
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
+		defer slog.SetDefault(previous)
+		return testutil.Call(t, serve.ServeHTTP, req).Want(status), logs
+	}
+	checkAudit := func(t *testing.T, logs *bytes.Buffer, operation, targetID string) {
+		t.Helper()
+		var events []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+			var event map[string]any
+			if json.Unmarshal([]byte(line), &event) == nil && strings.HasPrefix(fmt.Sprint(event["msg"]), "run room audit ") {
+				events = append(events, event)
+			}
+		}
+		want := map[string]any{
+			"msg": "run room audit would refuse " + operation, "level": "WARN",
+			"task_id": task, "run_project_id": source, "target_project_id": targetID,
+		}
+		if len(events) != 1 {
+			t.Fatalf("successful %s: expected one audit event, got %v", operation, events)
+		}
+		delete(events[0], "time")
+		if !maps.Equal(events[0], want) {
+			t.Fatalf("unexpected audit event: got %v, want %v", events[0], want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, method, path string
+		handler            http.HandlerFunc
+		body               any
+	}{
+		{"list", http.MethodGet, "/api/issues?project_id=" + target, testHandler.ListIssues, nil},
+		{"search", http.MethodGet, "/api/issues/search?q=" + marker, testHandler.SearchIssues, nil},
+		{"query", http.MethodPost, "/api/issues/query", testHandler.QueryIssues, map[string]string{"project_id": target}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, logs := call(t, tc.handler, newRequest(tc.method, tc.path, tc.body), http.StatusOK)
+			if !strings.Contains(resp.Text(), targetIssue) {
+				t.Fatalf("response missing issue %s: %s", targetIssue, resp.Text())
+			}
+			checkAudit(t, logs, "read", target)
+		})
+	}
+	t.Run("preview", func(t *testing.T) {
+		req := newRequest(http.MethodPost, "/api/issues/"+targetIssue+"/comments/trigger-preview", map[string]any{"content": marker})
+		_, logs := call(t, testHandler.PreviewCommentTriggers, withURLParam(req, "id", targetIssue), http.StatusOK)
+		checkAudit(t, logs, "read", target)
+	})
+	t.Run("render", func(t *testing.T) {
+		var action QuickActionResponse
+		testutil.Call(t, testHandler.CreateQuickAction, newRequest(http.MethodPost, "/api/quick-actions", map[string]any{
+			"name": "Render action", "prompt": "Rendered prompt", "visibility": "public",
+		})).Want(http.StatusCreated).JSON(&action)
+		dbfx.Cleanup(t, "DELETE FROM quick_action WHERE id = $1", action.ID)
+		path := "/api/issues/" + targetIssue + "/quick-actions/" + action.ID + "/render"
+		req := testutil.WithURLParams(newRequest(http.MethodPost, path, nil), "id", targetIssue, "quickActionId", action.ID)
+		resp, logs := call(t, testHandler.RenderQuickAction, req, http.StatusOK)
+		if got := resp.Map()["content"]; got != "Rendered prompt" {
+			t.Fatalf("content = %q, want rendered prompt", got)
+		}
+		checkAudit(t, logs, "read", target)
+	})
+	t.Run("batch-dry-run", func(t *testing.T) {
+		req := newRequest(http.MethodPost, "/api/issues/batch-update", map[string]any{
+			"issue_ids": []string{targetIssue}, "updates": map[string]any{"title": "Batch dry run"}, "dry_run": true,
+		})
+		resp, logs := call(t, testHandler.BatchUpdateIssues, req, http.StatusOK)
+		if got := resp.Map()["updated"]; got != float64(0) {
+			t.Fatalf("updated = %v, want 0", got)
+		}
+		checkAudit(t, logs, "read", target)
+	})
+	t.Run("batch", func(t *testing.T) {
+		req := newRequest(http.MethodPost, "/api/issues/batch-update", map[string]any{
+			"issue_ids": []string{sourceIssue, targetIssue}, "updates": map[string]any{"title": "Batch updated"},
+		})
+		resp, logs := call(t, testHandler.BatchUpdateIssues, req, http.StatusOK)
+		if got := resp.Map()["updated"]; got != float64(2) {
+			t.Fatalf("updated = %v, want 2", got)
+		}
+		checkAudit(t, logs, "write", target)
+	})
+	t.Run("create", func(t *testing.T) {
+		req := newRequest(http.MethodPost, "/api/projects", map[string]any{"title": "Created project"})
+		resp, logs := call(t, testHandler.CreateProject, req, http.StatusCreated)
+		id, _ := resp.Map()["id"].(string)
+		if id == "" {
+			t.Fatal("create did not return a project ID")
+		}
+		dbfx.Cleanup(t, "DELETE FROM project WHERE id = $1", id)
+		checkAudit(t, logs, "write", id)
+	})
 }

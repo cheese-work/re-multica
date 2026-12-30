@@ -86,6 +86,7 @@
     "open_questions_other": "{{count}} preguntas sin responder"
   },
   "detail": {
+    "open_security_settings": "Abrir ajustes de seguridad",
     "select_prompt": "Selecciona una notificación para ver los detalles",
     "restore": "Devolver a la bandeja de entrada",
     "more_actions": "Más acciones de la notificación",
@@ -106,6 +107,7 @@
     "open_doc": "Abrir documento"
   },
   "types": {
+    "account_security": "Seguridad de la cuenta",
     "read_volume_alert": "Volumen de lectura anómalo",
     "issue_assigned": "Asignada",
     "issue_subscribed": "Suscrito",
@@ -133,6 +135,7 @@
     "autopilot_quota_exceeded": "Límite de ejecuciones de automatizaciones alcanzado",
     "app_tool_calls_quota_exceeded": "Límite de llamadas a aplicaciones alcanzado",
     "agent_cache_alarm": "Caché de prompts perdida",
+    "config_approval_requested": "Se solicitó la aprobación de la configuración",
     "managed_github_revocation_failed": "Error al revocar la credencial de GitHub",
     "app_action_requested": "Necesita tu confirmación",
     "agent_question": "Espera tu respuesta",

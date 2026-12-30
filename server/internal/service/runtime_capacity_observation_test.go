@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -122,4 +125,267 @@ func TestRuntimeCapacityObservationLeavesConcurrentClaimsOnSource(t *testing.T) 
 	}
 	done.Wait()
 	f.wantAt(0, "after concurrent claims")
+}
+
+func TestCapacitySpillMovesOneQueuedRun(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	first := f.queue("queued", nil)
+	second := f.queue("queued", nil)
+	enableCapacitySpill(f)
+	report := func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+		switch util.UUIDToString(rt.ID) {
+		case f.runtimes[0]:
+			return 2, 2
+		case f.runtimes[1]:
+			return 1, 2
+		default:
+			return 0, 0 // An unrelated runtime has no slot report.
+		}
+	}
+	for range 2 {
+		if err := f.svc.ObserveRuntimeCapacity(t.Context(), report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.wantAt(0, "after spill")
+	claimed, err := f.svc.ClaimTaskForRuntime(t.Context(), util.MustParseUUID(f.runtimes[1]))
+	if err != nil || claimed == nil || util.UUIDToString(claimed.ID) != first {
+		t.Fatalf("target claim = %v, %v, want %s", claimed, err, first)
+	}
+	remaining, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(second))
+	if err != nil || util.UUIDToString(remaining.RuntimeID) != f.runtimes[0] {
+		t.Fatalf("second run did not stay on source: %v, %v", remaining, err)
+	}
+}
+
+func enableCapacitySpill(f *fallbackFixture) {
+	f.exec(`UPDATE workspace SET settings = settings || '{"runtime_capacity_spill_enabled":true}' WHERE id = $1`, f.fx.WorkspaceID)
+}
+
+func TestCapacitySpillSkipsUnsafeRuns(t *testing.T) {
+	for _, name := range []string{"disabled", "workspace stopped", "both full", "invalid limit", "unknown source", "expired report", "failed query", "saved session", "saved folder", "manual hold", "unlisted peer"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFallbackFixture(t, true)
+			if name != "disabled" {
+				enableCapacitySpill(f)
+			} else {
+				f.exec(`UPDATE workspace SET settings = '{"runtime_capacity_spill_observe":true}' WHERE id = $1`, f.fx.WorkspaceID)
+			}
+			cols := testutil.Cols{}
+			switch name {
+			case "workspace stopped":
+				f.exec(`UPDATE workspace SET stopped = true WHERE id = $1`, f.fx.WorkspaceID)
+			case "failed query":
+				// The existing order query rejects malformed provider hold metadata.
+				f.exec(`UPDATE agent_runtime SET metadata = '{"provider_hold_since":"invalid"}' WHERE id = $1`, f.runtimes[1])
+			case "saved session":
+				cols["session_id"] = "saved"
+			case "saved folder":
+				cols["work_dir"] = "/tmp/project"
+			case "manual hold":
+				f.exec(`INSERT INTO agent_runtime_move (agent_id, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
+					SELECT id, workspace_id, runtime_id, runtime_id, 'manual', true FROM agent WHERE id=$1`, f.agentID)
+			case "unlisted peer":
+				f.exec(`DELETE FROM agent_runtime_pool_member WHERE agent_id = $1 AND runtime_id = $2`, f.agentID, f.runtimes[1])
+			}
+			task := f.queue("queued", cols)
+			peerReads := 0
+			err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+				switch util.UUIDToString(rt.ID) {
+				case f.runtimes[0]:
+					if name == "unknown source" {
+						return 0, 0
+					}
+					return 2, 2
+				case f.runtimes[1]:
+					peerReads++
+					switch {
+					case name == "both full":
+						return 2, 2
+					case name == "invalid limit":
+						return 0, 0
+					case name == "expired report" && peerReads > 1:
+						return 0, 0
+					}
+				}
+				return 0, 2
+			})
+			if (err != nil) != (name == "failed query") {
+				t.Fatalf("observation error = %v", err)
+			}
+			row, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(task))
+			if err != nil || row.RuntimeID != util.MustParseUUID(f.runtimes[0]) || row.CapacitySpilledAt.Valid {
+				t.Fatalf("unsafe move: runtime %v, moved %v, err %v", row.RuntimeID, row.CapacitySpilledAt.Valid, err)
+			}
+		})
+	}
+}
+
+func TestCapacitySpillConcurrentClaims(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	task := util.MustParseUUID(f.queue("queued", nil))
+	var done sync.WaitGroup
+	claims := make(chan db.AgentTaskQueue, 2)
+	done.Go(func() {
+		if err := f.svc.ObserveRuntimeCapacity(t.Context(), capacitySpillReports(f)); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, rt := range f.runtimes[:2] {
+		done.Go(func() {
+			row, err := f.svc.ClaimTaskForRuntime(t.Context(), util.MustParseUUID(rt))
+			if err != nil {
+				t.Error(err)
+			}
+			if row != nil {
+				claims <- *row
+			}
+		})
+	}
+	done.Wait()
+	// Both polls may beat the reassignment (destination sees no candidate,
+	// source loses its row). Poll the destination again in that case.
+	if len(claims) == 0 {
+		row, err := f.svc.ClaimTaskForRuntime(t.Context(), util.MustParseUUID(f.runtimes[1]))
+		if err != nil || row == nil {
+			t.Fatalf("replay target claim = %v, %v", row, err)
+		}
+		claims <- *row
+	}
+	if len(claims) != 1 || (<-claims).ID != task {
+		t.Fatal("expected exactly one claim for the queued run")
+	}
+}
+
+func TestCapacitySpillSurvivesFallbackAndRequeue(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	ctx := t.Context()
+	task := util.MustParseUUID(f.queue("queued", nil))
+	source, target := util.MustParseUUID(f.runtimes[0]), util.MustParseUUID(f.runtimes[1])
+	if err := f.svc.ObserveRuntimeCapacity(ctx, capacitySpillReports(f)); err != nil {
+		t.Fatal(err)
+	}
+	f.setOnline(0, false)
+	f.setOnline(1, false)
+	f.sweep(time.Minute)
+	f.wantAt(2, "after ordinary fallback")
+	f.setOnline(1, true)
+	claimed, err := f.svc.ClaimTaskForRuntime(ctx, target)
+	if err != nil || claimed == nil || claimed.ID != task {
+		t.Fatalf("claim after fallback = %v, %v", claimed, err)
+	}
+	queued, err := f.svc.RequeueTaskAfterClaimFailure(ctx, *claimed)
+	if err != nil || queued == nil || queued.RuntimeID != target || queued.CapacitySpillFromRuntimeID != source {
+		t.Fatalf("failed claim returned to wrong runtime: %v, %v", queued, err)
+	}
+}
+
+func TestCapacitySpillReturnsQueuedRun(t *testing.T) {
+	for _, name := range []string{"offline", "paused", "removed"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFallbackFixture(t, false)
+			enableCapacitySpill(f)
+			ctx := t.Context()
+			task := util.MustParseUUID(f.queue("queued", nil))
+			current, peer := util.MustParseUUID(f.runtimes[0]), util.MustParseUUID(f.runtimes[1])
+			if err := f.svc.ObserveRuntimeCapacity(ctx, capacitySpillReports(f)); err != nil {
+				t.Fatal(err)
+			}
+			row, err := f.svc.Queries.GetAgentTask(ctx, task)
+			if err != nil || row.RuntimeID != peer {
+				t.Fatalf("initial spill: runtime %v, err %v", row.RuntimeID, err)
+			}
+			switch name {
+			case "offline":
+				f.setOnline(1, false)
+				f.exec("UPDATE agent_runtime SET last_seen_at = now() - interval '1 hour' WHERE id = $1", peer)
+				f.exec("UPDATE agent_task_queue SET created_at = now() - interval '1 hour' WHERE id = $1", task)
+				expired, err := f.svc.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{ReconnectGraceSecs: 60, MaxPerTick: 1000})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, expiredTask := range expired {
+					if expiredTask.ID == task {
+						t.Fatal("expiry failed a spill before it could return")
+					}
+				}
+			case "paused":
+				f.exec("UPDATE agent_runtime SET paused_at = now() WHERE id = $1", peer)
+			case "removed":
+				f.exec("DELETE FROM agent_runtime_pool_member WHERE agent_id = $1 AND runtime_id = $2", f.agentID, peer)
+				claim, err := f.svc.ClaimTaskForRuntime(ctx, peer)
+				if err != nil || claim != nil {
+					t.Fatalf("removed peer claim = %v, %v", claim, err)
+				}
+			}
+			f.exec("UPDATE workspace SET settings = '{}' WHERE id = $1", f.fx.WorkspaceID)
+			if err := f.svc.ObserveRuntimeCapacity(ctx, capacitySpillReports(f)); err != nil {
+				t.Fatal(err)
+			}
+			if name == "offline" {
+				// Restoring capacity and enabling spill again cannot move the same run twice.
+				f.setOnline(1, true)
+				enableCapacitySpill(f)
+				if err := f.svc.ObserveRuntimeCapacity(ctx, capacitySpillReports(f)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			claimed, err := f.svc.ClaimTaskForRuntime(ctx, current)
+			if err != nil || claimed == nil || claimed.ID != task {
+				t.Fatalf("current runtime claim = %v, %v, want %s", claimed, err, util.UUIDToString(task))
+			}
+			if claimed.CapacitySpillFromRuntimeID.Valid || !claimed.CapacitySpilledAt.Valid {
+				t.Fatal("returned run must use ordinary routing and retain its once-only marker")
+			}
+		})
+	}
+}
+
+func TestCapacitySpillRuntimeLocksAllowEnqueue(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	ctx := t.Context()
+	move := capacitySpill{
+		task: util.MustParseUUID(f.queue("queued", nil)), agent: util.MustParseUUID(f.agentID),
+		source: util.MustParseUUID(f.runtimes[0]), target: util.MustParseUUID(f.runtimes[1]),
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT id FROM agent WHERE id = $1 FOR UPDATE", move.agent); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- f.svc.spillQueuedRun(ctx, util.MustParseUUID(f.fx.WorkspaceID), move, capacitySpillReports(f))
+	}()
+	if f.waitBlockedBy(tx.Conn().PgConn().PID(), done) == 0 {
+		t.Fatal("spill did not wait for the agent while holding the runtime rows")
+	}
+	if _, err := tx.Exec(ctx, "SELECT id FROM agent_runtime WHERE id = $1 FOR KEY SHARE", move.source); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.svc.Queries.GetAgentTask(ctx, move.task)
+	if err != nil || row.RuntimeID != move.target {
+		t.Fatalf("move after releasing the enqueue lock = %v, %v", row.RuntimeID, err)
+	}
+}
+
+func capacitySpillReports(f *fallbackFixture) func(context.Context, db.AgentRuntime) (int64, int) {
+	return func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+		if util.UUIDToString(rt.ID) == f.runtimes[0] {
+			return 2, 2
+		}
+		return 1, 2
+	}
 }
