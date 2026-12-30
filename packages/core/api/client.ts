@@ -1807,6 +1807,21 @@ export class ApiClient {
     return this.fetch("/api/cli-token", { method: "POST" });
   }
 
+  async inspectEnrollment(workspaceId: string, request_id: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/cli-login-code/enrollment/inspect`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id }),
+    });
+    return z.object({ host_label: z.string().trim().min(1), match_code: z.string().regex(/^[A-Z2-7]{8}$/) }).parse(raw);
+  }
+
+  async decideEnrollment(workspaceId: string, request_id: string, match_code: string, decision: "approved" | "denied") {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/cli-login-code/enrollment/decide`, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id, match_code, decision }),
+    });
+    return z.object({ status: z.literal(decision) }).parse(raw).status;
+  }
+
   /**
    * Mint the one-time code `multica login --remote` asks the user to paste,
    * bound to the CLI's PKCE S256 challenge.
