@@ -11,25 +11,85 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const capacitySpillMachineLoad = `-- name: CapacitySpillMachineLoad :one
+SELECT count(*) FILTER (WHERE t.status IN ('dispatched', 'running', 'waiting_local_directory')) AS active,
+       count(*) FILTER (WHERE t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+                         AND t.status IN ('queued', 'deferred')) AS reserved
+FROM agent_runtime r
+JOIN agent_task_queue t ON t.runtime_id = r.id
+WHERE r.workspace_id = $1 AND r.owner_id = $2 AND r.daemon_id = $3
+  AND (t.status IN ('dispatched', 'running', 'waiting_local_directory')
+       OR (t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+           AND t.status IN ('queued', 'deferred')))
+`
+
+type CapacitySpillMachineLoadParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+	DaemonID    pgtype.Text `json:"daemon_id"`
+}
+
+type CapacitySpillMachineLoadRow struct {
+	Active   int64 `json:"active"`
+	Reserved int64 `json:"reserved"`
+}
+
+func (q *Queries) CapacitySpillMachineLoad(ctx context.Context, arg CapacitySpillMachineLoadParams) (CapacitySpillMachineLoadRow, error) {
+	row := q.db.QueryRow(ctx, capacitySpillMachineLoad, arg.WorkspaceID, arg.OwnerID, arg.DaemonID)
+	var i CapacitySpillMachineLoadRow
+	err := row.Scan(&i.Active, &i.Reserved)
+	return i, err
+}
+
+const getCapacitySpillAuthorizer = `-- name: GetCapacitySpillAuthorizer :one
+SELECT p.authorized_by FROM agent_runtime_pool_member p
+JOIN member m ON m.user_id = p.authorized_by AND m.workspace_id = p.workspace_id
+WHERE p.agent_id = $1 AND p.runtime_id = $2 AND p.workspace_id = $3
+  AND p.position IS NOT NULL AND cardinality(p.exclusive_tags) = 0
+`
+
+type GetCapacitySpillAuthorizerParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) GetCapacitySpillAuthorizer(ctx context.Context, arg GetCapacitySpillAuthorizerParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getCapacitySpillAuthorizer, arg.AgentID, arg.RuntimeID, arg.WorkspaceID)
+	var authorized_by pgtype.UUID
+	err := row.Scan(&authorized_by)
+	return authorized_by, err
+}
+
 const listRuntimeCapacityObservationWorkspaces = `-- name: ListRuntimeCapacityObservationWorkspaces :many
-SELECT id FROM workspace
+SELECT id,
+       COALESCE(settings->'runtime_capacity_spill_observe' = 'true'::jsonb, false)::bool AS observe,
+       COALESCE(settings->'runtime_capacity_spill_enabled' = 'true'::jsonb, false)::bool AS spill
+FROM workspace
 WHERE settings->'runtime_capacity_spill_observe' = 'true'::jsonb
+   OR settings->'runtime_capacity_spill_enabled' = 'true'::jsonb
 ORDER BY id
 `
 
-func (q *Queries) ListRuntimeCapacityObservationWorkspaces(ctx context.Context) ([]pgtype.UUID, error) {
+type ListRuntimeCapacityObservationWorkspacesRow struct {
+	ID      pgtype.UUID `json:"id"`
+	Observe bool        `json:"observe"`
+	Spill   bool        `json:"spill"`
+}
+
+func (q *Queries) ListRuntimeCapacityObservationWorkspaces(ctx context.Context) ([]ListRuntimeCapacityObservationWorkspacesRow, error) {
 	rows, err := q.db.Query(ctx, listRuntimeCapacityObservationWorkspaces)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []pgtype.UUID{}
+	items := []ListRuntimeCapacityObservationWorkspacesRow{}
 	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListRuntimeCapacityObservationWorkspacesRow
+		if err := rows.Scan(&i.ID, &i.Observe, &i.Spill); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -40,6 +100,8 @@ func (q *Queries) ListRuntimeCapacityObservationWorkspaces(ctx context.Context) 
 const listRuntimeCapacityWaits = `-- name: ListRuntimeCapacityWaits :many
 SELECT t.id, t.agent_id, COALESCE(t.fire_at, t.created_at)::timestamptz AS queued_at,
        (CASE
+         WHEN t.capacity_spilled_at IS NOT NULL THEN 'already_spilled'
+         WHEN t.pilot_runtime_id IS NOT NULL THEN 'pilot_pinned'
          WHEN a.runtime_id IS DISTINCT FROM t.runtime_id THEN 'binding_changed'
          WHEN t.started_at IS NOT NULL OR t.dispatched_at IS NOT NULL
               OR t.first_dispatched_at IS NOT NULL OR t.prepare_lease_expires_at IS NOT NULL THEN 'previously_dispatched'
@@ -66,12 +128,14 @@ FROM agent_task_queue t
 JOIN agent a ON a.id = t.agent_id
 LEFT JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
 WHERE t.status = 'queued' AND t.runtime_id = $1
-  AND a.workspace_id = $2 AND a.archived_at IS NULL
+  AND ($2::uuid IS NULL OR t.id = $2)
+  AND a.workspace_id = $3 AND a.archived_at IS NULL
 ORDER BY t.created_at, t.id
 `
 
 type ListRuntimeCapacityWaitsParams struct {
 	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
@@ -85,7 +149,7 @@ type ListRuntimeCapacityWaitsRow struct {
 // Read queued rows only after a fresh slot report says the source is full.
 // Include ineligible waits so the observation can explain a zero yield.
 func (q *Queries) ListRuntimeCapacityWaits(ctx context.Context, arg ListRuntimeCapacityWaitsParams) ([]ListRuntimeCapacityWaitsRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeCapacityWaits, arg.RuntimeID, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, listRuntimeCapacityWaits, arg.RuntimeID, arg.TaskID, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +162,321 @@ func (q *Queries) ListRuntimeCapacityWaits(ctx context.Context, arg ListRuntimeC
 			&i.AgentID,
 			&i.QueuedAt,
 			&i.Blocker,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCapacitySpillRuntimes = `-- name: LockCapacitySpillRuntimes :many
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at, pilot_generation FROM agent_runtime WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+ORDER BY id FOR NO KEY UPDATE NOWAIT
+`
+
+type LockCapacitySpillRuntimesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	RuntimeIds  []pgtype.UUID `json:"runtime_ids"`
+}
+
+func (q *Queries) LockCapacitySpillRuntimes(ctx context.Context, arg LockCapacitySpillRuntimesParams) ([]AgentRuntime, error) {
+	rows, err := q.db.Query(ctx, lockCapacitySpillRuntimes, arg.WorkspaceID, arg.RuntimeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRuntime{}
+	for rows.Next() {
+		var i AgentRuntime
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.DaemonID,
+			&i.Name,
+			&i.RuntimeMode,
+			&i.Provider,
+			&i.Status,
+			&i.DeviceInfo,
+			&i.Metadata,
+			&i.LastSeenAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.OwnerID,
+			&i.LegacyDaemonID,
+			&i.Visibility,
+			&i.ProfileID,
+			&i.CustomName,
+			&i.SharedWith,
+			&i.MaxConcurrentTasks,
+			&i.PausedAt,
+			&i.PauseReason,
+			&i.ResumedAt,
+			&i.PilotGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCapacitySpillTask = `-- name: LockCapacitySpillTask :one
+SELECT id FROM agent_task_queue WHERE id = $1 AND status = 'queued' FOR NO KEY UPDATE NOWAIT
+`
+
+func (q *Queries) LockCapacitySpillTask(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockCapacitySpillTask, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const lockWorkspaceForCapacitySpill = `-- name: LockWorkspaceForCapacitySpill :one
+SELECT id FROM workspace
+WHERE id = $1 AND NOT stopped AND settings->'runtime_capacity_spill_enabled' = 'true'::jsonb
+FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockWorkspaceForCapacitySpill(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceForCapacitySpill, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const moveCapacitySpillTask = `-- name: MoveCapacitySpillTask :one
+UPDATE agent_task_queue
+SET runtime_id = $1, capacity_spill_from_runtime_id = runtime_id,
+    capacity_spilled_at = statement_timestamp()
+WHERE id = $2 AND status = 'queued' AND runtime_id = $3
+  AND capacity_spilled_at IS NULL
+  AND lock_task_owner_rows(agent_id, issue_id, $1)
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
+`
+
+type MoveCapacitySpillTaskParams struct {
+	TargetRuntimeID pgtype.UUID `json:"target_runtime_id"`
+	TaskID          pgtype.UUID `json:"task_id"`
+	SourceRuntimeID pgtype.UUID `json:"source_runtime_id"`
+}
+
+func (q *Queries) MoveCapacitySpillTask(ctx context.Context, arg MoveCapacitySpillTaskParams) (AgentTaskQueue, error) {
+	row := q.db.QueryRow(ctx, moveCapacitySpillTask, arg.TargetRuntimeID, arg.TaskID, arg.SourceRuntimeID)
+	var i AgentTaskQueue
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.IssueID,
+		&i.Status,
+		&i.Priority,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.Context,
+		&i.RuntimeID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.TriggerCommentID,
+		&i.ChatSessionID,
+		&i.AutopilotRunID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ParentTaskID,
+		&i.FailureReason,
+		&i.TriggerSummary,
+		&i.ForceFreshSession,
+		&i.IsLeaderTask,
+		&i.WaitReason,
+		&i.InitiatorUserID,
+		&i.HandoffNote,
+		&i.PrepareLeaseExpiresAt,
+		&i.SquadID,
+		&i.RuntimeMcpOverlay,
+		&i.EscalationForTaskID,
+		&i.FireAt,
+		&i.OriginatorUserID,
+		&i.RuntimeConnectedApps,
+		&i.CoalescedCommentIds,
+		&i.DeliveredCommentIds,
+		&i.ChatInputTaskID,
+		&i.ChatFinalizeDeferredAt,
+		&i.OriginatorSource,
+		&i.DelegatedFromTaskID,
+		&i.RetryOfTaskID,
+		&i.RerunOfTaskID,
+		&i.RuleVersionID,
+		&i.TriggerEvidenceKind,
+		&i.TriggerEvidenceRefID,
+		&i.AccountableUserID,
+		&i.SessionRolloutMissing,
+		&i.RetiredSessionID,
+		&i.QuickActionsDisabled,
+		&i.RegenerateQuickActionsFor,
+		&i.BranchName,
+		&i.DurableWorkDir,
+		&i.ChannelContextRevision,
+		&i.CommentThreadID,
+		&i.CancelledByType,
+		&i.CancelledByID,
+		&i.CancelledByName,
+		&i.IssueSnapshot,
+		&i.WorkflowStep,
+		&i.UsageSquadID,
+		&i.DocID,
+		&i.DocThreadID,
+		&i.DocCommentID,
+		&i.TranscriptPurgedAt,
+		&i.TranscriptPurgedBy,
+		&i.FirstDispatchedAt,
+		&i.NotBefore,
+		&i.PilotRuntimeID,
+		&i.PilotGeneration,
+		&i.PilotModel,
+		&i.ClaimedProjectID,
+		&i.IssueProjectCaptured,
+		&i.RunProjectID,
+		&i.FirstHumanID,
+		&i.RunProjectResolved,
+		&i.CapacitySpillFromRuntimeID,
+		&i.CapacitySpilledAt,
+	)
+	return i, err
+}
+
+const returnUnavailableCapacitySpills = `-- name: ReturnUnavailableCapacitySpills :many
+WITH candidates AS MATERIALIZED (
+    SELECT t.id, a.runtime_id
+    FROM agent_task_queue t
+    JOIN agent a ON a.id = t.agent_id AND a.archived_at IS NULL
+    JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
+    JOIN workspace w ON w.id = a.workspace_id
+    JOIN agent_runtime current_runtime ON current_runtime.id = a.runtime_id
+        AND current_runtime.workspace_id = a.workspace_id AND current_runtime.pilot_generation IS NULL
+    LEFT JOIN agent_runtime peer ON peer.id = t.runtime_id AND peer.workspace_id = a.workspace_id
+    WHERE t.status IN ('queued', 'deferred') AND t.started_at IS NULL AND t.pilot_runtime_id IS NULL
+      AND t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+      AND (peer.status IS DISTINCT FROM 'online' OR peer.paused_at IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM agent_runtime_pool_member entry
+          JOIN member m ON m.user_id = entry.authorized_by AND m.workspace_id = entry.workspace_id
+          WHERE entry.agent_id = a.id AND entry.runtime_id = t.runtime_id
+            AND entry.workspace_id = a.workspace_id AND entry.position IS NOT NULL
+            AND cardinality(entry.exclusive_tags) = 0
+      ))
+    ORDER BY t.created_at, t.id
+    LIMIT 100
+    FOR SHARE OF a SKIP LOCKED
+    FOR KEY SHARE OF i, w, current_runtime SKIP LOCKED
+    FOR NO KEY UPDATE OF t SKIP LOCKED
+)
+UPDATE agent_task_queue t
+SET runtime_id = candidates.runtime_id, capacity_spill_from_runtime_id = NULL
+FROM candidates
+WHERE t.id = candidates.id
+RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at, t.not_before, t.pilot_runtime_id, t.pilot_generation, t.pilot_model, t.claimed_project_id, t.issue_project_captured, t.run_project_id, t.first_human_id, t.run_project_resolved, t.capacity_spill_from_runtime_id, t.capacity_spilled_at
+`
+
+// The current binding and runtime order are serialized by the agent row.
+// Skip contended rows so claims, rebinds and teardown can finish first.
+// Keep the timestamp as the once-per-run guard. Clear the active route so
+// subsequent rebinds, claims and history use the ordinary binding again.
+func (q *Queries) ReturnUnavailableCapacitySpills(ctx context.Context) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, returnUnavailableCapacitySpills)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTaskQueue{}
+	for rows.Next() {
+		var i AgentTaskQueue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.ForceFreshSession,
+			&i.IsLeaderTask,
+			&i.WaitReason,
+			&i.InitiatorUserID,
+			&i.HandoffNote,
+			&i.PrepareLeaseExpiresAt,
+			&i.SquadID,
+			&i.RuntimeMcpOverlay,
+			&i.EscalationForTaskID,
+			&i.FireAt,
+			&i.OriginatorUserID,
+			&i.RuntimeConnectedApps,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.ChatInputTaskID,
+			&i.ChatFinalizeDeferredAt,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.SessionRolloutMissing,
+			&i.RetiredSessionID,
+			&i.QuickActionsDisabled,
+			&i.RegenerateQuickActionsFor,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.ChannelContextRevision,
+			&i.CommentThreadID,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.IssueSnapshot,
+			&i.WorkflowStep,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.FirstDispatchedAt,
+			&i.NotBefore,
+			&i.PilotRuntimeID,
+			&i.PilotGeneration,
+			&i.PilotModel,
+			&i.ClaimedProjectID,
+			&i.IssueProjectCaptured,
+			&i.RunProjectID,
+			&i.FirstHumanID,
+			&i.RunProjectResolved,
+			&i.CapacitySpillFromRuntimeID,
+			&i.CapacitySpilledAt,
 		); err != nil {
 			return nil, err
 		}

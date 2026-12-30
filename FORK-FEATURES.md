@@ -173,9 +173,10 @@ merging or deployment.
 - **Gap:** A queued run can sit on a saturated host while another host in the agent's order has capacity. The fallback sweep has no machine-slot telemetry for those waits.
 - **Storage:** `agent_runtime_pool_member` backs the ordered runtime list. The former stand-alone selector used the per-runtime cap as a machine-wide limit. It has been removed.
 - **Capacity observation:** An owner or admin can run `multica workspace update <workspace> --runtime-capacity-spill-observe=true` with a current server and CLI to sample queued waits on full machines. Look for `runtime capacity: queued wait` and the corresponding `runtime capacity: observation complete` summaries. Group by task ID and provider, and check the unknown slot counts and failed sweeps before interpreting zero eligible waits. The completed summary is per workspace. A task can appear in several samples while queued.
-- **Reproduce:** Run `TestRuntimeCapacityObservation` with a migrated test database. The fixture verifies a later same-provider peer with free slots and several reasons a queued run must stay.
-- **Retire when:** Upstream reports saturated-machine waits and eligible later targets from live daemon slots, and the same read-only fixture passes there.
-- **Rollback:** Pass `--runtime-capacity-spill-observe=false` to stop sampling. The observation has no schema, claim, or routing writes.
+- **Capacity spill:** An owner or admin can enable `--runtime-capacity-spill-enabled=true` to move one eligible queued run per workspace pass to a later same-provider runtime. The run timeline shows the source and destination.
+- **Reproduce:** Run `TestRuntimeCapacityObservation` and `TestCapacitySpill` with a migrated test database.
+- **Retire when:** Upstream observes saturated-machine waits and routes a single queued run to an authorized peer using live daemon slots.
+- **Rollback:** Pass `--runtime-capacity-spill-enabled=false` to stop new moves. Pass `--runtime-capacity-spill-observe=false` to stop logging.
 
 ### S14 · Server-hosted pinned daemon release mirror with SHA-256 checks
 
