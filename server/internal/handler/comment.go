@@ -5388,6 +5388,10 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 	if _, err := qtx.LockIssueForWrite(r.Context(), db.LockIssueForWriteParams{
 		ID: comment.IssueID, WorkspaceID: comment.WorkspaceID,
 	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to resolve comment")
 		return
 	}
