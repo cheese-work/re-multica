@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -63,9 +65,10 @@ func TestOutboundChecksBeforeDiscordPost(t *testing.T) {
 		},
 		Meaning: func(context.Context, string, []string) (bool, error) { return true, nil },
 	}
+	var log strings.Builder
 	outbound := NewOutbound(dbFixture, guard, func([]byte) ([]byte, error) {
 		return []byte("test-bot-token"), nil
-	}, provider.URL, nil)
+	}, provider.URL, slog.New(slog.NewTextHandler(&log, nil)))
 	event := events.Event{ChatSessionID: util.UUIDToString(sessionID), TaskID: util.UUIDToString(taskID)}
 	padding := strings.Repeat("a", maxMessageRunes-3)
 	event.Payload = protocol.ChatDonePayload{Content: padding + " QA-123"}
@@ -79,6 +82,9 @@ func TestOutboundChecksBeforeDiscordPost(t *testing.T) {
 	}
 	if len(posts) != 2 {
 		t.Fatalf("Discord received %d chunks, want two", len(posts))
+	}
+	if !strings.Contains(log.String(), "outbound held") || !strings.Contains(log.String(), "outbound sent") || strings.Count(log.String(), "channel=discord") != 2 || strings.Contains(log.String(), "QA-123") || strings.Contains(log.String(), "Release available") {
+		t.Fatal("expected content-free held and sent events for Discord")
 	}
 	first, second := <-posts, <-posts
 	if first.Content+second.Content != clean || first.Reply.MessageID != "trigger" || second.Reply.MessageID != "" {
@@ -115,4 +121,71 @@ func (f outboundFixture) SetChatMessageChannelOutboundProvenanceByTask(context.C
 
 func (f outboundFixture) RecordChannelOutboundMessage(context.Context, db.RecordChannelOutboundMessageParams) error {
 	return nil
+}
+
+func TestDiscordRejectsUncheckedSend(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("unchecked send reached Discord")
+		_, _ = io.WriteString(w, `{"id":"posted"}`)
+	}))
+	defer provider.Close()
+	c := discordChannel{api: newAPIClient(provider.URL, "test-bot-token", nil)}
+	if _, err := c.Send(t.Context(), channel.OutboundMessage{ChatID: "room", Text: "unchecked"}); err == nil {
+		t.Fatal("expected a rejected send")
+	}
+}
+
+type ownerFixture struct {
+	outboundQueries
+	binding db.ChannelUserBinding
+	role    string
+}
+
+func (f ownerFixture) GetChannelUserBindingByUserID(_ context.Context, p db.GetChannelUserBindingByUserIDParams) (db.ChannelUserBinding, error) {
+	if p.ChannelUserID != f.binding.ChannelUserID || p.InstallationID != f.binding.InstallationID {
+		return db.ChannelUserBinding{}, io.EOF
+	}
+	return f.binding, nil
+}
+
+func (f ownerFixture) GetMemberByUserAndWorkspace(context.Context, db.GetMemberByUserAndWorkspaceParams) (db.Member, error) {
+	return db.Member{Role: f.role}, nil
+}
+
+func TestPrivateOwnerRequiresCurrentRecipientAndRole(t *testing.T) {
+	id := func() pgtype.UUID { return util.MustParseUUID(uuid.NewString()) }
+	inst := db.ChannelInstallation{ID: id(), WorkspaceID: id()}
+	owner := id()
+	const dm = `{"type":1,"recipients":[{"id":"linked"}]}`
+	for _, tc := range []struct {
+		name, response, role, sender string
+		originator                   pgtype.UUID
+		want                         bool
+	}{
+		{"verified", dm, "owner", "linked", owner, true},
+		{"no sender snapshot", dm, "owner", "", owner, true},
+		{"conflicting snapshot", dm, "owner", "different", owner, false},
+		{"new originator", dm, "owner", "", id(), false},
+		{"former owner", dm, "admin", "", owner, false},
+		{"unknown", `{}`, "owner", "", owner, false},
+		{"different DM", `{"type":1,"recipients":[{"id":"other"}]}`, "owner", "", owner, false},
+		{"group", `{"type":3,"recipients":[{"id":"linked"}]}`, "owner", "", owner, false},
+		{"extra recipient", `{"type":1,"recipients":[{"id":"linked"},{"id":"other"}]}`, "owner", "", owner, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/channels/direct" {
+					t.Error("unexpected recipient lookup")
+				}
+				_, _ = io.WriteString(w, tc.response)
+			}))
+			defer provider.Close()
+			q := ownerFixture{binding: db.ChannelUserBinding{ChannelUserID: "linked", InstallationID: inst.ID, WorkspaceID: inst.WorkspaceID, MulticaUserID: owner}, role: tc.role}
+			d := db.ChannelTaskDelivery{ChatType: string(channel.ChatTypeP2P), ChannelChatID: "direct", ChannelSenderID: pgtype.Text{String: tc.sender, Valid: tc.sender != ""}}
+			o := Outbound{q: q}
+			if got := o.privateOwner(t.Context(), newAPIClient(provider.URL, "bot", nil), inst, d, tc.originator, "direct"); got != tc.want {
+				t.Fatalf("private owner = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

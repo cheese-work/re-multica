@@ -158,8 +158,10 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		return fmt.Errorf("post discord reply: %w", err)
 	}
 	if reason != "" {
+		o.logger.InfoContext(ctx, "outbound held", "channel", draft.Target.Channel, "task_id", taskID, "reason", reason)
 		return nil
 	}
+	o.logger.InfoContext(ctx, "outbound sent", "channel", draft.Target.Channel, "task_id", taskID)
 	rows, err := o.q.SetChatMessageChannelOutboundProvenanceByTask(ctx, db.SetChatMessageChannelOutboundProvenanceByTaskParams{
 		ChannelType:    pgtype.Text{String: string(TypeDiscord), Valid: true},
 		InstallationID: delivery.InstallationID,
@@ -192,11 +194,21 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 // A private-owner exception requires the linked originator to still own the
 // workspace and the actual send destination to be a Discord DM.
 func (o *Outbound) privateOwner(ctx context.Context, api *apiClient, inst db.ChannelInstallation, delivery db.ChannelTaskDelivery, originator pgtype.UUID, chatID string) bool {
-	if delivery.ChatType != string(channel.ChatTypeP2P) || chatID != delivery.ChannelChatID || !delivery.ChannelSenderID.Valid || !originator.Valid {
+	if delivery.ChatType != string(channel.ChatTypeP2P) || chatID != delivery.ChannelChatID || !originator.Valid {
+		return false
+	}
+	// DM generations may omit the trigger sender. Always verify the current
+	// recipient against the initiating user, even when a sender was recorded.
+	info, err := api.getChannel(ctx, chatID)
+	if err != nil || info.Type != discordDM || len(info.Recipients) != 1 {
+		return false
+	}
+	recipient := info.Recipients[0].ID
+	if recipient == "" || (delivery.ChannelSenderID.Valid && delivery.ChannelSenderID.String != recipient) {
 		return false
 	}
 	binding, err := o.q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
-		InstallationID: inst.ID, ChannelUserID: delivery.ChannelSenderID.String,
+		InstallationID: inst.ID, ChannelUserID: recipient,
 	})
 	if err != nil || binding.WorkspaceID != inst.WorkspaceID || binding.MulticaUserID != originator {
 		return false
@@ -204,12 +216,7 @@ func (o *Outbound) privateOwner(ctx context.Context, api *apiClient, inst db.Cha
 	member, err := o.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		WorkspaceID: inst.WorkspaceID, UserID: originator,
 	})
-	if err != nil || !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
-		return false
-	}
-	info, err := api.getChannel(ctx, chatID)
-	return err == nil && info.Type == discordDM &&
-		len(info.Recipients) == 1 && info.Recipients[0].ID == binding.ChannelUserID
+	return err == nil && capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true})
 }
 
 // outboundChatID recovers the real send target from the chat binding. The

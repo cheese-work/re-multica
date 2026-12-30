@@ -32,9 +32,9 @@ func (c *discordChannel) Capabilities() channel.Capability {
 // Connect (it returns when the run context is cancelled).
 func (c *discordChannel) Disconnect(ctx context.Context) error { return nil }
 
-// Send posts an outbound reply with this installation's bot token.
-func (c *discordChannel) Send(ctx context.Context, out channel.OutboundMessage) (channel.SendResult, error) {
-	return sendText(ctx, c.api, out.ChatID, out.Text, out.ReplyTo)
+// Send cannot verify a task's audience. Agent replies must go through Outbound.
+func (c *discordChannel) Send(context.Context, channel.OutboundMessage) (channel.SendResult, error) {
+	return channel.SendResult{}, errors.New("discord: checked task delivery required")
 }
 
 // Connect runs the Gateway receive loop until ctx is cancelled (returns nil)
