@@ -10,7 +10,7 @@ import { OneApp } from "./one-app";
 vi.mock("@multica/core/auth", () => ({ useAuthStore: () => "mira" }));
 const sample = {
   project_id: "p", name: "Sample App", viewer_id: "mira", view_as: null,
-  people: [{ id: "mira", name: "Mira Chen", kind: "member" }, { id: "patch", name: "Patch", kind: "agent" }],
+  people: [{ id: "mira", name: "Mira Chen", kind: "person" }, { id: "patch", name: "Patch", kind: "agent" }],
   sources: [{ id: "repo", workspace_id: "ws", project_id: "p", resource_type: "github_repo", label: null, resource_ref: { url: "https://github.com/example/sample.git" } }],
 };
 const project = { ...EMPTY_PROJECT, id: "p", workspace_id: "ws", visibility: "private" as const, title: sample.name };
@@ -59,7 +59,7 @@ it("drops stale data on refusal and retries with fresh room data", async () => {
 
 it("navigates crowded maps in batches and hides the list while offline", async () => {
   const user = userEvent.setup();
-  const people = Array.from({ length: 7 }, (_, i) => ({ id: String(i), kind: "member", name: "Member " + i }));
+  const people = Array.from({ length: 7 }, (_, i) => ({ id: String(i), kind: "person", name: "Member " + i }));
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ ...sample, people })));
   show();
   await user.click(screen.getByRole("button", { name: "One app" }));

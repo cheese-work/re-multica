@@ -79,7 +79,7 @@ func (h *Handler) GetProjectAccessMap(w http.ResponseWriter, r *http.Request) {
 	for _, member := range members {
 		inRoom[member.UserID] = true
 		resp.People = append(resp.People, projectAccessMapPerson{
-			ID: uuidToString(member.UserID), Name: member.UserName, Kind: "member",
+			ID: uuidToString(member.UserID), Name: member.UserName, Kind: "person",
 		})
 	}
 	if !inRoom[viewer.UserID] || (target.Valid && !inRoom[target]) {

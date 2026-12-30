@@ -71,7 +71,7 @@ func TestProjectAccessMapKeepsOtherRoomsAbsent(t *testing.T) {
 		for _, person := range graph.People {
 			if person.Kind == "agent" {
 				agents[person.ID] = true
-			} else {
+			} else if person.Kind == "person" {
 				members++
 			}
 		}

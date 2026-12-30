@@ -106,7 +106,7 @@ function AccessMap({ data }: { data: Access }) {
       </Button>
       {focus === key && <div role="status" className="space-y-1 break-words px-3 py-2 text-caption">
         {kind === "source" ? <>
-          <p><strong>{t(($) => $.lead.members_group)}</strong> · {names("member")}</p>
+          <p><strong>{t(($) => $.lead.members_group)}</strong> · {names("person")}</p>
           {agents && <p><strong>{t(($) => $.one_app.agents)}</strong> · {agents}</p>}
           <p className="text-muted-foreground">{t(($) => $.one_app.last)}</p>
         </> : <p>{room} · {names("source") || t(($) => $.resources.empty_read_only)}</p>}

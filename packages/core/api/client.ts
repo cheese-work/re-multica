@@ -6288,7 +6288,7 @@ export class ApiClient {
     const base = z.object({ id: z.string().min(1), project_id: z.literal(id), workspace_id: z.literal(wsId), label: z.string().nullish() });
     const schema = z.object({
       project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: z.null(), name: z.string(),
-      people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["member", "agent"]).default("member") })),
+      people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["person", "agent"]).default("person") })),
       sources: z.array(z.discriminatedUnion("resource_type", [
         base.extend({ resource_type: z.literal("github_repo"), resource_ref: z.object({ url: z.string().min(1) }) }),
         base.extend({ resource_type: z.literal("local_directory"), resource_ref: z.object({ local_path: z.string().min(1), label: z.string().optional() }) }),
