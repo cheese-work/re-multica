@@ -111,7 +111,7 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 			if len(card) != 2 || card["id"] != id || card["status"] != "pending" {
 				t.Fatalf("non-owner saw more than the status: %v", card)
 			}
-			for _, endpoint := range []http.HandlerFunc{testHandler.BeginConfigApproval, testHandler.ApplyConfigApproval, testHandler.DeclineRepoAddApproval, testHandler.GetConfigApprovalReceipt} {
+			for _, endpoint := range []http.HandlerFunc{testHandler.BeginConfigApproval, testHandler.ApplyConfigApproval, testHandler.DeclineWorkspaceConfigApproval, testHandler.GetConfigApprovalReceipt} {
 				call(user, credential, endpoint, http.MethodPost, id, nil).Want(http.StatusForbidden)
 			}
 		})
@@ -131,7 +131,7 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	call(member, session, testHandler.GetConfigApproval, http.MethodGet, chatProposal, nil).Want(http.StatusNotFound)
 	proof := begin(id)
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, nil).Want(http.StatusBadRequest)
-	call(owner, session, testHandler.DeclineRepoAddApproval, http.MethodPost, declined, nil).Want(http.StatusOK)
+	call(owner, session, testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, declined, nil).Want(http.StatusOK)
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, proof).Want(http.StatusOK)
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, stale, staleProof).Want(http.StatusConflict)
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, proof).Want(http.StatusConflict)
