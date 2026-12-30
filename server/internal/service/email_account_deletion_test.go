@@ -13,7 +13,7 @@ func TestAccountDeletionCodeEmailStatesConsequencesBeforeTheCode(t *testing.T) {
 		Code:                 "482915",
 		ExpiresIn:            10 * time.Minute,
 		SoleMemberWorkspaces: []string{"<script>alert(1)</script>"},
-	})
+	}, "https://workspace.example.test")
 	if subject != "Confirm permanent deletion of your Multica account" {
 		t.Fatalf("subject = %q", subject)
 	}
@@ -23,7 +23,7 @@ func TestAccountDeletionCodeEmailStatesConsequencesBeforeTheCode(t *testing.T) {
 		"1 workspace will be deleted with your account.",
 		"&lt;script&gt;alert(1)&lt;/script&gt;",
 		"Didn't ask to delete your account?",
-		"support@multica.ai",
+		"owner of your workspace",
 		"expires in 10 minutes",
 	} {
 		if !strings.Contains(body, html.EscapeString(want)) && !strings.Contains(body, want) {
@@ -44,7 +44,7 @@ func TestAccountDeletionEmailsFollowTheUsersLanguage(t *testing.T) {
 		{"ja", "Confirm permanent deletion of your Multica account", "Your Multica account has been deleted"},
 		{"", "Confirm permanent deletion of your Multica account", "Your Multica account has been deleted"},
 	} {
-		codeSubject, _ := buildAccountDeletionCodeEmail(AccountDeletionCodeEmail{To: "a@example.com", Code: "111111", Language: tc.lang})
+		codeSubject, _ := buildAccountDeletionCodeEmail(AccountDeletionCodeEmail{To: "a@example.com", Code: "111111", Language: tc.lang}, "https://workspace.example.test")
 		doneSubject, _ := buildAccountDeletedEmail(AccountDeletedEmail{To: "a@example.com", Language: tc.lang})
 		if codeSubject != tc.codeSubject || doneSubject != tc.doneSubject {
 			t.Errorf("%q: subjects = %q / %q", tc.lang, codeSubject, doneSubject)

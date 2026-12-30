@@ -543,7 +543,7 @@ func resetWorkspaceUpdateFlags(t *testing.T) {
 			f.Changed = false
 		}
 	}
-	for _, name := range []string{"description-stdin", "context-stdin", "runtime-capacity-spill-observe"} {
+	for _, name := range []string{"description-stdin", "context-stdin", "runtime-capacity-spill-observe", "runtime-capacity-spill-enabled"} {
 		_ = flags.Set(name, "false")
 		if f := flags.Lookup(name); f != nil {
 			f.Changed = false
@@ -607,21 +607,26 @@ func TestBuildWorkspaceUpdateBody(t *testing.T) {
 		if got, _ := body["name"].(string); got != "Acme Eng" {
 			t.Errorf("name = %v, want Acme Eng", body["name"])
 		}
-		for _, key := range []string{"description", "context", "issue_prefix", "runtime_capacity_spill_observe"} {
+		for _, key := range []string{"description", "context", "issue_prefix", "runtime_capacity_spill_observe", "runtime_capacity_spill_enabled"} {
 			if _, present := body[key]; present {
 				t.Errorf("%s should not appear when its flag was not set, got %v", key, body)
 			}
 		}
 	})
 
-	t.Run("capacity observation sends both explicit values", func(t *testing.T) {
+	t.Run("each capacity switch sends both explicit values independently", func(t *testing.T) {
 		t.Cleanup(func() { resetWorkspaceUpdateFlags(t) })
-		for _, enabled := range []bool{true, false} {
-			resetWorkspaceUpdateFlags(t)
-			setBoolFlag(t, "runtime-capacity-spill-observe", enabled)
-			body, err := buildWorkspaceUpdateBody(workspaceUpdateCmd)
-			if err != nil || len(body) != 1 || body["runtime_capacity_spill_observe"] != enabled {
-				t.Fatalf("observation switch %t produced %v, err = %v", enabled, body, err)
+		for flag, setting := range map[string]string{
+			"runtime-capacity-spill-observe": "runtime_capacity_spill_observe",
+			"runtime-capacity-spill-enabled": "runtime_capacity_spill_enabled",
+		} {
+			for _, enabled := range []bool{true, false} {
+				resetWorkspaceUpdateFlags(t)
+				setBoolFlag(t, flag, enabled)
+				body, err := buildWorkspaceUpdateBody(workspaceUpdateCmd)
+				if err != nil || len(body) != 1 || body[setting] != enabled {
+					t.Fatalf("switch %s=%t produced %v, err = %v", flag, enabled, body, err)
+				}
 			}
 		}
 	})

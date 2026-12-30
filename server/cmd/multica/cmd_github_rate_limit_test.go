@@ -14,7 +14,7 @@ func TestGitHubRateLimitCommand(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/github/rate-limit" {
 			t.Errorf("request = %s %s", r.Method, r.URL.Path)
 		}
-		fmt.Fprint(w, `{"configured":true,"installations":[{"account_login":"fixture","quota":{"remaining":550,"limit":6000,"floor":600,"throttled":true}}],"callers":[{"class":"GET pulls","network":7}]}`)
+		fmt.Fprint(w, `{"configured":true,"installations":[{"account_login":"fixture","quota":{"remaining":550,"limit":6000,"floor":600,"throttled":true},"graphql":{"remaining":400,"limit":5000,"floor":500,"throttled":true}}],"callers":[{"class":"gh read graphql","admitted":7,"shed":2}]}`)
 	}))
 	defer srv.Close()
 	setCLITestServerEnv(t, srv.URL)
@@ -25,7 +25,7 @@ func TestGitHubRateLimitCommand(t *testing.T) {
 	}
 	cmd.SetContext(t.Context())
 	output, err := captureStdout(t, func() error { return cmd.RunE(cmd, nil) })
-	if err != nil || !strings.Contains(output, "550/6000") || !strings.Contains(output, "GET pulls") {
+	if err != nil || !strings.Contains(output, "550/6000") || !strings.Contains(output, "400/5000") || !strings.Contains(output, "gh read graphql") {
 		t.Fatalf("output = %q, error = %v", output, err)
 	}
 	if err := cmd.Flags().Set("output", "json"); err != nil {
@@ -36,7 +36,8 @@ func TestGitHubRateLimitCommand(t *testing.T) {
 	var report githubRateLimitResponse
 	if err != nil || json.Unmarshal([]byte(output), &report) != nil ||
 		len(report.Installations) != 1 || report.Installations[0].Quota == nil || report.Installations[0].Quota.Remaining != 550 ||
-		len(report.Callers) != 1 || report.Callers[0].Network != 7 {
+		report.Installations[0].GraphQL == nil || report.Installations[0].GraphQL.Remaining != 400 ||
+		len(report.Callers) != 1 || report.Callers[0].Admitted != 7 || report.Callers[0].Shed != 2 {
 		t.Fatalf("JSON output = %q, error = %v", output, err)
 	}
 }
