@@ -55,11 +55,11 @@ function makeRuntime(
 
 function renderUI(node: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-  return render(
+  return render(node, { wrapper: ({ children }) => (
     <I18nProvider locale="en" resources={{ en: { runtimes: enRuntimes } }}>
-      <QueryClientProvider client={qc}>{node}</QueryClientProvider>
-    </I18nProvider>,
-  );
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    </I18nProvider>
+  ) });
 }
 
 const field = (runtime: AgentRuntime, canEdit = true) =>
@@ -71,6 +71,27 @@ describe("RuntimeConcurrencyField for a daemon", () => {
     mockUpdateRuntime.mockReset();
     vi.mocked(toast.error).mockClear();
     mockUpdateRuntime.mockResolvedValue(makeRuntime(undefined));
+  });
+
+  it("keeps an offline slot draft until the daemon has reconnected and reported its limit", async () => {
+    const daemon = (runtime: AgentRuntime) => <RuntimeConcurrencyField runtime={runtime} canEdit target="daemon" allowOfflineDraft />;
+    const offline = { ...makeRuntime(undefined), status: "offline" } as AgentRuntime;
+    const { rerender } = renderUI(daemon(offline));
+    const edit = screen.getByLabelText("Edit slots");
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.change(edit, { target: { value: "20" } });
+    fireEvent.keyDown(edit, { key: "Enter" });
+    expect(save).toBeDisabled();
+    expect(mockUpdateRuntime).not.toHaveBeenCalled();
+
+    rerender(daemon(makeRuntime(undefined)));
+    expect(save).toBeDisabled();
+    rerender(daemon(makeRuntime({ active: 0, max: 10 })));
+    expect(edit).toHaveValue(20);
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(mockUpdateRuntime).toHaveBeenCalledExactlyOnceWith("rt-1", { daemon_max_concurrent_tasks: 20 }),
+    );
   });
 
   it("shows use and accepts the daemon maximum", async () => {

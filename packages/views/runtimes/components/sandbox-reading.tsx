@@ -97,6 +97,7 @@ export function SandboxReadings({
         <span className={explainUnknown ? "whitespace-normal" : "truncate"} title={label}>
           <span className={warning ? "text-warning" : undefined}>{label}</span>
           {mixed && warning && <span>{` · ${t(($) => $.sandbox.mixed_compact)}`}</span>}
+          {mixed && rows.some((row) => row.state === "hermes") && <span className="block">{labels.hermes}</span>}
           {phoneContext && <span className="@2xl:hidden">{` · ${phoneContext}`}</span>}
         </span>
       </span>

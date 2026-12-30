@@ -203,6 +203,7 @@ export function RuntimeOrderTab({
         ) : (
           <RuntimePicker
             variant="field"
+            allowOffline
             showLabel={false}
             placeholder={t(($) => $.runtime_order.add)}
             value=""

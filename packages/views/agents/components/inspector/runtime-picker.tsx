@@ -49,6 +49,7 @@ export function RuntimePicker({
   members,
   currentUserId,
   canEdit = true,
+  allowOffline = false,
   variant = "chip",
   showLabel = true,
   placeholder,
@@ -60,6 +61,7 @@ export function RuntimePicker({
   currentUserId: string | null;
   /** When false, render a static read-only display and skip the popover. */
   canEdit?: boolean;
+  allowOffline?: boolean;
   variant?: "chip" | "field";
   showLabel?: boolean;
   /** Shown while nothing is selected. */
@@ -67,6 +69,7 @@ export function RuntimePicker({
   onChange: (runtimeId: string) => Promise<void> | void;
 }) {
   const { t } = useT("agents");
+  const { t: tRuntimes } = useT("runtimes");
   const daemonLabel = useDaemonLabel();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>("mine");
@@ -242,6 +245,9 @@ export function RuntimePicker({
         online: machine.onlineCount,
         total: machine.runtimes.length,
       })}
+      {!isDesktopShell() && machine.paused && (
+        <span className="block">{tRuntimes(($) => $.machine.pause.badge)}</span>
+      )}
       {machine.id.startsWith("host:") && (
         <span className="block max-w-44 whitespace-normal">
           {new Set(machine.runtimes.map(runtimeMachineId)).size > 1 && (
@@ -375,9 +381,11 @@ export function RuntimePicker({
           const owner = getOwner(rt.owner_id);
           const rtOnline = rt.status === "online";
           const locked = isDisabled(rt);
-          const label = runtimeRowLabel(rt, drilled.title);
           const showSandbox = drilled.id.startsWith("host:");
-          const hasDaemonChoices = drilled.runtimes.some((runtime) => runtimeMachineId(runtime) !== runtimeMachineId(rt));
+          const hasDaemonChoices = showSandbox && drilled.runtimes.some((runtime) => runtimeMachineId(runtime) !== runtimeMachineId(rt));
+          const daemonName = hasDaemonChoices ? daemonLabel(rt) : null;
+          const label = runtimeRowLabel(rt, daemonName ?? drilled.title);
+          const unavailable = locked || (hasDaemonChoices && !allowOffline && !rtOnline);
           const tooltip = [
             label,
             owner ? t(($) => $.pickers.runtime_owned_by, { name: owner.name }) : null,
@@ -390,9 +398,9 @@ export function RuntimePicker({
             <PickerItem
               key={rt.id}
               selected={rt.id === value}
-              disabled={locked}
+              disabled={unavailable}
               onClick={() => {
-                if (locked) return;
+                if (unavailable) return;
                 void select(rt.id);
               }}
               tooltip={tooltip}
@@ -403,13 +411,18 @@ export function RuntimePicker({
               />
               <span className="min-w-0 flex-1">
                 <span className="block text-body font-medium">
-                  {showSandbox && hasDaemonChoices ? `${daemonLabel(rt)} · ${label}` : label}
+                  {daemonName ? `${daemonName} · ${label}` : label}
                 </span>
                 {showSandbox && <SandboxReadings scope="machine" compact explainUnknown entries={[{ runtime: rt }]} />}
               </span>
               {rt.runtime_mode === "cloud" && (
                 <span className="shrink-0 rounded-xs bg-info/10 px-1 text-micro font-medium text-info">
                   {t(($) => $.create_dialog.runtime_cloud_badge)}
+                </span>
+              )}
+              {hasDaemonChoices && rt.id !== value && (
+                <span className="shrink-0 text-caption text-muted-foreground">
+                  {tRuntimes(($) => unavailable ? $.mirror.state.unavailable : $.sandbox.select_daemon)}
                 </span>
               )}
               {locked && (

@@ -111,7 +111,6 @@ import {
   buildRuntimeMachines,
   runtimeRowLabel,
   sharedCustomName,
-  runtimeDeviceName,
   runtimeMachineId,
   type RuntimeMachine,
 } from "./runtime-machines";
@@ -373,6 +372,7 @@ export function RuntimesPage({
       {
         key: "name",
         header: t(($) => $.page.columns.name),
+        className: "@max-2xl:group-[.runtime-machine-row]/row:col-span-2",
         cell: (row) => (
           <RuntimeNameCell
             row={row}
@@ -452,6 +452,7 @@ export function RuntimesPage({
         header: t(($) => $.page.columns.status),
         width: isWeb ? 100 : 120,
         core: true,
+        className: "@max-2xl:group-[.runtime-machine-row]/row:col-start-2 @max-2xl:group-[.runtime-machine-row]/row:col-span-2 @max-2xl:group-[.runtime-machine-row]/row:row-start-2",
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
     ],
@@ -605,7 +606,7 @@ export function RuntimesPage({
             getRowId={(row) => row.id}
             getRowHref={rowHref}
             getRowClassName={(row) => row.kind === "machine" && !isDesktop
-              ? "min-h-14 h-auto py-1" : undefined}
+              ? "runtime-machine-row min-h-14 h-auto gap-y-1 py-1" : undefined}
             rowMenu={(row) =>
               (row.kind === "machine" && !row.daemons) ||
               (row.kind === "qoder" && row.connection.configured) ? (
@@ -833,48 +834,51 @@ function RuntimeNameCell({
           : (members.find((member) => member.user_id === ownerId)?.name ?? null);
       const first = machine.runtimes[0];
       const title = row.daemon && first ? daemonLabel(first) : machine.title;
-      const description =
-        [row.daemon && first ? runtimeDeviceName(first) : machine.deviceSummary, owner].filter((part) => part && part !== title).join(" · ") ||
+      const description = !row.daemon && (
+        [machine.deviceSummary, owner].filter((part) => part && part !== title).join(" · ") ||
         (machine.section === "cloud"
           ? t(($) => $.machine.metrics.cloud_worker)
-          : t(($) => $.machine.metrics.local_daemon));
+          : t(($) => $.machine.metrics.local_daemon))
+      );
       return (
-        <CollectionNameCell
-          className={row.daemon ? "pl-5" : undefined}
-          icon={row.daemons ? (
-            <Button variant="ghost" size="icon" className="size-11 shrink-0"
-              aria-label={t(($) => $.sandbox.show_daemons, { name: title })} aria-expanded={row.expanded}
-              onClick={onToggle}>
-              <ChevronRight className={cn("transition-transform duration-200 ease-ui-out motion-reduce:transition-none", row.expanded && "rotate-90")} />
-            </Button>
-          ) : <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
-          title={
-            <span className="flex min-w-0 flex-col leading-4">
-              <span className={cn("flex min-w-0 gap-x-2", row.daemon ? "flex-col" : "items-center")}>
-                <span className={row.daemon ? "whitespace-normal @2xl:truncate" : "truncate"}>{title}</span>
-                <span className={cn("font-normal text-muted-foreground", row.daemon ? "whitespace-normal wrap-anywhere" : "truncate")}>{description}</span>
+        <div className={cn("flex w-full min-w-0 flex-col", isWeb && "gap-1 @2xl:gap-0")}>
+          <CollectionNameCell
+            className={row.daemon ? "pl-5" : undefined}
+            icon={row.daemons ? (
+              <Button variant="ghost" size="icon" className="size-11 shrink-0"
+                aria-label={t(($) => $.sandbox.show_daemons, { name: title })} aria-expanded={row.expanded}
+                onClick={onToggle}>
+                <ChevronRight className={cn("transition-transform duration-200 ease-ui-out motion-reduce:transition-none", row.expanded && "rotate-90")} />
+              </Button>
+            ) : <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
+            title={
+              <span className="flex min-w-0 items-center gap-x-2">
+                <span className={row.daemon ? "whitespace-normal" : "truncate"}>{title}</span>
+                {description && <span className="truncate font-normal text-muted-foreground">{description}</span>}
               </span>
-              <SandboxReadings scope="machine" compact explainUnknown={isWeb}
-                entries={machine.runtimes.map((runtime) => ({ runtime }))} />
-              {isWeb && (
-                <span className="flex flex-wrap gap-x-2 gap-y-1 text-caption text-muted-foreground @2xl:hidden">
-                  <span className="flex w-full flex-wrap items-center gap-1">{t(($) => $.page.columns.clis)}
-                    <ProviderIconStack providers={machine.providerNames} />
-                  </span>
-                  <span>{t(($) => $.page.columns.agents)} {row.agentCount}</span>
-                  <span>{t(($) => $.page.columns.running)} {machine.runningCount}</span>
-                  <span>{t(($) => $.page.columns.queued)} {machine.queuedCount}</span>
-                  <span className="w-full">{t(($) => $.page.columns.slots)} <SlotsSummary daemons={row.daemons ?? [machine]} /></span>
-                </span>
-              )}
+            }
+            badges={machine.isCurrent ? <CollectionTag>{t(($) => $.machine.this_machine)}</CollectionTag> : undefined}
+          />
+          <div className={cn(
+            isWeb ? "@2xl:ml-6" : "ml-6",
+            row.daemons && "@2xl:ml-13",
+            row.daemon && "@2xl:ml-11",
+          )}>
+            <SandboxReadings scope="machine" compact explainUnknown={isWeb}
+              entries={machine.runtimes.map((runtime) => ({ runtime }))} />
+          </div>
+          {isWeb && (
+            <span className="flex flex-wrap gap-x-2 gap-y-1 text-caption text-muted-foreground @2xl:hidden">
+              <span className="flex w-full flex-wrap items-center gap-1">{t(($) => $.page.columns.clis)}
+                <ProviderIconStack providers={machine.providerNames} />
+              </span>
+              <span>{t(($) => $.page.columns.agents)} {row.agentCount}</span>
+              <span>{t(($) => $.page.columns.running)} {machine.runningCount}</span>
+              <span>{t(($) => $.page.columns.queued)} {machine.queuedCount}</span>
+              <span className="w-full">{t(($) => $.page.columns.slots)} <SlotsSummary daemons={row.daemons ?? [machine]} /></span>
             </span>
-          }
-          badges={
-            machine.isCurrent ? (
-              <CollectionTag>{t(($) => $.machine.this_machine)}</CollectionTag>
-            ) : undefined
-          }
-        />
+          )}
+        </div>
       );
     }
     case "qoder": {
@@ -974,6 +978,7 @@ function RuntimeRowMenu({
   const locator = daemonLocator(machine);
   const editable = runtimes.find((runtime) => userId && runtime.owner_id === userId);
   const editableSlots = runtimes.find((runtime) => runtime.owner_id === userId && runtime.status === "online" && runtime.daemon_slots);
+  const slotsRuntime = editableSlots ?? (row.daemon ? editable : undefined);
   const dialogTitle = row.daemon && first ? daemonLabel(first) : machine.title;
   return (
     <>
@@ -1020,14 +1025,14 @@ function RuntimeRowMenu({
               <XIcon />
             </DialogClose>
           </DialogHeader>
-          <MachinePauseSection wsId={wsId} machineName={dialogTitle} runtimes={runtimes} editableRuntimeId={editable?.id ?? null} />
-          {editable && <Button variant="outline" onClick={() => setRenameOpen(true)}>{t(($) => $.machine.rename_dialog.title)}</Button>}
-          {editableSlots && <RuntimeConcurrencyField key={editableSlots.id} runtime={editableSlots} target="daemon" canEdit />}
+          <MachinePauseSection wsId={wsId} machineName={dialogTitle} runtimes={runtimes} editableRuntimeId={editable?.id ?? null} daemon={!!row.daemon} />
+          {editable && <Button variant="outline" onClick={() => setRenameOpen(true)}>{t(($) => row.daemon ? $.sandbox.rename_daemon : $.machine.rename_dialog.title)}</Button>}
+          {slotsRuntime && <RuntimeConcurrencyField runtime={slotsRuntime} target="daemon" canEdit allowOfflineDraft={!!row.daemon} />}
         </DialogContent>
       </Dialog>
       {actionsOpen && editable && (
         <RenameMachineDialog open={renameOpen} onOpenChange={setRenameOpen} wsId={wsId}
-          runtimeId={editable.id} currentName={sharedCustomName(runtimes) ?? ""} />
+          runtimeId={editable.id} currentName={sharedCustomName(runtimes) ?? ""} daemon={!!row.daemon} />
       )}
     </>
   );

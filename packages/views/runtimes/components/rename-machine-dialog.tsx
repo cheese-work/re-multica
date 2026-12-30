@@ -27,6 +27,7 @@ export interface RenameMachineDialogProps {
   runtimeId: string;
   /** The machine's current custom name, or "" when it still uses the default. */
   currentName: string;
+  daemon?: boolean;
 }
 
 export function RenameMachineDialog({
@@ -35,6 +36,7 @@ export function RenameMachineDialog({
   wsId,
   runtimeId,
   currentName,
+  daemon = false,
 }: RenameMachineDialogProps) {
   const { t } = useT("runtimes");
   const updateRuntime = useUpdateRuntime(wsId);
@@ -66,8 +68,8 @@ export function RenameMachineDialog({
         onSuccess: () => {
           toast.success(
             trimmed
-              ? t(($) => $.machine.rename_dialog.toast_saved)
-              : t(($) => $.machine.rename_dialog.toast_cleared),
+              ? t(($) => daemon ? $.sandbox.daemon_renamed : $.machine.rename_dialog.toast_saved)
+              : t(($) => daemon ? $.sandbox.daemon_name_cleared : $.machine.rename_dialog.toast_cleared),
           );
           onOpenChange(false);
         },
@@ -75,7 +77,7 @@ export function RenameMachineDialog({
           toast.error(
             err instanceof Error && err.message
               ? err.message
-              : t(($) => $.machine.rename_dialog.toast_failed),
+              : t(($) => daemon ? $.sandbox.daemon_rename_failed : $.machine.rename_dialog.toast_failed),
           ),
       },
     );
@@ -89,10 +91,10 @@ export function RenameMachineDialog({
       >
         <div className="px-5 pb-4 pt-5">
           <h2 className="text-title-sm font-semibold">
-            {t(($) => $.machine.rename_dialog.title)}
+            {t(($) => daemon ? $.sandbox.rename_daemon : $.machine.rename_dialog.title)}
           </h2>
           <p className="mt-1 text-body leading-5 text-muted-foreground">
-            {t(($) => $.machine.rename_dialog.description)}
+            {t(($) => daemon ? $.sandbox.rename_daemon_description : $.machine.rename_dialog.description)}
           </p>
 
           <Input
@@ -100,7 +102,7 @@ export function RenameMachineDialog({
             autoFocus
             value={value}
             maxLength={100}
-            placeholder={t(($) => $.machine.rename_dialog.placeholder)}
+            placeholder={daemon ? undefined : t(($) => $.machine.rename_dialog.placeholder)}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
               if (isImeComposing(e)) return;
