@@ -22,7 +22,7 @@ export const GUARDS = [
   ["internal/service/agent_delete_test.go"],
   ["internal/extension/boundary_test.go", "internal/extension/e2e_scope_test.go"],
   ["internal/integrations/wecom/language_lint_test.go"],
-  ["cmd/server/wecom_env_documented_test.go"],
+  ["cmd/server/wecom_env_documented_test.go", "cmd/server/app_scope_env_test.go"],
   ["./internal/ciguard"],
 ];
 

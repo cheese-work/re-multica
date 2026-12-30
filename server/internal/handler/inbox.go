@@ -77,11 +77,18 @@ type InboxItemResponse struct {
 	ResultAt *string `json:"result_at,omitempty"`
 }
 
+func inboxResponseRecipient(kind string) string {
+	if kind == inbox.TypeAccountSecurity {
+		return "member"
+	}
+	return kind
+}
+
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
 	return InboxItemResponse{
 		ID:            uuidToString(i.ID),
 		WorkspaceID:   uuidToString(i.WorkspaceID),
-		RecipientType: i.RecipientType,
+		RecipientType: inboxResponseRecipient(i.RecipientType),
 		RecipientID:   uuidToString(i.RecipientID),
 		Type:          i.Type,
 		Severity:      i.Severity,
@@ -172,7 +179,7 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 	return InboxItemResponse{
 		ID:                uuidToString(r.ID),
 		WorkspaceID:       uuidToString(r.WorkspaceID),
-		RecipientType:     r.RecipientType,
+		RecipientType:     inboxResponseRecipient(r.RecipientType),
 		RecipientID:       uuidToString(r.RecipientID),
 		Type:              r.Type,
 		Severity:          r.Severity,
@@ -346,6 +353,18 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	consistency := h.inboxReadConsistency(r)
+	if middleware.IsLoginSession(r.Context()) {
+		moved, err := h.Queries.PlacePendingAccountSecurityInbox(r.Context(), db.PlacePendingAccountSecurityInboxParams{
+			UserID: parseUUID(userID), TargetWorkspace: wsUUID, WorkspaceGrants: accountSecurityWorkspaceGrants(),
+		})
+		if err != nil {
+			slog.Warn("failed to place pending account security inbox items", "error", err)
+		} else if moved > 0 {
+			consistency = dbreader.StrongConsistency
+		}
+	}
+
 	// Notifications about private-project issues are not written for
 	// outsiders (CreateInboxItem); this read filter also drops older rows once
 	// the reader loses access.
@@ -356,7 +375,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	// The active list is the inbox's heaviest read, so it runs on the read
 	// replica when one is configured. Callers that just committed a change
 	// pass `?fresh=1` to read from the primary instead of racing replica lag.
-	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, h.inboxReadConsistency(r), "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
+	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, consistency, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
 			WorkspaceID:             wsUUID,
 			RecipientType:           "member",
@@ -364,6 +383,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 			HiddenProjectIds:        hidden.Param(),
 			RowLimit:                inbox.ActiveLimit,
 			IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
+			IncludeAccountSecurity:  middleware.IsLoginSession(r.Context()),
 		})
 	})
 	if err != nil {
@@ -458,6 +478,7 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 			RecipientID:             parseUUID(userID),
 			HiddenProjectIds:        hidden.Param(),
 			IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
+			IncludeAccountSecurity:  middleware.IsLoginSession(r.Context()),
 		})
 	})
 	if err != nil {
@@ -711,6 +732,7 @@ func (h *Handler) CountUnreadInbox(w http.ResponseWriter, r *http.Request) {
 			RecipientID:             parseUUID(userID),
 			HiddenProjectIds:        hidden.Param(),
 			IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
+			IncludeAccountSecurity:  middleware.IsLoginSession(r.Context()),
 		})
 	})
 	if err != nil {
@@ -773,6 +795,7 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, consistency, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
 			return q.CountUnreadInboxByWorkspace(ctx, db.CountUnreadInboxByWorkspaceParams{
 				RecipientID: parseUUID(userID), SecurityAlertGrants: securityGrants,
+				IncludeAccountSecurity: middleware.IsLoginSession(r.Context()),
 			})
 		})
 	})
@@ -818,6 +841,7 @@ func (h *Handler) MarkAllInboxRead(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID:             wsUUID,
 		RecipientID:             parseUUID(userID),
 		IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
+		IncludeAccountSecurity:  middleware.IsLoginSession(r.Context()),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to mark all inbox read")
@@ -914,6 +938,7 @@ func (h *Handler) ArchiveAllInbox(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID:             wsUUID,
 		RecipientID:             parseUUID(userID),
 		IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
+		IncludeAccountSecurity:  middleware.IsLoginSession(r.Context()),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive all inbox")
@@ -950,6 +975,7 @@ func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID:             wsUUID,
 		RecipientID:             parseUUID(userID),
 		IncludeReadVolumeAlerts: canReadVolumeAlerts(r),
+		IncludeAccountSecurity:  middleware.IsLoginSession(r.Context()),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive all read inbox")

@@ -1,9 +1,11 @@
 """Exercise PATH, policy and exec with a synthetic adb only."""
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class GuardTest(unittest.TestCase):
@@ -68,6 +70,42 @@ exit 23
                      ["-s", "free", "-s", "booked", "shell"], ["kill-server"],
                      ["reconnect", "offline"], ["-H", "host", "shell"], []):
             self.adb(*args, ANDROID_SERIAL="free")
+        self.assertFalse(self.log.exists())
+
+    def test_namespace_owner(self):
+        guard = runpy.run_path(str(Path(__file__).with_name("adb-guard.py")))
+        for mapping, expected in [("0 0 4294967295", False), ("1002 1002 1", True),
+                                  ("1002 1002 1\n0 0 1", False), ("", False),
+                                  ("1002 1002 1\n60000 1 1000", False)]:
+            with self.subTest(mapping=mapping), patch.object(
+                    Path, "read_text", side_effect=[mapping, "60001"]):
+                self.assertEqual(guard["safe_owner"](60001), expected)
+        with patch.object(Path, "read_text", side_effect=OSError):
+            self.assertTrue(guard["safe_owner"](0))
+
+    def test_emulator_workflow(self):
+        devices = "booked\tdevice\nemulator-5554\tdevice"
+        for args in (["start-server"], ["-s", "emulator-5554", "wait-for-device"],
+                     ["-s", "emulator-5554", "emu", "kill"]):
+            p = self.adb(*args, devices=devices)
+            self.assertEqual(p.returncode, 23, p.stderr)
+        self.assertEqual(self.log.read_text(), "start-server\n-s emulator-5554 wait-for-device\n"
+                         "-s emulator-5554 emu kill\n")
+
+    def test_wait_while_booting(self):
+        p = self.adb("wait-for-device", devices="emulator-5554\toffline")
+        self.assertEqual(p.returncode, 23, p.stderr)
+        self.assertEqual(self.log.read_text(), "-s emulator-5554 wait-for-device\n")
+
+    def test_emulator_restrictions(self):
+        self.policy("emulator-5554")
+        devices = "emulator-5554\tdevice\nfree\tdevice"
+        for args in (["-s", "emulator-5554", "emu", "kill"], ["wait-for-device"],
+                     ["-s", "free", "wait-for-device", "kill-server"],
+                     ["-H", "host", "start-server"], ["start-server", "-a"],
+                     ["-e", "emu", "kill"], ["connect", "host"], ["start-server"]):
+            p = self.adb(*args, devices=devices, ANDROID_SERIAL="emulator-5554")
+            self.assertNotEqual(p.returncode, 0)
         self.assertFalse(self.log.exists())
 
     def test_inventory_is_available(self):
