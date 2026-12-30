@@ -44,12 +44,11 @@ func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	member, ok := h.requireWorkspaceMember(w, r, uuidToString(workspace), "workspace not found")
-	if !ok {
+	if !h.requireWorkspaceCapability(w, r, uuidToString(workspace), capability.AppConnectionManage) {
 		return
 	}
-	if !capability.Can(member.Role, capability.AppConnectionManage, capability.Resource{Visible: true}) {
-		writeError(w, http.StatusForbidden, "insufficient permissions")
+	userID, ok := requireUserID(w, r)
+	if !ok {
 		return
 	}
 	if h.ModelConnections == nil {
@@ -79,7 +78,7 @@ func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	update := modelconnection.Update{Credential: input.Credential, Enabled: input.Enabled, Revision: input.Revision, Actor: member.UserID}
+	update := modelconnection.Update{Credential: input.Credential, Enabled: input.Enabled, Revision: input.Revision, Actor: parseUUID(userID)}
 	if err := h.ModelConnections.Save(r.Context(), workspace, runtime, uuidToString(workspace), update); err != nil {
 		writeModelConnectionError(w, err)
 		return
