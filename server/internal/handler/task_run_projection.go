@@ -40,7 +40,8 @@ func (h *Handler) taskRunAccessForRequest(r *http.Request, workspaceID string) t
 }
 
 // taskTranscriptReaders projects the member roles read with the batch target.
-// An empty audience still scopes the batch if there were no eligible readers.
+// A nil audience keeps the workspace broadcast when every connected reader
+// can read the full frame. An empty map still scopes the batch.
 func taskTranscriptReaders(rawRoles []byte) map[string]bool {
 	readers := map[string]bool{}
 	var roles map[string]string
@@ -51,11 +52,19 @@ func taskTranscriptReaders(rawRoles []byte) map[string]bool {
 		slog.Warn("decode task transcript member roles", "error", err)
 		return readers
 	}
+	needsProjection := false
 	for userID, role := range roles {
+		if !capability.Can(role, capability.RealtimeConnect, capability.Resource{Visible: true}) {
+			continue
+		}
 		access := taskRunAccessForRole(role)
+		needsProjection = needsProjection || !access.transcript || !access.output
 		if access.transcript {
 			readers[userID] = access.output
 		}
+	}
+	if len(readers) > 0 && !needsProjection {
+		return nil
 	}
 	return readers
 }
@@ -71,6 +80,7 @@ func (a taskRunAccess) projectRuns(runs []AgentTaskResponse) {
 		if !a.output {
 			run.Result = nil
 			run.Error = nil
+			run.FailureReason = ""
 		}
 	}
 }

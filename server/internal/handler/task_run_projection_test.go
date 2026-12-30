@@ -38,7 +38,7 @@ func TestRunProjectionKeepsIssueHistorySummary(t *testing.T) {
 	taskID, issueID := seedTranscript(t, "workspace run details")
 	if _, err := testPool.Exec(t.Context(), `UPDATE agent_task_queue
 		SET result = '{"output":"sample result"}', error = 'sample error',
-		    trigger_summary = 'sample input', handoff_note = 'sample handoff'
+		    trigger_summary = 'sample input', handoff_note = 'sample handoff', failure_reason = 'runtime_offline'
 		WHERE id = $1`, taskID); err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +68,10 @@ func TestRunProjectionKeepsIssueHistorySummary(t *testing.T) {
 					t.Fatalf("run lost its summary: %+v", run)
 				}
 				if tc.full {
-					if run.Result == nil || run.Error == nil || run.TriggerSummary == nil || run.HandoffNote == "" {
+					if run.Result == nil || run.Error == nil || run.TriggerSummary == nil || run.HandoffNote == "" || run.FailureReason != "runtime_offline" {
 						t.Fatalf("authorized history lost its details: %+v", run)
 					}
-				} else if run.Result != nil || run.Error != nil || run.TriggerSummary != nil || run.HandoffNote != "" {
+				} else if run.Result != nil || run.Error != nil || run.TriggerSummary != nil || run.HandoffNote != "" || run.FailureReason != "" {
 					t.Fatal("history included details outside the reader's role")
 				}
 				return
