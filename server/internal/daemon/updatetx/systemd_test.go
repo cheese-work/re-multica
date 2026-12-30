@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -43,10 +45,7 @@ func newUnit(t *testing.T) *unit {
 			t.Fatal(err)
 		}
 	}
-	token, err := controlauth.LoadOrCreate(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var token string
 	u := &unit{}
 	u.props = map[string]string{
 		"LoadState": "loaded", "KillMode": "control-group", "MainPID": "42", "ControlGroup": "/app.slice/multica.service",
@@ -54,7 +53,7 @@ func newUnit(t *testing.T) *unit {
 		"ExecStartPre": "{ path=" + pinned + " ; argv[]=" + pinned + " daemon update-guard --journal " + root + " --live " + live + " ; ignore_errors=no ; pid=41 }",
 	}
 	u.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root, "update_drain": true, "update_work_settled": true}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		if r.URL.Path == "/update-drain" {
@@ -74,6 +73,12 @@ func newUnit(t *testing.T) *unit {
 		}
 		json.NewEncoder(w).Encode(u.health)
 	}))
+	var err error
+	token, err = controlauth.Write(root, strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Start()
 	u.Systemd = Systemd{Unit: "multica.service", Health: server.URL, Journal: root, ControlDir: root, Live: live}
 	oldCtl, oldRoot, oldPoll, oldOS := systemctl, cgroupRoot, pollEvery, hostOS
 	t.Cleanup(func() { server.Close(); systemctl, cgroupRoot, pollEvery, hostOS = oldCtl, oldRoot, oldPoll, oldOS })

@@ -2449,7 +2449,11 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if err != nil {
 		return err
 	}
-	controlToken, err := controlauth.LoadOrCreate(profileDir)
+	_, port, err := net.SplitHostPort(healthLn.Addr().String())
+	if err != nil {
+		return err
+	}
+	controlToken, err := controlauth.Write(profileDir, port)
 	if err != nil {
 		return fmt.Errorf("initialize daemon control credential: %w", err)
 	}

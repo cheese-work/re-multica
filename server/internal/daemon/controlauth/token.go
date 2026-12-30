@@ -4,25 +4,19 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-// The profile directory is host-only state, excluded from the run sandbox.
-const tokenFile = "daemon-control.token"
-
-func LoadOrCreate(profileDir string) (string, error) {
-	token, err := read(profileDir)
-	if !errors.Is(err, os.ErrNotExist) {
-		return token, err
-	}
+// Write runs after the daemon owns its loopback port. A rolling predecessor
+// and its successor use separate files in host-only profile state.
+func Write(profileDir, port string) (string, error) {
 	if err := os.MkdirAll(profileDir, 0700); err != nil {
 		return "", err
 	}
-	token = rand.Text()
+	token := rand.Text()
 	tmp, err := os.CreateTemp(profileDir, ".daemon-control-*")
 	if err != nil {
 		return "", err
@@ -32,17 +26,18 @@ func LoadOrCreate(profileDir string) (string, error) {
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return "", err
 	}
-	// Publish a complete token without replacing an existing profile token.
-	if err := os.Link(tmp.Name(), filepath.Join(profileDir, tokenFile)); errors.Is(err, os.ErrExist) {
-		return read(profileDir)
-	} else if err != nil {
+	if err := os.Rename(tmp.Name(), tokenPath(profileDir, port)); err != nil {
 		return "", err
 	}
 	return token, nil
 }
 
-func read(profileDir string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(profileDir, tokenFile))
+func tokenPath(profileDir, port string) string {
+	return filepath.Join(profileDir, "daemon-control-"+port+".token")
+}
+
+func read(profileDir, port string) (string, error) {
+	data, err := os.ReadFile(tokenPath(profileDir, port))
 	if err != nil {
 		return "", err
 	}
@@ -57,7 +52,7 @@ func Authorize(req *http.Request, profileDir string) error {
 	if profileDir == "" {
 		return nil
 	}
-	token, err := read(profileDir)
+	token, err := read(profileDir, req.URL.Port())
 	if errors.Is(err, os.ErrNotExist) {
 		// Older daemons do not create this file.
 		return nil
@@ -65,7 +60,7 @@ func Authorize(req *http.Request, profileDir string) error {
 	if err != nil {
 		return err
 	}
-	if !net.ParseIP(req.URL.Hostname()).IsLoopback() {
+	if req.URL.Hostname() != "127.0.0.1" {
 		return errors.New("daemon control requires a loopback address")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)

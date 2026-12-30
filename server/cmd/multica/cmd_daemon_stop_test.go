@@ -193,18 +193,19 @@ func TestDaemonStopForceFlagUsesTheCLIStopPath(t *testing.T) {
 	mkProfiles(t, profile)
 	child, release := startStopLockHolder(t, profile, false)
 	health := map[string]any{"status": "running", "profile": profile, "pid": float64(child.Process.Pid)}
-	token, err := controlauth.LoadOrCreate(daemonDirForProfile(profile))
+	mux := http.NewServeMux()
+	server := httptest.NewUnstartedServer(mux)
+	defer server.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	token, err := controlauth.Write(daemonDirForProfile(profile), strconv.Itoa(port))
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(health) })
 	mux.HandleFunc("/shutdown", controlauth.Protect(token, func(w http.ResponseWriter, r *http.Request) {
 		_ = os.WriteFile(release, nil, 0o600)
 	}))
-	server := httptest.NewServer(mux)
-	defer server.Close()
-	port := server.Listener.Addr().(*net.TCPAddr).Port
+	server.Start()
 	if err := publishDaemonPort(profile, daemonPortRecord{Port: port, PID: child.Process.Pid}); err != nil {
 		t.Fatal(err)
 	}

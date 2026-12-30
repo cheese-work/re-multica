@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -99,12 +100,9 @@ func TestRequestDaemonDrainSpeaksTheHealthProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := controlauth.LoadOrCreate(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var token string
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/drain" || r.Header.Get("Authorization") != "Bearer "+token {
 			http.NotFound(w, r)
 			return
@@ -119,9 +117,14 @@ func TestRequestDaemonDrainSpeaksTheHealthProtocol(t *testing.T) {
 	}))
 	defer srv.Close()
 	var port int
-	if _, err := fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port); err != nil {
+	if _, err := fmt.Sscanf(srv.Listener.Addr().String(), "127.0.0.1:%d", &port); err != nil {
 		t.Fatal(err)
 	}
+	token, err = controlauth.Write(dir, strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
 	res, code, err := requestDaemonDrain(profile, http.MethodPost, port, "")
 	if err != nil || code != http.StatusConflict || res.Status != "deferred" {
 		t.Fatalf("first = %+v %d %v", res, code, err)

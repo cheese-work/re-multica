@@ -18,7 +18,7 @@ func TestDaemonRouteAccess(t *testing.T) {
 	d.cancelFunc = func() { calls <- struct{}{} }
 
 	dir := t.TempDir()
-	token, err := controlauth.LoadOrCreate(dir)
+	token, err := controlauth.Write(dir, "19514")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestDaemonRouteAccess(t *testing.T) {
 	default:
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/shutdown", nil)
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:19514/shutdown", nil)
 	if err := controlauth.Authorize(req, dir); err != nil {
 		t.Fatal(err)
 	}

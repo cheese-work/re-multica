@@ -364,14 +364,14 @@ async function focusEnvironment(key: unknown): Promise<FocusEnvironmentResult> {
     return payload ? { ...payload, port } : null;
   });
   if (!health || health.status !== "running") return { ok: false, reason: "unavailable" };
-  return focusEnvironmentAt(health.port, key, fetch, await daemonControlHeaders(active.name));
+  return focusEnvironmentAt(health.port, key, fetch, await daemonControlHeaders(active.name, health.port));
 }
 
 let lastObservedWorkspacesRoot: string | null = null;
 
-async function daemonControlHeaders(profile: string): Promise<Record<string, string>> {
+async function daemonControlHeaders(profile: string, port: number): Promise<Record<string, string>> {
   try {
-    const token = (await readFile(join(profileDir(profile), "daemon-control.token"), "utf8")).trim();
+    const token = (await readFile(join(profileDir(profile), `daemon-control-${port}.token`), "utf8")).trim();
     return { Authorization: `Bearer ${token}` };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
@@ -407,7 +407,7 @@ async function fetchStorageReport(opts?: {
         refresh: refresh ? "true" : "false",
       });
       const res = await fetch(`http://127.0.0.1:${port}/disk-usage?${qs.toString()}`, {
-        headers: await daemonControlHeaders(profile.name),
+        headers: await daemonControlHeaders(profile.name, port),
         redirect: "error",
         signal: controller.signal,
       });
@@ -470,7 +470,7 @@ async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanRe
   try {
     const res = await fetch(`http://127.0.0.1:${port}/storage/clean`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(await daemonControlHeaders(profile.name)) },
+      headers: { "Content-Type": "application/json", ...(await daemonControlHeaders(profile.name, port)) },
       redirect: "error",
       body: JSON.stringify(req),
       signal: controller.signal,
