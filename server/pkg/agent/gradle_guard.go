@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/tidwall/pretty"
 )
 
 //go:embed opencode_gradle_guard.mjs
@@ -22,8 +22,7 @@ var openCodeGradleHook []byte
 func openCodeGradleGuard(taskRoot, config string) (string, error) {
 	settings := map[string]json.RawMessage{}
 	if strings.TrimSpace(config) != "" {
-		data, err := util.StripJSONC([]byte(config))
-		if err != nil || json.Unmarshal(data, &settings) != nil || settings == nil {
+		if err := json.Unmarshal(pretty.Spec([]byte(config)), &settings); err != nil || settings == nil {
 			return "", errors.New("expected OpenCode inline config to be a JSON object")
 		}
 	}
