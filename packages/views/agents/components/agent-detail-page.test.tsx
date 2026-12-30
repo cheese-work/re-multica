@@ -908,8 +908,8 @@ describe("AgentDetailPage DM button", () => {
 });
 
 describe("AgentDetailPage more actions", () => {
-  it("offers Archive to Mika’s agent owner and says the Mika prompt stops", async () => {
-    agentsRef.current = [{ ...baseAgent, owner_id: "user-1", system_key: "mika" }];
+  it("admin keeps Archive on another's agent and sees the Mika warning", async () => {
+    agentsRef.current = [{ ...baseAgent, owner_id: "user-2", system_key: "mika" }];
     membersRef.current = [{ user_id: "user-1", role: "admin" }];
     renderPage();
 
@@ -923,10 +923,10 @@ describe("AgentDetailPage more actions", () => {
   });
 
   it("keeps Settings and copy actions but no Archive for other system agents", async () => {
-    // A workspace owner passes `canEditAgent`, so only the system key keeps Archive
+    // An admin passes `canEditAgent`, so only the system key keeps Archive
     // out of the menu.
     agentsRef.current = [{ ...baseAgent, system_key: "agent_builder:abc" }];
-    membersRef.current = [{ user_id: "user-1", role: "owner" }];
+    membersRef.current = [{ user_id: "user-1", role: "admin" }];
     renderPage();
 
     await screen.findByRole("button", { name: "Assign work" });
