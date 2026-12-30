@@ -236,8 +236,11 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 	if effective, ok := ctxMember(ctx); ok {
 		setupMember = effective
 	}
-	canReadAgentInstructions := setupMember.WorkspaceID == wsUUID && setupMember.UserID == member.UserID &&
+	canReadInstructions := setupMember.WorkspaceID == wsUUID && setupMember.UserID == member.UserID &&
 		capability.Can(setupMember.Role, capability.AgentInstructionsRead, capability.Resource{Visible: true, Listed: true})
+	if !canReadInstructions {
+		squad.Instructions = ""
+	}
 	leaderID := uuidToString(squad.LeaderID)
 	leaderAccessible := false
 
@@ -263,7 +266,7 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 				leaderAccessible = accessible
 			}
 			agCopy := ag
-			if !canReadAgentInstructions {
+			if !canReadInstructions {
 				agCopy.Instructions = ""
 				agCopy.ConversationStarters = nil
 			}
