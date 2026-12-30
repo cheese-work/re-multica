@@ -44,6 +44,11 @@ func TestRunProjectionKeepsIssueHistorySummary(t *testing.T) {
 	}
 	guest := dbfx.User(t, "Guest history reader", uuid.NewString()+"@example.test")
 	dbfx.Member(t, testWorkspaceID, guest, "guest")
+	project := dbfx.Project(t, "Run history")
+	addProjectMemberRow(t, project, guest)
+	if _, err := testPool.Exec(t.Context(), `UPDATE issue SET project_id = $1 WHERE id = $2`, project, issueID); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, user string
 		full       bool
