@@ -37,6 +37,7 @@ http	DELETE	/api/issues/{id}/	non-config	DeleteIssue
 http	DELETE	/api/issues/{id}/labels/{labelId}	non-config	DetachLabel
 http	DELETE	/api/issues/{id}/metadata/{key}	non-config	DeleteIssueMetadataKey
 http	DELETE	/api/issues/{id}/properties/{propertyId}	non-config	DeleteIssueProperty
+http	DELETE	/api/issues/{id}/provider-safety-hold/{taskId}	non-config	ReleaseIssueProviderRefusal
 http	DELETE	/api/issues/{id}/pull-requests/{prId}	non-config	UnlinkIssuePullRequest
 http	DELETE	/api/issues/{id}/reactions	non-config	RemoveIssueReaction
 http	DELETE	/api/issues/{id}/wakeups/{wakeupID}	non-config	DeleteIssueWakeup
@@ -405,7 +406,10 @@ http	POST	/api/wecom/binding/redeem	gated	RedeemWecomBindingToken
 http	POST	/api/workspaces/	gated	CreateWorkspace
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	DecideCLIEnrollment
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	InspectCLIEnrollment
-http	POST	/api/workspaces/{id}/confirmations/{proposalId}/passkey-begin	non-config	BeginRepoAddApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/apply	non-config	ApplyConfigApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/decline	non-config	DeclineRepoAddApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/passkey-begin	non-config	BeginConfigApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/resend	non-config	ResendAgentSecretApproval
 http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
 http	POST	/api/workspaces/{id}/dingtalk/install/byo	gated	RegisterDingTalkBYO
 http	POST	/api/workspaces/{id}/discord/install	gated	RegisterDiscordBot
@@ -432,6 +436,7 @@ http	POST	/api/workspaces/{id}/setups	gated	ApplyWorkspaceSetup
 http	POST	/api/workspaces/{id}/setups/{setupID}/stage	gated	StageWorkspaceSetup
 http	POST	/api/workspaces/{id}/share-links	gated	CreateShareLink
 http	POST	/api/workspaces/{id}/slack/install/byo	gated	RegisterSlackBYO
+http	POST	/api/workspaces/{id}/stop/confirm	gated	ConfirmWorkspaceStop
 http	POST	/api/workspaces/{id}/storage-cleanup	gated	RunStorageCleanup
 http	POST	/api/workspaces/{id}/storage-cleanup/preview	non-config	PreviewStorageCleanup
 http	POST	/api/workspaces/{id}/telegram/install	gated	RegisterTelegramBot

@@ -809,6 +809,7 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/repo/git-credential", d.gitCredentialHandler())
 	mux.HandleFunc("/repo/package-token", d.packageRunTokenHandler())
 	mux.HandleFunc("/repo/gh-auth", d.ghAuthHandler())
+	mux.HandleFunc("/repo/app-scope-policy", d.appScopePolicyHandler)
 	mux.HandleFunc("/repo/gh-sync-pr", d.ghSyncPRHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
 	mux.HandleFunc("/environments/stop", d.environmentStopHandler())

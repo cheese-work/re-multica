@@ -116,6 +116,10 @@ type AgentConfigProposal struct {
 	Operation          pgtype.Text        `json:"operation"`
 	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
 	ApprovalGeneration pgtype.Text        `json:"approval_generation"`
+	AppliedBy          pgtype.UUID        `json:"applied_by"`
+	AppliedAt          pgtype.Timestamptz `json:"applied_at"`
+	ApprovedBy         pgtype.UUID        `json:"approved_by"`
+	ApprovalPeriodID   pgtype.UUID        `json:"approval_period_id"`
 }
 
 // Allow-list of who may invoke a public_to agent (MUL-3963). One row per (agent, target_type, target); targets stack and canInvokeAgent OR-matches. workspace rows store the agent workspace_id in target_id; member rows store the user id; team rows are reserved and inert in V1. Rows only matter when agent.permission_mode = public_to. No DB foreign keys: agent_id / created_by / member target_id relationships are maintained in the application layer (see migration comment).
@@ -207,6 +211,7 @@ type AgentRuntimePoolMember struct {
 	AuthorizedBy     pgtype.UUID        `json:"authorized_by"`
 	Healthy          bool               `json:"healthy"`
 	HealthChangedAt  pgtype.Timestamptz `json:"health_changed_at"`
+	ApprovalID       pgtype.UUID        `json:"approval_id"`
 }
 
 type AgentSkill struct {
@@ -1644,6 +1649,12 @@ type IssueProperty struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 	Icon        string             `json:"icon"`
+}
+
+type IssueProviderRefusal struct {
+	IssueID    pgtype.UUID        `json:"issue_id"`
+	TaskID     pgtype.UUID        `json:"task_id"`
+	ReleasedAt pgtype.Timestamptz `json:"released_at"`
 }
 
 type IssuePullRequest struct {
@@ -3106,6 +3117,8 @@ type Workspace struct {
 	// When TRUE, an agent run that resolves to no precise accountable human (would be owner_fallback) is refused at enqueue instead of degrading to the agent owner (MUL-4302 §3.5). Default FALSE = owner_fallback. Never affects authorization (originator_user_id).
 	AttributionFailClosed bool               `json:"attribution_fail_closed"`
 	DeletionPendingAt     pgtype.Timestamptz `json:"deletion_pending_at"`
+	Stopped               bool               `json:"stopped"`
+	StopRevision          int64              `json:"stop_revision"`
 }
 
 type WorkspaceAppSetting struct {

@@ -402,6 +402,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = $1
       AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $25::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -896,6 +897,37 @@ func (q *Queries) GetIssueWakeup(ctx context.Context, arg GetIssueWakeupParams) 
 		&i.InstructionUpdatedBy,
 	)
 	return i, err
+}
+
+const issueWakeupHasCyberRefusal = `-- name: IssueWakeupHasCyberRefusal :one
+SELECT EXISTS (SELECT 1 FROM agent_task_queue
+WHERE status = 'failed' AND agent_id = $1
+  AND (id IN ($2::uuid, $3::uuid)
+       OR (context->>'wakeup_id' = $4::text AND context->>'wakeup_revision' = ($5::bigint)::text))
+  AND (starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
+       OR error ILIKE '%this content was flagged for possible cybersecurity risk%'
+       OR error ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$))
+`
+
+type IssueWakeupHasCyberRefusalParams struct {
+	AgentID    pgtype.UUID `json:"agent_id"`
+	LastTask   pgtype.UUID `json:"last_task"`
+	SourceTask pgtype.UUID `json:"source_task"`
+	WakeupID   string      `json:"wakeup_id"`
+	Revision   int64       `json:"revision"`
+}
+
+func (q *Queries) IssueWakeupHasCyberRefusal(ctx context.Context, arg IssueWakeupHasCyberRefusalParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issueWakeupHasCyberRefusal,
+		arg.AgentID,
+		arg.LastTask,
+		arg.SourceTask,
+		arg.WakeupID,
+		arg.Revision,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listArmedWakeupsForStrandedCheck = `-- name: ListArmedWakeupsForStrandedCheck :many

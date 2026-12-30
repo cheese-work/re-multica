@@ -33,9 +33,8 @@ func TestConfirmedAnswersBlock(t *testing.T) {
 	git("init")
 	commit("one")
 	cache := repocache.New(t.TempDir(), slog.Default())
-	if err := cache.Sync("ws", []repocache.RepoInfo{{URL: source}}); err != nil {
-		t.Fatal(err)
-	}
+	// The answering member can have used a different daemon. The next run
+	// must verify even before its own background repository sync finishes.
 	d := &Daemon{repoCache: cache, logger: slog.Default()}
 	answer := ConfirmedAnswer{Repo: source, Path: "a.go", BlobSHA: git("rev-parse", "HEAD:a.go"), Answer: "Keep it\nas is", SourceCommentID: "c1"}
 	block := func(a ...ConfirmedAnswer) string {
@@ -47,12 +46,12 @@ func TestConfirmedAnswersBlock(t *testing.T) {
 	}
 	revoked := answer
 	revoked.Answer = ""
-	if got := block(revoked); strings.Contains(got, "Keep it") || !strings.Contains(got, "1 confirmed answer(s) omitted") {
+	if got := block(revoked); strings.Contains(got, "Keep it") || !strings.Contains(got, "1 confirmed answer(s) omitted (1 revoked or edited)") {
 		t.Fatalf("revoked: %q", got)
 	}
 	uncached := answer
 	uncached.Repo = filepath.Join(source, "elsewhere")
-	if got := block(uncached); strings.Contains(got, "Keep it") || !strings.Contains(got, "1 confirmed answer(s) omitted") {
+	if got := block(uncached); strings.Contains(got, "Keep it") || !strings.Contains(got, "1 confirmed answer(s) omitted (1 could not verify file)") {
 		t.Fatalf("unverifiable: %q", got)
 	}
 	large := answer
@@ -67,8 +66,19 @@ func TestConfirmedAnswersBlock(t *testing.T) {
 
 	// The upstream file changes after the cache was filled.
 	commit("two")
-	if got := block(answer); strings.Contains(got, "Keep it") || !strings.Contains(got, "1 confirmed answer(s) omitted") {
+	if got := block(answer); strings.Contains(got, "Keep it") || !strings.Contains(got, "1 confirmed answer(s) omitted (1 file changed)") {
 		t.Fatalf("stale blob: %q", got)
+	}
+	// A successful earlier fetch cannot verify a file when the remote is down.
+	answer.BlobSHA = git("rev-parse", "HEAD:a.go")
+	if got := block(answer); !strings.Contains(got, "> Keep it") {
+		t.Fatalf("updated file: %q", got)
+	}
+	if err := os.Rename(source, filepath.Join(t.TempDir(), "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if got := block(answer); strings.Contains(got, "Keep it") || !strings.Contains(got, "1 confirmed answer(s) omitted (1 could not verify file)") {
+		t.Fatalf("unreachable remote: %q", got)
 	}
 }
 

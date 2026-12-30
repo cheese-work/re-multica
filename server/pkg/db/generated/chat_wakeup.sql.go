@@ -597,26 +597,30 @@ func (q *Queries) GetChatWakeupInputForTask(ctx context.Context, taskID pgtype.U
 	return i, err
 }
 
-const getChatWakeupTaskStatus = `-- name: GetChatWakeupTaskStatus :one
-SELECT status FROM agent_task_queue
+const getChatWakeupTaskOutcome = `-- name: GetChatWakeupTaskOutcome :one
+SELECT status, error FROM agent_task_queue
 WHERE chat_session_id = $1
   AND (id = $2 OR chat_input_task_id = $2)
 ORDER BY created_at DESC
 LIMIT 1
 `
 
-type GetChatWakeupTaskStatusParams struct {
+type GetChatWakeupTaskOutcomeParams struct {
 	ChatSessionID pgtype.UUID `json:"chat_session_id"`
 	TaskID        pgtype.UUID `json:"task_id"`
 }
 
-// The status of a wakeup turn, following its auto-retries: they share the
-// turn's input owner, and the newest one is the turn's current state.
-func (q *Queries) GetChatWakeupTaskStatus(ctx context.Context, arg GetChatWakeupTaskStatusParams) (string, error) {
-	row := q.db.QueryRow(ctx, getChatWakeupTaskStatus, arg.ChatSessionID, arg.TaskID)
-	var status string
-	err := row.Scan(&status)
-	return status, err
+type GetChatWakeupTaskOutcomeRow struct {
+	Status string      `json:"status"`
+	Error  pgtype.Text `json:"error"`
+}
+
+// Automatic retries share the input owner. The newest row is the outcome.
+func (q *Queries) GetChatWakeupTaskOutcome(ctx context.Context, arg GetChatWakeupTaskOutcomeParams) (GetChatWakeupTaskOutcomeRow, error) {
+	row := q.db.QueryRow(ctx, getChatWakeupTaskOutcome, arg.ChatSessionID, arg.TaskID)
+	var i GetChatWakeupTaskOutcomeRow
+	err := row.Scan(&i.Status, &i.Error)
+	return i, err
 }
 
 const listChatWakeupsForSession = `-- name: ListChatWakeupsForSession :many
