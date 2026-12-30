@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/capability"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -52,11 +54,16 @@ func checkAgentTaskCap(w http.ResponseWriter, r *http.Request, q *db.Queries, p 
 	return change, true
 }
 
-func (h *Handler) applyApprovedAgentSettings(w http.ResponseWriter, r *http.Request, tx pgx.Tx, q *db.Queries, p db.AgentConfigProposal, member db.Member, target db.Agent, settings approvedAgentSettings) {
+func (h *Handler) applyApprovedAgentSettings(w http.ResponseWriter, r *http.Request, tx pgx.Tx, q *db.Queries, p db.AgentConfigProposal, member db.Member, target db.Agent, settings approvedAgentSettings, source db.AgentTaskQueue) {
 	ctx := r.Context()
 	params := settings.UpdateAgentParams
-	if settings.clearArgs {
-		if err := h.setAgentUpdateCustomArgs(&params, target.WorkspaceID, []byte("[]")); err != nil {
+	if p.Operation.String == agentModelArgsResendOperation && !h.AgentSecrets.WritesSealed() {
+		writeError(w, http.StatusServiceUnavailable, "sealed argument storage is unavailable")
+		return
+	}
+	if settings.args != nil {
+		raw, _ := json.Marshal(*settings.args)
+		if err := h.setAgentUpdateCustomArgs(&params, target.WorkspaceID, raw, p.Operation.String == agentModelArgsResendOperation); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to prepare the agent argument update")
 			return
 		}
@@ -67,8 +74,8 @@ func (h *Handler) applyApprovedAgentSettings(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "failed to verify the agent settings update")
 		return
 	}
-	if settings.clearArgs {
-		if args, err := h.agentCustomArgs(updated); err != nil || len(args) != 0 {
+	if settings.args != nil {
+		if args, err := h.agentCustomArgs(updated); err != nil || !slices.Equal(args, *settings.args) {
 			writeError(w, http.StatusInternalServerError, "failed to verify the agent argument update")
 			return
 		}
@@ -76,6 +83,17 @@ func (h *Handler) applyApprovedAgentSettings(w http.ResponseWriter, r *http.Requ
 	receipt, err := q.RecordConfigApproval(ctx, db.RecordConfigApprovalParams{ID: p.ID, AppliedBy: member.UserID, Operation: p.Operation})
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusConflict, "agent settings proposal is no longer current")
+		return
+	}
+	var continuation *configContinuation
+	if err == nil && p.Operation.String == agentModelArgsResendOperation {
+		next, queueErr := queueConfigContinuation(ctx, q, receipt, source, "Agent settings approved",
+			"The approved agent settings were applied. Verify the current configuration before continuing the original task.")
+		continuation, err = &next, queueErr
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {
+		writeErrorCode(w, http.StatusConflict, "wakeup_capacity_exceeded", pgErr.Message+". Disable an existing wakeup and resend.")
 		return
 	}
 	if err != nil || tx.Commit(ctx) != nil {
@@ -87,14 +105,18 @@ func (h *Handler) applyApprovedAgentSettings(w http.ResponseWriter, r *http.Requ
 	}
 	h.publish(protocol.EventAgentStatus, uuidToString(p.WorkspaceID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
 		map[string]any{"agent_id": uuidToString(updated.ID)})
-	writeAgentSettingsReceipt(w, receipt)
+	writeAgentSettingsReceipt(w, receipt, continuation)
 }
 
-func writeAgentSettingsReceipt(w http.ResponseWriter, p db.AgentConfigProposal) {
+func writeAgentSettingsReceipt(w http.ResponseWriter, p db.AgentConfigProposal, continuation *configContinuation) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
+	receipt := map[string]any{
 		"id": uuidToString(p.ID), "status": p.Status, "operation": p.Operation.String,
 		"target_agent_id": uuidToString(p.TargetAgentID), "changes": json.RawMessage(p.Changes),
 		"applied_by": uuidToString(p.AppliedBy), "applied_at": p.AppliedAt.Time,
-	})
+	}
+	if continuation != nil {
+		receipt["continuation"] = continuation
+	}
+	writeJSON(w, http.StatusOK, receipt)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -20,11 +21,16 @@ type agentModelArgsChange struct {
 	Model          *string   `json:"model,omitempty"`
 	CustomArgs     *[]string `json:"custom_args,omitempty"`
 	BeforeModel    *string   `json:"before_model,omitempty"`
+	SecretArgument string    `json:"secret_argument,omitempty"`
 	BeforeArgCount *int      `json:"before_custom_arg_count,omitempty"`
 }
 
 func isAgentSettingsApproval(operation string) bool {
-	return operation == agentTaskCapOperation || operation == agentModelArgsOperation
+	return operation == agentTaskCapOperation || isAgentModelApproval(operation)
+}
+
+func isAgentModelApproval(operation string) bool {
+	return operation == agentModelArgsOperation || operation == agentModelArgsResendOperation
 }
 
 func agentModelArgsOnly(c proposedAgentConfig) bool {
@@ -83,11 +89,11 @@ func (h *Handler) readAgentApprovalCatalog(ctx context.Context, p db.AgentConfig
 
 type approvedAgentSettings struct {
 	db.UpdateAgentParams
-	clearArgs bool
+	args *[]string
 }
 
 // validateAgentSettingsApproval returns writer parameters only for the saved typed operation.
-func (h *Handler) validateAgentSettingsApproval(w http.ResponseWriter, r *http.Request, q *db.Queries, p db.AgentConfigProposal, target db.Agent, task db.AgentTaskQueue, generation string, catalog *agentApprovalCatalog) (approvedAgentSettings, bool) {
+func (h *Handler) validateAgentSettingsApproval(w http.ResponseWriter, r *http.Request, q *db.Queries, p db.AgentConfigProposal, target db.Agent, task db.AgentTaskQueue, generation string, catalog *agentApprovalCatalog, resendArgs *[]string) (approvedAgentSettings, bool) {
 	params := approvedAgentSettings{UpdateAgentParams: db.UpdateAgentParams{ID: p.TargetAgentID}}
 	if p.Operation.String == agentTaskCapOperation {
 		change, ok := checkAgentTaskCap(w, r, q, p, target, task, generation)
@@ -103,18 +109,30 @@ func (h *Handler) validateAgentSettingsApproval(w http.ResponseWriter, r *http.R
 	var change agentModelArgsChange
 	err := json.Unmarshal(p.Changes, &change)
 	c := proposedAgentConfig{Model: change.Model, CustomArgs: change.CustomArgs}
-	if err != nil || !agentModelArgsOnly(c) {
+	valid := agentModelArgsOnly(c)
+	expected := "pending"
+	if p.Operation.String == agentModelArgsResendOperation {
+		valid = change.SecretArgument == "--api-key" && change.CustomArgs == nil &&
+			(task.Status == "running" || task.Status == "dispatched")
+		c.CustomArgs = &[]string{}
+		if resendArgs != nil {
+			expected = configApprovalAwaitingCaller
+			c.CustomArgs = resendArgs
+		}
+	}
+	if err != nil || !valid {
 		writeError(w, http.StatusConflict, "invalid saved agent settings proposal")
 		return params, false
 	}
 	state, status, _ := h.validateAgentConfigProposal(r, q, target, c, catalog)
-	if status != 0 || !configApprovalCurrent(p, agentModelArgsRevision(target, state), generation) {
+	if status != 0 || p.Status != expected || !configApprovalMatches(p, agentModelArgsRevision(target, state), generation) ||
+		(resendArgs != nil && agent.ValidateCustomArgs(state.Runtime.Provider, *resendArgs) != nil) {
 		writeError(w, http.StatusConflict, "agent settings proposal is no longer current")
 		return params, false
 	}
 	if c.Model != nil {
 		params.Model = pgtype.Text{String: *c.Model, Valid: true}
 	}
-	params.clearArgs = c.CustomArgs != nil
+	params.args = c.CustomArgs
 	return params, true
 }
