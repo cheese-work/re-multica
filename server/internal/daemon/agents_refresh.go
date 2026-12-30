@@ -346,6 +346,10 @@ func (d *Daemon) refreshAgentAvailability() []string {
 	for _, name := range gained {
 		merged[name] = probed[name]
 	}
+	// A newly discovered wrapper can introduce sandboxed runs without a restart.
+	if d.environments != nil && hostCommandsRestricted(merged) {
+		d.environments.manager.BlockCommands()
+	}
 	d.agentsAvailable.Store(&merged)
 	d.logger.Info("agent CLI discovered after startup", "providers", gained)
 	return gained

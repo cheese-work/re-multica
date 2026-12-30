@@ -122,6 +122,7 @@
     "more_members_other": "+{{count}} más"
   },
   "instructions_tab": {
+    "redacted": "No tienes permiso para leer estas instrucciones.",
     "description": "El líder y cada agente miembro leen estas instrucciones cada vez que trabajan en una tarea asignada a este squad.",
     "unsaved_changes": "Cambios sin guardar",
     "save_button": "Guardar",

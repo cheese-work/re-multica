@@ -35,6 +35,8 @@ Ajouter ou supprimer une méthode, régénérer les codes de récupération et d
 
 Vous ne pouvez pas supprimer votre seule méthode. Pour ne plus l'utiliser, ouvrez le menu **Plus d'actions** à côté de **Validation en deux étapes** et choisissez **Désactiver la validation en deux étapes**. Vos clés d'accès, la configuration de votre application d'authentification et vos codes de récupération sont alors supprimés de Multica.
 
+Les alertes de sécurité apparaissent aussi dans votre boîte de réception privée, dans un seul espace de travail. Si l’adresse de connexion change, utilisez une autre méthode de vérification et ajoutez une clé d’accès à l’adresse indiquée dans les paramètres de sécurité.
+
 ## En cas de perte d'accès [#lost-access]
 
 Chaque code de récupération ne fonctionne qu'une fois. Lorsqu'il en reste peu, cliquez sur **Régénérer** pour obtenir une nouvelle série ; les anciens codes ne fonctionnent plus.
@@ -45,7 +47,7 @@ Si vous perdez toutes vos méthodes et tous vos codes de récupération, vous ne
 
 Chaque méthode n'est proposée que si le serveur peut l'utiliser. Si aucune n'est disponible, **Validation en deux étapes** n'apparaît pas dans les paramètres.
 
-- **Les clés d'accès** exigent que `MULTICA_APP_URL` soit une adresse HTTPS avec un nom de domaine ; `http://localhost` fonctionne aussi. Elles sont liées à cet hôte. Pour les partager entre plusieurs sous-domaines, définissez `MULTICA_PASSKEY_RP_ID` sur le domaine parent avant que quiconque n'ajoute une clé d'accès : le modifier plus tard rend inutilisables toutes les clés d'accès existantes.
+- **Les clés d'accès** fonctionnent sur les noms de domaine en HTTPS et sur `http://localhost`. Par défaut, elles sont liées à l'hôte de `MULTICA_APP_URL`. Vous pouvez définir `MULTICA_PASSKEY_RP_ID` sur l'hôte ou un domaine parent de l'URL de l'application ou d'une origine de confiance dans `CORS_ALLOWED_ORIGINS` (`FRONTEND_ORIGIN` si la liste est absente). Seules les origines couvertes par ce domaine peuvent utiliser les clés d'accès. Modifier ce domaine rend les clés d'accès existantes inutilisables.
 - **Les applications d'authentification** exigent `MULTICA_TWO_FACTOR_SECRET_KEY`, une clé de 32 octets encodée en base64 (`openssl rand -base64 32`). Utilisez la même clé sur tous les réplicas et conservez-la : sans elle, personne ne peut se connecter avec son application d'authentification. Les clés d'accès et les codes de récupération fonctionnent toujours.
 
 Pour désactiver la validation en deux étapes d'une personne qui a perdu l'accès, vérifiez d'abord que la demande vient bien d'elle, puis exécutez :

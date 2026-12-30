@@ -93,6 +93,7 @@
     "field_prompt": "Procédure",
     "field_subscribers": "Abonnés",
     "field_subscribers_none": "Aucun",
+    "prompt_redacted": "Vous n’avez pas l’autorisation de lire ces instructions.",
     "no_prompt": "Aucune procédure pour l'instant.",
     "copy_link": "Copier le lien",
     "link_copied": "Lien copié",

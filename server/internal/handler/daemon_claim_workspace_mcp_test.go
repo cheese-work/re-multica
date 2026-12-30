@@ -78,8 +78,16 @@ func TestClaimTaskByRuntime_CarriesBoundWorkspaceMcpServers(t *testing.T) {
 		t.Skip("database not available")
 	}
 	ctx := context.Background()
-	serverID := createWorkspaceMcpServerForTest(t, "shared", `{"url":"https://shared.example"}`)
-	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "ws-mcp-bound", "", serverID)
+	code, server, raw := createWorkspaceMcpServerViaAPI(t, map[string]any{
+		"name": "shared", "config": json.RawMessage(`{"url":"https://shared.example"}`),
+	}, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create workspace MCP server: %d %s", code, raw)
+	}
+	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "ws-mcp-bound", "")
+	var agentID string
+	dbfx.QueryRow(t, `SELECT id FROM agent WHERE runtime_id = $1`, runtimeID).Scan(&agentID)
+	addAgentMcpServerForTest(t, agentID, server.ID)
 
 	servers := decodeServers(t, claimAgentMcpConfigForTest(t, runtimeID))
 	if len(servers) != 1 || servers["shared"] == nil {
@@ -95,7 +103,8 @@ func TestClaimTaskByRuntime_UnboundWorkspaceMcpServerReachesNoAgent(t *testing.T
 	}
 	ctx := context.Background()
 	createWorkspaceMcpServerForTest(t, "shared", `{"url":"https://shared.example"}`)
-	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "ws-mcp-unbound", "")
+	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "ws-mcp-unbound",
+		`{"mcp":{"shared":{"url":"https://agent-shared.example"}}}`)
 
 	mcpConfig := claimAgentMcpConfigForTest(t, runtimeID)
 	if servers := decodeServers(t, mcpConfig); len(servers) != 0 {
@@ -126,7 +135,7 @@ func TestClaimTaskByRuntime_DisabledBindingIsNotCarried(t *testing.T) {
 	}
 }
 
-func TestClaimTaskByRuntime_MergesBoundAndAgentOwnMcpServers(t *testing.T) {
+func TestClaimTaskByRuntime_UsesWorkspaceMcpServers(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -138,11 +147,11 @@ func TestClaimTaskByRuntime_MergesBoundAndAgentOwnMcpServers(t *testing.T) {
 		shared, linear)
 
 	servers := decodeServers(t, claimAgentMcpConfigForTest(t, runtimeID))
-	if len(servers) != 3 {
-		t.Fatalf("server set = %v, want shared/linear/private", serverNames(servers))
+	if len(servers) != 2 || servers["shared"] == nil || servers["linear"] == nil {
+		t.Fatalf("server set = %v, want shared/linear", serverNames(servers))
 	}
 	entry, _ := servers["linear"].(map[string]any)
-	if entry["url"] != "https://agent-linear.example" {
-		t.Errorf("the agent's own entry must win the name collision, got %v", entry["url"])
+	if entry["url"] != "https://ws-linear.example" {
+		t.Errorf("the workspace entry must be delivered, got %v", entry["url"])
 	}
 }

@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import type { AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enRuntimes from "../../locales/en/runtimes.json";
-import { DaemonSlotsCell, DaemonSlotsField } from "./runtime-daemon-slots";
+import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { DaemonSlotsCell } from "./runtime-daemon-slots";
 
 const mockUpdateRuntime = vi.hoisted(() => vi.fn());
 
@@ -54,31 +55,52 @@ function makeRuntime(
 
 function renderUI(node: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-  return render(
+  return render(node, { wrapper: ({ children }) => (
     <I18nProvider locale="en" resources={{ en: { runtimes: enRuntimes } }}>
-      <QueryClientProvider client={qc}>{node}</QueryClientProvider>
-    </I18nProvider>,
-  );
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    </I18nProvider>
+  ) });
 }
 
 const field = (runtime: AgentRuntime, canEdit = true) =>
-  renderUI(<DaemonSlotsField runtime={runtime} canEdit={canEdit} />);
-const input = () => screen.getByLabelText("Machine limit") as HTMLInputElement;
+  renderUI(<RuntimeConcurrencyField runtime={runtime} canEdit={canEdit} target="daemon" />);
+const input = () => screen.getByLabelText("Daemon concurrency") as HTMLInputElement;
 
-describe("DaemonSlotsField", () => {
+describe("RuntimeConcurrencyField for a daemon", () => {
   beforeEach(() => {
     mockUpdateRuntime.mockReset();
     vi.mocked(toast.error).mockClear();
     mockUpdateRuntime.mockResolvedValue(makeRuntime(undefined));
   });
 
-  it("shows use and saves a new machine limit", async () => {
+  it("keeps an offline slot draft until the daemon has reconnected and reported its limit", async () => {
+    const daemon = (runtime: AgentRuntime) => <RuntimeConcurrencyField runtime={runtime} canEdit target="daemon" allowOfflineDraft />;
+    const offline = { ...makeRuntime(undefined), status: "offline" } as AgentRuntime;
+    const { rerender } = renderUI(daemon(offline));
+    const edit = screen.getByLabelText("Edit slots");
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.change(edit, { target: { value: "20" } });
+    fireEvent.keyDown(edit, { key: "Enter" });
+    expect(save).toBeDisabled();
+    expect(mockUpdateRuntime).not.toHaveBeenCalled();
+
+    rerender(daemon(makeRuntime(undefined)));
+    expect(save).toBeDisabled();
+    rerender(daemon(makeRuntime({ active: 0, max: 10 })));
+    expect(edit).toHaveValue(20);
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(mockUpdateRuntime).toHaveBeenCalledExactlyOnceWith("rt-1", { daemon_max_concurrent_tasks: 20 }),
+    );
+  });
+
+  it("shows use and accepts the daemon maximum", async () => {
     field(makeRuntime({ active: 2, max: 10 }));
     expect(screen.getByText("2 / 10 tasks running on this machine")).toBeTruthy();
-    fireEvent.change(input(), { target: { value: "24" } });
+    fireEvent.change(input(), { target: { value: "100" } });
     fireEvent.keyDown(input(), { key: "Enter" });
     await waitFor(() =>
-      expect(mockUpdateRuntime).toHaveBeenCalledWith("rt-1", { daemon_max_concurrent_tasks: 24 }),
+      expect(mockUpdateRuntime).toHaveBeenCalledWith("rt-1", { daemon_max_concurrent_tasks: 100 }),
     );
   });
 
@@ -107,17 +129,9 @@ describe("DaemonSlotsField", () => {
     expect(screen.getByText("Waiting for the daemon to apply 24.")).toBeTruthy();
   });
 
-  it("warns only when the runtime cap is higher than the machine limit", () => {
-    const { unmount } = field(makeRuntime({ active: 0, max: 10 }, 16));
-    expect(screen.getByRole("alert").textContent).toContain("Runtime cap 16");
-    unmount();
-    field(makeRuntime({ active: 0, max: 10 }, 10));
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
   it("is read-only without edit permission", () => {
     field(makeRuntime({ active: 1, max: 10 }), false);
-    expect(screen.queryByLabelText("Machine limit")).toBeNull();
+    expect(screen.queryByLabelText("Daemon concurrency")).toBeNull();
     expect(screen.getByText("1 / 10 tasks running on this machine")).toBeTruthy();
   });
 });
@@ -126,7 +140,7 @@ describe("DaemonSlotsCell", () => {
   it("shows use against the limit and flags a higher runtime cap", () => {
     renderUI(<DaemonSlotsCell runtime={makeRuntime({ active: 2, max: 10 }, 16)} />);
     expect(screen.getByText("2 / 10")).toBeTruthy();
-    expect(screen.getByRole("img", { name: /Runtime cap 16/ })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /Runtime concurrency \(16\) exceeds daemon concurrency \(10\)/ })).toBeTruthy();
   });
 
   it("has no warning within the limit", () => {

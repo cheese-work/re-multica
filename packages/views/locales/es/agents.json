@@ -422,6 +422,7 @@
     "runtime_search_placeholder": "Buscar máquinas…",
     "runtime_no_results": "No hay máquinas coincidentes",
     "runtime_group_online": "{{online}}/{{total}} en línea",
+    "host_runtime_group_online": "{{online}}/{{total}} entornos en línea",
     "duplicate_copy_suffix": " (Copia)",
     "squad_join_failed_toast": "El agente \"{{name}}\" se creó pero no pudo unirse al squad: {{error}}. Puedes añadirlo manualmente desde Miembros.",
     "instructions": {
@@ -516,6 +517,12 @@
       "not_revealed_title_other": "{{count}} variables configuradas",
       "not_revealed_empty": "No hay variables de entorno configuradas.",
       "not_revealed_hint": "Los valores permanecen enmascarados hasta que los reveles. Cada revelación y edición queda registrada en el registro de auditoría del espacio de trabajo.",
+      "reveal_rule_admins": "Los propietarios y administradores del espacio de trabajo, y el propietario de este agente, pueden ver los valores.",
+      "reveal_rule_owners": "Los propietarios del espacio y el propietario de este agente pueden ver los valores.",
+      "reveal_history_unavailable": "El historial de acceso no está disponible.",
+      "last_reveal": "Último acceso de {{name}} el {{date}}",
+      "unknown_revealer": "Miembro desconocido",
+      "no_reveals": "No hay accesos registrados.",
       "reveal_action": "Revelar y editar",
       "revealing": "Revelando…",
       "reveal_failed_toast": "No se han podido cargar los valores del entorno",
@@ -540,8 +547,8 @@
       "save_failed_toast": "No se han podido guardar los argumentos personalizados"
     },
     "mcp_config": {
-      "managed_title": "Gestionado por Multica",
-      "managed_empty": "Todavía no hay servidores MCP gestionados por Multica.",
+      "managed_title": "Servidores MCP anteriores",
+      "legacy_hint": "Para usar estos servidores en las ejecuciones, añádelos a la biblioteca del espacio de trabajo y asígnalos al agente.",
       "add_action": "Añadir MCP",
       "agent_disabled_badge": "Desactivado para el agente",
       "runtime_disabled_badge": "Desactivado en el runtime",
@@ -1230,6 +1237,7 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}} no tenía capacidad. La ejecución se trasladó a {{to}}.",
     "link": "Ver cronología",
     "open_issue": "Abrir {{issue}}",
     "this_run": "Esta ejecución",
@@ -1242,7 +1250,7 @@
     "now": "Ahora",
     "handoff": "Relevo a las {{time}}",
     "no_note": "{{name}} no dejó ninguna nota.",
-    "empty": "Esta ejecución no usó skills, herramientas ni plugins.",
+    "empty": "No hay uso de skills, herramientas ni plugins que mostrar.",
     "not_started": "Esta ejecución aún no ha empezado",
     "not_found": "Ejecución no encontrada",
     "not_found_hint": "Puede que ya no exista o que no tengas acceso a su tarea.",
@@ -1253,6 +1261,8 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "runtime_order": {
+    "move_up": "Subir {{name}}",
+    "move_down": "Bajar {{name}}",
     "place": {
       "moved": "Se movió aquí desde {{from}}.",
       "next": "Siguiente respaldo: {{name}}",

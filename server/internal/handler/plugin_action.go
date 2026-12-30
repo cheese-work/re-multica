@@ -155,7 +155,7 @@ func (h *Handler) pluginSessionCaller(w http.ResponseWriter, r *http.Request, sc
 // requirePluginActionMember checks the workspace role of a direct caller or
 // the member a callback acts for. Installation and resource scopes are separate.
 func requirePluginActionMember(w http.ResponseWriter, r *http.Request, member db.Member) bool {
-	if capability.Can(member.Role, capability.PluginActionRead, capability.Resource{Visible: true, Listed: true}) {
+	if capability.Can(member.Role, capability.PluginActionUse, capability.Resource{Visible: true, Listed: true}) {
 		return true
 	}
 	publicapiv1.WriteProblem(w, r, http.StatusForbidden, "guest_not_allowed", "guests cannot use Plugins")
@@ -548,6 +548,17 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// App-level task scopes stand on their own. Delegated reads also require
+	// the member's workspace rights.
+	access := taskRunAccess{transcript: true, output: true}
+	if actor.isMember() {
+		access = taskRunAccessForRole(actor.Member.Role)
+	}
+	if !access.transcript {
+		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "forbidden", "run transcript access denied")
+		return
+	}
+
 	var messages []db.TaskMessage
 	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
 		sinceSeq, parseErr := strconv.Atoi(sinceStr)
@@ -586,7 +597,11 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		if !includeThinking && m.Type == "thinking" {
 			continue
 		}
-		resp = append(resp, audience.payloadFor("", taskMessageToPayload(m, taskID, issueID)))
+		payload := audience.payloadFor("", taskMessageToPayload(m, taskID, issueID))
+		if !access.output {
+			payload = payload.WithoutToolDetails()
+		}
+		resp = append(resp, payload)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": resp})
 }
@@ -746,7 +761,6 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var parentID pgtype.UUID
-	var rootComment *db.Comment
 	if req.ParentID != nil && *req.ParentID != "" {
 		parsed, err := util.ParseUUID(*req.ParentID)
 		if err != nil {
@@ -759,7 +773,6 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		parentID = parsed
-		rootComment = &parent
 	}
 
 	// Authorship follows the actor, and the actor was decided by how the caller
@@ -810,9 +823,7 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
 		"issue_status":        issue.Status,
 	})
-	if rootComment != nil {
-		h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(caller.WorkspaceID), authorType, uuidToString(authorID), pgtype.UUID{})
-	}
+	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), comment, uuidToString(caller.WorkspaceID), authorType, uuidToString(authorID), pgtype.UUID{})
 
 	writeJSON(w, http.StatusCreated, publicPluginComment(comment))
 }

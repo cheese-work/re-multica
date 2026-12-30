@@ -81,7 +81,7 @@ WITH RECURSIVE root_of AS (
     -- Walk up from the target to its thread root.
     SELECT c.id, c.parent_id
     FROM comment c
-    WHERE c.id = $1 AND c.issue_id = $2 AND c.workspace_id = $3
+    WHERE c.id = $1 AND c.issue_id = $3 AND c.workspace_id = $4
     UNION ALL
     SELECT p.id, p.parent_id
     FROM comment p
@@ -100,7 +100,7 @@ descendants AS (
     SELECT c.id
     FROM comment c
     JOIN descendants d ON c.parent_id = d.id
-    WHERE c.issue_id = $2 AND c.workspace_id = $3
+    WHERE c.issue_id = $3 AND c.workspace_id = $4
 )
 UPDATE comment SET
     resolved_at = NULL,
@@ -110,14 +110,20 @@ UPDATE comment SET
     updated_at = now()
 WHERE comment.id IN (SELECT id FROM descendants)
   AND comment.id <> $1
+  -- A manual resolution made after a reply must survive its post-commit
+  -- cleanup. Done may have locked the issue before the reply was inserted.
+  AND ($2::timestamptz IS NULL
+       OR comment.resolved_at <= $2::timestamptz
+       OR comment.resolved_by_type = 'system')
   AND comment.resolved_at IS NOT NULL
 RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
 `
 
 type ClearOtherThreadResolutionsParams struct {
-	TargetID    pgtype.UUID `json:"target_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TargetID       pgtype.UUID        `json:"target_id"`
+	ReplyCreatedAt pgtype.Timestamptz `json:"reply_created_at"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
 }
 
 // Single-resolution invariant: a thread has at most one resolved comment.
@@ -131,7 +137,12 @@ type ClearOtherThreadResolutionsParams struct {
 // consumers replace a single comment in place and would otherwise keep
 // displaying the stale resolution.
 func (q *Queries) ClearOtherThreadResolutions(ctx context.Context, arg ClearOtherThreadResolutionsParams) ([]Comment, error) {
-	rows, err := q.db.Query(ctx, clearOtherThreadResolutions, arg.TargetID, arg.IssueID, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, clearOtherThreadResolutions,
+		arg.TargetID,
+		arg.ReplyCreatedAt,
+		arg.IssueID,
+		arg.WorkspaceID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -270,14 +281,27 @@ WITH touched_issue AS (
         revision = revision + 1,
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     WHERE issue.id = $1 AND issue.workspace_id = $2
-    RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at
-), inserted_comment AS (
-    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, reply_actions, id)
-    SELECT ti.id, ti.workspace_id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid[], $14::jsonb, $15::jsonb, $16::jsonb, COALESCE($17::uuid, gen_random_uuid())
+    RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at, issue.status
+), question_state AS (
+    SELECT ti.id, ti.workspace_id,
+           CASE WHEN $3::jsonb IS NOT NULL
+                THEN issue_effective_status(ti.workspace_id, ti.status) IN ('done', 'cancelled')
+                ELSE false END AS closed_by_issue
     FROM touched_issue ti
-    WHERE $7::uuid IS NULL OR EXISTS (
+), inserted_comment AS (
+    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, reply_actions, id, question_answered_at)
+    SELECT ti.id, ti.workspace_id, $4, $5, $6, $7,
+           $8, $9, $10, $11,
+           $12, $13, $14::uuid[],
+           CASE WHEN ti.closed_by_issue THEN $3::jsonb || '{"closed_by_issue":true}'::jsonb
+                ELSE $3::jsonb END,
+           $15::jsonb, $16::jsonb,
+           COALESCE($17::uuid, gen_random_uuid()),
+           CASE WHEN ti.closed_by_issue THEN now() END
+    FROM question_state ti
+    WHERE $8::uuid IS NULL OR EXISTS (
         SELECT 1 FROM comment parent
-        WHERE parent.id = $7 AND parent.workspace_id = ti.workspace_id
+        WHERE parent.id = $8 AND parent.workspace_id = ti.workspace_id
         FOR KEY SHARE
     )
     RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
@@ -292,6 +316,7 @@ JOIN touched_issue ON touched_issue.id = inserted_comment.issue_id
 type CreateCommentParams struct {
 	IssueID            pgtype.UUID   `json:"issue_id"`
 	WorkspaceID        pgtype.UUID   `json:"workspace_id"`
+	Question           []byte        `json:"question"`
 	AuthorType         string        `json:"author_type"`
 	AuthorID           pgtype.UUID   `json:"author_id"`
 	Content            string        `json:"content"`
@@ -303,7 +328,6 @@ type CreateCommentParams struct {
 	ActorSource        pgtype.Text   `json:"actor_source"`
 	ActorSourceLabel   pgtype.Text   `json:"actor_source_label"`
 	SuppressedAgentIds []pgtype.UUID `json:"suppressed_agent_ids"`
-	Question           []byte        `json:"question"`
 	QuestionAnswer     []byte        `json:"question_answer"`
 	ReplyActions       []byte        `json:"reply_actions"`
 	ID                 pgtype.UUID   `json:"id"`
@@ -379,6 +403,7 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 	row := q.db.QueryRow(ctx, createComment,
 		arg.IssueID,
 		arg.WorkspaceID,
+		arg.Question,
 		arg.AuthorType,
 		arg.AuthorID,
 		arg.Content,
@@ -390,7 +415,6 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 		arg.ActorSource,
 		arg.ActorSourceLabel,
 		arg.SuppressedAgentIds,
-		arg.Question,
 		arg.QuestionAnswer,
 		arg.ReplyActions,
 		arg.ID,
@@ -3113,27 +3137,36 @@ func (q *Queries) PinComment(ctx context.Context, arg PinCommentParams) (Comment
 }
 
 const reopenCommentQuestion = `-- name: ReopenCommentQuestion :many
+WITH owner AS (
+    SELECT issue_effective_status(workspace_id, status) IN ('done', 'cancelled') AS closed
+    FROM issue
+    WHERE id = $1 AND workspace_id = $2
+)
 UPDATE comment
-SET question_answered_at = NULL,
+SET question_answered_at = CASE WHEN owner.closed THEN now() END,
     question_answer_comment_id = NULL,
+    question = CASE WHEN owner.closed THEN question || '{"closed_by_issue":true}'::jsonb ELSE question END,
     revision = revision + 1,
     updated_at = now()
-WHERE workspace_id = $1
-  AND question_answer_comment_id = $2
+FROM owner
+WHERE comment.issue_id = $1
+  AND comment.workspace_id = $2
+  AND question_answer_comment_id = $3
   AND deleted_at IS NULL
-RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
+RETURNING comment.id, comment.issue_id, comment.author_type, comment.author_id, comment.content, comment.type, comment.created_at, comment.updated_at, comment.parent_id, comment.workspace_id, comment.resolved_at, comment.resolved_by_type, comment.resolved_by_id, comment.source_task_id, comment.quick_action_id, comment.via_plugin_id, comment.revision, comment.recovery_settled_at, comment.deleted_at, comment.suppressed_agent_ids, comment.pinned_at, comment.pinned_by_type, comment.pinned_by_id, comment.actor_source, comment.actor_source_label, comment.question, comment.question_answer, comment.question_answered_at, comment.question_answer_comment_id, comment.reply_actions
 `
 
 type ReopenCommentQuestionParams struct {
+	IssueID         pgtype.UUID `json:"issue_id"`
 	WorkspaceID     pgtype.UUID `json:"workspace_id"`
 	AnswerCommentID pgtype.UUID `json:"answer_comment_id"`
 }
 
-// Opens an agent question again after its accepted answer was deleted: the
-// answer's follow-up run is cancelled with it, so the question must take a
-// new answer instead of staying closed with nothing acting on it.
+// Clears a deleted answer under the issue lock held by the delete transaction.
+// A terminal issue keeps the card system-closed so reopening the issue can
+// restore it through the ordinary issue-question lifecycle.
 func (q *Queries) ReopenCommentQuestion(ctx context.Context, arg ReopenCommentQuestionParams) ([]Comment, error) {
-	rows, err := q.db.Query(ctx, reopenCommentQuestion, arg.WorkspaceID, arg.AnswerCommentID)
+	rows, err := q.db.Query(ctx, reopenCommentQuestion, arg.IssueID, arg.WorkspaceID, arg.AnswerCommentID)
 	if err != nil {
 		return nil, err
 	}

@@ -80,6 +80,9 @@ import type {
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RedeemTelegramBindingTokenResponse,
+  DiscordInstallation,
+  ListDiscordInstallationsResponse,
+  RedeemDiscordBindingTokenResponse,
   GitHubConnectResponse,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
@@ -1161,6 +1164,7 @@ export interface AppConfigResponse {
   cdn_signed?: boolean;
   allow_signup: boolean;
   google_client_id?: string;
+  support_email?: string;
   /** Whether this deployment explicitly opts in to RFC 1918 IPv4 CLI callbacks
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
@@ -1604,6 +1608,7 @@ export const AppConfigSchema = z.object({
   cdn_signed: BooleanWithDefaultSchema(false),
   allow_signup: BooleanWithDefaultSchema(true),
   google_client_id: OptionalStringSchema,
+  support_email: OptionalStringSchema,
   allow_private_cli_callback: BooleanWithDefaultSchema(false).optional(),
   posthog_key: OptionalStringSchema,
   posthog_host: OptionalStringSchema,
@@ -2907,6 +2912,7 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  capacity_spill_from_runtime_id: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
   reassigned_to_task_id: z.string().optional().catch(undefined),
@@ -3461,6 +3467,7 @@ export const SquadSchema = z.object({
   name: z.string(),
   description: z.string().default(""),
   instructions: z.string().default(""),
+  instructions_redacted: z.boolean().default(false),
   system_key: z.string().optional(),
   system_instructions: z.string().optional(),
   avatar_url: z.string().nullable().optional().transform((v) => v ?? null),
@@ -3722,6 +3729,7 @@ const AutopilotListItemSchema = z.object({
   status: z.string(),
   execution_mode: z.string(),
   issue_title_template: z.string().nullable().optional(),
+  setup_redacted: z.boolean().default(false),
   created_by_type: z.string(),
   created_by_id: z.string(),
   last_run_at: z.string().nullable().optional(),
@@ -3998,6 +4006,7 @@ export const TwoFactorStatusSchema = z
     totp_enabled: z.boolean().optional(),
     totp_enabled_at: z.string().nullable().optional(),
     passkeys_available: z.boolean().catch(false).default(false),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     // One unreadable passkey leaves the list empty rather than partly shown:
     // which methods remain decides what may be removed.
     passkeys: z.array(TwoFactorPasskeySchema).catch([]).default([]),
@@ -4095,6 +4104,7 @@ const TwoFactorRequiredBodySchema = z
     // than none. An empty or unknown-only list is kept as sent: the server
     // did say what it accepts, and this client cannot provide it.
     methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     expires_in: z.number().positive().nullable().catch(null),
   })
   .loose();
@@ -4107,8 +4117,11 @@ const TwoFactorRequiredBodySchema = z
 export function parseTwoFactorRequired(body: unknown): TwoFactorChallenge | null {
   const result = TwoFactorRequiredBodySchema.safeParse(body);
   if (!result.success) return null;
-  const { challenge, methods, expires_in } = result.data;
-  return { challenge, methods, expiresIn: expires_in };
+  const { challenge, methods, expires_in, passkey_replacement_host } = result.data;
+  return {
+    challenge, methods, expiresIn: expires_in,
+    ...(passkey_replacement_host ? { passkeyReplacementHost: passkey_replacement_host } : {}),
+  };
 }
 
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).
@@ -5737,6 +5750,55 @@ export const EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE: RedeemTelegramBinding
   telegram_user_id: "",
 };
 
+export const DiscordInstallationSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  agent_id: z.string().default(""),
+  bot_id: z.string().default(""),
+  bot_username: z.string().default(""),
+  installer_user_id: z.string().default(""),
+  status: z.string().default("revoked"),
+  installed_at: z.string().default(""),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+}).loose();
+
+export const EMPTY_DISCORD_INSTALLATION: DiscordInstallation = {
+  id: "",
+  workspace_id: "",
+  agent_id: "",
+  bot_id: "",
+  bot_username: "",
+  installer_user_id: "",
+  status: "revoked",
+  installed_at: "",
+  created_at: "",
+  updated_at: "",
+};
+
+export const ListDiscordInstallationsResponseSchema = z.object({
+  installations: z.array(DiscordInstallationSchema).default([]),
+  configured: z.boolean().default(false),
+  install_supported: z.boolean().optional(),
+}).loose();
+
+export const EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE: ListDiscordInstallationsResponse = {
+  installations: [],
+  configured: false,
+};
+
+export const RedeemDiscordBindingTokenResponseSchema = z.object({
+  workspace_id: z.string().default(""),
+  installation_id: z.string().default(""),
+  discord_user_id: z.string().default(""),
+}).loose();
+
+export const EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE: RedeemDiscordBindingTokenResponse = {
+  workspace_id: "",
+  installation_id: "",
+  discord_user_id: "",
+};
+
 // Skills. Introduced for `POST /api/skills/:id/refresh` (update a skill from
 // its imported source). `config` stays a loose record: the server owns the
 // `origin` provenance shape and may extend it freely.
@@ -5790,6 +5852,33 @@ export const SkillSchema = SkillSummarySchema.extend({
   content: z.string().optional().default(""),
   files: z.array(SkillFileSchema).optional().default([]),
 }).loose();
+
+export const SkillWriteReceiptSchema = z.strictObject({
+  id: z.string().min(1),
+  revision: z.number().int().positive(),
+});
+export type SkillWriteReceipt = z.infer<typeof SkillWriteReceiptSchema>;
+
+export const RuntimeLocalSkillImportRequestSchema = z.object({
+  id: z.string().min(1),
+  runtime_id: z.string(),
+  skill_key: z.string(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  action: z.literal("overwrite").optional().catch(undefined),
+  target_skill_id: z.string().optional(),
+  supports_conflict: z.boolean().optional(),
+  status: z.enum(["pending", "running", "completed", "conflict", "failed", "timeout"]).catch("failed"),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
+  conflict: z.object({
+    existing_skill_id: z.string().min(1),
+    existing_created_by: z.string().optional(),
+    can_overwrite: z.boolean(),
+  }).optional(),
+  error: z.string().optional(),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+});
 
 export const EMPTY_SKILL: Skill = {
   ...EMPTY_SKILL_SUMMARY,
@@ -5870,7 +5959,7 @@ export const SkillImportExistingSkillSchema = z.object({
 export const SkillImportResultSchema = z.object({
   status: z.string().default("failed"),
   reason: z.string().optional().default(""),
-  skill: SkillSchema.optional(),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
   existing_skill: SkillImportExistingSkillSchema.optional(),
 }).loose();
 
@@ -6452,6 +6541,18 @@ export const WorkspaceListItemSchema = z.object({
     create_token: z.boolean().optional().catch(undefined),
   }).optional().catch(undefined),
 }).loose();
+
+export const WorkspaceStopSchema = z.object({
+  stopped: z.boolean(),
+  revision: z.number().int().nonnegative(),
+  runs: z.array(z.object({
+    id: z.string(),
+    title: z.string(),
+    agent: z.string(),
+  })),
+});
+
+export type WorkspaceStopStatus = z.infer<typeof WorkspaceStopSchema>;
 
 export const WorkspacePinnedSchema = z.object({
   pinned_at: z.iso.datetime({ offset: true }).nullable().catch(null),

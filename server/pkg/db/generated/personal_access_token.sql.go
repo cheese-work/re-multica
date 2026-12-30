@@ -11,10 +11,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const changePersonalAccessTokenWorkspaceLimit = `-- name: ChangePersonalAccessTokenWorkspaceLimit :many
+UPDATE personal_access_token
+SET workspace_id = CASE WHEN $1::boolean THEN NULL ELSE $2::uuid END,
+    workspace_limit_undoable = NOT $1
+WHERE personal_access_token.user_id = $3
+  AND personal_access_token.id = ANY($4::uuid[])
+  AND NOT revoked
+  AND CASE WHEN $1
+      THEN workspace_limit_undoable AND personal_access_token.workspace_id = $2
+      ELSE personal_access_token.workspace_id IS NULL END
+RETURNING token_hash
+`
+
+type ChangePersonalAccessTokenWorkspaceLimitParams struct {
+	Undo            bool          `json:"undo"`
+	TargetWorkspace pgtype.UUID   `json:"target_workspace"`
+	OwnerID         pgtype.UUID   `json:"owner_id"`
+	TokenIds        []pgtype.UUID `json:"token_ids"`
+}
+
+func (q *Queries) ChangePersonalAccessTokenWorkspaceLimit(ctx context.Context, arg ChangePersonalAccessTokenWorkspaceLimitParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, changePersonalAccessTokenWorkspaceLimit,
+		arg.Undo,
+		arg.TargetWorkspace,
+		arg.OwnerID,
+		arg.TokenIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var token_hash string
+		if err := rows.Scan(&token_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, token_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createPersonalAccessToken = `-- name: CreatePersonalAccessToken :one
 INSERT INTO personal_access_token (user_id, name, token_hash, token_prefix, expires_at, scopes, workspace_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id
+RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable
 `
 
 type CreatePersonalAccessTokenParams struct {
@@ -50,6 +95,7 @@ func (q *Queries) CreatePersonalAccessToken(ctx context.Context, arg CreatePerso
 		&i.CreatedAt,
 		&i.Scopes,
 		&i.WorkspaceID,
+		&i.WorkspaceLimitUndoable,
 	)
 	return i, err
 }
@@ -90,7 +136,7 @@ func (q *Queries) ExtendPersonalAccessTokenExpiry(ctx context.Context, arg Exten
 }
 
 const getPersonalAccessTokenByHash = `-- name: GetPersonalAccessTokenByHash :one
-SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id FROM personal_access_token
+SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable FROM personal_access_token
 WHERE token_hash = $1
   AND revoked = FALSE
   AND (expires_at IS NULL OR expires_at > now())
@@ -111,12 +157,13 @@ func (q *Queries) GetPersonalAccessTokenByHash(ctx context.Context, tokenHash st
 		&i.CreatedAt,
 		&i.Scopes,
 		&i.WorkspaceID,
+		&i.WorkspaceLimitUndoable,
 	)
 	return i, err
 }
 
 const listPersonalAccessTokensByUser = `-- name: ListPersonalAccessTokensByUser :many
-SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id FROM personal_access_token
+SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable FROM personal_access_token
 WHERE user_id = $1
   AND revoked = FALSE
 ORDER BY created_at DESC
@@ -143,6 +190,7 @@ func (q *Queries) ListPersonalAccessTokensByUser(ctx context.Context, userID pgt
 			&i.CreatedAt,
 			&i.Scopes,
 			&i.WorkspaceID,
+			&i.WorkspaceLimitUndoable,
 		); err != nil {
 			return nil, err
 		}
@@ -177,6 +225,7 @@ const updatePersonalAccessTokenLastUsed = `-- name: UpdatePersonalAccessTokenLas
 UPDATE personal_access_token
 SET last_used_at = now()
 WHERE id = $1
+  AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
 `
 
 func (q *Queries) UpdatePersonalAccessTokenLastUsed(ctx context.Context, id pgtype.UUID) error {

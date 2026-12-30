@@ -14,22 +14,25 @@ var graphQLToken = regexp.MustCompile(`"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\r\
 
 // graphQLQueryRepoURL returns the one repository a `gh api graphql` query names
 // through repository(owner:, name:), with literals or -f/-F variables. It
-// returns "" when unsure: no repository, several, one it cannot resolve, or a
-// document that writes.
-func graphQLQueryRepoURL(args []string) string {
+// reports readOnly for inline queries even when it cannot resolve a repository.
+func graphQLQueryRepoURL(args []string) (repo string, readOnly bool) {
 	fields, ok := ghGraphQLFields(args)
 	if !ok {
-		return ""
+		return "", false
 	}
 	var tokens []string
 	for _, t := range graphQLToken.FindAllString(fields["query"], -1) {
 		switch {
 		case t == "mutation" || t == "subscription":
 			// Writes keep the credential they get today.
-			return ""
+			return "", false
 		case !strings.HasPrefix(t, "#"):
 			tokens = append(tokens, t)
 		}
+	}
+
+	if len(tokens) == 0 || (tokens[0] != "query" && tokens[0] != "{" && tokens[0] != "fragment") {
+		return "", false
 	}
 
 	found := ""
@@ -49,15 +52,15 @@ func graphQLQueryRepoURL(args []string) string {
 		}
 		owner, name := repoArgs["owner"], repoArgs["name"]
 		if !isSafeGitHubSlug(owner) || !isSafeGitHubSlug(name) {
-			return ""
+			return "", true
 		}
 		repo := normalizeGHRepoSpec(owner + "/" + name)
 		if repo == "" || (found != "" && repo != found) {
-			return ""
+			return "", true
 		}
 		found = repo
 	}
-	return found
+	return found, true
 }
 
 // ghGraphQLFields returns the -f/-F fields of a `gh api graphql` call.
@@ -88,6 +91,9 @@ func ghGraphQLFields(args []string) (map[string]string, bool) {
 		switch flag {
 		case "-f", "--raw-field", "-F", "--field":
 			key, val, _ := strings.Cut(value, "=")
+			if _, seen := fields[key]; seen && !strings.HasSuffix(key, "[]") {
+				return nil, false
+			}
 			fields[key] = val
 		}
 	}
@@ -104,6 +110,7 @@ func requestGHProxyAuth(daemonPort, taskToken string, info ghInvocationInfo) (gh
 		return requestDaemonGHAuth(daemonPort, taskToken, ghProxyAuthRequest{
 			RepoURL:       repoURL,
 			OperationKind: info.OperationKind,
+			ReadBucket:    info.ReadBucket,
 		})
 	}
 	if len(info.ReviewThreadIDs) > 0 {
@@ -116,7 +123,7 @@ func requestGHProxyAuth(daemonPort, taskToken string, info ghInvocationInfo) (gh
 		}
 	}
 	if info.QueryRepoURL != "" && info.QueryRepoURL != info.RepoURL {
-		if resp, err := request(info.QueryRepoURL); err == nil && resp.Mode == "bot" {
+		if resp, err := request(info.QueryRepoURL); err == nil && (resp.Mode == "bot" || resp.deferred) {
 			return resp, nil
 		}
 	}

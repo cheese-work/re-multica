@@ -79,7 +79,12 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	if _, err := exec.LookPath(execPath); err != nil {
 		return nil, fmt.Errorf("claude executable not found at %q: %w", execPath, err)
 	}
-	if opts.ClaudeSettingsPath != "" {
+	if opts.ManagedClaude != nil {
+		opts.MaxTurns = managedClaudeMaxTurns(opts.ExtraArgs, opts.MaxTurns)
+		opts.MaxTurns = managedClaudeMaxTurns(opts.CustomArgs, opts.MaxTurns)
+		opts.ExtraArgs, opts.CustomArgs = nil, nil
+	}
+	if opts.ManagedClaude == nil && opts.ClaudeSettingsPath != "" {
 		// Before the warm fingerprint hashes the file: it must hold the agent's
 		// own settings, since buildClaudeArgs drops their --settings flags. A
 		// failed merge would launch without them, so refuse the launch.
@@ -94,7 +99,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// Getting a process is the only step that depends on the warm pool. A
 	// pooled spawn must outlive runCtx so it can be parked after the turn; a
 	// one-shot spawn is bound to it.
-	pooled := b.cfg.WarmPool != nil
+	pooled := b.cfg.WarmPool != nil && opts.ManagedClaude == nil
 	var proc *claudeProcess
 	var fingerprint string
 	if pooled {
@@ -1903,7 +1908,9 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		// clarification belongs in an issue comment instead.
 		"--disallowedTools", "AskUserQuestion",
 	}
-	if hasManagedMcpConfig(opts.McpConfig) && !opts.ClaudeMcpOverlayOnly {
+	if opts.ManagedClaude != nil {
+		args = append(args, "--setting-sources", "user", "--strict-mcp-config")
+	} else if hasManagedMcpConfig(opts.McpConfig) && !opts.ClaudeMcpOverlayOnly {
 		// A saved config is authoritative, including an explicitly empty object.
 		args = append(args, "--strict-mcp-config")
 	}

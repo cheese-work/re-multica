@@ -89,7 +89,7 @@ func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
 // built binary the same way.
 func TestCIWaitHookBuiltBinary(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // no login hook scripts or config
-	dir, _, stage := secretRepo(t)
+	dir, git, stage := secretRepo(t)
 	stage(syntheticToken())
 	bin := filepath.Join(t.TempDir(), "multica")
 	if runtime.GOOS == "windows" {
@@ -167,6 +167,14 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 				t.Fatal("generated payload skipped shell flag group")
 			}
 
+			if runtime.GOOS != "windows" {
+				appScopeFixture(t)
+				git("config", "remote.origin.pushurl", "https://github.com/acme/xy001-prod-two.git")
+				if scoped := run(t.TempDir(), "git push origin HEAD"); !strings.Contains(scoped, "xy001-prod-two is outside the approved app scope") {
+					t.Fatalf("generated hook did not refuse excluded app push: %s", scoped)
+				}
+			}
+
 			out := run(t.TempDir(), "git commit -qm generated")
 			if !strings.Contains(out, "github-token") || strings.Contains(out, syntheticToken()) {
 				t.Fatal("generated payload did not invoke embedded scanner")
@@ -207,4 +215,19 @@ func TestCIWaitHookEnvDump(t *testing.T) {
 	}
 	assertEnvDump("podman inspect backend | cut -d= -f1", true)
 	assertEnvDump("podman inspect --format '{{.State.Status}}' backend", false)
+}
+
+// The hook hands the command's working directory to the simbox guard (RC-971).
+func TestCIWaitHookSimboxCheckout(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	for name, deny := range map[string]bool{"simbox": runtime.GOOS == "linux", "unrelated": false} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[project]\nname = \""+name+"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": "uv sync"}})
+		if out := runCIWaitHook(t, string(data)); strings.Contains(out, `"permissionDecision":"deny"`) != deny {
+			t.Errorf("hook answered %q in a %s checkout, want deny %v", out, name, deny)
+		}
+	}
 }

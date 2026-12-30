@@ -294,7 +294,7 @@ refuse_managed() {
 }
 
 add_to_path() {
-  local dir="$1" rc line
+  local dir="$1" rc line prepend
   case "${SHELL:-}" in
     */zsh) rc="$HOME/.zshrc" ;;
     */bash)
@@ -303,8 +303,12 @@ add_to_path() {
       ;;
     *) rc="" ;;
   esac
-  line="$(printf 'export PATH=%q:$PATH' "$dir")"
-  if [ -n "$rc" ] && ! grep -Fqx "$line" "$rc" 2>/dev/null; then
+  prepend="$(printf 'export PATH=%q:$PATH' "$dir")"
+  line="$prepend"
+  if [ "${2:-}" = append ]; then
+    line="$(printf 'export PATH=$PATH:%q' "$dir")"
+  fi
+  if [ -n "$rc" ] && ! grep -Fqx -e "$line" -e "$prepend" "$rc" 2>/dev/null; then
     { printf '\n# Added by Multica installer\n%s\n' "$line" >>"$rc"; } 2>/dev/null || true
   fi
   warn "To use the installed CLI in this terminal, run: $line"
@@ -404,6 +408,55 @@ install_cli() {
     printf '%s\n' "$bin_dir" >&3
   fi
 }
+
+# Keep this list aligned with scripts/agent-cli-command-names.txt. This script
+# also runs straight from curl, without access to the rest of the checkout.
+offer_agent_cli() (
+  local agent choice url shell login
+  for agent in agy amp claude codebuddy codearts codex copilot cursor-agent deveco \
+    devin dim droid dsh grok hermes kimi kiro-cli mcode muse omp openclaw \
+    opencode pi qodercli qoderclicn qwen qwenpaw reasonix traecli zeroclaw zcode; do
+    if command_exists "$agent"; then
+      return 0
+    fi
+  done
+
+  if [ -z "${CI:-}" ] && { [ -t 1 ] || [ -t 2 ]; } &&
+    { exec 4<>/dev/tty; } 2>/dev/null; then
+    printf '\nInstall an agent CLI?\n  1) Claude Code\n  2) Codex\n  Enter to skip [default]: ' >&4
+    IFS= read -r choice <&4 || choice=''
+  else
+    choice=''
+  fi
+
+  case "$choice" in
+    1) agent=claude url=https://claude.ai/install.sh shell=bash login=claude ;;
+    2) agent=codex url=https://chatgpt.com/codex/install.sh shell=sh login='codex login' ;;
+    *) agent='' ;;
+  esac
+
+  if [ -n "$agent" ]; then
+    # Release output (fd 3 in --print-bin-dir mode) is private to Multica.
+    # Both official installers put their CLI in the user's .local/bin.
+    if (curl -fsSL "$url" | CODEX_INSTALL_DIR="$HOME/.local/bin" "$shell") 3>&- >&4 2>&4 &&
+      [ -x "$HOME/.local/bin/$agent" ]; then
+      if [ "$agent" = claude ]; then
+        # Keep the Multica binary selected by the installer ahead of this directory.
+        add_to_path "$HOME/.local/bin" append
+      elif [ -z "${1:-}" ] && ! command_exists "$agent"; then
+        warn 'If needed in this terminal, run: export PATH="$HOME/.local/bin:$PATH"'
+      fi
+      info "Run '$login' to sign in. After Multica setup, run 'multica daemon start'."
+      return 0
+    fi
+    warn "Could not install $agent. The Multica CLI is ready."
+  fi
+
+  printf '\nInstall and sign in to an agent CLI before starting the Multica daemon:\n' >&2
+  printf '  Claude Code: https://code.claude.com/docs/en/setup\n' >&2
+  printf '  Codex: https://github.com/openai/codex#quickstart\n' >&2
+  printf "  After Multica setup, run 'multica daemon start'.\n" >&2
+)
 
 # ---------------------------------------------------------------------------
 # Docker check
@@ -537,6 +590,7 @@ run_default() (
 
   detect_os
   install_cli "$@"
+  offer_agent_cli "${1:-}"
 
   printf "\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
@@ -567,6 +621,7 @@ run_with_server() {
   check_docker
   setup_server
   install_cli
+  offer_agent_cli
 
   printf "\n"
   if [ "$SELFHOST_BACKEND_READY" = true ]; then

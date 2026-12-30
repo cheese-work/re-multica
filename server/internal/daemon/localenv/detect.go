@@ -125,9 +125,16 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		task  Task
 		owner string
 	}
+	// Probes dial localhost by port, so a non-web listener can be reached
+	// through another candidate with the same port on a different address.
+	noProbePorts := make(map[int]bool)
 	var candidates []candidate
 	for _, l := range listeners {
-		if l.Cwd == "" || d.ignore[strings.ToLower(l.Command)] {
+		command := strings.ToLower(l.Command)
+		if command == "adb" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
+			noProbePorts[l.Port] = true
+		}
+		if l.Cwd == "" || d.ignore[command] {
 			continue
 		}
 		task, ok := resolve(l.Cwd)
@@ -143,7 +150,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	procs := d.processes(ctx, pids)
 	var servers [][2]int
 	for _, c := range candidates {
-		if c.owner == "" && !procs[c.PID].debugs(c.Port) {
+		if c.owner == "" && !noProbePorts[c.Port] && !procs[c.PID].debugs(c.Port) {
 			servers = append(servers, [2]int{c.PID, c.Port})
 		}
 	}
@@ -172,7 +179,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		// A process that may yet be an app is probed like one, so its debug
 		// port is not offered as a link while it starts.
 		debug := proc.debugs(c.Port) || web[[2]int{c.PID, c.Port}] == webDevTools ||
-			((proc.App != "" || proc.Unsettled) && d.speaksCDP(ctx, c.PID, c.Port))
+			(!noProbePorts[c.Port] && (proc.App != "" || proc.Unsettled) && d.speaksCDP(ctx, c.PID, c.Port))
 		if proc.App != "" {
 			key := detectedAppKey(c.task.RootDir, proc)
 			if _, dup := found[key]; !dup {

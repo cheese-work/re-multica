@@ -9,7 +9,7 @@ description: このフォークがアップストリームの Multica に追加�
 
 ## マシンのタスク上限 [#machine-task-limit]
 
-再起動せずにマシン全体の上限を変更するには、そのマシンで `multica daemon concurrency <N>` を実行するか、任意の場所から `multica runtime daemon-concurrency <runtime-id> <N>` を実行します。次回起動時は、フラグや環境変数の指定が引き続き優先されます。Web アプリでは、ランタイム一覧に各マシンの実行中タスク数とこの上限が表示され、ランタイムの所有者のみがランタイムのページの **同時実行数** で変更できます（ワークスペース管理者は不可）。
+再起動せずにマシン全体の上限を変更するには、そのマシンで `multica daemon concurrency <N>` を実行するか、任意の場所から `multica runtime daemon-concurrency <runtime-id> <N>` を実行します。次回起動時は、フラグや環境変数の指定が引き続き優先されます。Web アプリでは、ランタイム一覧に各マシンの実行中タスク数とこの上限が表示され、ランタイムの所有者のみがマシンページのプロパティパネルの **デーモンの同時実行数** で変更できます（ワークスペース管理者は不可）。
 
 ## マシンの一時停止とドレイン [#pause-and-drain]
 
@@ -58,3 +58,5 @@ Antigravity のタスクでは、コマンド、バックグラウンドタス�
 | `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` ラッパーは、`--title` のない（または `--editor`、`--web`、`--recover` 付きの）`gh pr create`、`gh` 2.108 が `pr create`/`pr edit` に定義していないフラグ、そしてタイトルが慣例的な `type(scope): subject` ヘッダー（type は `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` のいずれか）で始まらない、または先頭か末尾の語がちょうど 1 つの小文字の `[squash]` または `[merge]` でない `gh pr create` や `gh pr edit --title` を拒否します。対象リポジトリに workflow ファイルは不要です。`off` にするとタイトルルールを外します。`MULTICA_GH_GUARD=off` のときは効果がありません |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 古いデーモンが残した、実行ロックのない一時ディレクトリだけが対象。変更がないまま何時間経ったら削除するか。`0` で削除しない。実行ロックのある一時ディレクトリは実行終了時に削除され、この設定の影響を受けない。古いデーモンのその他の `multica-*` 一時ファイルも対象（最低 24 時間）。Windows では、これらのその他のファイルは削除されない |
 | `MULTICA_RESOURCE_METRICS` | `false` | `true` にすると、ホストの CPU・メモリ・空きディスク（CPU とメモリは Linux のみ）、デーモン自身のメモリ、デーモンが書き込むフォルダーのサイズを報告する。ハートビートと一緒に送信し、ホストは 1 分ごと、フォルダーは 6 時間ごとに測定する。送るのは数値だけで、パスは送らない。`METRICS_ADDR` を設定したサーバーが `multica_daemon_*` メトリクスとして公開する |
+
+HTTP プレビューの場合、ブリッジはノードの MagicDNS 名に対応する Tailscale 証明書を取得できれば HTTPS と WSS を使用します。証明書を取得できない場合や別の公開ホストが設定されている場合は HTTP を使用します。tailnet で HTTPS を有効にし、デーモンの実行ユーザーに `tailscale cert` の実行権限を付与してください。証明書を発行すると、ノード名が公開の証明書透明性ログに記録されます。

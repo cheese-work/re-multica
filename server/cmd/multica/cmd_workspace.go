@@ -7,11 +7,11 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 )
 
 var workspaceCmd = &cobra.Command{
@@ -158,19 +158,10 @@ var workspaceMcpRemoveCmd = &cobra.Command{
 }
 
 func init() {
-	workspaceCmd.AddCommand(workspaceListCmd)
-	workspaceCmd.AddCommand(workspaceCreateCmd)
-	workspaceCmd.AddCommand(workspaceGetCmd)
-	workspaceCmd.AddCommand(workspaceMemberCmd)
-	workspaceMemberCmd.AddCommand(workspaceMemberListCmd)
-	workspaceMemberCmd.AddCommand(workspaceMemberInviteCmd)
-	workspaceCmd.AddCommand(workspaceUpdateCmd)
-	workspaceCmd.AddCommand(workspaceSwitchCmd)
-	workspaceCmd.AddCommand(workspaceMcpCmd)
-	workspaceMcpCmd.AddCommand(workspaceMcpListCmd)
-	workspaceMcpCmd.AddCommand(workspaceMcpAddCmd)
-	workspaceMcpCmd.AddCommand(workspaceMcpUpdateCmd)
-	workspaceMcpCmd.AddCommand(workspaceMcpRemoveCmd)
+	workspaceCmd.AddCommand(workspaceListCmd, workspaceCreateCmd, workspaceGetCmd, workspaceMemberCmd,
+		workspaceUpdateCmd, workspaceSwitchCmd, workspaceMcpCmd)
+	workspaceMemberCmd.AddCommand(workspaceMemberListCmd, workspaceMemberInviteCmd)
+	workspaceMcpCmd.AddCommand(workspaceMcpListCmd, workspaceMcpAddCmd, workspaceMcpUpdateCmd, workspaceMcpRemoveCmd)
 
 	workspaceListCmd.Flags().String("output", "table", "Output format: table or json")
 	workspaceListCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
@@ -181,8 +172,6 @@ func init() {
 	workspaceCreateCmd.Flags().String("context", "", "Workspace context (preserves literal text. Use --context-stdin for multi-line input)")
 	workspaceCreateCmd.Flags().Bool("context-stdin", false, "Read context from stdin (preserves multi-line content verbatim)")
 	workspaceCreateCmd.Flags().String("issue-prefix", "", "Issue prefix (uppercased server-side)")
-	workspaceCreateCmd.Flags().String("output", "json", "Output format: table or json")
-	workspaceGetCmd.Flags().String("output", "json", "Output format: table or json")
 	workspaceMemberListCmd.Flags().String("output", "table", "Output format: table or json")
 	workspaceMemberInviteCmd.Flags().String("role", "member", "Member role to grant: member or admin (owner is not allowed)")
 	workspaceMemberInviteCmd.Flags().String("output", "table", "Output format: table or json")
@@ -193,23 +182,24 @@ func init() {
 	workspaceUpdateCmd.Flags().String("context", "", "New workspace context (preserves literal text. Use --context-stdin for multi-line input)")
 	workspaceUpdateCmd.Flags().Bool("context-stdin", false, "Read context from stdin (preserves multi-line content verbatim)")
 	workspaceUpdateCmd.Flags().String("issue-prefix", "", "New issue prefix (uppercased server-side)")
+	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-enabled", false, "Move eligible queued runs when a machine is full")
 	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-observe", false, "Record queued waits on full machines in server logs")
-	workspaceUpdateCmd.Flags().String("output", "json", "Output format: table or json")
+	workspaceUpdateCmd.Flags().String("transition-evidence-gate", "", "Enable the evidence gate for one GitHub owner/repo, or turn it off with 'off'")
 
-	workspaceMcpListCmd.Flags().String("output", "json", "Output format: table or json")
 	// Same three mutually-exclusive secret-safe channels as `agent update`,
 	// resolved by the shared resolveMcpJSONObject so every surface agrees on
 	// what a valid payload is.
 	workspaceMcpAddCmd.Flags().String("server-config", "", "Server entry as JSON (avoid: lands in shell history)")
 	workspaceMcpAddCmd.Flags().Bool("server-config-stdin", false, "Read the server entry JSON from stdin")
 	workspaceMcpAddCmd.Flags().String("server-config-file", "", "Read the server entry JSON from a file")
-	workspaceMcpAddCmd.Flags().String("output", "json", "Output format: table or json")
 	workspaceMcpUpdateCmd.Flags().String("name", "", "New server name")
 	workspaceMcpUpdateCmd.Flags().String("server-config", "", "Replacement server entry as JSON (avoid: lands in shell history)")
 	workspaceMcpUpdateCmd.Flags().Bool("server-config-stdin", false, "Read the replacement server entry JSON from stdin")
 	workspaceMcpUpdateCmd.Flags().String("server-config-file", "", "Read the replacement server entry JSON from a file")
-	workspaceMcpUpdateCmd.Flags().String("output", "json", "Output format: table or json")
-	workspaceMcpRemoveCmd.Flags().String("output", "json", "Output format: table or json")
+	for _, cmd := range []*cobra.Command{workspaceCreateCmd, workspaceGetCmd, workspaceUpdateCmd,
+		workspaceMcpListCmd, workspaceMcpAddCmd, workspaceMcpUpdateCmd, workspaceMcpRemoveCmd} {
+		cmd.Flags().String("output", "json", "Output format: table or json")
+	}
 }
 
 // workspaceSummary is the subset of fields the CLI needs from /api/workspaces
@@ -305,19 +295,8 @@ func buildWorkspaceCreateBody(cmd *cobra.Command) (map[string]any, error) {
 	}
 
 	body := map[string]any{"name": name, "slug": slug}
-	if cmd.Flags().Changed("description") || cmd.Flags().Changed("description-stdin") {
-		desc, _, err := resolveTextFlag(cmd, "description")
-		if err != nil {
-			return nil, err
-		}
-		body["description"] = desc
-	}
-	if cmd.Flags().Changed("context") || cmd.Flags().Changed("context-stdin") {
-		ctxText, _, err := resolveTextFlag(cmd, "context")
-		if err != nil {
-			return nil, err
-		}
-		body["context"] = ctxText
+	if err := addWorkspaceTextFields(cmd, body); err != nil {
+		return nil, err
 	}
 	if cmd.Flags().Changed("issue-prefix") {
 		v, _ := cmd.Flags().GetString("issue-prefix")
@@ -329,19 +308,30 @@ func buildWorkspaceCreateBody(cmd *cobra.Command) (map[string]any, error) {
 	return body, nil
 }
 
+func addWorkspaceTextFields(cmd *cobra.Command, body map[string]any) error {
+	for _, name := range []string{"description", "context"} {
+		if cmd.Flags().Changed(name) || cmd.Flags().Changed(name+"-stdin") {
+			value, _, err := resolveTextFlag(cmd, name)
+			if err != nil {
+				return err
+			}
+			body[name] = value
+		}
+	}
+	return nil
+}
+
 func runWorkspaceCreate(cmd *cobra.Command, _ []string) error {
 	body, err := buildWorkspaceCreateBody(cmd)
 	if err != nil {
 		return err
 	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
 	client.WorkspaceID = ""
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	var ws map[string]any
@@ -461,8 +451,7 @@ func runWorkspaceSwitch(cmd *cobra.Command, args []string) error {
 // takes an optional `[workspace-id]` arg. When the arg is supplied it is
 // resolved against the caller's workspace list (UUID, slug, or short prefix);
 // when omitted it falls back to the standard --workspace-id / env / profile
-// resolution chain — the caller is responsible for guarding against the empty
-// case. A full UUID is forwarded as-is to avoid an extra /api/workspaces
+// resolution chain. A full UUID is forwarded as-is to avoid an extra /api/workspaces
 // round trip; access control is enforced by the downstream endpoint.
 func resolveWorkspaceArg(cmd *cobra.Command, args []string) (string, error) {
 	if len(args) > 0 {
@@ -478,7 +467,10 @@ func resolveWorkspaceArg(cmd *cobra.Command, args []string) (string, error) {
 		}
 		return ws.ID, nil
 	}
-	return resolveWorkspaceID(cmd), nil
+	if wsID := resolveWorkspaceID(cmd); wsID != "" {
+		return wsID, nil
+	}
+	return "", fmt.Errorf("workspace ID is required: pass an id/slug/prefix, use --workspace-id or set MULTICA_WORKSPACE_ID")
 }
 
 func runWorkspaceGet(cmd *cobra.Command, args []string) error {
@@ -486,16 +478,11 @@ func runWorkspaceGet(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	var ws map[string]any
@@ -509,23 +496,13 @@ func runWorkspaceGet(cmd *cobra.Command, args []string) error {
 func printWorkspace(cmd *cobra.Command, ws map[string]any) error {
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
-		desc := strVal(ws, "description")
-		if utf8.RuneCountInString(desc) > 60 {
-			runes := []rune(desc)
-			desc = string(runes[:57]) + "..."
-		}
-		wsContext := strVal(ws, "context")
-		if utf8.RuneCountInString(wsContext) > 60 {
-			runes := []rune(wsContext)
-			wsContext = string(runes[:57]) + "..."
-		}
 		headers := []string{"ID", "NAME", "SLUG", "DESCRIPTION", "CONTEXT"}
 		rows := [][]string{{
 			strVal(ws, "id"),
 			strVal(ws, "name"),
 			strVal(ws, "slug"),
-			desc,
-			wsContext,
+			clipConsoleText(strVal(ws, "description"), 60),
+			clipConsoleText(strVal(ws, "context"), 60),
 		}}
 		cli.PrintTable(os.Stdout, headers, rows)
 		return nil
@@ -544,19 +521,8 @@ func buildWorkspaceUpdateBody(cmd *cobra.Command) (map[string]any, error) {
 		v, _ := cmd.Flags().GetString("name")
 		body["name"] = v
 	}
-	if cmd.Flags().Changed("description") || cmd.Flags().Changed("description-stdin") {
-		desc, _, err := resolveTextFlag(cmd, "description")
-		if err != nil {
-			return nil, err
-		}
-		body["description"] = desc
-	}
-	if cmd.Flags().Changed("context") || cmd.Flags().Changed("context-stdin") {
-		ctxText, _, err := resolveTextFlag(cmd, "context")
-		if err != nil {
-			return nil, err
-		}
-		body["context"] = ctxText
+	if err := addWorkspaceTextFields(cmd, body); err != nil {
+		return nil, err
 	}
 	if cmd.Flags().Changed("issue-prefix") {
 		v, _ := cmd.Flags().GetString("issue-prefix")
@@ -568,9 +534,22 @@ func buildWorkspaceUpdateBody(cmd *cobra.Command) (map[string]any, error) {
 		}
 		body["issue_prefix"] = v
 	}
-	if cmd.Flags().Changed("runtime-capacity-spill-observe") {
-		enabled, _ := cmd.Flags().GetBool("runtime-capacity-spill-observe")
-		body["runtime_capacity_spill_observe"] = enabled
+	for _, flag := range []string{"runtime-capacity-spill-observe", "runtime-capacity-spill-enabled"} {
+		if cmd.Flags().Changed(flag) {
+			enabled, _ := cmd.Flags().GetBool(flag)
+			body[strings.ReplaceAll(flag, "-", "_")] = enabled
+		}
+	}
+	if cmd.Flags().Changed("transition-evidence-gate") {
+		value, _ := cmd.Flags().GetString("transition-evidence-gate")
+		gate := transitiongate.Switch{Enabled: value != "off"}
+		if gate.Enabled {
+			gate.Repository = strings.ToLower(value)
+		}
+		if err := gate.Validate(); err != nil {
+			return nil, err
+		}
+		body[transitiongate.SettingKey] = gate
 	}
 	return body, nil
 }
@@ -580,24 +559,19 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
 	body, err := buildWorkspaceUpdateBody(cmd)
 	if err != nil {
 		return err
 	}
 	if len(body) == 0 && !cmd.Flags().Changed("ask-guard-mode") {
-		return fmt.Errorf("no fields to update; use --name, --description, --context, --issue-prefix, --ask-guard-mode, or --runtime-capacity-spill-observe")
+		return fmt.Errorf("no fields to update; use --help to list workspace update flags")
 	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	if err := addAskGuardMode(ctx, cmd, client, wsID, body); err != nil {
@@ -608,10 +582,16 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("update workspace: %w", err)
 	}
 
-	if enabled, sent := body["runtime_capacity_spill_observe"]; sent {
-		settings, _ := ws["settings"].(map[string]any)
-		if settings["runtime_capacity_spill_observe"] != enabled {
-			return fmt.Errorf("server did not confirm runtime capacity observation setting")
+	settings, _ := ws["settings"].(map[string]any)
+	for _, setting := range []string{"runtime_capacity_spill_observe", "runtime_capacity_spill_enabled"} {
+		if enabled, sent := body[setting]; sent && settings[setting] != enabled {
+			return fmt.Errorf("server did not confirm %s", setting)
+		}
+	}
+	if gate, sent := body[transitiongate.SettingKey].(transitiongate.Switch); sent {
+		saved, _ := settings[transitiongate.SettingKey].(map[string]any)
+		if saved["enabled"] != gate.Enabled || (gate.Enabled && saved["repository"] != gate.Repository) {
+			return fmt.Errorf("server did not confirm the requested transition evidence gate setting")
 		}
 	}
 
@@ -623,16 +603,11 @@ func runWorkspaceMcpList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	var servers []workspaceMcpServer
@@ -652,9 +627,6 @@ func runWorkspaceMcpAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
 	entry, ok, err := resolveMcpJSONObject(cmd, "server-config", false)
 	if err != nil {
@@ -664,12 +636,10 @@ func runWorkspaceMcpAdd(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("one of --server-config, --server-config-stdin, or --server-config-file is required")
 	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	var server workspaceMcpServer
@@ -690,9 +660,6 @@ func runWorkspaceMcpUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
 	body := map[string]any{}
 	if cmd.Flags().Changed("name") {
@@ -710,12 +677,10 @@ func runWorkspaceMcpUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("nothing to update; pass --name and/or one of --server-config, --server-config-stdin, --server-config-file")
 	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	var server workspaceMcpServer
@@ -736,16 +701,11 @@ func runWorkspaceMcpRemove(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	path := "/api/workspaces/" + wsID + "/mcp-servers/" + url.PathEscape(serverID)
@@ -804,16 +764,11 @@ func runWorkspaceMembers(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	var members []map[string]any
@@ -866,16 +821,11 @@ func runWorkspaceMemberInvite(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
-	client, err := newAPIClient(cmd)
+	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
 	body := map[string]any{"email": email, "role": role}

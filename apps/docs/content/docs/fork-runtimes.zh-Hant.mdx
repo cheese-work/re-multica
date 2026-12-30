@@ -9,7 +9,7 @@ description: 此分支在上游 Multica 之上新增的執行行為。
 
 ## 整台電腦的任務上限 [#machine-task-limit]
 
-不重新啟動即可變更整臺電腦的上限：在該電腦上執行 `multica daemon concurrency <N>`，或在任意位置執行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次啟動時，命令列參數或環境變數仍然優先。在網頁應用程式中，執行時列表會顯示每臺電腦正在執行的任務數與此上限，僅執行時擁有者（工作區管理員不可以）可以在執行時頁面的 **並行** 中變更。
+不重新啟動即可變更整臺電腦的上限：在該電腦上執行 `multica daemon concurrency <N>`，或在任意位置執行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次啟動時，命令列參數或環境變數仍然優先。在網頁應用程式中，執行時列表會顯示每臺電腦正在執行的任務數與此上限，僅執行時擁有者（工作區管理員不可以）可以在電腦頁面的屬性面板中的 **守護程序併發數** 中變更。
 
 ## 暫停與騰空電腦 [#pause-and-drain]
 
@@ -58,3 +58,5 @@ description: 此分支在上游 Multica 之上新增的執行行為。
 | `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` 包裝器會拒絕沒有 `--title`（或帶有 `--editor`、`--web`、`--recover`）的 `gh pr create`、`gh` 2.108 未為 `pr create`/`pr edit` 定義的任何參數，以及標題不以約定式 `type(scope): subject` 開頭（type 為 `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` 之一）或不是恰好一個小寫 `[squash]` 或 `[merge]` 作為首詞或末詞的 `gh pr create` 或 `gh pr edit --title`。目標倉庫無需任何 workflow 檔案。設為 `off` 可取消標題規則；`MULTICA_GH_GUARD=off` 時無效 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響。也適用於舊版守護程序留下的其他 `multica-*` 臨時檔案，至少 24 小時。Windows 上不會刪除這些其他檔案 |
 | `MULTICA_RESOURCE_METRICS` | `false` | 設為 `true` 後，回報主機的 CPU、記憶體和可用磁碟（CPU 和記憶體僅限 Linux）、守護程序自身的記憶體，以及它寫入的各目錄大小。資料隨心跳傳送：主機每分鐘取樣一次，目錄每六小時測量一次。只傳送數字，不傳送路徑；伺服器設定 `METRICS_ADDR` 後以 `multica_daemon_*` 指標公開 |
+
+對於 HTTP 預覽，如果轉發服務能取得節點 MagicDNS 名稱的 Tailscale 憑證，就會使用 HTTPS 和 WSS。憑證無法使用或設定了其他公開主機時，會使用 HTTP。請在 tailnet 啟用 HTTPS，並允許執行 daemon 的使用者執行 `tailscale cert`。核發憑證會將節點名稱記入公開的憑證透明度記錄。

@@ -61,15 +61,15 @@ const takeover = run(SECOND, {
 const call = (taskId: string, seq: number, tool: string, minutes: number, over: Partial<TaskMessagePayload> = {}) =>
   ({ task_id: taskId, issue_id: "issue-1", seq, type: "tool_use", tool, created_at: ago(minutes), ...over }) as TaskMessagePayload;
 
-function renderTimeline(runId = SECOND, issueRef = "issue-1") {
+function renderTimeline(runId = SECOND, issueRef = "issue-1", viewingAgent = agent, canEdit = true) {
   const navigation = { push: vi.fn(), replace: vi.fn(), back: vi.fn(), pathname: "/", searchParams: new URLSearchParams(), getShareableUrl: (path: string) => path } as unknown as NavigationAdapter;
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <I18nProvider locale="en" resources={getTestResources()}>
         <NavigationProvider value={navigation}>
           <AgentRunTimeline
-            agent={agent} runtimes={[runtime("rt-cedar", "cedar-02"), runtime("rt-maple", "maple-01")]}
-            currentUserId="u-1" canEdit runId={runId} issueRef={issueRef}
+            agent={viewingAgent} runtimes={[runtime("rt-cedar", "cedar-02"), runtime("rt-maple", "maple-01")]}
+            currentUserId="u-1" canEdit={canEdit} runId={runId} issueRef={issueRef}
           />
         </NavigationProvider>
       </I18nProvider>
@@ -111,6 +111,76 @@ describe("AgentRunTimeline", () => {
     expect(panel.getByText("model-x")).toBeInTheDocument();
     expect(await panel.findByText(enAgents.runtime_order.where.next_backup)).toBeInTheDocument();
     expect(screen.getByText("Open ORC-118")).toHaveAttribute("href", "/ws/issues/ORC-118");
+  });
+
+  it("shows why the selected run moved to another machine", async () => {
+    api.listTasksByIssue.mockResolvedValue([run(SECOND, {
+      runtime_id: "rt-maple", capacity_spill_from_runtime_id: "rt-cedar",
+    })]);
+    renderTimeline();
+    expect(await screen.findByText("cedar-02 was full. Run moved to maple-01.")).toBeInTheDocument();
+  });
+
+  it("shows usage of an unassigned built-in skill to the agent owner", async () => {
+    api.listTaskMessages.mockImplementation(async (id: string) => id === FIRST ? [
+      call(FIRST, 1, "Skill", 9, { input: { skill: "runtime-local-notes" } }),
+      call(FIRST, 2, "Skill", 8, { input: { skill: "removed-skill" } }),
+    ] : [
+      call(SECOND, 1, "Skill", 1, { input: { skill: "multica-platform" } }),
+    ]);
+    renderTimeline(SECOND, "issue-1", { ...agent, owner_id: "u-1" });
+    expect(await screen.findByText(/Using multica-platform\./)).toBeInTheDocument();
+    expect(row("multica-platform").getByText("1")).toBeInTheDocument();
+    expect(row("runtime-local-notes").getByText("1")).toBeInTheDocument();
+    expect(row("removed-skill").getByText("1")).toBeInTheDocument();
+  });
+
+  it("keeps recorded usage of a disabled skill for the agent owner", async () => {
+    api.listTaskMessages.mockImplementation(async (id: string) => id === FIRST ? [
+      call(FIRST, 1, "Skill", 9, { input: { skill: "release-checklist-multica" } }),
+    ] : [
+      call(SECOND, 1, "mcp__github__list_pulls", 1),
+    ]);
+    renderTimeline(SECOND, "issue-1", {
+      ...agent,
+      owner_id: "u-1",
+      skills: [
+        { id: "s1", name: "Release checklist", enabled: false },
+        { id: "s2", name: "Unused checklist", enabled: false },
+      ],
+    });
+    expect(await screen.findByText("Release checklist")).toBeInTheDocument();
+    expect(row("Release checklist").getByText("1")).toBeInTheDocument();
+    expect(screen.queryByText("Unused checklist")).toBeNull();
+    expect(screen.getByText(/Using GitHub\./)).toBeInTheDocument();
+  });
+
+  it("keeps unassigned usage and omits restricted skill rows and the live caption", async () => {
+    api.listTaskMessages.mockImplementation(async (id: string) => id === FIRST ? [
+      call(FIRST, 1, "Skill", 9, { input: { skill: "changelog" } }),
+      call(FIRST, 2, "Skill", 8, { input: { skill: "unlisted-skill" } }),
+    ] : [
+      call(SECOND, 1, "mcp__github__list_pulls", 2),
+      call(SECOND, 2, "Skill", 1, { input: { skill: "proofread-multica" } }),
+    ]);
+    const viewingAgent = { ...agent, skills: [agent.skills[0]!, { ...agent.skills[1]!, enabled: false, restricted: true }] };
+    renderTimeline(SECOND, "issue-1", viewingAgent, false);
+    await screen.findByText("changelog");
+    expect(row("changelog").getByText("1")).toBeInTheDocument();
+    expect(row("unlisted-skill").getByText("1")).toBeInTheDocument();
+    expect(row("github").getAllByTestId("timeline-bar")).toHaveLength(1);
+    expect(screen.queryByText(/proofread|Using /)).toBeNull();
+    expect(api.listAgentMcpServers).not.toHaveBeenCalled();
+  });
+
+  it("uses an empty-state message when the run contains only restricted usage", async () => {
+    api.listTaskMessages.mockImplementation(async (id: string) => id === FIRST ? [] : [
+      call(SECOND, 1, "Skill", 1, { input: { skill: "proofread" } }),
+    ]);
+    renderTimeline(SECOND, "issue-1", { ...agent, skills: [{ ...agent.skills[1]!, restricted: true }] }, false);
+    await screen.findByRole("heading", { name: "Writing the release notes" });
+    expect(await within(screen.getByRole("main")).findByText("No skill, tool, or plugin usage to show.")).toBeInTheDocument();
+    expect(screen.queryByText(/proofread|Using /)).toBeNull();
   });
 
   it("folds the unused rows on a phone and puts the note in the page", async () => {

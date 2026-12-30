@@ -1,0 +1,11 @@
+[Unit]
+Description=Recover submitted pull requests waiting for review
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/review-submission-guard.env
+StateDirectory=review-submission-guard
+WorkingDirectory=%S/review-submission-guard
+ExecStart=/usr/bin/python3 -B ${REVIEW_QUEUE_SCRIPT} ${REVIEW_QUEUE_REPO} --guard-project ${REVIEW_QUEUE_PROJECT} --reviewer-login ${REVIEW_QUEUE_LOGIN} --apply
+TimeoutStartSec=4min
+UMask=0077

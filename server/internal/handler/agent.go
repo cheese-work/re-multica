@@ -105,8 +105,9 @@ type AgentResponse struct {
 	// across the API surface. Reading values requires the dedicated, audited
 	// `GET /api/agents/{id}/env` endpoint; writing requires `PUT` to the
 	// same path. agent-actor tokens are denied there. See MUL-2600.
-	HasCustomEnv      bool `json:"has_custom_env"`
-	CustomEnvKeyCount int  `json:"custom_env_key_count"`
+	HasCustomEnv      bool            `json:"has_custom_env"`
+	CustomEnvKeyCount int             `json:"custom_env_key_count"`
+	EnvAccess         *agentEnvAccess `json:"env_access,omitempty"`
 
 	// HasCustomHermesHome: custom_env sets HERMES_HOME, so a run can use a
 	// Hermes profile that model discovery never reads.
@@ -420,6 +421,8 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
+
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	observeDifficulty         func(context.Context, *AgentTaskResponse) error
@@ -427,6 +430,7 @@ type AgentTaskResponse struct {
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
 
+	ModelConnection          bool                   `json:"model_connection,omitempty"`
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
 	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`
@@ -1045,6 +1049,8 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		handoffNote = t.HandoffNote.String
 	}
 	return AgentTaskResponse{
+		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
+
 		// Task-scoped provenance must not transfer through copied retry context.
 		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
 		ReassignedToTaskID: func() string {
@@ -1395,16 +1401,18 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
-	skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
-		return
-	}
 	skillMap := map[string][]AgentSkillSummary{}
-	for _, row := range skillRows {
-		agentID := uuidToString(row.AgentID)
-		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
-		skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
+	if capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
+		skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load agent skills")
+			return
+		}
+		for _, row := range skillRows {
+			agentID := uuidToString(row.AgentID)
+			access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
+			skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
+		}
 	}
 
 	// mcp_config still uses the workspace-level always-redact setting and
@@ -1574,6 +1582,11 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !actsAsAgent(r, actorType) {
+		if member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID); err == nil {
+			resp.EnvAccess = h.agentEnvAccessFor(r.Context(), agent, member)
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1762,6 +1775,8 @@ func (h *Handler) validateRuntimeSettings(ctx context.Context, runtime db.AgentR
 	return nil
 }
 
+const workspaceMcpConfigRequired = "configure MCP servers in the workspace MCP library and assign them to the agent"
+
 func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 
@@ -1774,6 +1789,20 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+
+	if hasManagedJSON(req.McpConfig) {
+		status := http.StatusBadRequest
+		if isMachineCredentialActor(r) {
+			status = http.StatusForbidden
+		}
+		writeError(w, status, workspaceMcpConfigRequired)
+		return
+	}
+
+	if err := validateAgentMcpEnv(req.CustomEnv); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -1889,21 +1918,12 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 
 	sp, _ := json.Marshal(conversationStarters)
 
-	var mc []byte
-	if rawMcpConfig, ok := rawFields["mcp_config"]; ok && !bytes.Equal(bytes.TrimSpace(rawMcpConfig), []byte("null")) {
-		mc = append([]byte(nil), rawMcpConfig...)
-	}
 	ce, ceSealed, err := h.sealAgentCustomEnv(wsUUID, ce)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
 		return
 	}
 	ca, caSealed, err := h.sealAgentCustomArgs(wsUUID, ca)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
-		return
-	}
-	mc, mcSealed, err := h.sealAgentMcpConfig(wsUUID, mc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
 		return
@@ -2000,10 +2020,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		OwnerID:                  parseUUID(ownerID),
 		CustomEnv:                ce,
 		CustomArgs:               ca,
-		McpConfig:                mc,
 		CustomEnvSealed:          ceSealed,
 		CustomArgsSealed:         caSealed,
-		McpConfigSealed:          mcSealed,
 		Model:                    pgtype.Text{String: req.Model, Valid: req.Model != ""},
 		ThinkingLevel:            pgtype.Text{String: req.ThinkingLevel, Valid: req.ThinkingLevel != ""},
 		ServiceTier:              pgtype.Text{String: req.ServiceTier, Valid: req.ServiceTier != ""},
@@ -2354,6 +2372,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.McpConfig != nil {
+		writeError(w, http.StatusBadRequest, workspaceMcpConfigRequired)
+		return
+	}
 	if req.Name != nil && *req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
@@ -2440,14 +2462,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	rawMcpConfig, hasMcpConfig := rawFields["mcp_config"]
 	shouldClearMcpConfig := hasMcpConfig && bytes.Equal(bytes.TrimSpace(rawMcpConfig), []byte("null"))
-	if hasMcpConfig && !shouldClearMcpConfig {
-		params.SetMcpConfig = pgtype.Bool{Bool: true, Valid: true}
-		params.McpConfig, params.McpConfigSealed, err = h.sealAgentMcpConfig(existing.WorkspaceID, append([]byte(nil), rawMcpConfig...))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
-			return
-		}
-	}
 
 	// Resolve the runtime that will be in force after this update so the
 	// thinking_level validation hits the right provider enum. When the
@@ -2495,7 +2509,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// fields in the request: a Qoder agent must never be left with settings the
 	// bridge refuses at run time.
 	runtimeChange := req.RuntimeConfig != nil || req.RuntimeID != nil
-	if runtimeChange || req.CustomArgs != nil || req.McpConfig != nil || req.Model != nil || req.ThinkingLevel != nil || req.ServiceTier != nil {
+	if runtimeChange || req.CustomArgs != nil || req.Model != nil || req.ThinkingLevel != nil || req.ServiceTier != nil {
 		provider := targetProvider
 		if provider == "" {
 			var ok bool
@@ -2548,9 +2562,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 			if req.CustomArgs != nil {
 				overrides.customArgs = len(*req.CustomArgs)
-			}
-			if req.McpConfig != nil {
-				overrides.mcpConfig = *req.McpConfig
 			}
 			if req.Model != nil {
 				overrides.model = *req.Model
@@ -3013,6 +3024,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 // mutation handlers that don't refresh it would otherwise serve a misleading
 // empty array on every successful response (#3459).
 func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentID pgtype.UUID) error {
+	workspaceID := parseUUID(resp.WorkspaceID)
+	if !h.canReadSkillSetup(r, workspaceID) {
+		return nil
+	}
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agentID)
 	if err != nil {
 		return err
@@ -3020,7 +3035,7 @@ func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentI
 	if len(skills) == 0 {
 		return nil
 	}
-	viewer, err := h.skillViewerFor(r, parseUUID(resp.WorkspaceID))
+	viewer, err := h.skillViewerFor(r, workspaceID)
 	if err != nil {
 		return err
 	}
@@ -3522,6 +3537,7 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	if nextCursor != "" {
 		w.Header().Set(HeaderAgentTasksNextCursor, nextCursor)
 	}
+	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -3936,6 +3952,7 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 	h.hydrateSnapshotRequestTimes(r.Context(), h.privateViewerID(r), kept, resp)
 
+	taskRunAccessForRole(member.Role).projectRuns(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
 
 	"github.com/jackc/pgx/v5"
@@ -623,7 +624,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		// deterministic: any observer that can discover the committed issue also
 		// sees the inert deferred task and must merge into it.
 		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
-		if err != nil {
+		if reason, _ := AdmissionReason(err); err != nil && reason != dispatch.ReasonWorkspaceStopped {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)
 		}
 	}

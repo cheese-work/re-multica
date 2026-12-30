@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -235,6 +237,9 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+	}
+	if task.IssueID != "" {
+		env["MULTICA_ISSUE_ID"] = task.IssueID
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -568,6 +573,7 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	controlToken           string
 	cfg                    Config
 	client                 *Client
 	repoCache              repoCacheBackend
@@ -820,6 +826,7 @@ type Daemon struct {
 	claimRecoveryMu      sync.Mutex
 	heldTasks            map[string]struct{}
 	claimRecoveryPending bool
+	unconfirmedReports   map[string]struct{} // managed tasks without an acknowledged terminal outcome, guarded by claimRecoveryMu
 
 	cancelFunc context.CancelFunc // set by Run(); called by triggerRestart
 	rootCtx    context.Context    // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
@@ -891,13 +898,15 @@ type Daemon struct {
 	// race where a new task slipping in during the release-metadata fetch
 	// would be cancelled by triggerRestart's root-ctx cancel.
 	claimMu        sync.Mutex
-	pauseClaims    bool // when true, the batch poller skips claiming
-	claimsInFlight int  // pollers that have decided to claim but haven't yet handed the task off to handleTask
+	pauseClaims    bool   // when true, the batch poller skips claiming
+	claimsInFlight int    // pollers that have decided to claim but haven't yet handed the task off to handleTask
+	managedDrainID string // last managed drain accepted, guarded by claimMu
 
 	// Rolling drain (RC-188); see drain.go. drainMu serializes begin, cancel
 	// and the final exit decision; draining is read without it.
 	drainMu      sync.Mutex
 	drainOpts    DrainOptions
+	drainID      string // guarded by drainMu
 	drainStop    chan struct{}
 	drainExiting bool
 	draining     atomic.Bool
@@ -2378,6 +2387,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 	}
 	defer healthLn.Close()
+	if err := d.prepareControl(healthLn); err != nil {
+		return err
+	}
 	defer func() {
 		if d.warmPool != nil && !d.warmPool.Close() {
 			d.cleanupUnconfirmed.Store(true)
@@ -6109,7 +6121,7 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 	}
 
 	d.claimMu.Lock()
-	if d.pauseClaims || d.activeTasks.Load() > 0 {
+	if d.pauseClaims || d.activeTasks.Load() > 0 || d.updateGate.holdReason() != "" {
 		d.claimMu.Unlock()
 		d.updating.Store(false)
 		return serverUpdateRuntimeBusy
@@ -6269,13 +6281,17 @@ func (d *Daemon) exitClaim() {
 // workSettledLocked requires claimMu to be held so a new claim cannot slip
 // in between checking for unsettled work and acquiring the barrier.
 func (d *Daemon) workSettledLocked() bool {
+	return d.localWorkSettledLocked(true)
+}
+
+func (d *Daemon) localWorkSettledLocked(requireConfirmed bool) bool {
 	if d.claimsInFlight > 0 || d.activeTasks.Load() > 0 {
 		return false
 	}
 	d.claimRecoveryMu.Lock() // order: claimMu, then claimRecoveryMu
-	recoveryPending := d.claimRecoveryPending
+	unsettled := d.claimRecoveryPending || requireConfirmed && len(d.unconfirmedReports) > 0
 	d.claimRecoveryMu.Unlock()
-	if recoveryPending {
+	if unsettled {
 		return false
 	}
 
@@ -6296,7 +6312,7 @@ func (d *Daemon) trySetClaimBarrier() bool {
 	// double-acquires: two holders both believe they own it, and whichever
 	// finishes first releases it out from under the other. tryBeginServerUpdate
 	// makes the same check for the same reason.
-	if d.pauseClaims || !d.workSettledLocked() {
+	if d.pauseClaims || d.updateGate.holdReason() != "" || !d.workSettledLocked() {
 		return false
 	}
 	d.pauseClaims = true
@@ -7010,8 +7026,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// zero-value Runtime carries an empty provider and the task dies several
 	// hundred lines later as `no agent configured for provider ""`, which reads
 	// like a misconfigured host and is not retried.
-	if !tracked {
-		d.logger.Warn("claimed task targets a runtime this daemon no longer hosts; failing it back for retry",
+	if !tracked || (sandboxRequired() && d.runtimeSandboxReport(task.RuntimeID).ClaimBlocked) {
+		d.logger.Warn("claimed runtime no longer available for this task; failing it back for retry",
 			"task", task.ID, "runtime_id", task.RuntimeID)
 		if err := d.reportTerminalTask(ctx, terminalTaskReport{
 			kind:          terminalTaskReportFail,
@@ -7194,6 +7210,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		ack := taskCancelAcknowledgement(result, err, provider)
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		} else {
+			d.confirmTerminalReport(task.ID)
 		}
 		terminalSummaryPhase = "cancelled"
 		return
@@ -7246,6 +7264,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// them.
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, taskCancelAcknowledgement(result, nil, provider)); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		} else {
+			d.confirmTerminalReport(task.ID)
 		}
 		terminalSummaryPhase = "cancelled"
 		return
@@ -7833,6 +7853,7 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 		}
 		return err
 	}
+	d.confirmTerminalReport(report.taskID)
 	if !persisted {
 		return nil
 	}
@@ -9761,6 +9782,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
 	}
 
+	// Self-healing may have selected a different executable after the claim.
+	if sandboxRequired() && (usesCustomProfileCommand || sandboxObservation(readSandboxState(entry.Path, provider)).ClaimBlocked) {
+		return TaskResult{}, fmt.Errorf("sandbox required for %s", provider)
+	}
+
 	// Multica's own MCP servers (Connected Apps, plugin hooks) go only to a
 	// runtime that can load them; see managed_mcp.go. Decided here, before the
 	// brief is written, with the launch facts the backend itself decides on.
@@ -10039,7 +10065,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		var proposalTools []PluginHookTool
 		if d.cfg.AgentProposalMCP && loadsManagedMcp {
 			var proposalErr error
-			proposalHandler, proposalTools, proposalErr = newTaskAgentProposalMCPHandler(task, d.cfg.ServerBaseURL, taskLog)
+			proposalHandler, proposalTools, proposalErr = NewTaskAgentProposalMCPHandler(task, d.cfg.ServerBaseURL, taskLog)
 			if proposalErr != nil {
 				taskLog.Warn("propose_agent_update tool unavailable", "error", proposalErr)
 			}
@@ -10826,6 +10852,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// "start task failed: <…>" string and the same failure_reason
 	// taxonomy as before — see MUL-2946 for the classifier contract.
 	var taskCapabilities []string
+	if provider == "claude" && !usesCustomProfileCommand && supportsManagedClaude(d.client.BaseURL(), resolvedVersion, entry.Path) {
+		taskCapabilities = append(taskCapabilities, modelLeaseCapability)
+	}
 	if provider == "pi" || provider == "omp" {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityPiProcessCleanupV1)
 	}
@@ -10907,6 +10936,29 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}(ctx)
 	}
 
+	briefDir := env.WorkDir
+	transcriptEnv := sanitizeAgentEnv(agentEnvOverrides)
+	var managedConfig string
+	if started.ModelConnection {
+		if task.Agent == nil || !modelconnection.SupportsModel(task.Agent.Model) {
+			return TaskResult{}, errors.New("the workspace connection requires Claude Sonnet 5.6 or Opus 5.6 as the agent model")
+		}
+		if !slices.Contains(taskCapabilities, modelLeaseCapability) {
+			return TaskResult{}, errors.New("managed Claude requires a supported built-in CLI, HTTPS and a host without Claude managed policies")
+		}
+		config, releaseStore, configErr := d.prepareManagedClaude(task, taskCtx, taskTempDir)
+		if configErr != nil {
+			return TaskResult{}, fmt.Errorf("prepare managed Claude: %w", configErr)
+		}
+		defer releaseStore()
+		managedConfig, briefDir = config, config
+		transcriptEnv = map[string]string{"CLAUDE_CONFIG_DIR": config}
+		names, dirs, skillErr := execenv.InstallManagedClaudeSkills(config, taskCtx)
+		if skillErr != nil {
+			return TaskResult{}, fmt.Errorf("install managed Claude skills: %w", skillErr)
+		}
+		env.PreparedSkillNames, env.SkillDirectories = names, dirs
+	}
 	taskCtx = execenv.ApplyPreparedSkillNames(taskCtx, env.PreparedSkillNames)
 	// usesCustomProfileCommand is the same provenance the backend receives as
 	// agent.Config.BuiltinRuntime: it separates the provider's own discovered
@@ -10917,8 +10969,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// does not override config or home variables. Apply the same blocklist as
 	// the eventual child env.
 	transcriptMigrated := false
-	if store, ok := worktreeTranscriptStore(provider, !usesCustomProfileCommand, sanitizeAgentEnv(agentEnvOverrides), agentCustomArgs); ok {
+	if store, ok := worktreeTranscriptStore(provider, !usesCustomProfileCommand, transcriptEnv, agentCustomArgs); ok {
 		transcriptMigrated = migrateWorktreeTranscript(store, env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, taskLog)
+	}
+	if managedConfig != "" && task.PriorSessionID != "" &&
+		!transcriptMigrated && !managedClaudeTranscriptPresent(managedConfig, env.WorkDir, task.PriorSessionID) {
+		task.PriorSessionID = ""
+		task.PriorSessionResumeUnavailable = true
+		taskCtx.PriorSessionResumed = false
+		taskCtx.PriorSessionResumeUnavailable = true
 	}
 	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
 	resumeReachable := gateResumeToReachableSession(
@@ -10941,11 +11000,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	// Build the runtime brief and inject it into the provider-specific
 	// instruction file when supported.
-	runtimeBrief, err := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
+	runtimeBrief, err := execenv.InjectRuntimeConfig(briefDir, provider, taskCtx)
 	runtimeBriefWritten := err == nil
 	if err != nil {
-		if execenv.RuntimeBriefInRuleFiles(provider) {
-			return TaskResult{}, fmt.Errorf("write runtime brief rule files: %w", err)
+		if managedConfig != "" || execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("write runtime brief: %w", err)
 		}
 		d.logger.Warn("execenv: inject runtime config failed (non-fatal)", "error", err)
 	}
@@ -11057,6 +11116,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.AutopilotID != "" {
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
+	if task.IssueIdentifier != "" {
+		agentEnv["MULTICA_ISSUE_IDENTIFIER"] = task.IssueIdentifier
+	}
 	var daemonManagedEnvKeys []string
 	configuredBotMode := d.taskConfiguredGitIdentityMode(task) == "bot"
 	githubEnabled := d.workspaceGitHubEnabled(task.WorkspaceID)
@@ -11068,6 +11130,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var agentCustomEnv map[string]string
 	if task.Agent != nil {
 		agentCustomEnv = task.Agent.CustomEnv
+	}
+	if managedConfig != "" {
+		agentCustomEnv = agent.ManagedClaudeCustomEnv(agentCustomEnv)
 	}
 	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
 	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
@@ -11272,6 +11337,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
+	if managedConfig != "" {
+		taskWarmPool = nil
+	}
 	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
@@ -11381,6 +11449,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		BuiltinRuntime: !usesCustomProfileCommand,
 		WarmPool:       taskWarmPool,
 
+		PinWarmToolOutputDir:  taskWarmPool != nil && rcRunPath(entry.Path, provider) != "",
 		CodexInheritUserHooks: d.cfg.CodexInheritUserHooks && env.CodexHooksFallback == "",
 	}
 	if hermesOverlayActive {
@@ -11563,7 +11632,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if provider == "opencode" || provider == "codearts" {
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
+	var managedConnection *agent.ManagedClaudeConnection
+	if managedConfig != "" {
+		connection, closeLease, leaseErr := d.openClaudeLease(ctx, task, managedConfig)
+		if leaseErr != nil {
+			return TaskResult{}, leaseErr
+		}
+		defer closeLease()
+		managedConnection = connection
+	}
 	execOpts := agent.ExecOptions{
+		ManagedClaude:              managedConnection,
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
 		SupplementHookCommand:      supplementHookCommand,
@@ -11816,7 +11895,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	// A later repair or fresh-session turn cannot certify the original prompt.
 	noToolCallsStarted := result.NoToolCallsStarted && tools == 0
-	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
+	if managedConfig == "" && shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
 		noToolCallsStarted = false
 		firstResult := result
 		firstUsage := result.Usage
@@ -12157,6 +12236,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// conversation permanently blocks the issue: every follow-up
 		// task resumes the same poisoned session and hits the same 400.
 		failureReason, _ := classifyOpenCodeClockSkew(provider, errMsg)
+		if taskfailure.ProviderCyberRefusal(errMsg) {
+			failureReason = taskfailure.ReasonAgentProviderContentFilter.String()
+		}
 		if failureReason != "" && retiredSessionID == "" {
 			retiredSessionID = result.SessionID
 			if retiredSessionID == "" {
@@ -12291,6 +12373,9 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 		return false
 	}
 	// Positive evidence: the backend proved the resume was refused.
+	if taskfailure.ProviderSafetyRefusal(result.Error) {
+		return false
+	}
 	if result.ResumeRejected || result.ResumeRejectedTransient {
 		return true
 	}
@@ -12454,7 +12539,7 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 	case retryErr != nil:
 		first.Usage = firstUsage
 		return first, firstTools
-	case retry.SessionID != "":
+	case retry.SessionID != "" || taskfailure.ProviderSafetyRefusal(retry.Error):
 		// The server blocks the issue on a refused resume, so a fresh
 		// session that fails too must still name it (RC-726).
 		if retry.Status != "completed" && retry.Status != "cancelled" && taskfailure.RefusedResume(first.Error) {

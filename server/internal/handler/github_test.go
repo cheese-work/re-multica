@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -2367,7 +2368,7 @@ func TestGitHubInstallationConnectedByIsWorkspaceScoped(t *testing.T) {
 // TestGitHubRoutes_RoleGating exercises the router-level middleware split
 // introduced in MUL-2413: GET installations runs under
 // RequireWorkspaceMemberFromURL while connect / delete remain behind
-// RequireWorkspaceRoleFromURL(owner, admin). The handler-level tests above
+// repository.manage. The handler-level tests above
 // inject a member into context directly and so do not cover the middleware
 // itself — a future routing change that accidentally moved one of the
 // admin-only routes into the member group would slip past them.
@@ -2444,7 +2445,7 @@ INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, $3)
 			r.Get("/github/installations", testHandler.ListGitHubInstallations)
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.RequireWorkspaceRoleFromURL(testHandler.Queries, "id", "owner", "admin"))
+			r.Use(middleware.RequireWorkspaceCapabilityFromURL(testHandler.Queries, "id", capability.RepositoryManage))
 			r.Get("/github/connect", testHandler.GitHubConnect)
 			r.Get("/github/installations/{installationId}/repositories", testHandler.ListGitHubInstallationRepositories)
 			r.Delete("/github/installations/{installationId}", testHandler.DeleteGitHubInstallation)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -571,11 +572,10 @@ type deliveryCount struct {
 	Undelivered int `json:"undelivered"`
 }
 
-// notifySubIssueRunsEnded lets the parents of these runs' issues react now, and
-// parents that waited for one of these runs themselves. Call it once everything
-// that may start the next run on the issue has committed. The changes are
-// recorded in the database, so what fails here is picked up by the scheduler.
-func (s *TaskService) notifySubIssueRunsEnded(tasks ...db.AgentTaskQueue) {
+// notifyIssueRunsEnded lets PR checks and parents react after a task ends.
+// Call it after any follow-up runs have committed. The scheduler retries
+// parent wakeups that could not be delivered here.
+func (s *TaskService) notifyIssueRunsEnded(tasks ...db.AgentTaskQueue) {
 	if s.Queries == nil || s.TxStarter == nil {
 		return
 	}
@@ -592,6 +592,18 @@ func (s *TaskService) notifySubIssueRunsEnded(tasks ...db.AgentTaskQueue) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	wakeups := &IssueWakeupService{Tasks: s}
+	for _, task := range tasks {
+		if s.OnInterruptedIssueRun != nil && (task.Status == "failed" || task.Status == "cancelled") {
+			s.OnInterruptedIssueRun(ctx, task.IssueID)
+		}
+		// Failure paths have already committed retry and delegation decisions.
+		// Check for recovery before reporting the child as idle to its parent.
+		if task.Status == "failed" {
+			if err := wakeups.RecoverFinishedIssue(ctx, task); err != nil {
+				slog.Warn("failed-issue recovery could not enqueue a run", "task_id", util.UUIDToString(task.ID), "error", err)
+			}
+		}
+	}
 	if parents, err := s.Queries.ListParentsOfChangedChildren(ctx, issues); err == nil {
 		_ = wakeups.ProcessChildEvents(ctx, parents...)
 	}

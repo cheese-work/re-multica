@@ -107,6 +107,32 @@ export function judge(measured) {
   return errors;
 }
 
+// Podman timestamps both entrypoint and server output. Retain only startup
+// milestones and known failure classes, without raw messages or credentials.
+export function startupTimeline(logs) {
+  const milestones = [
+    [/^Running database migrations\.\.\.$/, "migration started"],
+    [/^Starting server\.\.\.$/, "server process started"],
+    [/^\S+ WRN database unavailable (?:before migrations; retrying|during migration retry)\b/, "migration database retry"],
+    [/^\S+ WRN database unavailable during server startup; retrying\b/, "server database retry"],
+    [/^\S+ INF connected to database\b/, "database connected"],
+    [/^\S+ INF server starting\b/, "HTTP server starting"],
+  ];
+  return logs.split("\n").flatMap((line) => {
+    const space = line.indexOf(" ");
+    const at = line.slice(0, space);
+    if (!Number.isFinite(Date.parse(at))) return [];
+    const message = line.slice(space + 1);
+    const label = milestones.find(([pattern]) => pattern.test(message))?.[1];
+    if (!label) return [];
+    const reason = label.endsWith("retry")
+      ? [/\blookup\b/, /connection refused/, /(?:deadline exceeded|i\/o timeout)/].find((pattern) => pattern.test(message))
+      : null;
+    const kind = reason && message.match(reason)[0];
+    return [`${at} ${label}${kind ? ` (${kind})` : ""}`];
+  });
+}
+
 const answers = async (url) => (await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null))?.ok ?? false;
 const serving = async () => (await answers(`${API}/readyz`)) && (await answers(`${WEB}/api/config`));
 async function until(what, check, seconds = 180) {
@@ -134,6 +160,7 @@ async function main() {
   mkdirSync(join(dir, "state"));
   const images = file("from.yml", `services:\n  backend:\n    image: ${FROM.backend}\n  frontend:\n    image: ${FROM.web}\n`);
   const deploy = (o) => cutover({ config, run: "rehearsal", attempt: "1", runner: "rehearsal", ...o });
+  const ids = () => CONTAINERS.map((c) => sh("podman", ["inspect", c, "--format", "{{.Id}}"]));
   const endJob = async () => {
     const pids = tracked(TRACKING_ID);
     for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch { /* its parent's death ended it */ }
@@ -152,16 +179,25 @@ async function main() {
   sh(compose, ["-f", images, "up", "-d", "--no-build", "backend", "frontend"], { ...env, RUNNER_TRACKING_ID: TRACKING_ID });
   await until("the first release", serving);
   process.env.RUNNER_TRACKING_ID = TRACKING_ID; // from here cd-deploy.mjs runs inside the "job"
-  assert((await deploy({ ...FROM, adopt: true })) === "current", "the first release was not adopted");
+  const adoptState = await deploy({ ...FROM, adopt: true });
+  assert(adoptState === "current", "the first release was not adopted");
   assert((await endJob()) > 0, "no process carried the tracking id, so the outage is not reproduced");
   for (const c of CONTAINERS) assert(sh("podman", ["inspect", c, "--format", "{{.State.Status}}"]) === "running", `${c} is not listed as running`);
   assert(!(await answers(`${API}/health`)) && !(await answers(`${WEB}/login`)), "a port still answers, so the outage is not reproduced");
 
-  console.log("== verify recreates them once, and they survive the next cleanup");
-  const refused = await deploy({ sha: FROM.sha, verify: true }).then(() => "", (err) => err.message);
-  assert(/serves again/.test(refused), `verify did not repair the outage: ${refused || "it passed"}`);
+  const verifyOutage = (deployState) => deploy({ sha: FROM.sha, verify: true, deployState }).then(() => "", (err) => err.message);
+  console.log("== verify after adoption reports the outage and leaves the containers in place");
+  const adoptedIds = ids();
+  const currentError = await verifyOutage(adoptState);
+  assert(/deploy job reported current.*not recreated/s.test(currentError), `verify did not refuse recovery after adoption: ${currentError || "it passed"}`);
+  assert(ids().every((id, i) => id === adoptedIds[i]), "verify replaced a container after adoption");
+
+  // Replay the same outage with the deploy job result a completed cutover would report.
+  console.log("== verify after a cutover recreates them once, and they survive the next cleanup");
+  const deployedError = await verifyOutage("deployed");
+  assert(/serves again/.test(deployedError), `verify did not repair the outage: ${deployedError || "it passed"}`);
   await endJob();
-  assert((await deploy({ sha: FROM.sha, verify: true })) === "verified", "the repaired containers died with the job");
+  assert((await deploy({ sha: FROM.sha, verify: true, deployState: "deployed" })) === "verified", "the repaired containers died with the job");
 
   console.log("== the proxy holds a request until it is released");
   sh("podman-compose", ["-f", join(root, "deploy/cd/proxy/docker-compose.yml"), "up", "-d"], { ...env, PROXY_STATE_DIR: state, BACKEND_PORT: "18080", FRONTEND_PORT: "13000" });
@@ -174,7 +210,6 @@ async function main() {
   const answer = await held;
   assert(answer.status < 500 && answer.ms >= 3000, `the proxy did not hold the request: ${JSON.stringify(answer)}`);
 
-  const ids = () => CONTAINERS.map((c) => sh("podman", ["inspect", c, "--format", "{{.Id}}"]));
   const rows = [];
   const errors = [];
   for (let round = 1; round <= ROUNDS; round++) {
@@ -185,6 +220,7 @@ async function main() {
       assert((await deploy({ ...FROM, adopt: true })) === "current", "the first release was not adopted again");
     }
     const before = ids();
+    const loadStartedAt = new Date().toISOString();
     const stop = measure([
       ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`],
       ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`], ["Proxy: web to API", `${PROXY_WEB}/api/config`]]);
@@ -192,17 +228,29 @@ async function main() {
     const outcome = await deploy(TO).catch((err) => err.message);
     const measured = await stop();
     console.log(JSON.stringify(measured));
+    const failures = judge(measured);
+    // Capture the failed round before the next compose up replaces this
+    // container. Its last 60 lines usually consist only of load requests.
+    if (outcome !== "deployed" || failures.length) {
+      try {
+        const startedAt = sh("podman", ["inspect", CONTAINERS[0], "--format", "{{.State.StartedAt}}"]);
+        const logs = sh("sh", ["-c", 'exec podman logs --timestamps "$1" 2>&1', "sh", CONTAINERS[0]]);
+        console.log(JSON.stringify({ round, loadStartedAt, backendStartedAt: startedAt, startup: startupTimeline(logs) }));
+      } catch {
+        console.log(`cutover ${round}: backend startup diagnostics unavailable`);
+      }
+    }
     assert(outcome === "deployed", `cutover ${round} ended as ${outcome}`);
     const after = ids();
     assert(before.every((id, i) => id !== after[i]), "a container was not replaced, so there was no cutover to measure");
-    errors.push(...judge(measured).map((e) => `cutover ${round}: ${e}`));
+    errors.push(...failures.map((e) => `cutover ${round}: ${e}`));
     const proxied = Object.entries(measured).filter(([n]) => n.startsWith("Proxy")).map(([, m]) => m);
     const sum = (k) => proxied.reduce((n, m) => n + m[k], 0);
     const s = (ms) => `${(ms / 1000).toFixed(1)} s`;
     rows.push(`| ${round} | ${measured["API GET"].failed} of ${measured["API GET"].requests} | ${s(measured["API GET"].gapMs)} | ${s(measured["Web page"].gapMs)} | ${sum("failed")} of ${sum("requests")} | ${s(Math.max(...proxied.map((m) => m.slowestMs)))} |`);
   }
   await endJob();
-  assert((await deploy({ sha: TO.sha, verify: true })) === "verified", "the deployed containers died with the job");
+  assert((await deploy({ sha: TO.sha, verify: true, deployState: "deployed" })) === "verified", "the deployed containers died with the job");
 
   const table = ["| Cutover | Direct API: failed | Direct API gap | Direct web gap | Through the proxy: failed | Slowest proxied answer |", "|---|---|---|---|---|---|", ...rows].join("\n");
   console.log(table);

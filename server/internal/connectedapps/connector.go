@@ -1,6 +1,7 @@
 package connectedapps
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +30,9 @@ type Connector struct {
 	Slug, Name, Category string
 	WorkspaceID          string
 	BaseURL              string
+	client               *http.Client
 	RunReadable          bool
+	stopState            func(context.Context, pgtype.UUID) (db.GetWorkspaceStopRow, error)
 	// Header carries Secret on every request.
 	Header, Secret string
 	Queries        []Query
@@ -46,7 +50,9 @@ func ConnectorsFromEnv(getenv func(string) string) []Connector {
 	return out
 }
 
-var connectorBuilders = []func(func(string) string) (Connector, bool){Sub2APIConnector}
+var errConnectorStopped = errors.New("connector reads are stopped in this workspace")
+
+var connectorBuilders = []func(func(string) string) (Connector, bool){Sub2APIConnector, firebaseConnector}
 
 // ServesWorkspace is false for a connector configured for another workspace.
 func (a RemoteApp) ServesWorkspace(workspaceID string) bool {
@@ -65,7 +71,10 @@ type Query struct {
 	Fields    []Field
 	Run       func(ctx context.Context, get Get, now time.Time) ([]Row, error)
 	// Points turns a row into daily metric_point values; nil stores nothing.
-	Points func(row Row, now time.Time) []Point
+	Points       func(row Row, now time.Time) []Point
+	inputName    string
+	inputPattern *regexp.Regexp
+	runWithInput func(context.Context, Get, time.Time, string) ([]Row, error)
 }
 
 // Field is one output column. Type is "string", "number" or "boolean".
@@ -104,7 +113,7 @@ var connectorHTTP = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-var credentialShape = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}|\badmin-[0-9a-f]{32,}|Bearer [A-Za-z0-9._-]{16,}|\beyJ[A-Za-z0-9_-]{16,}\.`)
+var credentialShape = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}|\badmin-[0-9a-f]{32,}|Bearer [A-Za-z0-9._-]{16,}|\bya29\.[A-Za-z0-9_-]+|\beyJ[A-Za-z0-9_-]{16,}\.`)
 
 // get reports errors without the URL or the transport's message: both reach
 // agents and logs.
@@ -113,8 +122,10 @@ func (c *Connector) get(ctx context.Context, path string, query url.Values, out 
 	if err != nil {
 		return errors.New("connector: invalid request")
 	}
-	req.Header.Set(c.Header, c.Secret)
-	res, err := connectorHTTP.Do(req)
+	if c.Header != "" {
+		req.Header.Set(c.Header, c.Secret)
+	}
+	res, err := cmp.Or(c.client, connectorHTTP).Do(req)
 	if err != nil {
 		return fmt.Errorf("%s: request failed", c.Slug)
 	}
@@ -131,6 +142,15 @@ func (c *Connector) get(ctx context.Context, path string, query url.Values, out 
 // run executes a query and refuses a result that breaks its schema or carries
 // a credential.
 func (c *Connector) run(ctx context.Context, q Query, now time.Time) ([]Row, error) {
+	if c.stopState != nil {
+		workspaceID, _ := util.ParseUUID(c.WorkspaceID)
+		switch state, err := c.stopState(ctx, workspaceID); {
+		case err != nil:
+			return nil, errors.New("connector workspace is unavailable")
+		case state.Stopped:
+			return nil, errConnectorStopped
+		}
+	}
 	rows, err := q.Run(ctx, c.get, now)
 	if err != nil {
 		return nil, err
@@ -147,7 +167,7 @@ func (c *Connector) run(ctx context.Context, q Query, now time.Time) ([]Row, err
 		}
 	}
 	raw, err := json.Marshal(rows)
-	if err != nil || strings.Contains(string(raw), c.Secret) || credentialShape.Match(raw) {
+	if err != nil || (c.Secret != "" && strings.Contains(string(raw), c.Secret)) || credentialShape.Match(raw) {
 		return nil, fmt.Errorf("%s: %s result refused: it contains a credential", c.Slug, q.Name)
 	}
 	return rows, nil
@@ -182,10 +202,18 @@ func (c *Connector) tools() []json.RawMessage {
 			props[f.Name] = map[string]any{"type": kind}
 			required = append(required, f.Name)
 		}
+		inputProperties := map[string]any{}
+		if q.inputName != "" {
+			inputProperties[q.inputName] = map[string]any{"type": "string", "pattern": q.inputPattern.String()}
+		}
+		description := q.Description
+		if q.Freshness > 0 {
+			description += fmt.Sprintf(" A null value means no data, not zero; values older than %s are null.", q.Freshness)
+		}
 		raw, _ := json.Marshal(map[string]any{
 			"name":        q.Name,
-			"description": fmt.Sprintf("%s A null value means no data, not zero; values older than %s are null.", q.Description, q.Freshness),
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			"description": description,
+			"inputSchema": map[string]any{"type": "object", "properties": inputProperties, "additionalProperties": false},
 			"outputSchema": map[string]any{"type": "object", "required": []string{"fetched_at", "rows"}, "properties": map[string]any{
 				"fetched_at": map[string]any{"type": "string"},
 				"rows": map[string]any{"type": "array", "items": map[string]any{
@@ -222,6 +250,16 @@ func (u connectorUpstream) CallTool(ctx context.Context, endpoint, token, name s
 	for _, q := range c.Queries {
 		if q.Name != name {
 			continue
+		}
+		if q.inputName != "" && len(args) > 0 {
+			value, ok := args[q.inputName].(string)
+			if len(args) != 1 || !ok || !q.inputPattern.MatchString(value) {
+				return nil, fmt.Errorf("invalid %s", q.inputName)
+			}
+			run := q.runWithInput
+			q.Run = func(ctx context.Context, get Get, now time.Time) ([]Row, error) {
+				return run(ctx, get, now, value)
+			}
 		}
 		now := u.now()
 		rows, err := c.run(ctx, q, now)
@@ -268,6 +306,11 @@ func (s *Service) AccountQuota(ctx context.Context) (pgtype.UUID, []Row, bool, e
 		}
 		for _, q := range c.Queries {
 			if q.Name == "get_account_quota" {
+				q.Run = sub2apiBurnQuota
+				q.Fields = append(slices.Clone(q.Fields),
+					Field{Name: "rejection_reason", Type: "string"},
+					Field{Name: "last_used_at", Type: "string", Nullable: true},
+				)
 				rows, err := c.run(ctx, q, s.now())
 				return workspace, rows, true, err
 			}
@@ -309,6 +352,9 @@ func (s *Service) CollectConnectorMetrics(ctx context.Context) {
 func (s *Service) storePoints(ctx context.Context, c *Connector, q Query, workspace pgtype.UUID) error {
 	now, source := s.now(), c.Slug+"."+q.Name
 	rows, err := c.run(ctx, q, now)
+	if errors.Is(err, errConnectorStopped) {
+		return nil
+	}
 	if err != nil {
 		today := pgtype.Date{Time: now.In(ictZone), Valid: true}
 		return errors.Join(err, s.q.ClearMetricPoints(context.WithoutCancel(ctx), db.ClearMetricPointsParams{WorkspaceID: workspace, Source: source, At: today}))

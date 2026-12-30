@@ -73,9 +73,18 @@ UPDATE workspace SET
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
     settings = CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+                         AND sqlc.narg('runtime_capacity_spill_enabled')::bool IS NULL
+                         AND sqlc.narg('transition_evidence_gate')::jsonb IS NULL
         THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
-        ELSE jsonb_set(COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb),
-                       '{runtime_capacity_spill_observe}', to_jsonb(sqlc.narg('runtime_capacity_spill_observe')::bool))
+        ELSE COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb)
+            || CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_observe', sqlc.narg('runtime_capacity_spill_observe')::bool) END
+            || CASE WHEN sqlc.narg('runtime_capacity_spill_enabled')::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_enabled', sqlc.narg('runtime_capacity_spill_enabled')::bool) END
+            || CASE WHEN sqlc.narg('transition_evidence_gate')::jsonb IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('transition_evidence_gate',
+                    COALESCE(NULLIF(COALESCE(sqlc.narg('settings')::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    || sqlc.narg('transition_evidence_gate')::jsonb) END
     END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
@@ -275,6 +284,9 @@ cleared_agent_mcp_bindings AS (
     WHERE server_id IN (SELECT id FROM ws_mcp_servers)
        OR agent_id IN (SELECT id FROM ws_agents)
 ),
+cleared_model_leases AS (DELETE FROM model_run_lease WHERE workspace_id = $1),
+cleared_model_budgets AS (DELETE FROM model_run_budget WHERE workspace_id = $1),
+cleared_model_connection AS (DELETE FROM model_connection WHERE workspace_id = $1),
 cleared_workspace_setups AS (DELETE FROM workspace_setup WHERE target_id = $1 OR (workspace_id = $1 AND staged_at IS NULL)),
 cleared_workspace_mcp_servers AS (
     DELETE FROM workspace_mcp_server WHERE workspace_id = $1
@@ -329,3 +341,23 @@ UPDATE member
 SET pinned_at = CASE WHEN @pinned::bool THEN COALESCE(pinned_at, now()) ELSE NULL END
 WHERE workspace_id = @workspace_id AND user_id = @user_id
 RETURNING pinned_at;
+
+-- name: LockWorkspaceForRepoApproval :one
+SELECT * FROM workspace WHERE id = $1 AND deletion_pending_at IS NULL FOR NO KEY UPDATE;
+
+-- name: AppendApprovedWorkspaceRepo :one
+UPDATE workspace
+SET repos = repos || sqlc.arg(change)::jsonb, updated_at = clock_timestamp()
+WHERE id = sqlc.arg(id) AND repos = sqlc.arg(before_repos)::jsonb
+RETURNING sqlc.embed(workspace),
+    (repos = sqlc.arg(before_repos)::jsonb || sqlc.arg(change)::jsonb)::bool AS verified;
+
+-- name: ApplyApprovedWorkspaceSettings :one
+UPDATE workspace
+SET context = COALESCE(sqlc.narg(context)::text, context),
+    settings = COALESCE(sqlc.narg(settings)::jsonb, settings),
+    updated_at = clock_timestamp()
+WHERE id = sqlc.arg(id)
+RETURNING sqlc.embed(workspace),
+    ((sqlc.narg(context)::text IS NULL OR context IS NOT DISTINCT FROM sqlc.narg(context)::text)
+     AND (sqlc.narg(settings)::jsonb IS NULL OR settings = sqlc.narg(settings)::jsonb))::bool AS verified;

@@ -23,7 +23,7 @@ merging or deployment.
   `private-config` (workspace data or configuration, never in this repository),
   `plugin-<name>` (a native plugin) or `drop`.
 - **Generic only.** No organization, person, agent, host or tracker names in
-  rows. Rule values such as title tokens, issue-key patterns and line budgets
+  rows. Rule values such as title tokens and issue-key patterns
   come from workspace configuration. Private context stays on the tracking issue.
 - **Stay close to upstream.** Put fork code in its own files, reuse upstream
   components and patterns, and keep edits to upstream files to a line or two.
@@ -47,7 +47,7 @@ merging or deployment.
 | S0 | Fork ledger and its consistency check | delivered | public | #2 |
 | S1 | Reconcile PR lifecycle from the existing REST snapshot | delivered | public | #3 |
 | S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
-| S4a-2 | Merge-base production-line budget check | planned | public | — |
+| S4a-2 | Merge-base production-line report | planned | public | — |
 | S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | delivered | public | #57 |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | delivered | public | #181 |
@@ -97,10 +97,10 @@ merging or deployment.
 - **Retire when:** Upstream posts check runs, or a native plugin can receive PR webhooks and post a check.
 - **Rollback:** First remove the check from any ruleset that requires it, so open PRs are not blocked. Then revert. The App's `checks:write` permission is an owner decision that is recorded on the tracking issue.
 
-### S4a-2 · Merge-base production-line budget check
+### S4a-2 · Merge-base production-line report
 
 - **Gap:** No upstream check measures production lines against the PR merge base, with stacked PRs measured against their parent branch.
-- **Reproduce:** Open a PR whose production lines exceed the configured budget, then force-push a rebase. Neither push gets a signal.
+- **Reproduce:** Open an upstream PR with production changes and inspect its workflow summary for a merge-base line count.
 - **Retire when:** Upstream ships an equivalent check, or the plugin route from S4a-1 can carry it.
 - **Rollback:** First turn the rule off in workspace configuration, then revert. S4a-1 keeps working.
 
@@ -173,9 +173,10 @@ merging or deployment.
 - **Gap:** A queued run can sit on a saturated host while another host in the agent's order has capacity. The fallback sweep has no machine-slot telemetry for those waits.
 - **Storage:** `agent_runtime_pool_member` backs the ordered runtime list. The former stand-alone selector used the per-runtime cap as a machine-wide limit. It has been removed.
 - **Capacity observation:** An owner or admin can run `multica workspace update <workspace> --runtime-capacity-spill-observe=true` with a current server and CLI to sample queued waits on full machines. Look for `runtime capacity: queued wait` and the corresponding `runtime capacity: observation complete` summaries. Group by task ID and provider, and check the unknown slot counts and failed sweeps before interpreting zero eligible waits. The completed summary is per workspace. A task can appear in several samples while queued.
-- **Reproduce:** Run `TestRuntimeCapacityObservation` with a migrated test database. The fixture verifies a later same-provider peer with free slots and several reasons a queued run must stay.
-- **Retire when:** Upstream reports saturated-machine waits and eligible later targets from live daemon slots, and the same read-only fixture passes there.
-- **Rollback:** Pass `--runtime-capacity-spill-observe=false` to stop sampling. The observation has no schema, claim, or routing writes.
+- **Capacity spill:** An owner or admin can enable `--runtime-capacity-spill-enabled=true` to move one eligible queued run per workspace pass to a later same-provider runtime. The run timeline shows the source and destination.
+- **Reproduce:** Run `TestRuntimeCapacityObservation` and `TestCapacitySpill` with a migrated test database.
+- **Retire when:** Upstream observes saturated-machine waits and routes a single queued run to an authorized peer using live daemon slots.
+- **Rollback:** Pass `--runtime-capacity-spill-enabled=false` to stop new moves. Pass `--runtime-capacity-spill-observe=false` to stop logging.
 
 ### S14 · Server-hosted pinned daemon release mirror with SHA-256 checks
 
@@ -268,9 +269,9 @@ merging or deployment.
 
 - **Gap:** Upstream replaces a daemon by stopping it, which waits for or cancels its running tasks, or by pausing every claim on the host. A long task then delays all new work, or is killed by the restart. Nothing lets the old process keep its tasks while a new one claims, and two daemons of one profile cannot share the host task limit.
 - **Reproduce:** At the pin, `multica daemon drain` does not exist and the daemon has no `/drain` endpoint. With the tests from this change and a stub that never pauses claims or reserves slots, `go test ./internal/daemon -run 'Drain|Successor'` fails.
-- **Scope:** `server/internal/daemon/drain.go`, the `/drain` health route and `multica daemon drain [--cancel] [--wait]`. A drained daemon stops claiming, keeps heartbeating and reporting terminal results, releases the profile lock and exits once no task, held task ID or pending terminal report is left. Its held task IDs go to a small ledger file. The successor leaves that many slots free, keeps those tasks out of its claim recovery, and the old daemon leaves the shared runtimes registered. A drain defers, with claiming still open, while a claim is in flight or claim recovery is pending. Linux under the generated systemd unit needs `KillMode=process`, written only when `MULTICA_DAEMON_ROLLING_DRAIN=1` is set, and the drain is refused unless systemd's effective value says so; launchd and Windows refuse the drain. Nothing calls it automatically.
+- **Scope:** `server/internal/daemon/drain.go`, the `/drain` health route and `multica daemon drain [--wait]`. A drained daemon stops claiming, keeps heartbeating and reporting terminal results, releases the profile lock and exits once no task, held task ID or pending terminal report is left. Its held task IDs go to a small ledger file. The successor leaves that many slots free, keeps those tasks out of its claim recovery, and the old daemon leaves the shared runtimes registered. A drain defers, with claiming still open, while a claim is in flight or claim recovery is pending. Linux under the generated systemd unit needs `KillMode=process`, written only when `MULTICA_DAEMON_ROLLING_DRAIN=1` is set, and the drain is refused unless systemd's effective value says so; launchd and Windows refuse the drain. Each rolling drain returns its own ID for cancellation. The signed updater uses a journal-owned drain on the supervised daemon, which keeps its lock and confirms unreported task outcomes before permitting a stop. The helper clears the journal on a drain timeout so claims resume.
 - **Retire when:** Upstream drains a daemon while keeping its tasks and shares the host task limit between the old and the new process.
-- **Rollback:** Do not run `multica daemon drain`; the endpoint and command are inert otherwise. If a drain has begun and no successor holds the profile lock, run `multica daemon drain --cancel` to resume claiming. Unset `MULTICA_DAEMON_ROLLING_DRAIN` and rewrite the unit to restore the default `KillMode`. Revert the PR; delete a stale `.drain/v1/*/ledger.json` under the workspaces root, which a dead PID already ignores.
+- **Rollback:** Do not run `multica daemon drain`; the endpoint and command are inert otherwise. If a drain has begun and no successor holds the profile lock, run `multica daemon drain --cancel <ID>` to resume claiming. Unset `MULTICA_DAEMON_ROLLING_DRAIN` and rewrite the unit to restore the default `KillMode`. Revert the PR; delete a stale `.drain/v1/*/ledger.json` under the workspaces root, which a dead PID already ignores.
 
 ### S27 · Block an in-progress issue when its transient retries run out
 

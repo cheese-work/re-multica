@@ -314,6 +314,9 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 		cmd.Dir = opts.Cwd
 	}
 	cmd.Env = buildEnv(childEnv)
+	if opts.ManagedClaude != nil {
+		cmd.Env = opts.ManagedClaude.environment(childEnv)
+	}
 	if err := claudeRootSudoPreflight(args, cmd.Env); err != nil {
 		cleanupOnErr()
 		return nil, nil, err
@@ -367,6 +370,9 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 		sessionDir:    sessionDir,
 		taskEnvFile:   taskEnvFile,
 		logger:        b.cfg.Logger,
+	}
+	if opts.ManagedClaude != nil && opts.ManagedClaude.KeepAlive != nil {
+		go opts.ManagedClaude.KeepAlive(ctx, proc.procDone)
 	}
 	return proc, usageSnapshot, nil
 }
@@ -430,6 +436,8 @@ func (b *claudeBackend) warmFingerprint(execPath string, opts ExecOptions) strin
 		BriefHash:     opts.WarmPoolBriefHash,
 		Env:           b.cfg.Env,
 		ExtraFlags:    []string{fmt.Sprintf("supplement=%t", opts.EnableTaskSupplement)},
+
+		PinToolOutputDir: b.cfg.PinWarmToolOutputDir,
 	})
 }
 

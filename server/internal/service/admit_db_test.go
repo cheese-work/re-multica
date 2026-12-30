@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -132,5 +133,17 @@ func TestRunAdmissionWIPFullThenPullOnClose(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("queued runs on the oldest todo issue = %d, want 1", n)
+	}
+}
+
+func TestLockRunAdmissionAllowsMissingIssue(t *testing.T) {
+	f := newAdmitFixture(t, `{"run_cap_7d": 2}`)
+	q := f.svc.Queries
+	agentID := util.MustParseUUID(f.agentID)
+	if err := lockRunAdmission(t.Context(), q, util.MustParseUUID(uuid.NewString()), agentID); err != nil {
+		t.Fatalf("locking admission for a missing issue: %v", err)
+	}
+	if err := lockRunAdmission(t.Context(), q, util.MustParseUUID(f.issueID), agentID); err != nil {
+		t.Fatalf("locking admission for an existing issue: %v", err)
 	}
 }
