@@ -157,6 +157,7 @@ func TestLocalWorktreePreservesFailedSubmoduleCommit(t *testing.T) {
 		t.Fatalf("failed save advanced the task branch to %s", got)
 	}
 	gitRun(t, child, "config", "commit.gpgSign", "false")
+	gitRun(t, child, "config", "--unset", "gpg.program")
 	if result, err := task.Finalize(worktreeTestLogger()); err != nil || !result.AutoCommitted {
 		t.Fatalf("retry Finalize = %+v, %v", result, err)
 	}

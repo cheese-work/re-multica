@@ -1245,10 +1245,10 @@ func worktreeStatusIsDirty(worktreePath, ignoreSubmodules string) (bool, error) 
 	if err != nil {
 		return false, fmt.Errorf("git status: %s: %w", strings.TrimSpace(out), err)
 	}
-	if strings.TrimSpace(out) != "" {
-		return true, nil
+	if strings.TrimSpace(out) != "" || ignoreSubmodules == "dirty" {
+		return strings.TrimSpace(out) != "", nil
 	}
-	opts, ok := runWorktreeOptions(worktreePath, nil)
+	opts, ok := runCheckoutOptions(worktreePath, nil)
 	if !ok {
 		return false, nil
 	}
@@ -2845,13 +2845,15 @@ func runGit(dir string, args ...string) (string, error) {
 // runGitEnv is runGit with extra environment entries, for the one caller that
 // has to redirect GIT_INDEX_FILE.
 func runGitEnv(dir string, extraEnv []string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
+	return collectGitOutput(gitCommand(dir, extraEnv, args))
+}
 
-	cmd, finish, err := gitCommand(dir, extraEnv, args)
+func collectGitOutput(cmd *exec.Cmd, finish func() error, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
 	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
 	return string(out), errors.Join(err, finish())
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
 )
 
 const localSubmoduleRefPrefix = "refs/multica/local-submodules/"
@@ -194,7 +196,7 @@ func (s *taskSubmodules) prepareModule(m localSubmodule, repo, source, sourceGit
 		if err != nil || from == "" {
 			return err // Leave locally unavailable submodules uninitialized.
 		}
-		if err := cloneLocalSubmodule(m, repo, dir, from); err != nil {
+		if err := cloneLocalSubmodule(m, dir, from); err != nil {
 			return err
 		}
 	}
@@ -229,11 +231,11 @@ func (s *taskSubmodules) reuseCheckout(m localSubmodule, parent, dir, sourceGitD
 	if err != nil || head == m.commit {
 		return head, err
 	}
-	dirty, err := runGitTrimmed(dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+	dirty, err := worktreeIsDirty(dir)
 	if err != nil {
 		return "", err
 	}
-	if dirty != "" {
+	if dirty {
 		return "", fmt.Errorf("existing checkout at %s has local changes and cannot move to %s", shortID(head), shortID(m.commit))
 	}
 	available, err := submoduleHasCommit(gitDir, m.commit)
@@ -248,7 +250,7 @@ func (s *taskSubmodules) reuseCheckout(m localSubmodule, parent, dir, sourceGitD
 		if from == "" {
 			return "", fmt.Errorf("gitlink commit %s is unavailable locally", shortID(m.commit))
 		}
-		if err := fetchSubmoduleCommit(dir, gitDir, from, m.commit); err != nil {
+		if err := fetchSubmoduleCommit(dir, from, m.commit); err != nil {
 			return "", err
 		}
 	}
@@ -264,12 +266,13 @@ func (s *taskSubmodules) reuseCheckout(m localSubmodule, parent, dir, sourceGitD
 	return head, checkoutSubmoduleCommit(dir, m.commit)
 }
 
-func cloneLocalSubmodule(m localSubmodule, repo, dir, gitDir string) error {
+func cloneLocalSubmodule(m localSubmodule, dir, gitDir string) error {
 	// The local clone has its own HEAD, index and object store. Git uses
 	// hardlinks where possible, so pruning in the source cannot remove
 	// objects the agent still needs. Pin the protocol and remote name so a
 	// user's protocol.file.allow or clone.defaultRemoteName can't break it.
-	if out, err := runGit(repo, "-c", "protocol.file.allow=always", "clone", "--local", "--no-checkout",
+	// Run from the source metadata rather than inheriting the parent worktree's pins.
+	if out, err := runGit(gitDir, "-c", "protocol.file.allow=always", "clone", "--local", "--no-checkout",
 		"--origin", "origin", "--", gitDir, dir); err != nil {
 		return fmt.Errorf("clone local submodule: %s: %w", strings.TrimSpace(out), err)
 	}
@@ -283,7 +286,7 @@ func cloneLocalSubmodule(m localSubmodule, repo, dir, gitDir string) error {
 		return err
 	}
 	if shallow == "true" || !available {
-		if err := fetchSubmoduleCommit(dir, cloneGitDir, gitDir, m.commit); err != nil {
+		if err := fetchSubmoduleCommit(dir, gitDir, m.commit); err != nil {
 			return err
 		}
 	}
@@ -294,10 +297,23 @@ func cloneLocalSubmodule(m localSubmodule, repo, dir, gitDir string) error {
 		if _, err := runGit(dir, "remote", "set-url", "origin", origin); err != nil {
 			return fmt.Errorf("configure submodule origin: %w", err)
 		}
-	} else if _, err := runGit(dir, "remote", "remove", "origin"); err != nil {
+	} else if _, err := removeLocalCloneOrigin(dir, gitDir); err != nil {
 		return fmt.Errorf("remove temporary submodule origin: %w", err)
 	}
 	return nil
+}
+
+// Only the local path handed to clone is eligible for removal as its origin.
+func removeLocalCloneOrigin(dir, cloneSource string) (string, error) {
+	args := []string{"remote", "remove", "origin"}
+	if opts, ok := runCheckoutOptions(dir, nil); ok {
+		if !withinModuleRoot(runWorktreeAround(dir), dir) {
+			return "", fmt.Errorf("%w: submodule path %s is outside the task worktree", gitguard.ErrRefused, dir)
+		}
+		opts.KnownRemote = func(url string) bool { return url == cloneSource }
+		return collectGitOutput(gitguard.Command(dir, opts, args...))
+	}
+	return runGit(dir, args...)
 }
 
 func checkoutSubmoduleCommit(dir, commit string) error {
@@ -368,18 +384,16 @@ func (s taskSubmodules) checkTaskGitDir(gitDir string) error {
 	if err != nil {
 		return err
 	}
-	commonDir, err := runGitTrimmed(real, "--git-dir="+real, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return err
+	if !withinModuleRoot(s.taskRoot, real) && !withinModuleRoot(s.taskGitDir, real) {
+		return fmt.Errorf("Git directory %s is outside the task worktree", real)
 	}
-	commonDir, err = filepath.EvalSymlinks(commonDir)
-	if err != nil {
-		return err
-	}
-	for _, path := range []string{real, commonDir} {
-		if !withinModuleRoot(s.taskRoot, path) && !withinModuleRoot(s.taskGitDir, path) {
-			return fmt.Errorf("Git directory %s is outside the task worktree", path)
+	// An embedded or absorbed submodule owns its object store. Do not follow
+	// linked worktree metadata from an agent-controlled submodule.
+	if _, err := os.Lstat(filepath.Join(real, "commondir")); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
 		}
+		return fmt.Errorf("Git directory %s is a linked worktree", real)
 	}
 	return nil
 }
@@ -509,7 +523,7 @@ func (s taskSubmodules) retainModule(parent submoduleLocations, module localSubm
 			return err
 		}
 	}
-	return retainSubmoduleCommit(s.taskRoot, repo.sourceGitDir, from, module.commit)
+	return retainSubmoduleCommit(repo.sourceGitDir, from, module.commit)
 }
 
 func findSubmoduleCommit(commit string, gitDirs ...string) (string, error) {
@@ -554,10 +568,10 @@ func withinModuleRoot(root, path string) bool {
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
-func retainSubmoduleCommit(repo, gitDir, from, commit string) error {
+func retainSubmoduleCommit(gitDir, from, commit string) error {
 	gitDirArg := "--git-dir=" + gitDir
 	if from == gitDir {
-		_, err := runGit(repo, gitDirArg, "update-ref", localSubmoduleRefPrefix+commit, commit)
+		_, err := runGit(gitDir, gitDirArg, "update-ref", localSubmoduleRefPrefix+commit, commit)
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, "HEAD")); errors.Is(err, os.ErrNotExist) {
@@ -575,33 +589,33 @@ func retainSubmoduleCommit(repo, gitDir, from, commit string) error {
 		defer os.RemoveAll(scratch)
 		// Initialize it as a non-bare repository, so Git can attach the
 		// user's checkout later. Nested modules can already exist within it.
-		if out, err := runGit(repo, "init", "--separate-git-dir="+gitDir, "--object-format="+format, scratch); err != nil {
+		if out, err := runGit(scratch, "init", "--separate-git-dir="+gitDir, "--object-format="+format); err != nil {
 			return fmt.Errorf("create durable submodule Git directory: %s: %w", strings.TrimSpace(out), err)
 		}
 		if origin, err := runGitTrimmed(from, "--git-dir="+from, "config", "--local", "--get", "remote.origin.url"); err == nil {
-			if _, err := runGit(repo, gitDirArg, "remote", "add", "origin", origin); err != nil {
+			if _, err := runGit(gitDir, gitDirArg, "remote", "add", "origin", origin); err != nil {
 				return err
 			}
 		}
 	} else if err != nil {
 		return err
 	}
-	return fetchSubmoduleCommit(repo, gitDir, from, commit)
+	return fetchSubmoduleCommit(gitDir, from, commit, gitDirArg)
 }
 
-func fetchSubmoduleCommit(repo, gitDir, from, commit string) error {
-	gitDirArg := "--git-dir=" + gitDir
+func fetchSubmoduleCommit(dir, from, commit string, repoArgs ...string) error {
 	ref := localSubmoduleRefPrefix + commit
 	// Fetch locally by SHA and retain shallow boundaries. Protocol v2 serves
 	// commits no ref advertises, even if the user pinned protocol.version=0.
 	// Git can decline a ref update without failing the fetch, so verify the
 	// result explicitly.
-	if out, err := runGit(repo, gitDirArg, "-c", "protocol.file.allow=always", "-c", "protocol.version=2",
+	args := append(repoArgs, "-c", "protocol.file.allow=always", "-c", "protocol.version=2",
 		"fetch", "--update-shallow", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
-		"--no-recurse-submodules", "--", from, commit+":"+ref); err != nil {
-		return fmt.Errorf("retain commit %s in %s: %s: %w", commit, gitDir, strings.TrimSpace(out), err)
+		"--no-recurse-submodules", "--", from, commit+":"+ref)
+	if out, err := runGit(dir, args...); err != nil {
+		return fmt.Errorf("retain commit %s in %s: %s: %w", commit, dir, strings.TrimSpace(out), err)
 	}
-	stored, err := runGitTrimmed(repo, gitDirArg, "rev-parse", "--verify", ref+"^{commit}")
+	stored, err := runGitTrimmed(dir, append(repoArgs, "rev-parse", "--verify", ref+"^{commit}")...)
 	if err != nil {
 		return fmt.Errorf("verify retained commit %s: %w", commit, err)
 	}
