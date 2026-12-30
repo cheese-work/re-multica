@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"testing"
@@ -79,7 +80,32 @@ func TestTeamConnectionGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	clearTeamAccounts(t)
+	svc, fake := newTeamConnectService(t, f.h)
+	if _, err := svc.BeginTeamConnect(t.Context(), member.WorkspaceID, member.UserID, "notion", "", false); err != nil {
+		t.Fatal(err)
+	}
+	state := fake.state(t)
 	save(false)
+	if _, err := svc.CompleteCallback(t.Context(), state, "success", "ca_lost_access"); !errors.Is(err, errAppManagerRequired) {
+		t.Fatalf("expected permission refusal, got %v", err)
+	}
+	if rows := teamAccountRows(t); len(rows) != 0 {
+		t.Fatalf("revoked member created local connection: %v", rows)
+	}
+	if len(fake.revoked) != 1 || fake.revoked[0] != "ca_lost_access" {
+		t.Fatalf("expected upstream revocation, got %v", fake.revoked)
+	}
+
+	existing := seedTeamAccount(t, "notion", "active")
+	var tracked string
+	dbfx.QueryRow(t, "SELECT connected_account_id FROM workspace_composio_connection WHERE id=$1", existing).Scan(&tracked)
+	if _, err := svc.CompleteCallback(t.Context(), state, "success", tracked); !errors.Is(err, errAppManagerRequired) {
+		t.Fatalf("expected permission refusal on replay, got %v", err)
+	}
+	if len(fake.revoked) != 1 || teamAccountRows(t)[tracked] != "active" {
+		t.Fatal("refused callback disturbed a tracked account")
+	}
 	disconnect().Want(403)
 
 	connect("browser").Want(403)

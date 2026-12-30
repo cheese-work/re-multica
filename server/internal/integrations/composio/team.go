@@ -22,9 +22,9 @@ import (
 var ErrTeamConnectRefused = errors.New("composio: team account not included in the workspace's plan")
 
 // TeamConnectGate decides, when a completed handshake is about to write a team
-// account, whether the workspace may add it. It returns ErrTeamConnectRefused
-// to refuse, or admitted, which runs once the account is written. The handler
-// supplies it; nil admits every account, as on a self-hosted deployment.
+// account, whether the workspace may add it. A refusal revokes only an untracked account.
+// Only plan refusals return ErrTeamConnectRefused. On success, admitted runs
+// once the account is written.
 type TeamConnectGate func(ctx context.Context, workspaceID, actorID pgtype.UUID, toolkitSlug string) (admitted func(context.Context), err error)
 
 // SetTeamConnectGate installs the gate. Call it before serving requests.
@@ -46,6 +46,7 @@ type ToolSDK interface {
 
 // TeamStore persists workspace-level (team) accounts. *db.Queries satisfies it.
 type TeamStore interface {
+	ListWorkspaceComposioConnections(ctx context.Context, workspaceID pgtype.UUID) ([]db.WorkspaceComposioConnection, error)
 	UpsertWorkspaceComposioConnection(ctx context.Context, arg db.UpsertWorkspaceComposioConnectionParams) (db.WorkspaceComposioConnection, error)
 	RevokeOtherWorkspaceComposioConnections(ctx context.Context, arg db.RevokeOtherWorkspaceComposioConnectionsParams) ([]db.WorkspaceComposioConnection, error)
 	GetWorkspaceComposioConnection(ctx context.Context, arg db.GetWorkspaceComposioConnectionParams) (db.WorkspaceComposioConnection, error)
@@ -173,11 +174,19 @@ func (s *Service) completeTeamCallback(ctx context.Context, claims stateClaims, 
 	if s.teamConnectGate != nil {
 		gateAdmitted, err := s.teamConnectGate(ctx, workspaceID, actorID, claims.ToolkitSlug)
 		if err != nil {
-			// Keep the existing connection and drop the account Composio just
-			// created, so it holds no grant Multica does not track.
-			if errors.Is(err, ErrTeamConnectRefused) {
-				s.revokeUpstream(ctx, connectedAccountID)
+			// A repeated callback can name a tracked account. Never revoke it
+			// just because the actor has since lost permission.
+			accounts, lookupErr := store.ListWorkspaceComposioConnections(ctx, workspaceID)
+			if lookupErr != nil {
+				slog.WarnContext(ctx, "composio: cannot check refused account for cleanup", "error", lookupErr)
+				return err
 			}
+			for _, account := range accounts {
+				if account.ConnectedAccountID == connectedAccountID {
+					return err
+				}
+			}
+			s.revokeUpstream(ctx, connectedAccountID)
 			return err
 		}
 		admitted = gateAdmitted
