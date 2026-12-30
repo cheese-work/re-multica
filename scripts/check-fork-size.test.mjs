@@ -1155,6 +1155,10 @@ test("RC-661 grants up to 300 net production lines once, only to dashboard PR #2
 
 const singlePRGrants = [
   {
+    issue: "RC-1053", name: "rc-1053-workspace-stop", pr: 585, max: 250, scope: "access",
+    summary: "enforce workspace Stop on the server", approval: "01a2c4c2-768e-7038-a152-5a03b155224c",
+  },
+  {
     issue: "RC-1141", name: "rc-1141-vault-projects", pr: 478, max: 100, scope: "access",
     summary: "list explicit vault project memberships", approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305",
   },
