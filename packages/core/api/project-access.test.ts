@@ -78,3 +78,14 @@ describe("project access API contracts", () => {
     expect(await client.joinPrivateProject("p1")).toEqual(EMPTY_PROJECT);
   });
 });
+
+it("rejects partial or mismatched access maps", async () => {
+  const client = new ApiClient("https://api.example.test");
+  const data = { project_id: "p", name: "Sample", viewer_id: "me", view_as: null, people: [], sources: [] };
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  for (const invalid of [{ people: null }, { view_as: "another" }, { project_id: "q" }, { viewer_id: "another" }, { sources: [{ id: "x" }] }]) {
+    fetch.mockResolvedValueOnce(Response.json({ ...data, ...invalid }));
+    expect(await client.getProjectAccessMap("ws", "p", "me")).toBeNull();
+  }
+});
