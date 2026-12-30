@@ -1,10 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/ciguard"
@@ -27,11 +30,8 @@ func checkGHAppScope(args []string, getenv func(string) string) error {
 	}
 	var target string
 	host := ghDefaultHost(getenv)
-	call, err := prtitle.ParseGH(args)
+	call, _ := prtitle.ParseGH(args)
 	if call.Command == "merge" && !call.Help {
-		if err != nil {
-			return err
-		}
 		target, _ = call.Flag("repo")
 		if target == "" {
 			target = current()
@@ -59,6 +59,13 @@ func checkGHAppScope(args []string, getenv func(string) string) error {
 		if u.Host != "" {
 			host = u.Host
 		}
+		graphHost, _ := upstreampr.Split(host + "/owner/repo")
+		if (host == "" || graphHost == "github.com") && strings.EqualFold(strings.Trim(u.Path, "/"), "graphql") {
+			target, err = graphQLMergeRepo(args, getenv)
+			if err != nil {
+				return err
+			}
+		}
 		if match := scopeMergePath.FindStringSubmatch(strings.ToLower(u.Path)); match != nil {
 			target = match[1] + "/" + match[2]
 			if strings.ContainsAny(target, "{:") {
@@ -80,4 +87,45 @@ func checkGHAppScope(args []string, getenv func(string) string) error {
 		return errors.New(why)
 	}
 	return nil
+}
+
+// Resolve ordinary inline merge inputs against GitHub. For ambiguous documents,
+// require the standard merge command, where the PR target is explicit.
+func graphQLMergeRepo(args []string, getenv func(string) string) (string, error) {
+	fields, _ := ghGraphQLFields(args)
+	tokens := slices.DeleteFunc(graphQLToken.FindAllString(fields["query"], -1), func(token string) bool {
+		return strings.HasPrefix(token, "#")
+	})
+	unknown := errors.New("app scope: cannot identify the GraphQL merge repository; use gh pr merge")
+	var id string
+	for i, token := range tokens {
+		switch token {
+		case "mergePullRequest", "enqueuePullRequest", "enablePullRequestAutoMerge":
+			input := []string{"(", "input", ":", "{", "pullRequestId", ":"}
+			if id != "" || i+len(input)+1 >= len(tokens) || !slices.Equal(tokens[i+1:i+len(input)+1], input) {
+				return "", unknown
+			}
+			value := tokens[i+len(input)+1]
+			if variable, ok := strings.CutPrefix(value, "$"); ok {
+				id = fields[variable]
+			} else {
+				id, _ = strconv.Unquote(value)
+			}
+			if id == "" || strings.HasPrefix(id, "@") {
+				return "", unknown
+			}
+		}
+	}
+	if id == "" {
+		return "", nil
+	}
+	read := ghReadyReader(cmp.Or(getenv("MULTICA_GH_PATH"), "gh"), nil, nil)
+	raw, err := read([]string{"api", "graphql", "--hostname", "github.com", "-f",
+		"query=query($id:ID!){node(id:$id){... on PullRequest{repository{nameWithOwner}}}}",
+		"-f", "id=" + id, "--jq", ".data.node.repository.nameWithOwner // empty"})
+	repo := strings.TrimSpace(string(raw))
+	if err != nil || !readyRepo.MatchString(repo) {
+		return "", unknown
+	}
+	return "github.com/" + repo, nil
 }

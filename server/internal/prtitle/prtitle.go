@@ -77,7 +77,8 @@ var (
 		'd': "draft", 'e': "editor", 'f': "fill", 'w': "web", 'h': "help"}
 	valueFlags = strings.Fields(`assignee attach base body body-file head label milestone project recover reviewer subject match-head-commit author-email
 		template title repo add-assignee add-label add-project add-reviewer remove-assignee remove-label remove-project remove-reviewer`)
-	boolFlags = strings.Fields("draft dry-run editor fill fill-first fill-verbose no-maintainer-edit web remove-milestone help undo")
+	mergeShortFlags = map[byte]string{'A': "author-email", 'd': "delete-branch", 'm': "merge", 'r': "rebase", 's': "squash", 't': "subject"}
+	boolFlags       = strings.Fields("draft dry-run editor fill fill-first fill-verbose no-maintainer-edit web remove-milestone help undo admin auto delete-branch disable-auto merge rebase squash")
 )
 
 // Call is a parsed gh command line (the arguments after `gh`).
@@ -136,6 +137,11 @@ func ParseGH(args []string) (Call, error) {
 			// A cluster such as -dt: bools, then one value flag (rest or next).
 			for j := 1; j < len(a); j++ {
 				name, ok := shortFlags[a[j]]
+				if len(words) >= 2 && words[0] == "pr" && words[1] == "merge" {
+					if mergeName, exists := mergeShortFlags[a[j]]; exists {
+						name, ok = mergeName, true
+					}
+				}
 				if !ok {
 					name = a[j : j+1]
 				}

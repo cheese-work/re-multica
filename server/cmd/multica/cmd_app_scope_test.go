@@ -20,13 +20,15 @@ func TestCIWaitHookAppScope(t *testing.T) {
 	git("config", "remote.publish.pushurl", "https://github.com/acme/xy002-prod-one.git")
 	git("config", "--add", "remote.publish.pushurl", "git@github.com:acme/xy001-prod-two.git")
 	git("config", "remote.pushDefault", "publish")
-	for _, command := range []string{"git push publish HEAD", "git push", "bash -lc 'git push publish HEAD'"} {
+	for _, command := range []string{"git push publish HEAD", "git push --delete publish stale", "git push -d publish stale", "git push", "bash -lc 'git push publish HEAD'"} {
 		if out := runCIWaitHook(t, bashHookInput(command)); !strings.Contains(out, "xy001-prod-two is outside the approved app scope") {
 			t.Fatalf("expected push refusal for %q, got %q", command, out)
 		}
 	}
-	if out := runCIWaitHook(t, bashHookInput("git push origin HEAD")); out != "" {
-		t.Fatalf("approved push refused: %s", out)
+	for _, command := range []string{"git push origin HEAD", "git push --delete origin stale"} {
+		if out := runCIWaitHook(t, bashHookInput(command)); out != "" {
+			t.Fatalf("approved push %q refused: %s", command, out)
+		}
 	}
 	t.Setenv("MULTICA_ISSUE_ID", "11111111-1111-4111-8111-111111111111")
 	if out := runCIWaitHook(t, bashHookInput("git push publish HEAD")); out != "" {
@@ -38,7 +40,7 @@ func TestManagedGHAppScope(t *testing.T) {
 	appScopeFixture(t)
 	t.Setenv("MULTICA_GH_GUARD_DIR", t.TempDir())
 	t.Setenv("GH_HOST", "github.com")
-	t.Setenv("GH_REPO", "acme/xy001-prod-two")
+	t.Setenv("GH_REPO", "acme/xy002-prod-one")
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -50,7 +52,17 @@ func TestManagedGHAppScope(t *testing.T) {
 		{"template", strings.Fields("pr merge 17 -R acme/code-android-template"), false},
 		{"sdk", strings.Fields("pr merge 17 -R acme/mobile-sdk"), false},
 		{"other owner", strings.Fields("pr merge 17 -R other/xy001-prod-two"), false},
-		{"gh repo", strings.Fields("pr merge 17"), true},
+		{"gh repo", strings.Fields("pr merge 17"), false},
+		{"merge short", strings.Fields("pr merge 5 -m -R acme/xy001-prod-two"), true},
+		{"rebase short", strings.Fields("pr merge -r https://github.com/acme/xy001-prod-two/pull/17"), true},
+		{"squash cluster", strings.Fields("pr merge 5 -sm -R acme/xy001-prod-two"), true},
+		{"delete cluster", strings.Fields("pr merge -dm https://github.com/acme/xy001-prod-two/pull/17"), true},
+		{"allowed merge short", strings.Fields("pr merge 17 -m -R acme/xy002-prod-one"), false},
+		{"GraphQL merge", []string{"api", "graphql", "-f", "query=mutation { mergePullRequest(input:{pullRequestId:\"fixture-prod-two\"}) { clientMutationId } }"}, true},
+		{"GraphQL approved", []string{"api", "graphql", "-f", "query=mutation($id:ID!) { mergePullRequest(input:{pullRequestId:$id}) { clientMutationId } }", "-f", "id=fixture-prod-one"}, false},
+		{"GraphQL SDK", []string{"api", "graphql", "-f", "query=mutation { queue: enqueuePullRequest(input:{pullRequestId:\"fixture-sdk\"}) { clientMutationId } }"}, false},
+		{"GraphQL ambiguous variable", []string{"api", "graphql", "-f", "query=mutation($id:ID!) { mergePullRequest(input:{pullRequestId:$id}) { clientMutationId } }", "-F", "id=fixture-prod-two", "-f", "id=fixture-prod-one"}, true},
+		{"GraphQL unknown repo", []string{"api", "graphql", "-f", "query=mutation { mergePullRequest(input:{pullRequestId:\"fixture-unknown\"}) { clientMutationId } }"}, true},
 		{"enterprise", strings.Fields("pr merge 17 -R github.example/acme/xy001-prod-two"), false},
 		{"url", strings.Fields("pr merge https://github.com/acme/xy001-prod-two/pull/17"), true},
 		{"REST", strings.Fields("api -X PUT repos/acme/xy001-prod-two/pulls/17/merge"), true},
@@ -60,6 +72,9 @@ func TestManagedGHAppScope(t *testing.T) {
 			err := checkManagedGH(tc.args, os.Getenv)
 			if tc.deny != (err != nil) {
 				t.Fatalf("deny = %v, error = %v", tc.deny, err)
+			}
+			if tc.name == "GraphQL merge" && !strings.Contains(err.Error(), "xy001-prod-two is outside the approved app scope") {
+				t.Fatalf("GraphQL merge did not evaluate the resolved repository: %v", err)
 			}
 		})
 	}
@@ -86,6 +101,13 @@ func appScopeFixture(t *testing.T) {
 	t.Setenv("MULTICA_APP_SCOPE_SOURCE", "repos/config-owner/policy/contents/policy.json?ref=main")
 	gh := filepath.Join(t.TempDir(), "gh")
 	script := "#!/bin/sh\n" +
+		"if [ \"$2\" = graphql ]; then\n" +
+		"  case \"$8\" in\n" +
+		"    id=fixture-prod-two) echo acme/xy001-prod-two;;\n" +
+		"    id=fixture-prod-one) echo acme/xy002-prod-one;;\n" +
+		"    id=fixture-sdk) echo acme/mobile-sdk;;\n" +
+		"    *) exit 1;;\n" +
+		"  esac\n  exit 0\nfi\n" +
 		"[ \"$2\" = 'repos/config-owner/policy/contents/policy.json?ref=main' ] || exit 1\n" +
 		"printf '%s' '{\"version\":1,\"repository_allowlist\":{\"acme\":[\"xy002-prod-one\"]},\"app_scope_exceptions\":[{\"repository\":\"acme/xy001-prod-two\",\"issue_id\":\"11111111-1111-4111-8111-111111111111\"}]}'\n"
 	if err := os.WriteFile(gh, []byte(script), 0700); err != nil {

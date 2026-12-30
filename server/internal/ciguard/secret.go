@@ -186,9 +186,9 @@ func scanSecretPush(ctx context.Context, cwd string, args []string, scope AppSco
 		}
 		positional = append(positional, a)
 	}
-	if deleteRefs {
+	if deleteRefs && !scope.Enabled() {
 		return ""
-	} // Deleting refs introduces no commit content.
+	}
 	if len(positional) == 0 {
 		branch, err := secretGit(ctx, cwd, "branch", "--show-current")
 		if err != nil {
@@ -217,6 +217,10 @@ func scanSecretPush(ctx context.Context, cwd string, args []string, scope AppSco
 		if why := scope.Check(ctx, strings.Split(strings.TrimSpace(urls), "\n")...); why != "" {
 			return why
 		}
+	}
+	// Ref deletion still changes the target repository but adds no commit content.
+	if deleteRefs {
+		return ""
 	}
 	refs := positional[1:]
 	if len(refs) == 0 && !tags {
