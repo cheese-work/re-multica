@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -104,6 +105,21 @@ func TestMuseGradleGuardConfig(t *testing.T) {
 	if len(hooks) != 2 || !strings.Contains(string(hooks[0]), `"command":"true"`) ||
 		!strings.Contains(string(hooks[1]), "ci-wait-hook") {
 		t.Fatalf("expected both pre-tool hook groups: %s", data)
+	}
+	var guard struct {
+		Matcher string
+	}
+	if err := json.Unmarshal(hooks[1], &guard); err != nil {
+		t.Fatal(err)
+	}
+	matcher, err := regexp.Compile("^(?:" + guard.Matcher + ")$")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"bash", "monitor", "bash_input", "read_file", "search"} {
+		if !matcher.MatchString(tool) {
+			t.Errorf("Gradle guard hook does not match Muse tool %q", tool)
+		}
 	}
 	var keys []string
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(args[3], "managed_hooks_env_vars=")), &keys); err != nil {

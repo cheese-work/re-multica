@@ -29,6 +29,7 @@ var ciWaitHookCmd = &cobra.Command{
 			ToolName  string `json:"tool_name"`
 			ToolInput struct {
 				Command          string   `json:"command"`
+				Chars            string   `json:"chars"`
 				Workdir          string   `json:"workdir"`
 				FilePath         string   `json:"file_path"`
 				OpenCodeFilePath string   `json:"filePath"`
@@ -61,8 +62,10 @@ var ciWaitHookCmd = &cobra.Command{
 					break
 				}
 			}
-		case "bash":
+		case "bash", "monitor":
 			reason = ciguard.CheckGradleBashRead(in.ToolInput.Command, cwd)
+		case "bash_input":
+			reason = ciguard.CheckGradleBashRead(in.ToolInput.Chars, cwd)
 		case "Grep":
 			reason = ciguard.CheckGradleFileRead(in.ToolInput.Path, cwd, in.ToolInput.Pattern, in.ToolInput.OutputMode, true)
 		case "Bash":

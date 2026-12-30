@@ -118,7 +118,7 @@ func museGradleGuard(env []string, taskRoot string) ([]string, error) {
 		handler["timeout"] = 10
 	}
 	hook, err := json.Marshal(map[string]any{
-		"matcher": "bash|read_file|search", "hooks": []any{handler},
+		"matcher": "bash|bash_input|monitor|read_file|search", "hooks": []any{handler},
 	})
 	if err != nil {
 		return nil, err

@@ -80,6 +80,10 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 		{"Muse read", "read_file", map[string]any{"path": path}, true},
 		{"Muse search", "search", map[string]any{"paths": []string{project, filepath.Dir(path)}, "pattern": "repository"}, true},
 		{"Muse count", "bash", map[string]any{"command": "grep -c repository " + path}, false},
+		{"Muse monitor", "monitor", map[string]any{"command": "cat " + path}, true},
+		{"Muse monitor count", "monitor", map[string]any{"command": "grep -c repository " + path}, false},
+		{"Muse bash input", "bash_input", map[string]any{"chars": "cat " + path + "\n"}, true},
+		{"Muse bash input count", "bash_input", map[string]any{"chars": "grep -c repository " + path + "\n"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := json.Marshal(map[string]any{"cwd": home, "tool_name": tc.tool, "tool_input": tc.input})
