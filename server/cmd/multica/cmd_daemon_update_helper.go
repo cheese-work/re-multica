@@ -67,11 +67,11 @@ var (
 // systemd user unit everywhere else.
 func platformSupervisor(goos string, c helperConfig, self string) updatetx.Supervisor {
 	if goos != "darwin" {
-		return updatetx.Systemd{Unit: c.Unit, Health: c.HealthURL, Journal: c.JournalDir, Live: c.Live, Guard: self}
+		return updatetx.Systemd{Unit: c.Unit, Health: c.HealthURL, Journal: c.JournalDir, ControlDir: filepath.Dir(c.DaemonConfig), Live: c.Live, Guard: self}
 	}
 	home, _ := os.UserHomeDir() // without one the plist is not found, which refuses
 	plist := filepath.Join(home, "Library", "LaunchAgents", c.Unit+".plist")
-	return updatetx.Launchd{Label: c.Unit, Plist: plist, Health: c.HealthURL, Journal: c.JournalDir, Live: c.Live, Guard: self}
+	return updatetx.Launchd{Label: c.Unit, Plist: plist, Health: c.HealthURL, Journal: c.JournalDir, ControlDir: filepath.Dir(c.DaemonConfig), Live: c.Live, Guard: self}
 }
 
 func init() {

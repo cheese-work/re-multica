@@ -9,8 +9,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// DeclineRepoAddApproval closes a pending proposal without changing configuration.
-func (h *Handler) DeclineRepoAddApproval(w http.ResponseWriter, r *http.Request) {
+// DeclineWorkspaceConfigApproval closes a pending workspace proposal without changing configuration.
+func (h *Handler) DeclineWorkspaceConfigApproval(w http.ResponseWriter, r *http.Request) {
 	member, _, generation, ok := h.authorizeConfigApproval(w, r)
 	if !ok {
 		return
@@ -22,7 +22,7 @@ func (h *Handler) DeclineRepoAddApproval(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to decline repository proposal")
+		writeError(w, http.StatusInternalServerError, "failed to decline workspace proposal")
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -31,7 +31,7 @@ func (h *Handler) DeclineRepoAddApproval(w http.ResponseWriter, r *http.Request)
 		if isNotFound(err) {
 			writeError(w, http.StatusNotFound, "workspace not found")
 		} else {
-			writeError(w, http.StatusInternalServerError, "failed to decline repository proposal")
+			writeError(w, http.StatusInternalServerError, "failed to decline workspace proposal")
 		}
 		return
 	}
@@ -44,38 +44,35 @@ func (h *Handler) DeclineRepoAddApproval(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "only a workspace owner can decline this change")
 		return
 	}
-	const missing = "repository proposal not found"
+	const missing = "workspace proposal not found"
 	proposal, err := q.GetConfigApproval(ctx, db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
-	if isNotFound(err) {
-		writeError(w, http.StatusNotFound, missing)
-		return
-	}
-	if err == nil && proposal.Operation.String != workspaceRepoAddOperation && proposal.Operation.String != agentProfileOperation {
+	if isNotFound(err) || (err == nil && proposal.Operation.String != workspaceRepoAddOperation &&
+		proposal.Operation.String != workspaceSettingsOperation && proposal.Operation.String != agentProfileOperation) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
 	if err != nil || lockConfigApprovalSource(ctx, tx, proposal) != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check repository proposal source")
+		writeError(w, http.StatusInternalServerError, "failed to check workspace proposal source")
 		return
 	}
 	if _, ok := reviewConfigApprovalSource(w, r, q, tx, proposal, member, true, missing); !ok {
 		return
 	}
 	if proposal.Status != "declined" {
-		changed, err := q.DeclineRepoAddApproval(ctx, db.DeclineRepoAddApprovalParams{
+		changed, err := q.DeclineWorkspaceConfigApproval(ctx, db.DeclineWorkspaceConfigApprovalParams{
 			ID: id, WorkspaceID: member.WorkspaceID, ApprovalGeneration: pgtype.Text{String: generation, Valid: true},
 		})
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to decline repository proposal")
+			writeError(w, http.StatusInternalServerError, "failed to decline workspace proposal")
 			return
 		}
 		if changed != 1 {
-			writeError(w, http.StatusConflict, "repository proposal is no longer current")
+			writeError(w, http.StatusConflict, "workspace proposal is no longer current")
 			return
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to decline repository proposal")
+		writeError(w, http.StatusInternalServerError, "failed to decline workspace proposal")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

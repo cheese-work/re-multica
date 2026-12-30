@@ -6534,6 +6534,18 @@ export const WorkspaceListItemSchema = z.object({
   }).optional().catch(undefined),
 }).loose();
 
+export const WorkspaceStopSchema = z.object({
+  stopped: z.boolean(),
+  revision: z.number().int().nonnegative(),
+  runs: z.array(z.object({
+    id: z.string(),
+    title: z.string(),
+    agent: z.string(),
+  })),
+});
+
+export type WorkspaceStopStatus = z.infer<typeof WorkspaceStopSchema>;
+
 export const WorkspacePinnedSchema = z.object({
   pinned_at: z.iso.datetime({ offset: true }).nullable().catch(null),
 });
