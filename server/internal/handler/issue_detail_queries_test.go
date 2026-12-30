@@ -201,6 +201,11 @@ func TestGetIssueRoundTrips(t *testing.T) {
 	t.Run("task token", func(t *testing.T) {
 		check(t, plain, taskToken, token, member, issue, private, prefix, detail)
 	})
+	t.Run("task token workspace project", func(t *testing.T) {
+		projectID := dbfx.Project(t, "round trips workspace project", testutil.Cols{"visibility": projectaccess.VisibilityWorkspace})
+		inProject := dbfx.Issue(t, "round trips in workspace project", testutil.Cols{"project_id": projectID})
+		check(t, inProject, taskToken, token, member, issue, private, prefix, detail)
+	})
 	t.Run("custom status", func(t *testing.T) {
 		createTestCustomStatus(t, "round_trips_custom", "started")
 		custom := dbfx.Issue(t, "round trips custom", testutil.Cols{"status": "round_trips_custom"})
