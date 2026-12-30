@@ -174,14 +174,20 @@ func TestAgentReviewDeletedRuntimeIsUnknownLab(t *testing.T) {
 func TestAgentReviewAuthorCommitWindow(t *testing.T) {
 	for _, tc := range []struct {
 		name, reviewer, state, description string
-		start, end                         time.Duration
+		start, end, commitOffset           time.Duration
 	}{
-		{"historical same-lab run", "codex", "success", "PASS by openai", -8 * 24 * time.Hour, -7 * 24 * time.Hour},
-		{"later same-lab run", "codex", "success", "PASS by openai", time.Minute, 2 * time.Minute},
-		{"same-second run start", "codex", "failure", "openai also authored", 500 * time.Millisecond, time.Second},
+		{"historical same-lab run", "codex", "success", "PASS by openai", -8 * 24 * time.Hour, -7 * 24 * time.Hour, 0},
+		{"later same-lab run", "codex", "success", "PASS by openai", time.Minute, 2 * time.Minute, 0},
+		{"same-second run start", "codex", "failure", "openai also authored", 500 * time.Millisecond, time.Second, 0},
+		{"rewrite preserves author date", "codex", "failure", "openai also authored", time.Minute, 2 * time.Minute, time.Minute},
+		{"run between author and committer dates", "codex", "failure", "openai also authored", time.Minute, 2 * time.Minute, 3 * time.Minute},
+		{"run after rewrite", "codex", "success", "PASS by openai", 3 * time.Minute, 4 * time.Minute, 2 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentReviewFixture(t, tc.reviewer)
+			f.gh.set(func(g *fakeReviewGitHub) {
+				g.commits = []any{reviewAuthorCommit(f.authorName+" (Multica)", reviewCommitTime, reviewCommitTime.Add(tc.commitOffset))}
+			})
 			dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": reviewCommitTime.Add(tc.start),
 				"completed_at": reviewCommitTime.Add(tc.end), "issue_id": f.issueID, "runtime_id": f.reviewerRuntime,
 				"originator_user_id": testUserID, "accountable_user_id": testUserID})
@@ -193,17 +199,22 @@ func TestAgentReviewAuthorCommitWindow(t *testing.T) {
 
 func TestAgentReviewRequiresEvidenceForEveryCommit(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		authoredAt time.Time
+		name                    string
+		authoredAt, committedAt time.Time
 	}{
-		{"another commit outside all runs", reviewCommitTime.Add(time.Hour)},
-		{"missing author date", time.Time{}},
+		{"another commit outside all runs", reviewCommitTime.Add(time.Hour), reviewCommitTime.Add(time.Hour)},
+		{"missing author date", time.Time{}, reviewCommitTime},
+		{"missing committer date", reviewCommitTime, time.Time{}},
+		{"committer date before author date", reviewCommitTime, reviewCommitTime.Add(-time.Second)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")
 			f.gh.set(func(g *fakeReviewGitHub) {
 				name := f.authorName + " (Multica)"
-				g.commits = []any{reviewAuthorCommit(name, reviewCommitTime), reviewAuthorCommit(name, tc.authoredAt)}
+				g.commits = []any{
+					reviewAuthorCommit(name, reviewCommitTime, reviewCommitTime),
+					reviewAuthorCommit(name, tc.authoredAt, tc.committedAt),
+				}
 			})
 			f.recordPass(t, reviewHeadH, reviewBaseB)
 			wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "lab unknown")

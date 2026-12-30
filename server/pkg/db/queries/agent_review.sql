@@ -27,7 +27,9 @@ WITH linked_issues AS (
     SELECT p.id FROM linked_issues l
     JOIN issue p ON p.id = l.parent_issue_id AND p.workspace_id = $2
 ), names AS (
-    SELECT input.commit_index, (sqlc.arg('authored_at')::timestamptz[])[input.commit_index::int] AS authored_at, a.id,
+    SELECT input.commit_index, a.id,
+        (sqlc.arg('authored_at')::timestamptz[])[input.commit_index::int] AS authored_at,
+        (sqlc.arg('committed_at')::timestamptz[])[input.commit_index::int] AS committed_at,
         (a.name || ' (Multica)')::text AS canonical_author,
         count(*) OVER (PARTITION BY input.commit_index) AS matches
     FROM unnest(sqlc.arg('authors')::text[]) WITH ORDINALITY AS input(author, commit_index)
@@ -44,10 +46,10 @@ FROM names n
 JOIN agent_task_queue t ON t.agent_id = n.id
     AND t.issue_id IN (SELECT id FROM author_issues)
     -- Git records whole seconds. A start later within the same second may match.
-    AND t.started_at < n.authored_at + interval '1 second'
+    AND t.started_at < n.committed_at + interval '1 second'
     AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE n.matches = 1 AND n.authored_at <= now();
+WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now();
 
 -- name: ListAgentReviewRetries :many
 SELECT p.* FROM github_pull_request p

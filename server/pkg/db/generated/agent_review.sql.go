@@ -131,10 +131,12 @@ WITH linked_issues AS (
     SELECT p.id FROM linked_issues l
     JOIN issue p ON p.id = l.parent_issue_id AND p.workspace_id = $2
 ), names AS (
-    SELECT input.commit_index, ($3::timestamptz[])[input.commit_index::int] AS authored_at, a.id,
+    SELECT input.commit_index, a.id,
+        ($3::timestamptz[])[input.commit_index::int] AS authored_at,
+        ($4::timestamptz[])[input.commit_index::int] AS committed_at,
         (a.name || ' (Multica)')::text AS canonical_author,
         count(*) OVER (PARTITION BY input.commit_index) AS matches
-    FROM unnest($4::text[]) WITH ORDINALITY AS input(author, commit_index)
+    FROM unnest($5::text[]) WITH ORDINALITY AS input(author, commit_index)
     JOIN agent a ON a.workspace_id = $2
         AND (input.author = a.name || ' (Multica)'
             OR (length(input.author) > length(a.name) + length(' () (Multica)')
@@ -148,16 +150,17 @@ FROM names n
 JOIN agent_task_queue t ON t.agent_id = n.id
     AND t.issue_id IN (SELECT id FROM author_issues)
     -- Git records whole seconds. A start later within the same second may match.
-    AND t.started_at < n.authored_at + interval '1 second'
+    AND t.started_at < n.committed_at + interval '1 second'
     AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE n.matches = 1 AND n.authored_at <= now()
+WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
 `
 
 type ListPullRequestAuthorProvidersParams struct {
 	PullRequestID pgtype.UUID          `json:"pull_request_id"`
 	WorkspaceID   pgtype.UUID          `json:"workspace_id"`
 	AuthoredAt    []pgtype.Timestamptz `json:"authored_at"`
+	CommittedAt   []pgtype.Timestamptz `json:"committed_at"`
 	Authors       []string             `json:"authors"`
 }
 
@@ -172,6 +175,7 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 		arg.PullRequestID,
 		arg.WorkspaceID,
 		arg.AuthoredAt,
+		arg.CommittedAt,
 		arg.Authors,
 	)
 	if err != nil {

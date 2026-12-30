@@ -21,6 +21,7 @@ type agentReviewCommit struct {
 			Name string
 			Date time.Time
 		}
+		Committer    struct{ Date time.Time }
 		Tree         agentReviewGitObject
 		Verification struct{ Verified bool }
 	}

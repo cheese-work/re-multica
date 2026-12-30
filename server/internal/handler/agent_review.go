@@ -238,6 +238,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	}
 	authors := make([]string, 0, len(commits))
 	authoredAt := make([]pgtype.Timestamptz, 0, len(commits))
+	committedAt := make([]pgtype.Timestamptz, 0, len(commits))
 	var proofErr error
 	read := func(ctx context.Context, suffix string, data any) error {
 		if proofErr == nil {
@@ -257,8 +258,9 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 			}
 		}
 		authors = append(authors, name)
-		date := commit.Commit.Author.Date
-		authoredAt = append(authoredAt, pgtype.Timestamptz{Time: date, Valid: !date.IsZero()})
+		authorDate, committerDate := commit.Commit.Author.Date, commit.Commit.Committer.Date
+		authoredAt = append(authoredAt, pgtype.Timestamptz{Time: authorDate, Valid: !authorDate.IsZero()})
+		committedAt = append(committedAt, pgtype.Timestamptz{Time: committerDate, Valid: !committerDate.IsZero()})
 	}
 	if proofErr != nil {
 		return out, proofErr
@@ -283,7 +285,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	// Resolve each commit independently. One matched commit cannot supply
 	// evidence for another, even when the author names are identical.
 	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{
-		PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors, AuthoredAt: authoredAt,
+		PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors, AuthoredAt: authoredAt, CommittedAt: committedAt,
 	})
 	canonical := slices.Clone(authors)
 	labs := make([][]string, len(authors))

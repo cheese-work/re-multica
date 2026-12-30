@@ -38,12 +38,16 @@ const (
 
 var reviewCommitTime = time.Date(2025, time.January, 2, 12, 0, 0, 0, time.UTC)
 
-func reviewAuthorCommit(name string, authoredAt time.Time) map[string]any {
+func reviewAuthorCommit(name string, authoredAt, committedAt time.Time) map[string]any {
 	author := map[string]any{"name": name}
 	if !authoredAt.IsZero() {
 		author["date"] = authoredAt
 	}
-	return map[string]any{"commit": map[string]any{"author": author}}
+	committer := map[string]any{}
+	if !committedAt.IsZero() {
+		committer["date"] = committedAt
+	}
+	return map[string]any{"commit": map[string]any{"author": author, "committer": committer}}
 }
 
 type postedReviewStatus struct{ SHA, State, Context, Description string }
@@ -160,7 +164,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		defer g.mu.Unlock()
 		out := []any{}
 		for _, a := range g.authors {
-			out = append(out, reviewAuthorCommit(a, reviewCommitTime))
+			out = append(out, reviewAuthorCommit(a, reviewCommitTime, reviewCommitTime))
 		}
 		if g.commits != nil {
 			out = g.commits
@@ -788,7 +792,7 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 			}
 			f.gh.set(func(g *fakeReviewGitHub) {
 				g.commits = []any{
-					reviewAuthorCommit(f.authorName+" (Multica)", reviewCommitTime),
+					reviewAuthorCommit(f.authorName+" (Multica)", reviewCommitTime, reviewCommitTime),
 					map[string]any{
 						"sha": reviewHeadH, "author": map[string]string{"login": "acme-app[bot]", "type": "Bot"},
 						"committer": map[string]string{"login": "web-flow"},
