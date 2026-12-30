@@ -296,11 +296,7 @@ function CommandStep({
 
 function InstructionsStep({ onClose, machineKind, onMachineKindChange }: { onClose: () => void; machineKind: string; onMachineKindChange: (value: string) => void }) {
   const { t } = useT("runtimes");
-  const wsId = useWorkspaceId();
-  const setup = useDaemonSetupCommands();
-  const commands = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wsId)
-    ? setup
-    : { status: "incomplete" as const };
+  const commands = useDaemonSetupCommands(useWorkspaceId());
   return (
     <>
       <DialogHeader className="px-6 pt-6 pb-2">
@@ -343,7 +339,7 @@ function InstructionsStep({ onClose, machineKind, onMachineKindChange }: { onClo
             <CommandStep n={2} label={t(($) => $.connect.step2_label)}>
               {commands.status === "ready" ? (
                 <CommandRow
-                  cmd={`${commands.setupCmd} --workspace-id ${wsId}`}
+                  cmd={commands.setupCmd}
                   copyAria={t(($) => $.connect.copy_aria)}
                 />
               ) : (

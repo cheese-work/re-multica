@@ -15,9 +15,12 @@ func TestBrowserLoginWorkspace(t *testing.T) {
 	const first = "11111111-1111-4111-8111-111111111111"
 	const second = "22222222-2222-4222-8222-222222222222"
 	for _, tc := range []struct {
-		name, flag, env, want, failure string
-		onboarding, denied, mismatch   bool
+		name, flag, env, want, failure      string
+		onboarding, denied, mismatch, setup bool
 	}{
+		{name: "setup saved workspace", setup: true, want: second},
+		{name: "setup override", setup: true, env: first, want: first},
+		{name: "setup refused", setup: true, want: second, denied: true, failure: "login --token"},
 		{name: "choose second", flag: second, env: first, want: second},
 		{name: "environment", env: first, want: first},
 		{name: "ambiguous despite prior profile", failure: "--workspace-id"},
@@ -80,10 +83,19 @@ func TestBrowserLoginWorkspace(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			old := cli.CLIConfig{WorkspaceID: first, Token: "mul_old", DeviceName: "laptop"}
+			old := cli.CLIConfig{ServerURL: srv.URL, WorkspaceID: first, Token: "mul_old", DeviceName: "laptop"}
+			if tc.setup {
+				old.WorkspaceID = second
+			}
 			profile := resolveProfile(cmd)
 			if err := cli.SaveCLIConfigForProfile(old, profile); err != nil {
 				t.Fatal(err)
+			}
+			if tc.setup {
+				cmd.Use = "setup"
+				if err := saveSetupTarget(profile, srv.URL, "https://app.example.test", old); err != nil {
+					t.Fatal(err)
+				}
 			}
 			err := finishBrowserLogin(cmd, srv.URL, "https://app.example.test", "browser")
 			if tc.failure == "" && err != nil || tc.failure != "" && (err == nil || !strings.Contains(cli.FormatError(err, false), tc.failure)) {
@@ -94,7 +106,7 @@ func TestBrowserLoginWorkspace(t *testing.T) {
 				t.Fatal("lost profile settings")
 			}
 			if tc.failure != "" {
-				if cfg.Token != old.Token || cfg.WorkspaceID != first || (tc.want == "" && posts.Load() != 0) {
+				if cfg.Token != old.Token || cfg.WorkspaceID != old.WorkspaceID || (tc.want == "" && posts.Load() != 0) {
 					t.Fatal("failed sign-in changed profile or minted without selection")
 				}
 			} else if cfg.Token != "mul_new" || cfg.WorkspaceID != tc.want || posts.Load() != 1 {

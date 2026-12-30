@@ -343,7 +343,19 @@ func runAuthLoginBrowser(cmd *cobra.Command) error {
 func finishBrowserLogin(cmd *cobra.Command, serverURL, appURL, jwtToken string) error {
 	client := cli.NewAPIClient(serverURL, "", jwtToken)
 
-	workspaceID, err := browserLoginWorkspace(cmd, client)
+	// Only setup resumes the workspace of the same backend. Plain login
+	// still requires an explicit choice when several memberships exist.
+	var savedWorkspace string
+	if cmd.Name() == "setup" || (cmd.Parent() != nil && cmd.Parent().Name() == "setup") {
+		cfg, err := cli.LoadCLIConfigForProfile(resolveProfile(cmd))
+		if err != nil {
+			return err
+		}
+		if sameSetupBackend(cfg.ServerURL, serverURL) {
+			savedWorkspace = cfg.WorkspaceID
+		}
+	}
+	workspaceID, err := browserLoginWorkspace(cmd, client, savedWorkspace)
 	if err != nil {
 		return err
 	}

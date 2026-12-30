@@ -136,7 +136,7 @@ func autoWatchWorkspaces(cmd *cobra.Command) error {
 	return nil
 }
 
-func browserLoginWorkspace(cmd *cobra.Command, client *cli.APIClient) (string, error) {
+func browserLoginWorkspace(cmd *cobra.Command, client *cli.APIClient, savedWorkspace string) (string, error) {
 	workspaces, err := loginWorkspaces(cmd, client)
 	if err != nil {
 		return "", err
@@ -144,7 +144,7 @@ func browserLoginWorkspace(cmd *cobra.Command, client *cli.APIClient) (string, e
 	if len(workspaces) == 0 {
 		return "", fmt.Errorf("create a workspace before signing in")
 	}
-	selected := strings.TrimSpace(cli.FlagOrEnv(cmd, "workspace-id", "MULTICA_WORKSPACE_ID", ""))
+	selected := strings.TrimSpace(cli.FlagOrEnv(cmd, "workspace-id", "MULTICA_WORKSPACE_ID", savedWorkspace))
 	if selected == "" && len(workspaces) == 1 && !cmd.Flags().Changed("workspace-id") {
 		selected = workspaces[0].ID
 	}
