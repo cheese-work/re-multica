@@ -1421,11 +1421,13 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 const maxDocReorderBatch = 2000
 
 type ReorderDocTreeRequest struct {
-	Kind       string   `json:"kind"`
-	ParentID   *string  `json:"parent_id"`
-	Visibility string   `json:"visibility"`
-	ProjectID  *string  `json:"project_id,omitempty"`
-	OrderedIDs []string `json:"ordered_ids"`
+	// Check the caller's snapshot under LockDocTree so ordering cannot undo a move.
+	SiblingsOnly bool     `json:"siblings_only,omitempty"`
+	Kind         string   `json:"kind"`
+	ParentID     *string  `json:"parent_id"`
+	Visibility   string   `json:"visibility"`
+	ProjectID    *string  `json:"project_id,omitempty"`
+	OrderedIDs   []string `json:"ordered_ids"`
 }
 
 // ReorderDocTree atomically updates the manual order (and optionally parent
@@ -1534,6 +1536,10 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 				writeErrorCode(w, http.StatusBadRequest, "visibility_change_required", "cannot reorder folders across workspace and private scopes")
 				return
 			}
+			if req.SiblingsOnly && f.ParentID != parentUUID {
+				writeError(w, http.StatusConflict, "parent changed; refresh doc list before reordering")
+				return
+			}
 			if f.ParentID != parentUUID && docFolderCreatesCycle(folders, id, parentUUID) {
 				writeErrorCode(w, http.StatusBadRequest, "folder_cycle", "a folder cannot be moved into itself or one of its subfolders")
 				return
@@ -1578,6 +1584,10 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 			d, exists := existing[id]
 			if !exists || !canReadScopedDocOn(r, qtx, wsUUID, d.Visibility, d.OwnerID, d.ProjectID, viewer) {
 				writeError(w, http.StatusNotFound, "doc not found")
+				return
+			}
+			if req.SiblingsOnly && d.FolderID != parentUUID {
+				writeError(w, http.StatusConflict, "parent changed; refresh doc list before reordering")
 				return
 			}
 			if d.Visibility != targetVis || d.OwnerID != targetOwner || d.ProjectID != targetProject {
