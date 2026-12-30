@@ -180,3 +180,30 @@ func TestSandboxClaimRechecksBeforeDispatch(t *testing.T) {
 		t.Fatal("wrapped task did not run")
 	}
 }
+
+func TestSandboxRechecksAtLaunch(t *testing.T) {
+	t.Setenv("MULTICA_SANDBOX_REQUIRED", "true")
+	t.Setenv("MULTICA_SANDBOX_PURPOSE", "")
+	shim, configure := testSandboxLauncher(t, "claude")
+	d := New(Config{
+		WorkspacesRoot: t.TempDir(),
+		Agents:         map[string]AgentEntry{"claude": {Path: shim}},
+	}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
+	d.runtimeIndex["a"] = Runtime{ID: "a", Provider: "claude"}
+	configure("on")
+	if d.runtimeSandboxReport("a").ClaimBlocked {
+		t.Fatal("wrapped launcher blocked before dispatch")
+	}
+
+	// The launcher changed after handleTask checked it.
+	d.executionEnvironmentCommand = func() ([]string, error) {
+		t.Error("reached environment preparation after sandbox was disabled")
+		return nil, os.ErrPermission
+	}
+	configure("off")
+	task := Task{ID: "changed", RuntimeID: "a", WorkspaceID: "ws", AgentID: "agent", Agent: &AgentData{ID: "agent"}}
+	_, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+	if err == nil || err.Error() != "sandbox required for claude" {
+		t.Fatalf("expected launch to reject the changed sandbox, got %v", err)
+	}
+}

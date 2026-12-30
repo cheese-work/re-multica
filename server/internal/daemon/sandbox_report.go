@@ -42,7 +42,9 @@ func rcRunPath(path, provider string) string {
 		return ""
 	}
 	shim, err := os.ReadFile(path)
-	if err != nil || !bytes.Contains(shim, []byte("\nexec \"$(dirname \"$0\")/../rc-run\" "+provider+" \"$@\"\n")) {
+	// Match a complete command line, including the first line of a bare shim.
+	command := []byte("\nexec \"$(dirname \"$0\")/../rc-run\" " + provider + " \"$@\"\n")
+	if err != nil || !(bytes.HasPrefix(shim, command[1:]) || bytes.Contains(shim, command)) {
 		return ""
 	}
 	wrapper, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), "..", "rc-run"))
