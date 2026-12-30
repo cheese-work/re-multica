@@ -80,3 +80,40 @@ func TestRunProjectionKeepsIssueHistorySummary(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelIssueRunResponseFollowsWorkspaceReadPolicy(t *testing.T) {
+	f := newGuestFixture(t)
+	runtime := dbfx.Runtime(t, f.marker+" runtime")
+	agent := dbfx.Agent(t, f.marker+" worker", runtime)
+	for _, tc := range []struct {
+		name, user string
+		full       bool
+	}{
+		{"summary reader", f.guest, false},
+		{"full reader", testUserID, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			taskID := dbfx.Task(t, agent, testutil.Cols{
+				"issue_id": f.sharedIssue, "status": "queued", "runtime_id": runtime,
+				"handoff_note": "sample workflow handoff", "trigger_summary": "sample trigger",
+			})
+
+			// Test the response boundary directly. The production router does
+			// not grant the built-in Guest role the cancel action.
+			var run AgentTaskResponse
+			req := asUser(newRequest(http.MethodPost, "/api/issues/"+f.sharedIssue+"/tasks/"+taskID+"/cancel", nil), tc.user)
+			req = withURLParams(req, "id", f.sharedIssue, "taskId", taskID)
+			testutil.Call(t, testHandler.CancelTask, req).Want(http.StatusOK).JSON(&run)
+			if run.ID != taskID || run.Status != "cancelled" || run.CancelledBy == nil {
+				t.Fatalf("cancel response lost its summary: %+v", run)
+			}
+			if tc.full {
+				if run.HandoffNote != "sample workflow handoff" || run.TriggerSummary == nil || *run.TriggerSummary != "sample trigger" {
+					t.Fatalf("cancel response lost authorized details: %+v", run)
+				}
+			} else if run.HandoffNote != "" || run.TriggerSummary != nil || run.Result != nil || run.Error != nil || run.FailureReason != "" {
+				t.Fatal("cancel response included restricted run details")
+			}
+		})
+	}
+}
