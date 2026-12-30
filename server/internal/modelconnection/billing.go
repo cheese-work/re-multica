@@ -5,9 +5,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 )
 
-const maxResponse = 16 << 20
+const (
+	maxResponse       = 16 << 20
+	maxRecordedCharge = math.MaxInt32 // model_run_budget uses a PostgreSQL integer
+	// The lowest rate is one tenth of a microusd per token.
+	maxMeteredTokens = int64(maxRecordedCharge) * 10
+)
 
 type tokenUsage struct {
 	Input         *int64 `json:"input_tokens"`
@@ -33,22 +39,27 @@ func (u tokenUsage) charge(profile modelProfile) int {
 		}
 	}
 	if detail := u.CacheCreation; detail != nil {
-		if detail.FiveMinutes < 0 || detail.FiveMinutes > profile.inputLimit || detail.OneHour < 0 || detail.OneHour > profile.inputLimit {
+		if detail.FiveMinutes < 0 || detail.OneHour < 0 {
 			return reserve
 		}
-		cacheWrite = max(cacheWrite, detail.FiveMinutes+detail.OneHour)
+		cacheWrite = max(cacheWrite, min(detail.FiveMinutes, maxMeteredTokens)+min(detail.OneHour, maxMeteredTokens))
 	}
 	if u.CacheRead != nil {
 		cacheRead = *u.CacheRead
 	}
 	input, output := *u.Input, *u.Output
-	if input < 0 || input > profile.inputLimit || cacheWrite > profile.inputLimit ||
-		cacheRead < 0 || cacheRead > profile.inputLimit || input+cacheWrite+cacheRead > profile.inputLimit ||
-		output < 0 || output > profile.outputLimit || input+output+cacheWrite+cacheRead == 0 {
+	if input < 0 || output < 0 || cacheRead < 0 || (input == 0 && output == 0 && cacheWrite == 0 && cacheRead == 0) {
 		return reserve
 	}
+	input, output = min(input, maxMeteredTokens), min(output, maxMeteredTokens)
+	cacheWrite, cacheRead = min(cacheWrite, maxMeteredTokens), min(cacheRead, maxMeteredTokens)
 	// Value all writes at the one-hour rate and round up to a microusd.
-	return int((input*profile.input + output*profile.output + cacheWrite*profile.cacheWrite + cacheRead*profile.cacheRead + 9) / 10)
+	tenths := input*profile.input + output*profile.output + cacheWrite*profile.cacheWrite + cacheRead*profile.cacheRead
+	charge := int(min((tenths+9)/10, maxRecordedCharge))
+	if input+cacheWrite+cacheRead > profile.inputLimit || output > profile.outputLimit {
+		return max(reserve, charge)
+	}
+	return charge
 }
 
 type modelMessage struct {

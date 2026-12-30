@@ -260,8 +260,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		UPDATE model_run_budget b SET reserved_microusd=b.reserved_microusd+$2,
 			busy_id=$4, busy_until=clock_timestamp()+interval '6 minutes'
 		WHERE b.run_id=(SELECT l.budget_id`+activeLease+`)
-		  AND reserved_microusd+$2 <= $3 AND (busy_until IS NULL OR busy_until<=clock_timestamp())`,
-		digest, reservation, Budget, slot)
+		  AND reserved_microusd <= $3 AND (busy_until IS NULL OR busy_until<=clock_timestamp())`,
+		digest, reservation, Budget-reservation, slot)
 	if err != nil {
 		proxyError(w, 503, "api_error", "model run budget is unavailable")
 		return
@@ -271,8 +271,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if reservation > 0 && s.db.QueryRow(ctx, `SELECT b.reserved_microusd FROM model_run_budget b
 			WHERE b.run_id=(SELECT l.budget_id`+activeLease+`)
 			  AND (b.busy_until IS NULL OR b.busy_until<=clock_timestamp())`, digest).Scan(&spent) == nil &&
-			spent+reservation > Budget {
-			proxyError(w, 429, "rate_limit_error", fmt.Sprintf("workspace_model_spend_limit: spent %d, remaining %d, required %d microusd. The per-run limit is fixed.", spent, Budget-spent, reservation))
+			spent > Budget-reservation {
+			proxyError(w, 429, "rate_limit_error", fmt.Sprintf("workspace_model_spend_limit: spent %d, remaining %d, required %d microusd. The per-run limit is fixed.", spent, max(0, Budget-spent), reservation))
 			return
 		}
 		proxyError(w, 429, "rate_limit_error", "model run is busy or expired")
@@ -281,8 +281,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		release, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
-		_, _ = s.db.Exec(release, `UPDATE model_run_budget SET reserved_microusd=reserved_microusd-$3,
-			busy_id=NULL, busy_until=NULL WHERE run_id=$1 AND busy_id=$2`, l.budget, slot, reservation-charge)
+		_, _ = s.db.Exec(release, `UPDATE model_run_budget SET reserved_microusd=LEAST(reserved_microusd::bigint-$3, $4),
+			busy_id=NULL, busy_until=NULL WHERE run_id=$1 AND busy_id=$2`, l.budget, slot, reservation-charge, maxRecordedCharge)
 	}()
 	done := make(chan struct{})
 	go func() {

@@ -20,6 +20,10 @@ func TestRelayModelResponseSettlesOnlyCompleteUsage(t *testing.T) {
 	}{
 		{"JSON", message, false, 301},
 		{"JSON with cache breakdown only", strings.Replace(message, `"cache_read_input_tokens":9`, `"cache_creation":{"ephemeral_5m_input_tokens":7,"ephemeral_1h_input_tokens":3}`, 1), false, 340},
+		{"JSON over profile", fmt.Sprintf(`{"type":"message","model":%q,"stop_reason":"end_turn","usage":{"input_tokens":1000,"cache_creation_input_tokens":600000,"output_tokens":10}}`, Sonnet), false, 2_402_100},
+		{"over profile with a low observed charge", strings.Replace(message, "100", "200001", 1), false, 1_120_000},
+		{"JSON saturated charge", strings.Replace(message, "100", "9223372036854775807", 1), false, 2_147_483_647},
+		{"SSE over profile", strings.Replace(start, "100", "600000", 1) + delta + stop, true, 1_200_100},
 		{"truncated JSON", message[:len(message)-1], false, 1120000},
 		{"missing usage", fmt.Sprintf(`{"type":"message","model":%q,"stop_reason":"end_turn"}`, Sonnet), false, 1120000},
 		{"unexpected model", strings.Replace(message, Sonnet, "foreign", 1), false, 1120000},
