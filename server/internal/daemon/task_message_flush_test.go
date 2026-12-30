@@ -399,3 +399,32 @@ func TestExecuteAndDrain_RecoversFromMessageWriteOutage(t *testing.T) {
 		})
 	}
 }
+
+func TestExecuteAndDrain_CancelDuringTailRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := NewClient("https://daemon.test")
+		attempts := 0
+		client.client.Transport = startTaskTransport(func(req *http.Request) (*http.Response, error) {
+			req.Body.Close()
+			attempts++
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-time.After(4 * time.Second):
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			}
+		})
+		d := &Daemon{lifecycleCtx: ctx, client: client, logger: slog.Default()}
+		backend := scriptedBackend{messages: []agent.Message{{Type: agent.MessageNotice, Content: "end"}}}
+		// The result has arrived and the reporter is retrying the tail.
+		start := time.Now()
+		time.AfterFunc(time.Second, cancel)
+		_, _, err := d.executeAndDrain(ctx, backend, "p", agent.ExecOptions{}, slog.Default(), "task-"+t.Name(), "", new(atomic.Int32))
+		synctest.Wait()
+		if elapsed := time.Since(start) - time.Second; err != nil || attempts < 2 || elapsed > 5*time.Second {
+			t.Fatalf("after cancellation waited %v, attempts %d, err %v", elapsed, attempts, err)
+		}
+	})
+}

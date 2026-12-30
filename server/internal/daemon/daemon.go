@@ -13188,24 +13188,34 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		flush()
 	}()
 
-	// waitForDrain blocks until the drain goroutine has flushed the transcript
-	// tail, so every terminal return below hands control back only after the
-	// task's reported messages are persisted — a consumer reading them at the
-	// terminal transition would otherwise see a transcript that is non-empty
-	// but truncated, indistinguishable from a complete one. Bounded so a
-	// backend that never closes its message channel cannot stall the terminal
-	// transition: after 10s the drain loop is cancelled and given a window
-	// for an in-flight report to finish retrying and the final batch to
-	// make at least one attempt. Bound the combined wait even in an outage.
+	// Normally allow 10s for the backend to close, then bound the remaining
+	// retries and final flush. Shutdown can interrupt either wait. Reserve
+	// most of the daemon's 30s cleanup window for terminal reporting, while
+	// still giving the transcript one request timeout to reach the server.
 	waitForDrain := func() {
-		select {
-		case <-drainFinished:
-		case <-time.After(10 * time.Second):
-			drainCancel()
+		shutdown := d.daemonLifecycleCtx().Done()
+		collect := time.After(10 * time.Second)
+		var deadline <-chan time.Time
+		for {
 			select {
 			case <-drainFinished:
-			case <-time.After(transcriptRetryBudget + transcriptAttemptTimeout):
+				return
+			case <-collect:
+				drainCancel()
+				collect = nil
+				deadline = time.After(transcriptRetryBudget + transcriptAttemptTimeout)
+			case <-shutdown:
+				drainCancel()
+				select {
+				case <-drainFinished:
+				case <-time.After(transcriptAttemptTimeout):
+					stopReporting()
+					taskLog.Warn("transcript drain timed out during daemon shutdown")
+				}
+				return
+			case <-deadline:
 				taskLog.Warn("transcript drain did not stop after cancel; completing anyway")
+				return
 			}
 		}
 	}
