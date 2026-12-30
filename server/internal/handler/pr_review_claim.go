@@ -186,7 +186,8 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 		task.IssueID, task.AgentID, task.ID, pr.HeadSha, request.Revision, commentID).Scan(&otherStarted, &otherClaimed); err != nil {
 		return false, false, err
 	}
-	if otherStarted && !task.RetryOfTaskID.Valid {
+	// A wakeup carries no revision or comment, but it is still a new request.
+	if otherStarted && !task.RetryOfTaskID.Valid && task.TriggerEvidenceKind.String != "issue_wakeup" {
 		return false, true, nil
 	}
 	if otherClaimed {

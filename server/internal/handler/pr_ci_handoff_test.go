@@ -340,7 +340,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	for _, mode := range []string{
 		"agent mention", "wakeup", "agent rerun", "human mention", "human rerun",
 		"plain OpsReview mention on red", "member comment on red", "completed head then OpsReview mention",
-		"completed head then hand-back", "rules 403 with no build", "no CI", "protection forbidden",
+		"completed head then hand-back", "completed head then reviewer wakeup", "rules 403 with no build", "no CI", "protection forbidden",
 		"checks unavailable", "stale red and checks unavailable", "timeout retry", "follow-up",
 	} {
 		t.Run(mode, func(t *testing.T) {
@@ -364,10 +364,10 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				current.protectionForbidden = true
 			case "rules 403 with no build":
 				current.conclusion, current.rulesForbidden = "", true
-			case "checks unavailable", "timeout retry", "follow-up", "completed head then hand-back":
+			case "checks unavailable", "timeout retry", "follow-up", "completed head then hand-back", "completed head then reviewer wakeup":
 				current = clean
 			}
-			if mode == "completed head then hand-back" || mode == "completed head then OpsReview mention" {
+			if strings.HasPrefix(mode, "completed head then") {
 				dbfx.Task(t, reviewer, testutil.Cols{
 					"issue_id": id, "runtime_id": reviewRuntime, "status": "completed",
 					"workflow_step": review, "started_at": time.Now(), "context": fmt.Sprintf(`{"head_sha":%q}`, newHead),
@@ -403,7 +403,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				state.Store(current)
 			}
 			switch mode {
-			case "wakeup":
+			case "wakeup", "completed head then reviewer wakeup":
 				dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", id)
 				rule, err := svc.Create(ctx, row.ID, parseUUID(testUserID), pgtype.UUID{},
 					service.WakeupInput{Kind: "at", AfterSeconds: 600, AgentID: reviewer, Instruction: "Review the PR."})
@@ -468,7 +468,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			claimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
 			switch mode {
 			case "human mention", "human rerun", "plain OpsReview mention on red", "member comment on red",
-				"completed head then OpsReview mention", "completed head then hand-back",
+				"completed head then OpsReview mention", "completed head then hand-back", "completed head then reviewer wakeup",
 				"no CI", "protection forbidden", "timeout retry", "follow-up":
 				if claimed == "" {
 					t.Fatalf("eligible request did not start: %s", raw)
@@ -484,6 +484,9 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 					if got := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("started_red")); got != before+1 {
 						t.Fatalf("started_red count changed by %v, want 1", got-before)
 					}
+				}
+				if again, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); again != "" {
+					t.Fatal("one request started two reviews")
 				}
 				return
 			}
