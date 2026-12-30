@@ -1,0 +1,367 @@
+{
+  "canvasId": "mRAnnjvGod",
+  "pageId": "K4hdw38UrH",
+  "snapshotId": "IW45WOtaf8",
+  "frames": [
+    {
+      "file": "frames/source-list-1440.html",
+      "name": "A · Source list · Desktop",
+      "id": "4fBUtUptEO",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:41.448Z",
+      "snapshotHash": "8fad33b67ba1037793be6cead72be69da0b36a91a58e5a987d5ef385dc538342"
+    },
+    {
+      "file": "frames/person-reach-1440.html",
+      "name": "A · Person reach · Desktop",
+      "id": "uPtVSFEPKs",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:41.920Z",
+      "snapshotHash": "eb9ec71b890b617a11ca4f7bfdd24653166d80468c44b3316cb8f5cea1905bc5"
+    },
+    {
+      "file": "frames/ga4-access-1440.html",
+      "name": "A · GA4 access · Desktop",
+      "id": "KEW7BjI2EQ",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:42.893Z",
+      "snapshotHash": "0860d6b179e36681b5f09e931d71ffeec4ab58d072e6b91d53be278766cd7c78"
+    },
+    {
+      "file": "frames/repository-access-1440.html",
+      "name": "Repository access · Desktop",
+      "id": "ZE9uUm0_Y_",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:43.371Z",
+      "snapshotHash": "c78542bc6266dbc495b939ec1ef375a0adadfc8b0cd8e93fa77c66eedf9d6eea"
+    },
+    {
+      "file": "frames/agent-reach-1440.html",
+      "name": "A · Agent reach · Desktop",
+      "id": "GZv_d672Z3",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:42.405Z",
+      "snapshotHash": "9fa1c502497ad820308fb9272c241f18d4ff348cf8b0a8be9c269dedc81ff4d8"
+    },
+    {
+      "file": "frames/ga4-access-390.html",
+      "name": "GA4 access · PWA",
+      "id": "K8V_T1agml",
+      "width": 390,
+      "height": 1200,
+      "updatedAt": "2026-12-29T00:39:47.069Z",
+      "snapshotHash": "796e255de7b8d7cb46923694c484132ce320c11c851db4ea0b8c31dc404bb92c"
+    },
+    {
+      "file": "frames/source-list-390.html",
+      "name": "A · Source list · PWA",
+      "id": "bh23dDK6LP",
+      "width": 390,
+      "height": 1000,
+      "updatedAt": "2026-12-29T00:39:46.222Z",
+      "snapshotHash": "29e4f15bbaf3a9774a056572f3384d8108a6b90f4b7dd44bbe63de4b46de0718"
+    },
+    {
+      "file": "frames/agent-reach-390.html",
+      "name": "A · Agent reach · PWA",
+      "id": "NWWzZW9USs",
+      "width": 390,
+      "height": 1155,
+      "updatedAt": "2026-12-29T00:39:46.497Z",
+      "snapshotHash": "22c3dda01594a66466d2485e9a9ddeb50aae6aca4ee26946ad47564e4eaa11b0"
+    },
+    {
+      "file": "frames/person-reach-390.html",
+      "name": "A · Person reach · PWA",
+      "id": "2WvcOsjAiu",
+      "width": 390,
+      "height": 1155,
+      "updatedAt": "2026-12-29T00:39:46.771Z",
+      "snapshotHash": "1f56d5cb71c1fad8878a042c56179fca6ded0d1b86434d08fdfa6f2bc1c56e90"
+    },
+    {
+      "file": "frames/repository-access-390.html",
+      "name": "Repository access · PWA",
+      "id": "bq5m7ERNdG",
+      "width": 390,
+      "height": 1185,
+      "updatedAt": "2026-12-29T00:39:47.348Z",
+      "snapshotHash": "3ed8694400766eed1794d3aa2b0a17883556ac2b026a36864dac061decbf46cd"
+    },
+    {
+      "file": "frames/app-room-viewer-1440.html",
+      "name": "App-room viewer · Desktop",
+      "id": "eXfzOVnBv_",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:53.962Z",
+      "snapshotHash": "b8a829ac60b183de1e98603be1dea043412b9f0f39fbeae614b5d9b7b55b4673"
+    },
+    {
+      "file": "frames/stop-off-1440.html",
+      "name": "Stop off · Desktop",
+      "id": "h0aM-y1xvx",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:55.357Z",
+      "snapshotHash": "337cde8d18b5adb72929c1df211020b2169b0732a5cf125798076ce491222eba"
+    },
+    {
+      "file": "frames/stop-on-runs-ending-1440.html",
+      "name": "Stop on · Runs ending",
+      "id": "4UUXtgg1Rl",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:54.891Z",
+      "snapshotHash": "ad043124187bc3817390789ad67a61c1dabe54a0e8cbccbf7bd02f2cef02a221"
+    },
+    {
+      "file": "frames/app-room-viewer-390.html",
+      "name": "App-room viewer · PWA",
+      "id": "nJN7yvOMMs",
+      "width": 390,
+      "height": 940,
+      "updatedAt": "2026-12-29T00:39:56.268Z",
+      "snapshotHash": "3773707c0e26ba928d76d05ec87e8fe4eab5cf2aea0cc16d2e43199b570eb3a4"
+    },
+    {
+      "file": "frames/stop-off-390.html",
+      "name": "Stop off · PWA",
+      "id": "SXOddHVMK9",
+      "width": 390,
+      "height": 844,
+      "updatedAt": "2026-12-29T00:39:55.849Z",
+      "snapshotHash": "e4f01ba149c8b84346cd416da3069f7b03f73fa87d49ee1830c382a0d4849f0e"
+    },
+    {
+      "file": "frames/stop-on-390.html",
+      "name": "Stop on · PWA",
+      "id": "aFURUfo0C8",
+      "width": 390,
+      "height": 844,
+      "updatedAt": "2026-12-29T00:39:56.611Z",
+      "snapshotHash": "8bcbcfa6c5abf5b73aa5bd3317406ec26da0abcb45c148aaa7b789bfa701cbf7"
+    },
+    {
+      "file": "frames/passkey-turn-off-stop-desktop.html",
+      "name": "Passkey · Turn off Stop",
+      "id": "QL4CvFYc6c",
+      "width": 352,
+      "height": 345,
+      "updatedAt": "2026-12-29T00:39:57.052Z",
+      "snapshotHash": "785124d055b2538e794edcfe2fdd2013341c70b4167feab3cd1561bb44cf761a"
+    },
+    {
+      "file": "frames/passkey-turn-on-stop-desktop.html",
+      "name": "Passkey · Turn on Stop",
+      "id": "civWu44L7t",
+      "width": 352,
+      "height": 345,
+      "updatedAt": "2026-12-29T00:39:58.423Z",
+      "snapshotHash": "c7620cd8f06bfeff46c6e496b769513d1e9f837acad87f1ef8bc4ae37e0cafd8"
+    },
+    {
+      "file": "frames/stop-operation-states.html",
+      "name": "Stop · Operation states",
+      "id": "o9lV3vYMpt",
+      "width": 1040,
+      "height": 730,
+      "updatedAt": "2026-12-29T00:39:59.863Z",
+      "snapshotHash": "b781ed6f606611b1f7c382c8f5b3edf9c171da33c3a9b286d4a11a5d673992a7"
+    },
+    {
+      "file": "frames/one-app-data-states.html",
+      "name": "One app · Data states",
+      "id": "sEZ_nNqM2-",
+      "width": 1040,
+      "height": 730,
+      "updatedAt": "2026-12-29T00:40:00.350Z",
+      "snapshotHash": "860325df5f7ad0bdd03d6a3e2727f8effcb4df173b330f038fc15efadb83f724"
+    },
+    {
+      "file": "frames/passkey-turn-off-stop-390.html",
+      "name": "Passkey · Turn off Stop · PWA",
+      "id": "jytMr8IX4A",
+      "width": 352,
+      "height": 345,
+      "updatedAt": "2026-12-29T00:39:58.885Z",
+      "snapshotHash": "27d30f090cfe946e7add1d6296e0958a4003f24924223d479662da49ed15397d"
+    },
+    {
+      "file": "frames/passkey-turn-on-stop-390.html",
+      "name": "Passkey · Turn on Stop · PWA",
+      "id": "pF0YFwI3EX",
+      "width": 352,
+      "height": 345,
+      "updatedAt": "2026-12-29T00:39:59.349Z",
+      "snapshotHash": "42c2fb4e0af48e906f60c5335135ac4d943c12f88922e8d380381983aca72e85"
+    },
+    {
+      "file": "frames/mira-chen-reach-1440.html",
+      "name": "A · Mira Chen reach · Desktop",
+      "id": "24VgxUsn7x",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:36.645Z",
+      "snapshotHash": "da1373eb82bc06e6a41e310ef85973d53e3fa57000d2f84ae414735aeb3aefbd"
+    },
+    {
+      "file": "frames/mira-chen-reach-390.html",
+      "name": "A · Mira Chen reach · PWA",
+      "id": "WSPoOY41Xo",
+      "width": 390,
+      "height": 1165,
+      "updatedAt": "2026-12-29T00:39:37.620Z",
+      "snapshotHash": "93ce5197d2af81168401408dd775b0d7148ac3db9ced63f2aedd2d1d4da7c237"
+    },
+    {
+      "file": "frames/app-room-viewer-repository-1440.html",
+      "name": "App-room viewer · Repository · Desktop",
+      "id": "CMNiOuw2Gm",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:37.126Z",
+      "snapshotHash": "8749cdf6bb18e17690f6a8e364259004a08ebc7a313d3e732c1bd23b8a4c4530"
+    },
+    {
+      "file": "frames/app-room-viewer-niko-ellis-1440.html",
+      "name": "App-room viewer · Niko Ellis · Desktop",
+      "id": "nbqKXR2pjo",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:39.033Z",
+      "snapshotHash": "707024e625c694b2b8b0f65bd54cf191dd28e7591a8b1457aadd271a956722e8"
+    },
+    {
+      "file": "frames/app-room-viewer-repository-390.html",
+      "name": "App-room viewer · Repository · PWA",
+      "id": "pGRedy_GZ2",
+      "width": 390,
+      "height": 1080,
+      "updatedAt": "2026-12-29T00:39:40.518Z",
+      "snapshotHash": "e1815cb1b389cac9dae34cf8053e3ee0882a86e2302ff9e3c7de7909e629284f"
+    },
+    {
+      "file": "frames/app-room-viewer-patch-1440.html",
+      "name": "App-room viewer · Patch · Desktop",
+      "id": "l6Eguo09rI",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:39:39.516Z",
+      "snapshotHash": "01c5e4a4f2ecfbde072a905567e6108bf0605a8d0d3aba74992c9774b43af1a5"
+    },
+    {
+      "file": "frames/app-room-viewer-niko-ellis-390.html",
+      "name": "App-room viewer · Niko Ellis · PWA",
+      "id": "9YKMBbHhG9",
+      "width": 390,
+      "height": 1080,
+      "updatedAt": "2026-12-29T00:39:41.000Z",
+      "snapshotHash": "01b1246d227887820044d310799b726664df3b9b9a2d2d893ff5c4923c7c1dbf"
+    },
+    {
+      "file": "frames/app-room-viewer-patch-390.html",
+      "name": "App-room viewer · Patch · PWA",
+      "id": "8Qvuk0v9Ge",
+      "width": 390,
+      "height": 1080,
+      "updatedAt": "2026-12-29T00:39:40.072Z",
+      "snapshotHash": "c8c87fe143cae9cbb9d8229f97e6a116ffc77dfaaf014189613fef41f2f3437f"
+    },
+    {
+      "file": "frames/stop-on-member-1440.html",
+      "name": "Stop on · Member · Desktop",
+      "id": "O14BhyiBez",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-29T00:38:57.565Z",
+      "snapshotHash": "880cc5aafcb5e668928f819a6bab5443dc432c3c44b2c0f28ef960ad1fb64245"
+    },
+    {
+      "file": "frames/stop-on-member-390.html",
+      "name": "Stop on · Member · PWA",
+      "id": "_CxMs0atG7",
+      "width": 390,
+      "height": 844,
+      "updatedAt": "2026-12-29T00:38:57.921Z",
+      "snapshotHash": "880cc5aafcb5e668928f819a6bab5443dc432c3c44b2c0f28ef960ad1fb64245"
+    }
+  ],
+  "screenDocs": [
+    {
+      "file": "screens/source-list-desktop.md",
+      "title": "Source list · Desktop",
+      "id": "ph73OQAYJd"
+    },
+    {
+      "file": "screens/source-list-pwa.md",
+      "title": "Source list · PWA",
+      "id": "ZpKg-vWe_e"
+    },
+    {
+      "file": "screens/ga4-access-desktop.md",
+      "title": "GA4 access · Desktop",
+      "id": "ROrDfTAzzt"
+    },
+    {
+      "file": "screens/stop-off-desktop.md",
+      "title": "Stop off · Desktop",
+      "id": "P9dnlJK0xr"
+    },
+    {
+      "file": "screens/app-room-viewer-desktop.md",
+      "title": "App-room viewer · Desktop",
+      "id": "RDCqfuwB-Q"
+    },
+    {
+      "file": "screens/stop-on-pwa.md",
+      "title": "Stop on · PWA",
+      "id": "kj0K2XKDko"
+    },
+    {
+      "file": "screens/passkey-turn-on-stop.md",
+      "title": "Passkey · Turn on Stop",
+      "id": "eAoJ4aLrkK"
+    },
+    {
+      "file": "screens/one-app-data-states.md",
+      "title": "One app · Data states",
+      "id": "z42mDUFv9E"
+    },
+    {
+      "file": "screens/stop-operation-states.md",
+      "title": "Stop · Operation states",
+      "id": "7ZZebwpyhN"
+    },
+    {
+      "file": "screens/repository-access-desktop.md",
+      "title": "Repository access · Desktop",
+      "id": "p1-l7gAHfI"
+    },
+    {
+      "file": "screens/person-reach-desktop.md",
+      "title": "Person reach · Desktop",
+      "id": "aHiOmAeloV"
+    },
+    {
+      "file": "screens/agent-reach-desktop.md",
+      "title": "Agent reach · Desktop",
+      "id": "n9S_WFhhKR"
+    },
+    {
+      "file": "screens/mira-chen-reach.md",
+      "title": "Mira Chen reach · Desktop and PWA",
+      "id": "kDbj8PDl7L"
+    },
+    {
+      "file": "screens/stop-on-member.md",
+      "title": "Stop on · Member · Desktop and PWA",
+      "id": "5Vxtm3f_AM"
+    }
+  ]
+}
