@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -53,8 +55,10 @@ type proposedAgentConfig struct {
 
 type agentConfigProposalRequest struct {
 	proposedAgentConfig
-	Reason     string `json:"reason"`
-	RequestKey string `json:"request_key"`
+	Operation          string `json:"operation"`
+	MaxConcurrentTasks *int32 `json:"max_concurrent_tasks"`
+	Reason             string `json:"reason"`
+	RequestKey         string `json:"request_key"`
 }
 
 // AgentConfigProposalResponse echoes the stored change set, never current values.
@@ -91,7 +95,26 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	changes, _ := json.Marshal(req.proposedAgentConfig)
-	input, _ := json.Marshal([]any{uuidToString(target.ID), json.RawMessage(changes), req.Reason})
+	inputValues := []any{uuidToString(target.ID), json.RawMessage(changes), req.Reason}
+	var generation string
+	if req.Operation == agentTaskCapOperation {
+		generation = strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
+		if generation == "" {
+			http.NotFound(w, r)
+			return
+		}
+		principal, _ := middleware.PrincipalFromContext(r.Context())
+		if principal.CredentialType != middleware.CredentialTaskToken || !canProposeAgentCap(r.Context(), h.Queries, target, task.OriginatorUserID) {
+			writeError(w, http.StatusForbidden, "the run originator cannot manage this agent")
+			return
+		}
+		if !h.requireTaskVisible(w, r, uuidToString(target.WorkspaceID), task, http.StatusNotFound, "proposal source not found") {
+			return
+		}
+		changes, _ = json.Marshal(agentTaskCapChange{Before: target.MaxConcurrentTasks, MaxConcurrentTasks: req.MaxConcurrentTasks})
+		inputValues = []any{req.Operation, uuidToString(target.ID), req.MaxConcurrentTasks, req.Reason}
+	}
+	input, _ := json.Marshal(inputValues)
 	digest := sha256Hex(string(input))
 	p := db.CreateAgentConfigProposalParams{WorkspaceID: target.WorkspaceID, TargetAgentID: target.ID, RequesterAgentID: task.AgentID,
 		TaskID: task.ID, SourceKind: sourceKind, SourceID: sourceID, RequestKey: cmp.Or(req.RequestKey, "auto:"+digest),
@@ -104,6 +127,16 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		// A retry returns its proposal only while the bound source still belongs to this run.
 		if _, kind, id, st, _ := h.agentConfigProposalSource(r, h.Queries, h.DB, target.WorkspaceID, row.SourceID); st != 0 || kind != row.SourceKind || id != row.SourceID {
 			writeError(w, http.StatusConflict, "this proposal's source no longer belongs to this run")
+			return
+		}
+	} else if req.Operation == agentTaskCapOperation {
+		p.Operation = pgtype.Text{String: agentTaskCapOperation, Valid: true}
+		p.ApprovalGeneration = pgtype.Text{String: generation, Valid: true}
+		p.ExpiresAt = pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true}
+		p.BeforeHash = agentTaskCapRevision(target)
+		row, code, status, msg = h.saveAgentConfigProposal(r, p)
+		if status != 0 {
+			writeError(w, status, msg)
 			return
 		}
 	} else {
@@ -173,7 +206,7 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 // decodeAgentConfigProposal accepts one object of exact, unique, non-null, credential-free fields.
 func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, error) {
 	var req agentConfigProposalRequest
-	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key")
+	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key", "operation", "max_concurrent_tasks")
 	if err != nil {
 		return req, err
 	}
@@ -183,8 +216,13 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 	c := req.proposedAgentConfig
 	req.Reason = strings.TrimSpace(req.Reason)
 	switch {
-	case c.RuntimeID == nil && c.Model == nil && c.ThinkingLevel == nil && c.ServiceTier == nil && c.CustomArgs == nil:
+	case req.Operation == "" && req.MaxConcurrentTasks == nil && c == (proposedAgentConfig{}):
 		return req, errors.New("propose at least one of runtime_id, model, thinking_level, service_tier or custom_args")
+	case req.Operation != "" && req.Operation != agentTaskCapOperation:
+		return req, errors.New("unsupported configuration proposal operation")
+	case (req.Operation == agentTaskCapOperation || req.MaxConcurrentTasks != nil) &&
+		(req.Operation != agentTaskCapOperation || req.MaxConcurrentTasks == nil || c != (proposedAgentConfig{})):
+		return req, errors.New("the task cap operation accepts only max_concurrent_tasks")
 	case req.Reason == "" || utf8.RuneCountInString(req.Reason) > 500:
 		return req, errors.New("reason is required and must be 500 characters or fewer")
 	case len(req.RequestKey) > 128:
@@ -199,6 +237,9 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 		if configProposalHasCredential(*v) {
 			return req, errors.New("proposals must not contain credentials")
 		}
+	}
+	if req.MaxConcurrentTasks != nil {
+		return req, validateAgentMaxConcurrentTasks(*req.MaxConcurrentTasks)
 	}
 	return req, nil
 }

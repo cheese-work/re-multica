@@ -891,7 +891,7 @@ test("two RC-768 grants checked on the same base conflict on the shared marker",
   });
 });
 
-function rc1114Fixture(t) {
+function rc1114Fixture(t, issue = "RC-1114", limit = 1200, approval = "01a2bfdf-03f8-7ca6-9a78-198a428ef585") {
   const f = fixture(t);
   f.put("server/existing.go", 400);
   f.ceiling(390);
@@ -899,32 +899,47 @@ function rc1114Fixture(t) {
   const budget = join(cwd, "fork-features/fork-size-budget.md");
   const marker = (value) => {
     mkdirSync(dirname(budget), { recursive: true });
-    writeFileSync(budget, `- **Last RC-1114 grant PR:** ${value}\n`);
+    writeFileSync(budget, `- **Last ${issue} grant PR:** ${value}\n`);
   };
   marker("none");
   const base = f.commit();
   f.git("update-ref", "refs/remotes/origin/main", base);
   const event = join(cwd, ".git/event.json");
-  const title = "feat(access): add role definitions (RC-1114) [squash]";
+  const title = issue === "RC-1114" ? "feat(access): add role definitions (RC-1114) [squash]" : `feat(connections): add models (${issue}) [squash]`;
   const repo = "cheese-work/re-multica";
-  const receiptPath = pr => `fork-features/size-exemptions/rc-1114-pr-${pr}.json`;
+  const receiptPath = pr => `fork-features/size-exemptions/${issue.toLowerCase()}-pr-${pr}.json`;
   const receipt = (pr, lines, overrides = {}) => {
     marker(`#${pr}`);
     const path = join(cwd, receiptPath(pr));
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ approval: "01a2bfdf-03f8-7ca6-9a78-198a428ef585",
+    writeFileSync(path, JSON.stringify({ approval,
       lines, netLines: lines, repayment: "Upstream adoption", ...overrides }));
   };
   const check = ({ number = 500, ref = "main", headRepo = repo, prTitle = title, total = 300,
     workflow = false } = {}) => {
     writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref, repo: { full_name: repo } },
       head: { repo: { full_name: headRepo } } } }));
-    const body = `RC-1114 grant used: ${total}/1200 net production lines`;
+    const body = `${issue} grant used: ${total}/${limit} net production lines`;
     const env = { GITHUB_EVENT_PATH: event };
     return workflow ? f.workflowCheck(body, prTitle, env) : f.check([], body, prTitle, env);
   };
   return { ...f, base, marker, receipt, receiptPath, check };
 }
+
+test("RC-1153 workflow uses the approved cumulative grant and rejects out-of-scope spending", (t) => {
+  const f = rc1114Fixture(t, "RC-1153", 480, "01a2c4b9-9702-7752-baf8-1524c16e1947");
+  f.put("server/models.go", 300);
+  f.receipt(500, 300);
+  f.commit();
+  const pass = f.check({ workflow: true });
+  assert.equal(pass.status, 0, pass.stderr);
+  assert.match(f.check({ prTitle: "feat(runtime): unrelated (RC-1153) [squash]" }).stderr, /RC-1153.*scope/);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/settings.go", 181);
+  f.receipt(501, 181);
+  f.commit();
+  assert.match(f.check({ number: 501, total: 481 }).stderr, /RC-1153.*480-line cumulative limit/);
+});
 
 test("RC-1114 applies the main policy to an exact receipt and caps changed production lines", (t) => {
   const f = rc1114Fixture(t);
