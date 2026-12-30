@@ -336,7 +336,8 @@ export async function cutover(o, deps = {}) {
     return { image, error: error && `${kind} container ${container}: ${error}` };
   };
   const probe = async (name, url) => {
-    const signal = AbortSignal.timeout(10_000);
+    const timeoutSeconds = 10;
+    const signal = AbortSignal.timeout(timeoutSeconds * 1000);
     let status;
     try {
       const res = await fetchImpl(url, { signal });
@@ -350,7 +351,10 @@ export async function cutover(o, deps = {}) {
       const checks = name === "/readyz" ? (await res.json())?.checks : undefined;
       return { error: `${name}: ${status}${checks ? `, checks=${JSON.stringify(checks)}` : ""}` };
     } catch (err) {
-      const reason = signal.aborted || err.name === "TimeoutError" ? "timeout" : status ? "invalid JSON" : "request failed";
+      if (signal.aborted || err.name === "TimeoutError") {
+        return { error: `${name}: client timeout (${timeoutSeconds} s)${status ? ` reading ${status} response` : ""}` };
+      }
+      const reason = status ? "invalid JSON" : "request failed";
       return { error: `${name}: ${status ? `${status}, ` : ""}${reason}` };
     }
   };
@@ -418,7 +422,7 @@ export async function cutover(o, deps = {}) {
   };
   const [hold, release] = [() => upstream("127.0.0.2"), () => upstream("127.0.0.1")];
 
-  let m = existsSync(markerPath) ? JSON.parse(readFileSync(markerPath, "utf8")) : null;
+  const m = existsSync(markerPath) ? JSON.parse(readFileSync(markerPath, "utf8")) : null;
   if (o.verify) {
     release(); // a deploy job that was killed may have left requests held
     if (!m) fail(["no runner baseline on E5"]);
@@ -438,7 +442,8 @@ export async function cutover(o, deps = {}) {
     if (same(s, m) && (!errors.length || rolledBack)) served(m.sha, rolledBack && m.job?.run === o.run);
     if (same(s, m)) return (fail(errors), "verified");
     const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s, m)}`;
-    if (errors.length) fail([dead, ...errors, "not recreated: only a finished deployment of this candidate is"]);
+    if (o.deployState !== "deployed") errors.push(`deploy job reported ${o.deployState || "no cutover state"}`);
+    if (errors.length) fail([dead, ...errors, "not recreated: recovery requires a finished cutover of this candidate"]);
     // Safe with migrations: the deploy job saw these digests ready, so their migrations are applied and
     // the entrypoint's migrate step has nothing to do. `up` alone keeps a container that looks Up, and
     // one without conmon cannot be restarted. The job fails either way, because E5 was down.
@@ -449,10 +454,11 @@ export async function cutover(o, deps = {}) {
     fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after, m)}`}`]);
   }
   const now = await live();
+  const current = () => (log(`E5 already runs ${o.sha}; nothing to deploy`), "current");
   if (o.adopt) {
-    fail(now.errors.length ? [`cannot adopt: ${now.errors.join("; ")}`] : []);
-    m = { state: "clear", ...pick(now), adopted: true, job };
-    save(m);
+    fail(same(now, o) ? [] : [`cannot adopt: ${found(now, o)}`]);
+    save({ state: "clear", ...pick(now), adopted: true, job });
+    return current();
   }
   if (!m) fail(["no runner baseline on E5; an allowed actor must check E5 and dispatch with adopt"]);
   if (m.state !== "clear") fail([`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}; an allowed actor must check E5 and dispatch with adopt`]);
@@ -461,7 +467,7 @@ export async function cutover(o, deps = {}) {
     save({ ...m, state: "suspended", reason, job });
     fail([reason]);
   }
-  if (o.sha === m.sha) return (log(`E5 already runs ${o.sha}; nothing to deploy`), "current");
+  if (o.sha === m.sha) return current();
   const contains = (a, b) => run("git", ["merge-base", "--is-ancestor", b, a], { encoding: "utf8" }).status === 0;
   if (o.plan && contains(m.sha, o.sha)) return (log(`E5 already runs ${m.sha}, which contains ${o.sha}`), "current");
   if (!contains(o.sha, m.sha)) fail([`stale candidate: ${o.sha} does not descend from the live ${m.sha}`]);
@@ -580,7 +586,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       return output({ state });
     },
     verify: () => cutover(
-      { config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true, run: env.GITHUB_RUN_ID },
+      { config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true, run: env.GITHUB_RUN_ID, deployState: env.DEPLOY_STATE },
       { served: (sha, rolledBack) => output({ served: sha, rolled_back: rolledBack }) },
     ),
   };

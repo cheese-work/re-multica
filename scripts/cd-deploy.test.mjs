@@ -400,7 +400,7 @@ test("one bad final observation sample deploys after the next sample passes", as
   };
   assert.equal(await e.go(release(e, e.h.plain)), "deployed");
   assert.equal(samples, 3);
-  assert.match(e.logs.join("\n"), /observation.*\/api\/config: timeout/);
+  assert.match(e.logs.join("\n"), /observation.*\/api\/config: client timeout \(10 s\)/);
   assert.equal(e.read().sha, e.h.plain);
 });
 
@@ -612,14 +612,44 @@ test("adopting the already-serving candidate returns current without changing co
   assert.deepEqual(mutations(host), []);
 });
 
-test("adopt records the healthy running stack as the baseline, then deploys", async () => {
-  const { h, go, read, state } = e5({ marker: null });
-  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), "deployed");
+test("adopt sets a missing baseline and a later run can deploy", async () => {
+  const { h, go, host, read } = e5({ marker: null });
+  assert.equal(await go({ sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true }), "current");
+  assert.deepEqual([read().state, read().sha, read().backend, read().web], ["clear", h.live, ref("backend", "a"), ref("web", "a")]);
+  assert.deepEqual(mutations(host), []);
+  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1"), run: "201" }), "deployed");
   assert.equal(read().previous.sha, h.live);
-  assert.equal(read().previous.backend, ref("backend", "a"));
-  assert.ok(existsSync(join(state, "cd/marker.json")));
-  const sick = e5({ marker: "suspended", broken: [dg("a")] });
-  await assert.rejects(sick.go({ sha: sick.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), /cannot adopt/);
+});
+
+test("adopt refuses a wrong commit or either wrong digest without writing the suspended marker", async () => {
+  const { h, go, host, state } = e5({ marker: "suspended" });
+  const marker = join(state, "cd/marker.json");
+  const before = readFileSync(marker);
+  const requested = { sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true };
+  for (const [override, reason] of [
+    [{ sha: h.plain }, /cannot adopt: commit changed/],
+    [{ backend: ref("backend", "1") }, /cannot adopt: backend changed/],
+    [{ web: ref("web", "1") }, /cannot adopt: web changed/],
+  ]) {
+    await assert.rejects(go({ ...requested, ...override }), reason);
+    assert.deepEqual(readFileSync(marker), before);
+    assert.deepEqual(mutations(host), []);
+  }
+});
+
+test("verify after an adopt-only run reports failed readback without changing containers", async () => {
+  const { h, go, host, read, served } = e5({ marker: "suspended" });
+  const deployState = await go({ sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true });
+  assert.equal(deployState, "current");
+  assert.equal(await go({ sha: h.live, verify: true, deployState }), "verified");
+  const before = read();
+  host.dead.add("fe");
+  for (const state of [deployState, ""]) {
+    await assert.rejects(go({ sha: h.live, verify: true, deployState: state }), /baseline.*\/login: request failed.*not recreated/s);
+    assert.deepEqual(mutations(host), []);
+    assert.deepEqual(read(), before);
+    assert.deepEqual(served, [h.live], "only the healthy readback reports the baseline");
+  }
 });
 
 // ---- what happens to the containers when the deploy job ends ----
@@ -659,21 +689,22 @@ test("verify passes only when the containers still serve the candidate, and chan
 test("verify recreates containers that died with the deploy job once, from the pinned digests, and still fails", async () => {
   for (const [dead, removed] of [[["be", "fe"], ["fe", "be"]], [["fe"], ["fe"]]]) {
     const { h, host, go, read } = e5();
-    await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+    const deployState = await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+    assert.equal(deployState, "deployed");
     dead.forEach((c) => host.dead.add(c));
     host.calls.length = 0;
-    await assert.rejects(go({ sha: h.plain, verify: true }), /does not serve its baseline.*recreated once.*serves again/s);
+    await assert.rejects(go({ sha: h.plain, verify: true, deployState }), /does not serve its baseline.*recreated once.*serves again/s);
     assert.deepEqual(mutations(host).map((c) => c.replace(/-f \S+images\.yml /, "")), [...removed.map((c) => `/opt/e5/podman rm -f --ignore ${c}`), "/opt/e5/compose up -d --no-build backend frontend"]);
     assert.deepEqual(host.running, { be: ref("backend", "1"), fe: ref("web", "1") });
-    assert.equal(await go({ sha: h.plain, verify: true }), "verified", "the marker stays usable");
+    assert.equal(await go({ sha: h.plain, verify: true, deployState }), "verified", "the marker stays usable");
     assert.equal(read().state, "clear");
   }
   const stuck = e5();
-  await stuck.go({ sha: stuck.h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+  const deployState = await stuck.go({ sha: stuck.h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
   stuck.host.stuck = true;
   stuck.host.dead.add("be");
   stuck.host.calls.length = 0;
-  await assert.rejects(stuck.go({ sha: stuck.h.plain, verify: true }), /recreated once.*still not serving/s);
+  await assert.rejects(stuck.go({ sha: stuck.h.plain, verify: true, deployState }), /recreated once.*still not serving/s);
   assert.equal(stuck.host.calls.filter((c) => c.startsWith("/opt/e5/compose")).length, 1);
 });
 
@@ -712,8 +743,9 @@ test("verify reports the candidate as served only when it passes", async () => {
   await ok.go({ sha: ok.h.plain, verify: true });
   assert.deepEqual(ok.served, [ok.h.plain]);
   const dead = e5();
+  const deployState = await dead.go(release(dead, dead.h.plain));
   dead.host.dead.add("fe");
-  await assert.rejects(dead.go({ sha: dead.h.live, verify: true }), /recreated once/);
+  await assert.rejects(dead.go({ sha: dead.h.plain, verify: true, deployState }), /recreated once/);
   const unfinished = e5({ marker: "armed" });
   await assert.rejects(unfinished.go({ sha: unfinished.h.live, verify: true }), /deployments are armed/);
   const untouched = e5();
@@ -767,6 +799,7 @@ test("a second job verifies E5 after the deploy job ended, even when that job fa
   assert.match(verify, /^ {4}if: \$\{\{ always\(\) && needs\.authorize\.outputs\.deploy == 'true' && needs\.deploy\.result != 'skipped' && !inputs\.dry_run \}\}$/m);
   const runner = /^ {4}runs-on: \[self-hosted.*$/m;
   assert.equal(verify.match(runner)[0], deploy.match(runner)[0]);
+  assert.match(verify, /DEPLOY_STATE: \$\{\{ needs\.deploy\.outputs\.state \}\}/);
   assert.match(verify, /node scripts\/cd-deploy\.mjs authorize[\s\S]*cd-qualify\.mjs host[\s\S]*node scripts\/cd-deploy\.mjs verify/);
 });
 
