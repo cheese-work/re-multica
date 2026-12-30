@@ -573,6 +573,7 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	controlToken           string
 	cfg                    Config
 	client                 *Client
 	repoCache              repoCacheBackend
@@ -2386,6 +2387,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 	}
 	defer healthLn.Close()
+	if err := d.prepareControl(healthLn); err != nil {
+		return err
+	}
 	defer func() {
 		if d.warmPool != nil && !d.warmPool.Close() {
 			d.cleanupUnconfirmed.Store(true)

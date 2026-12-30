@@ -19,9 +19,10 @@ import (
 // Only read-only handlers may opt in: a handler that changes project access
 // or blockers and then reads them again must see its own write.
 type requestReads struct {
-	hiddenByWorkspace requestMemo[pgtype.UUID, projectaccess.Hidden]
-	workspaceByID     requestMemo[pgtype.UUID, db.Workspace]
-	blockersByIssue   requestMemo[issueKey, blockerRead]
+	hiddenByWorkspace  requestMemo[pgtype.UUID, projectaccess.Hidden]
+	runRoomByWorkspace requestMemo[pgtype.UUID, runRoomRead]
+	workspaceByID      requestMemo[pgtype.UUID, db.Workspace]
+	blockersByIssue    requestMemo[issueKey, blockerRead]
 }
 
 type issueKey struct{ workspaceID, issueID pgtype.UUID }

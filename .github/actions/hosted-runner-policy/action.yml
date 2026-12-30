@@ -1,0 +1,16 @@
+name: Hosted runner policy
+description: Check private workflows against the base branch runner exceptions
+runs:
+  using: composite
+  steps:
+    - name: Check runs-on
+      shell: bash
+      env:
+        POLICY_PATH: ${{ github.action_path }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        policy=$(mktemp)
+        trap 'rm -f -- "$policy"' EXIT
+        git show "${BASE_SHA:-HEAD}:.github/hosted-runner-allowlist.json" > "$policy"
+        python3 -I "$POLICY_PATH/hosted_policy.py" "$GITHUB_WORKSPACE" "$policy"

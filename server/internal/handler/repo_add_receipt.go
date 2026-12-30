@@ -43,18 +43,18 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 	ctx := r.Context()
 	proposal, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
 	if isNotFound(err) {
-		writeError(w, http.StatusNotFound, "repository approval receipt not found")
+		writeError(w, http.StatusNotFound, "configuration approval receipt not found")
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read repository approval receipt")
+		writeError(w, http.StatusInternalServerError, "failed to read configuration approval receipt")
 		return
 	}
 	if proposal.Status != configApprovalAwaitingCaller && (proposal.Status != "applied" || !proposal.AppliedAt.Valid || !proposal.AppliedBy.Valid) {
-		writeError(w, http.StatusNotFound, "repository approval receipt not found")
+		writeError(w, http.StatusNotFound, "configuration approval receipt not found")
 		return
 	}
-	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "repository approval receipt not found")
+	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "configuration approval receipt not found")
 	if !ok {
 		return
 	}
@@ -66,7 +66,7 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	if proposal.Operation.String == agentRuntimeOrderOperation {
+	if proposal.Operation.String == agentRuntimeOrderOperation || proposal.Operation.String == workspaceSettingsOperation {
 		writeRecoveredAgentContinuationReceipt(w, r, h.Queries, proposal, task)
 		return
 	}

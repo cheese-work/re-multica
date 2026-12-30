@@ -31,15 +31,16 @@ const maxBatchBytes = 64 * 1024
 // from its channel binding before constructing a draft.
 type Target struct {
 	Workspace, Channel, Installation, Conversation string
-	Thread, EditMessage                            string
+	Thread, ReplyTo, EditMessage                   string
 }
 
 // Draft contains the exact text the adapter would send, after formatting and
 // chunking. Callers submit all chunks together before emitting any of them.
 type Draft struct {
-	Target   Target
-	Messages []string
-	HasMedia bool // includes files, previews and embeds
+	Target       Target
+	Messages     []string
+	HasMedia     bool // includes files, previews and embeds
+	PrivateOwner bool // set only after the server verifies the recipient and audience
 }
 
 type Term struct {
@@ -87,6 +88,9 @@ func (g Gate) check(ctx context.Context, draft Draft) Reason {
 	target := draft.Target
 	if target.Workspace == "" || target.Channel == "" || target.Installation == "" || target.Conversation == "" || !validBatch(draft.Messages) {
 		return InvalidDraft
+	}
+	if draft.PrivateOwner {
+		return ""
 	}
 	if g.Terms == nil {
 		return Unavailable

@@ -200,3 +200,34 @@ func TestBurnGovernorWeeklyOnly(t *testing.T) {
 		t.Fatalf("unknown window allowed recovery: %+v", got)
 	}
 }
+
+func TestBurnGovernorInactiveWindowAllowsRecovery(t *testing.T) {
+	reset := burnNow.Add(time.Hour)
+	prev := BurnState{Steps: 3, UrgentOnly: true, Seen: map[string]time.Time{"2/5h": reset}}
+	low := quotaRowAt(1, 20, 0.5, burnNow)
+	for _, tc := range []struct {
+		reason  string
+		recover bool
+	}{
+		{"no_active_window", true},
+		{"expired_window", true},
+		{"idle_account", true},
+		{"read_failed", false},
+		{"stale_read", false},
+		{"unknown_reading", false},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			row := map[string]any{"account_id": int64(2), "window": "5h", "rejection_reason": tc.reason}
+			got := NextBurnState(prev, []map[string]any{low, row}, 9, burnNow)
+			if tc.recover {
+				if _, seen := got.Seen["2/5h"]; got.Steps != 2 || got.UrgentOnly || seen {
+					t.Fatalf("inactive window held the decision: steps=%d urgent=%v seen=%v", got.Steps, got.UrgentOnly, seen)
+				}
+				return
+			}
+			if got.Steps != 3 || !got.UrgentOnly {
+				t.Fatalf("unverified window allowed recovery: steps=%d urgent=%v", got.Steps, got.UrgentOnly)
+			}
+		})
+	}
+}

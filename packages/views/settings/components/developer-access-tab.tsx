@@ -71,7 +71,7 @@ export function DeveloperAccessTab() {
           />
         ) : null}
         {view === "tokens" ? (
-          <TokensTab embedded canCreateToken={canCreateToken} />
+          <TokensTab embedded canCreateToken={canCreateToken} workspace={workspace} />
         ) : (
           <MulticaMcpTab embeddedView={view === "logs" ? "logs" : "connect"} canCreateToken={canCreateToken} />
         )}
