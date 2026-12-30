@@ -160,6 +160,28 @@ AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_gra
 	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
+	// These projections format built-in permission facts and the server's reveal decision for display.
+	"packages/views/agents/components/tabs/env-tab.tsx": `workspace_roles: string[];
+const revealRule = access?.workspace_roles?.includes("admin")
+<p>{access?.workspace_roles ? revealRule : t(($) => $.tab_body.env.reveal_history_unavailable)}</p>`,
+	"packages/views/settings/components/members-tab.tsx": `import roleFacts from "../../locales/role-facts.generated.json";
+function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
+facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
+: facts.open_own_agent_secrets ? t(($) => $.members.role_facts.open_own)
+: showRestrictions && t(($) => $.members.role_facts.open_none),
+facts.edit_any_agent ? t(($) => $.members.role_facts.edit_any) : showRestrictions && t(($) => $.members.role_facts.edit_restricted),
+facts.manage_members ? t(($) => $.members.role_facts.manage_members) : showRestrictions && t(($) => $.members.role_facts.no_manage_members),
+facts.delete_any_project ? t(($) => $.members.role_facts.delete_any) : showRestrictions && t(($) => $.members.role_facts.delete_restricted),
+<RolePermissions facts={roleFacts[role]} />
+{(Object.keys(roleConfig) as MemberRole[]).filter((role) =>
+canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?.role,
+).map((role) => (
+<div key={role} className="text-body font-medium">
+{roleConfig[role].label}
+<RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
+<RolePermissions facts={roleFacts[role]} />
+<RolePermissions facts={roleFacts[shareLinkRole]} />`,
+	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),`,
 }
 
 // Anthropic's message field is input to protocol validation, independent of workspace authorization.
