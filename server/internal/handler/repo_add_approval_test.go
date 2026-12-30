@@ -68,10 +68,10 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 		return testutil.Call(t, handler, request(userID, session, primary, body))
 	}
 	begin := func(userID, session string, primary bool) *testutil.Response {
-		return call(testHandler.BeginRepoAddApproval, userID, session, primary, nil)
+		return call(testHandler.BeginConfigApproval, userID, session, primary, nil)
 	}
 	apply := func(userID, session string, primary bool, proof SecondFactorRequest) *testutil.Response {
-		return call(testHandler.ApplyRepoAddApproval, userID, session, primary,
+		return call(testHandler.ApplyConfigApproval, userID, session, primary,
 			map[string]any{"ceremony": proof.Ceremony, "credential": proof.Credential})
 	}
 
@@ -96,15 +96,15 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 	changedPeriod := twoFactorPeriod{id: parseUUID(uuid.NewString())}
 	for _, scope := range []passkeyCeremonyScope{
 		{purpose: passkeyCeremonyVerify},
-		repoApprovalScope(proposal, "different-browser", period),
-		repoApprovalScope(proposal, "owner-browser", changedPeriod),
-		repoApprovalScope(revised, "owner-browser", period),
+		configApprovalScope(proposal, "different-browser", period),
+		configApprovalScope(proposal, "owner-browser", changedPeriod),
+		configApprovalScope(revised, "owner-browser", period),
 	} {
 		if accepted, err := testHandler.acceptPasskey(ctx, parseUUID(owner), scope, proof); err != nil || accepted {
 			t.Fatalf("wrong scope accepted = %v, err = %v", accepted, err)
 		}
 	}
-	scope := repoApprovalScope(proposal, "owner-browser", period)
+	scope := configApprovalScope(proposal, "owner-browser", period)
 	if accepted, err := testHandler.acceptPasskey(ctx, parseUUID(owner), scope, proof); err != nil || !accepted {
 		t.Fatalf("bound assertion accepted = %v, err = %v", accepted, err)
 	}
@@ -180,7 +180,7 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 		go func() {
 			<-start
 			response := httptest.NewRecorder()
-			testHandler.ApplyRepoAddApproval(response, r)
+			testHandler.ApplyConfigApproval(response, r)
 			results <- response
 		}()
 	}
@@ -288,10 +288,10 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 				return testutil.Call(t, endpoint, r)
 			}
 			var ceremony passkeyCeremony
-			call(testHandler.BeginRepoAddApproval, http.MethodPost, owner, id, nil).Want(http.StatusOK).JSON(&ceremony)
+			call(testHandler.BeginConfigApproval, http.MethodPost, owner, id, nil).Want(http.StatusOK).JSON(&ceremony)
 			proof := map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
 			call(testHandler.DeclineRepoAddApproval, http.MethodPost, outsider, id, nil).Want(http.StatusNotFound)
-			call(testHandler.ApplyRepoAddApproval, http.MethodPost, outsider, id, proof).Want(http.StatusNotFound)
+			call(testHandler.ApplyConfigApproval, http.MethodPost, outsider, id, proof).Want(http.StatusNotFound)
 			if tc.full {
 				_, err := testPool.Exec(t.Context(), `INSERT INTO issue_wakeup
 					(id, workspace_id, issue_id, agent_id, created_by, kind, mode, instruction, next_fire_at)
@@ -300,7 +300,7 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				response := call(testHandler.ApplyRepoAddApproval, http.MethodPost, owner, id, proof).Want(http.StatusConflict).Map()
+				response := call(testHandler.ApplyConfigApproval, http.MethodPost, owner, id, proof).Want(http.StatusConflict).Map()
 				if response["code"] != "wakeup_capacity_exceeded" {
 					t.Fatalf("apply did not explain the capacity conflict: %+v", response)
 				}
@@ -308,14 +308,14 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 				if err != nil || string(current.Repos) != string(ws.Repos) {
 					t.Fatalf("apply at capacity changed repos: %s, err = %v", current.Repos, err)
 				}
-				call(testHandler.GetRepoAddReceipt, http.MethodGet, owner, id, nil).Want(http.StatusNotFound)
+				call(testHandler.GetConfigApprovalReceipt, http.MethodGet, owner, id, nil).Want(http.StatusNotFound)
 				if _, err := testPool.Exec(t.Context(), `UPDATE issue_wakeup SET enabled = false WHERE id = (
 					SELECT id FROM issue_wakeup WHERE issue_id = $1 AND enabled ORDER BY id LIMIT 1)`, issue); err != nil {
 					t.Fatal(err)
 				}
 			}
 			var immediate repoAddReceipt
-			call(testHandler.ApplyRepoAddApproval, http.MethodPost, owner, id, proof).Want(http.StatusOK).JSON(&immediate)
+			call(testHandler.ApplyConfigApproval, http.MethodPost, owner, id, proof).Want(http.StatusOK).JSON(&immediate)
 			call(testHandler.DeclineRepoAddApproval, http.MethodPost, owner, id, nil).Want(http.StatusConflict)
 			if tc.issueStatus == "done" && (immediate.Continuation.State != "unavailable" || immediate.Continuation.WakeupID != "") {
 				t.Fatalf("apply on a done issue: %+v", immediate.Continuation)
@@ -331,12 +331,12 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 			}
 			read := func() {
 				t.Helper()
-				got := call(testHandler.GetRepoAddReceipt, http.MethodGet, outsider, id, nil).Want(http.StatusNotFound)
-				missing := call(testHandler.GetRepoAddReceipt, http.MethodGet, outsider, uuid.NewString(), nil).Want(http.StatusNotFound)
+				got := call(testHandler.GetConfigApprovalReceipt, http.MethodGet, outsider, id, nil).Want(http.StatusNotFound)
+				missing := call(testHandler.GetConfigApprovalReceipt, http.MethodGet, outsider, uuid.NewString(), nil).Want(http.StatusNotFound)
 				if got.Body.String() != missing.Body.String() {
 					t.Fatal("hidden receipt is distinguishable from a missing ID")
 				}
-				call(testHandler.GetRepoAddReceipt, http.MethodGet, owner, id, nil).Want(http.StatusOK).JSON(&receipt)
+				call(testHandler.GetConfigApprovalReceipt, http.MethodGet, owner, id, nil).Want(http.StatusOK).JSON(&receipt)
 			}
 			read()
 			if tc.issueStatus == "done" {

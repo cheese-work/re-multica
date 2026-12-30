@@ -11,7 +11,7 @@ import (
 
 // DeclineRepoAddApproval closes a pending proposal without changing configuration.
 func (h *Handler) DeclineRepoAddApproval(w http.ResponseWriter, r *http.Request) {
-	member, _, generation, ok := h.authorizeRepoApproval(w, r)
+	member, _, generation, ok := h.authorizeConfigApproval(w, r)
 	if !ok {
 		return
 	}
@@ -50,11 +50,11 @@ func (h *Handler) DeclineRepoAddApproval(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
-	if err != nil || lockRepoAddSource(ctx, tx, proposal) != nil {
+	if err != nil || lockConfigApprovalSource(ctx, tx, proposal) != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check repository proposal source")
 		return
 	}
-	if _, ok := reviewRepoAddSource(w, r, q, tx, proposal, member, true, missing); !ok {
+	if _, ok := reviewConfigApprovalSource(w, r, q, tx, proposal, member, true, missing); !ok {
 		return
 	}
 	if proposal.Status != "declined" {

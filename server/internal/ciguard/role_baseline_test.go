@@ -357,6 +357,15 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 			purpose: "Package-run dispatch with a resolved workspace caller",
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
 		},
+		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
+			purpose: "Read the configured workspace-approved policy for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
+		},
 		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {
 			purpose: "Metadata grant for a running issue task and one repository in its effective project scope",
 			checks:  []string{"requireDaemonTaskAccessWithScope", "resolveClaimProjectContext", "managedRepoTokenAllows"},
