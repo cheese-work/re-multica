@@ -1548,9 +1548,9 @@ func (h *Handler) loadInboxItemForUser(w http.ResponseWriter, r *http.Request, i
 		return db.InboxItem{}, false
 	}
 
-	if item.RecipientType != "member" || uuidToString(item.RecipientID) != userID ||
-		(item.Type == inbox.TypeReadVolumeAlert && !canReadVolumeAlerts(r)) ||
-		(item.Type == inbox.TypeAccountSecurity && !middleware.IsLoginSession(r.Context())) {
+	personalSecurity := item.RecipientType == inbox.TypeAccountSecurity && middleware.IsLoginSession(r.Context())
+	if (item.RecipientType != "member" && !personalSecurity) || uuidToString(item.RecipientID) != userID ||
+		(item.Type == inbox.TypeReadVolumeAlert && !canReadVolumeAlerts(r)) {
 		writeError(w, http.StatusNotFound, "inbox item not found")
 		return db.InboxItem{}, false
 	}

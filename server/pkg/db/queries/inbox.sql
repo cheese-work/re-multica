@@ -16,9 +16,8 @@ SELECT i.*,
        iss.title AS issue_title
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
-WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+WHERE i.workspace_id = $1 AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean)) AND i.recipient_id = $3 AND i.archived = false
   AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
-  AND (i.type <> 'account_security' OR sqlc.arg('include_account_security')::boolean)
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
@@ -72,10 +71,9 @@ WITH active_issue AS MATERIALIZED (
     FROM inbox_item i
     WHERE i.workspace_id = $1
       AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
-      AND (i.type <> 'account_security' OR sqlc.arg('include_account_security')::boolean)
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
-      AND i.recipient_type = $2
+      AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
       AND i.recipient_id = $3
       AND i.archived = true
       -- MUL-8472: private projects the caller cannot see.
@@ -427,10 +425,9 @@ RETURNING recipient_type, recipient_id;
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
-  AND (i.type <> 'account_security' OR sqlc.arg('include_account_security')::boolean)
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
-  AND i.recipient_type = sqlc.arg('recipient_type')
+  AND (i.recipient_type = sqlc.arg('recipient_type') OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
   AND i.recipient_id = sqlc.arg('recipient_id')
   AND i.read = false
   AND i.archived = false
@@ -468,12 +465,11 @@ FROM (
     FROM inbox_item i
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
-    WHERE i.recipient_type = 'member'
+    WHERE (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
       AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))
-      AND (i.type <> 'account_security' OR sqlc.arg('include_account_security')::boolean)
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
@@ -505,9 +501,8 @@ GROUP BY newest.workspace_id;
 -- The batch actions act on what the inbox lists, so they skip snoozed issues
 -- (MUL-9333).
 UPDATE inbox_item SET read = true
-WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false AND read = false
+WHERE workspace_id = $1 AND (recipient_type = 'member' OR (recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean)) AND recipient_id = $2 AND archived = false AND read = false
   AND (type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
-  AND (type <> 'account_security' OR sqlc.arg('include_account_security')::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now());
 
 -- name: MarkInboxReadByIssue :execrows
@@ -531,9 +526,8 @@ WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2
 -- Every archive clears returned_at: a row restored later earns its rank anew
 -- (UnarchiveInboxItem), so old return times never outrank the inbox again.
 UPDATE inbox_item SET archived = true, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false
+WHERE workspace_id = $1 AND (recipient_type = 'member' OR (recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean)) AND recipient_id = $2 AND archived = false
   AND (type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
-  AND (type <> 'account_security' OR sqlc.arg('include_account_security')::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now());
 
 -- name: ArchiveAllReadInbox :execrows
@@ -548,11 +542,10 @@ WITH newest_groups AS (
            i.read
     FROM inbox_item i
     WHERE i.workspace_id = $1
-      AND i.recipient_type = 'member'
+      AND (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
       AND i.recipient_id = $2
       AND i.archived = false
       AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
-      AND (i.type <> 'account_security' OR sqlc.arg('include_account_security')::boolean)
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
     ORDER BY COALESCE(i.issue_id, i.id), i.created_at DESC, i.id DESC
 ), read_groups AS (
@@ -563,7 +556,7 @@ WITH newest_groups AS (
 UPDATE inbox_item i SET archived = true, returned_at = NULL
 FROM read_groups selected
 WHERE i.workspace_id = $1
-  AND i.recipient_type = 'member'
+  AND (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
   AND i.recipient_id = $2
   AND i.archived = false
   AND COALESCE(i.issue_id, i.id) = selected.group_id;
@@ -1016,7 +1009,7 @@ WITH target AS (
 )
 INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, type, severity, title, body)
 SELECT COALESCE((SELECT id FROM target), '00000000-0000-0000-0000-000000000000'::uuid),
-       'member', sqlc.arg(user_id), 'account_security', 'attention', sqlc.arg(title), sqlc.arg(body)
+       'account_security', sqlc.arg(user_id), 'account_security', 'attention', sqlc.arg(title), sqlc.arg(body)
 WHERE sqlc.arg(address)::text = '' OR EXISTS (SELECT 1 FROM claimed_address)
 RETURNING workspace_id;
 
@@ -1024,8 +1017,7 @@ RETURNING workspace_id;
 UPDATE inbox_item
 SET workspace_id = sqlc.arg(target_workspace)::uuid
 WHERE workspace_id = '00000000-0000-0000-0000-000000000000'
-  AND recipient_type = 'member' AND recipient_id = sqlc.arg(user_id)
-  AND type = 'account_security'
+  AND recipient_type = 'account_security' AND recipient_id = sqlc.arg(user_id)
   AND EXISTS (SELECT 1 FROM workspace w JOIN member m ON m.workspace_id = w.id
               WHERE m.user_id = sqlc.arg(user_id) AND m.workspace_id = sqlc.arg(target_workspace)::uuid
                 AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);

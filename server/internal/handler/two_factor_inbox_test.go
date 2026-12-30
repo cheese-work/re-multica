@@ -110,6 +110,12 @@ func TestTwoFactorAccountSecurityInbox(t *testing.T) {
 			t.Fatalf("wrong recovery code count: %q", *row.Body)
 		}
 	}
+	// The previous server selects member rows even for a task authorized
+	// to act for this user. Its recipient filter must exclude the stored notices.
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item
+		WHERE recipient_id = $1 AND type = 'account_security' AND recipient_type = 'member'`, owner); n != 0 {
+		t.Fatalf("legacy Inbox would see %d account security rows", n)
+	}
 	runtime := dbfx.Runtime(t, "Owner's runtime", testutil.Cols{"workspace_id": workspace, "owner_id": owner})
 	agent := dbfx.Agent(t, "Owner's agent", runtime, testutil.Cols{"workspace_id": workspace, "owner_id": owner})
 	task := dbfx.Task(t, agent, testutil.Cols{

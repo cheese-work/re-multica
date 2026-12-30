@@ -77,11 +77,18 @@ type InboxItemResponse struct {
 	ResultAt *string `json:"result_at,omitempty"`
 }
 
+func inboxResponseRecipient(kind string) string {
+	if kind == inbox.TypeAccountSecurity {
+		return "member"
+	}
+	return kind
+}
+
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
 	return InboxItemResponse{
 		ID:            uuidToString(i.ID),
 		WorkspaceID:   uuidToString(i.WorkspaceID),
-		RecipientType: i.RecipientType,
+		RecipientType: inboxResponseRecipient(i.RecipientType),
 		RecipientID:   uuidToString(i.RecipientID),
 		Type:          i.Type,
 		Severity:      i.Severity,
@@ -172,7 +179,7 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 	return InboxItemResponse{
 		ID:                uuidToString(r.ID),
 		WorkspaceID:       uuidToString(r.WorkspaceID),
-		RecipientType:     r.RecipientType,
+		RecipientType:     inboxResponseRecipient(r.RecipientType),
 		RecipientID:       uuidToString(r.RecipientID),
 		Type:              r.Type,
 		Severity:          r.Severity,
