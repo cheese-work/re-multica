@@ -48,6 +48,7 @@ func TestDispatchChecksExactBatch(t *testing.T) {
 		{"client secret with environment", []string{"client_secret: qwhzkdlmvnrtpsxy for prod"}, Secret},
 		{"label with short password", []string{"Password: P@ss1 for the admin"}, Secret},
 		{"password reset with value", []string{"Reset the password to swordfish today"}, Secret},
+		{"status word in explicit assignment", []string{"Password: required"}, Secret},
 		{"env assignment", []string{"DB_PASSWORD=swordfish now"}, Secret},
 		{"password prompt", []string{"Enter your password to continue."}, ""},
 		{"password advice", []string{"Change your password to keep your account safe."}, ""},

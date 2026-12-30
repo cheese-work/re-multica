@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
@@ -203,7 +204,7 @@ func (o *Outbound) privateOwner(ctx context.Context, api *apiClient, inst db.Cha
 	member, err := o.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		WorkspaceID: inst.WorkspaceID, UserID: originator,
 	})
-	if err != nil || member.Role != "owner" {
+	if err != nil || !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
 		return false
 	}
 	info, err := api.getChannel(ctx, chatID)
