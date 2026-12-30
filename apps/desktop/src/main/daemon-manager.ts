@@ -364,13 +364,22 @@ async function focusEnvironment(key: unknown): Promise<FocusEnvironmentResult> {
     return payload ? { ...payload, port } : null;
   });
   if (!health || health.status !== "running") return { ok: false, reason: "unavailable" };
-  return focusEnvironmentAt(health.port, key);
+  return focusEnvironmentAt(health.port, key, fetch, await daemonControlHeaders(active.name, health.port));
 }
 
 let lastObservedWorkspacesRoot: string | null = null;
 
-async function resolveRunningDaemonPort(): Promise<number | null> {
-  const active = await ensureActiveProfile();
+async function daemonControlHeaders(profile: string, port: number): Promise<Record<string, string>> {
+  try {
+    const token = (await readFile(join(profileDir(profile), `daemon-control-${port}.token`), "utf8")).trim();
+    return { Authorization: `Bearer ${token}` };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    return {};
+  }
+}
+
+async function resolveRunningDaemonPort(active: ActiveProfile | null): Promise<number | null> {
   if (!active) return null;
   const health = await probeProfileHealth(active.name, async (port) => {
     const payload = await fetchHealthAtPort(port);
@@ -387,8 +396,9 @@ async function fetchStorageReport(opts?: {
   const includeGit = opts?.includeGit !== false;
   const refresh = opts?.refresh === true;
 
-  const port = await resolveRunningDaemonPort();
-  if (port !== null) {
+  const profile = await ensureActiveProfile();
+  const port = await resolveRunningDaemonPort(profile);
+  if (profile && port !== null) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
@@ -397,6 +407,8 @@ async function fetchStorageReport(opts?: {
         refresh: refresh ? "true" : "false",
       });
       const res = await fetch(`http://127.0.0.1:${port}/disk-usage?${qs.toString()}`, {
+        headers: await daemonControlHeaders(profile.name, port),
+        redirect: "error",
         signal: controller.signal,
       });
       if (!res.ok) {
@@ -444,8 +456,9 @@ async function fetchStorageReport(opts?: {
 }
 
 async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanResult> {
-  const port = await resolveRunningDaemonPort();
-  if (port === null) {
+  const profile = await ensureActiveProfile();
+  const port = await resolveRunningDaemonPort(profile);
+  if (profile === null || port === null) {
     return {
       ok: false,
       code: "daemon_stopped",
@@ -457,7 +470,8 @@ async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanRe
   try {
     const res = await fetch(`http://127.0.0.1:${port}/storage/clean`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(await daemonControlHeaders(profile.name, port)) },
+      redirect: "error",
       body: JSON.stringify(req),
       signal: controller.signal,
     });

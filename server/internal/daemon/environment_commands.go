@@ -163,6 +163,9 @@ func (s *environmentService) stopDetected(ctx context.Context, cmd EnvironmentCo
 // startDeclared starts an environment the task's repositories declare, in the
 // directory the task ran in, or the issue's latest one if that was reused.
 func (s *environmentService) startDeclared(cmd EnvironmentCommand) (localenv.Environment, error) {
+	if err := s.manager.CheckStart(); err != nil {
+		return localenv.Environment{}, err
+	}
 	task, ok := s.taskRoot(cmd.WorkspaceID, cmd.IssueID, cmd.TaskID)
 	if !ok {
 		return localenv.Environment{}, localenv.ErrGone

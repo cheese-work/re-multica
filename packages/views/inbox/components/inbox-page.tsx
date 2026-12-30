@@ -1876,6 +1876,11 @@ export function InboxPage() {
           {detailItem.body}
         </div>
       ) : null}
+      {detailItem.type === "account_security" && (
+        <AppLink className="mt-4 inline-block text-body underline" href={`${wsPaths.settings()}?tab=profile&section=two-step-verification`}>
+          {t(($) => $.detail.open_security_settings)}
+        </AppLink>
+      )}
       {detailItem.details?.request_id && detailItem.type.startsWith("app_") && (
         <InboxAppRequest
           requestId={detailItem.details.request_id}

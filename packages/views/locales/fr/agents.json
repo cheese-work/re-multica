@@ -550,6 +550,12 @@
       "not_revealed_title_other": "{{count}} variables configurées",
       "not_revealed_empty": "Aucune variable d'environnement configurée.",
       "not_revealed_hint": "Les valeurs restent masquées jusqu'à ce que vous les affichiez. Chaque affichage et chaque modification sont consignés dans le journal d'audit de l'espace de travail.",
+      "reveal_rule_admins": "Les propriétaires et administrateurs de l’espace de travail ainsi que le propriétaire de cet agent peuvent afficher les valeurs.",
+      "reveal_rule_owners": "Les propriétaires de l’espace de travail et de cet agent peuvent afficher les valeurs.",
+      "reveal_history_unavailable": "L’historique des consultations est indisponible.",
+      "last_reveal": "Dernière consultation par {{name}} le {{date}}",
+      "unknown_revealer": "Membre inconnu",
+      "no_reveals": "Aucune consultation enregistrée.",
       "reveal_action": "Afficher et modifier",
       "revealing": "Affichage…",
       "reveal_failed_toast": "Échec du chargement des valeurs d'environnement",
@@ -1231,6 +1237,7 @@
     "unrecorded_other": "{{count}} sans utilisation enregistrée"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}} était saturé. L’exécution a été transférée vers {{to}}.",
     "link": "Voir la chronologie",
     "open_issue": "Ouvrir {{issue}}",
     "this_run": "Cette exécution",

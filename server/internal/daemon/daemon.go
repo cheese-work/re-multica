@@ -573,6 +573,7 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	controlToken           string
 	cfg                    Config
 	client                 *Client
 	repoCache              repoCacheBackend
@@ -2386,6 +2387,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 	}
 	defer healthLn.Close()
+	if err := d.prepareControl(healthLn); err != nil {
+		return err
+	}
 	defer func() {
 		if d.warmPool != nil && !d.warmPool.Close() {
 			d.cleanupUnconfirmed.Store(true)
@@ -7022,8 +7026,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// zero-value Runtime carries an empty provider and the task dies several
 	// hundred lines later as `no agent configured for provider ""`, which reads
 	// like a misconfigured host and is not retried.
-	if !tracked {
-		d.logger.Warn("claimed task targets a runtime this daemon no longer hosts; failing it back for retry",
+	if !tracked || (sandboxRequired() && d.runtimeSandboxReport(task.RuntimeID).ClaimBlocked) {
+		d.logger.Warn("claimed runtime no longer available for this task; failing it back for retry",
 			"task", task.ID, "runtime_id", task.RuntimeID)
 		if err := d.reportTerminalTask(ctx, terminalTaskReport{
 			kind:          terminalTaskReportFail,
@@ -9776,6 +9780,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if !ok {
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
+	}
+
+	// Self-healing may have selected a different executable after the claim.
+	if sandboxRequired() && (usesCustomProfileCommand || sandboxObservation(readSandboxState(entry.Path, provider)).ClaimBlocked) {
+		return TaskResult{}, fmt.Errorf("sandbox required for %s", provider)
 	}
 
 	// Multica's own MCP servers (Connected Apps, plugin hooks) go only to a

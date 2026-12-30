@@ -233,6 +233,7 @@ http	POST	/api/daemon/tasks/{taskId}/supplements/{commentId}/ack	protocol	AckTas
 http	POST	/api/daemon/tasks/{taskId}/usage	protocol	ReportTaskUsage
 http	POST	/api/daemon/tasks/{taskId}/wait-local-directory	protocol	MarkTaskWaitingLocalDirectory
 http	POST	/api/daemon/workspaces/{workspaceId}/gc-check	protocol	BatchWorkspaceGCCheck
+http	POST	/api/daemon/workspaces/{workspaceId}/github/repo-read/{quotaBucket}	protocol	AdmitDaemonGitHubRepoRead
 http	POST	/api/daemon/workspaces/{workspaceId}/github/repo-token	protocol	IssueDaemonGitHubRepoToken
 http	POST	/api/daemon/workspaces/{workspaceId}/github/sync-prs	protocol	SyncDaemonGitHubPRs
 http	POST	/api/daemon/workspaces/{workspaceId}/issues/gc-check	protocol	BatchIssueGCCheck
@@ -407,8 +408,9 @@ http	POST	/api/wecom/binding/redeem	gated	RedeemWecomBindingToken
 http	POST	/api/workspaces/	gated	CreateWorkspace
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	DecideCLIEnrollment
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	InspectCLIEnrollment
+http	POST	/api/workspaces/{id}/config-proposals	non-config	CreateWorkspaceConfigProposal
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/apply	non-config	ApplyConfigApproval
-http	POST	/api/workspaces/{id}/confirmations/{proposalId}/decline	non-config	DeclineRepoAddApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/decline	non-config	DeclineWorkspaceConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/passkey-begin	non-config	BeginConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/resend	non-config	ResendAgentSecretApproval
 http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
