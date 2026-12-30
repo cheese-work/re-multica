@@ -1,0 +1,7 @@
+{
+  "approval": "01a2c52f-83c5-7f32-8c19-8d2dd75c64d9",
+  "issue": "RC-1189",
+  "netLines": 202,
+  "lines": 197,
+  "repayment": "Remove the fork-specific provenance and audit code when equivalent behavior is available upstream, or repay through equivalent production deletions. No removal is committed yet."
+}

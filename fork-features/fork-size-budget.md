@@ -63,4 +63,4 @@
 - **Shared access roadmap grant (RC-773).** Approval `01a2c52f-83c5-7f32-8c19-8d2dd75c64d9` permits up to 1,500 cumulative net production lines, with at most 300 per PR into this repository's `main`. The PR title includes its issue key and merge method tag. The body includes `Part of RC-773` on its own line. Independent review verifies roadmap scope.
 - Each PR adds one immutable `fork-features/size-exemptions/rc-773-pr-<GitHub PR number>.json` containing the exact `approval`, `issue` from the title, measured `netLines`, new debt as `lines`, and a `repayment` statement. Main's first-parent history accounts for merged grants, including grants later reverted.
 - Update the shared marker to the PR number so concurrent claims conflict and rerun the check. The marker does not track spending. The policy must land on main before CI can accept a receipt.
-- **Last RC-773 grant PR:** none
+- **Last RC-773 grant PR:** #515
