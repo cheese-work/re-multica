@@ -44,8 +44,14 @@ func (s *Service) Test(ctx context.Context, workspace pgtype.UUID, workspaceID s
 		checks = ModelChecks{Sonnet: s.probeModel(ctx, key, Sonnet), Opus: s.probeModel(ctx, key, Opus)}
 	}
 	checks.TestedAt = &started
+	// Report the latest probe while preserving a passing check for the same credential on transient failures.
 	tag, err := s.db.Exec(ctx, `
-		UPDATE model_connection SET sonnet_check=$3, opus_check=$4, tested_at=$5, tested_credential_digest=sha256(credential)
+		UPDATE model_connection c SET
+		    sonnet_check=CASE WHEN `+currentChecks+` AND c.sonnet_check='passed'
+		        AND $3 IN ('rate_limited', 'gateway_unreachable') THEN c.sonnet_check ELSE $3 END,
+		    opus_check=CASE WHEN `+currentChecks+` AND c.opus_check='passed'
+		        AND $4 IN ('rate_limited', 'gateway_unreachable') THEN c.opus_check ELSE $4 END,
+		    tested_at=$5, tested_credential_digest=sha256(c.credential)
 		WHERE workspace_id=$1 AND revision=$2 AND (tested_at IS NULL OR tested_at<$5)`,
 		workspace, revision, checks.Sonnet, checks.Opus, started)
 	return checks, mutationResult(tag, err)
