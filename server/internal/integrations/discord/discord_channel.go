@@ -55,8 +55,8 @@ func (c *discordChannel) handleMessage(ctx context.Context, m gatewayMessage) er
 		// the message in group mode, which still requires a mention.
 		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		if kind, err := c.api.getChannelType(lookupCtx, m.ChannelID); err == nil {
-			m.channelType = kind
+		if info, err := c.api.getChannel(lookupCtx, m.ChannelID); err == nil {
+			m.channelType = info.Type
 		}
 	}
 	msg, ok := inboundFromGatewayMessage(c.botID, m)
