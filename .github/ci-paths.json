@@ -54,6 +54,8 @@
     "server/**",
     ".github/workflows/role-guard.yml",
     "packages/core/agents/mcp-support.ts",
+    "packages/core/api/schemas.ts",
+    "packages/core/types/agent.ts",
     "packages/core/runtimes/cli-version.ts",
     "packages/core/types/inbox.ts",
     "packages/views/agents/components/tabs/env-tab.tsx",
