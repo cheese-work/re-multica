@@ -345,3 +345,50 @@ func TestIssueWakeupConcurrentDispatchIsIdempotent(t *testing.T) {
 		t.Fatalf("created %d runs", n)
 	}
 }
+
+func TestIssueWakeupStopsAfterCyberPolicyOnRetry(t *testing.T) {
+	f, s, issue, agent := wakeFixture(t)
+	ctx := t.Context()
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.created"}, Instruction: "check"})
+	f.Comment(t, util.UUIDToString(issue), "first")
+	wakeDispatch(t, s, w)
+	get := func() db.IssueWakeup {
+		t.Helper()
+		current, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+		if err != nil || !current.LastTaskID.Valid {
+			t.Fatalf("read wakeup: last=%v err=%v", current.LastTaskID, err)
+		}
+		return current
+	}
+	root := get().LastTaskID
+	f.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1", root)
+	if _, err := s.Tasks.FailTask(ctx, root, "stream disconnected before completion", "prior", "", "", "", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var retry pgtype.UUID
+	if err := f.Pool.QueryRow(ctx, "SELECT id FROM agent_task_queue WHERE parent_task_id=$1", root).Scan(&retry); err != nil {
+		t.Fatalf("transient network failure did not retry: %v", err)
+	}
+	f.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1", retry)
+	outcome, err := s.Tasks.FailTask(ctx, retry, "API Error: 502 code: cyber_policy", "prior", "", "", "agent_error.provider_server_error", false, "", "")
+	if err != nil || outcome.FailureReason.String != "agent_error.provider_content_filter" || !strings.Contains(outcome.Error.String, util.UUIDToString(retry)) {
+		t.Fatalf("failure outcome=%v err=%v", outcome, err)
+	}
+	for _, event := range []string{"next", "duplicate"} {
+		f.Comment(t, util.UUIDToString(issue), event)
+		wakeDispatch(t, s, get())
+	}
+	if got := get(); got.Enabled || got.LastTaskID != root || got.FireCount != 1 {
+		t.Fatalf("refused wakeup remained eligible: enabled=%t fires=%d last=%v", got.Enabled, got.FireCount, got.LastTaskID)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE parent_task_id=$1", retry); n != 0 {
+		t.Fatalf("policy refusal spawned %d retries", n)
+	}
+	f.Cleanup(t, "DELETE FROM issue_provider_refusal WHERE issue_id=$1", issue)
+	other := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "check a different request"})
+	f.Comment(t, util.UUIDToString(issue), "independent")
+	wakeDispatch(t, s, other)
+	if n := wakeRuns(t, f, other.ID); n != 0 {
+		t.Fatalf("different wakeup on the held issue started %d runs", n)
+	}
+}

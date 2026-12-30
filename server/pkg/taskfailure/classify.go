@@ -87,6 +87,16 @@ func isProviderContentFilter(lower string) bool {
 	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...)
 }
 
+// Keep the historical issue, chat, and doc session guards in sync with this pattern.
+var providerCyberPolicyCode = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))`)
+
+// ProviderCyberRefusal recognizes a terminal safety verdict inside a provider error.
+func ProviderCyberRefusal(raw string) bool {
+	lower := strings.ToLower(raw)
+	return strings.Contains(lower, "this content was flagged for possible cybersecurity risk") ||
+		providerCyberPolicyCode.MatchString(lower)
+}
+
 // Trae wraps both access denials and unrelated provider failures in the same
 // prompt error. Require an explicit denial in the RPC data's message.
 func isTraePromptResourceDenied(message string) bool {
@@ -274,6 +284,9 @@ func hermesManagedMCPUnavailable(raw string) bool {
 // independently.
 
 func Classify(rawError string) Reason {
+	if ProviderCyberRefusal(rawError) {
+		return ReasonAgentProviderContentFilter
+	}
 	if hermesManagedMCPUnavailable(rawError) {
 		return ReasonManagedMCPUnavailable
 	}
@@ -1047,6 +1060,9 @@ var legacyTokenRateLimitReasons = map[string]bool{
 // can be deleted once no daemon old enough to produce its wire shape is still
 // reporting.
 func NormalizeDaemonReason(reason, rawError string) Reason {
+	if ProviderCyberRefusal(rawError) {
+		return ReasonAgentProviderContentFilter
+	}
 	if (reason == "" || reason == "agent_error" || reason == ReasonAgentUnknown.String()) && hermesManagedMCPUnavailable(rawError) {
 		return ReasonManagedMCPUnavailable
 	}

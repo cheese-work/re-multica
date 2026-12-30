@@ -237,6 +237,9 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
 	}
+	if task.IssueID != "" {
+		env["MULTICA_ISSUE_ID"] = task.IssueID
+	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
 	// would lose it. Forward it explicitly (MUL-10770).
@@ -11128,6 +11131,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.AutopilotID != "" {
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
+	if task.IssueIdentifier != "" {
+		agentEnv["MULTICA_ISSUE_IDENTIFIER"] = task.IssueIdentifier
+	}
 	var daemonManagedEnvKeys []string
 	configuredBotMode := d.taskConfiguredGitIdentityMode(task) == "bot"
 	githubEnabled := d.workspaceGitHubEnabled(task.WorkspaceID)
@@ -12257,6 +12263,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// conversation permanently blocks the issue: every follow-up
 		// task resumes the same poisoned session and hits the same 400.
 		failureReason, _ := classifyOpenCodeClockSkew(provider, errMsg)
+		if taskfailure.ProviderCyberRefusal(errMsg) {
+			failureReason = taskfailure.ReasonAgentProviderContentFilter.String()
+		}
 		if failureReason != "" && retiredSessionID == "" {
 			retiredSessionID = result.SessionID
 			if retiredSessionID == "" {
@@ -12391,6 +12400,9 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 		return false
 	}
 	// Positive evidence: the backend proved the resume was refused.
+	if taskfailure.ProviderSafetyRefusal(result.Error) {
+		return false
+	}
 	if result.ResumeRejected || result.ResumeRejectedTransient {
 		return true
 	}
@@ -12555,7 +12567,7 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 	case retryErr != nil:
 		first.Usage = firstUsage
 		return first, firstTools
-	case retry.SessionID != "":
+	case retry.SessionID != "" || taskfailure.ProviderSafetyRefusal(retry.Error):
 		// The server blocks the issue on a refused resume, so a fresh
 		// session that fails too must still name it (RC-726).
 		if retry.Status != "completed" && retry.Status != "cancelled" && taskfailure.RefusedResume(first.Error) {

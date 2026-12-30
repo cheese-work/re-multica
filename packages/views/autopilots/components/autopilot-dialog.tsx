@@ -86,6 +86,7 @@ import { formatSchedulePartialFailureToast } from "./autopilot-dialog-toast";
 export interface AutopilotInitial {
   title: string;
   description: string;
+  setupRedacted?: boolean;
   project_id: string | null;
   assignee_type: AutopilotAssigneeType;
   assignee_id: string;
@@ -387,7 +388,9 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
         const opened = openedRef.current;
         const changes: UpdateAutopilotRequest = {};
         if (title !== opened.title) changes.title = title.trim();
-        if (runbook !== opened.description) changes.description = runbook.trim() || null;
+        if (!initial.setupRedacted && runbook !== opened.description) {
+          changes.description = runbook.trim() || null;
+        }
         if (projectId !== opened.project_id) changes.project_id = projectId;
         if (assigneeType !== opened.assignee_type || assigneeId !== opened.assignee_id) {
           changes.assignee_type = assigneeType;
@@ -622,21 +625,27 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
               <span className="text-micro font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                 {t(($) => $.dialog.runbook_label)}
               </span>
-              <span className="text-caption text-muted-foreground">
-                {t(($) => $.dialog.runbook_hint)}
-              </span>
+              {!initial.setupRedacted && (
+                <span className="text-caption text-muted-foreground">
+                  {t(($) => $.dialog.runbook_hint)}
+                </span>
+              )}
             </div>
 
             <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col lg:h-full">
               <div className="min-h-[200px] lg:min-h-0 lg:h-full overflow-y-auto rounded-lg border border-border bg-background transition-colors focus-within:border-input px-4 py-3">
-                <ContentEditor
-                  ref={runbookRef}
-                  defaultValue={initial.description ?? ""}
-                  placeholder={t(($) => $.dialog.description_placeholder)}
-                  onUpdate={setDescription}
-                  debounceMs={300}
-                  showBubbleMenu={false}
-                />
+                {initial.setupRedacted ? (
+                  <p className="text-caption text-muted-foreground">{t(($) => $.detail.prompt_redacted)}</p>
+                ) : (
+                  <ContentEditor
+                    ref={runbookRef}
+                    defaultValue={initial.description ?? ""}
+                    placeholder={t(($) => $.dialog.description_placeholder)}
+                    onUpdate={setDescription}
+                    debounceMs={300}
+                    showBubbleMenu={false}
+                  />
+                )}
               </div>
             </div>
           </div>

@@ -376,7 +376,7 @@ describe("AutopilotDialog project section", () => {
   });
 });
 
-function renderScheduleEditDialog(triggers: AutopilotTrigger[]) {
+function renderScheduleEditDialog(triggers: AutopilotTrigger[], setupRedacted = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={qc}>
@@ -388,6 +388,7 @@ function renderScheduleEditDialog(triggers: AutopilotTrigger[]) {
         initial={{
           title: "Issue title sweep",
           description: "",
+          setupRedacted,
           project_id: null,
           assignee_type: "agent",
           assignee_id: "agent-1",
@@ -401,6 +402,21 @@ function renderScheduleEditDialog(triggers: AutopilotTrigger[]) {
     </QueryClientProvider>,
   );
 }
+
+it("allows metadata edits without submitting a hidden runbook", async () => {
+  mockUpdateAutopilot.mockReset().mockResolvedValue({ id: AUTOPILOT_ID });
+  const user = userEvent.setup();
+  renderScheduleEditDialog([], true);
+
+  expect(screen.getByText("You don’t have permission to read this runbook.")).toBeInTheDocument();
+  expect(screen.queryByLabelText("runbook")).not.toBeInTheDocument();
+  await user.clear(screen.getByLabelText("title"));
+  await user.type(screen.getByLabelText("title"), "Updated autopilot");
+  await user.click(saveButton());
+
+  await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenCalledOnce());
+  expect(mockUpdateAutopilot).toHaveBeenCalledWith({ id: AUTOPILOT_ID, title: "Updated autopilot" });
+});
 
 // Regression cover for MUL-5649: schedule panel on manual-only autopilots.
 describe("AutopilotDialog schedule section on an autopilot with no schedule", () => {

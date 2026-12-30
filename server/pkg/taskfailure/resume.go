@@ -9,6 +9,11 @@ import (
 // CLI appends other diagnostics to the message.
 const ClaudeModelRefusalMarker = "claude ended the turn with stop_reason=refusal"
 
+// ProviderSafetyRefusal also recognizes the stable marker used by older Claude adapters.
+func ProviderSafetyRefusal(raw string) bool {
+	return ProviderCyberRefusal(raw) || strings.HasPrefix(strings.ToLower(raw), ClaudeModelRefusalMarker)
+}
+
 // InvalidRequestReason identifies request rejections relevant to session reuse.
 // A 400 invalid_request_error usually points to a malformed transcript. A
 // gateway can also use that envelope for a content filter on just this turn.

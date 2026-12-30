@@ -1291,7 +1291,9 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
         />
 
         <ObjectSection title={t(($) => $.detail.field_prompt)}>
-          {autopilot.description ? (
+          {autopilot.setup_redacted ? (
+            <ObjectSectionEmpty icon={FileText} description={t(($) => $.detail.prompt_redacted)} />
+          ) : autopilot.description ? (
             <ObjectSectionCard className="p-3">
               <ReadonlyContent content={autopilot.description} />
             </ObjectSectionCard>
@@ -1378,6 +1380,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
           initial={{
             title: autopilot.title,
             description: autopilot.description ?? "",
+            setupRedacted: autopilot.setup_redacted,
             project_id: autopilot.project_id ?? null,
             assignee_type: autopilot.assignee_type,
             assignee_id: autopilot.assignee_id,

@@ -149,6 +149,8 @@ AI 代理自身返回的錯誤通常不會自動重試。鑑權失效、額度�
 | `agent_timeout` | 工具長時間無響應被終止 | 重試或縮小任務範圍 |
 | `unknown` | 未能歸類的失敗 | 檢視執行日誌中的原始報錯 |
 
+Codex 或 Claude 因安全原因終止執行時，該議題的新執行會暫停。`GET /api/issues/{id}/provider-safety-hold` 可查看原因與執行 ID。已登入的工作區擁有者或管理員可使用 `DELETE /api/issues/{id}/provider-safety-hold/{taskId}` 解除暫停。預設在 24 小時內出現三次拒絕時，會通知工作區擁有者一次。可透過 `settings.dispatch.provider_refusal_alert_count` 調整次數。
+
 </Tab>
 </Tabs>
 

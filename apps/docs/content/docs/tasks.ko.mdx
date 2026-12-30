@@ -149,6 +149,8 @@ Antigravity가 하위 에이전트를 시작하면 상위 실행 기록에 도�
 | `agent_timeout` | 도구가 오랫동안 응답하지 않아 종료됨 | 재시도하거나 태스크 범위 축소 |
 | `unknown` | 분류하지 못한 실패 | 실행 로그의 원본 오류 확인 |
 
+Codex 또는 Claude가 안전상의 이유로 실행을 종료하면 해당 이슈의 새 실행이 보류됩니다. `GET /api/issues/{id}/provider-safety-hold`에서 사유와 실행 ID를 확인할 수 있습니다. 로그인한 워크스페이스 소유자나 관리자는 `DELETE /api/issues/{id}/provider-safety-hold/{taskId}`로 보류를 해제할 수 있습니다. 기본적으로 24시간 이내에 세 번 거부되면 소유자에게 한 번 알립니다. 횟수는 `settings.dispatch.provider_refusal_alert_count`에서 설정합니다.
+
 </Tab>
 </Tabs>
 

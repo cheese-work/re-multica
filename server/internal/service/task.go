@@ -6160,6 +6160,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// Every copy that is stored, logged or broadcast is errMsg, filtered.
 	diagnostic := errMsg
 	errMsg = redact.Text(errMsg)
+	safetyRefusal := taskfailure.ProviderSafetyRefusal(diagnostic)
+	if safetyRefusal {
+		failureReason = taskfailure.ReasonAgentProviderContentFilter.String()
+	}
+	if taskfailure.ProviderCyberRefusal(diagnostic) {
+		errMsg = fmt.Sprintf("Provider policy blocked this run. Contact your workspace administrator with run ID %s.\n\n%s", util.UUIDToString(taskID), errMsg)
+	}
 
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
@@ -6177,7 +6184,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// Restoring a Trae session replays history, but the next prompt can still
 	// execute the same tool again. Older reporters cannot certify this turn.
 	transientProvider := taskfailure.IsTransientProviderError(failureReason, diagnostic)
-	if (retryableReasons[failureReason] || transientProvider) && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
+	if !safetyRefusal && (retryableReasons[failureReason] || transientProvider) && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
 				"task_id", util.UUIDToString(taskID), "error", perr)
@@ -6217,6 +6224,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	var task db.AgentTaskQueue
 	var retried *db.AgentTaskQueue
 	var chatSupplements ChatSupplementSettlement
+	var refusalNotice inbox.Deferred
 	var retryDeclined error // a run cap Blocked move, published after commit
 	if err := s.runInTxHandle(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
@@ -6531,7 +6539,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 				}
 			}
 		}
-		return SettleAutopilotRunsForTerminalTasks(ctx, qtx, t)
+		if err := SettleAutopilotRunsForTerminalTasks(ctx, qtx, t); err != nil {
+			return err
+		}
+		if safetyRefusal {
+			return recordProviderRefusal(ctx, qtx, t, &refusalNotice)
+		}
+		return nil
 	}); err != nil {
 		if existing, lookupErr := s.Queries.GetAgentTask(ctx, taskID); lookupErr == nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -6559,6 +6573,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		return nil, false, fmt.Errorf("fail task: %w", err)
 	}
 
+	refusalNotice.Flush(s.Bus)
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
 	if failureMessage.ID.Valid && retried == nil {
@@ -6816,6 +6831,9 @@ func resumeUnsafeFailureReason(reason string) bool {
 // bypass the error-text guard.
 func ResumeUnsafeFailure(failureReason, errorText string) bool {
 	errorText = taskfailure.WithoutCodebuddyProtocolSummary(errorText)
+	if taskfailure.ProviderCyberRefusal(errorText) {
+		return true
+	}
 	switch taskfailure.InvalidRequestReason(errorText) {
 	case taskfailure.ReasonAPIInvalidRequest:
 		return true
@@ -7261,6 +7279,9 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 		if IsTriageTask(sourceTask) {
 			return nil, ErrRerunSourceIsTriage
 		}
+		if sourceTask.Status == "failed" && taskfailure.ProviderSafetyRefusal(sourceTask.Error.String) {
+			return nil, ErrProviderPolicyReplay
+		}
 		agentID = sourceTask.AgentID
 		isLeader = sourceTask.IsLeaderTask
 		// Carry the source task's squad provenance so a rerun of a leader
@@ -7341,6 +7362,9 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 	// asking an agent for another pass silently killed the pass it was still
 	// working on; interrupting an in-flight run is what CancelTask /
 	// `multica issue cancel-task` is for.
+	if err := checkIssueProviderRefusal(ctx, s.Queries, issue.ID); err != nil {
+		return nil, err
+	}
 	clearPendingSlot := func() int {
 		if handOverFrom(ctx) != nil {
 			return 0 // a hand-over keeps queued work and fails instead
@@ -8113,7 +8137,7 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 // Lifecycle is checked only at dispatch: even an unresolved or paused status
 // must leave a durable signal that can be replayed when it becomes executable.
 func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*delegatedFailureRecoveryTarget, error) {
-	if failed.Status != "failed" || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
+	if failed.Status != "failed" || taskfailure.ProviderSafetyRefusal(failed.Error.String) || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
 		(failed.TriggerEvidenceKind.Valid && failed.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure)) {
 		return nil, nil
 	}
@@ -8682,7 +8706,13 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 		return delegatedFailureRecoveryCovered, fmt.Errorf("load failed recovery source: %w", err)
 	}
 	target, err := loadDelegatedFailureRecoveryTarget(ctx, s.Queries, failed)
-	if err != nil || target == nil {
+	if err != nil {
+		return delegatedFailureRecoveryCovered, err
+	}
+	if target == nil {
+		if failed.Status == "failed" && taskfailure.ProviderSafetyRefusal(failed.Error.String) {
+			_, err = s.Queries.SettleDelegatedFailureRecoveryComment(ctx, comment.ID)
+		}
 		return delegatedFailureRecoveryCovered, err
 	}
 	if target.issue.ID != comment.IssueID || target.issue.WorkspaceID != comment.WorkspaceID {

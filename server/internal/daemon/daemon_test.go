@@ -575,6 +575,7 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 	)
 	task := Task{
 		ID:          "task-test",
+		IssueID:     "issue-test",
 		AgentID:     "agent-test",
 		WorkspaceID: "workspace-test",
 	}
@@ -590,6 +591,7 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 		"MULTICA_AGENT_NAME":           "agent-name",
 		"MULTICA_AGENT_ID":             "agent-test",
 		"MULTICA_TASK_ID":              "task-test",
+		"MULTICA_ISSUE_ID":             "issue-test",
 		"MULTICA_TASK_SLOT":            "3",
 		"TMPDIR":                       "/task/tmp",
 		"TMP":                          "/task/tmp",

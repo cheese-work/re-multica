@@ -278,6 +278,26 @@ describe("SquadDetailPage", () => {
     expect(mocks.api.deleteSquad).toHaveBeenCalledWith("sq-1");
   });
 
+  it("explains hidden instructions without offering the editor to a squad manager", () => {
+    seed({ ...SQUAD, instructions: "", instructions_redacted: true });
+    renderPage();
+
+    const instructions = within(section("Instructions"));
+    expect(instructions.getByText("You don’t have permission to read these instructions.")).toBeInTheDocument();
+    expect(instructions.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(instructions.queryByRole("textbox")).toBeNull();
+    expect(mocks.api.updateSquad).not.toHaveBeenCalled();
+  });
+
+  it("offers the editor for readable empty instructions", async () => {
+    seed({ ...SQUAD, instructions: "", instructions_redacted: false });
+    renderPage();
+
+    const instructions = within(section("Instructions"));
+    await userEvent.setup().click(instructions.getByRole("button", { name: "Edit" }));
+    expect(instructions.getByRole("textbox", { name: "Instructions editor" })).toHaveValue("");
+  });
+
   it("shows identity, members, instructions and recent work as sections", () => {
     renderPage();
 

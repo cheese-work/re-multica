@@ -355,8 +355,12 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			return
 		}
 
-		if payload, ok := restrictedToolMessage(e); ok {
-			sendRestrictedToolMessage(b, e, payload, projectAudience)
+		if payload, ok := scopedTaskMessage(e); ok {
+			sendScopedTaskMessage(b, e, payload, projectAudience)
+			return
+		}
+		if e.Type == protocol.EventTaskMessage && e.TaskTranscriptReaders != nil {
+			slog.Warn("invalid scoped task message", "task_id", e.TaskID)
 			return
 		}
 
@@ -462,8 +466,8 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 		}
 
-		// Task events stay on workspace fanout, except chat-task transcripts,
-		// which take the creator-only user-scope route above. Clients that
+		// Task lifecycle events stay on workspace fanout. The scoped routes
+		// above handle persisted transcript frames. Clients that
 		// connect with task_messages=subscribed send `subscribe` frames for
 		// the runs they show, and the hub narrows an issue run's task:message
 		// to those subscribers at delivery (MUL-11279), so this route still

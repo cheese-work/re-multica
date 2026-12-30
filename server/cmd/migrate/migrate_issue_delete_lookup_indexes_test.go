@@ -143,6 +143,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		"835_issue_unread_issue_idx",
 		"836_issue_child_event_child_idx",
 		"837_issue_child_event_parent_idx",
+		"990097_issue_provider_refusal",
 	}
 	indexes := []string{
 		"idx_task_supplement_capability_issue",
@@ -160,6 +161,10 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 	}
 	if err := runMigrations(ctx, pool, options); err != nil {
 		t.Fatalf("apply issue delete lookup index migrations: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO issue_provider_refusal (issue_id, task_id)
+		SELECT id, gen_random_uuid() FROM issue WHERE id IN (md5('issue-7')::uuid, md5('issue-8')::uuid)`); err != nil {
+		t.Fatal(err)
 	}
 	for _, index := range indexes {
 		assertIndexValidity(t, pool, schema, index, true)
@@ -201,6 +206,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		for table, predicate := range map[string]string{
 			"task_supplement_capability": "issue_id = $1",
 			"task_supplement":            "issue_id = $1",
+			"issue_provider_refusal":     "issue_id = $1",
 			"issue_unread":               "issue_id = $1",
 			"issue_child_event":          "parent_id = $1 OR child_id = $1",
 		} {

@@ -11,46 +11,58 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// restrictedToolMessage returns the tool call e carries when it comes from an
-// agent that restricts its tool details. Prose and reasoning from the same
-// agent are not tool details and take the ordinary route.
-func restrictedToolMessage(e events.Event) (protocol.TaskMessagePayload, bool) {
-	if !e.ToolDetailsRestricted || e.Type != protocol.EventTaskMessage {
+// scopedTaskMessage selects transcript frames with a workspace role
+// audience and frames whose tool details have a separate agent audience.
+func scopedTaskMessage(e events.Event) (protocol.TaskMessagePayload, bool) {
+	if e.Type != protocol.EventTaskMessage {
 		return protocol.TaskMessagePayload{}, false
 	}
 	payload, ok := e.Payload.(protocol.TaskMessagePayload)
-	if !ok || (payload.Type != "tool_use" && payload.Type != "tool_result") {
+	if !ok {
+		return protocol.TaskMessagePayload{}, false
+	}
+	if e.TaskTranscriptReaders == nil && (!e.ToolDetailsRestricted || (payload.Type != "tool_use" && payload.Type != "tool_result")) {
 		return protocol.TaskMessagePayload{}, false
 	}
 	return payload, true
 }
 
-// sendRestrictedToolMessage delivers a tool call whose input and output only
-// e.ToolDetailReaders may read, to the same people the ordinary route would.
-// A chat's creator and a private project's audience each get the one frame
-// they may read through their own member scope. A run the whole workspace
-// sees goes to the workspace without its details, and its readers also get
-// the whole call: their clients keep it over the stripped copy of the same
-// seq, which costs a handful of extra frames rather than one per member.
-func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload protocol.TaskMessagePayload, audience privateProjectAudience) {
+// sendScopedTaskMessage intersects the transcript and tool audiences with the
+// existing chat and project routes. A role-scoped transcript uses member
+// rooms only. The older tool-only route sends a stripped workspace copy
+// after the full copy so clients that keep the first frame keep their details.
+func sendScopedTaskMessage(b realtime.Broadcaster, e events.Event, payload protocol.TaskMessagePayload, audience privateProjectAudience) {
 	full, err := taskMessageFrame(e, payload)
 	if err != nil {
 		slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
 		return
 	}
-	stripped, err := taskMessageFrame(e, payload.WithoutToolDetails())
-	if err != nil {
-		slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
-		return
+	stripped := full
+	if projection := payload.WithoutToolDetails(); projection.DetailsHidden {
+		stripped, err = taskMessageFrame(e, projection)
+		if err != nil {
+			slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
+			return
+		}
 	}
 	frameFor := func(userID string) []byte {
-		if e.ToolDetailReaders[userID] {
+		toolOutput := true
+		if e.TaskTranscriptReaders != nil {
+			var readsTranscript bool
+			toolOutput, readsTranscript = e.TaskTranscriptReaders[userID]
+			if !readsTranscript {
+				return nil
+			}
+		}
+		if toolOutput && (!e.ToolDetailsRestricted || e.ToolDetailReaders[userID]) {
 			return full
 		}
 		return stripped
 	}
 	toMember := func(userID string, frame []byte) {
-		b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, userID), frame)
+		if frame != nil {
+			b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, userID), frame)
+		}
 	}
 
 	if isChatPrivateEvent(e) {
@@ -96,6 +108,12 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 		}
 	}
 	realtime.M.RecordEvent(e.Type)
+	if e.TaskTranscriptReaders != nil {
+		for userID := range e.TaskTranscriptReaders {
+			toMember(userID, frameFor(userID))
+		}
+		return
+	}
 	readers := make([]string, 0, len(e.ToolDetailReaders))
 	for userID, ok := range e.ToolDetailReaders {
 		if ok {
