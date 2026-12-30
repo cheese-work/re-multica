@@ -957,3 +957,25 @@ func TestDocReorder(t *testing.T) {
 		t.Fatalf("posts = %d", posts)
 	}
 }
+
+func TestRunDocListGroupsSiblingsInServerOrder(t *testing.T) {
+	setDocTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"folders":[{"id":"c","parent_id":"z","title":"Child"},{"id":"z","title":"Zulu"},{"id":"a","title":"Alpha"}],
+ "docs":[{"id":"1","folder_id":"z","title":"Yak"},{"id":"2","folder_id":"a","title":"Bee"},{"id":"3","folder_id":"z","title":"Apple"},{"id":"4","folder_id":"a","title":"Ant"}]}`))
+	})
+	setDocFlag(t, docListCmd, "output", "table")
+	out, err := captureStdout(t, func() error { return runDocList(docListCmd, nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	want := []string{"Zulu/", "Zulu/Child/", "Zulu/Yak", "Zulu/Apple", "Alpha/", "Alpha/Bee", "Alpha/Ant"}
+	if len(lines) != len(want)+1 {
+		t.Fatal(out)
+	}
+	for i, path := range want {
+		if strings.Fields(lines[i+1])[3] != path {
+			t.Fatalf("row %d should show %s:\n%s", i+1, path, out)
+		}
+	}
+}
