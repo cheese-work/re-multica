@@ -1,8 +1,8 @@
 ### resolve-agent-threads-on-done · Resolve agent-only discussions on completion
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #624
 - **Gap:** Completing an issue leaves its settled agent discussions unresolved.
 - **Reproduce:** Create two agent-only discussions and move the issue to Done. The older discussion keeps its unresolved state.
 - **Retire when:** Upstream resolves agent-only threads on completion and keeps human discussions, open questions, and the final result visible.
