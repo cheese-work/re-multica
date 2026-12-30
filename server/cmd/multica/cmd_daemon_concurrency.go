@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 var daemonConcurrencyCmd = &cobra.Command{
@@ -55,7 +56,11 @@ func runDaemonConcurrency(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	if err := authorizeDaemonControl(req, profile); err != nil {
+		return err
+	}
+	client := controlauth.Client()
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("daemon concurrency request failed: %w", err)
 	}
