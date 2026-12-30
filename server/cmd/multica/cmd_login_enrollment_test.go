@@ -148,7 +148,7 @@ func TestEnrollmentLoginDecision(t *testing.T) {
 			}
 			printed := out.String() + cli.FormatError(err, true)
 			if tc.startHTTP == 0 && !tc.timeout {
-				if !strings.Contains(out.String(), "https://app.example.test/cli/authorize?request_id="+enrollmentTestRequest+"\n") || !strings.Contains(out.String(), enrollmentTestCode) {
+				if !strings.Contains(out.String(), "https://app.example.test/cli/authorize?request_id="+enrollmentTestRequest+"&workspace_id="+enrollmentTestWorkspace+"\n") || !strings.Contains(out.String(), enrollmentTestCode) {
 					t.Fatal("missing approval link or match code")
 				}
 			}
