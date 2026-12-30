@@ -154,3 +154,36 @@ echo '{"BackendState":"Running","Self":{"DNSName":"machine.tailnet.ts.net.","Tai
   assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["info --format", "image inspect"]);
   assert.match(start.stderr, /Load the verified preview-images artifact/);
 });
+
+test("shares one preview code as ciphertext for the supplied recipient", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "multica-preview-share-"));
+  t.after(() => rmSync(repo, { force: true, recursive: true }));
+  execFileSync("git", ["init", "-q", repo]);
+  const state = join(repo, ".git", "multica-preview", "41220");
+  mkdirSync(state, { recursive: true });
+  const code = "012345\n";
+  writeFileSync(join(state, "code"), code, { mode: 0o600 });
+
+  const key = join(repo, "recipient.pem");
+  const publicKey = join(repo, "recipient.pub.pem");
+  execFileSync("openssl", ["genpkey", "-quiet", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", key]);
+  execFileSync("openssl", ["pkey", "-in", key, "-pubout", "-out", publicKey]);
+  const script = fileURLToPath(new URL("./preview-environment.sh", import.meta.url));
+  const share = (port) => spawnSync("bash", [script, "share-code", publicKey], {
+    cwd: repo,
+    env: { ...process.env, MULTICA_PORT: port, MULTICA_ENVIRONMENT: "preview" },
+  });
+  const result = share("41220");
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.equal(result.stderr.includes(code.trim()), false);
+  assert.equal(result.stdout.includes(code.trim()), false);
+  assert.equal(execFileSync("openssl", [
+    "pkeyutl", "-decrypt", "-inkey", key,
+    "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256",
+  ], { input: result.stdout, encoding: "utf8" }), code);
+
+  const missing = share("41230");
+  assert.notEqual(missing.status, 0);
+  assert.equal(missing.stdout.length, 0);
+  assert.equal(existsSync(join(repo, ".git", "multica-preview", "41230.lock")), false);
+});

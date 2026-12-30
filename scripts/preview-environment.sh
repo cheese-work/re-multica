@@ -10,6 +10,12 @@ if [[ $mode != build ]]; then
   [[ ${MULTICA_ENVIRONMENT:-} == preview && $port =~ ^[1-9][0-9]{3,4}$ && $port -le 65526 ]] ||
     { echo "Run this environment with multica env start preview." >&2; exit 2; }
   state=$(git rev-parse --path-format=absolute --git-path "multica-preview/$port")
+  if [[ $mode == share-code ]]; then
+    [[ $# == 2 && -f $2 && -f $state/code ]] ||
+      { echo "Use the active preview port and an operator-approved recipient's RSA public PEM key." >&2; exit 2; }
+    exec openssl pkeyutl -encrypt -pubin -inkey "$2" -in "$state/code" \
+      -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+  fi
   mkdir -p -- "$(dirname "$state")"
   exec 9>"$state.lock"
 fi
@@ -35,7 +41,7 @@ cleanup() (
 case "$mode" in
   stop) cleanup; exit ;;
   build|start) ;;
-  *) echo "Usage: $0 {build|start|stop}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {build|start|stop|share-code <recipient-public.pem>}" >&2; exit 2 ;;
 esac
 
 sha=$(git rev-parse HEAD)
@@ -134,5 +140,6 @@ if ((attempt == 90)); then
   exit 1
 fi
 printf 'Preview %s (%s). Sign-in code file (operator only): %s/code\n' "$version" "$sha" "$state"
+printf 'Share with an approved tester: MULTICA_ENVIRONMENT=preview MULTICA_PORT=%s bash scripts/preview-environment.sh share-code recipient-public.pem > preview-code.enc\n' "$port"
 node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" 9>&- &
 wait "$!"
