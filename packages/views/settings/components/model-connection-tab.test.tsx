@@ -156,6 +156,23 @@ it("shows a partial model result and keeps the connection off", async () => {
   expect(button(copy.enable).disabled).toBe(true);
 });
 
+it.each(["rate_limited", "gateway_unreachable"] as const)("shows a %s retest while the connection stays on", async (reason) => {
+  fixture.get.mockResolvedValue(enabled);
+  fixture.list.mockResolvedValue(runtimes);
+  fixture.test.mockImplementation(async () => {
+    const testedAt = "2026-12-29T08:19:00Z";
+    fixture.get.mockResolvedValue({ ...enabled, tested_at: testedAt });
+    return { ...passed, opus_check: reason, tested_at: testedAt };
+  });
+  show();
+  const user = userEvent.setup();
+  await screen.findByText(copy.on);
+  await user.click(button(copy.test));
+  await screen.findByText(copy.results[reason]);
+  expect(screen.getByText(copy.on)).toBeTruthy();
+  expect(screen.queryByText(copy.checks_needed)).toBeNull();
+});
+
 it("confirms Disable in place and restores focus on cancel", async () => {
   fixture.get.mockResolvedValue(enabled);
   fixture.list.mockResolvedValue(runtimes);

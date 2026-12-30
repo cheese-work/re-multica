@@ -48,6 +48,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   });
   const busy = saving || test.isPending;
   const current = connection.data;
+  const latestTest = current?.tested_at && test.data?.tested_at === current.tested_at ? test.data : undefined;
   const runtimeId = runtimeChoice ?? current?.runtime_id ?? "";
   const credential = keyEntry.trim();
   const runtimeChanged = runtimeId !== (current?.runtime_id ?? "");
@@ -199,7 +200,10 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                 <section className="space-y-2 border-t border-border pt-4" aria-labelledby="model-connection-checks">
                   <h2 id="model-connection-checks" className="font-medium">{t(($) => $.model_connections.check_models)}</h2>
                   <ul aria-live="polite" className="space-y-1">
-                    {([["Claude Sonnet 5.6", current.sonnet_check], ["Claude Opus 5.6", current.opus_check]] as const).map(([model, result]) => (
+                    {([
+                      ["Claude Sonnet 5.6", latestTest?.sonnet_check ?? current.sonnet_check],
+                      ["Claude Opus 5.6", latestTest?.opus_check ?? current.opus_check],
+                    ] as const).map(([model, result]) => (
                       <li key={model}>
                         <span className="font-medium">{model}</span>
                         {date(current.tested_at) && <time className="ms-2 text-caption text-muted-foreground" dateTime={current.tested_at}>{date(current.tested_at)}</time>}
