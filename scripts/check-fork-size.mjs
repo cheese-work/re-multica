@@ -343,22 +343,30 @@ try {
       approval: "01a2c0eb-ae2a-7cf3-8179-47f5dd268cd8", number: 491, max: 150, scope: "issues",
       feature: "issue metadata",
     },
+    {
+      issue: "RC-1228", path: "fork-features/size-exemptions/rc-1228-review-admission.json",
+      approval: "01a2c4c0-12af-7cc9-8736-88ee52892fd1", max: 450, scope: "review",
+      branch: "agent/devpool/rc-1228-review-admission", feature: "server review admission",
+    },
   ];
   let singlePRGrant;
   for (const grant of singlePRGrants) {
     const added = addedReceipts.find(([path, receipt]) =>
       path === grant.path || receipt.approval === grant.approval);
     if (!added) continue;
-    const { issue, path, approval, number, max, scope, feature } = grant;
+    const { issue, path, approval, max, scope, feature, branch } = grant;
     const [receiptPath, receipt] = added;
+    const number = grant.number ?? receipt.pr;
     const title = new RegExp(`^feat\\(${scope}\\): .+ \\(${issue}\\)(?: \\[(?:squash|merge)\\])?$`);
     const eventPath = process.env.GITHUB_EVENT_PATH;
     const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
     const repo = "cheese-work/re-multica";
     if (receiptPath !== path || !title.test(process.env.PR_TITLE ?? "") ||
-        pr?.number !== number || pr.base?.ref !== "main" ||
-        pr.base.repo?.full_name !== repo || pr.head?.repo?.full_name !== repo) {
-      throw new Error(`${issue} grant is restricted to ${feature} PR #${number} into cheese-work/re-multica main`);
+        !Number.isSafeInteger(number) || number <= 0 || pr?.number !== number || pr.base?.ref !== "main" ||
+        pr.base.repo?.full_name !== repo || pr.head?.repo?.full_name !== repo ||
+        (branch && pr.head.ref !== branch)) {
+      const target = branch ? `from ${branch} with its PR number in the receipt` : `PR #${number}`;
+      throw new Error(`${issue} grant is restricted to ${feature} ${target} into cheese-work/re-multica main`);
     }
     if (receipt.approval !== approval || addedReceipts.length !== 1 ||
         receipt.lines !== debtIncrease || size <= 0 || size > max || changed) {
@@ -367,7 +375,7 @@ try {
     if (git("log", "-1", "--full-history", "--format=%H", main, "--", path)) {
       throw new Error(`${issue} grant is already spent`);
     }
-    singlePRGrant = grant;
+    singlePRGrant = { issue, number, max };
   }
 
   // Main must receive this policy before PR #414 can spend its grant.
