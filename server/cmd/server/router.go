@@ -2159,6 +2159,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
 		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
+		r.Get("/api/github/rate-limit", h.GetGitHubRateLimit)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
@@ -2263,6 +2264,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineRepoAddApproval)
+					r.Get("/confirmations/{proposalId}", h.GetConfigApproval)
 					r.Get("/confirmations/{proposalId}/receipt", h.GetConfigApprovalReceipt)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)

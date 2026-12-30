@@ -17,7 +17,11 @@ type agentReviewCommit struct {
 	Committer struct{ Login string }
 	Parents   []agentReviewGitObject
 	Commit    struct {
-		Author       struct{ Name string }
+		Author struct {
+			Name string
+			Date time.Time
+		}
+		Committer    struct{ Date time.Time }
 		Tree         agentReviewGitObject
 		Verification struct{ Verified bool }
 	}

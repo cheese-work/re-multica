@@ -26,18 +26,18 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	otherProject := dbfx.Project(t, "other project")
 	var down atomic.Bool
 	var reads atomic.Int32
+	now := time.Now().UTC().Truncate(time.Second)
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads.Add(1)
 		if down.Load() || r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		ict := time.Now().In(time.FixedZone("ICT", 7*60*60)).Format(time.DateOnly)
+		ict := now.In(time.FixedZone("ICT", 7*60*60)).Format(time.DateOnly)
 		switch r.URL.Path {
 		case "/api/v1/admin/accounts":
-			now := time.Now().UTC()
 			fmt.Fprintf(w, `{"data":{"total":1,"items":[{"id":4,"name":"pool","platform":"openai","type":"oauth","extra":{"codex_7d_used_percent":55,"codex_usage_updated_at":%q,"codex_7d_reset_at":%q}}]}}`,
-				now.Format(time.RFC3339), now.Add(24*time.Hour).Format(time.RFC3339))
+				now.Format(time.RFC3339), now.Add(84*time.Hour).Format(time.RFC3339))
 		case "/api/v1/admin/dashboard/api-keys-trend":
 			if r.URL.Query().Get("start_date") != ict {
 				w.Write([]byte(`{"data":{"trend":[]}}`))
@@ -48,6 +48,7 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	}))
 	defer service.Close()
 	f := newRemoteAppsFixture(t, func(cfg *connectedapps.Config) {
+		cfg.Now = func() time.Time { return now }
 		env := map[string]string{"MULTICA_SUB2API_URL": service.URL, "MULTICA_SUB2API_READ_KEY": "test-read-key", "MULTICA_SUB2API_WORKSPACE_ID": testWorkspaceID}
 		cfg.Connectors = connectedapps.ConnectorsFromEnv(func(k string) string { return env[k] })
 		cfg.Connectors = append(cfg.Connectors, connectedapps.Connector{
@@ -188,7 +189,8 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	}
 
 	f.h.ConnectedApps.CollectConnectorMetrics(ctx)
-	want := "sub2api_key_requests:9=36789,sub2api_key_tokens:9=1200,sub2api_quota_pace_7d:4=null,sub2api_quota_used_percent_7d:4=55"
+	// Half of the seven-day window has elapsed, so 55% used gives a pace of 1.1.
+	want := "sub2api_key_requests:9=36789,sub2api_key_tokens:9=1200,sub2api_quota_pace_7d:4=1.1,sub2api_quota_used_percent_7d:4=55"
 	if got := stored(); got != want {
 		t.Fatalf("stored = %s, want %s", got, want)
 	}

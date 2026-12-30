@@ -18,6 +18,7 @@ type rateWindow struct {
 	remaining int
 	limit     int
 	reset     time.Time
+	observed  time.Time
 }
 
 func floorFromEnv() *int {
@@ -47,6 +48,11 @@ func (c *Client) observeRate(id int64, h http.Header) {
 		return
 	}
 	window.limit, _ = strconv.Atoi(h.Get("X-RateLimit-Limit"))
+	c.recordRate(id, window)
+}
+
+func (c *Client) recordRate(id int64, window rateWindow) {
+	window.observed = c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	prev := c.rates[id]
@@ -138,6 +144,7 @@ func (c *Client) sharedRead(ctx context.Context, id int64, path string) (json.Ra
 		result, err, _ := c.reads.Do(key, func() (any, error) {
 			led = true
 			if wait := c.readPause(id, 1); wait > 0 {
+				c.countCaller(id, http.MethodGet, path, CallerStat{Shed: 1})
 				return nil, &RateLimitError{RetryAfter: wait, Shed: true}
 			}
 			fresh, err := c.restDo(ctx, id, http.MethodGet, path, nil, c.reads.get(key))
@@ -146,6 +153,9 @@ func (c *Client) sharedRead(ctx context.Context, id int64, path string) (json.Ra
 			}
 			return fresh, err
 		})
+		if !led {
+			c.countCaller(id, http.MethodGet, path, CallerStat{Deduped: 1})
+		}
 		// A canceled leader must not fail a follower with an active context.
 		if !led && attempt == 0 && ctx.Err() == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			continue
