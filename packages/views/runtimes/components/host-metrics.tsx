@@ -4,12 +4,11 @@ import { Line, LineChart, XAxis, YAxis } from "recharts";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@multica/ui/components/ui/chart";
+import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@multica/ui/components/ui/chart";
 import { useTimeAgo } from "../../i18n";
 
 type Point = Awaited<ReturnType<typeof api.getRuntimeHostMetrics>>[number];
 type Range = "1h" | "24h" | "7d";
-
 export function useHostMetrics(workspace: string, enabled: boolean, machine?: string, range?: Range) {
   const user = useAuthStore((state) => state.user?.id);
   const query = useQuery({
@@ -98,13 +97,14 @@ export function HostHistory({ workspace, machine }: { workspace: string; machine
       {series.length ? (
         <ChartContainer config={chartSeries} className="h-52 w-full">
           <LineChart data={data} accessibilityLayer>
+            <ChartLegend content={<ChartLegendContent />} />
             <XAxis dataKey="timestamp" type="number" domain={["dataMin", "dataMax"]} tickFormatter={timeLabel} />
             <YAxis yAxisId="percent" domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} width="auto" />
             {series.includes("GPU temperature") && <YAxis yAxisId="temperature" orientation="right" tickFormatter={(v: number) => `${v}°C`} width="auto" />}
             <ChartTooltip labelFormatter={(value) => typeof value === "number" ? timeLabel(value) : value} content={<ChartTooltipContent />} />
             {series.map((name) => (
               <Line key={name} dataKey={name} yAxisId={name === "GPU temperature" ? "temperature" : "percent"}
-                stroke={chartSeries[name as keyof typeof chartSeries].color} dot={data.length === 1} isAnimationActive={false} />
+                stroke={chartSeries[name as keyof typeof chartSeries].color} dot={data.length === 1} strokeDasharray={name === "GPU temperature" ? "4 3" : undefined} isAnimationActive={false} />
             ))}
           </LineChart>
         </ChartContainer>
