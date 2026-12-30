@@ -40,7 +40,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          # Use the report from main once the legacy ceiling has been removed there.
+          if ! git grep -q FORK_TOTAL_CEILING origin/main -- scripts/check-fork-size.mjs; then
+            git checkout origin/main -- scripts/check-fork-size.mjs
+          fi
+          node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check fork entries
         env:
