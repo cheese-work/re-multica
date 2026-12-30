@@ -3464,6 +3464,7 @@ export const SquadSchema = z.object({
   name: z.string(),
   description: z.string().default(""),
   instructions: z.string().default(""),
+  instructions_redacted: z.boolean().default(false),
   system_key: z.string().optional(),
   system_instructions: z.string().optional(),
   avatar_url: z.string().nullable().optional().transform((v) => v ?? null),

@@ -135,6 +135,7 @@
     "more_members_other": "他 {{count}}名"
   },
   "instructions_tab": {
+    "redacted": "この指示を読む権限がありません。",
     "description": "リーダーとすべてのエージェントメンバーは、このスクワッドに割り当てられたタスクを処理するたびにこの指示を読みます。",
     "unsaved_changes": "保存していない変更",
     "save_button": "保存",

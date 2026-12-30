@@ -25,6 +25,7 @@ export interface Squad {
   name: string;
   description: string;
   instructions: string;
+  instructions_redacted?: boolean;
   avatar_url: string | null;
   leader_id: string;
   creator_id: string;

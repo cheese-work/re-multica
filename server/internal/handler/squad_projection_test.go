@@ -13,7 +13,6 @@ import (
 
 func TestSquadInstructionsProjection(t *testing.T) {
 	const instructions = "Check the release checklist."
-	const revised = "Review the release checklist again."
 
 	bus := events.New()
 	h := &Handler{Queries: testHandler.Queries, TxStarter: testPool, Bus: bus}
@@ -50,7 +49,7 @@ func TestSquadInstructionsProjection(t *testing.T) {
 		dbfx.Exec(t, "DELETE FROM squad_member WHERE squad_id = $1", created.ID)
 		dbfx.Exec(t, testutil.DeleteSquadByID, created.ID)
 	})
-	if created.Instructions != instructions {
+	if created.Instructions != instructions || created.InstructionsRedacted {
 		t.Fatal("authorized create should return instructions")
 	}
 
@@ -68,7 +67,7 @@ func TestSquadInstructionsProjection(t *testing.T) {
 				var resp SquadResponse
 				testutil.Call(t, routed(h.GetSquad, viewer.limited), request("GET", path, created.ID, nil)).
 					Want(http.StatusOK).JSON(&resp)
-				if resp.ID != created.ID || resp.MemberCount != 1 || resp.Instructions != viewer.want {
+				if resp.ID != created.ID || resp.MemberCount != 1 || resp.Instructions != viewer.want || resp.InstructionsRedacted != viewer.limited {
 					t.Fatalf("unexpected detail projection: %+v", resp)
 				}
 			})
@@ -78,7 +77,7 @@ func TestSquadInstructionsProjection(t *testing.T) {
 					Want(http.StatusOK).JSON(&squads)
 				for _, squad := range squads {
 					if squad.ID == created.ID {
-						if squad.MemberCount != 1 || squad.Instructions != viewer.want {
+						if squad.MemberCount != 1 || squad.Instructions != viewer.want || squad.InstructionsRedacted != viewer.limited {
 							t.Fatalf("unexpected list projection: %+v", squad)
 						}
 						return
@@ -98,16 +97,29 @@ func TestSquadInstructionsProjection(t *testing.T) {
 	}
 
 	t.Run("write responses", func(t *testing.T) {
+		testutil.Call(t, routed(h.UpdateSquad, true), request("PUT", path, created.ID, map[string]string{
+			"name": "Not saved", "instructions": "",
+		})).Want(http.StatusForbidden)
 		var updated SquadResponse
-		testutil.Call(t, routed(h.UpdateSquad, true), request("PUT", path, created.ID, map[string]string{"instructions": revised})).
-			Want(http.StatusOK).JSON(&updated)
-		if updated.ID != created.ID || updated.Instructions != "" {
-			t.Error("limited update should return the squad with empty instructions")
-		}
 		testutil.Call(t, routed(h.GetSquad, false), request("GET", path, created.ID, nil)).
 			Want(http.StatusOK).JSON(&updated)
-		if updated.Instructions != revised {
-			t.Error("authorized detail should contain the stored update")
+		if updated.Name != created.Name || updated.Instructions != instructions {
+			t.Fatalf("refused write changed the squad: %+v", updated)
+		}
+		testutil.Call(t, routed(h.UpdateSquad, true), request("PUT", path, created.ID, map[string]string{"name": "Renamed"})).
+			Want(http.StatusOK).JSON(&updated)
+		if updated.Name != "Renamed" || updated.Instructions != "" || !updated.InstructionsRedacted {
+			t.Fatalf("limited rename should return the new name with redacted instructions: %+v", updated)
+		}
+		testutil.Call(t, routed(h.UpdateSquad, false), request("PUT", path, created.ID, map[string]string{"instructions": ""})).
+			Want(http.StatusOK).JSON(&updated)
+		if updated.Instructions != "" || updated.InstructionsRedacted {
+			t.Fatal("authorized edit should be able to explicitly clear instructions")
+		}
+		testutil.Call(t, routed(h.GetSquad, true), request("GET", path, created.ID, nil)).
+			Want(http.StatusOK).JSON(&updated)
+		if updated.Instructions != "" || !updated.InstructionsRedacted {
+			t.Fatal("limited readers should see redaction even when the stored instructions are empty")
 		}
 		var limited SquadResponse
 		testutil.Call(t, routed(h.CreateSquad, true), request("POST", "/api/squads", "", map[string]string{
@@ -117,19 +129,19 @@ func TestSquadInstructionsProjection(t *testing.T) {
 			dbfx.Exec(t, "DELETE FROM squad_member WHERE squad_id = $1", limited.ID)
 			dbfx.Exec(t, testutil.DeleteSquadByID, limited.ID)
 		})
-		if limited.ID == "" || limited.Instructions != "" {
+		if limited.ID == "" || limited.Instructions != "" || !limited.InstructionsRedacted {
 			t.Error("limited create should return the squad with empty instructions")
 		}
 	})
 
 	t.Run("events", func(t *testing.T) {
-		if len(deliveries) != 3 || deliveries[0].Type != protocol.EventSquadCreated || deliveries[1].Type != protocol.EventSquadUpdated {
+		if len(deliveries) != 4 || deliveries[0].Type != protocol.EventSquadCreated || deliveries[1].Type != protocol.EventSquadUpdated {
 			t.Fatalf("unexpected squad events: %+v", deliveries)
 		}
 		for _, ev := range deliveries {
 			payload, ok := ev.Payload.(map[string]any)
 			squad, hasSquad := payload["squad"].(SquadResponse)
-			if !ok || !hasSquad || squad.ID == "" || squad.Instructions != "" {
+			if !ok || !hasSquad || squad.ID == "" || squad.Instructions != "" || !squad.InstructionsRedacted {
 				t.Errorf("%s must include a squad summary with empty instructions", ev.Type)
 			}
 		}
