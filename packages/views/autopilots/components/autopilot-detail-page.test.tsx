@@ -276,3 +276,16 @@ describe("AutopilotDetailPage", () => {
     expect(screen.queryByRole("menuitem", { name: "Delete autopilot" })).toBeNull();
   });
 });
+
+it("distinguishes a hidden runbook from an empty runbook", async () => {
+  detail = { ...detail!, autopilot: makeAutopilot({ description: null, setup_redacted: true }) };
+  const hidden = mount();
+  expect(await screen.findByText("You don’t have permission to read this runbook.")).toBeInTheDocument();
+  expect(screen.queryByText("No runbook yet.")).not.toBeInTheDocument();
+  hidden.unmount();
+
+  detail = { ...detail!, autopilot: makeAutopilot({ description: null }) };
+  mount();
+  expect(await screen.findByText("No runbook yet.")).toBeInTheDocument();
+  expect(screen.queryByText("You don’t have permission to read this runbook.")).not.toBeInTheDocument();
+});

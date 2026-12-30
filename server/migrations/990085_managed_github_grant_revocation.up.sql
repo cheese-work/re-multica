@@ -1,3 +1,4 @@
+-- old-version-safe: c2da1041 keeps writing the existing tables because the AFTER triggers only flag rows in the standalone managed_github_grant table. After an image rollback, c2da1041 cannot revoke grants issued by the newer server when access is lost. Those grants expire within one hour of issuance.
 CREATE FUNCTION mark_managed_github_grants_for_revocation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_TABLE_NAME = 'project_member' THEN

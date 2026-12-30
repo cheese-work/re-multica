@@ -93,6 +93,7 @@
     "field_prompt": "运行指令",
     "field_subscribers": "订阅者",
     "field_subscribers_none": "无",
+    "prompt_redacted": "你没有权限阅读这些指令。",
     "no_prompt": "还没有运行指令。",
     "copy_link": "复制链接",
     "link_copied": "链接已复制",
