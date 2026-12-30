@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "主機指標",
+    "history": "主機歷史",
+    "no_sample": "暫無主機樣本",
+    "empty": "此時間範圍內沒有樣本",
+    "loading": "正在載入樣本...",
+    "usage": "{{name}} 使用率",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "離線",
+    "stale": "資料已過期",
+    "live": "即時",
+    "not_measured": "未測量"
+  },
   "sandbox": {
     "daemon_sandbox": "沙箱",
     "daemon_maintenance": "沙箱外 · SysAdminus",

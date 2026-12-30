@@ -4,7 +4,7 @@
     "history": "Host history",
     "no_sample": "No host sample",
     "empty": "No samples in this range",
-    "loading": "Loading samples…",
+    "loading": "Loading samples...",
     "usage": "{{name}} usage",
     "capacity": "{{used}} / {{total}} GiB",
     "temperature": "{{value}} °C",

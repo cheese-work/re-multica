@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "Métricas da máquina",
+    "history": "Histórico da máquina",
+    "no_sample": "Sem amostra da máquina",
+    "empty": "Sem amostras neste período",
+    "loading": "Carregando amostras...",
+    "usage": "Uso de {{name}}",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "Offline",
+    "stale": "Desatualizado",
+    "live": "Ao vivo",
+    "not_measured": "Não medido"
+  },
   "sandbox": {
     "daemon_sandbox": "Sandbox",
     "daemon_maintenance": "Fora da sandbox · SysAdminus",

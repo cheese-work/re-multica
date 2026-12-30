@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "Métriques de la machine",
+    "history": "Historique de la machine",
+    "no_sample": "Aucune mesure de la machine",
+    "empty": "Aucune mesure sur cette période",
+    "loading": "Chargement des mesures...",
+    "usage": "Utilisation de {{name}}",
+    "capacity": "{{used}} / {{total}} Gio",
+    "temperature": "{{value}} °C",
+    "offline": "Hors ligne",
+    "stale": "Données anciennes",
+    "live": "En direct",
+    "not_measured": "Non mesuré"
+  },
   "sandbox": {
     "daemon_sandbox": "Bac à sable",
     "daemon_maintenance": "Hors du bac à sable · SysAdminus",
