@@ -182,6 +182,7 @@ func init() {
 	workspaceUpdateCmd.Flags().String("context", "", "New workspace context (preserves literal text. Use --context-stdin for multi-line input)")
 	workspaceUpdateCmd.Flags().Bool("context-stdin", false, "Read context from stdin (preserves multi-line content verbatim)")
 	workspaceUpdateCmd.Flags().String("issue-prefix", "", "New issue prefix (uppercased server-side)")
+	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-enabled", false, "Move eligible queued runs when a machine is full")
 	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-observe", false, "Record queued waits on full machines in server logs")
 	workspaceUpdateCmd.Flags().String("transition-evidence-gate", "", "Enable the evidence gate for one GitHub owner/repo, or turn it off with 'off'")
 
@@ -533,9 +534,11 @@ func buildWorkspaceUpdateBody(cmd *cobra.Command) (map[string]any, error) {
 		}
 		body["issue_prefix"] = v
 	}
-	if cmd.Flags().Changed("runtime-capacity-spill-observe") {
-		enabled, _ := cmd.Flags().GetBool("runtime-capacity-spill-observe")
-		body["runtime_capacity_spill_observe"] = enabled
+	for _, flag := range []string{"runtime-capacity-spill-observe", "runtime-capacity-spill-enabled"} {
+		if cmd.Flags().Changed(flag) {
+			enabled, _ := cmd.Flags().GetBool(flag)
+			body[strings.ReplaceAll(flag, "-", "_")] = enabled
+		}
 	}
 	if cmd.Flags().Changed("transition-evidence-gate") {
 		value, _ := cmd.Flags().GetString("transition-evidence-gate")
@@ -580,8 +583,10 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	settings, _ := ws["settings"].(map[string]any)
-	if enabled, sent := body["runtime_capacity_spill_observe"]; sent && settings["runtime_capacity_spill_observe"] != enabled {
-		return fmt.Errorf("server did not confirm runtime capacity observation setting")
+	for _, setting := range []string{"runtime_capacity_spill_observe", "runtime_capacity_spill_enabled"} {
+		if enabled, sent := body[setting]; sent && settings[setting] != enabled {
+			return fmt.Errorf("server did not confirm %s", setting)
+		}
 	}
 	if gate, sent := body[transitiongate.SettingKey].(transitiongate.Switch); sent {
 		saved, _ := settings[transitiongate.SettingKey].(map[string]any)

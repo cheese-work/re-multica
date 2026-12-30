@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "One app",
+    "description": "See who can access {{name}}’s sources through Multica.",
+    "sources": "Sources",
+    "people": "People and agents",
+    "room": "App room",
+    "map": "Access map",
+    "clear": "Clear focus",
+    "last": "Last read unavailable",
+    "failed": "Couldn’t load access. Check your connection and try again.",
+    "person": "Person",
+    "agent": "Agent",
+    "access": "View access",
+    "reach": "View reach",
+    "agents": "Agents you can call"
+  },
   "lead_reply": "New reply from lead",
   "lead_failed": "Lead run failed",
   "wakeup": {

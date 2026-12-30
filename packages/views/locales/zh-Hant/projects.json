@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "單一應用程式",
+    "description": "查看誰能透過 Multica 存取 {{name}} 的資料來源。",
+    "sources": "資料來源",
+    "people": "成員和 AI 代理",
+    "room": "應用程式空間",
+    "map": "存取關係圖",
+    "clear": "取消選取",
+    "last": "無法取得上次讀取時間",
+    "failed": "無法載入存取權限。請檢查網路連線後重試。",
+    "person": "成員",
+    "agent": "AI 代理",
+    "access": "查看權限",
+    "reach": "查看範圍",
+    "agents": "你可以呼叫的 AI 代理"
+  },
   "lead_reply": "主管有新回覆",
   "lead_failed": "主管執行失敗",
   "wakeup": {

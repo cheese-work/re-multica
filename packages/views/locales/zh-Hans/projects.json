@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "单个应用",
+    "description": "查看谁能通过 Multica 访问 {{name}} 的数据源。",
+    "sources": "数据源",
+    "people": "成员和智能体",
+    "room": "应用空间",
+    "map": "访问关系图",
+    "clear": "取消选择",
+    "last": "暂无上次读取时间",
+    "failed": "无法加载访问权限。请检查网络连接后重试。",
+    "person": "成员",
+    "agent": "智能体",
+    "access": "查看权限",
+    "reach": "查看范围",
+    "agents": "你可以调用的智能体"
+  },
   "lead_reply": "主管有新回复",
   "lead_failed": "主管执行失败",
   "wakeup": {
