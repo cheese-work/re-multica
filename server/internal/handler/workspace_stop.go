@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 func (h *Handler) GetWorkspaceStop(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +54,7 @@ func (h *Handler) GetWorkspaceStop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for i, row := range rows {
-			if !slices.Contains(projects[i], projectaccess.Unresolved) && hidden.CanSeeProjects(projects[i]) && h.canAccessPrivateAgent(ctx, row.Agent, "member", uuidToString(member.UserID), wsID) {
+			if !slices.Contains(projects[i], projectaccess.Unresolved) && hidden.CanSeeProjects(projects[i]) && h.canAccessPrivateAgent(ctx, row.Agent, string(publicapiv1.ActorMember), uuidToString(member.UserID), wsID) {
 				runs = append(runs, endingRun{ID: uuidToString(row.AgentTaskQueue.ID), Title: row.Title, Agent: row.Agent.Name})
 			}
 		}
