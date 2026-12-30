@@ -11,11 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
-	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -24,8 +21,6 @@ import (
 // outboundQueries is the slice of generated queries the Discord outbound
 // subscriber needs. *db.Queries satisfies it.
 type outboundQueries interface {
-	GetChannelUserBindingByUserID(context.Context, db.GetChannelUserBindingByUserIDParams) (db.ChannelUserBinding, error)
-	GetMemberByUserAndWorkspace(context.Context, db.GetMemberByUserAndWorkspaceParams) (db.Member, error)
 	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
 	TaskHasChannelIngestedMessages(ctx context.Context, taskID pgtype.UUID) (bool, error)
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
@@ -44,7 +39,6 @@ type outboundQueries interface {
 // protocol, and one send on completion is the whole UX the other BYO adapters
 // need. Add throttled edits if a live "typing answer" is requested.
 type Outbound struct {
-	guard   outboundguard.Gate
 	q       outboundQueries
 	decrypt Decrypter
 	logger  *slog.Logger
@@ -52,11 +46,11 @@ type Outbound struct {
 }
 
 // NewOutbound builds the Discord outbound subscriber.
-func NewOutbound(q outboundQueries, guard outboundguard.Gate, decrypt Decrypter, apiBase string, logger *slog.Logger) *Outbound {
+func NewOutbound(q outboundQueries, decrypt Decrypter, apiBase string, logger *slog.Logger) *Outbound {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Outbound{q: q, guard: guard, decrypt: decrypt, logger: logger, apiBase: apiBase}
+	return &Outbound{q: q, decrypt: decrypt, logger: logger, apiBase: apiBase}
 }
 
 // Register subscribes to the chat-done event on the bus.
@@ -103,9 +97,6 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	if err != nil {
 		return fmt.Errorf("load agent task: %w", err)
 	}
-	if task.ChatSessionID != sessionID {
-		return nil
-	}
 	// A web/mobile chat task can reuse a session that originated in Discord;
 	// its reply belongs only in Multica. Fail closed when the origin cannot be
 	// established.
@@ -131,34 +122,16 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		return fmt.Errorf("decode discord credentials: %w", err)
 	}
 	chatID := outboundChatID(delivery)
-	api := newAPIClient(o.apiBase, creds.BotToken, nil)
-	draft := outboundguard.Draft{
-		Target: outboundguard.Target{
-			Workspace: util.UUIDToString(inst.WorkspaceID), Channel: string(TypeDiscord),
-			Installation: util.UUIDToString(inst.ID), Conversation: chatID, ReplyTo: delivery.ChannelMessageID.String,
-		},
-		Messages:     chunkMessage(content, maxMessageRunes),
-		PrivateOwner: o.privateOwner(ctx, api, inst, delivery, task.OriginatorUserID, chatID),
-	}
-	var messageIDs []string
-	reason, err := o.guard.Dispatch(ctx, draft, func(ctx context.Context, checked outboundguard.CheckedDelivery) error {
-		target := checked.Target()
-		replyTo := target.ReplyTo
-		for _, chunk := range checked.Messages() {
-			id, err := api.sendMessage(ctx, target.Conversation, chunk, replyTo, true)
-			if err != nil {
-				return err
-			}
-			messageIDs = append(messageIDs, id)
-			replyTo = ""
-		}
-		return nil
-	})
+	result, err := sendText(ctx, newAPIClient(o.apiBase, creds.BotToken, nil), chatID, content, delivery.ChannelMessageID.String)
 	if err != nil {
 		return fmt.Errorf("post discord reply: %w", err)
 	}
-	if reason != "" {
-		return nil
+	messageIDs := result.MessageIDs
+	if len(messageIDs) == 0 && result.MessageID != "" {
+		messageIDs = []string{result.MessageID}
+	}
+	if len(messageIDs) == 0 {
+		return errors.New("post discord reply: provider returned no message id")
 	}
 	rows, err := o.q.SetChatMessageChannelOutboundProvenanceByTask(ctx, db.SetChatMessageChannelOutboundProvenanceByTaskParams{
 		ChannelType:    pgtype.Text{String: string(TypeDiscord), Valid: true},
@@ -187,29 +160,6 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		}
 	}
 	return nil
-}
-
-// A private-owner exception requires the linked originator to still own the
-// workspace and the actual send destination to be a Discord DM.
-func (o *Outbound) privateOwner(ctx context.Context, api *apiClient, inst db.ChannelInstallation, delivery db.ChannelTaskDelivery, originator pgtype.UUID, chatID string) bool {
-	if delivery.ChatType != string(channel.ChatTypeP2P) || chatID != delivery.ChannelChatID || !delivery.ChannelSenderID.Valid || !originator.Valid {
-		return false
-	}
-	binding, err := o.q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
-		InstallationID: inst.ID, ChannelUserID: delivery.ChannelSenderID.String,
-	})
-	if err != nil || binding.WorkspaceID != inst.WorkspaceID || binding.MulticaUserID != originator {
-		return false
-	}
-	member, err := o.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		WorkspaceID: inst.WorkspaceID, UserID: originator,
-	})
-	if err != nil || !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
-		return false
-	}
-	info, err := api.getChannel(ctx, chatID)
-	return err == nil && info.Type == discordDM &&
-		len(info.Recipients) == 1 && info.Recipients[0].ID == binding.ChannelUserID
 }
 
 // outboundChatID recovers the real send target from the chat binding. The

@@ -15,7 +15,6 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
-	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -62,17 +61,13 @@ func TestDiscordInboundGateDB(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(DiscordUser{ID: botID, Username: "TestBot", Bot: true})
-		case "/channels/direct/messages", "/channels/server/messages", "/channels/group/messages":
+		case "/channels/direct/messages":
 			var body struct {
 				Content string `json:"content"`
-				Flags   int    `json:"flags"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, "bad fixture request", http.StatusBadRequest)
 				return
-			}
-			if body.Flags != 1<<2 {
-				t.Error("agent reply must suppress automatic embeds")
 			}
 			select {
 			case replies <- body.Content:
@@ -81,7 +76,7 @@ func TestDiscordInboundGateDB(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, `{"id":"test-reply"}`)
 		case "/channels/direct":
-			_, _ = io.WriteString(w, `{"type":1,"recipients":[{"id":"owner"}]}`)
+			_, _ = io.WriteString(w, `{"type":1}`)
 		case "/channels/group":
 			_, _ = io.WriteString(w, `{"type":3}`)
 		default:
@@ -212,24 +207,6 @@ func TestDiscordInboundGateDB(t *testing.T) {
 		t.Fatalf("accepted messages queued %d runs, want at least one per chat", got)
 	}
 
-	outbound := NewOutbound(q, outboundguard.Gate{}, box.Open, provider.URL, logger)
-	for _, outside := range []string{"server", "group"} {
-		var taskID, chatID string
-		fx.QueryRow(t, `SELECT task.id, task.chat_session_id FROM agent_task_queue task
-			JOIN channel_task_delivery d ON d.task_id=task.id
-			WHERE d.installation_id=$1 AND d.channel_chat_id=$2`, row.ID, outside).Scan(&taskID, &chatID)
-		if err := outbound.processEvent(ctx, events.Event{
-			ChatSessionID: chatID, TaskID: taskID, Payload: protocol.ChatDonePayload{Content: "held fixture reply"},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-replies:
-			t.Fatalf("outside audience received an unchecked reply (%s)", outside)
-		default:
-		}
-	}
-
 	var taskID, chatID string
 	fx.QueryRow(t, `SELECT task.id, task.chat_session_id FROM agent_task_queue task
 		JOIN channel_task_delivery d ON d.task_id=task.id
@@ -237,6 +214,7 @@ func TestDiscordInboundGateDB(t *testing.T) {
 	replyID := fx.Insert(t, "chat_message", testutil.Cols{
 		"chat_session_id": chatID, "task_id": taskID, "role": "assistant", "content": "fixture reply",
 	})
+	outbound := NewOutbound(q, box.Open, provider.URL, logger)
 	if err := outbound.processEvent(ctx, events.Event{
 		ChatSessionID: chatID, TaskID: taskID, Payload: protocol.ChatDonePayload{Content: "fixture reply"},
 	}); err != nil {
