@@ -290,7 +290,7 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 			var ceremony passkeyCeremony
 			call(testHandler.BeginConfigApproval, http.MethodPost, owner, id, nil).Want(http.StatusOK).JSON(&ceremony)
 			proof := map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
-			call(testHandler.DeclineRepoAddApproval, http.MethodPost, outsider, id, nil).Want(http.StatusNotFound)
+			call(testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, outsider, id, nil).Want(http.StatusNotFound)
 			call(testHandler.ApplyConfigApproval, http.MethodPost, outsider, id, proof).Want(http.StatusNotFound)
 			if tc.full {
 				_, err := testPool.Exec(t.Context(), `INSERT INTO issue_wakeup
@@ -316,7 +316,7 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 			}
 			var immediate repoAddReceipt
 			call(testHandler.ApplyConfigApproval, http.MethodPost, owner, id, proof).Want(http.StatusOK).JSON(&immediate)
-			call(testHandler.DeclineRepoAddApproval, http.MethodPost, owner, id, nil).Want(http.StatusConflict)
+			call(testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, owner, id, nil).Want(http.StatusConflict)
 			if tc.issueStatus == "done" && (immediate.Continuation.State != "unavailable" || immediate.Continuation.WakeupID != "") {
 				t.Fatalf("apply on a done issue: %+v", immediate.Continuation)
 			}

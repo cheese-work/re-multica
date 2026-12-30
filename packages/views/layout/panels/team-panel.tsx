@@ -1,5 +1,6 @@
 "use client";
 
+import { isDesktopShell } from "../../platform/local-directory";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, BarChart3, BookOpenText, Bot, MessageSquare, Monitor, Plug, Plus, User, UserPlus, Users } from "@multica/ui/icons";
@@ -413,7 +414,7 @@ export function TeamPanel() {
   const { data: runtimes = [] } = useQuery({ ...runtimeListOptions(wsId), enabled: !!wsId });
   const appsAvailable = useAppsAvailable(wsId);
   const machineCounts = useMemo(() => {
-    const machines = buildRuntimeMachines(runtimes, { now: Date.now() }).filter(
+    const machines = buildRuntimeMachines(runtimes, { now: Date.now(), groupByHost: !isDesktopShell() }).filter(
       (machine) => !machine.runtimes.every((runtime) => runtime.provider === "qoder_cloud"),
     );
     return runtimeMachineCounts(machines);

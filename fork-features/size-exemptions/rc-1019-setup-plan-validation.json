@@ -1,4 +1,0 @@
-{
-  "lines": 40,
-  "repayment": "RC-1019 fixes unstageable workspace plans. Repay through upstream adoption and removal of the equivalent setup-plan validation delta or equivalent production deletions."
-}

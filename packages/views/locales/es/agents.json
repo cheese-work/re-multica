@@ -422,6 +422,7 @@
     "runtime_search_placeholder": "Buscar máquinas…",
     "runtime_no_results": "No hay máquinas coincidentes",
     "runtime_group_online": "{{online}}/{{total}} en línea",
+    "host_runtime_group_online": "{{online}}/{{total}} entornos en línea",
     "duplicate_copy_suffix": " (Copia)",
     "squad_join_failed_toast": "El agente \"{{name}}\" se creó pero no pudo unirse al squad: {{error}}. Puedes añadirlo manualmente desde Miembros.",
     "instructions": {
@@ -516,6 +517,12 @@
       "not_revealed_title_other": "{{count}} variables configuradas",
       "not_revealed_empty": "No hay variables de entorno configuradas.",
       "not_revealed_hint": "Los valores permanecen enmascarados hasta que los reveles. Cada revelación y edición queda registrada en el registro de auditoría del espacio de trabajo.",
+      "reveal_rule_admins": "Los propietarios y administradores del espacio de trabajo, y el propietario de este agente, pueden ver los valores.",
+      "reveal_rule_owners": "Los propietarios del espacio y el propietario de este agente pueden ver los valores.",
+      "reveal_history_unavailable": "El historial de acceso no está disponible.",
+      "last_reveal": "Último acceso de {{name}} el {{date}}",
+      "unknown_revealer": "Miembro desconocido",
+      "no_reveals": "No hay accesos registrados.",
       "reveal_action": "Revelar y editar",
       "revealing": "Revelando…",
       "reveal_failed_toast": "No se han podido cargar los valores del entorno",
@@ -1253,6 +1260,8 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "runtime_order": {
+    "move_up": "Subir {{name}}",
+    "move_down": "Bajar {{name}}",
     "place": {
       "moved": "Se movió aquí desde {{from}}.",
       "next": "Siguiente respaldo: {{name}}",

@@ -26,7 +26,7 @@ type agentModelArgsChange struct {
 }
 
 func isAgentSettingsApproval(operation string) bool {
-	return operation == agentTaskCapOperation || operation == agentRuntimeOrderOperation || isAgentModelApproval(operation)
+	return operation == agentProfileOperation || operation == agentTaskCapOperation || operation == agentRuntimeOrderOperation || isAgentModelApproval(operation)
 }
 
 func isAgentModelApproval(operation string) bool {
@@ -106,6 +106,10 @@ func (h *Handler) validateAgentSettingsApproval(w http.ResponseWriter, r *http.R
 	if target.WorkspaceID != p.WorkspaceID || !canProposeAgentSettings(r.Context(), q, target, task.OriginatorUserID) {
 		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return params, false
+	}
+	if p.Operation.String == agentProfileOperation {
+		ok := checkAgentProfileApproval(w, p, target, generation, &params.UpdateAgentParams)
+		return params, ok
 	}
 	var change agentModelArgsChange
 	err := json.Unmarshal(p.Changes, &change)

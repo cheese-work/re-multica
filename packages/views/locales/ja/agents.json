@@ -293,6 +293,7 @@
     "runtime_search_placeholder": "マシンを検索…",
     "runtime_no_results": "一致するマシンがありません",
     "runtime_group_online": "{{online}}/{{total}} オンライン",
+    "host_runtime_group_online": "ランタイム {{online}}/{{total}} 件がオンライン",
     "duplicate_copy_suffix": " (コピー)",
     "squad_join_failed_toast": "エージェント \"{{name}}\" は作成されましたが、スクワッドに参加できませんでした: {{error}}。メンバーから手動で追加できます。",
     "instructions": {
@@ -383,6 +384,12 @@
       "not_revealed_title_other": "変数 {{count}} 件を設定済み",
       "not_revealed_empty": "設定された環境変数はありません。",
       "not_revealed_hint": "値は表示するまでマスクされます。すべての表示と編集はワークスペースの監査ログに記録されます。",
+      "reveal_rule_admins": "ワークスペースのオーナーと管理者、およびこのエージェントのオーナーが値を表示できます。",
+      "reveal_rule_owners": "ワークスペースとこのエージェントのオーナーが値を表示できます。",
+      "reveal_history_unavailable": "表示履歴を取得できません。",
+      "last_reveal": "最終表示は {{date}}（{{name}}）",
+      "unknown_revealer": "不明なメンバー",
+      "no_reveals": "表示の記録はありません。",
       "reveal_action": "表示して編集",
       "revealing": "表示中...",
       "reveal_failed_toast": "環境変数の値を読み込めませんでした",
@@ -1205,6 +1212,8 @@
     "unrecorded_other": "使用記録なし {{count}} 件"
   },
   "runtime_order": {
+    "move_up": "{{name}} を上へ移動",
+    "move_down": "{{name}} を下へ移動",
     "place": {
       "moved": "{{from}} からここに移動しました。",
       "next": "次の予備: {{name}}",

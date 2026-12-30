@@ -29,6 +29,15 @@ func TestGitHubReadGrantDaemonRoutes(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/github/repo-read/graphql") {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["read_grant"] != true || body["task_id"] != "task-a" || body["repo_url"] != repoA {
+				t.Error("quota check lost read grant scope")
+			}
+			w.Header().Set("Retry-After", "90")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/github/repo-token") {
 			http.NotFound(w, r)
 			return
@@ -96,6 +105,20 @@ func TestGitHubReadGrantDaemonRoutes(t *testing.T) {
 		}
 	}
 
+	t.Run("quota refusal before mint", func(t *testing.T) {
+		before := mints.Load()
+		w := call(d.ghAuthHandler(), fmt.Sprintf(`{"repo_url":%q,"read_bucket":"graphql"}`, repoA))
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "90" || mints.Load() != before {
+			t.Fatalf("status %d, mints %d", w.Code, mints.Load()-before)
+		}
+	})
+	t.Run("missing quota route before mint", func(t *testing.T) {
+		before := mints.Load()
+		assertDenied(t, call(d.ghAuthHandler(), fmt.Sprintf(`{"repo_url":%q,"read_bucket":"core"}`, repoA)))
+		if mints.Load() != before {
+			t.Fatal("mint after missing quota route")
+		}
+	})
 	t.Run("host and other repository", func(t *testing.T) {
 		assertDenied(t, gh(repoA, "host_only"))
 		assertDenied(t, gh(repoB, "repo"))

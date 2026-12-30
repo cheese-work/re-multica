@@ -31,6 +31,7 @@ type requestError struct {
 	Path       string
 	StatusCode int
 	Body       string
+	RetryAfter string
 }
 
 func (e *requestError) Error() string {
@@ -1971,7 +1972,7 @@ func (c *Client) postJSONViaObserved(ctx context.Context, httpClient *http.Clien
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return &requestError{Method: http.MethodPost, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data))}
+		return &requestError{Method: http.MethodPost, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data)), RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	stats.observeResponseStarted()
 	respReader := stats.wrap(resp.Body)

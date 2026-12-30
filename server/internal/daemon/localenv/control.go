@@ -82,6 +82,9 @@ func (m *Manager) StopID(id string) (Environment, error) {
 // repository to the task that now owns its directory; the restarted
 // environment is reported under that task.
 func (m *Manager) Restart(id string, resolve func(dir string) (Task, bool)) (Environment, error) {
+	if err := m.CheckStart(); err != nil {
+		return Environment{}, err
+	}
 	rec, e, err := m.lookup(id)
 	if err != nil {
 		return Environment{}, err

@@ -1,4 +1,0 @@
-{
-  "lines": 7,
-  "repayment": "RC-1224: Remove the fork-specific destination normalization when upstream handles equivalent branch-only PR intent for GitHub aliases, or repay through 7 production line deletions."
-}
