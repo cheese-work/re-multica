@@ -4479,9 +4479,11 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			return fmt.Errorf("claim task: %w", err)
 		}
 
-		if held, err := providerRequeued(ctx, qtx, task); err != nil || held {
-			outcome = "provider_limit"
+		if held, err := providerHeld(ctx, qtx, task); err != nil {
 			return err
+		} else if held {
+			outcome = "provider_limit"
+			return errProviderHeld // roll back the uncommitted claim
 		}
 		// An idle task-owned direct-chat row may already be visible as the
 		// positional queue head. Normal completion reanchors a successor beside
@@ -4508,6 +4510,9 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		claimed = &claimedTask
 		return nil
 	})
+	if errors.Is(err, errProviderHeld) {
+		return nil, nil
+	}
 	if err != nil {
 		if outcome == "unknown" {
 			outcome = "error_transaction"
@@ -4908,6 +4913,10 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 // local directory whose pending slot was taken meanwhile is deferred instead.
 // Not a fresh enqueue: no queued analytics.
 func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
+	return s.requeueUnstartedClaim(ctx, task, "process cleanup")
+}
+
+func (s *TaskService) requeueUnstartedClaim(ctx context.Context, task db.AgentTaskQueue, reason string) (*db.AgentTaskQueue, error) {
 	params := db.RequeueTaskForProcessCleanupParams{
 		TaskID:       task.ID,
 		RuntimeID:    task.RuntimeID,
@@ -4920,7 +4929,7 @@ func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.
 		requeued, err = s.Queries.RequeueTaskForProcessCleanup(ctx, params)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("requeue task for process cleanup: %w", err)
+		return nil, fmt.Errorf("requeue task for %s: %w", reason, err)
 	}
 	s.forgetTaskReclaim(requeued)
 	s.ReconcileAgentStatus(ctx, requeued.AgentID)
@@ -4929,7 +4938,7 @@ func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.
 		// Clear a cached empty verdict; a held task is skipped by the claim.
 		s.notifyTaskAvailable(requeued)
 	}
-	slog.Info("task returned to the queue until an earlier run's process cleanup settles",
+	slog.Info("task returned to the queue", "reason", reason,
 		"task_id", util.UUIDToString(requeued.ID),
 		"runtime_id", util.UUIDToString(requeued.RuntimeID),
 		"status", requeued.Status,
@@ -5393,21 +5402,28 @@ type TaskStartCapabilities struct {
 	ProcessCleanup bool
 }
 
+var errProviderHeld = errors.New("provider held")
+
+// Release the start lock before taking the enqueue locks in agent-first
+// order. The dispatch generation fences a newer claim or a racing start.
+func (s *TaskService) returnHeldClaim(ctx context.Context, task db.AgentTaskQueue) error {
+	if _, err := s.requeueUnstartedClaim(ctx, task, "provider limit"); err != nil {
+		return err
+	}
+	return pgx.ErrNoRows
+}
+
 // The claim/start transaction holds the task first, then the workspace
 // policy until commit. Never undo a running task or a newer generation.
-func providerRequeued(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
+func providerHeld(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
 	if task.StartedAt.Valid || !task.RuntimeID.Valid {
 		return false, nil
 	}
-	if _, err := q.LockProviderPolicy(ctx, task.RuntimeID); err != nil {
+	if err := q.LockProviderPolicy(ctx, task.RuntimeID); err != nil {
 		return false, err
 	}
 	rows, err := q.ListProviderWaitReasons(ctx, []pgtype.UUID{task.ID})
-	if err != nil || len(rows) == 0 || rows[0].Reason == "" {
-		return false, err
-	}
-	n, err := q.RequeueProviderWait(ctx, task.ID)
-	return n == 1, err
+	return len(rows) > 0 && rows[0].Reason != "", err
 }
 
 // StartTask transitions a dispatched task to running.
@@ -5424,8 +5440,11 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 		if err != nil {
 			return err
 		}
-		if held, err := providerRequeued(ctx, q, locked); err != nil || held {
+		if held, err := providerHeld(ctx, q, locked); err != nil {
 			return err
+		} else if held {
+			task = locked
+			return errProviderHeld
 		}
 		task, err = q.StartAgentTaskWithSupplement(ctx, db.StartAgentTaskWithSupplementParams{TaskID: taskID, EnableTaskSupplement: offered.Supplement, EnableProcessCleanup: offered.ProcessCleanup})
 		if err != nil {
@@ -5434,11 +5453,11 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 		change, err = syncQoderIssue(ctx, q, task, false)
 		return err
 	})
+	if errors.Is(err, errProviderHeld) {
+		return nil, s.returnHeldClaim(ctx, task)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("start task: %w", err)
-	}
-	if !task.ID.Valid {
-		return nil, pgx.ErrNoRows
 	}
 	s.publishQoderIssueChange(ctx, change)
 	s.taskStarted(ctx, task)
@@ -5465,13 +5484,13 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 	var change *qoderIssueChange
 	replay := task.Status == "running"
 	if !replay {
-		if held, err := providerRequeued(ctx, qtx, task); err != nil {
+		if held, err := providerHeld(ctx, qtx, task); err != nil {
 			return nil, err
 		} else if held {
-			if err := tx.Commit(ctx); err != nil {
+			if err := tx.Rollback(ctx); err != nil {
 				return nil, err
 			}
-			return nil, pgx.ErrNoRows
+			return nil, s.returnHeldClaim(ctx, task)
 		}
 		var offered TaskStartCapabilities
 		if len(capabilities) > 0 {

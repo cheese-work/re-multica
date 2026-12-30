@@ -56,10 +56,14 @@ func (q *Queries) AppendApprovedWorkspaceRepo(ctx context.Context, arg AppendApp
 }
 
 const applyApprovedWorkspaceSettings = `-- name: ApplyApprovedWorkspaceSettings :one
+WITH policy_lock AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock(hashtextextended($3::uuid::text || ':provider_limits', 0))
+)
 UPDATE workspace
 SET context = COALESCE($1::text, context),
     settings = COALESCE($2::jsonb, settings),
     updated_at = clock_timestamp()
+FROM policy_lock
 WHERE id = $3
 RETURNING workspace.id, workspace.name, workspace.slug, workspace.description, workspace.settings, workspace.created_at, workspace.updated_at, workspace.context, workspace.repos, workspace.issue_prefix, workspace.issue_counter, workspace.avatar_url, workspace.attribution_fail_closed, workspace.deletion_pending_at, workspace.stopped, workspace.stop_revision,
     (($1::text IS NULL OR context IS NOT DISTINCT FROM $1::text)

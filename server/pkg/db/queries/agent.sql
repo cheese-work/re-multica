@@ -3932,20 +3932,12 @@ WHERE i.id = @issue_id
     ELSE 0
   END);
 
--- name: LockProviderPolicy :one
--- Lock after the task. A separate statement then sees any policy committed
--- while acquiring this lock, and the approval writer waits until commit.
-SELECT w.id FROM workspace w JOIN agent_runtime r ON r.workspace_id = w.id
-WHERE r.id = $1 FOR SHARE OF w;
+-- name: LockProviderPolicy :exec
+-- Serialize with approved policy changes, independently of issue numbering.
+SELECT pg_advisory_xact_lock_shared(hashtextextended(r.workspace_id::text || ':provider_limits', 0))
+FROM agent_runtime r WHERE r.id = $1;
 
 -- name: ListProviderWaitReasons :many
 SELECT t.id, COALESCE(provider_wait_reason(t,r),'')::text AS reason
 FROM agent_task_queue t JOIN agent_runtime r ON r.id = t.runtime_id
 WHERE t.id = ANY(@ids::uuid[]) AND t.started_at IS NULL;
-
--- name: RequeueProviderWait :execrows
--- Caller holds the exact start generation FOR UPDATE.
-UPDATE agent_task_queue SET status = 'queued', dispatched_at = NULL,
-    first_dispatched_at = NULL, prepare_lease_expires_at = NULL,
-    wait_reason = NULL, delivered_comment_ids = '{}'
-WHERE id = $1 AND status IN ('dispatched','waiting_local_directory') AND started_at IS NULL;

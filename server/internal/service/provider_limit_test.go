@@ -42,6 +42,7 @@ func TestProviderLimitRace(t *testing.T) {
 			t.Fatalf("start: %v", err)
 		}
 	}
+	f.wantIdle(t)
 	if f.claimOn(0) != "" {
 		t.Fatal("claimed during stop")
 	}
@@ -115,4 +116,84 @@ func TestProviderLimitStableReturn(t *testing.T) {
 	f.wantAt(2, "recovery wait")
 	f.sweep(time.Minute)
 	f.wantAt(0, "stable")
+}
+
+func TestProviderLimitOfflineToSaver(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	urgent := f.queue("queued", testutil.Cols{"priority": 4})
+	f.setOnline(0, false)
+	f.setOnline(1, false)
+	f.limit("codex", "saver", f.now.Add(time.Hour))
+	f.sweep(time.Second)
+	f.wantAt(2, "urgent still has a usable provider")
+	if f.claimOn(2) != urgent {
+		t.Fatal("urgent work stranded")
+	}
+}
+
+func TestProviderLimitOccupiedSlot(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	issue := f.fx.Issue(t, "shared")
+	f.queue("queued", testutil.Cols{"issue_id": issue})
+	task, err := f.svc.ClaimTaskForRuntime(t.Context(), util.MustParseUUID(f.runtimes[0]))
+	if err != nil || task == nil {
+		t.Fatal(err)
+	}
+	f.exec("UPDATE agent_task_queue SET status='waiting_local_directory' WHERE id=$1", task.ID)
+	newer := f.queue("queued", testutil.Cols{"issue_id": issue})
+	f.limit("claude", "stop", f.now.Add(time.Hour))
+	_, err = f.svc.StartTaskForClaim(t.Context(), db.LockAgentTaskStartClaimParams{ID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("refusal: %v", err)
+	}
+	row, err := f.svc.Queries.GetAgentTask(t.Context(), task.ID)
+	if err != nil || row.Status != "deferred" || row.DispatchedAt.Valid || row.StartedAt.Valid || !row.FireAt.Valid {
+		t.Fatal("expected deferred", row.Status, err)
+	}
+	next, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(newer))
+	if err != nil || next.Status != "queued" {
+		t.Fatal("lost successor", err)
+	}
+	f.wantIdle(t)
+}
+
+func (f *fallbackFixture) wantIdle(t *testing.T) {
+	t.Helper()
+	var status string
+	if err := f.pool.QueryRow(t.Context(), "SELECT status FROM agent WHERE id=$1", f.agentID).Scan(&status); err != nil || status == "working" {
+		t.Fatal(status, err)
+	}
+}
+
+func TestProviderLimitPolicyInterleaving(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	ctx := t.Context()
+	writer, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback(ctx)
+	reader, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback(ctx)
+	if _, err = reader.Exec(ctx, "SET LOCAL lock_timeout='500ms'"); err != nil {
+		t.Fatal(err)
+	}
+	q := db.New(writer)
+	ws := util.MustParseUUID(f.fx.WorkspaceID)
+	if _, err = q.IncrementIssueCounter(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.New(reader).LockProviderPolicy(ctx, util.MustParseUUID(f.runtimes[0])); err != nil {
+		t.Fatal("issue numbering blocked admission", err)
+	}
+	if _, err = writer.Exec(ctx, "SET LOCAL lock_timeout='200ms'"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = q.ApplyApprovedWorkspaceSettings(ctx, db.ApplyApprovedWorkspaceSettingsParams{ID: ws, Settings: []byte(`{"provider_limits":{"enabled":false}}`)})
+	if !IsLockNotAvailable(err) {
+		t.Fatal("policy writer must wait for admission", err)
+	}
 }

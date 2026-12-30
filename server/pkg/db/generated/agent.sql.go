@@ -9710,18 +9710,15 @@ func (q *Queries) LockAgentTaskStartClaim(ctx context.Context, arg LockAgentTask
 	return i, err
 }
 
-const lockProviderPolicy = `-- name: LockProviderPolicy :one
-SELECT w.id FROM workspace w JOIN agent_runtime r ON r.workspace_id = w.id
-WHERE r.id = $1 FOR SHARE OF w
+const lockProviderPolicy = `-- name: LockProviderPolicy :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended(r.workspace_id::text || ':provider_limits', 0))
+FROM agent_runtime r WHERE r.id = $1
 `
 
-// Lock after the task. A separate statement then sees any policy committed
-// while acquiring this lock, and the approval writer waits until commit.
-func (q *Queries) LockProviderPolicy(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, lockProviderPolicy, id)
-	var id_2 pgtype.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+// Serialize with approved policy changes, independently of issue numbering.
+func (q *Queries) LockProviderPolicy(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockProviderPolicy, id)
+	return err
 }
 
 const lockQueuedIssueTaskForReassign = `-- name: LockQueuedIssueTaskForReassign :one
@@ -11985,22 +11982,6 @@ func (q *Queries) RequeueAgentTaskAfterClaimFailure(ctx context.Context, arg Req
 		&i.RunProjectResolved,
 	)
 	return i, err
-}
-
-const requeueProviderWait = `-- name: RequeueProviderWait :execrows
-UPDATE agent_task_queue SET status = 'queued', dispatched_at = NULL,
-    first_dispatched_at = NULL, prepare_lease_expires_at = NULL,
-    wait_reason = NULL, delivered_comment_ids = '{}'
-WHERE id = $1 AND status IN ('dispatched','waiting_local_directory') AND started_at IS NULL
-`
-
-// Caller holds the exact start generation FOR UPDATE.
-func (q *Queries) RequeueProviderWait(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, requeueProviderWait, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const restoreAgent = `-- name: RestoreAgent :one

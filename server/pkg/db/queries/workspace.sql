@@ -352,10 +352,14 @@ RETURNING sqlc.embed(workspace),
     (repos = sqlc.arg(before_repos)::jsonb || sqlc.arg(change)::jsonb)::bool AS verified;
 
 -- name: ApplyApprovedWorkspaceSettings :one
+WITH policy_lock AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(id)::uuid::text || ':provider_limits', 0))
+)
 UPDATE workspace
 SET context = COALESCE(sqlc.narg(context)::text, context),
     settings = COALESCE(sqlc.narg(settings)::jsonb, settings),
     updated_at = clock_timestamp()
+FROM policy_lock
 WHERE id = sqlc.arg(id)
 RETURNING sqlc.embed(workspace),
     ((sqlc.narg(context)::text IS NULL OR context IS NOT DISTINCT FROM sqlc.narg(context)::text)
