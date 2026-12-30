@@ -42,7 +42,7 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // caller's own, like a notification. Every route declaring one of these is
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
-	"confirmations/{proposalId}":       func(f *privateRouteFixture, _ string) string { return f.repositoryProposal() },
+	"confirmations/{proposalId}":       func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
@@ -175,6 +175,9 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"GET /api/workspaces/{id}/confirmations/{proposalId}/receipt": {ownerOnly: true, params: map[string]privateRouteResolver{
+		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(true) },
+	}},
 	"POST /api/workspaces/{id}/confirmations/{proposalId}/passkey-begin": {ownerOnly: true},
 	"POST /api/workspaces/{id}/confirmations/{proposalId}/apply":         {ownerOnly: true},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
@@ -318,21 +321,25 @@ func (f *privateRouteFixture) pullRequest() string {
 	})
 }
 
-func (f *privateRouteFixture) repositoryProposal() string {
+func (f *privateRouteFixture) repositoryProposal(applied bool) string {
 	return f.once("repositoryProposal", func() string {
 		comment := f.comment()
 		task := f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
 			"issue_id": f.issue(), "trigger_comment_id": comment, "runtime_id": f.shared.runtimeID, "status": "completed",
 			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
 		})
-		return f.fx.Insert(f.t, "agent_config_proposal", dbfx.Cols{
+		fields := dbfx.Cols{
 			"workspace_id": f.fx.WorkspaceID, "task_id": task, "requester_agent_id": f.shared.agentID,
 			"source_kind": "comment", "source_id": comment, "request_key": "private-route-probe",
 			"input_digest": "fixture", "before_hash": "fixture", "reason": "Private route probe",
 			"changes":   dbfx.Raw(`'[{"url":"https://example.test/project/repo"}]'::jsonb`),
 			"operation": "workspace.repo.add.v1", "approval_generation": "private-route-probe",
 			"expires_at": dbfx.Raw("now() + interval '1 hour'"),
-		})
+		}
+		if applied {
+			fields["status"], fields["applied_by"], fields["applied_at"] = "applied", f.shared.insiderID, dbfx.Raw("now()")
+		}
+		return f.fx.Insert(f.t, "agent_config_proposal", fields)
 	})
 }
 

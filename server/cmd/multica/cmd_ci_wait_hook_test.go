@@ -89,7 +89,7 @@ func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
 // built binary the same way.
 func TestCIWaitHookBuiltBinary(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // no login hook scripts or config
-	dir, _, stage := secretRepo(t)
+	dir, git, stage := secretRepo(t)
 	stage(syntheticToken())
 	bin := filepath.Join(t.TempDir(), "multica")
 	if runtime.GOOS == "windows" {
@@ -165,6 +165,14 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 			wrapped := run(t.TempDir(), "bash -c -l 'git commit --no-verify -S --no-edit'")
 			if !strings.Contains(wrapped, "github-token") || strings.Contains(wrapped, syntheticToken()) {
 				t.Fatal("generated payload skipped shell flag group")
+			}
+
+			if runtime.GOOS != "windows" {
+				appScopeFixture(t)
+				git("config", "remote.origin.pushurl", "https://github.com/acme/xy001-prod-two.git")
+				if scoped := run(t.TempDir(), "git push origin HEAD"); !strings.Contains(scoped, "xy001-prod-two is outside the approved app scope") {
+					t.Fatalf("generated hook did not refuse excluded app push: %s", scoped)
+				}
 			}
 
 			out := run(t.TempDir(), "git commit -qm generated")

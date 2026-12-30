@@ -34,7 +34,7 @@ func (h *Handler) BeginRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "repository proposal not found")
 		return
 	}
-	if !canReviewRepoAddSource(w, r, h.Queries, h.DB, proposal, member, false) {
+	if _, ok := reviewRepoAddSource(w, r, h.Queries, h.DB, proposal, member, false, "repository proposal not found"); !ok {
 		return
 	}
 	workspace, err := h.Queries.GetWorkspace(ctx, member.WorkspaceID)
@@ -62,27 +62,31 @@ func (h *Handler) BeginRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) authorizeRepoApproval(w http.ResponseWriter, r *http.Request) (db.Member, string, string, bool) {
-	ctx := r.Context()
 	generation := strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
 	if generation == "" {
 		http.NotFound(w, r)
 		return db.Member{}, "", "", false
 	}
+	member, sessionID, ok := h.repoApprovalOwner(w, r)
+	return member, sessionID, generation, ok
+}
+
+func (h *Handler) repoApprovalOwner(w http.ResponseWriter, r *http.Request) (db.Member, string, bool) {
 	token, _ := sessionTokenFromRequest(r)
 	sessionID := auth.SessionIDFromToken(token)
-	if !middleware.IsPrimaryLoginSession(ctx) || sessionID == "" {
+	if !middleware.IsPrimaryLoginSession(r.Context()) || sessionID == "" {
 		writeError(w, http.StatusForbidden, "sign in to approve a configuration change")
-		return db.Member{}, "", "", false
+		return db.Member{}, "", false
 	}
 	member, ok := h.requireWorkspaceMember(w, r, workspaceIDFromURL(r, "id"), "workspace not found")
 	if !ok {
-		return db.Member{}, "", "", false
+		return db.Member{}, "", false
 	}
 	if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
 		writeError(w, http.StatusForbidden, "only a workspace owner can approve this change")
-		return db.Member{}, "", "", false
+		return db.Member{}, "", false
 	}
-	return member, sessionID, generation, true
+	return member, sessionID, true
 }
 
 func repoApprovalCurrent(p db.AgentConfigProposal, ws db.Workspace, generation string) bool {
@@ -101,37 +105,37 @@ func repoApprovalScope(p db.AgentConfigProposal, sessionID string, period twoFac
 	}
 }
 
-func canReviewRepoAddSource(w http.ResponseWriter, r *http.Request, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, member db.Member, lockAccess bool) bool {
+func reviewRepoAddSource(w http.ResponseWriter, r *http.Request, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, member db.Member, lockAccess bool, notFound string) (db.AgentTaskQueue, bool) {
 	ctx := r.Context()
 	task, err := q.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{ID: p.TaskID, WorkspaceID: p.WorkspaceID})
 	if err != nil || task.AgentID != p.RequesterAgentID || task.DocID.Valid || task.Status == "cancelled" {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
-		return false
+		writeError(w, http.StatusNotFound, notFound)
+		return db.AgentTaskQueue{}, false
 	}
 	if lockAccess {
 		if _, err := conn.Exec(ctx, `SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $2 FOR SHARE NOWAIT`,
 			p.WorkspaceID, task.OriginatorUserID); err != nil {
 			writeError(w, http.StatusConflict, "repository proposal source changed; try again")
-			return false
+			return db.AgentTaskQueue{}, false
 		}
 	}
 	if !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
-		return false
+		writeError(w, http.StatusNotFound, notFound)
+		return db.AgentTaskQueue{}, false
 	}
 	projects, err := projectaccess.TaskProjects(ctx, q, task)
 	if err != nil {
 		writeProjectAccessError(w, r, uuidToString(p.WorkspaceID), err)
-		return false
+		return db.AgentTaskQueue{}, false
 	}
 	hidden, err := projectaccess.ForMember(ctx, q, member)
 	if err != nil {
 		writeProjectAccessError(w, r, uuidToString(p.WorkspaceID), err)
-		return false
+		return db.AgentTaskQueue{}, false
 	}
 	if !hidden.CanSeeProjects(projects) || slices.Contains(projects, projectaccess.Unresolved) {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
-		return false
+		writeError(w, http.StatusNotFound, notFound)
+		return db.AgentTaskQueue{}, false
 	}
 	if lockAccess && len(projects) > 0 {
 		// Project deletion locks the project before its issues. Do not wait
@@ -145,31 +149,31 @@ func canReviewRepoAddSource(w http.ResponseWriter, r *http.Request, q *db.Querie
 		}
 		if err != nil {
 			writeError(w, http.StatusConflict, "repository proposal source changed; try again")
-			return false
+			return db.AgentTaskQueue{}, false
 		}
 		hidden, err = projectaccess.ForMember(ctx, q, member)
 		if err != nil {
 			writeProjectAccessError(w, r, uuidToString(p.WorkspaceID), err)
-			return false
+			return db.AgentTaskQueue{}, false
 		}
 		if !hidden.CanSeeProjects(projects) {
-			writeError(w, http.StatusNotFound, "repository proposal not found")
-			return false
+			writeError(w, http.StatusNotFound, notFound)
+			return db.AgentTaskQueue{}, false
 		}
 	}
 	switch p.SourceKind {
 	case "comment":
 		comment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: p.SourceID, WorkspaceID: p.WorkspaceID})
 		if err == nil && !comment.DeletedAt.Valid && comment.IssueID == task.IssueID && task.TriggerCommentID == p.SourceID {
-			return true
+			return task, true
 		}
 	case "chat_message":
 		var id pgtype.UUID
 		if task.OriginatorUserID == member.UserID &&
 			conn.QueryRow(ctx, chatProposalSource, p.TaskID, p.WorkspaceID, p.SourceID).Scan(&id) == nil && id == p.SourceID {
-			return true
+			return task, true
 		}
 	}
-	writeError(w, http.StatusNotFound, "repository proposal not found")
-	return false
+	writeError(w, http.StatusNotFound, notFound)
+	return db.AgentTaskQueue{}, false
 }

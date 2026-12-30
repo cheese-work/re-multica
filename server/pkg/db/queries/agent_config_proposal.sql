@@ -19,4 +19,4 @@ UPDATE agent_config_proposal
 SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
 WHERE id = $1 AND operation = 'workspace.repo.add.v1'
     AND status = 'pending' AND expires_at > clock_timestamp()
-RETURNING id, status, applied_by, applied_at;
+RETURNING *;

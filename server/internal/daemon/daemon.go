@@ -237,6 +237,9 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
 	}
+	if task.IssueID != "" {
+		env["MULTICA_ISSUE_ID"] = task.IssueID
+	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
 	// would lose it. Forward it explicitly (MUL-10770).
