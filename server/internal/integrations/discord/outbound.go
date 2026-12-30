@@ -315,7 +315,10 @@ func (o *Outbound) Review(ctx context.Context, ws, taskID, id pgtype.UUID, send 
 			if err != nil {
 				return err
 			}
-			return o.post(ctx, newAPIClient(o.apiBase, creds.BotToken, nil), row, checked)
+			// The claim has committed. A disconnect must not interrupt delivery.
+			sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			return o.post(sendCtx, newAPIClient(o.apiBase, creds.BotToken, nil), row, checked)
 		}
 	}
 	return o.Reviews.Decide(ctx, task, row, id, msg, draft, post)

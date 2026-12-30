@@ -333,7 +333,19 @@ func TestDiscordInboundGateDB(t *testing.T) {
 	results := make(chan error, 4)
 	for range 4 {
 		wg.Add(1)
-		go func() { defer wg.Done(); results <- review(ownerCtx, true) }()
+		go func() {
+			defer wg.Done()
+			request, cancel := context.WithCancel(ownerCtx)
+			defer cancel()
+			// Closing the tab during credential decoding happens after the claim commits.
+			sender := *outbound
+			sender.decrypt = func(ciphertext []byte) ([]byte, error) {
+				cancel()
+				return box.Open(ciphertext)
+			}
+			_, err := sender.Review(request, row.WorkspaceID, taskKey, delivery.ReviewID, true)
+			results <- err
+		}()
 	}
 	wg.Wait()
 	close(results)
