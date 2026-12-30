@@ -3126,3 +3126,52 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanTaskArtifacts_PreservesGitDependencies(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"linked worktree", "shared clone", "relative alternate"} {
+		t.Run(kind, func(t *testing.T) {
+			d := newGCTestDaemon(t, nil)
+			task := t.TempDir()
+			cache := filepath.Join(task, "workdir", ".cache")
+			source := createGCGitRepo(t)
+			mirror := filepath.Join(cache, "mirror.git")
+			worktree := filepath.Join(cache, "wt")
+			runGitForGC(t, "", "clone", "--bare", source, mirror)
+			storage := mirror
+			if kind == "linked worktree" {
+				runGitForGC(t, mirror, "worktree", "add", "-b", "unpublished", worktree)
+				runGitForGC(t, worktree, "commit", "--allow-empty", "-m", "unpublished")
+			} else {
+				runGitForGC(t, "", "clone", "--shared", mirror, worktree)
+			}
+			if kind == "relative alternate" {
+				storage = filepath.Join(cache, "object-store")
+				if err := os.Rename(filepath.Join(mirror, "objects"), storage); err != nil {
+					t.Fatal(err)
+				}
+				alternates := filepath.Join(worktree, ".git", "objects", "info", "alternates")
+				if err := os.WriteFile(alternates, []byte("../../../object-store\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commit := runGitForGC(t, worktree, "rev-parse", "HEAD")
+			runGitForGC(t, worktree, "cat-file", "-e", commit+"^{tree}")
+			cacheFile := filepath.Join(cache, "go-mod", "data")
+			writeFile(t, cacheFile, 8)
+
+			d.cleanTaskArtifacts(context.Background(), task, DefaultGCArtifactPatterns)
+
+			if _, err := os.Stat(cacheFile); !os.IsNotExist(err) {
+				t.Errorf("Go module cache still present: %v", err)
+			}
+			if _, err := os.Stat(storage); err != nil {
+				t.Fatalf("Git storage was removed: %v", err)
+			}
+			runGitForGC(t, worktree, "cat-file", "-e", commit+"^{tree}")
+			if got := runGitForGC(t, worktree, "rev-parse", "HEAD"); got != commit {
+				t.Errorf("HEAD = %s, want %s", got, commit)
+			}
+		})
+	}
+}

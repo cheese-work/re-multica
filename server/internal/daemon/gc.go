@@ -1739,6 +1739,7 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 
 	complete = true
 	splitPaths := make(map[string]string)
+	protectedGitPaths := make(map[string]struct{})
 	walkErr := filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -1780,6 +1781,10 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 			return relErr
 		}
 		if _, managed := matcher.exactPaths[rel]; !managed {
+			if _, protected := protectedGitPaths[path]; protected {
+				stats.keep(path, "nested_checkout")
+				return filepath.SkipDir
+			}
 			preserve, preserveErr := artifactDirectoryNeedsPreservation(ctx, absRoot, path)
 			if preserveErr != nil {
 				// Fail closed. A malformed or temporarily unreadable checkout is not
@@ -1791,8 +1796,16 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 			}
 			if preserve == artifactContainsCheckout {
 				if _, ambiguous := ambiguousArtifactPatterns[entry.Name()]; !ambiguous {
-					// The cache policy still applies to siblings. Recheck each
-					// child before removing it and never enter a checkout root.
+					// Resolve dependencies before visiting any sibling. Git
+					// storage can sort before the checkout that refers to it.
+					if splitPaths[filepath.Dir(path)] == "" {
+						if err := protectArtifactGitDependencies(ctx, path, protectedGitPaths); err != nil {
+							stats.keep(path, "undetermined")
+							d.logger.Warn("gc: artifact retained because git dependencies could not be determined", "path", path, "error", err)
+							complete = false
+							return filepath.SkipDir
+						}
+					}
 					splitPaths[path] = pattern
 					return nil
 				}
