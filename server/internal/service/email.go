@@ -357,24 +357,16 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 		{"text/plain", emailPlainText(htmlBody)},
 		{"text/html", htmlBody},
 	} {
-		w, err := parts.CreatePart(textproto.MIMEHeader{
+		// The multipart and quoted-printable writers only write to memory here.
+		w, _ := parts.CreatePart(textproto.MIMEHeader{
 			"Content-Type":              {part.mime + "; charset=UTF-8"},
 			"Content-Transfer-Encoding": {"quoted-printable"},
 		})
-		if err != nil {
-			return err
-		}
 		qp := quotedprintable.NewWriter(w)
-		if _, err := qp.Write([]byte(part.content)); err != nil {
-			return err
-		}
-		if err := qp.Close(); err != nil {
-			return err
-		}
+		_, _ = qp.Write([]byte(part.content))
+		_ = qp.Close()
 	}
-	if err := parts.Close(); err != nil {
-		return err
-	}
+	_ = parts.Close()
 
 	if err = c.Mail(from.Address); err != nil {
 		return fmt.Errorf("smtp MAIL FROM: %w", err)

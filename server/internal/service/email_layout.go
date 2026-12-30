@@ -48,19 +48,16 @@ func emailSupportFooter(lang string) string {
 
 // emailPlainText keeps the visible copy and action destinations in order.
 func emailPlainText(body string) string {
-	tokens := nethtml.NewTokenizer(strings.NewReader(body))
+	_, content, _ := strings.Cut(body, "<table")
+	tokens := nethtml.NewTokenizer(strings.NewReader("<table" + content))
 	var text strings.Builder
 	var href string
-	visible := false
 	for {
 		switch tokens.Next() {
 		case nethtml.ErrorToken:
 			return strings.TrimSpace(text.String())
 		case nethtml.StartTagToken:
 			tag := tokens.Token()
-			if tag.Data == "table" {
-				visible = true
-			}
 			if tag.Data == "a" {
 				for _, attr := range tag.Attr {
 					if attr.Key == "href" && !strings.HasPrefix(attr.Val, "mailto:") {
@@ -79,16 +76,11 @@ func emailPlainText(body string) string {
 					href = ""
 				}
 			case "div", "p", "h2", "tr", "li":
-				if visible {
-					text.WriteByte('\n')
-				}
+				text.WriteByte('\n')
 			}
 		case nethtml.TextToken:
-			if visible {
-				value := string(tokens.Text())
-				if strings.TrimSpace(value) != "" {
-					text.WriteString(value)
-				}
+			if value := string(tokens.Text()); strings.TrimSpace(value) != "" {
+				text.WriteString(value)
 			}
 		}
 	}

@@ -20,7 +20,6 @@ type OutboundEmail struct {
 	To      string
 	Subject string
 	HTML    string
-	Text    string
 	Code    string
 }
 
@@ -70,7 +69,6 @@ func (s *EmailService) SendAccountDeletedEmail(msg AccountDeletedEmail) error {
 }
 
 func (s *EmailService) deliverEmail(msg OutboundEmail, devLine string) error {
-	msg.Text = emailPlainText(msg.HTML)
 	s.codeSenderMu.RLock()
 	sender := s.accountSender
 	s.codeSenderMu.RUnlock()
@@ -93,7 +91,7 @@ func (s *EmailService) deliverEmail(msg OutboundEmail, devLine string) error {
 		To:      []string{msg.To},
 		Subject: msg.Subject,
 		Html:    msg.HTML,
-		Text:    msg.Text,
+		Text:    emailPlainText(msg.HTML),
 	})
 	return err
 }
