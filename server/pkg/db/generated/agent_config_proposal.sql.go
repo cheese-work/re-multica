@@ -139,6 +139,43 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 	return i, err
 }
 
+const getConfigApproval = `-- name: GetConfigApproval :one
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
+WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1')
+`
+
+type GetConfigApprovalParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) GetConfigApproval(ctx context.Context, arg GetConfigApprovalParams) (AgentConfigProposal, error) {
+	row := q.db.QueryRow(ctx, getConfigApproval, arg.ID, arg.WorkspaceID)
+	var i AgentConfigProposal
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TargetAgentID,
+		&i.RequesterAgentID,
+		&i.TaskID,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.RequestKey,
+		&i.InputDigest,
+		&i.Changes,
+		&i.Reason,
+		&i.BeforeHash,
+		&i.Status,
+		&i.CreatedAt,
+		&i.Operation,
+		&i.ExpiresAt,
+		&i.ApprovalGeneration,
+		&i.AppliedBy,
+		&i.AppliedAt,
+	)
+	return i, err
+}
+
 const getRepoAddApproval = `-- name: GetRepoAddApproval :one
 SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at FROM agent_config_proposal
 WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1'
@@ -176,21 +213,22 @@ func (q *Queries) GetRepoAddApproval(ctx context.Context, arg GetRepoAddApproval
 	return i, err
 }
 
-const recordRepoAddApproval = `-- name: RecordRepoAddApproval :one
+const recordConfigApproval = `-- name: RecordConfigApproval :one
 UPDATE agent_config_proposal
 SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
-WHERE id = $1 AND operation = 'workspace.repo.add.v1'
+WHERE id = $1 AND operation = $3
     AND status = 'pending' AND expires_at > clock_timestamp()
 RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at
 `
 
-type RecordRepoAddApprovalParams struct {
+type RecordConfigApprovalParams struct {
 	ID        pgtype.UUID `json:"id"`
 	AppliedBy pgtype.UUID `json:"applied_by"`
+	Operation pgtype.Text `json:"operation"`
 }
 
-func (q *Queries) RecordRepoAddApproval(ctx context.Context, arg RecordRepoAddApprovalParams) (AgentConfigProposal, error) {
-	row := q.db.QueryRow(ctx, recordRepoAddApproval, arg.ID, arg.AppliedBy)
+func (q *Queries) RecordConfigApproval(ctx context.Context, arg RecordConfigApprovalParams) (AgentConfigProposal, error) {
+	row := q.db.QueryRow(ctx, recordConfigApproval, arg.ID, arg.AppliedBy, arg.Operation)
 	var i AgentConfigProposal
 	err := row.Scan(
 		&i.ID,

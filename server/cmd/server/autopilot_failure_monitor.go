@@ -310,6 +310,7 @@ func autopilotEventPayload(a db.Autopilot) map[string]any {
 		"workspace_id":         util.UUIDToString(a.WorkspaceID),
 		"title":                a.Title,
 		"description":          nil,
+		"setup_redacted":       true,
 		"assignee_id":          util.UUIDToString(a.AssigneeID),
 		"status":               a.Status,
 		"execution_mode":       a.ExecutionMode,

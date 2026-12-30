@@ -939,6 +939,11 @@ if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
     echo "missing host config" >&2
     exit 1
   fi
+  while [ "$#" -gt 1 ] && [ "$1" != "--body-file" ]; do shift; done
+  if [ "$1" != "--body-file" ] || [ "$(cat "$2")" != "$(printf 'Details\n\nPart of RC-1')" ]; then
+    echo "missing default partial intent in GitHub PR body"
+    exit 1
+  fi
   echo "https://github.com/ext/open-source/pull/77"
   exit 0
 fi
@@ -1045,7 +1050,7 @@ while IFS= read -r line; do
     else
       echo "blocked" > "`+captureDir+`/claude-repo-b-${turn}.rc"
     fi
-    if "$MULTICA_GH_PATH" pr create -R ext/open-source --title "Fix" > "`+captureDir+`/claude-ext-pr-${turn}.txt" 2>&1; then
+    if "$MULTICA_GH_PATH" pr create -R ext/open-source --title "fix(proxy): pass issue context (RC-1) [squash]" --body "Details" > "`+captureDir+`/claude-ext-pr-${turn}.txt" 2>&1; then
       echo "ok" > "`+captureDir+`/claude-ext-pr-${turn}.rc"
     else
       echo "blocked" > "`+captureDir+`/claude-ext-pr-${turn}.rc"
@@ -1171,6 +1176,7 @@ done
 		RuntimeOwnerID:       "owner-1",
 		InitiatorID:          "owner-1",
 		IssueID:              "issue-u",
+		IssueIdentifier:      "RC-1",
 		AgentID:              "agent-u",
 		AgentGitIdentityMode: "bot",
 		Agent:                &AgentData{ID: "agent-u", Name: "BotAgent"},
@@ -1242,6 +1248,7 @@ done
 		RuntimeOwnerID:       "owner-1",
 		InitiatorID:          "other-member-2",
 		IssueID:              "issue-u",
+		IssueIdentifier:      "RC-1",
 		AgentID:              "agent-u",
 		PriorSessionID:       res1.SessionID,
 		PriorWorkDir:         res1.WorkDir,
