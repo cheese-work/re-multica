@@ -61,6 +61,13 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 	var reply atomic.Pointer[gatewayReply]
 	dispatched := make(chan struct{}, 1)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An ephemeral loopback listener can receive anonymous health probes.
+		if r.Method == http.MethodGet && r.URL.Path == "/" && r.URL.RawQuery == "" &&
+			r.ContentLength == 0 && r.Header.Get("Authorization") == "" &&
+			r.Header.Get("X-Api-Key") == "" && r.Header.Get("Cookie") == "" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+dummyKey || r.Header.Get("X-Api-Key") != "" {
 			t.Error("proxy sent incorrect upstream authentication")
 			http.Error(w, "authentication", 401)
