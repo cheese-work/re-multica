@@ -74,11 +74,7 @@ func applyIssueCancelRuns(ctx context.Context, q *db.Queries, issueID pgtype.UUI
 	if choice.action == "stop" {
 		return service.CancelIssueRunsByUser(ctx, q, ids, choice.actor)
 	}
-	required := &issueCancelRunsRequired{ids: make([]string, 0, len(ids))}
-	for _, id := range ids {
-		required.ids = append(required.ids, uuidToString(id))
-	}
-	return nil, required
+	return nil, &issueCancelRunsRequired{ids: uuidsToStrings(ids)}
 }
 
 // Dry runs report the same choice as a write without disabling queued wakeups.
