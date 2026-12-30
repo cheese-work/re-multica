@@ -25,6 +25,9 @@ func TestDispatchChecksExactBatch(t *testing.T) {
 		{"lookalike host", []string{"Host: buіld.example.test"}, InternalTerm},
 		{"markdown destination", []string{"[Details](https://github.com/example/widgets/pull/123)"}, InternalLink},
 		{"private address", []string{"Mở http://192.168.0.7:8080/docs"}, PrivateAddress},
+		{"shared address first", []string{"Connect to 100.64.0.0."}, PrivateAddress},
+		{"shared address last", []string{"Connect to 100.127.255.255."}, PrivateAddress},
+		{"adjacent public addresses", []string{"Routes via 100.63.255.255 and 100.128.0.0."}, ""},
 		{"secret", []string{"Token: " + "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}, Secret},
 	}
 	for _, tt := range tests {

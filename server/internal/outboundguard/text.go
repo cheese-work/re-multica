@@ -17,7 +17,16 @@ var (
 	githubReference = regexp.MustCompile(`\bgithub\.com/[^/\s<>]+/[^/\s<>]+/(?:pull|issues|commit)/[^/\s<>)\]]+`)
 	ipv4Literal     = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
 	ipv6Literal     = regexp.MustCompile(`(?i)[0-9a-f:]+:[0-9a-f:.%]+`)
-	markdownSyntax  = strings.NewReplacer("*", "", "_", "", "~", "", "`", "", "\\", "")
+	sharedIPv4      = netip.MustParsePrefix("100.64.0.0/10")
+
+	// These are outbound policy rules for labelled credentials, including
+	// values that lack a provider-specific token prefix.
+	credentialAssignment = regexp.MustCompile(`(?i)\b(?:[a-z][\w-]*[_-])?(?:password|passwd|pwd|(?:api|access|private|signing|client)[_ -]?key|(?:access|refresh|auth)[_ -]?token|(?:client|signing|webhook)[_ -]?secret|secret)["']?\s*(?:[:=]|\bto\b)\s*["'“‘]?[a-z0-9+/!@#$%_.-]`)
+	authorizationHeader  = regexp.MustCompile(`(?i)\b(?:proxy-)?authorization["']?\s*:\s*["']?(?:bearer|basic|token)\s+[a-z0-9+/_=.-]+`)
+	quotedPassword       = regexp.MustCompile(`(?i)\b(?:password|mật khẩu)[^.!?;"“'‘]{0,48}(?:\.\s*(?:enter|use)\s+)?["“'‘][^"”'’\s][^"”'’]*["”'’]`)
+	loginCode            = regexp.MustCompile(`(?i)\b(?:otp|(?:one[- ]time|login|verification|recovery|authentication) code|mã xác thực(?: một lần| nội bộ)?|mã đăng nhập)\s*[:=]?\s*(?:\d{6,8}|[a-z0-9]{4}(?:-[a-z0-9]{4}){2})\b`)
+
+	markdownSyntax = strings.NewReplacer("*", "", "_", "", "~", "", "`", "", "\\", "")
 	// Common Greek and Cyrillic lookalikes in Latin identifiers. NFKC also
 	// covers compatibility forms such as full-width and mathematical letters.
 	lookalikes = strings.NewReplacer(
@@ -44,7 +53,7 @@ func normalize(text string) string {
 			return -1
 		case unicode.IsSpace(r):
 			return ' '
-		case unicode.Is(unicode.Pd, r):
+		case unicode.Is(unicode.Pd, r), r == '\u2212':
 			return '-'
 		default:
 			return r
@@ -86,6 +95,11 @@ func checkNormalized(text string, terms []Term) Reason {
 	if len(redact.Find(text)) != 0 {
 		return Secret
 	}
+	for _, pattern := range []*regexp.Regexp{credentialAssignment, authorizationHeader, quotedPassword, loginCode} {
+		if pattern.MatchString(text) {
+			return Secret
+		}
+	}
 	text = strings.ToLower(text)
 	if githubReference.MatchString(text) {
 		return InternalLink
@@ -93,7 +107,11 @@ func checkNormalized(text string, terms []Term) Reason {
 	for _, pattern := range []*regexp.Regexp{ipv4Literal, ipv6Literal} {
 		for _, match := range pattern.FindAllString(text, -1) {
 			ip, err := netip.ParseAddr(strings.TrimRight(match, "."))
-			if err == nil && (ip.Unmap().IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+			if err != nil {
+				continue
+			}
+			ip = ip.Unmap()
+			if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || sharedIPv4.Contains(ip) {
 				return PrivateAddress
 			}
 		}
