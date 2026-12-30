@@ -244,6 +244,20 @@ describe("MembersTab", () => {
     expect(screen.queryByRole("button", { name: "Actions for Ada Lovelace" })).toBeNull();
   });
 
+  it.each([
+    { role: "member", ownPermission: true },
+    { role: "guest", ownPermission: false },
+  ])("shows only permitted actions for a $role viewer", ({ role, ownPermission }) => {
+    data.members[0] = member("user-1", "Ada Lovelace", role);
+    configStore.getState().setFeatureFlags({ [WORKSPACE_GUESTS_FLAG]: true });
+    renderWithI18n(<MembersTab />);
+
+    expect(screen.queryByText("Can open secrets on any agent")).toBeNull();
+    expect(screen.queryByText("Cannot manage members")).toBeNull();
+    expect(screen.queryByText("Cannot open agent secrets")).toBeNull();
+    expect(Boolean(screen.queryByText("Can open secrets only on their own agents"))).toBe(ownPermission);
+  });
+
   it("discloses the generated Admin secret grant where the role is chosen", async () => {
     const user = userEvent.setup();
     renderWithI18n(<MembersTab />);

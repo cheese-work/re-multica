@@ -258,21 +258,19 @@ function useRoleLabels() {
   } as const;
 }
 
-function RolePermissions({ facts }: { facts: (typeof roleFacts)[MemberRole] }) {
+function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
   const { t } = useT("settings");
   const lines = [
     facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
       : facts.open_own_agent_secrets ? t(($) => $.members.role_facts.open_own)
-        : t(($) => $.members.role_facts.open_none),
-    facts.edit_any_agent ? t(($) => $.members.role_facts.edit_any) : t(($) => $.members.role_facts.edit_restricted),
-    facts.manage_members ? t(($) => $.members.role_facts.manage_members) : t(($) => $.members.role_facts.no_manage_members),
-    facts.delete_any_project ? t(($) => $.members.role_facts.delete_any) : t(($) => $.members.role_facts.delete_restricted),
+        : showRestrictions && t(($) => $.members.role_facts.open_none),
+    facts.edit_any_agent ? t(($) => $.members.role_facts.edit_any) : showRestrictions && t(($) => $.members.role_facts.edit_restricted),
+    facts.manage_members ? t(($) => $.members.role_facts.manage_members) : showRestrictions && t(($) => $.members.role_facts.no_manage_members),
+    facts.delete_any_project ? t(($) => $.members.role_facts.delete_any) : showRestrictions && t(($) => $.members.role_facts.delete_restricted),
   ];
-  return (
-    <span className="block text-caption font-normal text-muted-foreground">
-      {lines.map((line) => <span className="block" key={line}>{line}</span>)}
-    </span>
-  );
+  return lines.map((line) => line && (
+    <span className="block text-caption font-normal text-muted-foreground" key={line}>{line}</span>
+  ));
 }
 
 function MemberRow({
@@ -1630,13 +1628,15 @@ export function MembersTab() {
           </div>
         </div>
 
-        {isPeopleView && (
+        {isPeopleView && currentMember && (
           <SettingsCard>
             <div className="grid gap-3 p-4 sm:grid-cols-2">
-              {(Object.keys(roleConfig) as MemberRole[]).filter((role) => role !== "guest" || guestsEnabled).map((role) => (
+              {(Object.keys(roleConfig) as MemberRole[]).filter((role) =>
+                canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?.role,
+              ).map((role) => (
                 <div key={role} className="text-body font-medium">
                   {roleConfig[role].label}
-                  <RolePermissions facts={roleFacts[role]} />
+                  <RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
                 </div>
               ))}
             </div>
