@@ -112,3 +112,38 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 	)
 	return i, err
 }
+
+const getRepoAddApproval = `-- name: GetRepoAddApproval :one
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation FROM agent_config_proposal
+WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1'
+`
+
+type GetRepoAddApprovalParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) GetRepoAddApproval(ctx context.Context, arg GetRepoAddApprovalParams) (AgentConfigProposal, error) {
+	row := q.db.QueryRow(ctx, getRepoAddApproval, arg.ID, arg.WorkspaceID)
+	var i AgentConfigProposal
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TargetAgentID,
+		&i.RequesterAgentID,
+		&i.TaskID,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.RequestKey,
+		&i.InputDigest,
+		&i.Changes,
+		&i.Reason,
+		&i.BeforeHash,
+		&i.Status,
+		&i.CreatedAt,
+		&i.Operation,
+		&i.ExpiresAt,
+		&i.ApprovalGeneration,
+	)
+	return i, err
+}
