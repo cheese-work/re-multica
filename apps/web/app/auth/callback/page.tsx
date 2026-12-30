@@ -368,6 +368,7 @@ function CallbackContent() {
     return (
       <TwoFactorStep
         methods={twoFactor.challenge.methods}
+        passkeyReplacementHost={twoFactor.challenge.passkeyReplacementHost}
         onVerify={handleTwoFactorVerify}
         onPasskeyBegin={() => api.beginTwoFactorLoginPasskey(twoFactor.challenge.challenge)}
         onExpired={() => {

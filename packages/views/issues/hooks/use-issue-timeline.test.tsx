@@ -530,6 +530,39 @@ describe("useIssueTimeline", () => {
     expect(updated[1]!.resolved_at).toBeNull();
   });
 
+  it("keeps reply details when an automatic reopen omits them", () => {
+    const details = {
+      attachments: [{ id: "file" }],
+      reactions: [{ emoji: "👍" }],
+      question: { questions: [{ title: "Ready?" }] },
+      reply_actions: [{ label: "Resolve", action: "resolve" }],
+    };
+    queryState.data = [{
+      ...details,
+      id: "reply",
+      type: "comment",
+      parent_id: "root",
+      revision: 2,
+      resolved_at: "2026-05-06T03:00:00Z",
+    }];
+    renderHook(() => useIssueTimeline("issue-1", "user-1"));
+    act(() => {
+      wsHandlers.get("comment:unresolved")!({
+        comment: {
+          id: "reply",
+          issue_id: "issue-1",
+          type: "comment",
+          parent_id: "root",
+          revision: 3,
+          resolved_at: null,
+        },
+      });
+    });
+    expect(cacheUpdates.last).toMatchObject([
+      { ...details, revision: 3, resolved_at: null },
+    ]);
+  });
+
   it("comment:unresolved clears the resolved fields on the matching entry", () => {
     queryState.data = [
       {

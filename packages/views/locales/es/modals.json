@@ -107,6 +107,9 @@
     "toast_member_add_failed": "No se ha podido añadir a {{name}}: {{error}}"
   },
   "create_project": {
+    "lookup_failed": "No se pudieron consultar los proyectos vinculados. Comprueba tu conexión y tu acceso.",
+    "name_taken": "El nombre ya existe. Abre un proyecto o cambia el nombre.",
+    "unfiled": "Carpetas no disponibles. Busca el proyecto en Proyectos.",
     "title": "Nuevo proyecto",
     "title_breadcrumb": "Nuevo proyecto",
     "icon_tooltip": "Elegir icono",
