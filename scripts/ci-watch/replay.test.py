@@ -99,4 +99,134 @@ with tempfile.TemporaryDirectory() as directory:
     assert not recovery["blocked"] and not recovery["rerun"] and recovery["recovered"][0]["job_id"] == 6
     assert "cheese-work/three:6" not in json.loads(state.read_text())["pending"]
 
+
+def test_busy_repo():
+    from subprocess import CompletedProcess, TimeoutExpired
+    from unittest.mock import patch
+    from urllib.parse import parse_qs, urlsplit
+
+    from watch import api, when
+
+    queued_run = dict(gh_fixture("repos/cheese-work/three/actions/runs")[0],
+                      id=2, status="in_progress", conclusion=None)
+    busy = [
+        dict(gh_fixture("repos/cheese-work/one/actions/runs")[0], id=i,
+             created_at=(NOW - timedelta(minutes=offset)).isoformat(),
+             conclusion="success" if i != 1200 else "failure")
+        for i, offset in enumerate([55] * 600 + [5] * 600, start=1)
+    ]
+    pages_read = []
+
+    def github(command, **kwargs):
+        route = urlsplit(command[-1])
+        if "--paginate" in command and route.path.endswith("/actions/runs"):
+            raise TimeoutExpired(command, kwargs["timeout"])
+        query = parse_qs(route.query)
+        if route.path == "orgs/cheese-work/repos":
+            data = gh_fixture(route.path)[-1:]
+        elif route.path.endswith("/actions/runs"):
+            status = query.get("status", ["completed"])[0]
+            rows = [queued_run] if status == "in_progress" else []
+            if status in {"completed", "failure"}:
+                start, end = map(when, query["created"][0].split(".."))
+                rows = [row for row in busy if start <= when(row["created_at"]) <= end and
+                        (status == "completed" or row["conclusion"] == status)]
+            page = int(query.get("page", ["1"])[0])
+            pages_read.append((status, page))
+            data = dict(total_count=len(rows), workflow_runs=rows[(page - 1) * 100:min(page * 100, 1000)])
+        elif "1200/" in route.path:
+            data = dict(jobs=gh_fixture(route.path)[:1])
+        elif route.path.endswith("/jobs"):
+            data = dict(jobs=gh_fixture(route.path)[-1:])
+        else:
+            data = gh_fixture(route.path)
+        response = [data] if "--slurp" in command else data
+        return CompletedProcess(command, 0, stdout=json.dumps(response).encode(), stderr=b"")
+
+    with patch("subprocess.run", side_effect=github):
+        hits, _, errors = scan(api, NOW, {})
+    assert not errors, errors
+    assert {row["run_id"] for row in hits.values()} == {2, 1200}, hits
+    assert max(page for _, page in pages_read) > 1
+
+
+def test_idle_billing_prs():
+    restored = NOW + timedelta(days=3)
+
+    def pickup(route):
+        path = route.split("?")[0]
+        repo = path.split("/")[2]
+        if path.startswith("orgs/"):
+            return [dict(row, private=True) for row in gh_fixture(route)]
+        if path.endswith("/actions/runs"):
+            if repo != "one" or "status=queued" in route or "status=in_progress" in route:
+                return []
+            return [dict(gh_fixture(route)[0], id=2, conclusion="success", updated_at=restored.isoformat(),
+                         path=".github/workflows/other.yml")]
+        if path.endswith("/jobs"):
+            return [dict(gh_fixture(route)[0], id=9, runner_id=42, runner_name="GitHub Actions 1",
+                         labels=["ubuntu-24.04"], runner_group_name="GitHub Actions", steps=[{}],
+                         started_at=restored.isoformat(), conclusion="success")]
+        raise AssertionError(route)
+
+    with tempfile.TemporaryDirectory() as directory:
+        state = Path(directory) / "state.json"
+        deliveries = []
+
+        def post(key, payload):
+            deliveries.append(payload)
+            return "accepted"
+
+        assert publish(state, NOW, gh_fixture, post) == 0
+
+        def public(route):
+            data = pickup(route)
+            if route.startswith("orgs/"):
+                return [dict(row, private=False) for row in data]
+            return data
+
+        assert publish(state, restored, public, post) == 0
+        assert len(deliveries) == 1, "a public pickup must leave the billing gate open"
+
+        def self_hosted(route):
+            data = pickup(route)
+            if "/jobs?" in route:
+                return [dict(job, runner_group_name="Default", labels=["self-hosted"]) for job in data]
+            return data
+
+        assert publish(state, restored, self_hosted, post) == 0
+        assert len(deliveries) == 1, "a private self-hosted pickup must leave the billing gate open"
+        assert publish(state, restored, pickup, post) == 0
+        assert len(deliveries) == 2, "private hosted pickup must emit a recovery snapshot"
+        billing = deliveries[-1]["incidents"]["refused:billing"]
+        assert not billing["blocked"]
+        assert {row["repo"] for row in billing["rerun"]} == {ORG + r for r in ("one", "two", "three")}
+        assert all(row["pickup"]["repo"] == ORG + "one" for row in billing["recovered"])
+        assert [row["cause"] for row in json.loads(state.read_text())["pending"].values()] == [
+            "no-runner:linux,self-hosted"
+        ]
+
+
+def test_expire_pending():
+    with tempfile.TemporaryDirectory() as directory:
+        state = Path(directory) / "state.json"
+        assert publish(state, NOW, gh_fixture, lambda *_: "accepted") == 0
+        deliveries = []
+
+        def post(key, payload):
+            deliveries.append(payload)
+            return "accepted"
+
+        assert publish(state, NOW + timedelta(days=8), gh_fixture, post) == 0
+        assert not json.loads(state.read_text())["pending"]
+        incidents = deliveries[0]["incidents"]
+        assert len(incidents["refused:billing"]["expired"]) == 3
+        assert not incidents["refused:billing"]["rerun"]
+        assert len(incidents["no-runner:linux,self-hosted"]["expired"]) == 1
+
+
+scenarios = {"busy": test_busy_repo, "billing": test_idle_billing_prs, "expiry": test_expire_pending}
+for scenario in sys.argv[1:] or scenarios:
+    scenarios[scenario]()
+
 print("runner incidents and hosted policy passed")
