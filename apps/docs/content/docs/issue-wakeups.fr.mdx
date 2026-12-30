@@ -209,6 +209,12 @@ Le serveur peut repérer les tâches **In progress** ou **Cheese Decision** que 
 - Une tâche toujours arrêtée ensuite, ou sans agent à lancer, reçoit le label **Stopped (auto)**. Les cartes du tableau et les lignes de liste l'affichent même quand les labels sont masqués. Il est retiré dès que la tâche avance de nouveau.
 - Une même tâche est réveillée au plus une fois par jour, et personne ne reçoit de notification.
 
+Quand `stopped_issue_check` est activé, une exécution terminée ou en échec qui ne peut plus être relancée automatiquement peut réveiller immédiatement l’assigné une seule fois si aucune suite n’est prévue.
+
+La reprise immédiate s’applique aux tâches `in_progress` et aux tâches `todo` dont l’agent actuellement assigné a déjà eu une exécution de travail terminée ou en échec. Une tâche `todo` reste en file d’attente si le travail n’a jamais commencé ou si l’agent a seulement répondu à des commentaires.
+
+Les exécutions actives, réveils armés, questions ouvertes, blocages et sous-tâches ouvertes empêchent la reprise. Une reprise ne se relance pas elle-même.
+
 ## Réveils et automatisations [#vs-autopilots]
 
 Une [automatisation](/autopilots) lance du travail nouveau, encore et encore, à partir d'un calendrier ou d'un webhook, et peut créer une tâche à chaque fois. Un réveil appartient à une tâche existante : il ramène un agent vers cette tâche après une heure ou un événement donnés, et se termine avec elle.
@@ -220,4 +226,4 @@ Une [automatisation](/autopilots) lance du travail nouveau, encore et encore, à
 - [Exécutions](/tasks) — voir les exécutions lancées par un réveil.
 - [Tâches](/issues) — sous-tâches et étapes.
 
-Au-delà de deux heures, la CLI conseille `--until-pr`, `--until-deployed` ou `--until-issue` pour attendre un fait enregistré, sans modifier la minuterie. Avec `stopped_issue_check` activé, une exécution terminée sans suite peut réveiller le responsable une fois. Les exécutions actives, réveils armés, questions ouvertes, blocages et sous-tâches ouvertes empêchent la reprise. Une reprise ne se relance pas elle-même.
+Au-delà de deux heures, la CLI conseille `--until-pr`, `--until-deployed` ou `--until-issue` pour attendre un fait enregistré, sans modifier la minuterie.
