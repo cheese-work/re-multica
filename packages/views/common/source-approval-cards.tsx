@@ -2,26 +2,31 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import { useAuthStore } from "@multica/core/auth";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { ConfigApprovalCard } from "./config-approval-card";
 
-export function SourceApprovalCards({ conversation, conversationId, sourceId, className }: {
+type Props = {
   conversation: "issue_id" | "chat_session_id";
   conversationId: string;
   sourceId: string;
   className?: string;
-}) {
-  const workspaceId = useCurrentWorkspace()?.id;
-  const userId = useAuthStore((state) => state.user?.id);
+};
+
+export function SourceApprovalCards(props: Props) {
+  const workspace = useCurrentWorkspace();
+  return workspace && <WorkspaceApprovalCards {...props} workspaceId={workspace.id} />;
+}
+
+function WorkspaceApprovalCards({ conversation, conversationId, sourceId, className, workspaceId }: Props & { workspaceId: string }) {
+  const { role, userId } = useCurrentMember(workspaceId);
   const { data } = useQuery({
     queryKey: ["configApprovals", workspaceId, conversation, conversationId, userId],
-    queryFn: () => api.configApprovals(workspaceId!, conversation, conversationId),
-    enabled: !!workspaceId && !!userId, gcTime: 0, retry: false,
+    queryFn: () => api.configApprovals(workspaceId, conversation, conversationId),
+    enabled: role === "owner" && !!userId, gcTime: 0, retry: false,
   });
-  const cards = data?.filter((card) => card.source_id === sourceId);
-  if (!workspaceId || !cards?.length) return null;
-  return <div className={className}>
+  const cards = role === "owner" && data?.filter((card) => card.source_id === sourceId);
+  return cards && cards.length ? <div className={className}>
     {cards.map(({ id }) => <ConfigApprovalCard key={id} workspaceId={workspaceId} proposalId={id} />)}
-  </div>;
+  </div> : null;
 }

@@ -23,8 +23,7 @@ function ProfilePreview({ data }: { data: Preview }) {
         <div className="text-caption font-medium">{t(($) => $.config_approval.description)}</div>
         <p className="mt-1 break-words whitespace-pre-wrap">{data.changes[side].description || t(($) => $.config_approval.no_description)}</p>
         <div className="mt-3 text-caption font-medium">{t(($) => $.config_approval.conversation_starters)}</div>
-        {!data.changes[side].conversation_starters.length && <p>{t(($) => $.config_approval.no_starters)}</p>}
-        <ol className="mt-1 list-decimal space-y-2 ps-5">
+        {data.changes[side].conversation_starters.length ? <ol className="mt-1 list-decimal space-y-2 ps-5">
           {data.changes[side].conversation_starters.map(({ label, prompt }, index) => (
             <li key={index} className="break-words">
               <span className="font-medium">{label}</span>
@@ -34,7 +33,7 @@ function ProfilePreview({ data }: { data: Preview }) {
               </details> : <p className="whitespace-pre-wrap">{prompt}</p>}
             </li>
           ))}
-        </ol>
+        </ol> : <p>{t(($) => $.config_approval.no_starters)}</p>}
       </section>
     ))}
   </div>;
@@ -61,7 +60,6 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.configApprovalReceipt>>>();
   const [copied, setCopied] = useState<boolean>();
   const data = query.data;
-
   async function decide(action: "apply" | "decline") {
     if (busy.current || !data?.operation || !data.can_decide) return;
     busy.current = true;
