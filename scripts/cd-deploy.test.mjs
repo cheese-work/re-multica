@@ -326,7 +326,7 @@ function history(largeHistory = false, appliedSQL = "create table y (id int); AL
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], pullErrors = [] } = {}) {
   const h = history(largeHistory, appliedSQL);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
@@ -359,7 +359,7 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
       // An exited container keeps its image digest, as podman reports it.
       return { status: 0, stdout: `${r.replace(/@.*/, ":sha-tag")}|${r.split("@")[1]}|${exited.includes(r.split("@")[1]) ? "exited" : "running"}\n` };
     }
-    if (args[0] === "pull" && unpullable.includes(args[1].split("@")[1])) return { status: 125, stdout: "", stderr: "unauthorized" };
+    if (args[0] === "pull" && args[1] === ref("web", "4") && pullErrors.length) return { status: 125, stdout: "", stderr: pullErrors.shift() };
     if (cmd === "/opt/e5/compose") {
       const y = readFileSync(args[1], "utf8");
       const want = { be: y.match(/backend:\n\s+image: (\S+)/)[1], fe: y.match(/frontend:\n\s+image: (\S+)/)[1] };
@@ -378,7 +378,7 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
   const logs = [];
-  const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: s => logs.push(s) };
+  const deps = { run, fetchImpl, sleep: async (ms) => host.onSleep(ms), log: s => logs.push(s) };
   const served = [];
   const rollbacks = [];
   const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, {
@@ -565,8 +565,32 @@ test("new migrations without a host backup command are refused before any pull",
   assert.equal(read().state, "clear");
 });
 
+test("cutover retries only the missing blob before arming E5", async () => {
+  const { h, host, go, read } = e5({ pullErrors: ["reading blob sha256:abc: fetching blob: blob unknown"] });
+  const pauses = [];
+  host.onSleep = (ms) => {
+    if (read().state === "clear" && read().sha === h.live) pauses.push(ms);
+  };
+  const backend = ref("backend", "3"), web = ref("web", "4");
+  assert.equal(await go({ sha: h.migrating, backend, web }), "deployed");
+  assert.deepEqual(pauses, [5000]);
+  assert.deepEqual(mutations(host).slice(0, 3), [backend, web, web].map(image => `/opt/e5/podman pull ${image}`));
+});
+
+test("network retries stop after three pulls and leave the live deployment clear", async () => {
+  const { h, host, go, read } = e5({ pullErrors: ["connection reset by peer", "i/o timeout", "unexpected EOF"] });
+  const pauses = [];
+  host.onSleep = (ms) => pauses.push(ms);
+  const before = read();
+  await assert.rejects(go({ sha: h.migrating, backend: ref("backend", "3"), web: ref("web", "4") }), /pull failed: unexpected EOF/);
+  assert.deepEqual(pauses, [5000, 10000]);
+  assert.deepEqual(read(), before);
+  assert.ok(mutations(host).every(c => c.includes(" pull ")));
+});
+
 test("an image that cannot be pulled leaves E5 and the baseline alone, so the next run can deploy", async () => {
-  const { h, host, go, read } = e5({ unpullable: [dg("4")] });
+  const { h, host, go, read } = e5({ pullErrors: ["unauthorized"] });
+  host.onSleep = () => assert.fail("authorization failure must not retry");
   await assert.rejects(go({ sha: h.migrating, backend: ref("backend", "3"), web: ref("web", "4") }), /pull failed: unauthorized/);
   assert.ok(!host.calls.some((c) => c.startsWith("/opt/e5/compose") || c === "/opt/e5/backup"));
   assert.deepEqual([read().state, read().sha], ["clear", h.live]);

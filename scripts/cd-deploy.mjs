@@ -490,7 +490,20 @@ export async function cutover(o, deps = {}) {
   if (o.dryRun) return "planned";
 
   // Pull before arming: a registry failure must neither suspend deployments nor start an outage.
-  for (const image of [target.backend, target.web]) exec(podman, ["pull", image]);
+  const authFailure = /unauthorized|forbidden|denied|authentication required|invalid credentials|\b(?:401|403)\b/i;
+  const transient = /blob unknown|connection (?:reset|refused|aborted)|timed? out|timeout|unexpected EOF|network is unreachable|no route to host|temporary failure in name resolution|context deadline exceeded|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i;
+  for (const image of [target.backend, target.web]) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        exec(podman, ["pull", image]);
+        break;
+      } catch (err) {
+        if (!(err instanceof GateError) || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) throw err;
+        log(`Retrying candidate pull after attempt ${attempt}`);
+        await sleep(attempt * 5000);
+      }
+    }
+  }
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
   const apply = async (t) => {
