@@ -36,6 +36,26 @@ const manual = (over = {}) => sched({ GITHUB_EVENT_NAME: "workflow_dispatch", DI
 
 // ---- authorize: who may deploy which commit ----
 
+test("a manual run can pin the workflow commit independently of the candidate", () => {
+  const env = manual({ WORKFLOW_SHA: sched().GITHUB_SHA, ADOPT: "true" });
+  assert.deepEqual(authorize(env), { sha: SHA, deploy: "true", notice: "" });
+  assert.throws(() => authorize({ ...env, GITHUB_SHA: SHA }), /workflow_sha .* does not match GITHUB_SHA/);
+  assert.throws(() => authorize({ ...env, WORKFLOW_SHA: env.WORKFLOW_SHA.slice(0, 7), ADOPT: "false" }), /workflow_sha must be a full lowercase commit SHA/);
+});
+
+test("manual adoption requires a workflow commit", () => {
+  for (const WORKFLOW_SHA of [undefined, ""]) {
+    assert.throws(() => authorize(manual({ ADOPT: "true", WORKFLOW_SHA })), /workflow_sha is required with adopt/);
+  }
+  assert.equal(authorize(manual({ ADOPT: "false", WORKFLOW_SHA: "" })).deploy, "true");
+});
+
+test("automated slots ignore manual workflow inputs", () => {
+  for (const GITHUB_EVENT_NAME of ["schedule", "workflow_run"]) {
+    assert.equal(authorize(sched({ GITHUB_EVENT_NAME, WORKFLOW_SHA: "short", ADOPT: "true" }), "owner").deploy, "true");
+  }
+});
+
 test("a scheduled run deploys the main commit an owner merged", () => {
   assert.deepEqual(authorize(sched(), "owner"), { sha: SHA, deploy: "true", notice: "" });
 });
@@ -804,6 +824,16 @@ test("a second job verifies E5 after the deploy job ended, even when that job fa
 });
 
 const job = (name) => workflow().split(`\n  ${name}:\n`)[1]?.split(/\n {2}(?=[a-z]+:\n)/)[0] ?? "";
+
+test("the workflow passes the workflow commit and adopt to each authorization step", { skip: workflowSkip }, () => {
+  assert.match(workflow(), /^ {6}workflow_sha:\n {8}description: .+\n {8}required: false\n {8}type: string$/m);
+  for (const name of ["authorize", "plan", "deploy", "verify"]) {
+    const step = job(name).split(/^ {6}- /m).find((step) => step.includes("run: node scripts/cd-deploy.mjs authorize"));
+    assert.ok(step, `${name} authorization step`);
+    assert.match(step, /^ {10}WORKFLOW_SHA: \$\{\{ inputs\.workflow_sha \}\}$/m, name);
+    assert.match(step, /^ {10}ADOPT: \$\{\{ inputs\.adopt \}\}$/m, name);
+  }
+});
 
 test("slots are off without the schedule variable, and planned before one build", { skip: workflowSkip }, () => {
   const wf = workflow();

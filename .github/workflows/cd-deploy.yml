@@ -35,6 +35,10 @@ on:
         description: Adopt the already-running qualified commit and digests as the E5 baseline.
         type: boolean
         default: false
+      workflow_sha:
+        description: Full commit of main this run must execute. Required with adopt.
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -74,6 +78,8 @@ jobs:
       - name: Check who may deploy which commit
         id: gate
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Owner approval needed
@@ -111,6 +117,8 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
@@ -164,6 +172,8 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
@@ -225,6 +235,8 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
