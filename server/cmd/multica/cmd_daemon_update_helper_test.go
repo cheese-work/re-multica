@@ -242,6 +242,34 @@ func TestUpdateHelperKeepsAnIncidentTheCollectorDropped(t *testing.T) {
 	}
 }
 
+// The URL of a webhook is its credential, and the helper prints this error to the journal.
+func TestPostIncidentKeepsTheCollectorURLOutOfErrors(t *testing.T) {
+	const secret = "/api/webhooks/autopilots/s3cr3t-token"
+	refuse := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }
+	hangUp := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	for name, handler := range map[string]http.HandlerFunc{"refused": refuse, "hung up": hangUp, "not listening": nil, "malformed": nil, "accepted": func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"status":"accepted"}`)
+	}} {
+		srv := httptest.NewServer(handler)
+		target := srv.URL + secret
+		if handler == nil {
+			srv.Close()
+		} else {
+			t.Cleanup(srv.Close)
+		}
+		if name == "malformed" {
+			target = "https://collector.test:port" + secret + "%zz"
+		}
+		err := postIncident(target)(context.Background(), updatetx.Incident{ID: "a", Result: "blocked"})
+		if (err == nil) != (name == "accepted") {
+			t.Errorf("%s: error = %v", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "webhooks") || strings.Contains(err.Error(), "zz")) {
+			t.Errorf("%s: the error shows the URL: %v", name, err)
+		}
+	}
+}
+
 func TestPostIncidentNeedsAcceptance(t *testing.T) {
 	for body, accepted := range map[string]bool{
 		"": true, "ok": true, `{}`: true, `{"status":"accepted"}`: true,

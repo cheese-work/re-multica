@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -163,18 +164,21 @@ func (c helperConfig) channel(current, server string) releasechannel.Config {
 
 // postIncident reports success only when the collector itself answers 2xx. A
 // Multica webhook also answers 200 to an event it drops, and says so in status.
-func postIncident(url string) func(context.Context, updatetx.Incident) error {
+func postIncident(target string) func(context.Context, updatetx.Incident) error {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, in updatetx.Incident) error {
 		body, _ := json.Marshal(in)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-		if err != nil {
-			return err
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+		if err != nil { // never quoted: the URL can be a credential, and errors reach the journal
+			return errors.New("collector_url is not a valid URL")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		res, err := client.Do(req)
+		if uerr := (*url.Error)(nil); errors.As(err, &uerr) {
+			err = uerr.Err // the cause without the URL
+		}
 		if err != nil {
-			return err
+			return fmt.Errorf("collector not reached: %w", err)
 		}
 		defer res.Body.Close()
 		const maxAnswer = 64 << 10
