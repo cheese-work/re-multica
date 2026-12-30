@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -167,6 +168,52 @@ func TestModelChecksGateSettings(t *testing.T) {
 	if err != nil || !config.Enabled || !config.Passed() || config.EnabledAt == nil {
 		t.Fatalf("enabled settings: %+v %v", config, err)
 	}
+
+	agentID := f.Agent(t, "Fixture agent", eligible)
+	issueID := f.Issue(t, "Fixture issue")
+	claim := time.Now().UTC().Truncate(time.Microsecond)
+	openRun := func(t *testing.T) error {
+		t.Helper()
+		task := f.Task(t, agentID, testutil.Cols{
+			"issue_id": issueID, "runtime_id": eligible, "status": "running", "dispatched_at": claim,
+		})
+		_, err := s.Open(ctx, ws, runtime, fixtureID(t, task), claim, f.WorkspaceID)
+		return err
+	}
+	for _, tc := range []struct {
+		status int
+		reason string
+	}{
+		{http.StatusTooManyRequests, "rate_limited"},
+		{http.StatusServiceUnavailable, "gateway_unreachable"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			reply.Store(nil)
+			if checks, err := s.Test(ctx, ws, f.WorkspaceID); err != nil || !checks.Passed() {
+				t.Fatalf("control retest: %+v %v", checks, err)
+			}
+			reply.Store(&struct {
+				status int
+				body   string
+			}{status: tc.status})
+			if checks, err := s.Test(ctx, ws, f.WorkspaceID); err != nil || checks.Sonnet != "passed" || checks.Opus != tc.reason {
+				t.Fatalf("transient retest: %+v %v", checks, err)
+			}
+			if err := openRun(t); err != nil {
+				t.Fatalf("transient retest blocked a new run: %v", err)
+			}
+		})
+	}
+	if err := s.Save(ctx, ws, runtime, f.WorkspaceID, Update{Credential: "fixture-unverified"}); err != nil {
+		t.Fatal(err)
+	}
+	if checks, err := s.Test(ctx, ws, f.WorkspaceID); err != nil || checks.Opus != "gateway_unreachable" {
+		t.Fatalf("transient test of replacement: %+v %v", checks, err)
+	}
+	if err := openRun(t); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("unverified replacement acquired a lease: %v", err)
+	}
+	reply.Store(nil)
 
 	var before, after []byte
 	f.QueryRow(t, "SELECT credential FROM model_connection WHERE workspace_id=$1", ws).Scan(&before)
