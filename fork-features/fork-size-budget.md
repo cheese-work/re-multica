@@ -50,4 +50,4 @@
 
 - **Cumulative model connections grant (RC-1153).** Approval `01a2c4b9-9702-7752-baf8-1524c16e1947` covers at most 480 net production lines across RC-1153 model connections PRs into `main`. Each PR stays within 300 changed production lines and uses a `feat(connections)` title ending in the issue key and merge method tag. Independent review checks that the change belongs to RC-1153.
 - Each PR using the grant adds an immutable `fork-features/size-exemptions/rc-1153-pr-<number>.json` with `approval`, measured `netLines`, new debt as `lines`, and `repayment`. Update the marker below to the PR number and include `RC-1153 grant used: N/480 net production lines` in the PR body. Reverts repay debt without restoring spend. Close the marker when RC-1153 is complete.
-- **Last RC-1153 grant PR:** none
+- **Last RC-1153 grant PR:** #586
