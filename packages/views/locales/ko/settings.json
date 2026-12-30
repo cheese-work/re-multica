@@ -1325,7 +1325,7 @@
   "tokens": {
     "title": "API 토큰",
     "description": "개인 액세스 토큰을 사용하면 CLI와 외부 연동이 내 계정으로 인증할 수 있습니다. multica login --token 으로 사용하거나 API 호출 시 Bearer 토큰으로 보낼 수 있습니다.",
-    "security_note": "토큰은 계정에 대한 전체 접근 권한을 부여하므로 비밀번호처럼 안전하게 보관하세요.",
+    "security_note": "API 토큰은 비밀번호처럼 안전하게 보관하세요.",
     "empty": "API 토큰이 없습니다.",
     "load_failed": "API 토큰을 불러오지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.",
     "name_placeholder": "토큰 이름(예: 내 CLI)",
@@ -1365,7 +1365,25 @@
       "done": "완료"
     },
     "purpose": "CLI 및 API 인증에 사용합니다.",
-    "usage_help": "사용 방법"
+    "usage_help": "사용 방법",
+    "workspace_limit": {
+      "count_other": "워크스페이스 제한이 없는 토큰 {{count}}개",
+      "unlimited": "워크스페이스 제한 없음",
+      "single_workspace": "한 워크스페이스로 제한됨",
+      "limit": "제한",
+      "limit_named": "{{name}} 제한",
+      "limit_all": "모두 제한",
+      "undo": "제한 해제",
+      "undo_named": "{{name}} 제한 해제",
+      "undo_all": "모든 제한 해제",
+      "limit_title": "토큰 접근을 제한할까요?",
+      "undo_title": "워크스페이스 제한을 해제할까요?",
+      "confirm_limit_other": "토큰 {{count}}개는 {{workspace}}에서만 사용할 수 있습니다.",
+      "confirm_undo_other": "{{workspace}}로 제한된 토큰 {{count}}개가 모든 워크스페이스에 다시 접근할 수 있습니다.",
+      "limited": "토큰 접근이 제한되었습니다",
+      "undone": "워크스페이스 제한이 해제되었습니다",
+      "failed": "토큰 접근을 업데이트하지 못했습니다"
+    }
   },
   "workspace": {
     "section_general": "워크스페이스 정보",
@@ -2887,6 +2905,29 @@
       "skill_labels": "스킬 라벨",
       "properties": "속성"
     }
+  },
+  "workspace_stop": {
+    "title": "새 실행과 커넥터 읽기 중지",
+    "off": "중지가 꺼져 있습니다",
+    "on": "중지가 켜져 있습니다",
+    "blocked": "새 실행과 커넥터 읽기가 차단됩니다. 이미 런타임으로 전송된 실행은 완료될 수 있습니다.",
+    "read_only": "워크스페이스 소유자와 관리자만 중지 설정을 변경할 수 있습니다.",
+    "turn_on": "중지 켜기",
+    "turn_off": "중지 끄기",
+    "confirm_on": "{{workspace}}에서 새 실행과 커넥터 읽기가 차단됩니다. 이미 런타임으로 전송된 실행은 완료될 수 있습니다.",
+    "confirm_off": "{{workspace}}에서 새 실행과 커넥터 읽기가 다시 허용됩니다. 다른 워크스페이스 제어는 계속 적용됩니다.",
+    "passkey": "패스키로 확인",
+    "verifying": "패스키 확인을 기다리는 중...",
+    "loading": "중지 상태 확인 중...",
+    "offline": "오프라인입니다. 다시 연결하여 중지 상태를 새로고침하세요.",
+    "load_failed": "중지 상태를 새로고침하지 못했습니다.",
+    "save_failed": "변경을 확인하지 못했습니다. 중지 상태를 새로고침한 후 다시 시도하세요.",
+    "passkey_required": "중지 설정을 변경하기 전에 계정 설정에 패스키를 추가하세요.",
+    "passkey_unavailable": "중지 설정을 변경하려면 패스키를 지원하는 브라우저를 사용하세요.",
+    "retry": "다시 시도",
+    "refresh": "상태 새로고침",
+    "ending": "완료를 기다리는 실행",
+    "empty": "볼 수 있는 실행 중 완료를 기다리는 항목이 없습니다."
   },
   "dispatch_pause": {
     "title": "에이전트 실행 일시중지",
