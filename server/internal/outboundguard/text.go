@@ -14,7 +14,7 @@ import (
 )
 
 // labelQualifier is what may stand between a credential label and its value.
-const labelQualifier = `(?:\s+(?:mới|của (?:bạn|anh|chị|em)|for [\w.@-]+))*`
+const labelQualifier = `(?:\s+(?:mới|wi-?fi|của (?:bạn|anh|chị|em)|for(?:\s+[\pL\pM\d_.@-]+){1,6}?|(?:was|has been) (?:changed|reset)))*`
 
 var (
 	githubReference = regexp.MustCompile(`\bgithub\.com/[^/\s<>]+/[^/\s<>]+/(?:pull|issues|commit)/[^/\s<>)\]]+`)
@@ -28,7 +28,7 @@ var (
 	credentialAssignment = regexp.MustCompile(`(?i)\b(?:(?:[a-z][\w-]*[_-])?(?:password|passwd|pwd|passcode|(?:api|access|private|signing|client|secret)[_ -]?key|(?:api|access|refresh|auth)[_ -]?token|token|(?:client|signing|webhook)[_ -]?secret|secret|session[_-]?id)|mật khẩu|mat khau|khóa api|khóa bí mật|mã bí mật|mã token)["']?` +
 		labelQualifier + `(\s*[:=]|\s+(?:is|to)\b\s*:?|\s+là[\s:])\s*(["'“‘]?)([^\s"'“”‘’]+)`)
 	// Judge prose in context: a status word after ":" is still a labelled value.
-	credentialProse     = regexp.MustCompile(`(?i)^(?:: at least\s+[0-9]+\s+characters?\b|to faster exports is\s|(?:to continue|to keep your account safe|is required|is expired|là bắt buộc)(?:[.!?](?:\s|$)|$))`)
+	credentialProse     = regexp.MustCompile(`(?i)^(?:: at least\s+[0-9]+\s+characters?\b|to faster exports is\s|(?:to continue|to keep your account safe|to regain access|to a new header|is (?:required|expired|incorrect|invalid|too short)|là bắt buộc)(?:[.!?](?:\s|$)|$))`)
 	cookieHeader        = regexp.MustCompile(`(?i)\b(?:set-)?cookie\s*:\s*[^\s=;]+=[^\s;]{6,}`)
 	authorizationHeader = regexp.MustCompile(`(?i)\b(?:proxy-)?authorization["']?\s*:\s*["']?(?:bearer|basic|token)\s+[a-z0-9+/_=.-]+`)
 	quotedPassword      = regexp.MustCompile(`(?i)\b(?:password|mật khẩu)[^.!?;"“'‘]{0,48}(?:\.\s*(?:enter|use)\s+)?["“'‘][^"”'’\s][^"”'’]*["”'’]`)

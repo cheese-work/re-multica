@@ -142,6 +142,7 @@ describe("AuthInitializer recovery", () => {
     renderInitializer({ api: makeApiWithConfigResponse({
       daemon_server_url: " https://api.example.com/// ",
       daemon_app_url: "https://app.example.com/",
+      support_email: "help@example.test",
     }) });
 
     await waitFor(() => {
@@ -149,6 +150,7 @@ describe("AuthInitializer recovery", () => {
     });
     const config = configStore.getState();
     expect(config.daemonSetupTarget).toBe("self_host");
+    expect(config.supportEmail).toBe("help@example.test");
     const commands = daemonCommands("11111111-1111-4111-8111-111111111111", {
       status: config.daemonConfigStatus,
       target: config.daemonSetupTarget,

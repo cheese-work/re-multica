@@ -485,10 +485,10 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 
 	if len(codes) > 0 {
 		slog.Info("two-step verification enabled", append(logger.RequestAttrs(r), "user_id", userID, "method", twoFactorMethodPasskey)...)
-		h.notifyTwoFactor(user, service.TwoFactorEnabled, 0)
+		h.notifyTwoFactor(r.Context(), user, service.TwoFactorEnabled, 0)
 	} else {
 		slog.Info("two-step verification passkey added", append(logger.RequestAttrs(r), "user_id", userID)...)
-		h.notifyTwoFactor(user, service.TwoFactorPasskeyAdded, 0)
+		h.notifyTwoFactor(r.Context(), user, service.TwoFactorPasskeyAdded, 0)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, PasskeyRegistrationResponse{Passkey: passkeyToResponse(row), RecoveryCodes: codes})
@@ -986,6 +986,6 @@ func (h *Handler) RemovePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("two-step verification passkey removed", append(logger.RequestAttrs(r), "user_id", userID)...)
-	h.notifyTwoFactor(user, service.TwoFactorPasskeyRemoved, 0)
+	h.notifyTwoFactor(r.Context(), user, service.TwoFactorPasskeyRemoved, 0)
 	h.writeTwoFactorStatus(w, r, user.ID)
 }
