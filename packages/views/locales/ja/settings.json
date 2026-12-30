@@ -2004,6 +2004,7 @@
     "change_role": "ロールを変更",
     "remove_action": "ワークスペースから削除",
     "cannot_demote_last_owner_title": "先に別のメンバーを owner に昇格させてください。ワークスペースには少なくとも 1 人の owner が必要です。",
+    "show_permissions": "メンバーとゲストにロールの権限を表示",
     "role_facts": {
       "open_any": "すべてのエージェントのシークレットを表示できます",
       "open_own": "自分のエージェントのシークレットのみ表示できます",

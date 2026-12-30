@@ -2023,6 +2023,7 @@
     "change_role": "Cambiar rol",
     "remove_action": "Eliminar del espacio de trabajo",
     "cannot_demote_last_owner_title": "Promueve a otro miembro a propietario primero: un espacio de trabajo debe conservar al menos un propietario.",
+    "show_permissions": "Mostrar los permisos de rol a miembros e invitados",
     "role_facts": {
       "open_any": "Puede abrir los secretos de cualquier agente",
       "open_own": "Solo puede abrir los secretos de sus propios agentes",

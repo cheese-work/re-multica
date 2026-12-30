@@ -2023,6 +2023,7 @@
     "change_role": "Change role",
     "remove_action": "Remove from workspace",
     "cannot_demote_last_owner_title": "Promote another member to owner first — a workspace must keep at least one owner.",
+    "show_permissions": "Show role permissions to members and guests",
     "role_facts": {
       "open_any": "Can open secrets on any agent",
       "open_own": "Can open secrets only on their own agents",

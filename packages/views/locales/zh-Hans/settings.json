@@ -2004,6 +2004,7 @@
     "change_role": "更改角色",
     "remove_action": "从工作区移除",
     "cannot_demote_last_owner_title": "请先把另一位成员升级为所有者——工作区必须至少保留一位所有者。",
+    "show_permissions": "向成员和访客显示角色权限",
     "role_facts": {
       "open_any": "可查看任何智能体的密钥",
       "open_own": "只能查看自己拥有的智能体的密钥",

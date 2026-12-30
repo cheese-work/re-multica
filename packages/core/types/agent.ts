@@ -769,6 +769,11 @@ export interface Agent {
  * gap as an empty prompt lets a save replace the real one.
  */
 export interface AgentDetail extends Agent {
+  env_access?: {
+    workspace_roles: string[];
+    can_reveal: boolean;
+    last_reveal: { actor_name: string; created_at: string; keys: string[] } | null;
+  };
   /** What this agent's owner wrote. For a system agent this holds only the
    *  workspace's own notes — the product half is `system_instructions`. */
   setup_redacted?: boolean;

@@ -2026,6 +2026,7 @@
     "change_role": "Changer de rôle",
     "remove_action": "Retirer de l'espace de travail",
     "cannot_demote_last_owner_title": "Promouvez d'abord un autre membre propriétaire — un espace de travail doit conserver au moins un propriétaire.",
+    "show_permissions": "Afficher les permissions des rôles aux membres et aux invités",
     "role_facts": {
       "open_any": "Peut ouvrir les secrets de tous les agents",
       "open_own": "Peut uniquement ouvrir les secrets de ses propres agents",

@@ -169,9 +169,10 @@ func (h *Handler) workspaceToResponse(w db.Workspace) WorkspaceResponse {
 	}
 }
 
-// guestWorkspaceSettings are the settings a guest's issue page reads to decide
+// guestWorkspaceSettings are the display settings a guest reads to decide
 // what to show; everything else in settings configures the workspace.
 var guestWorkspaceSettings = []string{
+	"show_member_permissions",
 	"github_enabled",
 	"github_pr_sidebar_enabled",
 	"github_auto_link_prs_enabled",

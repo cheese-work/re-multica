@@ -547,6 +547,7 @@ import {
   WorkspaceSubscriptionSummarySchema,
   BatchUpdateIssuesResponseSchema,
   UNCONFIRMED_BATCH_UPDATE,
+  AgentEnvAccessSchema,
   BatchUpdateAgentEnvResponseSchema,
   UNCONFIRMED_BATCH_AGENT_ENV,
   WorkspaceSubscriptionPricesSchema,
@@ -3108,7 +3109,9 @@ export class ApiClient {
   }
 
   async getAgent(id: string): Promise<AgentDetail> {
-    return this.fetch(`/api/agents/${id}`);
+    const agent = await this.fetch<AgentDetail>(`/api/agents/${id}`);
+    agent.env_access = parseWithFallback(agent.env_access, AgentEnvAccessSchema, undefined, { endpoint: "getAgent" });
+    return agent;
   }
 
   async suggestAgentAvatar(): Promise<string | null> {
