@@ -115,6 +115,8 @@ L'installation démarre automatiquement dès que la dernière tâche en cours se
 
 ## Distribution et statut en ligne
 
+Définissez `MULTICA_SANDBOX_REQUIRED=true` dans l’environnement du daemon pour accepter de nouvelles exécutions uniquement si le lanceur signale `on`. Cette option est désactivée par défaut. Sur un daemon de maintenance dédié, `MULTICA_SANDBOX_PURPOSE=host_maintenance` autorise un lanceur reconnu signalant `off`. Les lanceurs inconnus restent bloqués. Consultez le motif dans **Runtimes** et vérifiez la configuration avant l’activation.
+
 Une fois enregistré, un runtime maintient une connexion persistante. Lorsqu'une nouvelle exécution entre dans la file d'attente, le serveur prévient le daemon concerné ; le daemon interroge aussi le serveur périodiquement pour ne pas manquer une notification si la connexion tombe. Lorsqu'un runtime est en ligne et dispose de capacité libre, les exécutions démarrent généralement immédiatement.
 
 Par défaut, le daemon envoie un signal de présence toutes les 15 secondes par WebSocket. En l'absence d'accusé de réception, il regroupe les signaux des runtimes concernés dans des requêtes HTTP. Le serveur peut allonger l'intervalle entre les envois. Le serveur combine ces signaux et l'état de la connexion pour déterminer si un runtime est en ligne ; lorsqu'un daemon s'arrête de manière inattendue, le runtime est marqué hors ligne en 3 minutes environ au plus tard. Pendant les 5 premières minutes après la perte de contact, la page **Runtimes** l'affiche comme « Perdu récemment », puis comme « Hors ligne ».
