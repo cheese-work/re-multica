@@ -35,17 +35,12 @@ jobs:
       - name: Fetch upstream main
         run: git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
 
-      - name: Check fork size
+      - name: Report fork size
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          # Apply current policy even to branches carrying an older receipt-aware check.
-          git checkout origin/main -- scripts/check-fork-size.mjs
-          node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check fork entries
         env:
@@ -93,7 +88,7 @@ jobs:
           [ -f scripts/check-upstream-conflicts.mjs ] || git checkout origin/main -- scripts/check-upstream-conflicts.mjs
           node scripts/check-upstream-conflicts.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
 
-  weekly-fork-debt:
+  weekly-fork-size:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -104,6 +99,6 @@ jobs:
           persist-credentials: false
       - name: Fetch upstream main
         run: git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
-      - name: Report merged debt and repayment commitments
+      - name: Report fork size on main
         shell: bash
         run: node scripts/check-fork-size.mjs --base HEAD --head HEAD --main HEAD | tee -a "$GITHUB_STEP_SUMMARY"
