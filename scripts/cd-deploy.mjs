@@ -45,6 +45,10 @@ export function authorize(env, mergedBy = "") {
     if (attempt === "1" && ![...owners, ...list(env.DEPLOY_MERGERS)].includes(mergedBy)) notice = `${sha} was merged by ${mergedBy || "no pull request"}, not an owner. To deploy it, an allowed actor runs: gh run rerun ${env.GITHUB_RUN_ID} -R ${repo}`;
   } else if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
     sha = env.DISPATCH_SHA ?? "";
+    const workflowSha = env.WORKFLOW_SHA ?? "";
+    if (!workflowSha && env.ADOPT === "true") errors.push("workflow_sha is required with adopt");
+    if (workflowSha && !SHA.test(workflowSha)) errors.push("workflow_sha must be a full lowercase commit SHA");
+    else if (workflowSha && workflowSha !== env.GITHUB_SHA) errors.push(`workflow_sha ${workflowSha} does not match GITHUB_SHA ${env.GITHUB_SHA}`);
     for (const who of new Set([env.GITHUB_ACTOR, trigger])) if (!allowed.includes(who)) errors.push(`actor ${who} may not start or rerun a deployment`);
   } else {
     errors.push(`untrusted event ${env.GITHUB_EVENT_NAME}`);
