@@ -18,7 +18,7 @@ import (
 var scopeMergePath = regexp.MustCompile("^/?(?:api/v3/)?repos/([^/]+)/([^/]+)/pulls/[0-9]+/merge/?$")
 
 func checkGHAppScope(args []string, getenv func(string) string) error {
-	scope := ciguard.TaskAppScope(getenv, nil)
+	scope := ciguard.TaskAppScope(getenv)
 	if !scope.Enabled() {
 		return nil
 	}

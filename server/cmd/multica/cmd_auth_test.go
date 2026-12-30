@@ -34,6 +34,7 @@ func TestMain(m *testing.M) {
 		"MULTICA_TASK_CONFIG_ROOT",
 		"MULTICA_TASK_WORKSPACES_ROOT",
 		"MULTICA_AGENT_NAME",
+		agent.GHGuardDirEnv,
 		agent.TaskEnvFileEnv,
 		devEnvHomeEnv,
 		devEnvNameEnv,
