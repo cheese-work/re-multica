@@ -829,8 +829,8 @@ function RuntimeNameCell({
           ) : <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
           title={
             <span className="flex min-w-0 flex-col leading-4">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate">{title}</span>
+              <span className={cn("flex min-w-0 gap-x-2", row.daemon ? "flex-col @2xl:flex-row" : "items-center")}>
+                <span className={row.daemon ? "whitespace-normal @2xl:truncate" : "truncate"}>{title}</span>
                 <span className="truncate font-normal text-muted-foreground">{description}</span>
               </span>
               <SandboxReadings scope="machine" compact explainUnknown={!isDesktopShell()}

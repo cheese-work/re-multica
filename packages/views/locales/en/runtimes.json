@@ -2,7 +2,7 @@
   "sandbox": {
     "daemon_sandbox": "Sandbox",
     "daemon_maintenance": "Ngoài sandbox · SysAdminus",
-    "unknown_recovery": "No current sandbox report. Check the daemon and update it if needed.",
+    "unknown_recovery": "No current sandbox report. Check the daemon.",
     "offline_daemons": "{{count}} offline",
     "paused_daemons": "{{count}} paused",
     "show_daemons": "Show daemons for {{name}}",

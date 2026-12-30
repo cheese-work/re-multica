@@ -74,46 +74,48 @@ export function RuntimeOrderRow({
         <GripVertical className="size-4" />
       </button>
       <span className="w-4 shrink-0 text-caption text-muted-foreground tabular-nums">{position}</span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-4.5rem)]">
         <p className="truncate text-body">{title}</p>
         <p className="text-caption text-muted-foreground">
           {[daemonLabel ?? detail, entry.model, lockedReason].filter(Boolean).join(" · ")}
         </p>
         {runtime && <SandboxReadings scope="machine" compact explainUnknown entries={[{ runtime }]} />}
       </div>
-      {current && <Badge variant="secondary">{t(($) => $.runtime_order.in_use)}</Badge>}
-      {/* A new entry has no state until it is saved. */}
-      {entry.since && (
-        <Badge variant={entry.blocked ? "destructive" : "outline"}>
-          {entry.blocked
-            ? t(($) => $.runtime_order.blocked[entry.blocked as "offline"], {
-                defaultValue: t(($) => $.runtime_order.blocked_unknown),
-              })
-            : t(($) => $.runtime_order.ready)}
-        </Badge>
-      )}
-      <div className="flex shrink-0">
-        <IconButton label={t(($) => $.runtime_order.move_up, { name: actionName })} size="icon-sm"
-          disabled={disabled || !onMoveUp} onClick={onMoveUp}><ArrowUp /></IconButton>
-        <IconButton label={t(($) => $.runtime_order.move_down, { name: actionName })} size="icon-sm"
-          disabled={disabled || !onMoveDown} onClick={onMoveDown}><ArrowDown /></IconButton>
+      <div className="flex flex-wrap items-center gap-2 max-sm:basis-full max-sm:pl-10">
+        {current && <Badge variant="secondary">{t(($) => $.runtime_order.in_use)}</Badge>}
+        {/* A new entry has no state until it is saved. */}
+        {entry.since && (
+          <Badge variant={entry.blocked ? "destructive" : "outline"}>
+            {entry.blocked
+              ? t(($) => $.runtime_order.blocked[entry.blocked as "offline"], {
+                  defaultValue: t(($) => $.runtime_order.blocked_unknown),
+                })
+              : t(($) => $.runtime_order.ready)}
+          </Badge>
+        )}
+        <div className="flex shrink-0">
+          <IconButton label={t(($) => $.runtime_order.move_up, { name: actionName })} size="icon-sm"
+            disabled={disabled || !onMoveUp} onClick={onMoveUp}><ArrowUp /></IconButton>
+          <IconButton label={t(($) => $.runtime_order.move_down, { name: actionName })} size="icon-sm"
+            disabled={disabled || !onMoveDown} onClick={onMoveDown}><ArrowDown /></IconButton>
+        </div>
+        <IconButton
+          label={t(($) => $.runtime_order.settings_open, { name: actionName })}
+          size="icon-sm"
+          disabled={disabled}
+          onClick={onEdit}
+        >
+          <Settings2 />
+        </IconButton>
+        <IconButton
+          label={t(($) => $.runtime_order.remove, { name: actionName })}
+          size="icon-sm"
+          disabled={disabled || lockedReason !== null}
+          onClick={onRemove}
+        >
+          <Trash2 />
+        </IconButton>
       </div>
-      <IconButton
-        label={t(($) => $.runtime_order.settings_open, { name: actionName })}
-        size="icon-sm"
-        disabled={disabled}
-        onClick={onEdit}
-      >
-        <Settings2 />
-      </IconButton>
-      <IconButton
-        label={t(($) => $.runtime_order.remove, { name: actionName })}
-        size="icon-sm"
-        disabled={disabled || lockedReason !== null}
-        onClick={onRemove}
-      >
-        <Trash2 />
-      </IconButton>
     </div>
   );
 }
