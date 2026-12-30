@@ -132,6 +132,9 @@
     "toast_member_add_failed": "新增 {{name}} 失敗：{{error}}"
   },
   "create_project": {
+    "lookup_failed": "無法查看關聯專案。請檢查網路和工作區權限。",
+    "name_taken": "名稱已被使用。請開啟現有專案或變更名稱。",
+    "unfiled": "資料夾無法使用。請在專案清單中查找。",
     "title": "新建專案",
     "title_breadcrumb": "新建專案",
     "icon_tooltip": "選擇圖示",

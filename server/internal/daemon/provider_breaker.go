@@ -452,6 +452,15 @@ func (b *providerBreaker) runProbe(ctx context.Context, probe agent.CodexTurnPro
 // claimed together; each restricted scope gets its own claim capped at its
 // allowance, so a probe is exactly one task.
 func (d *Daemon) claimUnheld(ctx context.Context, runtimeIDs []string, maxTasks int, forceRecheck []string) (claimTasksResult, error) {
+	// Remove ineligible runtimes before breaker probes and all claim
+	// transports. Only the server can authorize a particular task.
+	if sandboxRequired() {
+		runtimeIDs = slices.DeleteFunc(slices.Clone(runtimeIDs), func(id string) bool { return d.runtimeSandboxReport(id).ClaimBlocked })
+		if len(runtimeIDs) == 0 {
+			return claimTasksResult{}, nil
+		}
+		forceRecheck = slices.DeleteFunc(slices.Clone(forceRecheck), func(id string) bool { return !slices.Contains(runtimeIDs, id) })
+	}
 	var free []string
 	restricted := map[string][]string{}
 	allowed := map[string]int{}

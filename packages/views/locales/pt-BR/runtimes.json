@@ -1,5 +1,6 @@
 {
   "sandbox": {
+    "blocked": "Sandbox obrigatório · Execuções bloqueadas",
     "daemon_sandbox": "Sandbox",
     "daemon_maintenance": "Fora da sandbox · SysAdminus",
     "unknown_recovery": "Sem relatório recente. Verifique a versão do daemon e a configuração da sandbox.",

@@ -115,6 +115,8 @@ multica daemon autostart disable
 
 ## 派发与在线状态
 
+在守护进程环境中设置 `MULTICA_SANDBOX_REQUIRED=true`，仅在启动器报告 `on` 时接受新运行。此选项默认关闭。在专用维护守护进程中设置 `MULTICA_SANDBOX_PURPOSE=host_maintenance`，可允许已识别的启动器报告 `off`。未知启动器仍会被阻止。请在**运行时**页面查看原因，并在启用前检查配置。
+
 运行时注册后保持连接。新运行入队时，服务器通知对应的守护进程；守护进程也会定期轮询，防止连接中断时漏掉通知。所以运行时在线、又有空闲容量时，运行通常立即开始。
 
 守护进程默认每 15 秒通过 WebSocket 发送一次心跳。收不到确认时，会改用 HTTP 批量发送受影响运行时的心跳，服务端可以延长发送间隔。服务端综合心跳与连接状态判断运行时是否在线；守护进程意外退出后，最迟约 3 分钟会被判为离线。**运行时**页面在失联的头 5 分钟里显示"最近失联"，之后显示"离线"。
@@ -235,6 +237,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | 找不到归属（目录缺少元数据，或服务器上已没有对应记录） | 目录 72 小时没有改动 |
 
 任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。如果 `MULTICA_GC_ARTIFACT_PATTERNS` 包含 `.pnpm-store`，守护进程也会清理运行目录根层级的同名缓存。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
+
+清理符合规则的缓存时，守护进程会保留嵌套的 Git 检出及其路径，并清理同层目录。它也会识别位于 `workdir/` 直属层级、Git 检出之外的任务前缀缓存名称，例如 `rc123-pnpm-store`。
 
 未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在项目本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
 

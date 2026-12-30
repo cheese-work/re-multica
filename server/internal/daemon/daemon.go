@@ -207,10 +207,6 @@ const (
 	// early, so a long interval cannot grow one row or one request without
 	// bound.
 	taskMessageFrameMaxBytes = 32 << 10
-	// taskMessageReportAttempts is how many flushes in a row may fail with a
-	// retryable error before their messages are dropped. Each flush carries
-	// everything the failed ones did, under the same idempotency keys.
-	taskMessageReportAttempts = 3
 )
 
 // clampTaskMessageFlushInterval bounds a server-set interval; a server that
@@ -573,6 +569,7 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	controlToken           string
 	cfg                    Config
 	client                 *Client
 	repoCache              repoCacheBackend
@@ -2386,6 +2383,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 	}
 	defer healthLn.Close()
+	if err := d.prepareControl(healthLn); err != nil {
+		return err
+	}
 	defer func() {
 		if d.warmPool != nil && !d.warmPool.Close() {
 			d.cleanupUnconfirmed.Store(true)
@@ -7022,8 +7022,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// zero-value Runtime carries an empty provider and the task dies several
 	// hundred lines later as `no agent configured for provider ""`, which reads
 	// like a misconfigured host and is not retried.
-	if !tracked {
-		d.logger.Warn("claimed task targets a runtime this daemon no longer hosts; failing it back for retry",
+	if !tracked || (sandboxRequired() && d.runtimeSandboxReport(task.RuntimeID).ClaimBlocked) {
+		d.logger.Warn("claimed runtime no longer available for this task; failing it back for retry",
 			"task", task.ID, "runtime_id", task.RuntimeID)
 		if err := d.reportTerminalTask(ctx, terminalTaskReport{
 			kind:          terminalTaskReportFail,
@@ -9776,6 +9776,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if !ok {
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
+	}
+
+	// Self-healing may have selected a different executable after the claim.
+	if sandboxRequired() && (usesCustomProfileCommand || sandboxObservation(readSandboxState(entry.Path, provider)).ClaimBlocked) {
+		return TaskResult{}, fmt.Errorf("sandbox required for %s", provider)
 	}
 
 	// Multica's own MCP servers (Connected Apps, plugin hooks) go only to a
@@ -12867,9 +12872,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		return backend
 	}
 
-	// drainFinished closes after the drain goroutine has flushed the last
-	// message batch, so the result hand-off below can wait for the transcript
-	// tail to be persisted.
+	// Cancellation stops collecting output but must still allow the tail to
+	// reach the server. Stop any remaining requests when this execution returns.
+	reportCtx, stopReporting := context.WithCancel(context.Background())
+	defer stopReporting()
 	drainFinished := make(chan struct{})
 	go func() {
 		defer close(drainFinished)
@@ -12950,7 +12956,6 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// them until done, and the final one waits for it to exit. So these
 		// need no lock.
 		flushInterval := taskMessageFlushInterval
-		failedFlushes := 0
 		flush := func() {
 			mu.Lock()
 			sealPendingLocked()
@@ -12961,33 +12966,15 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				return
 			}
 			for i := range toSend {
-				if toSend[i].IdempotencyKey == "" {
-					// UUIDv7, so the server's ids for these rows stay time
-					// ordered.
-					toSend[i].IdempotencyKey = uuid.Must(uuid.NewV7()).String()
-				}
+				// Generate time-ordered keys once, before the first attempt.
+				toSend[i].IdempotencyKey = uuid.Must(uuid.NewV7()).String()
 			}
 
-			sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			next, err := d.client.ReportTaskMessages(sendCtx, taskID, toSend, flushInterval)
-			cancel()
+			next, err := d.client.reportTranscriptBatch(reportCtx, taskID, toSend, flushInterval)
 			if err != nil {
-				failedFlushes++
-				if isTransientError(err) && failedFlushes < taskMessageReportAttempts {
-					// Put them back ahead of anything sealed since: their seqs
-					// are lower, and their keys keep a batch the server did
-					// commit from being stored twice.
-					mu.Lock()
-					batch = append(toSend, batch...)
-					mu.Unlock()
-					taskLog.Debug("failed to report task messages; retrying with the next flush", "error", err, "count", len(toSend))
-					return
-				}
-				failedFlushes = 0
 				taskLog.Warn("dropped task messages the server did not accept", "error", err, "count", len(toSend))
 				return
 			}
-			failedFlushes = 0
 			flushInterval = clampTaskMessageFlushInterval(next, flushInterval)
 			taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
 		}
@@ -13199,34 +13186,36 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// signalled that the transcript tail was persisted.
 		<-tickerDone
 		flush()
-		mu.Lock()
-		if len(batch) > 0 {
-			// The last flush failed with a retryable error and nothing
-			// follows it.
-			taskLog.Warn("dropped task messages the server did not accept before the run ended", "count", len(batch))
-		}
-		mu.Unlock()
 	}()
 
-	// waitForDrain blocks until the drain goroutine has flushed the transcript
-	// tail, so every terminal return below hands control back only after the
-	// task's reported messages are persisted — a consumer reading them at the
-	// terminal transition would otherwise see a transcript that is non-empty
-	// but truncated, indistinguishable from a complete one. Bounded so a
-	// backend that never closes its message channel cannot stall the terminal
-	// transition: after 10s the drain loop is cancelled and given a window
-	// wide enough for its worst-case exit — an in-flight tick flush plus the
-	// final one, each capped by the 5s ReportTaskMessages timeout and neither
-	// interruptible by the cancel (they post on context.Background()).
+	// Normally allow 10s for the backend to close, then bound the remaining
+	// retries and final flush. Shutdown can interrupt either wait. Reserve
+	// most of the daemon's 30s cleanup window for terminal reporting, while
+	// still giving the transcript one request timeout to reach the server.
 	waitForDrain := func() {
-		select {
-		case <-drainFinished:
-		case <-time.After(10 * time.Second):
-			drainCancel()
+		shutdown := d.daemonLifecycleCtx().Done()
+		collect := time.After(10 * time.Second)
+		var deadline <-chan time.Time
+		for {
 			select {
 			case <-drainFinished:
-			case <-time.After(12 * time.Second):
+				return
+			case <-collect:
+				drainCancel()
+				collect = nil
+				deadline = time.After(transcriptRetryBudget + transcriptAttemptTimeout)
+			case <-shutdown:
+				drainCancel()
+				select {
+				case <-drainFinished:
+				case <-time.After(transcriptAttemptTimeout):
+					stopReporting()
+					taskLog.Warn("transcript drain timed out during daemon shutdown")
+				}
+				return
+			case <-deadline:
 				taskLog.Warn("transcript drain did not stop after cancel; completing anyway")
+				return
 			}
 		}
 	}

@@ -95,12 +95,14 @@ Les déploiements auto-hébergés doivent définir `FRONTEND_ORIGIN`. Sans cette
 
 ## E-mail et connexion
 
+Définissez `MULTICA_SUPPORT_EMAIL` pour afficher une adresse publique d’assistance dans les e-mails et les paramètres du compte. Si vous laissez cette variable vide, les utilisateurs sont invités à contacter le propriétaire de leur espace de travail.
+
 ### Resend
 
 | Variable | Valeur par défaut | Description |
 |---|---|---|
 | `RESEND_API_KEY` | vide | Sa définition active Resend |
-| `RESEND_FROM_EMAIL` | `noreply@multica.ai` | Adresse de l'expéditeur ; doit appartenir à un domaine vérifié |
+| `RESEND_FROM_EMAIL` | — | Adresse de l'expéditeur ; doit appartenir à un domaine vérifié |
 
 ### SMTP
 

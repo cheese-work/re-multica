@@ -747,6 +747,8 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  WorkspaceStopSchema,
+  type WorkspaceStopStatus,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
@@ -1192,6 +1194,8 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
     clearTimeout(timer);
   }
 }
+
+type WorkspaceStopIntent = { stopped: boolean; revision: number };
 
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
@@ -1786,6 +1790,21 @@ export class ApiClient {
 
   async issueCliToken(): Promise<{ token: string }> {
     return this.fetch("/api/cli-token", { method: "POST" });
+  }
+
+  async inspectEnrollment(workspaceId: string, request_id: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/cli-login-code/enrollment/inspect`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id }),
+    });
+    return z.object({ host_label: z.string().trim().min(1), match_code: z.string().regex(/^[A-Z2-7]{8}$/) }).parse(raw);
+  }
+
+  async decideEnrollment(workspaceId: string, request_id: string, match_code: string, decision: "approved" | "denied") {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/cli-login-code/enrollment/decide`, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id, match_code, decision }),
+    });
+    return z.object({ status: z.literal(decision) }).parse(raw).status;
   }
 
   /**
@@ -4903,6 +4922,32 @@ export class ApiClient {
     });
   }
 
+  async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop`, { signal });
+    return parseWithFallback<WorkspaceStopStatus | null>(raw, WorkspaceStopSchema, null, {
+      endpoint: "GET /api/workspaces/{id}/stop",
+    });
+  }
+
+  async beginWorkspaceStop(id: string, intent: WorkspaceStopIntent): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify(intent),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  async confirmWorkspaceStop(
+    id: string,
+    intent: WorkspaceStopIntent,
+    proof: Extract<TwoFactorVerification, { method: "passkey" }>,
+  ): Promise<WorkspaceStopIntent> {
+    return this.fetch(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ ...intent, proof }),
+    });
+  }
+
   async listPluginInstallations(workspaceId: string): Promise<PluginInstallationListResponse> {
     let raw: unknown;
     try {
@@ -5510,6 +5555,13 @@ export class ApiClient {
     return this.fetch("/api/tokens", {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  }
+
+  async changePersonalAccessTokenWorkspaceLimit(workspaceId: string, tokenIds: string[], undo: boolean): Promise<void> {
+    await this.fetch("/api/tokens/workspace-limit", {
+      method: "POST",
+      body: JSON.stringify({ workspace_id: workspaceId, token_ids: tokenIds, undo }),
     });
   }
 
@@ -6205,8 +6257,17 @@ export class ApiClient {
     });
   }
 
-  async createProject(data: CreateProjectRequest): Promise<Project> {
-    const raw = await this.fetch<unknown>("/api/projects", {
+  async repositoryProjects(url: string, workspace: WorkspaceScope) {
+    const endpoint = "/api/projects/from-repo";
+    const schema = z.array(z.object({ id: z.string(), title: z.string(), repo: z.string(), linked: z.boolean() }));
+    const raw = await this.fetch<unknown>(endpoint + "?repo=" + encodeURIComponent(url), { headers: workspaceHeader(workspace) });
+    const rows = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!rows) throw new Error("Cannot resolve repository projects");
+    return rows;
+  }
+
+  async createProject({ from_repository, ...data }: CreateProjectRequest): Promise<Project> {
+    const raw = await this.fetch<unknown>(from_repository ? "/api/projects/from-repo" : "/api/projects", {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -6244,6 +6305,20 @@ export class ApiClient {
   async restoreProject(id: string): Promise<Project> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/restore`, { method: "POST" });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/restore" });
+  }
+
+  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map`, { headers: workspaceHeader(wsId), signal });
+    const base = z.object({ id: z.string().min(1), project_id: z.literal(id), workspace_id: z.literal(wsId), label: z.string().nullish() });
+    const schema = z.object({
+      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: z.null(), name: z.string(),
+      people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["person", "agent"]).default("person") })),
+      sources: z.array(z.discriminatedUnion("resource_type", [
+        base.extend({ resource_type: z.literal("github_repo"), resource_ref: z.object({ url: z.string().min(1) }) }),
+        base.extend({ resource_type: z.literal("local_directory"), resource_ref: z.object({ local_path: z.string().min(1), label: z.string().optional() }) }),
+      ])),
+    });
+    return parseWithFallback<z.infer<typeof schema> | null>(raw, schema.nullable().catch(null), null, { endpoint: "GET /api/projects/:id/access-map" });
   }
 
   async getProjectMembers(id: string): Promise<ListProjectMembersResponse> {
