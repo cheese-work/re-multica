@@ -444,6 +444,22 @@ func TestDifficultyRoutingResumeStepPreset(t *testing.T) {
 			if next.Agent.Model != tc.model || next.CodexDifficultyRouting != tc.preserve {
 				t.Fatalf("model=%q preserve=%t, want %q/%t", next.Agent.Model, next.CodexDifficultyRouting, tc.model, tc.preserve)
 			}
+			if tc.preserve {
+				id, _ := util.ParseUUID(next.ID)
+				queued, err := testHandler.Queries.GetAgentTask(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := testHandler.recordDifficultyUsage(t.Context(), queued, nil, true); err != nil {
+					t.Fatal(err)
+				}
+				var reason, fallback string
+				dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'reason', context->'difficulty_routing'->>'fallback_model'
+					FROM agent_task_queue WHERE id=$1`, next.ID).Scan(&reason, &fallback)
+				if reason != "session_model_rejected" || fallback != tc.model {
+					t.Fatalf("resume fallback: reason=%q model=%q", reason, fallback)
+				}
+			}
 		})
 	}
 }

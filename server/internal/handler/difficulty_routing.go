@@ -272,7 +272,10 @@ func (h *Handler) recordDifficultyUsage(ctx context.Context, task db.AgentTaskQu
 		return nil
 	}
 	patch := map[string]any{}
-	if fellBack && routing.Fallback != "" {
+	if fellBack && routing.PreserveSession {
+		patch["fallback_model"] = routing.Actual
+		patch["reason"] = "session_model_rejected"
+	} else if fellBack && routing.Fallback != "" {
 		routing.Actual = routing.Fallback
 		patch["actual_model"] = routing.Actual
 		patch["applied"] = false

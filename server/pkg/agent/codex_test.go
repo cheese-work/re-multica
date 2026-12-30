@@ -1234,8 +1234,11 @@ func TestCodexResultUsageMapUsesSessionModelForDefaultAgent(t *testing.T) {
 		CacheReadTokens:  1000,
 		CacheWriteTokens: 7,
 	}
-	got := codexResultUsageMap(startTime, taskHome, threadID, false, "", jsonRPCUsage)
+	got := codexResultUsageMap(startTime, taskHome, threadID, false, "", jsonRPCUsage, false)
 	want := map[string]TokenUsage{"gpt-5.6-sol": jsonRPCUsage}
+	if routed := codexResultUsageMap(startTime, taskHome, threadID, false, "gpt-6.3-astra", jsonRPCUsage, true); !reflect.DeepEqual(routed, want) {
+		t.Fatalf("routed usage = %#v, want observed rollout model %#v", routed, want)
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("usage map = %#v, want session model with unchanged JSON-RPC usage %#v", got, want)
 	}
@@ -8231,11 +8234,13 @@ func TestCodexExecuteRoutedModelFallback(t *testing.T) {
 		t.Skip("shell-script fixture is POSIX-only")
 	}
 	for _, tt := range []struct {
-		name, rejection string
-		fallback        bool
+		name, rejection, resume string
+		fallback                bool
 	}{
-		{"model unavailable", "model gpt-6.3-astra not found", true},
-		{"provider policy refusal", "cyber_policy: request blocked by policy", false},
+		{"model unavailable", "model gpt-6.3-astra not found", "", true},
+		{"resumed model unavailable", "model gpt-6.3-astra not found", "sol-thread", true},
+		{"resumed policy refusal", "code=cyber_policy request blocked by policy", "sol-thread", false},
+		{"provider policy refusal", "code=cyber_policy request blocked by policy", "", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeFakeCodexAppServer(t, `
@@ -8243,26 +8248,39 @@ read -r line
 echo '{"jsonrpc":"2.0","id":1,"result":{}}'
 read -r line
 read -r line
+if [ -n "`+tt.resume+`" ]; then
+  case "$line" in
+    *thread/resume*sol-thread*) ;;
+    *) exit 1 ;;
+  esac
+fi
 case "$line" in
-  *gpt-6.3-astra*)
-    echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"`+tt.rejection+`"}}'
-    ;;
   *gpt-6.2-sol*)
     echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"sol-thread"}}}'
     read -r line
     echo '{"jsonrpc":"2.0","id":3,"result":{}}'
     echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"sol-thread","turn":{"id":"sol-turn"}}}'
+    echo '{"jsonrpc":"2.0","method":"thread/tokenUsage/updated","params":{"threadId":"sol-thread","turnId":"sol-turn","tokenUsage":{"total":{"inputTokens":42},"last":{"inputTokens":42}}}}'
     echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"sol-thread","item":{"type":"agentMessage","id":"msg-1","text":"Ran on Sol"}}}'
     echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"sol-thread","turn":{"id":"sol-turn","status":"completed"}}}'
     ;;
+  *)
+    echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"`+tt.rejection+`"}}'
+    ;;
 esac
 `)
-			result, _ := executeFakeCodexCollectingMessages(t, path, ExecOptions{
-				Model: "gpt-6.3-astra", RoutedModelFallback: "gpt-6.2-sol", Timeout: 10 * time.Second,
-			}, 12*time.Second)
+			opts := ExecOptions{Model: "gpt-6.3-astra", RoutedModelFallback: "gpt-6.2-sol",
+				CodexDifficultyRouting: true, ResumeSessionID: tt.resume, Timeout: 10 * time.Second}
+			if tt.resume != "" {
+				opts.Model, opts.RoutedModelFallback = "gpt-6.2-sol", ""
+			}
+			result, _ := executeFakeCodexCollectingMessages(t, path, opts, 12*time.Second)
 			if tt.fallback {
 				if !result.RoutedModelFellBack || result.Status != "completed" || result.SessionID != "sol-thread" {
 					t.Fatalf("expected completed fallback to Sol: %+v", result)
+				}
+				if result.Usage["gpt-6.2-sol"].InputTokens != 42 {
+					t.Fatalf("missing rollout should retain Sol pricing: %+v", result.Usage)
 				}
 			} else if result.RoutedModelFellBack || result.Status != "failed" {
 				t.Fatalf("provider policy refusal must be terminal: %+v", result)

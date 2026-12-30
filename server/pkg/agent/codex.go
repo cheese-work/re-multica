@@ -1095,12 +1095,13 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		defer close(resCh)
 		session := firstSession
 		attemptOpts := opts
+		fellBack := false
 		for attempt := 1; attempt <= 2; attempt++ {
 			if attempt > 1 {
 				var err error
 				session, err = b.executeOnce(ctx, prompt, attemptOpts, attempt)
 				if err != nil {
-					resCh <- Result{Status: "failed", Error: err.Error(), RoutedModelFellBack: attemptOpts.Model != opts.Model}
+					resCh <- Result{Status: "failed", Error: err.Error(), RoutedModelFellBack: fellBack}
 					return
 				}
 				sessionMu.Lock()
@@ -1147,12 +1148,18 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				resCh <- Result{Status: "failed", Error: "codex attempt closed without result"}
 				return
 			}
-			result.RoutedModelFellBack = attemptOpts.Model != opts.Model
+			result.RoutedModelFellBack = fellBack
 			retryReason := ""
 			switch {
 			case holdingPins && opts.ResumeSessionID == "" && opts.RoutedModelFallback != "" && result.codexModelRejectedBeforeWork:
 				retryReason = "routed_model_unavailable"
 				attemptOpts.Model = opts.RoutedModelFallback
+				fellBack = true
+			case holdingPins && opts.ResumeSessionID != "" && opts.CodexDifficultyRouting && opts.Model != "" && result.codexModelRejectedBeforeWork:
+				// Override the unavailable persisted model on the same thread.
+				retryReason = "session_model_unavailable"
+				attemptOpts.CodexDifficultyRouting = false
+				fellBack = true
 			case result.codexInitializeRetrySafe:
 				retryReason = "initialize"
 			case result.codexStartupRefreshRetrySafe:
@@ -2087,13 +2094,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// Scan the per-task session JSONL for either missing value. Session usage
 		// is only a fallback, so it must never replace a JSON-RPC usage sample.
 		taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
-		usageModel := opts.Model
-		if opts.CodexDifficultyRouting {
-			// The rollout records the model used for this turn. A requested
-			// model alone can't verify a route or detect a provider fallback.
-			usageModel = ""
-		}
-		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, usageModel, u)
+		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u, opts.CodexDifficultyRouting)
 		var quotaRefusedModel string
 		if attempt == 1 && finalStatus == "failed" && len(usageMap) == 0 && finalOutput == "" && c.quotaRefusedBeforeWork.Load() {
 			quotaRefusedModel = opts.Model
@@ -2267,7 +2268,7 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 			}
 			logger.Warn("codex thread/resume returned no thread ID; falling back to thread/start", "prior_thread_id", priorThreadID)
 		} else {
-			if taskfailure.ProviderCyberRefusal(err.Error()) {
+			if taskfailure.ProviderCyberRefusal(err.Error()) || (opts.CodexDifficultyRouting && codexModelUnavailable(err.Error())) {
 				return "", false, fmt.Errorf("codex thread/resume failed: %w", err)
 			}
 			if isCodexTransportError(err) {
@@ -4975,20 +4976,19 @@ func scanCodexSessionUsage(startTime time.Time, codexHome, threadID string, resu
 
 // codexResultUsageMap resolves a Codex result's model and usage without trading
 // one provider signal for another. JSON-RPC usage is authoritative when present;
-// the session log fills only a missing model. Session usage is used only when the
-// JSON-RPC path reported no tokens. A default-model run therefore remains
-// attributable instead of being stored as "unknown".
-func codexResultUsageMap(startTime time.Time, codexHome, threadID string, resumed bool, model string, usage TokenUsage) map[string]TokenUsage {
+// routed runs prefer the observed model but retain launch pricing if missing.
+// Session usage is used only when JSON-RPC reported no tokens.
+func codexResultUsageMap(startTime time.Time, codexHome, threadID string, resumed bool, model string, usage TokenUsage, preferRollout bool) map[string]TokenUsage {
 	usageEmpty := usage.InputTokens == 0 && usage.OutputTokens == 0 &&
 		usage.CacheReadTokens == 0 && usage.CacheWriteTokens == 0
 	var scanned *codexSessionUsage
-	if usageEmpty || model == "" {
+	if usageEmpty || model == "" || preferRollout {
 		scanned = scanCodexSessionUsage(startTime, codexHome, threadID, resumed)
 	}
 	if usageEmpty && scanned != nil {
 		usage = scanned.usage
 	}
-	if model == "" && scanned != nil {
+	if (model == "" || preferRollout) && scanned != nil && scanned.model != "" {
 		model = scanned.model
 	}
 	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.CacheReadTokens == 0 && usage.CacheWriteTokens == 0 {
