@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PersonalAccessToken } from "@multica/core/types";
@@ -8,6 +8,7 @@ const apiMock = vi.hoisted(() => ({
   listPersonalAccessTokens: vi.fn(),
   createPersonalAccessToken: vi.fn(),
   revokePersonalAccessToken: vi.fn(),
+  changePersonalAccessTokenWorkspaceLimit: vi.fn(),
 }));
 const copyTextMock = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => ({
@@ -173,4 +174,44 @@ describe("TokensTab inline creation & convergence flow", () => {
     expect(await screen.findByText("Existing CLI")).toBeInTheDocument();
     expect(screen.queryByText("Claude Code · Acme")).not.toBeInTheDocument();
   });
+});
+
+it("confirms the exact workspace and includes unlimited MCP-only tokens in limit and undo", async () => {
+  const user = userEvent.setup();
+  const workspace = { id: "ws-a", name: "Engineering" };
+  const mcp: PersonalAccessToken = { ...EXISTING_TOKEN, id: "mcp", name: "MCP automation", scopes: ["mcp:read"] };
+  const other = { ...EXISTING_TOKEN, id: "other", name: "Already limited", workspace_id: "ws-b" };
+  const initial = [EXISTING_TOKEN, mcp, other];
+  apiMock.listPersonalAccessTokens
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce([
+      ...[EXISTING_TOKEN, mcp].map((token) => ({ ...token, workspace_id: workspace.id, workspace_limit_undoable: true })),
+      other,
+    ])
+    .mockResolvedValue(initial);
+  apiMock.changePersonalAccessTokenWorkspaceLimit.mockResolvedValue(undefined);
+  renderWithI18n(<TokensTab workspace={workspace} />);
+
+  expect(await screen.findByText("2 tokens without a workspace limit")).toBeInTheDocument();
+  expect(screen.getByText(mcp.name)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Revoke MCP automation" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Limit MCP automation" }));
+  let dialog = screen.getByRole("alertdialog");
+  expect(within(dialog).getByText("1 token will only work in Engineering.")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(apiMock.changePersonalAccessTokenWorkspaceLimit).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "Limit all" }));
+  dialog = screen.getByRole("alertdialog");
+  expect(within(dialog).getByText("2 tokens will only work in Engineering.")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Limit" }));
+  expect(apiMock.changePersonalAccessTokenWorkspaceLimit).toHaveBeenLastCalledWith(workspace.id, [EXISTING_TOKEN.id, mcp.id], false);
+  expect(await screen.findByText("0 tokens without a workspace limit")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Undo all limits" }));
+  dialog = screen.getByRole("alertdialog");
+  expect(within(dialog).getByText("2 tokens limited to Engineering will regain access to all your workspaces.")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Undo limit" }));
+  expect(apiMock.changePersonalAccessTokenWorkspaceLimit).toHaveBeenLastCalledWith(workspace.id, [EXISTING_TOKEN.id, mcp.id], true);
 });

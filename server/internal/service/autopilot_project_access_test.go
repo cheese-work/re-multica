@@ -3,8 +3,11 @@ package service
 import (
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // An autopilot bound to a private project (MUL-8472) must not run for a human
@@ -52,6 +55,14 @@ func TestAutopilotDispatch_PrivateProjectNeedsTheRunsHuman(t *testing.T) {
 			run = fx.dispatch(t, autopilotID, triggerID)
 			if run.Status == "skipped" {
 				t.Fatalf("dispatch refused (%q) for a project member", run.FailureReason.String)
+			}
+
+			var room, human pgtype.UUID
+			fx.QueryRow(t, `SELECT run_project_id, first_human_id FROM agent_task_queue
+				WHERE agent_id = $1 AND (autopilot_run_id = $2 OR issue_id = $3)`,
+				agentID, run.ID, run.IssueID).Scan(&room, &human)
+			if util.UUIDToString(room) != projectID || util.UUIDToString(human) != triggerOwnerB {
+				t.Fatalf("project/human = %s/%s, want %s/%s", util.UUIDToString(room), util.UUIDToString(human), projectID, triggerOwnerB)
 			}
 		})
 	}

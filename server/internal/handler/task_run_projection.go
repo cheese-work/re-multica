@@ -71,16 +71,19 @@ func taskTranscriptReaders(rawRoles []byte) map[string]bool {
 
 func (a taskRunAccess) projectRuns(runs []AgentTaskResponse) {
 	for i := range runs {
-		run := &runs[i]
-		if !a.detail {
-			run.TriggerSummary = nil
-			run.HandoffNote = ""
-			run.WakeupJoined = ""
-		}
-		if !a.output {
-			run.Result = nil
-			run.Error = nil
-			run.FailureReason = ""
-		}
+		a.projectRun(&runs[i])
+	}
+}
+
+func (a taskRunAccess) projectRun(run *AgentTaskResponse) {
+	if !a.detail {
+		run.TriggerSummary = nil
+		run.HandoffNote = ""
+		run.WakeupJoined = ""
+	}
+	if !a.output {
+		run.Result = nil
+		run.Error = nil
+		run.FailureReason = ""
 	}
 }

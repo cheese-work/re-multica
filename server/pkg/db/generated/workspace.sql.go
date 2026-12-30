@@ -55,6 +55,53 @@ func (q *Queries) AppendApprovedWorkspaceRepo(ctx context.Context, arg AppendApp
 	return i, err
 }
 
+const applyApprovedWorkspaceSettings = `-- name: ApplyApprovedWorkspaceSettings :one
+UPDATE workspace
+SET context = COALESCE($1::text, context),
+    settings = COALESCE($2::jsonb, settings),
+    updated_at = clock_timestamp()
+WHERE id = $3
+RETURNING workspace.id, workspace.name, workspace.slug, workspace.description, workspace.settings, workspace.created_at, workspace.updated_at, workspace.context, workspace.repos, workspace.issue_prefix, workspace.issue_counter, workspace.avatar_url, workspace.attribution_fail_closed, workspace.deletion_pending_at, workspace.stopped, workspace.stop_revision,
+    (($1::text IS NULL OR context IS NOT DISTINCT FROM $1::text)
+     AND ($2::jsonb IS NULL OR settings = $2::jsonb))::bool AS verified
+`
+
+type ApplyApprovedWorkspaceSettingsParams struct {
+	Context  pgtype.Text `json:"context"`
+	Settings []byte      `json:"settings"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+type ApplyApprovedWorkspaceSettingsRow struct {
+	Workspace Workspace `json:"workspace"`
+	Verified  bool      `json:"verified"`
+}
+
+func (q *Queries) ApplyApprovedWorkspaceSettings(ctx context.Context, arg ApplyApprovedWorkspaceSettingsParams) (ApplyApprovedWorkspaceSettingsRow, error) {
+	row := q.db.QueryRow(ctx, applyApprovedWorkspaceSettings, arg.Context, arg.Settings, arg.ID)
+	var i ApplyApprovedWorkspaceSettingsRow
+	err := row.Scan(
+		&i.Workspace.ID,
+		&i.Workspace.Name,
+		&i.Workspace.Slug,
+		&i.Workspace.Description,
+		&i.Workspace.Settings,
+		&i.Workspace.CreatedAt,
+		&i.Workspace.UpdatedAt,
+		&i.Workspace.Context,
+		&i.Workspace.Repos,
+		&i.Workspace.IssuePrefix,
+		&i.Workspace.IssueCounter,
+		&i.Workspace.AvatarUrl,
+		&i.Workspace.AttributionFailClosed,
+		&i.Workspace.DeletionPendingAt,
+		&i.Workspace.Stopped,
+		&i.Workspace.StopRevision,
+		&i.Verified,
+	)
+	return i, err
+}
+
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspace (name, slug, description, context, issue_prefix)
 VALUES ($1, $2, $3, $4, $5)

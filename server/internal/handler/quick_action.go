@@ -796,6 +796,7 @@ func (h *Handler) validateQuickActionBinding(w http.ResponseWriter, r *http.Requ
 // clients build drafts from the catalog; shared fixtures keep that text aligned
 // with buildQuickActionBody. Invocation permission is checked again on send.
 func (h *Handler) RenderQuickAction(w http.ResponseWriter, r *http.Request) {
+	r = withRunRoomReadOnly(r)
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return

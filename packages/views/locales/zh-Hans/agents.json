@@ -436,6 +436,7 @@
     "runtime_search_placeholder": "搜索机器...",
     "runtime_no_results": "没有匹配的机器",
     "runtime_group_online": "{{online}}/{{total}} 在线",
+    "host_runtime_group_online": "{{online}}/{{total}} 个运行时在线",
     "duplicate_copy_suffix": "（副本）",
     "squad_join_failed_toast": "智能体\"{{name}}\"已创建，但加入小队失败：{{error}}。你可以在\"成员\"标签页中手动添加。",
     "instructions": {
@@ -526,6 +527,12 @@
       "not_revealed_title_other": "已配置 {{count}} 个变量",
       "not_revealed_empty": "尚未配置环境变量。",
       "not_revealed_hint": "在解锁前所有值保持隐藏。每次解锁与编辑都会写入工作区审计日志。",
+      "reveal_rule_admins": "工作区所有者、管理员及此智能体的所有者可以查看变量值。",
+      "reveal_rule_owners": "工作区所有者和此智能体的所有者可以查看变量值。",
+      "reveal_history_unavailable": "无法显示查看记录。",
+      "last_reveal": "上次查看：{{name}}，{{date}}",
+      "unknown_revealer": "未知成员",
+      "no_reveals": "暂无查看记录。",
       "reveal_action": "解锁并编辑",
       "revealing": "正在解锁...",
       "reveal_failed_toast": "加载环境变量值失败",
@@ -1205,6 +1212,8 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "runtime_order": {
+    "move_up": "上移 {{name}}",
+    "move_down": "下移 {{name}}",
     "place": {
       "moved": "已从 {{from}} 移到这里。",
       "next": "下一个备用：{{name}}",

@@ -109,8 +109,11 @@ func TestRepositoryConfigParses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseConfig: %v", err)
 	}
-	if got := strings.Join(cfg.Names(), ","); got != "desktop,storybook,web" {
-		t.Fatalf("declared = %s, want desktop, storybook and web", got)
+	if got := strings.Join(cfg.Names(), ","); got != "desktop,preview,storybook,web" {
+		t.Fatalf("declared = %s, want desktop, preview, storybook and web", got)
+	}
+	if preview := cfg.Environments["preview"]; preview.URL == "" || preview.Ready == "" || preview.Stop == "" || preview.TTL != 2*time.Hour {
+		t.Fatalf("preview = %+v, want a URL, ready check, stop hook and 2h TTL", preview)
 	}
 	// Desktop has nothing to open, but still waits for its app to be up.
 	if desktop := cfg.Environments["desktop"]; desktop.URL != "" || desktop.Ready == "" {

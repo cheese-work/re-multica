@@ -29,16 +29,17 @@ const PATRenewThreshold = 7 * 24 * time.Hour
 const PATRenewExtension = 90 * 24 * time.Hour
 
 type PersonalAccessTokenResponse struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Prefix        string   `json:"token_prefix"`
-	Scopes        []string `json:"scopes"`
-	WorkspaceID   *string  `json:"workspace_id"`
-	WorkspaceSlug *string  `json:"workspace_slug,omitempty"`
-	WorkspaceName *string  `json:"workspace_name,omitempty"`
-	ExpiresAt     *string  `json:"expires_at"`
-	LastUsedAt    *string  `json:"last_used_at"`
-	CreatedAt     string   `json:"created_at"`
+	ID                     string   `json:"id"`
+	Name                   string   `json:"name"`
+	Prefix                 string   `json:"token_prefix"`
+	Scopes                 []string `json:"scopes"`
+	WorkspaceID            *string  `json:"workspace_id"`
+	WorkspaceSlug          *string  `json:"workspace_slug,omitempty"`
+	WorkspaceName          *string  `json:"workspace_name,omitempty"`
+	WorkspaceLimitUndoable bool     `json:"workspace_limit_undoable,omitempty"`
+	ExpiresAt              *string  `json:"expires_at"`
+	LastUsedAt             *string  `json:"last_used_at"`
+	CreatedAt              string   `json:"created_at"`
 }
 
 type CreatePATResponse struct {
@@ -53,14 +54,15 @@ type patWorkspaceMeta struct {
 
 func patToResponse(pat db.PersonalAccessToken, wsByID map[string]patWorkspaceMeta) PersonalAccessTokenResponse {
 	resp := PersonalAccessTokenResponse{
-		ID:          uuidToString(pat.ID),
-		Name:        pat.Name,
-		Prefix:      pat.TokenPrefix,
-		Scopes:      auth.EffectivePATScopes(pat.Scopes),
-		WorkspaceID: uuidToPtr(pat.WorkspaceID),
-		ExpiresAt:   timestampToPtr(pat.ExpiresAt),
-		LastUsedAt:  timestampToPtr(pat.LastUsedAt),
-		CreatedAt:   timestampToString(pat.CreatedAt),
+		ID:                     uuidToString(pat.ID),
+		Name:                   pat.Name,
+		Prefix:                 pat.TokenPrefix,
+		Scopes:                 auth.EffectivePATScopes(pat.Scopes),
+		WorkspaceID:            uuidToPtr(pat.WorkspaceID),
+		WorkspaceLimitUndoable: pat.WorkspaceLimitUndoable,
+		ExpiresAt:              timestampToPtr(pat.ExpiresAt),
+		LastUsedAt:             timestampToPtr(pat.LastUsedAt),
+		CreatedAt:              timestampToString(pat.CreatedAt),
 	}
 	if resp.WorkspaceID != nil {
 		if ws, ok := wsByID[*resp.WorkspaceID]; ok {

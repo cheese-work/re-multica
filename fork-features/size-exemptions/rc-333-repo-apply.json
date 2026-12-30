@@ -1,4 +1,0 @@
-{
-  "lines": 254,
-  "repayment": "RC-333: remove the fork implementation when upstream independently verifies and atomically applies a passkey-bound repository approval or repay through equivalent production deletions."
-}

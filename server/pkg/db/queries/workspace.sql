@@ -366,3 +366,13 @@ SET repos = repos || sqlc.arg(change)::jsonb, updated_at = clock_timestamp()
 WHERE id = sqlc.arg(id) AND repos = sqlc.arg(before_repos)::jsonb
 RETURNING sqlc.embed(workspace),
     (repos = sqlc.arg(before_repos)::jsonb || sqlc.arg(change)::jsonb)::bool AS verified;
+
+-- name: ApplyApprovedWorkspaceSettings :one
+UPDATE workspace
+SET context = COALESCE(sqlc.narg(context)::text, context),
+    settings = COALESCE(sqlc.narg(settings)::jsonb, settings),
+    updated_at = clock_timestamp()
+WHERE id = sqlc.arg(id)
+RETURNING sqlc.embed(workspace),
+    ((sqlc.narg(context)::text IS NULL OR context IS NOT DISTINCT FROM sqlc.narg(context)::text)
+     AND (sqlc.narg(settings)::jsonb IS NULL OR settings = sqlc.narg(settings)::jsonb))::bool AS verified;

@@ -28,10 +28,12 @@ export function DrainMachineButton({
   wsId,
   runtimeId,
   disabled,
+  daemon = false,
 }: {
   wsId: string;
   runtimeId: string;
   disabled: boolean;
+  daemon?: boolean;
 }) {
   const { t } = useT("runtimes");
   const drain = useDrainMachine(wsId);
@@ -43,13 +45,13 @@ export function DrainMachineButton({
         aria-describedby={effectId}
         disabled={disabled || drain.isPending}
         onClick={() =>
-          void drain.mutateAsync({ runtimeId }).catch(() => toast.error(t(($) => $.machine.drain.failed)))
+          void drain.mutateAsync({ runtimeId }).catch(() => toast.error(t(($) => daemon ? $.sandbox.daemon_drain_failed : $.machine.drain.failed)))
         }
       >
         {t(($) => $.machine.drain.drain)}
       </Button>
       <p id={effectId} className="basis-full text-muted-foreground sm:text-right">
-        {t(($) => $.machine.drain.effect)}
+        {t(($) => daemon ? $.sandbox.daemon_drain_effect : $.machine.drain.effect)}
       </p>
     </>
   );
@@ -61,12 +63,14 @@ export function MachineRuns({
   runtimeId,
   runs,
   paused,
+  daemon = false,
 }: {
   wsId: string;
   /** Any runtime of the machine that the viewer may edit. */
   runtimeId: string;
   runs: MachineRun[];
   paused: boolean;
+  daemon?: boolean;
 }) {
   const { t } = useT("runtimes");
   const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
@@ -108,7 +112,7 @@ export function MachineRuns({
 
   return (
     <ObjectSectionCard className="@container">
-      <ul aria-label={t(($) => $.machine.drain.runs_label)} className="divide-y">
+      <ul aria-label={t(($) => daemon ? $.sandbox.daemon_runs : $.machine.drain.runs_label)} className="divide-y">
         {runs.map((run) => {
           const [status, detail] = statusOf(run);
           const agent = agents.find(({ id }) => id === run.agent_id);

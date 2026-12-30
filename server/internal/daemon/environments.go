@@ -103,11 +103,15 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
 	publicHost, bridge, bridgeTLS := environmentPublicAccess(cfg, logger)
+	manager := localenv.NewManager(stateDir, logger)
+	if hostCommandsRestricted(cfg.Agents) {
+		manager.BlockCommands()
+	}
 	return &environmentService{
 		publicHost:     publicHost,
 		bridge:         bridge,
 		bridgeTLS:      bridgeTLS,
-		manager:        localenv.NewManager(stateDir, logger),
+		manager:        manager,
 		detector:       localenv.NewDetector(ignoreCommands),
 		client:         client,
 		logger:         logger,
@@ -669,6 +673,9 @@ func (d *Daemon) environmentStartHandler() http.HandlerFunc {
 			if errors.Is(err, localenv.ErrUnsupported) {
 				status = http.StatusNotImplemented
 			}
+			if errors.Is(err, localenv.ErrSandboxed) {
+				status = http.StatusForbidden
+			}
 			http.Error(w, err.Error(), status)
 			return
 		}
@@ -729,9 +736,8 @@ type environmentFocusRequest struct {
 // environmentFocusHandler brings a detected desktop app's window forward.
 // Desktop calls it on behalf of whoever sits at this machine, so unlike its
 // siblings there is no task credential to check. A request can only raise a
-// window this daemon already found in a task directory. Browsers cannot send
-// it: a page's POST always carries an Origin header, and a JSON body needs a
-// CORS preflight this server never answers.
+// window this daemon already found in a task directory. The health mux
+// requires a local control credential, and the handler refuses browser requests.
 func (d *Daemon) environmentFocusHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

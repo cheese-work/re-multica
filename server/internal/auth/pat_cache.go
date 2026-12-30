@@ -158,6 +158,15 @@ func TTLForExpiry(now, expiresAt time.Time) time.Duration {
 	return AuthCacheTTL
 }
 
+// BlockRefill makes lookups fall back to the database while a token's
+// authorization is changing. Call it before committing the new scope.
+func (c *PATCache) BlockRefill(ctx context.Context, hash string) error {
+	if c == nil {
+		return nil
+	}
+	return c.rdb.Set(ctx, patCacheKey(hash), patRevokedValue, AuthCacheTTL).Err()
+}
+
 // Invalidate marks hash revoked. Called after PAT revocation commits so the
 // revoke takes effect immediately rather than waiting for the TTL.
 func (c *PATCache) Invalidate(ctx context.Context, hash string) {

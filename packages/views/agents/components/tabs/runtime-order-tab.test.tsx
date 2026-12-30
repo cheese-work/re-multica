@@ -8,6 +8,7 @@ import type { RuntimeOrder, RuntimeOrderEntry } from "@multica/core/agents/runti
 import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import enAgents from "../../../locales/en/agents.json";
+import enRuntimes from "../../../locales/en/runtimes.json";
 import enCommon from "../../../locales/en/common.json";
 
 const { getOrder, putOrder, listWorkspaces, updateWorkspace } = vi.hoisted(() => ({
@@ -52,15 +53,17 @@ const order = (over: Partial<RuntimeOrder> = {}): RuntimeOrder => ({ enabled: tr
 const agent = { id: "a-1", runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"] } as Agent;
 const onDirtyChange = vi.fn();
 
-async function renderTab(data: RuntimeOrder, role = "owner") {
+const defaultRuntimes = [runtime("rt-1"), runtime("rt-2"), runtime("rt-3"), runtime("cloud", "qoder_cloud")];
+
+async function renderTab(data: RuntimeOrder, role = "owner", runtimes = defaultRuntimes) {
   getOrder.mockResolvedValue(data);
   putOrder.mockImplementation((_id: string, entries: RuntimeOrderEntry[]) => Promise.resolve(order({ entries })));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
+      <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents, runtimes: enRuntimes } }}>
         <RuntimeOrderTab
           agent={agent}
-          runtimes={[runtime("rt-1"), runtime("rt-2"), runtime("rt-3"), runtime("cloud", "qoder_cloud")]}
+          runtimes={runtimes}
           members={[{ user_id: "u-1", role } as MemberWithUser]}
           currentUserId="u-1"
           onDirtyChange={onDirtyChange}
@@ -127,7 +130,7 @@ describe("RuntimeOrderTab", () => {
         </I18nProvider>
       </QueryClientProvider>,
     );
-    const grip = (await screen.findAllByRole("button", { name: /^Move / }))[1]!;
+    const grip = (await screen.findAllByRole("button", { name: /^Move (?!.* (?:up|down)$)/ }))[1]!;
     const seen = vi.fn();
     const listener = (event: KeyboardEvent) => seen(event.code);
     document.addEventListener("keydown", listener);
@@ -137,6 +140,23 @@ describe("RuntimeOrderTab", () => {
     fireEvent.keyDown(grip, { key: "ArrowUp", code: "ArrowUp" });
     document.removeEventListener("keydown", listener);
     expect(seen.mock.calls).toEqual([["ArrowUp"]]);
+  });
+
+  it("moves the offline daemon past the adjacent stored entry on another machine", async () => {
+    const x99 = { host_id: "fixture-x99" };
+    await renderTab(order({ entries: [entry("rt-1"), entry("rt-2"), entry("rt-3", { blocked: "offline" })] }), "owner", [
+      { ...runtime("rt-1"), name: "Claude (congvc-x99)", metadata: x99 },
+      runtime("rt-2"),
+      { ...runtime("rt-3", "codex"), name: "Codex (congvc-x99-rc-sysadmin)", metadata: x99, status: "offline" },
+    ]);
+    expect(screen.getByRole("heading", { name: "X99" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Move Claude · X99 · congvc-x99 up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Codex · X99 · congvc-x99-rc-sysadmin down" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move Codex · X99 · congvc-x99-rc-sysadmin up" }));
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
+      { runtime_id: "rt-1" }, { runtime_id: "rt-3" }, { runtime_id: "rt-2" },
+    ]));
   });
 
   it("shows the state of each entry, also one this version does not know", async () => {

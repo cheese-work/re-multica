@@ -38,6 +38,12 @@ Le créateur devient automatiquement `owner`.
 Après un changement de préfixe des tâches, chaque tâche passe immédiatement au nouveau numéro (`MUL-5` devient `NEW-5`), mais les anciens numéros figurant dans les PR, les noms de branches et l'historique des discussions ne sont pas mis à jour.
 </Callout>
 
+## Arrêter les nouvelles exécutions et les lectures des connecteurs [#workspace-stop]
+
+Dans **Paramètres → Espace de travail**, les propriétaires et les administrateurs peuvent activer ou désactiver l’arrêt avec une clé d’accès. Tant que l’arrêt est actif, l’espace de travail refuse les nouvelles exécutions manuelles et automatiques ainsi que les lectures des connecteurs. Les exécutions déjà envoyées à leur environnement d’exécution peuvent se terminer. Les propriétaires et les administrateurs voient les exécutions encore en cours auxquelles ils ont accès. Les autres membres voient l’état.
+
+Désactiver l’arrêt permet de relancer les exécutions et les lectures selon les autres règles de l’espace de travail.
+
 ## Mettre en pause les exécutions d’agents [#pause-agent-runs]
 
 Les `owner` et `admin` peuvent mettre en pause les exécutions dans **Paramètres → Espace de travail**, avec un motif facultatif et une fin : jusqu’à la reprise, 1 heure, 4 heures ou demain à 09:00 (heure locale). Tous les membres de l’espace de travail (sauf les invités) voient un bandeau tant que la pause est active.

@@ -3149,6 +3149,7 @@ func (h *Handler) finalizeClaimDelivery(
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
+		logUnresolvedRunRoom(ctx, *task)
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
@@ -4029,6 +4030,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		resp.WorkspaceID = uuidToString(issue.WorkspaceID)
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
+		}
+		if failure := h.checkPRReviewClaim(r.Context(), issue, task, ""); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
 		resp.ThreadName = issue.Title
@@ -5976,6 +5980,16 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "previous run's process cleanup is still being checked; task was requeued")
 		return
 	}
+	var review struct {
+		Head string `json:"review_ci_admitted"`
+	}
+	if !startTask.StartedAt.Valid && json.Unmarshal(startTask.Context, &review) == nil && review.Head != "" {
+		issue, err := h.Queries.GetIssue(r.Context(), startTask.IssueID)
+		if err != nil || h.checkPRReviewClaim(r.Context(), issue, &startTask, review.Head) != nil {
+			writeError(w, http.StatusConflict, "pull request review is waiting for an eligible CI result")
+			return
+		}
+	}
 	offered := service.TaskStartCapabilities{
 		Supplement:     slices.Contains(req.Capabilities, protocol.DaemonCapabilityTaskSupplementV1),
 		ProcessCleanup: slices.Contains(req.Capabilities, protocol.DaemonCapabilityPiProcessCleanupV1) || slices.Contains(req.Capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1),
@@ -6016,6 +6030,13 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if bytes.Contains(task.Context, []byte("review_ci_started_red")) {
+		tag, err := h.DB.Exec(r.Context(), `UPDATE agent_task_queue SET context=context-'review_ci_started_red'
+			WHERE id=$1 AND context @> '{"review_ci_started_red":true}'`, task.ID)
+		if err == nil && tag.RowsAffected() == 1 {
+			obsmetrics.ReviewCI.WithLabelValues("started_red").Inc()
+		}
+	}
 	slog.Info("task started", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
 	resp := taskToResponse(*task, workspaceID)
 	// Also true for a replayed start: the first one published it.
@@ -7586,12 +7607,11 @@ func (h *Handler) GetActiveTaskForIssue(w http.ResponseWriter, r *http.Request) 
 		for i := range resp {
 			resp[i] = guestTaskView(resp[i])
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"tasks": resp})
-		return
+	} else {
+		// Same issue-facing attribution surface as ListTasksByIssue — hydrate names.
+		h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 	}
-	// Same issue-facing attribution surface as ListTasksByIssue — hydrate names.
-	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
-
+	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": resp})
 }
 
@@ -7641,6 +7661,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	// Keep this issue-scoped surface consistent with the list endpoints so a
 	// cancelled row keeps its resolved "on behalf of" name in the UI.
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 

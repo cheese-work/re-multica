@@ -88,20 +88,15 @@ export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   if (touches(/^server\/(pkg\/db|migrations|ee|sqlc\.yaml)/)) {
     checks.push(bash("Generated SQL is current", "make sqlc SQLC_CMD=diff"));
   }
-  if (touches(/^(fork-features\/|FORK-FEATURES\.md$|(server|apps|packages)\/)/)) {
+  const productChanges = touches(/^(server|apps|packages)\//);
+  if (productChanges || touches(/^(fork-features\/|FORK-FEATURES\.md$)/)) {
     const known = hasUpstream ? ["--upstream", "upstream/main"] : [];
-    if (pr.title) known.push("--pr-env");
+    if (pr.title?.trim()) known.push("--pr-env");
+    else if (productChanges) units.skipped.push("PR feature coverage (set PR_TITLE and PR_BODY to the planned PR text)");
     checks.push(node("Fork entries", "scripts/check-fork-features.mjs", "--base", base, ...known));
   }
   if (hasUpstream) {
-    checks.push(bash("Fork size", `status=0
-      "$@" || status=$?
-      if [ "$status" -ne 0 ] && { [ -z "\${PR_TITLE:-}" ] || [ -z "\${PR_BODY:-}" ]; }; then
-        echo 'Set PR_TITLE and PR_BODY to the planned PR text, then rerun make prepush.'
-        echo 'For a fix: use a fix-type title and "Fork size exemption: fix - <what was broken>" in PR_BODY (security exemptions use security - <what was exposed>).'
-        echo 'If debt increases, add fork-features/size-exemptions/<change>.json with lines and repayment matching the checker output; otherwise remove net production lines.'
-      fi
-      exit "$status"`, process.execPath, "scripts/check-fork-size.mjs", "--base", base));
+    checks.push(node("Fork size", "scripts/check-fork-size.mjs", "--base", base));
   } else {
     units.skipped.push("Fork size (missing upstream/main; fetch the upstream main ref)");
   }
@@ -123,6 +118,9 @@ export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   }
   // No short timeout: the agentsecret guard compiles packages while it runs.
   checks.push(...GUARDS.map((guard) => goTest(`Guard ${basename(guard[0])}`, "-count=1", ...guard)));
+  if (files.includes(".multica/environments.toml")) {
+    checks.push(goTest("Guard TestRepositoryConfigParses", "-count=1", "-run", "^TestRepositoryConfigParses$", "./internal/daemon/localenv"));
+  }
   checks.push(...NAMED_GUARDS.map(([pkg, name]) => goTest(`Guard ${name}`, "-count=1", "-run", `^${name}$`, pkg)));
   return { checks, skipped: units.skipped };
 }
@@ -141,9 +139,15 @@ async function main() {
   const base = git("merge-base", flag > 0 ? process.argv[flag + 1] : "origin/main", "HEAD").trim();
   const files = [git("diff", "--name-only", "-z", base), git("ls-files", "--others", "--exclude-standard", "-z")]
     .join("").split("\0").filter(Boolean);
+  let upstreamFetchFailed = false;
   if (!git("for-each-ref", "refs/remotes/upstream/main") && files.some((file) => /^(server|apps|packages)\//.test(file))) {
-    execFileSync("git", ["fetch", "--no-tags", "https://github.com/multica-ai/multica.git", "+main:refs/remotes/upstream/main"],
-      { cwd: root, env, stdio: "inherit" });
+    try {
+      execFileSync("git", ["fetch", "--no-tags", "https://github.com/multica-ai/multica.git", "+main:refs/remotes/upstream/main"],
+        { cwd: root, env, stdio: "inherit" });
+    } catch {
+      upstreamFetchFailed = true;
+      console.error("Fork size could not fetch upstream/main. The remaining checks will still run.");
+    }
   }
   const hasUpstream = git("for-each-ref", "refs/remotes/upstream/main") !== "";
 
@@ -159,10 +163,11 @@ async function main() {
   for (const result of [...results.filter((item) => item.ok), ...failed]) {
     console.log(`${result.ok ? "PASS" : "FAIL"} ${result.name} (${(result.durationMs / 1000).toFixed(1)}s)`);
     if (!result.ok) console.error(result.output.trimEnd());
+    else if (result.name === "Fork size") console.log(result.output.trimEnd());
   }
   for (const reason of skipped) console.log(`NOT-RUN ${reason}`);
   console.log(`prepush: ${results.length - failed.length}/${results.length} passed in ${((performance.now() - started) / 1000).toFixed(1)}s`);
-  if (failed.length > 0) process.exitCode = 1;
+  if (failed.length > 0 || upstreamFetchFailed) process.exitCode = 1;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

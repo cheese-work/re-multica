@@ -80,3 +80,57 @@ func TestRunProjectionKeepsIssueHistorySummary(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelRunResponsesFollowWorkspaceReadPolicy(t *testing.T) {
+	f := newGuestFixture(t)
+	runtime := dbfx.Runtime(t, f.marker+" runtime")
+	agent := dbfx.Agent(t, f.marker+" worker", runtime, testutil.Cols{"owner_id": f.guest})
+	for _, route := range []struct {
+		name    string
+		handler http.HandlerFunc
+		path    func(string) string
+	}{
+		{"issue cancel", testHandler.CancelTask, func(taskID string) string {
+			return "/api/issues/" + f.sharedIssue + "/tasks/" + taskID + "/cancel"
+		}},
+		{"task cancel", testHandler.CancelTaskByUser, func(taskID string) string {
+			return "/api/tasks/" + taskID + "/cancel"
+		}},
+	} {
+		for _, tc := range []struct {
+			name, user string
+			full       bool
+		}{
+			{"summary reader", f.guest, false},
+			{"full reader", testUserID, true},
+		} {
+			t.Run(route.name+"/"+tc.name, func(t *testing.T) {
+				taskID := dbfx.Task(t, agent, testutil.Cols{
+					"issue_id": f.sharedIssue, "status": "queued", "runtime_id": runtime,
+					"handoff_note": "sample workflow handoff", "trigger_summary": "sample trigger",
+				})
+				member, err := testHandler.getWorkspaceMember(t.Context(), tc.user, testWorkspaceID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := asUser(newRequest(http.MethodPost, route.path(taskID), nil), tc.user)
+				req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, member))
+				req = withURLParams(req, "id", f.sharedIssue, "taskId", taskID)
+
+				// Exercise the response policy independently of the cancel permission.
+				var run AgentTaskResponse
+				testutil.Call(t, route.handler, req).Want(http.StatusOK).JSON(&run)
+				if run.ID != taskID || run.Status != "cancelled" || run.CancelledBy == nil {
+					t.Fatalf("cancel response lost its summary: %+v", run)
+				}
+				if tc.full {
+					if run.HandoffNote != "sample workflow handoff" || run.TriggerSummary == nil || *run.TriggerSummary != "sample trigger" {
+						t.Fatalf("cancel response lost authorized details: %+v", run)
+					}
+				} else if run.HandoffNote != "" || run.TriggerSummary != nil || run.Result != nil || run.Error != nil || run.FailureReason != "" {
+					t.Fatal("cancel response included restricted run details")
+				}
+			})
+		}
+	}
+}
