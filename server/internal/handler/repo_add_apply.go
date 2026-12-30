@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -92,7 +91,8 @@ func (h *Handler) ApplyRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !canReviewRepoAddSource(w, r, q, tx, proposal, member, true) {
+	task, ok := reviewRepoAddSource(w, r, q, tx, proposal, member, true, "repository proposal not found")
+	if !ok {
 		return
 	}
 	if !repoApprovalCurrent(proposal, workspace, generation) {
@@ -141,18 +141,14 @@ func (h *Handler) ApplyRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "repository proposal is no longer current")
 		return
 	}
+	if err == nil {
+		err = queueRepoAddContinuation(ctx, q, receipt, task, stored[0])
+	}
 	if err != nil || tx.Commit(ctx) != nil {
 		writeError(w, http.StatusInternalServerError, "failed to apply repository proposal")
 		return
 	}
 	h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
 		map[string]any{"workspace": h.workspaceToResponse(updated.Workspace)})
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, struct {
-		ID        string           `json:"id"`
-		Status    string           `json:"status"`
-		Repo      workspaceRepoRef `json:"repo"`
-		AppliedBy string           `json:"applied_by"`
-		AppliedAt time.Time        `json:"applied_at"`
-	}{uuidToString(receipt.ID), receipt.Status, stored[0], uuidToString(receipt.AppliedBy), receipt.AppliedAt.Time})
+	writeRepoAddReceipt(w, receipt, stored[0], repoAddContinuation{State: "scheduled", WakeupID: uuidToString(receipt.ID)})
 }
