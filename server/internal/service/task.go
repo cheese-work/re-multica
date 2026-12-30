@@ -6120,6 +6120,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// Every copy that is stored, logged or broadcast is errMsg, filtered.
 	diagnostic := errMsg
 	errMsg = redact.Text(errMsg)
+	if taskfailure.ProviderCyberRefusal(diagnostic) {
+		errMsg = fmt.Sprintf("Provider policy blocked this run. Contact your workspace administrator with run ID %s.\n\n%s", util.UUIDToString(taskID), errMsg)
+	}
 
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
@@ -6769,6 +6772,9 @@ func resumeUnsafeFailureReason(reason string) bool {
 // bypass the error-text guard.
 func ResumeUnsafeFailure(failureReason, errorText string) bool {
 	errorText = taskfailure.WithoutCodebuddyProtocolSummary(errorText)
+	if taskfailure.ProviderCyberRefusal(errorText) {
+		return true
+	}
 	switch taskfailure.InvalidRequestReason(errorText) {
 	case taskfailure.ReasonAPIInvalidRequest:
 		return true
@@ -7212,6 +7218,9 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 		// action on a different status.
 		if IsTriageTask(sourceTask) {
 			return nil, ErrRerunSourceIsTriage
+		}
+		if sourceTask.Status == "failed" && taskfailure.ProviderCyberRefusal(sourceTask.Error.String) {
+			return nil, ErrProviderPolicyReplay
 		}
 		agentID = sourceTask.AgentID
 		isLeader = sourceTask.IsLeaderTask
@@ -8057,7 +8066,7 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 // Lifecycle is checked only at dispatch: even an unresolved or paused status
 // must leave a durable signal that can be replayed when it becomes executable.
 func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*delegatedFailureRecoveryTarget, error) {
-	if failed.Status != "failed" || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
+	if failed.Status != "failed" || taskfailure.ProviderCyberRefusal(failed.Error.String) || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
 		(failed.TriggerEvidenceKind.Valid && failed.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure)) {
 		return nil, nil
 	}
@@ -8626,7 +8635,13 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 		return delegatedFailureRecoveryCovered, fmt.Errorf("load failed recovery source: %w", err)
 	}
 	target, err := loadDelegatedFailureRecoveryTarget(ctx, s.Queries, failed)
-	if err != nil || target == nil {
+	if err != nil {
+		return delegatedFailureRecoveryCovered, err
+	}
+	if target == nil {
+		if failed.Status == "failed" && taskfailure.ProviderCyberRefusal(failed.Error.String) {
+			_, err = s.Queries.SettleDelegatedFailureRecoveryComment(ctx, comment.ID)
+		}
 		return delegatedFailureRecoveryCovered, err
 	}
 	if target.issue.ID != comment.IssueID || target.issue.WorkspaceID != comment.WorkspaceID {

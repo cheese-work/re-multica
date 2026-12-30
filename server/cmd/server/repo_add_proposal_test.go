@@ -56,6 +56,7 @@ func TestRepoAddProposalUsesTaskSourceWithoutWritingRepos(t *testing.T) {
 				t.Fatal("retry returned a different proposal")
 			}
 			var view struct {
+				ID       string                 `json:"id"`
 				SourceID string                 `json:"source_id"`
 				Status   string                 `json:"status"`
 				Changes  []struct{ URL string } `json:"changes"`
@@ -65,6 +66,10 @@ func TestRepoAddProposalUsesTaskSourceWithoutWritingRepos(t *testing.T) {
 				view.Changes[0].URL != strings.TrimSpace(input["url"].(string)) {
 				t.Fatal("proposal does not match the run's source and normalized repository")
 			}
+			apply := dbfx.JSONRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/confirmations/"+view.ID+"/apply", nil)
+			apply.Header.Set("Authorization", "Bearer "+token)
+			apply.Header.Set("X-Workspace-ID", testWorkspaceID)
+			dbfx.Call(t, router.ServeHTTP, apply).Want(http.StatusForbidden)
 			input["url"] = "https://github.com/example/other"
 			call(token, input).Want(http.StatusConflict)
 			mixed := map[string]any{"url": "https://github.com/example/safe", "reason": "mixed", "settings": map[string]any{}}

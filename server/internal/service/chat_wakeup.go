@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 var (
@@ -882,11 +883,11 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 		return &chatWakeupDecision{reason: ChatWakeupReasonTime, snapshot: w}, nil
 	}
 	if w.Kind == "check" && w.LastTaskID.Valid {
-		status, err := qtx.GetChatWakeupTaskStatus(ctx, db.GetChatWakeupTaskStatusParams{ChatSessionID: w.ChatSessionID, TaskID: w.LastTaskID})
+		outcome, err := qtx.GetChatWakeupTaskOutcome(ctx, db.GetChatWakeupTaskOutcomeParams{ChatSessionID: w.ChatSessionID, TaskID: w.LastTaskID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
-		if err == nil && !isTerminalTaskStatus(status) {
+		if err == nil && !isTerminalTaskStatus(outcome.Status) {
 			// The previous check is still running; look again shortly.
 			return nil, qtx.SetChatWakeupEvaluation(ctx, db.SetChatWakeupEvaluationParams{
 				ID: w.ID, ConditionState: w.ConditionState, NextEvalAt: pgtype.Timestamptz{Time: now.Add(chatWakeupBusyRetry), Valid: true}, LastError: w.LastError,
@@ -1211,6 +1212,17 @@ var ErrProjectChannelInactive = errors.New("project channel is inactive")
 // its requester lost access to the agent, or to what the wakeup watched.
 var ErrChatWakeupClaimForbidden = errors.New("chat wakeup turn is no longer authorized")
 
+func chatWakeupTaskPolicyRefusal(ctx context.Context, q *db.Queries, sessionID, taskID pgtype.UUID) (bool, error) {
+	if !taskID.Valid {
+		return false, nil
+	}
+	outcome, err := q.GetChatWakeupTaskOutcome(ctx, db.GetChatWakeupTaskOutcomeParams{ChatSessionID: sessionID, TaskID: taskID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return outcome.Status == "failed" && taskfailure.ProviderCyberRefusal(outcome.Error.String), err
+}
+
 // CheckClaim re-applies session/project/Lead ownership, workspace rollout
 // gating, invocation authorization, and private-project scope checks when a
 // daemon claims a chat task. For project main chats, every turn type (human
@@ -1265,6 +1277,13 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 				return ErrChatWakeupClaimForbidden
 			}
 			return err
+		}
+		refused, err := chatWakeupTaskPolicyRefusal(ctx, q, w.ChatSessionID, w.SourceTaskID)
+		if err != nil {
+			return err
+		}
+		if refused {
+			return ErrProviderPolicyReplay
 		}
 		if w.Kind != "condition" {
 			return nil
@@ -1422,6 +1441,24 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 		}
 		if current.UpdatedAt != w.UpdatedAt || (current.Status != "active" && !d.retry) {
 			return nil
+		}
+		for _, taskID := range []pgtype.UUID{current.SourceTaskID, current.LastTaskID} {
+			refused, err := chatWakeupTaskPolicyRefusal(ctx, qtx, current.ChatSessionID, taskID)
+			if err != nil {
+				return err
+			}
+			if !refused {
+				continue
+			}
+			if d.retry {
+				return chatWakeupInputError("%s", ErrProviderPolicyReplay)
+			}
+			fired, err = qtx.FailChatWakeup(ctx, db.FailChatWakeupParams{
+				ID: current.ID, UpdatedAt: current.UpdatedAt,
+				EndReason: pgtype.Text{String: "provider_content_filter", Valid: true},
+				LastError: pgtype.Text{String: ErrProviderPolicyReplay.Error(), Valid: true},
+			})
+			return err
 		}
 		task, err = s.Tasks.enqueueChatWakeupTaskTx(ctx, qtx, current, content, prepared)
 		switch {
@@ -1638,11 +1675,11 @@ func (s *ChatWakeupService) Retry(ctx context.Context, sessionID, id pgtype.UUID
 	if (w.Status != "fired" && w.Status != "expired") || !w.LastTaskID.Valid {
 		return db.ChatWakeup{}, chatWakeupInputError("only a wakeup whose report failed can be retried")
 	}
-	status, err := q.GetChatWakeupTaskStatus(ctx, db.GetChatWakeupTaskStatusParams{ChatSessionID: w.ChatSessionID, TaskID: w.LastTaskID})
+	outcome, err := q.GetChatWakeupTaskOutcome(ctx, db.GetChatWakeupTaskOutcomeParams{ChatSessionID: w.ChatSessionID, TaskID: w.LastTaskID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return db.ChatWakeup{}, err
 	}
-	if err == nil && status != "failed" && status != "cancelled" {
+	if err == nil && outcome.Status != "failed" && outcome.Status != "cancelled" {
 		return db.ChatWakeup{}, chatWakeupInputError("only a wakeup whose report failed can be retried")
 	}
 	reason := ChatWakeupReasonCondition
