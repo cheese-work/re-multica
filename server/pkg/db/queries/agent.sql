@@ -471,7 +471,8 @@ SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        channel_context_revision, comment_thread_id, cancelled_by_type,
        cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
        usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
-       transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model
+       transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model,
+       claimed_project_id, issue_project_captured
 FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
@@ -1332,6 +1333,9 @@ UPDATE agent_task_queue
 SET status = 'dispatched',
     dispatched_at = now(),
     first_dispatched_at = now(),
+    -- Distinguish a projectless issue at claim from a task without an issue project snapshot.
+    claimed_project_id = (SELECT i.project_id FROM issue i WHERE i.id = agent_task_queue.issue_id),
+    issue_project_captured = EXISTS (SELECT 1 FROM issue i WHERE i.id = agent_task_queue.issue_id),
     -- New comment and generic wakeup runs can follow the direct assignee's step.
     -- Retries retain their inherited binding (MUL-7420), including legacy rows.
     workflow_step = COALESCE(
@@ -1759,6 +1763,8 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     OR (
       status = 'failed'
       AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'codex_semantic_inactivity', 'managed_mcp_unavailable', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
+      AND NOT (COALESCE(error, '') ILIKE '%this content was flagged for possible cybersecurity risk%'
+               OR COALESCE(error, '') ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$)
       -- Older daemons also labeled an explicit provider filter api_invalid_request.
       -- Only override the generic 400 guard; independent history failures still apply.
       AND CASE WHEN error ILIKE '%400%' AND error ILIKE '%invalid_request_error%'

@@ -22,6 +22,7 @@ import (
 
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/redact"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // codexBlockedArgs are flags hardcoded by the daemon that must not be
@@ -1929,9 +1930,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				}
 			}
 		}
-		// A turn/completed notification can race the circuit signal in the
-		// select above. The already-observed repeated failures still win.
-		if guardianRateLimitTripped.Load() {
+		// A policy verdict can race cancellation or a transient circuit signal.
+		if verdict := c.getTurnError(); taskfailure.ProviderCyberRefusal(verdict) {
+			finalStatus, finalError, processExitErr = "failed", verdict, nil
+			timeoutDiagnostic = codexTimeoutDiagnostic{}
+		} else if guardianRateLimitTripped.Load() {
 			finalStatus = "failed"
 			finalError = codexGuardianRateLimitError
 		}
@@ -2248,6 +2251,9 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 			}
 			logger.Warn("codex thread/resume returned no thread ID; falling back to thread/start", "prior_thread_id", priorThreadID)
 		} else {
+			if taskfailure.ProviderCyberRefusal(err.Error()) {
+				return "", false, fmt.Errorf("codex thread/resume failed: %w", err)
+			}
 			if isCodexTransportError(err) {
 				logger.Warn("codex thread/resume failed due to transport error; not falling back to thread/start", "prior_thread_id", priorThreadID, "error", err)
 				return "", false, fmt.Errorf("codex thread/resume failed: %w", err)
@@ -2953,13 +2959,42 @@ func (g *codexTurnNotificationGate) accept(method string, params map[string]any)
 	}
 }
 
+// Codex may keep the upstream verdict in additionalDetails even while its
+// top-level message describes a disconnected stream.
+func codexTurnError(event map[string]any) string {
+	fields, _ := event["error"].(map[string]any)
+	message := extractNestedString(fields, "message")
+	details := extractNestedString(fields, "additionalDetails")
+	code := extractNestedString(fields, "code")
+	if extractNestedString(fields, "codexErrorInfo") == "cyberPolicy" {
+		code = "cyber_policy"
+	}
+	if !strings.EqualFold(code, "cyber_policy") && !taskfailure.ProviderCyberRefusal(message) && !taskfailure.ProviderCyberRefusal(details) {
+		return message
+	}
+	parts := []string{message}
+	if strings.EqualFold(code, "cyber_policy") {
+		parts = append(parts, "code: cyber_policy")
+	}
+	if details != "" && details != message {
+		parts = append(parts, details)
+	}
+	for _, key := range []string{"request_id", "requestId"} {
+		if id := extractNestedString(fields, key); id != "" {
+			parts = append(parts, "provider request ID: "+id)
+			break
+		}
+	}
+	return strings.TrimSpace(sanitizeCodexDiagnostic(strings.Join(parts, " ")))
+}
+
 func (c *codexClient) setTurnError(msg string) {
 	if msg == "" {
 		return
 	}
 	c.turnErrorMu.Lock()
 	defer c.turnErrorMu.Unlock()
-	if c.turnError == "" {
+	if c.turnError == "" || taskfailure.ProviderCyberRefusal(msg) {
 		c.turnError = msg
 	}
 }
@@ -4190,7 +4225,8 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// Capture the error message from failed turns so callers can surface
 		// a real reason instead of falling back to "empty output".
 		if status == "failed" {
-			errMsg := extractNestedString(params, "turn", "error", "message")
+			turn, _ := params["turn"].(map[string]any)
+			errMsg := codexTurnError(turn)
 			if errMsg == "" {
 				errMsg = "codex turn failed"
 			}
@@ -4228,6 +4264,23 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		}
 
 	case "error":
+		if c.turnCompleted {
+			return
+		}
+		errMsg := codexTurnError(params)
+		if errMsg == "" {
+			errMsg = extractNestedString(params, "message")
+		}
+		if taskfailure.ProviderCyberRefusal(errMsg) {
+			c.setTurnError(errMsg)
+			c.turnCompleted = true
+			c.setActiveTurnID("")
+			c.flushAgentMessageDeltas()
+			if c.onTurnDone != nil {
+				c.onTurnDone(false)
+			}
+			return
+		}
 		// Top-level protocol error. Retrying notifications (willRetry=true) are
 		// transient reconnect attempts; only capture terminal errors so we
 		// don't stomp on a real failure later with a retry placeholder.
@@ -4236,10 +4289,6 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 			c.turnMayHaveModelWork = true
 		} else {
 			c.turnQuotaRefused = extractNestedString(params, "error", "codexErrorInfo") == "usageLimitExceeded"
-		}
-		errMsg := extractNestedString(params, "error", "message")
-		if errMsg == "" {
-			errMsg = extractNestedString(params, "message")
 		}
 		if errMsg != "" {
 			c.cfg.Logger.Warn("codex error notification", "message", errMsg, "will_retry", willRetry)

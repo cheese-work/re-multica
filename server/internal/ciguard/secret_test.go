@@ -9,11 +9,11 @@ import (
 func TestSecretScanTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	why := checkSecrets(ctx, "git commit -qm fixture", t.TempDir(), false)
+	why := checkSecrets(ctx, "git commit -qm fixture", t.TempDir(), false, AppScope{})
 	if why != scanUnavailable {
 		t.Fatal("timeout did not explicitly refuse scan")
 	}
-	if checkSecrets(ctx, "echo ordinary", t.TempDir(), false) != "" {
+	if checkSecrets(ctx, "echo ordinary", t.TempDir(), false, AppScope{}) != "" {
 		t.Fatal("timeout blocked unrelated command")
 	}
 }

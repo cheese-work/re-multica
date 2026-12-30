@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,41 @@ func newRepoRegistryTestCmd(serverURL string) *cobra.Command {
 	_ = cmd.Flags().Set("server-url", serverURL)
 	_ = cmd.Flags().Set("workspace-id", "ws-1")
 	return cmd
+}
+
+func TestRunRepoProposeAddSendsOnlyTheProposal(t *testing.T) {
+	requests := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/workspaces/ws-1/repo-add-proposals" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			http.Error(w, "bad proposal", http.StatusBadRequest)
+			return
+		}
+		requests <- body
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"status":"pending","id":"proposal-id"}`)
+	}))
+	defer srv.Close()
+	cmd := newRepoRegistryTestCmd(srv.URL)
+	cmd.Flags().String("reason", "Needed for this issue", "")
+	cmd.Flags().String("request-key", "stable-key", "")
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	repoURL := "https://git.example.com/new.git"
+	if err := runRepoProposeAdd(cmd, []string{repoURL}); err != nil {
+		t.Fatal(err)
+	}
+	body := <-requests
+	if len(body) != 3 || body["url"] != repoURL || body["reason"] != "Needed for this issue" || body["request_key"] != "stable-key" {
+		t.Fatalf("unexpected payload: %+v", body)
+	}
+	if !strings.Contains(out.String(), "proposal-id") {
+		t.Fatalf("missing proposal id in %s", &out)
+	}
 }
 
 func TestRunRepoAddAppendsAndDedupes(t *testing.T) {

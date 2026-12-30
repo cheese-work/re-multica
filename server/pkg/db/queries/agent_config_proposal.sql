@@ -1,11 +1,22 @@
 -- name: CreateAgentConfigProposal :one
 INSERT INTO agent_config_proposal (
     workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id,
-    request_key, input_digest, changes, reason, before_hash
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    request_key, input_digest, changes, reason, before_hash, operation, expires_at, approval_generation
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (workspace_id, task_id, request_key) DO NOTHING
 RETURNING *;
 
 -- name: GetAgentConfigProposalByRequestKey :one
 SELECT * FROM agent_config_proposal
 WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3;
+
+-- name: GetRepoAddApproval :one
+SELECT * FROM agent_config_proposal
+WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1';
+
+-- name: RecordRepoAddApproval :one
+UPDATE agent_config_proposal
+SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
+WHERE id = $1 AND operation = 'workspace.repo.add.v1'
+    AND status = 'pending' AND expires_at > clock_timestamp()
+RETURNING *;

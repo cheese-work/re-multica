@@ -127,8 +127,13 @@ type DirectPasskeySignInRequest struct {
 // passkeyCeremonyScope is what a ceremony was started for. A sign_in ceremony
 // also belongs to one pending sign-in, named by the digest of its challenge.
 type passkeyCeremonyScope struct {
-	purpose        string
-	loginTokenHash string
+	purpose             string
+	loginTokenHash      string
+	confirmationBinding string
+}
+
+func (s passkeyCeremonyScope) binding() pgtype.Text {
+	return pgtype.Text{String: s.confirmationBinding, Valid: s.confirmationBinding != ""}
 }
 
 func (s passkeyCeremonyScope) loginToken() pgtype.Text {
@@ -264,16 +269,16 @@ func storePasskeyCeremony(ctx context.Context, q *db.Queries, userID pgtype.UUID
 		return "", err
 	}
 	if err := q.ReplacePasskeyCeremonies(ctx, db.ReplacePasskeyCeremoniesParams{
-		UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(),
+		UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(), ConfirmationBinding: scope.binding(),
 	}); err != nil {
 		return "", err
 	}
 	id, err := q.CreatePasskeyCeremony(ctx, db.CreatePasskeyCeremonyParams{
 		UserID:         userID,
 		Purpose:        scope.purpose,
-		LoginTokenHash: scope.loginToken(),
-		Session:        raw,
-		TtlSeconds:     auth.PasskeyCeremonyTTL.Seconds(),
+		LoginTokenHash: scope.loginToken(), ConfirmationBinding: scope.binding(),
+		Session:    raw,
+		TtlSeconds: auth.PasskeyCeremonyTTL.Seconds(),
 	})
 	if err != nil {
 		return "", err
@@ -284,13 +289,13 @@ func storePasskeyCeremony(ctx context.Context, q *db.Queries, userID pgtype.UUID
 // takePasskeyCeremony reads a ceremony and deletes it, so its challenge is
 // answered once. It returns nil when there is no live ceremony with that ID
 // for this account and scope.
-func (h *Handler) takePasskeyCeremony(ctx context.Context, userID pgtype.UUID, scope passkeyCeremonyScope, ceremonyID string) (*webauthn.SessionData, error) {
+func takePasskeyCeremony(ctx context.Context, q *db.Queries, userID pgtype.UUID, scope passkeyCeremonyScope, ceremonyID string) (*webauthn.SessionData, error) {
 	id, err := util.ParseUUID(strings.TrimSpace(ceremonyID))
 	if err != nil {
 		return nil, nil
 	}
-	row, err := h.Queries.TakePasskeyCeremony(ctx, db.TakePasskeyCeremonyParams{
-		ID: id, UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(),
+	row, err := q.TakePasskeyCeremony(ctx, db.TakePasskeyCeremonyParams{
+		ID: id, UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(), ConfirmationBinding: scope.binding(),
 	})
 	if isNotFound(err) {
 		return nil, nil
@@ -437,7 +442,7 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "failed to add the passkey")
 		return
 	}
-	session, err := h.takePasskeyCeremony(r.Context(), user.ID, passkeyCeremonyScope{purpose: passkeyCeremonyRegister}, req.Ceremony)
+	session, err := takePasskeyCeremony(r.Context(), h.Queries, user.ID, passkeyCeremonyScope{purpose: passkeyCeremonyRegister}, req.Ceremony)
 	if err != nil {
 		slog.Warn("two-step verification: read passkey ceremony failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to add the passkey")
@@ -647,17 +652,21 @@ func (h *Handler) BeginPasskeySignIn(w http.ResponseWriter, r *http.Request) {
 // account's passkeys, with user verification, is a plain "no": the reason is
 // logged, not returned.
 func (h *Handler) acceptPasskey(ctx context.Context, userID pgtype.UUID, scope passkeyCeremonyScope, proof SecondFactorRequest) (bool, error) {
+	return h.acceptPasskeyWith(ctx, h.Queries, userID, scope, proof)
+}
+
+func (h *Handler) acceptPasskeyWith(ctx context.Context, q *db.Queries, userID pgtype.UUID, scope passkeyCeremonyScope, proof SecondFactorRequest) (bool, error) {
 	if h.Passkeys == nil {
 		return false, nil
 	}
-	session, err := h.takePasskeyCeremony(ctx, userID, scope, proof.Ceremony)
+	session, err := takePasskeyCeremony(ctx, q, userID, scope, proof.Ceremony)
 	if err != nil {
 		return false, err
 	}
 	if session == nil {
 		return false, nil
 	}
-	passkeys, err := h.listPasskeys(ctx, userID)
+	passkeys, err := h.listPasskeysWith(ctx, q, userID)
 	if err != nil {
 		return false, err
 	}
@@ -671,14 +680,14 @@ func (h *Handler) acceptPasskey(ctx context.Context, userID pgtype.UUID, scope p
 		slog.Info("two-step verification: passkey answer rejected", append([]any{"user_id", uuidToString(userID)}, passkeyErrorAttrs(err)...)...)
 		return false, nil
 	}
-	return h.recordPasskeyUse(ctx, userID, passkeys, credential)
+	return recordPasskeyUse(ctx, q, userID, passkeys, credential)
 }
 
 // recordPasskeyUse is the last check on an answer the library accepted, and
 // stores what the answer changed: the signature counter and when the passkey
 // was last used. It returns false when the answer is refused after all: the
 // counter went backwards, or the passkey is no longer the account's.
-func (h *Handler) recordPasskeyUse(ctx context.Context, userID pgtype.UUID, passkeys []storedPasskey, credential *webauthn.Credential) (bool, error) {
+func recordPasskeyUse(ctx context.Context, q *db.Queries, userID pgtype.UUID, passkeys []storedPasskey, credential *webauthn.Credential) (bool, error) {
 	if credential.Authenticator.CloneWarning {
 		// The signature counter went backwards: two devices may be using a
 		// copy of the same key.
@@ -694,7 +703,7 @@ func (h *Handler) recordPasskeyUse(ctx context.Context, userID pgtype.UUID, pass
 		if err != nil {
 			return false, err
 		}
-		recorded, err := h.Queries.RecordUserPasskeyUse(ctx, db.RecordUserPasskeyUseParams{
+		recorded, err := q.RecordUserPasskeyUse(ctx, db.RecordUserPasskeyUseParams{
 			Credential: raw, ID: passkey.row.ID, UserID: userID,
 		})
 		if err != nil {
@@ -853,7 +862,7 @@ func (h *Handler) acceptDirectPasskeySignIn(r *http.Request, req DirectPasskeySi
 		slog.Info("passkey sign-in: answer rejected", append(logger.RequestAttrs(r), passkeyErrorAttrs(err)...)...)
 		return db.User{}, false, nil
 	}
-	ok, err = h.recordPasskeyUse(ctx, user.ID, passkeys, credential)
+	ok, err = recordPasskeyUse(ctx, h.Queries, user.ID, passkeys, credential)
 	if err != nil || !ok {
 		return db.User{}, false, err
 	}

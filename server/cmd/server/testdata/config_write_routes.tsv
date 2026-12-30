@@ -340,7 +340,7 @@ http	POST	/api/me/two-factor/totp/setup	non-config	StartTOTPSetup
 http	POST	/api/me/whats-new/seen	non-config	MarkWhatsNewSeen
 http	POST	/api/model-connection/claude/v1/messages	protocol	ServeHTTP
 http	POST	/api/model-connection/claude/v1/messages/count_tokens	protocol	ServeHTTP
-http	POST	/api/notification-preferences/auto-archive-prompt	non-config	ResolveAutoArchivePrompt
+http	POST	/api/notification-preferences/auto-archive-prompt	gated	ResolveAutoArchivePrompt
 http	POST	/api/oauth/mcp/authorize	gated	HandleAuthorize
 http	POST	/api/pins/	non-config	CreatePin
 http	POST	/api/plugin-bridge/v1/github/repository-token	non-config	IssuePluginRepositoryToken
@@ -405,6 +405,8 @@ http	POST	/api/wecom/binding/redeem	gated	RedeemWecomBindingToken
 http	POST	/api/workspaces/	gated	CreateWorkspace
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	DecideCLIEnrollment
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	InspectCLIEnrollment
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/apply	non-config	ApplyRepoAddApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/passkey-begin	non-config	BeginRepoAddApproval
 http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
 http	POST	/api/workspaces/{id}/dingtalk/install/byo	gated	RegisterDingTalkBYO
 http	POST	/api/workspaces/{id}/discord/install	gated	RegisterDiscordBot
@@ -424,6 +426,7 @@ http	POST	/api/workspaces/{id}/qoder/check	non-config	CheckQoderConnection
 http	POST	/api/workspaces/{id}/qoder/environments	non-config	ListQoderEnvironments
 http	POST	/api/workspaces/{id}/qoder/resume	gated	ResumeQoderConnection
 http	POST	/api/workspaces/{id}/qoder/stop	gated	StopQoderConnection
+http	POST	/api/workspaces/{id}/repo-add-proposals	non-config	CreateRepoAddProposal
 http	POST	/api/workspaces/{id}/runtime-profiles	gated	CreateRuntimeProfile
 http	POST	/api/workspaces/{id}/setup-plans	non-config	PlanWorkspaceSetup
 http	POST	/api/workspaces/{id}/setups	gated	ApplyWorkspaceSetup
