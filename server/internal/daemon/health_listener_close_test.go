@@ -20,7 +20,7 @@ func TestServeHealthDoesNotWarnWhenListenerIsClosed(t *testing.T) {
 	var logs bytes.Buffer
 	d := &Daemon{logger: slog.New(slog.NewTextHandler(&logs, nil))}
 	ln.Close()
-	d.serveHealth(t.Context(), ln, time.Now(), "")
+	d.serveHealth(t.Context(), ln, time.Now())
 	if strings.Contains(logs.String(), "health server error") {
 		t.Fatalf("closing the listener logged a server error:\n%s", logs.String())
 	}
@@ -32,8 +32,8 @@ func TestDaemonDrainRequiresControlCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	d := &Daemon{logger: slog.Default()}
-	go d.serveHealth(t.Context(), ln, time.Now(), "fixture-control")
+	d := &Daemon{logger: slog.Default(), controlToken: "fixture-control"}
+	go d.serveHealth(t.Context(), ln, time.Now())
 	resp, err := http.Get("http://" + ln.Addr().String() + "/drain")
 	if err != nil {
 		t.Fatal(err)

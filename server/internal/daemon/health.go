@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
@@ -849,9 +850,25 @@ func (d *Daemon) healthMux(startedAt time.Time, controlToken string) *http.Serve
 	return mux
 }
 
+func (d *Daemon) prepareControl(ln net.Listener) error {
+	profileDir, err := cli.ProfileDir(d.cfg.Profile)
+	if err != nil {
+		return err
+	}
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return err
+	}
+	d.controlToken, err = controlauth.Write(profileDir, port)
+	if err != nil {
+		return fmt.Errorf("initialize daemon control credential: %w", err)
+	}
+	return nil
+}
+
 // serveHealth runs until the context is cancelled or the listener closes.
-func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time, controlToken string) {
-	srv := &http.Server{Handler: d.healthMux(startedAt, controlToken)}
+func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time) {
+	srv := &http.Server{Handler: d.healthMux(startedAt, d.controlToken)}
 
 	go func() {
 		<-ctx.Done()

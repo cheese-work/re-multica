@@ -163,8 +163,8 @@ type Manager struct {
 	lastLogSwep time.Time
 }
 
-func NewManager(dir string, logger *slog.Logger, restrictCommands bool) *Manager {
-	m := &Manager{
+func NewManager(dir string, logger *slog.Logger) *Manager {
+	return &Manager{
 		dir:      dir,
 		logger:   logger,
 		now:      time.Now,
@@ -172,8 +172,6 @@ func NewManager(dir string, logger *slog.Logger, restrictCommands bool) *Manager
 		envs:     make(map[string]*entry),
 		removing: make(map[string]bool),
 	}
-	m.restrictCommands.Store(restrictCommands)
-	return m
 }
 
 // Load adopts the environments a previous daemon process left running. They

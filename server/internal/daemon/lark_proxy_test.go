@@ -549,7 +549,7 @@ done
 	healthWG.Add(1)
 	go func() {
 		defer healthWG.Done()
-		d.serveHealth(healthCtx, ln, time.Now(), "")
+		d.serveHealth(healthCtx, ln, time.Now())
 	}()
 	defer func() {
 		healthCancel()
@@ -811,7 +811,7 @@ func TestIsolatedFeishuCLI_SkillsReadWriteAndBlockedEndToEnd(t *testing.T) {
 	healthWG.Add(1)
 	go func() {
 		defer healthWG.Done()
-		d.serveHealth(healthCtx, ln, time.Now(), "")
+		d.serveHealth(healthCtx, ln, time.Now())
 	}()
 	defer func() {
 		healthCancel()
@@ -976,7 +976,7 @@ func TestIsolatedOfficialLarkCLI_RealBinarySmoke(t *testing.T) {
 	healthWG.Add(1)
 	go func() {
 		defer healthWG.Done()
-		d.serveHealth(healthCtx, ln, time.Now(), "")
+		d.serveHealth(healthCtx, ln, time.Now())
 	}()
 	defer func() {
 		healthCancel()
