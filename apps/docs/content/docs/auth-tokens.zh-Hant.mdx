@@ -19,7 +19,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 若帳號在所屬的所有工作區都是訪客，就無法建立個人存取權杖。
 
-個人訪問令牌（PAT）以 `mul_` 開頭，代表你的帳號。它可以訪問你有權訪問的全部工作區和 API，需要像密碼一樣保管。
+個人訪問令牌（PAT）以 `mul_` 開頭，代表你的帳號。預設情況下，它可以訪問你有權訪問的全部工作區和 API，需要像密碼一樣保管。
 
 在 **設定 → 開發者存取 → API Token** 中建立令牌時，需要填寫名稱，並選擇 30 天、90 天、1 年或永不過期，預設選中 90 天。完整令牌只顯示一次；收合後，Multica 只保留：
 
@@ -29,7 +29,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 完整值無法找回，丟失時吊銷舊令牌並建立新的。
 
-僅限 [Multica MCP](/multica-mcp) 使用的靜態 `mul_` 令牌（權限限定為 `mcp:read` 或 `mcp:read` + `mcp:write`，並繫結單一工作區）在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 中產生與撤銷，不會顯示在 **設定 → 開發者存取 → API Token** 中，且無法呼叫一般 REST、守護程序或 WebSocket 介面。
+在 **設定 → 開發者存取 → API Token** 中，可以將個別現有令牌限制到目前的工作區，也可以一次限制所有未設定工作區限制的令牌。令牌值保持不變。在同一畫面撤銷限制即可恢復原有的存取範圍。
+
+僅限 [Multica MCP](/multica-mcp) 使用的靜態 `mul_` 令牌（權限限定為 `mcp:read` 或 `mcp:read` + `mcp:write`，並繫結單一工作區）在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 中產生與撤銷，且無法呼叫一般 REST、守護程序或 WebSocket 介面。
 
 <Callout type="warning">
 不要把 PAT 寫入倉庫、任務、評論、截圖或日誌，也不要直接放進會被儲存的 shell 命令中。
