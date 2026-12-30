@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+repo=$(git rev-parse --show-toplevel)
+cd "$repo"
+mode=${1:-}
+if [[ $mode != build ]]; then
+  port=${MULTICA_PORT:-}
+  [[ ${MULTICA_ENVIRONMENT:-} == preview && $port =~ ^[1-9][0-9]{3,4}$ && $port -le 65526 ]] ||
+    { echo "Run this environment with multica env start preview." >&2; exit 2; }
+  state=$(git rev-parse --path-format=absolute --git-path "multica-preview/$port")
+  mkdir -p -- "$(dirname "$state")"
+  exec 9>"$state.lock"
+fi
+
+cleanup() (
+  flock 9 || exit
+  [[ -f $state/instance ]] || exit 0
+  read -r instance < "$state/instance"
+  [[ $instance =~ ^multica-preview-[a-f0-9]{32}$ ]] || exit 1
+  podman pod rm --force --ignore --time 5 "$instance" >/dev/null || exit
+  for volume in "$instance-db" "$instance-uploads"; do
+    status=0
+    podman volume exists "$volume" || status=$?
+    case "$status" in
+      0) podman volume rm "$volume" >/dev/null || exit ;;
+      1) ;;
+      *) exit "$status" ;;
+    esac
+  done
+  rm -rf -- "$state"
+)
+
+case "$mode" in
+  stop) cleanup; exit ;;
+  build|start) ;;
+  *) echo "Usage: $0 {build|start|stop}" >&2; exit 2 ;;
+esac
+
+sha=$(git rev-parse HEAD)
+date=$(git show -s --format=%cI "$sha")
+git diff --quiet "$sha" -- apps/web/package.json scripts/cd-qualify.mjs ||
+  { echo "Commit the version inputs before starting a preview." >&2; exit 1; }
+version=$(COMMIT_DATE="$date" node scripts/cd-qualify.mjs stamp apps/web/package.json)
+api_image="localhost/multica-preview-api:sha-$sha"
+web_image="localhost/multica-preview-web:sha-$sha"
+
+build_images() (
+  builder=${PREVIEW_IMAGE_BUILDER:-podman}
+  [[ $builder == podman || $builder == docker ]] || exit 2
+  context=$(mktemp -d)
+  trap 'rm -rf -- "$context"' EXIT
+  git archive "$sha" | tar -x -C "$context"
+  labels=(--label "org.opencontainers.image.version=$version" --label "org.opencontainers.image.revision=$sha")
+  "$builder" build "${labels[@]}" --tag "$api_image" --file "$context/Dockerfile" \
+    --build-arg "VERSION=$version" --build-arg "COMMIT=$sha" --build-arg "DATE=$date" "$context"
+  "$builder" build "${labels[@]}" --tag "$web_image" --file "$context/Dockerfile.web" \
+    --build-arg "NEXT_PUBLIC_APP_VERSION=$version" --build-arg "NEXT_PUBLIC_APP_COMMIT=$sha" \
+    --build-arg "NEXT_PUBLIC_BUILD_DATE=$date" "$context"
+)
+if [[ $mode == build ]]; then
+  build_images
+  printf '%s\n' "$api_image" "$web_image"
+  exit
+fi
+
+[[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] ||
+  { echo "The preview requires rootless Podman." >&2; exit 1; }
+read -r dns ip < <(tailscale status --json | jq -er '
+  select(.BackendState == "Running") | .Self |
+  [(.DNSName | rtrimstr(".")), (.TailscaleIPs[] | select(test("^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.")))] | @tsv')
+[[ $dns == *.ts.net && -n $ip ]] || { echo "Tailscale DNS and IPv4 are required." >&2; exit 1; }
+origin="http://$ip:$port"
+web_port=$((port + 1))
+api_port=$((port + 2))
+
+build_is_present() {
+  [[ $(podman image inspect --format '{{index .Labels "org.opencontainers.image.revision"}} {{index .Labels "org.opencontainers.image.version"}}' "$1") == "$sha $version" ]]
+}
+if ! build_is_present "$api_image" 2>/dev/null || ! build_is_present "$web_image" 2>/dev/null; then
+  PREVIEW_IMAGE_BUILDER=podman build_images
+fi
+build_is_present "$api_image" && build_is_present "$web_image"
+
+flock 9
+mkdir -- "$state"
+instance="multica-preview-$(openssl rand -hex 16)"
+printf '%s\n' "$instance" > "$state/instance"
+trap cleanup EXIT
+trap 'exit 143' TERM INT
+password=$(openssl rand -hex 24)
+printf '%06d\n' "$((16#$(openssl rand -hex 3) % 1000000))" > "$state/code"
+cat > "$state/api.env" <<ENV
+APP_ENV=development
+PORT=8080
+DATABASE_URL=postgres://preview:$password@127.0.0.1:5432/preview?sslmode=disable
+JWT_SECRET=$(openssl rand -hex 32)
+MULTICA_VERIFICATION_CODE_SECRET=$(openssl rand -hex 32)
+MULTICA_DEV_VERIFICATION_CODE=$(cat "$state/code")
+ACCESS_ALLOWED_EMAILS=*@example.test
+FRONTEND_ORIGIN=$origin
+MULTICA_APP_URL=$origin
+LOCAL_UPLOAD_BASE_URL=$origin
+AUTH_TOKEN_TTL=2h
+DO_NOT_TRACK=true
+ENV
+printf '%s\n' "POSTGRES_PASSWORD=$password" > "$state/db.env"
+
+podman volume create "$instance-db" >/dev/null
+podman volume create "$instance-uploads" >/dev/null
+podman pod create --name "$instance" \
+  --publish "127.0.0.1:$web_port:3000" --publish "127.0.0.1:$api_port:8080" >/dev/null
+podman run --detach --pod "$instance" --name "$instance-db" --env-file "$state/db.env" \
+  --env POSTGRES_DB=preview --env POSTGRES_USER=preview \
+  --volume "$instance-db:/var/lib/postgresql/data" docker.io/pgvector/pgvector:pg17 >/dev/null
+podman run --detach --pod "$instance" --name "$instance-api" --env-file "$state/api.env" \
+  --volume "$instance-uploads:/app/data/uploads" "$api_image" >/dev/null
+podman run --detach --pod "$instance" --name "$instance-web" \
+  --env REMOTE_API_URL=http://127.0.0.1:8080 "$web_image" >/dev/null
+flock -u 9
+
+ready() {
+  curl -fsS --max-time 3 "http://127.0.0.1:$web_port/health" 2>/dev/null |
+    jq -e --arg version "$version" --arg sha "$sha" '.version == $version and .commit == $sha' >/dev/null &&
+    curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$web_port/login" 2>/dev/null
+}
+for ((attempt = 0; attempt < 90; attempt++)); do
+  if ready; then break; fi
+  sleep 2
+done
+if ((attempt == 90)); then
+  echo "Exact-build readiness failed. Check the pod's API and web containers before retrying." >&2
+  exit 1
+fi
+printf 'Preview %s (%s). Sign-in code file (operator only): %s/code\n' "$version" "$sha" "$state"
+node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" 9>&- &
+wait "$!"
