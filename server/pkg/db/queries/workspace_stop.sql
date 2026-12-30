@@ -2,10 +2,15 @@
 SELECT stopped, stop_revision FROM workspace WHERE id = $1;
 
 -- name: SetWorkspaceStop :one
-UPDATE workspace
-SET stopped = @stopped, stop_revision = stop_revision + 1
-WHERE id = @id AND stop_revision = @stop_revision
-RETURNING stop_revision;
+WITH fence AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock(hashtextextended('workspace-stop:' || target.id::text, 0))
+    FROM (SELECT id FROM workspace WHERE id = @id FOR NO KEY UPDATE) target
+)
+UPDATE workspace w
+SET stopped = @stopped, stop_revision = w.stop_revision + 1
+FROM fence
+WHERE w.id = @id AND w.stop_revision = @stop_revision
+RETURNING w.stop_revision;
 
 -- name: ListWorkspaceStopRuns :many
 SELECT sqlc.embed(t), sqlc.embed(a), COALESCE(i.title, cs.title, a.name)::text AS title

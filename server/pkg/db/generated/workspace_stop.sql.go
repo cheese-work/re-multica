@@ -180,10 +180,15 @@ func (q *Queries) ListWorkspaceStopRuns(ctx context.Context, arg ListWorkspaceSt
 }
 
 const setWorkspaceStop = `-- name: SetWorkspaceStop :one
-UPDATE workspace
-SET stopped = $1, stop_revision = stop_revision + 1
-WHERE id = $2 AND stop_revision = $3
-RETURNING stop_revision
+WITH fence AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock(hashtextextended('workspace-stop:' || target.id::text, 0))
+    FROM (SELECT id FROM workspace WHERE id = $2 FOR NO KEY UPDATE) target
+)
+UPDATE workspace w
+SET stopped = $1, stop_revision = w.stop_revision + 1
+FROM fence
+WHERE w.id = $2 AND w.stop_revision = $3
+RETURNING w.stop_revision
 `
 
 type SetWorkspaceStopParams struct {

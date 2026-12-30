@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestWorkspaceStopPasskey(t *testing.T) {
@@ -98,4 +100,37 @@ func TestWorkspaceStopPasskey(t *testing.T) {
 	off := begin(false, 1)
 	call(admin, "browser", true, false, 1, &off).Want(http.StatusOK)
 	assertState(false, 2)
+}
+
+func TestWorkspaceStopChatSend(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	_, sessionID, _, _ := setupDirectChatSession(t, ctx, "Stop chat")
+	workspaceID := parseUUID(testWorkspaceID)
+	state, err := testHandler.Queries.GetWorkspaceStop(ctx, workspaceID)
+	if err != nil || state.Stopped {
+		t.Fatalf("test requires Stop off: %+v, %v", state, err)
+	}
+	onRevision, err := testHandler.Queries.SetWorkspaceStop(ctx, db.SetWorkspaceStopParams{
+		ID: workspaceID, Stopped: true, StopRevision: state.StopRevision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, err := testHandler.Queries.SetWorkspaceStop(context.Background(), db.SetWorkspaceStopParams{
+			ID: workspaceID, Stopped: false, StopRevision: onRevision,
+		})
+		if err != nil {
+			t.Errorf("restore test Stop state: %v", err)
+		}
+	})
+	req := withURLParam(newRequest(http.MethodPost, "/", map[string]any{"content": "new turn"}), "sessionId", sessionID)
+	var response struct{ Code string }
+	testutil.Call(t, testHandler.SendChatMessage, withChatTestWorkspaceCtx(t, req)).Want(http.StatusConflict).JSON(&response)
+	if response.Code != "workspace_stopped" {
+		t.Fatalf("unexpected conflict code: %q", response.Code)
+	}
 }

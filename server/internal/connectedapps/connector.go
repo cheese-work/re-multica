@@ -29,7 +29,7 @@ type Connector struct {
 	WorkspaceID          string
 	BaseURL              string
 	RunReadable          bool
-	checkStop            func(context.Context) error
+	stopState            func(context.Context, pgtype.UUID) (db.GetWorkspaceStopRow, error)
 	// Header carries Secret on every request.
 	Header, Secret string
 	Queries        []Query
@@ -134,9 +134,14 @@ func (c *Connector) get(ctx context.Context, path string, query url.Values, out 
 // run executes a query and refuses a result that breaks its schema or carries
 // a credential.
 func (c *Connector) run(ctx context.Context, q Query, now time.Time) ([]Row, error) {
-	if c.checkStop != nil {
-		if err := c.checkStop(ctx); err != nil {
-			return nil, err
+	if c.stopState != nil {
+		workspaceID, _ := util.ParseUUID(c.WorkspaceID)
+		state, err := c.stopState(ctx, workspaceID)
+		if err != nil {
+			return nil, errors.New("connector workspace is unavailable")
+		}
+		if state.Stopped {
+			return nil, errConnectorStopped
 		}
 	}
 	rows, err := q.Run(ctx, c.get, now)

@@ -135,16 +135,12 @@ func (h *Handler) ConfirmWorkspaceStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accepted, err := h.acceptPasskeyWith(ctx, q, member.UserID, scope, *req.Proof)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to verify passkey")
-		return
-	}
-	if !accepted {
-		if err := tx.Commit(ctx); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to finish passkey verification")
-			return
+	if err != nil || !accepted {
+		if err != nil || tx.Commit(ctx) != nil {
+			writeError(w, http.StatusInternalServerError, "failed to verify passkey")
+		} else {
+			writeError(w, http.StatusForbidden, "passkey assertion was rejected")
 		}
-		writeError(w, http.StatusForbidden, "passkey assertion was rejected")
 		return
 	}
 	revision, err := q.SetWorkspaceStop(ctx, db.SetWorkspaceStopParams{
