@@ -352,6 +352,10 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 			explicitRepo = arg[2:]
 			continue
 		}
+		// gh api allows the boolean -i before a value flag, e.g. -iXDELETE.
+		if len(positionals) > 0 && strings.EqualFold(positionals[0], "api") && strings.HasPrefix(arg, "-i") && len(arg) > 2 {
+			arg = "-" + strings.TrimLeft(arg[1:], "i")
+		}
 		if arg == "-X" || arg == "--method" {
 			if i+1 < len(args) {
 				apiMethod = strings.ToUpper(strings.TrimSpace(args[i+1]))

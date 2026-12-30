@@ -290,16 +290,18 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 			default:
 				return ghAuthResponse{Mode: "blocked", Reason: "unknown GitHub read quota bucket"}, true
 			}
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, ghRepoTokenLimits.budget)
-			defer cancel()
+			// Reserve a full token attempt within the CLI's auth deadline.
+			checkCtx, cancel := context.WithTimeout(ctx, ghRepoTokenLimits.budget-ghRepoTokenLimits.attemptTimeout)
 			path := fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-read/%s", task.WorkspaceID, req.ReadBucket)
-			err := d.client.postJSON(ctx, path, map[string]string{"task_id": task.TaskID, "repo_url": repoURL}, nil)
+			err := d.client.postJSON(checkCtx, path, map[string]string{"task_id": task.TaskID, "repo_url": repoURL}, nil)
+			cancel()
+			// Honor explicit refusals. An unavailable or older quota service
+			// leaves the normal managed token checks in charge.
 			var refused *requestError
-			// Older servers have no read-admission route. Keep their token flow.
-			if err != nil && !(errors.As(err, &refused) && refused.StatusCode == http.StatusNotFound) {
+			if errors.As(err, &refused) && refused.StatusCode >= 400 && refused.StatusCode < 500 &&
+				refused.StatusCode != http.StatusNotFound && refused.StatusCode != http.StatusRequestTimeout {
 				blocked := ghAuthResponse{Mode: "blocked", Reason: err.Error()}
-				if refused != nil && refused.StatusCode == http.StatusTooManyRequests {
+				if refused.StatusCode == http.StatusTooManyRequests {
 					blocked.retryAfter = refused.RetryAfter
 				}
 				return blocked, checkActive()

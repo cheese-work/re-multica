@@ -146,7 +146,7 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 		testHandler.PRRefresh = ghsnapshot.NewManager(ghsnapshot.NewClient("424242", key, srv.URL, srv.Client()), testHandler.Queries, testPool, nil)
 		defer func() { testHandler.PRRefresh = old }()
 		fake.mu.Lock()
-		mints := len(fake.requests)
+		before := len(fake.paths)
 		fake.mu.Unlock()
 		for _, tc := range []struct {
 			bucket, repo string
@@ -176,8 +176,14 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
-		if got := len(fake.requests) - mints; got != 1 {
-			t.Fatalf("grant mint calls = %d, want the write only", got)
+		mints := 0
+		for _, path := range fake.paths[before:] {
+			if strings.HasSuffix(path, "/access_tokens") {
+				mints++
+			}
+		}
+		if mints != 1 {
+			t.Fatalf("grant mint calls = %d, want the write only", mints)
 		}
 	})
 

@@ -1911,3 +1911,57 @@ func TestGHAuthHeadroomCoversWarmAndColdReads(t *testing.T) {
 		t.Errorf("quota checks = %d, want 2", got)
 	}
 }
+
+func TestGHAuthReadQuotaFailure(t *testing.T) {
+	const repo = "https://github.com/acme/repo"
+	for _, tc := range []struct {
+		name      string
+		status    int
+		wantMode  string
+		wantMints int
+	}{
+		{"timeout", 0, "bot", 1},
+		{"server error", http.StatusServiceUnavailable, "bot", 1},
+		{"older server", http.StatusNotFound, "bot", 1},
+		{"forbidden", http.StatusForbidden, "blocked", 0},
+		{"unauthorized", http.StatusUnauthorized, "blocked", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := New(Config{}, discardLogger())
+			d.client = NewClient("https://example.invalid")
+			d.workspaces["ws"] = newWorkspaceState("ws", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+			task := activeRepoCheckoutTask{WorkspaceID: "ws", TaskID: "task", AgentGitIdentityMode: "bot"}
+			req := ghAuthRequest{RepoURL: repo, ReadBucket: "mixed"}
+			var mints, checks int
+			d.client.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				w := httptest.NewRecorder()
+				switch r.URL.Path {
+				case "/api/daemon/workspaces/ws/github/repo-read/mixed":
+					checks++
+					if tc.status == 0 {
+						return nil, context.DeadlineExceeded
+					}
+					w.WriteHeader(tc.status)
+				case "/api/daemon/workspaces/ws/github/repo-token":
+					mints++
+					_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "minted"})
+				default:
+					t.Fatalf("unexpected request %s", r.URL.Path)
+				}
+				return w.Result(), nil
+			})
+			for _, token := range []string{"minted", "cached"} {
+				if token == "cached" {
+					d.storeGHRepoToken(task.TaskID, repo, token)
+				}
+				got := d.resolveGHAuth(t.Context(), task, req)
+				if got.Mode != tc.wantMode || (got.Mode == "bot" && got.Token != token) {
+					t.Errorf("%s: mode=%s reason=%s, want %s", token, got.Mode, got.Reason, tc.wantMode)
+				}
+			}
+			if checks != 2 || mints != tc.wantMints {
+				t.Errorf("checks=%d mints=%d", checks, mints)
+			}
+		})
+	}
+}
