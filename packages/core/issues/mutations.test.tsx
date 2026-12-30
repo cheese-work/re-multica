@@ -2818,6 +2818,26 @@ describe("issue cancellation with active runs", () => {
     ]);
   });
 
+  it.each(["stop", "keep"] as const)("retries the same board move with %s", async (action) => {
+    const issue = makeIssue(1, { status: "todo" });
+    const moveIssue = vi.fn()
+      .mockRejectedValueOnce(new ApiError("Choose stop or keep", 409, "Conflict", response))
+      .mockResolvedValueOnce({ ...issue, status: "cancelled" });
+    setApiInstance({ moveIssue } as unknown as ApiClient);
+    const client = createQueryClient();
+    const { result } = renderHook(() => useUpdateIssue(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    const anchors = { before_id: null, after_id: "issue-2" };
+    act(() => result.current.mutate({ id: issue.id, status: "cancelled", position: 12, move_intent: anchors }));
+    await choose(action);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(moveIssue.mock.calls).toEqual([
+      [issue.id, { status: "cancelled", ...anchors }],
+      [issue.id, { status: "cancelled", ...anchors, cancel_runs: action }],
+    ]);
+  });
+
   it("retries only batch items that still need a choice", async () => {
     const batchUpdateIssues = vi.fn()
       .mockResolvedValueOnce({

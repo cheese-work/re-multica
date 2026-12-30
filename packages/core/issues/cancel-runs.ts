@@ -1,3 +1,4 @@
+import { CancelledError } from "@tanstack/react-query";
 import { z } from "zod";
 import { ApiError, errorCode } from "../api/errors";
 import { useModalStore } from "../modals";
@@ -8,12 +9,11 @@ type RunAction = NonNullable<UpdateIssueRequest["cancel_runs"]>;
 
 function askRunAction(count: number): Promise<RunAction | undefined> {
   return new Promise((resolve) => {
-    const data = { count, choose: (action: RunAction) => resolve(action) };
+    const data = { count, choose: resolve };
     const unsubscribe = useModalStore.subscribe((state) => {
-      if (state.data !== data) {
-        unsubscribe();
-        resolve(undefined);
-      }
+      if (state.data === data) return;
+      unsubscribe();
+      resolve(undefined);
     });
     useModalStore.getState().open("issue-cancel-runs", data);
   });
@@ -29,7 +29,7 @@ export async function withCancelRunsChoice<T>(
     const body = z.object({ run_ids: z.array(z.string()).min(1) }).safeParse(error.body);
     if (!body.success) throw error;
     const action = await askRunAction(body.data.run_ids.length);
-    if (!action) throw new Error("Issue cancellation dismissed");
+    if (!action) throw new CancelledError({ silent: true });
     return send(action);
   }
 }

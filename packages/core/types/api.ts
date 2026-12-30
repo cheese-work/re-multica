@@ -173,6 +173,7 @@ export interface MoveIssueRequest
     | "assignee_id"
     | "parent_issue_id"
     | "project_id"
+    | "cancel_runs"
     | "confirm_audience_expansion"
     | "stop_previous_assignee_runs"
   > {
