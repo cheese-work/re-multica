@@ -3091,17 +3091,20 @@ func (h *Handler) finalizeClaimDelivery(
 		if aerr != nil {
 			return fmt.Errorf("re-read agent for delivery authorization: %w", aerr)
 		}
-		if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid && !task.CapacitySpilledAt.Valid {
+		if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid && !task.CapacitySpillFromRuntimeID.Valid {
 			return &service.ClaimDeliveryAuthzError{
 				Reason: "error_agent_runtime_changed",
 				Detail: "agent runtime changed before delivery",
 			}
 		}
-		if task.CapacitySpilledAt.Valid {
+		if task.CapacitySpillFromRuntimeID.Valid {
 			authorizer, err := qtx.GetCapacitySpillAuthorizer(ctx, db.GetCapacitySpillAuthorizerParams{
 				AgentID: agent.ID, RuntimeID: locked.ID, WorkspaceID: agent.WorkspaceID,
 			})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgx.ErrNoRows) || locked.Status != "online" || locked.PausedAt.Valid {
+				return &service.ClaimDeliveryAuthzError{Reason: "capacity_spill_unavailable", Detail: "capacity spill peer is no longer available"}
+			}
+			if err != nil {
 				return err
 			}
 			if !authorizer.Valid || !service.RuntimeAllowsUser(locked, authorizer) || !service.RuntimeAllowsUser(locked, agent.OwnerID) {
@@ -3175,6 +3178,8 @@ func (h *Handler) finalizeClaimDelivery(
 	// Authorization rejected at the delivery boundary: settle through the
 	// existing failure path so the task never reaches the daemon.
 	switch authzErr.Reason {
+	case "capacity_spill_unavailable":
+		return nil, h.releaseUnavailableCapacitySpill(ctx, task), nil
 	case "error_task_starter_not_member":
 		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, "", authzErr.Reason, authzErr.Detail), nil
 	case "error_project_access_revoked":
@@ -3232,6 +3237,21 @@ type claimBuildFailure struct {
 	// stale-dispatch reclaim, which honors the delivery window and lets the
 	// sweeper fail it once that window closes.
 	awaitStaleReclaim bool
+}
+
+// releaseUnavailableCapacitySpill returns an undelivered claim to the queue
+// so the capacity sweep can route it to the agent's current runtime.
+func (h *Handler) releaseUnavailableCapacitySpill(ctx context.Context, task *db.AgentTaskQueue) *claimBuildFailure {
+	const outcome = "capacity_spill_unavailable"
+	if _, err := h.TaskService.RequeueTaskAfterClaimFailure(ctx, *task); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return claimGenerationSupersededFailure(task, outcome)
+		}
+		slog.Warn("capacity spill: failed to requeue undelivered claim", "task_id", uuidToString(task.ID), "error", err)
+		return &claimBuildFailure{outcome: outcome, status: http.StatusInternalServerError,
+			message: "failed to release capacity spill claim", awaitStaleReclaim: true}
+	}
+	return &claimBuildFailure{outcome: outcome, status: http.StatusConflict, settled: true}
 }
 
 // rejectClaimSourceLoad settles a claim whose SOURCE row — the issue, chat
@@ -3789,7 +3809,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// changing task state, but Agent mutations do not stay locked through HTTP
 	// response assembly. Recheck the freshly loaded Agent here so a rebind or
 	// owner change that committed after the claim cannot reach the daemon.
-	if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid && !task.CapacitySpilledAt.Valid {
+	if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid && !task.CapacitySpillFromRuntimeID.Valid {
 		slog.Warn("daemon claim: agent runtime changed before delivery; refusing dispatch",
 			"task_id", uuidToString(task.ID),
 			"agent_id", uuidToString(task.AgentID),
@@ -3821,7 +3841,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			"error_runtime_access_denied", http.StatusForbidden, "private runtime does not permit task agent",
 		)
 	}
-	if task.CapacitySpilledAt.Valid && agent.RuntimeID != runtime.ID {
+	if task.CapacitySpillFromRuntimeID.Valid && agent.RuntimeID != runtime.ID {
 		settings, err := h.Queries.ListRuntimeOrderSettings(r.Context(), agent.ID)
 		if err != nil {
 			// No claim response was delivered. Leave reclaim to retry this generation.
@@ -3836,10 +3856,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		if agent.RuntimeID != runtime.ID {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(
-				r.Context(), task, "The capacity spill runtime is no longer in this agent's order.",
-				taskfailure.ReasonRuntimeAccessDenied, "error_runtime_access_denied", http.StatusForbidden, "capacity spill runtime was removed",
-			)
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.releaseUnavailableCapacitySpill(r.Context(), task)
 		}
 	}
 	useSkillRefs := requestHasClientCapability(r, protocol.DaemonCapabilitySkillBundlesV1)

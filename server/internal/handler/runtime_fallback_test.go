@@ -181,3 +181,39 @@ func TestCapacitySpillClaimDelivery(t *testing.T) {
 		t.Fatalf("claim did not deliver the spilled run with its source: %+v", envelope.Task)
 	}
 }
+
+func TestCapacitySpillRequeuesWhenPeerLeavesOrderBeforeDelivery(t *testing.T) {
+	ctx := t.Context()
+	source := dbfx.Runtime(t, "source")
+	target := dbfx.Runtime(t, "target")
+	agent := dbfx.Agent(t, "spill-agent", source)
+	dbfx.InsertNoID(t, "agent_runtime_pool_member", testutil.Cols{
+		"agent_id": agent, "runtime_id": target, "workspace_id": testWorkspaceID,
+		"position": 1, "authorized_by": testUserID,
+	}, "agent_id = $1", agent)
+	task := dbfx.Task(t, agent, testutil.Cols{
+		"issue_id": dbfx.Issue(t, "undelivered spill"), "runtime_id": target, "status": "queued",
+		"capacity_spill_from_runtime_id": source, "capacity_spilled_at": testutil.Raw("now()"),
+	})
+	peer, err := testHandler.Queries.GetAgentRuntime(ctx, util.MustParseUUID(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, peer.ID)
+	if err != nil || claimed == nil || uuidToString(claimed.ID) != task {
+		t.Fatalf("peer claim = %v, %v, want %s", claimed, err, task)
+	}
+	dbfx.Exec(t, "DELETE FROM agent_runtime_pool_member WHERE agent_id = $1 AND runtime_id = $2", agent, target)
+	_, failure, err := testHandler.finalizeClaimDelivery(ctx, claimed, peer, target, testWorkspaceID,
+		nil, db.CreateTaskTokenParams{}, nil, false, nil)
+	if err != nil || failure == nil || !failure.settled || failure.outcome != "capacity_spill_unavailable" {
+		t.Fatalf("peer delivery = %+v, %v", failure, err)
+	}
+	if err := testHandler.ObserveRuntimeCapacity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, util.MustParseUUID(source))
+	if err != nil || reclaimed == nil || reclaimed.ID != claimed.ID {
+		t.Fatalf("source claim = %v, %v, want %s", reclaimed, err, task)
+	}
+}

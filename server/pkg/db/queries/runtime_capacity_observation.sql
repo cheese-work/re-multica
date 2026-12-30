@@ -65,14 +65,51 @@ WHERE id = @task_id AND status = 'queued' AND runtime_id = @source_runtime_id
   AND lock_task_owner_rows(agent_id, issue_id, @target_runtime_id)
 RETURNING *;
 
+-- name: ReturnUnavailableCapacitySpills :many
+-- The current binding and runtime order are serialized by the agent row.
+-- Skip contended rows so claims, rebinds and teardown can finish first.
+WITH candidates AS MATERIALIZED (
+    SELECT t.id, a.runtime_id
+    FROM agent_task_queue t
+    JOIN agent a ON a.id = t.agent_id AND a.archived_at IS NULL
+    JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
+    JOIN workspace w ON w.id = a.workspace_id
+    JOIN agent_runtime current_runtime ON current_runtime.id = a.runtime_id
+        AND current_runtime.workspace_id = a.workspace_id AND current_runtime.pilot_generation IS NULL
+    LEFT JOIN agent_runtime peer ON peer.id = t.runtime_id AND peer.workspace_id = a.workspace_id
+    WHERE t.status IN ('queued', 'deferred') AND t.started_at IS NULL AND t.pilot_runtime_id IS NULL
+      AND t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+      AND (peer.status IS DISTINCT FROM 'online' OR peer.paused_at IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM agent_runtime_pool_member entry
+          JOIN member m ON m.user_id = entry.authorized_by AND m.workspace_id = entry.workspace_id
+          WHERE entry.agent_id = a.id AND entry.runtime_id = t.runtime_id
+            AND entry.workspace_id = a.workspace_id AND entry.position IS NOT NULL
+            AND cardinality(entry.exclusive_tags) = 0
+      ))
+    ORDER BY t.created_at, t.id
+    LIMIT 100
+    FOR SHARE OF a SKIP LOCKED
+    FOR KEY SHARE OF i, w, current_runtime SKIP LOCKED
+    FOR NO KEY UPDATE OF t SKIP LOCKED
+)
+UPDATE agent_task_queue t
+-- Keep the timestamp as the once-per-run guard. Clear the active route so
+-- subsequent rebinds, claims and history use the ordinary binding again.
+SET runtime_id = candidates.runtime_id, capacity_spill_from_runtime_id = NULL
+FROM candidates
+WHERE t.id = candidates.id
+RETURNING t.*;
+
 -- name: CapacitySpillMachineLoad :one
 SELECT count(*) FILTER (WHERE t.status IN ('dispatched', 'running', 'waiting_local_directory')) AS active,
-       count(*) FILTER (WHERE t.capacity_spilled_at IS NOT NULL AND t.status IN ('queued', 'deferred')) AS reserved
+       count(*) FILTER (WHERE t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+                         AND t.status IN ('queued', 'deferred')) AS reserved
 FROM agent_runtime r
 JOIN agent_task_queue t ON t.runtime_id = r.id
 WHERE r.workspace_id = @workspace_id AND r.owner_id = @owner_id AND r.daemon_id = @daemon_id
   AND (t.status IN ('dispatched', 'running', 'waiting_local_directory')
-       OR (t.capacity_spilled_at IS NOT NULL AND t.status IN ('queued', 'deferred')));
+       OR (t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+           AND t.status IN ('queued', 'deferred')));
 
 -- name: GetCapacitySpillAuthorizer :one
 SELECT p.authorized_by FROM agent_runtime_pool_member p

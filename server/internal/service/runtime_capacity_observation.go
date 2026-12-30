@@ -15,11 +15,19 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// ObserveRuntimeCapacity samples queued waits and, with the separate spill
-// switch, offers at most one run per workspace pass to its ordered backup.
+// ObserveRuntimeCapacity returns queued spills when their peers become unusable.
+// It then samples queued waits and offers at most one run per enabled workspace
+// to its ordered backup.
 func (s *TaskService) ObserveRuntimeCapacity(ctx context.Context, readSlots func(context.Context, db.AgentRuntime) (int64, int)) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	returned, err := s.Queries.ReturnUnavailableCapacitySpills(ctx)
+	if err != nil {
+		return fmt.Errorf("return unavailable capacity spills: %w", err)
+	}
+	for _, task := range returned {
+		s.notifyTaskAvailable(task)
+	}
 	workspaces, err := s.Queries.ListRuntimeCapacityObservationWorkspaces(ctx)
 	if err != nil {
 		return err
@@ -128,7 +136,7 @@ func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db
 			"known_runtime_slots", known, "unknown_runtime_slots", unknown, "full_runtimes", full,
 			"queued_waits", waits, "eligible_waits", eligible)
 	}
-	if candidate != nil && unknown == 0 {
+	if candidate != nil {
 		return s.spillQueuedRun(ctx, workspace.ID, *candidate, readSlots)
 	}
 	return nil

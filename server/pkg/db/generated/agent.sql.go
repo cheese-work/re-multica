@@ -2229,7 +2229,13 @@ WHERE id = (
           WHERE a.id = atq.agent_id
             AND workspace_accepts_new_runs(a.workspace_id)
             -- A pilot pin or a capacity spill can override the agent binding.
-            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR atq.capacity_spilled_at IS NOT NULL)
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR (
+                atq.capacity_spill_from_runtime_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM agent_runtime_pool_member entry
+                    WHERE entry.agent_id = a.id AND entry.runtime_id = r.id
+                      AND entry.workspace_id = a.workspace_id AND entry.position IS NOT NULL
+                )
+            ))
             AND pilot_route_allows(atq, r)
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
@@ -4436,6 +4442,17 @@ WITH victims AS (
           SELECT 1 FROM agent_task_queue retry_parent
           WHERE retry_parent.id = agent_task_queue.parent_task_id
             AND retry_parent.failure_reason = 'runtime_offline'
+      )
+      -- Give the capacity sweep a chance to return an unstarted spill to
+      -- the current binding before expiry judges that runtime's liveness.
+      AND NOT (
+          capacity_spill_from_runtime_id IS NOT NULL AND started_at IS NULL
+          AND pilot_runtime_id IS NULL AND EXISTS (
+              SELECT 1 FROM agent a JOIN agent_runtime current_runtime ON current_runtime.id = a.runtime_id
+              JOIN issue i ON i.id = agent_task_queue.issue_id AND i.workspace_id = a.workspace_id
+              WHERE a.id = agent_task_queue.agent_id AND a.archived_at IS NULL
+                AND current_runtime.workspace_id = a.workspace_id AND current_runtime.pilot_generation IS NULL
+          )
       )
     ORDER BY created_at ASC
     LIMIT $2::int
@@ -7894,7 +7911,13 @@ JOIN LATERAL (
     SELECT a.id FROM agent a WHERE a.runtime_id = r.id AND r.pilot_generation IS NULL
     UNION
     SELECT t.agent_id FROM agent_task_queue t WHERE t.runtime_id = r.id
-      AND t.status = 'queued' AND t.capacity_spilled_at IS NOT NULL AND r.pilot_generation IS NULL
+      AND t.status = 'queued' AND t.capacity_spilled_at IS NOT NULL
+      AND t.capacity_spill_from_runtime_id IS NOT NULL AND r.pilot_generation IS NULL
+      AND EXISTS (
+          SELECT 1 FROM agent_runtime_pool_member entry
+          WHERE entry.agent_id = t.agent_id AND entry.runtime_id = r.id
+            AND entry.workspace_id = r.workspace_id AND entry.position IS NOT NULL
+      )
     UNION
     SELECT p.agent_id FROM pilot_runtime_pin p
     WHERE p.runtime_id = r.id AND p.workspace_id = r.workspace_id AND p.generation = r.pilot_generation
@@ -11260,7 +11283,7 @@ reassigned AS (
     SET runtime_id = $2
     WHERE agent_id = $1
       AND status IN ('queued', 'deferred')
-      AND pilot_runtime_id IS NULL AND capacity_spilled_at IS NULL
+      AND pilot_runtime_id IS NULL AND capacity_spill_from_runtime_id IS NULL
       AND runtime_id IS DISTINCT FROM $2
       AND (SELECT ok FROM fence)
     RETURNING id
@@ -11535,7 +11558,7 @@ WITH candidates AS MATERIALIZED (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR atq.capacity_spilled_at IS NOT NULL)
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR atq.capacity_spill_from_runtime_id IS NOT NULL)
             AND pilot_route_allows(atq, r)
             AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
@@ -11946,7 +11969,7 @@ WITH enqueue_agent AS MATERIALIZED (
 )
 UPDATE agent_task_queue AS task
 SET status = 'queued',
-    runtime_id = COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spilled_at IS NOT NULL THEN task.runtime_id END,
+    runtime_id = COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spill_from_runtime_id IS NOT NULL THEN task.runtime_id END,
                           enqueue_agent.runtime_id, task.runtime_id),
     dispatched_at = NULL,
     first_dispatched_at = NULL,
@@ -11959,7 +11982,7 @@ WHERE task.id = $1
   AND task.status = 'dispatched'
   AND task.started_at IS NULL
   AND task.dispatched_at = $3
-  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spilled_at IS NOT NULL THEN task.runtime_id END,
+  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spill_from_runtime_id IS NOT NULL THEN task.runtime_id END,
                           enqueue_agent.runtime_id, task.runtime_id))
 RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at, task.not_before, task.pilot_runtime_id, task.pilot_generation, task.pilot_model, task.claimed_project_id, task.issue_project_captured, task.run_project_id, task.first_human_id, task.run_project_resolved, task.capacity_spill_from_runtime_id, task.capacity_spilled_at
 `

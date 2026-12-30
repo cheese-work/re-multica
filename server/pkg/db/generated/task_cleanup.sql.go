@@ -333,7 +333,7 @@ SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
                         AND (occupant.status IN ('queued', 'dispatched')
                           OR (occupant.status = 'deferred' AND occupant.context->>'channel_issue_media_pending' = 'true')))
                    THEN now() ELSE task.fire_at END,
-    runtime_id = COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spilled_at IS NOT NULL THEN task.runtime_id END,
+    runtime_id = COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spill_from_runtime_id IS NOT NULL THEN task.runtime_id END,
                           enqueue_agent.runtime_id, task.runtime_id),
     dispatched_at = NULL,
     first_dispatched_at = NULL,
@@ -348,7 +348,7 @@ WHERE task.id = $1
   AND task.status IN ('dispatched', 'waiting_local_directory')
   AND task.started_at IS NULL
   AND task.dispatched_at = $3
-  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spilled_at IS NOT NULL THEN task.runtime_id END,
+  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spill_from_runtime_id IS NOT NULL THEN task.runtime_id END,
                           enqueue_agent.runtime_id, task.runtime_id))
 RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at, task.not_before, task.pilot_runtime_id, task.pilot_generation, task.pilot_model, task.claimed_project_id, task.issue_project_captured, task.run_project_id, task.first_human_id, task.run_project_resolved, task.capacity_spill_from_runtime_id, task.capacity_spilled_at
 `

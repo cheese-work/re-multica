@@ -13,12 +13,14 @@ import (
 
 const capacitySpillMachineLoad = `-- name: CapacitySpillMachineLoad :one
 SELECT count(*) FILTER (WHERE t.status IN ('dispatched', 'running', 'waiting_local_directory')) AS active,
-       count(*) FILTER (WHERE t.capacity_spilled_at IS NOT NULL AND t.status IN ('queued', 'deferred')) AS reserved
+       count(*) FILTER (WHERE t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+                         AND t.status IN ('queued', 'deferred')) AS reserved
 FROM agent_runtime r
 JOIN agent_task_queue t ON t.runtime_id = r.id
 WHERE r.workspace_id = $1 AND r.owner_id = $2 AND r.daemon_id = $3
   AND (t.status IN ('dispatched', 'running', 'waiting_local_directory')
-       OR (t.capacity_spilled_at IS NOT NULL AND t.status IN ('queued', 'deferred')))
+       OR (t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+           AND t.status IN ('queued', 'deferred')))
 `
 
 type CapacitySpillMachineLoadParams struct {
@@ -349,4 +351,139 @@ func (q *Queries) MoveCapacitySpillTask(ctx context.Context, arg MoveCapacitySpi
 		&i.CapacitySpilledAt,
 	)
 	return i, err
+}
+
+const returnUnavailableCapacitySpills = `-- name: ReturnUnavailableCapacitySpills :many
+WITH candidates AS MATERIALIZED (
+    SELECT t.id, a.runtime_id
+    FROM agent_task_queue t
+    JOIN agent a ON a.id = t.agent_id AND a.archived_at IS NULL
+    JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
+    JOIN workspace w ON w.id = a.workspace_id
+    JOIN agent_runtime current_runtime ON current_runtime.id = a.runtime_id
+        AND current_runtime.workspace_id = a.workspace_id AND current_runtime.pilot_generation IS NULL
+    LEFT JOIN agent_runtime peer ON peer.id = t.runtime_id AND peer.workspace_id = a.workspace_id
+    WHERE t.status IN ('queued', 'deferred') AND t.started_at IS NULL AND t.pilot_runtime_id IS NULL
+      AND t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
+      AND (peer.status IS DISTINCT FROM 'online' OR peer.paused_at IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM agent_runtime_pool_member entry
+          JOIN member m ON m.user_id = entry.authorized_by AND m.workspace_id = entry.workspace_id
+          WHERE entry.agent_id = a.id AND entry.runtime_id = t.runtime_id
+            AND entry.workspace_id = a.workspace_id AND entry.position IS NOT NULL
+            AND cardinality(entry.exclusive_tags) = 0
+      ))
+    ORDER BY t.created_at, t.id
+    LIMIT 100
+    FOR SHARE OF a SKIP LOCKED
+    FOR KEY SHARE OF i, w, current_runtime SKIP LOCKED
+    FOR NO KEY UPDATE OF t SKIP LOCKED
+)
+UPDATE agent_task_queue t
+SET runtime_id = candidates.runtime_id, capacity_spill_from_runtime_id = NULL
+FROM candidates
+WHERE t.id = candidates.id
+RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at, t.not_before, t.pilot_runtime_id, t.pilot_generation, t.pilot_model, t.claimed_project_id, t.issue_project_captured, t.run_project_id, t.first_human_id, t.run_project_resolved, t.capacity_spill_from_runtime_id, t.capacity_spilled_at
+`
+
+// The current binding and runtime order are serialized by the agent row.
+// Skip contended rows so claims, rebinds and teardown can finish first.
+// Keep the timestamp as the once-per-run guard. Clear the active route so
+// subsequent rebinds, claims and history use the ordinary binding again.
+func (q *Queries) ReturnUnavailableCapacitySpills(ctx context.Context) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, returnUnavailableCapacitySpills)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTaskQueue{}
+	for rows.Next() {
+		var i AgentTaskQueue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.ForceFreshSession,
+			&i.IsLeaderTask,
+			&i.WaitReason,
+			&i.InitiatorUserID,
+			&i.HandoffNote,
+			&i.PrepareLeaseExpiresAt,
+			&i.SquadID,
+			&i.RuntimeMcpOverlay,
+			&i.EscalationForTaskID,
+			&i.FireAt,
+			&i.OriginatorUserID,
+			&i.RuntimeConnectedApps,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.ChatInputTaskID,
+			&i.ChatFinalizeDeferredAt,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.SessionRolloutMissing,
+			&i.RetiredSessionID,
+			&i.QuickActionsDisabled,
+			&i.RegenerateQuickActionsFor,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.ChannelContextRevision,
+			&i.CommentThreadID,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.IssueSnapshot,
+			&i.WorkflowStep,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.FirstDispatchedAt,
+			&i.NotBefore,
+			&i.PilotRuntimeID,
+			&i.PilotGeneration,
+			&i.PilotModel,
+			&i.ClaimedProjectID,
+			&i.IssueProjectCaptured,
+			&i.RunProjectID,
+			&i.FirstHumanID,
+			&i.RunProjectResolved,
+			&i.CapacitySpillFromRuntimeID,
+			&i.CapacitySpilledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
