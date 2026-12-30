@@ -8,7 +8,7 @@
 - **Scope:** The PR report measures from the PR merge base and keeps PR additions visible when upstream deletions reduce the net total. Each fork total is measured from its merge base with upstream. Local prepush reports the same counts when the upstream ref is available. The workflow also reports main’s size on Mondays at 02:00 UTC and on manual dispatch.
 - **Retire when:** The fork has no production delta or upstream ships an equivalent report.
 - **Rollback:** Revert the reporting change.
-- **Upstream checked:** 9441cea4ae8d4ffa205d467376eefe07adc604e9 2026-12-30; nearest: none (searched: check-fork-size, fork-size); lacks: a report for this fork’s production delta.
+- **Upstream checked:** 98f82d25ebcbb6de25272703246563fd1640ba07 2026-12-30; nearest: none (searched: check-fork-size, fork-size); lacks: a report for this fork’s production delta.
 
 #### RC-1158 cumulative grant
 
@@ -34,3 +34,17 @@ The prerequisite consumes zero lines. Set the marker to `closed` when
 steps 2–4 are complete. The fork-size workflow remains reporting-only.
 
 - **Last RC-1158 grant PR:** #643 (147 of 700 net production lines used)
+
+#### RC-1214 one-time grant
+
+Approval `01a2c5e6-6399-70f7-83d5-6dff15416604` covers only PR #529 into
+`cheese-work/re-multica:main` for comment, attachment and run reference chips.
+It allows up to 300 net production lines. This policy change uses zero lines.
+
+PR #529 adds one immutable `fork-features/size-exemptions/rc-1214-pr-529.json`
+with that `approval`, `pr` (529), `issue` (RC-1214), `netLines` and `repayment`.
+Measure production additions minus deletions from the PR merge base using
+the path filter in `scripts/check-fork-size.mjs`. Independent review verifies
+the scope, receipt and limit. Repay through upstream adoption or equivalent
+production deletions. Unused lines expire on merge. A revert does not renew
+the grant. The fork-size workflow remains reporting-only.
