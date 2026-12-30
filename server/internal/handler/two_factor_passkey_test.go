@@ -978,7 +978,14 @@ func TestPasskeyLimitAndRename(t *testing.T) {
 	if status := twoFactorStatusOf(t, userID); len(status.Passkeys) != 1 {
 		t.Fatalf("passkeys listed = %d, want only the one for this relying party", len(status.Passkeys))
 	}
-	response := testutil.Call(t, testHandler.GetTwoFactorStatus, sessionRequest(userID, http.MethodGet, "/api/me/two-factor", nil)).Want(http.StatusOK).Map()
+	alternate := *testHandler
+	alternate.cfg.AppURL = "https://192.0.2.1"
+	relyingParty, err := auth.NewPasskeyRelyingParty(alternate.cfg.AppURL, testPasskeyRPID, []string{testPasskeyOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternate.Passkeys = relyingParty
+	response := testutil.Call(t, alternate.GetTwoFactorStatus, sessionRequest(userID, http.MethodGet, "/api/me/two-factor", nil)).Want(http.StatusOK).Map()
 	if got := response["passkey_replacement_host"]; got != testPasskeyRPID {
 		t.Fatalf("passkey replacement host = %v, want %s", got, testPasskeyRPID)
 	}

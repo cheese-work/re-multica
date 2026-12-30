@@ -60,10 +60,14 @@ func (h *Handler) passkeyReplacementHost(ctx context.Context, userID pgtype.UUID
 	if !older {
 		return ""
 	}
-	if app, err := url.Parse(h.cfg.AppURL); err == nil && app.Host != "" {
-		return app.Host
+	// The relying party lists the canonical app first when eligible, then
+	// trusted HTTPS origins. The raw app URL may be an IP or outside the RP.
+	if len(h.Passkeys.Config.RPOrigins) > 0 {
+		if app, err := url.Parse(h.Passkeys.Config.RPOrigins[0]); err == nil {
+			return app.Host
+		}
 	}
-	return rpID
+	return ""
 }
 
 func (h *Handler) notifyPasskeyAddress(ctx context.Context, userID pgtype.UUID, host string) {
