@@ -405,9 +405,17 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
 		},
 		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
-		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
-			purpose: "Read the configured workspace-approved policy for an authorized running task",
-			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "workspaceAppScopePolicy"}: {
+			purpose: "Read app scope for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope"},
+		},
+		{handler + "release_candidate.go", "releaseCandidateRepos", "workspaceAppScopePolicy"}: {
+			purpose: "Resolve app scope for release candidate enforcement in the issue workspace",
+			checks:  []string{"GetWorkspace", "githubFeaturesEnabled"},
+		},
+		{handler + "app_scope_policy.go", "workspaceAppScopePolicy", "readAppScopePolicy"}: {
+			purpose: "Read the configured policy from the workspace-approved repository",
+			checks:  []string{"parseWorkspaceRepos", "managedRepoTokenAllows"},
 		},
 		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
 			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
