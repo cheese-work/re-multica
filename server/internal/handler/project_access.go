@@ -59,7 +59,12 @@ func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, wor
 
 func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
 	// Most workspaces have no private project; skip the run lookups there.
-	if private, err := h.Queries.ListPrivateProjectIDs(ctx, workspaceID); err != nil || len(private) == 0 {
+	private, err := h.Queries.ListPrivateProjectIDs(ctx, workspaceID)
+	reads := requestReadsFrom(ctx)
+	if err != nil || len(private) == 0 {
+		if err == nil && reads != nil {
+			reads.runRoomByWorkspace.set(workspaceID, runRoomRead{})
+		}
 		return projectaccess.Hidden{}, err
 	}
 	agentUUID, agentErr := util.ParseUUID(agentID)
@@ -80,6 +85,9 @@ func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgt
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
+	}
+	if reads != nil {
+		reads.runRoomByWorkspace.set(workspaceID, runRoomRead{task: task, private: private})
 	}
 	return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
 }
@@ -112,6 +120,7 @@ func writeProjectAccessError(w http.ResponseWriter, r *http.Request, workspaceID
 func (h *Handler) requireProjectVisible(w http.ResponseWriter, r *http.Request, workspaceID string, projectID pgtype.UUID, status int, notFoundMsg string) bool {
 	// Only a guest is kept from objects outside any project.
 	if m, ok := ctxMember(r.Context()); !projectID.Valid && ok && !projectaccess.IsGuestRole(m.Role) {
+		h.observeRunRoom(r, workspaceID, projectID)
 		return true
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
@@ -122,6 +131,7 @@ func (h *Handler) requireProjectVisible(w http.ResponseWriter, r *http.Request, 
 		writeError(w, status, notFoundMsg)
 		return false
 	}
+	h.observeRunRoom(r, workspaceID, projectID)
 	return true
 }
 
@@ -135,7 +145,7 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return false
 	}
-	if hidden.Empty() {
+	if hidden.Empty() && !runRoomTaskID(r).Valid {
 		return true
 	}
 	projectID, err := h.Queries.GetIssueProjectID(r.Context(), issueID)
@@ -143,6 +153,9 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	if err != nil {
+		if hidden.Empty() {
+			return true
+		}
 		writeError(w, http.StatusInternalServerError, "failed to resolve project access")
 		return false
 	}
@@ -150,6 +163,7 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 		writeError(w, status, notFoundMsg)
 		return false
 	}
+	h.observeRunRoom(r, workspaceID, projectID)
 	return true
 }
 

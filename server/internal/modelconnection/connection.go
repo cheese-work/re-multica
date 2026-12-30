@@ -19,12 +19,11 @@ import (
 )
 
 const (
-	Model      = "claude-haiku-4-5-20251001"
-	Capability = "claude-model-connection-v1"
-	ProxyPath  = "/api/model-connection/claude"
-	// Charge the verified upper bound even if billing cannot be confirmed.
-	Reservation = 720000
-	Budget      = 5000000
+	// Keep this literal for ciphertext created by the original connection.
+	credentialContext = "claude-haiku-4-5-20251001"
+	Capability        = "claude-model-connection-v2"
+	ProxyPath         = "/api/model-connection/claude"
+	Budget            = 5000000
 )
 
 type Database interface {
@@ -44,7 +43,7 @@ func FromEnvironment(db Database, keys *datakey.Keyring) (*Service, error) {
 	if upstream == "" {
 		return &Service{db: db}, nil
 	}
-	if os.Getenv("MULTICA_MODEL_CONNECTION_PROFILE") != "haiku-4-5-standard-single-dispatch" {
+	if os.Getenv("MULTICA_MODEL_CONNECTION_PROFILE") != "sonnet-opus-5-6-200k-standard-single-dispatch" {
 		return &Service{db: db}, errors.New("model connections require a verified upstream billing profile")
 	}
 	address, err := url.Parse(upstream)
@@ -116,7 +115,7 @@ func (s *Service) Get(ctx context.Context, workspace pgtype.UUID) (Connection, e
 }
 
 func (s *Service) aad(workspace string) []byte {
-	return []byte("model_connection:" + workspace + ":" + s.upstream + ":" + Model)
+	return []byte("model_connection:" + workspace + ":" + s.upstream + ":" + credentialContext)
 }
 
 func (s *Service) Save(ctx context.Context, workspace, runtime pgtype.UUID, workspaceID, credential string, enabled bool) error {
@@ -188,10 +187,9 @@ func (s *Service) Test(ctx context.Context, workspace pgtype.UUID, workspaceID s
 	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result) != nil {
 		return false
 	}
+	available := make(map[string]bool, len(result.Data))
 	for _, entry := range result.Data {
-		if entry.ID == Model {
-			return true
-		}
+		available[entry.ID] = true
 	}
-	return false
+	return available[Sonnet] && available[Opus]
 }

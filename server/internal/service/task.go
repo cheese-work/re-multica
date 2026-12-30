@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/chattitle"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -3062,6 +3063,11 @@ func (s *TaskService) sendDirectChatMessage(
 				TriggerEvidenceKind:  attrEvidenceKind,
 				TriggerEvidenceRefID: attrEvidenceRef,
 			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				if stop, readErr := qtx.GetWorkspaceStop(ctx, carrier.WorkspaceID); readErr == nil && stop.Stopped {
+					return &RunNotAdmittedError{Reason: dispatch.ReasonWorkspaceStopped}
+				}
+			}
 			if err != nil {
 				return fmt.Errorf("create direct chat task: %w", err)
 			}

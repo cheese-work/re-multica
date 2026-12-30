@@ -2362,6 +2362,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
 	var sourceTaskID pgtype.UUID
+	var canInferParent bool
 	if authorType == "agent" {
 		if task, ok := h.taskFromRequestHeader(r); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -2373,9 +2374,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			// The task.IssueID scope is important: the CLI stamps X-Task-ID on
 			// every request, so an agent legitimately commenting on a different
 			// issue must not be blocked by its current task's trigger.
-			// Assignment-triggered tasks (no TriggerCommentID) are also
-			// unaffected.
-			if task.IssueID.Valid && uuidToString(task.IssueID) == uuidToString(issue.ID) {
+			if task.IssueID == issue.ID {
+				canInferParent = !task.TriggerCommentID.Valid && len(task.CoalescedCommentIds) == 0
 				if task.TriggerCommentID.Valid {
 					if !taskCoversReplyParent(task, parentID) {
 						// Keep this error actionable for agents (MUL-4417 / GH #5266).
@@ -2438,6 +2438,17 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.replayIdempotentComment(w, r, idem) || h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
 		return
+	}
+
+	// Fingerprint the requested parent above so a retry can replay its receipt
+	// even if the set of matching threads has since changed. Thread membership
+	// affects run coalescing, so infer only for posts without an agent route.
+	if canInferParent && !parentID.Valid && req.Type == "comment" && req.Question == nil &&
+		(isNoteComment(req.Content) || (issue.AssigneeType.String != "squad" && !hasAgentOrSquadMention(util.ParseMentions(req.Content)))) {
+		rootComment = h.defaultReportParent(r.Context(), issue, req.Content)
+		if rootComment != nil {
+			parentID = rootComment.ID
+		}
 	}
 
 	actorSource, actorSourceLabel := commentOrigin(r, authorType)

@@ -7,6 +7,7 @@ import type { MemberWithUser, RuntimeDevice } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../../locales/en/common.json";
 import enAgents from "../../../locales/en/agents.json";
+import enRuntimes from "../../../locales/en/runtimes.json";
 import enIssues from "../../../locales/en/issues.json";
 
 // ActorAvatar pulls workspace context this unit test doesn't provide.
@@ -22,7 +23,7 @@ vi.mock("../../../runtimes/components/provider-logo", () => ({
 import { RuntimePicker } from "./runtime-picker";
 
 const TEST_RESOURCES = {
-  en: { common: enCommon, agents: enAgents, issues: enIssues },
+  en: { common: enCommon, agents: enAgents, issues: enIssues, runtimes: enRuntimes },
 };
 
 const ME = "user-me";
@@ -122,6 +123,20 @@ function openPicker() {
 describe("RuntimePicker (agent settings)", () => {
   beforeEach(() => cleanup());
   afterEach(() => cleanup());
+
+  it.each([false, true])("shows X99 daemon availability with offline backups allowed: %s", (allowOffline) => {
+    const metadata = { host_id: "x99" };
+    const runtimes = [
+      { ...RT_CLAUDE, custom_name: "Sandbox", metadata },
+      { ...RT_CODEX, daemon_id: "daemon-maint", custom_name: "Maintenance", metadata, status: "offline" as const },
+    ];
+    renderPicker({ value: "", runtimes, allowOffline });
+    openPicker();
+    expect(screen.getByRole("button", { name: /^Sandbox · Claude.*Select/ })).toBeEnabled();
+    const maintenance = screen.getByRole("button", { name: /^Maintenance · Codex/ });
+    expect(maintenance).toHaveTextContent(allowOffline ? "Select" : "Unavailable");
+    expect(maintenance).toHaveProperty("disabled", !allowOffline);
+  });
 
   it("labels the trigger with the runtime, not just the machine", () => {
     renderPicker();

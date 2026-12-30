@@ -21,6 +21,7 @@ import { useT } from "../../i18n";
 import { ConnectRemoteDialog } from "../../runtimes/components/connect-remote-dialog";
 import { RemoteRuntimeDialog } from "../../runtimes/components/remote-runtime-dialog";
 import { QODER_RUNTIME_LOCATOR } from "../../runtimes/components/qoder-detail-page";
+import { isDesktopShell } from "../../platform/local-directory";
 import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { CreateFlowFooter } from "./create-agent-footer";
 import { AgentCreateShell } from "./create-shell";
@@ -82,6 +83,7 @@ export function ChooseRuntimePage({
 
   const groups = useMemo(() => {
     const machines = buildRuntimeMachines(runtimes, {
+      groupByHost: !isDesktopShell(),
       now: Date.now(),
       localDaemonId,
       localMachineName,

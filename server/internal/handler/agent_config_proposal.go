@@ -55,10 +55,11 @@ type proposedAgentConfig struct {
 
 type agentConfigProposalRequest struct {
 	proposedAgentConfig
-	Operation          string `json:"operation"`
-	MaxConcurrentTasks *int32 `json:"max_concurrent_tasks"`
-	Reason             string `json:"reason"`
-	RequestKey         string `json:"request_key"`
+	Operation          string    `json:"operation"`
+	MaxConcurrentTasks *int32    `json:"max_concurrent_tasks"`
+	RuntimeOrder       *[]string `json:"runtime_order"`
+	Reason             string    `json:"reason"`
+	RequestKey         string    `json:"request_key"`
 }
 
 // AgentConfigProposalResponse echoes the stored change set, never current values.
@@ -107,6 +108,7 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 	changes, _ := json.Marshal(req.proposedAgentConfig)
 	inputValues := []any{uuidToString(target.ID), json.RawMessage(changes), req.Reason}
 	var generation string
+	var requestedOrder []pgtype.UUID
 	if isAgentSettingsApproval(req.Operation) {
 		generation = strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
 		if generation == "" {
@@ -125,6 +127,14 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		if req.Operation == agentTaskCapOperation {
 			changes, _ = json.Marshal(agentTaskCapChange{Before: target.MaxConcurrentTasks, MaxConcurrentTasks: req.MaxConcurrentTasks})
 			requested = req.MaxConcurrentTasks
+		}
+		if req.Operation == agentRuntimeOrderOperation {
+			requestedOrder, err = parseRuntimeOrderIDs(*req.RuntimeOrder)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			requested = requestedOrder
 		}
 		inputValues = []any{req.Operation, uuidToString(target.ID), requested, req.Reason}
 	}
@@ -154,6 +164,14 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		}
 		if req.Operation == agentTaskCapOperation {
 			p.BeforeHash = agentTaskCapRevision(target)
+		} else if req.Operation == agentRuntimeOrderOperation {
+			preview, current, err := h.runtimeOrderApprovalState(r.Context(), h.Queries, target, requestedOrder, task.OriginatorUserID, pgtype.UUID{})
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			p.Changes, _ = json.Marshal(preview)
+			p.BeforeHash = current
 		} else {
 			state, code, message := h.validateAgentConfigProposal(r, h.Queries, target, req.proposedAgentConfig, nil)
 			if code != 0 {
@@ -241,7 +259,7 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 // decodeAgentConfigProposal accepts one object of exact, unique, non-null fields.
 func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, error) {
 	var req agentConfigProposalRequest
-	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key", "operation", "max_concurrent_tasks")
+	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key", "operation", "max_concurrent_tasks", "runtime_order")
 	if err != nil {
 		return req, err
 	}
@@ -251,6 +269,9 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 	c := req.proposedAgentConfig
 	req.Reason = strings.TrimSpace(req.Reason)
 	switch {
+	case (req.Operation == agentRuntimeOrderOperation || req.RuntimeOrder != nil) &&
+		(req.Operation != agentRuntimeOrderOperation || req.RuntimeOrder == nil || c != (proposedAgentConfig{}) || req.MaxConcurrentTasks != nil):
+		return req, errors.New("the runtime order operation accepts only runtime_order")
 	case req.Operation == "" && req.MaxConcurrentTasks == nil && c == (proposedAgentConfig{}):
 		return req, errors.New("propose at least one of runtime_id, model, thinking_level, service_tier or custom_args")
 	case req.Operation != "" && !isAgentSettingsApproval(req.Operation):
