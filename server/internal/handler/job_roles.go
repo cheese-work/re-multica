@@ -105,32 +105,31 @@ func (h *Handler) PutJobRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) saveJobRole(ctx context.Context, ws pgtype.UUID, key, name string, ids []pgtype.UUID, backup pgtype.UUID) (pgtype.UUID, int) {
-	failed := http.StatusInternalServerError
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		return pgtype.UUID{}, failed
+		return pgtype.UUID{}, http.StatusInternalServerError
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
 	if _, err := q.LockWorkspaceForChatSessionCreate(ctx, ws); err != nil {
-		return pgtype.UUID{}, failed
+		return pgtype.UUID{}, http.StatusInternalServerError
 	}
 	if err := q.LockJobRoles(ctx, ws); err != nil {
-		return pgtype.UUID{}, failed
+		return pgtype.UUID{}, http.StatusInternalServerError
 	}
 	id, err := q.PutJobRole(ctx, db.PutJobRoleParams{WorkspaceID: ws, Key: key, Name: name})
 	if err != nil {
-		return pgtype.UUID{}, failed
+		return pgtype.UUID{}, http.StatusInternalServerError
 	}
 	count, err := q.InsertJobRoleHolders(ctx, db.InsertJobRoleHoldersParams{RoleID: id, WorkspaceID: ws, MemberIds: ids, BackupID: backup})
 	if err != nil {
-		return pgtype.UUID{}, failed
+		return pgtype.UUID{}, http.StatusInternalServerError
 	}
 	if count != int64(len(ids)) {
 		return pgtype.UUID{}, http.StatusBadRequest
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return pgtype.UUID{}, failed
+		return pgtype.UUID{}, http.StatusInternalServerError
 	}
 	return id, http.StatusOK
 }

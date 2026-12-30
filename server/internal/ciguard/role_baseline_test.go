@@ -175,7 +175,7 @@ root := &cobra.Command{Use: "role", GroupID: groupCore, Short: "Look up or edit 
 &cobra.Command{Use: "set <key> <file>", Short: "Save a role from JSON with name, holder_ids and optional backup_id", Args: cobra.ExactArgs(2), RunE: runRole},
 func runRole(cmd *cobra.Command, args []string) error {
 path := "/api/workspaces/" + url.PathEscape(ws) + "/roles"`,
-	"server/cmd/multica/main.go": `rootCmd.AddCommand(workspaceCmd, newRoleCommand())`,
+	"server/cmd/multica/main.go": `rootCmd.AddCommand(newRoleCommand())`,
 	"server/cmd/server/router.go": `r.Get("/roles", h.ReadJobRoles)
 r.Get("/roles/{roleKey}", h.ReadJobRoles)
 r.With(handler.RequireHumanActor).Put("/roles/{roleKey}", h.PutJobRole)`,
