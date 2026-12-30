@@ -55,6 +55,9 @@ const (
 	// acknowledgements on both HTTP and WebSocket.
 	DaemonCapabilityForceRecheckV1 = "force-recheck-v1"
 
+	// Only guarded daemons may receive the lower Codex compaction threshold.
+	DaemonCapabilityCodexCompactionGuardV1 = "codex-compaction-guard-v1"
+
 	// DaemonCapabilityPlatformSkillV1 advertises that the daemon's runtime
 	// brief names the merged `multica-platform` skill instead of the
 	// per-domain built-ins it replaced (MUL-6986).

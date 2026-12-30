@@ -225,6 +225,7 @@ func daemonHTTPClientCapabilities() string {
 func daemonCommonCapabilities() []string {
 	return []string{
 		protocol.DaemonCapabilityForceRecheckV1,
+		protocol.DaemonCapabilityCodexCompactionGuardV1,
 		protocol.DaemonCapabilitySkillBundlesV1,
 		protocol.DaemonCapabilityCoalescedCommentsV1,
 		protocol.DaemonCapabilityLocalWorktreeV1,

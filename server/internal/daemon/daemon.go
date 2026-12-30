@@ -8801,10 +8801,10 @@ func gateCodexResumeToRolloutPresence(task *Task, taskCtx *execenv.TaskContextFo
 	if provider != "codex" || task.PriorSessionID == "" || codexHome == "" {
 		return
 	}
-	if execenv.CodexResumeRolloutPresent(codexHome, task.PriorSessionID) {
+	if execenv.CodexResumeRolloutPresent(codexHome, task.PriorSessionID) && !execenv.CodexNeedsFreshThread(codexHome, task.PriorSessionID) {
 		return
 	}
-	taskLog.Warn("dropping prior codex session: rollout not present in task CODEX_HOME; starting a fresh thread",
+	taskLog.Warn("dropping prior codex session: rollout missing or compaction guard triggered; starting a fresh thread",
 		"session_id", task.PriorSessionID, "codex_home", codexHome)
 	task.PriorSessionID = ""
 	taskCtx.PriorSessionResumed = false

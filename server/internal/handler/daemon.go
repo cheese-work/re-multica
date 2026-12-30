@@ -3847,6 +3847,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
+	customArgs, _ = compactionArgs(runtime.Provider, customArgs, requestHasClientCapability(r, protocol.DaemonCapabilityCodexCompactionGuardV1))
 	if err := errors.Join(envErr, argsErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}

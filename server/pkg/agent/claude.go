@@ -82,7 +82,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	if opts.ManagedClaude != nil {
 		opts.MaxTurns = managedClaudeMaxTurns(opts.ExtraArgs, opts.MaxTurns)
 		opts.MaxTurns = managedClaudeMaxTurns(opts.CustomArgs, opts.MaxTurns)
-		opts.ExtraArgs, opts.CustomArgs = nil, nil
+		opts.ExtraArgs, opts.CustomArgs = nil, managedClaudeCompaction(opts.CustomArgs)
 	}
 	if opts.ManagedClaude == nil && opts.ClaudeSettingsPath != "" {
 		// Before the warm fingerprint hashes the file: it must hold the agent's

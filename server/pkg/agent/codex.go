@@ -1367,6 +1367,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	resCh := make(chan Result, 1)
 	sleep := newCodexSleep(nil)
 	semanticActivityCh := make(chan codexWatchdogEvent, 256)
+	compactionTrip := make(chan struct{}, 1)
+	var compactedAt time.Time
+	var compactedID string
 	guardianRateLimitTrip := make(chan struct{}, 1)
 	var guardianRateLimitTripped atomic.Bool
 
@@ -1466,6 +1469,19 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		onReconnect: func(reason string, counted bool) {
 			semanticObserved.Store(true)
 			trySendWatchdogEvent(semanticActivityCh, codexWatchdogEvent{reconnect: reason, counted: counted})
+		},
+		onCompacted: func(id string) {
+			if id != "" && id == compactedID {
+				return
+			}
+			now := time.Now()
+			if now.Sub(compactedAt) <= 10*time.Minute {
+				select {
+				case compactionTrip <- struct{}{}:
+				default:
+				}
+			}
+			compactedAt, compactedID = now, id
 		},
 		onTurnDone: func(aborted bool) {
 			select {
@@ -1786,6 +1802,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			select {
 			case aborted := <-turnDone:
 				finishTurn(aborted)
+			case <-compactionTrip:
+				waitingForTurn = false
+				finishFirstItemWait("compaction_loop")
+				finalStatus, finalError = "failed", "Codex compacted twice in ten minutes. Retry in a fresh thread."
+				if !interruptCodexTurn(c, threadID, turnDone, opts.TurnInterruptTimeout, b.cfg.Logger) {
+					proc.stopProcess()
+				}
 			case <-guardianRateLimitTrip:
 				waitingForTurn = false
 				finishFirstItemWait("guardian_rate_limit")
@@ -2809,6 +2832,7 @@ type codexClient struct {
 	// A reconnect proves the app-server is alive, not that the model made
 	// progress, so it is reported apart from onSemanticActivity.
 	onReconnect              func(reason string, counted bool)
+	onCompacted              func(string)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
@@ -4518,6 +4542,9 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		c.turnUsedSubagents = true
 
 	case itemType == "contextCompaction":
+		if method == "item/completed" && c.onCompacted != nil {
+			c.onCompacted(itemID)
+		}
 		c.contextCompacted.Store(true)
 
 	case method == "item/started" && itemType == "commandExecution":

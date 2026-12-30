@@ -7236,3 +7236,34 @@ func TestHermesProfileChainCoversLaunchPrefix(t *testing.T) {
 		t.Errorf("custom = %v, want only the selector's value removed", strippedCustom)
 	}
 }
+
+func TestCodexCompactionResume(t *testing.T) {
+	const first = `{"timestamp":"2026-12-30T00:00:00Z","type":"compacted","payload":{"replacement_history":[`
+	prompts := strings.Repeat(`{"role":"user"},`, 51) + `{"role":"user"}]}}` + "\n"
+	for _, tc := range []struct {
+		name, record string
+		drop         bool
+	}{
+		{"floor", `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":196000}}}}`, true},
+		{"safe", `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":120000}}}}`, false},
+		{"rapid", `{"timestamp":"2026-12-30T00:10:00Z","type":"compacted"}`, true},
+		{"slow", `{"timestamp":"2026-12-30T00:10:01Z","type":"compacted"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, "sessions", "2026", "12", "30")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "rollout-2026-12-30T00-00-00-test-session.jsonl"), []byte(first+prompts+tc.record), 0600); err != nil {
+				t.Fatal(err)
+			}
+			task := Task{PriorSessionID: "test-session", IssueID: "issue"}
+			ctx := execenv.TaskContextForEnv{PriorSessionResumed: true}
+			gateCodexResumeToRolloutPresence(&task, &ctx, "codex", home, slog.Default())
+			if (task.PriorSessionID == "") != tc.drop || ctx.PriorSessionResumed == tc.drop || task.PriorSessionResumeUnavailable != tc.drop {
+				t.Fatalf("drop=%v, session=%q", tc.drop, task.PriorSessionID)
+			}
+		})
+	}
+}
