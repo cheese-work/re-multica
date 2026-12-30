@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -280,6 +281,11 @@ func (s *Service) AccountQuota(ctx context.Context) (pgtype.UUID, []Row, bool, e
 		}
 		for _, q := range c.Queries {
 			if q.Name == "get_account_quota" {
+				q.Run = sub2apiBurnQuota
+				q.Fields = append(slices.Clone(q.Fields),
+					Field{Name: "rejection_reason", Type: "string"},
+					Field{Name: "last_used_at", Type: "string", Nullable: true},
+				)
 				rows, err := c.run(ctx, q, s.now())
 				return workspace, rows, true, err
 			}

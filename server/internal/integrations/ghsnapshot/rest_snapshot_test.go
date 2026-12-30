@@ -115,15 +115,20 @@ func TestFetchPRSnapshotRESTPagination(t *testing.T) {
 func TestFetchPRSnapshotReviewDecisionForMatchingHead(t *testing.T) {
 	for _, head := range []string{"sha1", "sha2"} {
 		t.Run(head, func(t *testing.T) {
+			reset := time.Now().Add(time.Hour)
 			srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/repos/o/r/pulls/5":
+					w.Header().Set("X-RateLimit-Remaining", "900")
+					w.Header().Set("X-RateLimit-Reset", fmt.Sprint(reset.Unix()))
 					fmt.Fprint(w, `{"head":{"sha":"sha1"},"mergeable":true,"mergeable_state":"clean","state":"open"}`)
 				case "/repos/o/r/commits/sha1/check-runs":
 					fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
 				case "/repos/o/r/commits/sha1/status":
 					fmt.Fprint(w, `{"total_count":0,"statuses":[]}`)
 				case "/graphql":
+					w.Header().Set("X-RateLimit-Remaining", "50")
+					w.Header().Set("X-RateLimit-Reset", fmt.Sprint(reset.Unix()))
 					if r.Method != http.MethodPost {
 						t.Errorf("GraphQL method = %s", r.Method)
 					}
@@ -134,9 +139,22 @@ func TestFetchPRSnapshotReviewDecisionForMatchingHead(t *testing.T) {
 				}
 			})
 			defer srv.Close()
-			got, err := FetchPRSnapshot(t.Context(), newTestClient(t, srv.URL), 1, "o", "r", 5)
+			client := newTestClient(t, srv.URL)
+			got, err := FetchPRSnapshot(t.Context(), client, 1, "o", "r", 5)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if remaining := client.rates[1].remaining; remaining != 900 {
+				t.Errorf("core quota remaining = %d, want 900", remaining)
+			}
+			wantRESTCalls := map[string]int64{"GET pulls": 2, "GET check-runs": 1, "GET commits": 1}
+			for class, want := range wantRESTCalls {
+				if row := client.callers[1][class]; row.Network != want {
+					t.Errorf("caller %s = %+v, want %d network exchanges", class, row, want)
+				}
+			}
+			if len(client.callers[1]) != len(wantRESTCalls) {
+				t.Errorf("REST caller counters = %+v, want %v", client.callers[1], wantRESTCalls)
 			}
 			if head == "sha1" {
 				if got.ReviewDecision == nil || *got.ReviewDecision != "CHANGES_REQUESTED" {

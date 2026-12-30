@@ -11,7 +11,7 @@ import {
   CollapsibleTrigger,
 } from "@multica/ui/components/ui/collapsible";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
-import type { PersonalAccessToken } from "@multica/core/types";
+import type { PersonalAccessToken, Workspace } from "@multica/core/types";
 import { Alert, AlertDescription } from "@multica/ui/components/ui/alert";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
@@ -198,6 +198,7 @@ function TokenRow({
   onStoredConfirmedChange,
   onDoneReveal,
   onRequestRevoke,
+  workspaceLimitAction,
 }: {
   token: PersonalAccessToken;
   locale: string;
@@ -212,6 +213,7 @@ function TokenRow({
   onStoredConfirmedChange: (checked: boolean) => void;
   onDoneReveal: () => void;
   onRequestRevoke: (id: string) => void;
+  workspaceLimitAction?: { undo: boolean; disabled: boolean; onClick: () => void };
 }) {
   const { t } = useT("settings");
   const isPresent = useIsPresent();
@@ -255,10 +257,14 @@ function TokenRow({
           isRevealed && "border-foreground/20",
         )}
       >
-        <CardContent className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1 basis-40">
             <div className="truncate text-body font-medium">{token.name}</div>
             <div className="text-caption text-muted-foreground">
+              {token.workspace_id
+                ? token.workspace_name ?? t(($) => $.tokens.workspace_limit.single_workspace)
+                : t(($) => $.tokens.workspace_limit.unlimited)}
+              {" · "}
               {t(($) => $.tokens.metadata_prefix, {
                 prefix: token.token_prefix,
                 created: new Date(token.created_at).toLocaleDateString(locale),
@@ -275,7 +281,15 @@ function TokenRow({
             </div>
           </div>
 
-          {!isRevealed ? (
+          {!isRevealed && workspaceLimitAction && (
+            <Button type="button" variant="outline" size="sm" disabled={workspaceLimitAction.disabled}
+              onClick={workspaceLimitAction.onClick}
+              aria-label={t(($) => workspaceLimitAction.undo ? $.tokens.workspace_limit.undo_named : $.tokens.workspace_limit.limit_named, { name: token.name })}
+            >
+              {t(($) => workspaceLimitAction.undo ? $.tokens.workspace_limit.undo : $.tokens.workspace_limit.limit)}
+            </Button>
+          )}
+          {!isRevealed && !isMcpOnlyToken(token) ? (
             <div
               data-slot="token-revoke-action"
               className="shrink-0 transition-[opacity,translate] duration-150 ease-ui-out [@media(hover:hover)]:translate-x-1 [@media(hover:hover)]:opacity-0 group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 motion-reduce:translate-x-0 motion-reduce:transition-none"
@@ -318,7 +332,13 @@ function TokenRow({
   );
 }
 
-export function TokensTab({ embedded = false, canCreateToken = true }: { embedded?: boolean; canCreateToken?: boolean } = {}) {
+type TokenWorkspace = Pick<Workspace, "id" | "name">;
+
+export function TokensTab({
+  embedded = false,
+  canCreateToken = true,
+  workspace = null,
+}: { embedded?: boolean; canCreateToken?: boolean; workspace?: TokenWorkspace | null } = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const reduceMotion = useReducedMotion();
@@ -338,6 +358,11 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
   const [revokeConfirmId, setRevokeConfirmId] = useState<string | null>(null);
   const [tokensLoading, setTokensLoading] = useState(true);
   const [tokensLoadFailed, setTokensLoadFailed] = useState(false);
+  const [limitPending, setLimitPending] = useState(false);
+  const [limitReview, setLimitReview] = useState<{ workspace: TokenWorkspace; tokenIds: string[]; undo: boolean } | null>(null);
+  const unlimited = tokens.filter((token) => !token.workspace_id);
+  const undoable = tokens.filter((token) => token.workspace_id === workspace?.id && token.workspace_limit_undoable);
+  const visibleTokens = tokens.filter((token) => !isMcpOnlyToken(token) || (!token.workspace_id && workspace) || undoable.includes(token));
 
   const tokenCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commandCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -358,7 +383,7 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
   const loadTokens = useCallback(async () => {
     try {
       const list = await api.listPersonalAccessTokens();
-      setTokens(list.filter((item) => !isMcpOnlyToken(item)));
+      setTokens(list);
       setTokensLoadFailed(false);
     } catch (e) {
       setTokensLoadFailed(true);
@@ -427,6 +452,25 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
       toast.error(e instanceof Error ? e.message : t(($) => $.tokens.toast_revoke_failed));
     } finally {
       setTokenRevoking(null);
+    }
+  };
+
+  const reviewLimit = (tokenIds: string[], undo: boolean) => {
+    if (workspace && !limitPending && !tokensLoadFailed) setLimitReview({ workspace, tokenIds, undo });
+  };
+
+  const changeLimit = async () => {
+    if (!limitReview || workspace?.id !== limitReview.workspace.id || limitPending) return;
+    setLimitPending(true);
+    setLimitReview(null);
+    try {
+      await api.changePersonalAccessTokenWorkspaceLimit(limitReview.workspace.id, limitReview.tokenIds, limitReview.undo);
+      toast.success(t(($) => limitReview.undo ? $.tokens.workspace_limit.undone : $.tokens.workspace_limit.limited));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t(($) => $.tokens.workspace_limit.failed));
+    } finally {
+      await loadTokens();
+      setLimitPending(false);
     }
   };
 
@@ -514,6 +558,26 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
           </CardContent>
         </Card>
 
+        {workspace && !tokensLoading && !tokensLoadFailed && (
+          <Card>
+            <CardContent className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-body">{t(($) => $.tokens.workspace_limit.count, { count: unlimited.length })}</p>
+              <div className="flex flex-wrap gap-2">
+                {unlimited.length > 0 && (
+                  <Button type="button" size="sm" disabled={limitPending} onClick={() => reviewLimit(unlimited.map((token) => token.id), false)}>
+                    {t(($) => $.tokens.workspace_limit.limit_all)}
+                  </Button>
+                )}
+                {undoable.length > 0 && (
+                  <Button type="button" variant="outline" size="sm" disabled={limitPending} onClick={() => reviewLimit(undoable.map((token) => token.id), true)}>
+                    {t(($) => $.tokens.workspace_limit.undo_all)}
+                  </Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {tokensLoading ? (
           <SettingsSkeleton label={t(($) => $.tokens.title)}>
             {Array.from({ length: 2 }).map((_, i) => (
@@ -525,7 +589,7 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
               />
             ))}
           </SettingsSkeleton>
-        ) : tokens.length === 0 ? (
+        ) : visibleTokens.length === 0 ? (
           <Card>
             <CardContent>
               <p className="text-caption text-muted-foreground">
@@ -536,7 +600,7 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
         ) : (
           <div className="-mb-2" data-slot="tokens-list">
             <AnimatePresence initial={false}>
-              {tokens.map((token) => (
+              {visibleTokens.map((token) => (
                 <TokenRow
                   key={token.id}
                   token={token}
@@ -552,6 +616,11 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
                   onStoredConfirmedChange={setStoredConfirmed}
                   onDoneReveal={dismissRevealedToken}
                   onRequestRevoke={setRevokeConfirmId}
+                  workspaceLimitAction={workspace && (!token.workspace_id || undoable.includes(token)) ? {
+                    undo: !!token.workspace_id,
+                    disabled: limitPending || tokensLoadFailed,
+                    onClick: () => reviewLimit([token.id], !!token.workspace_id),
+                  } : undefined}
                 />
               ))}
             </AnimatePresence>
@@ -559,6 +628,26 @@ export function TokensTab({ embedded = false, canCreateToken = true }: { embedde
         )}
       </SettingsSection>
 
+      <AlertDialog open={!!limitReview && workspace?.id === limitReview.workspace.id}
+        onOpenChange={(open) => { if (!open) setLimitReview(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t(($) => limitReview?.undo ? $.tokens.workspace_limit.undo_title : $.tokens.workspace_limit.limit_title)}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => limitReview?.undo ? $.tokens.workspace_limit.confirm_undo : $.tokens.workspace_limit.confirm_limit, {
+                count: limitReview?.tokenIds.length ?? 0,
+                workspace: limitReview?.workspace.name ?? "",
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t(($) => $.tokens.revoke_dialog.cancel)}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void changeLimit()}>
+              {t(($) => limitReview?.undo ? $.tokens.workspace_limit.undo : $.tokens.workspace_limit.limit)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog
         open={!!revokeConfirmId}
         onOpenChange={(v) => {

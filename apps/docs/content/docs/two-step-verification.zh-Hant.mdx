@@ -45,7 +45,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 服務端具備條件時，才會提供對應的驗證方式。兩種方式都無法使用時，設定中不會出現**兩步驟驗證**。
 
-- **通行密鑰**：`MULTICA_APP_URL` 必須是使用網域名稱的 HTTPS 位址，`http://localhost` 也可以。通行密鑰與這個主機名稱繫結。如需在多個子網域間共用，請在有人新增通行密鑰之前，把 `MULTICA_PASSKEY_RP_ID` 設為上層網域；之後再改，所有已有的通行密鑰都會失效。
+- **通行密鑰**可在使用網域名稱的 HTTPS 來源和 `http://localhost` 上使用。預設繫結至 `MULTICA_APP_URL` 的主機。您可以將 `MULTICA_PASSKEY_RP_ID` 設為應用程式網址或 `CORS_ALLOWED_ORIGINS`（未設定清單時為 `FRONTEND_ORIGIN`）中信任來源的主機或上層網域。只有這個網域涵蓋的來源能使用通行密鑰。更改此值會使現有通行密鑰失效。
 - **驗證器應用**：需要設定 `MULTICA_TWO_FACTOR_SECRET_KEY`，即 base64 編碼的 32 位元組金鑰（`openssl rand -base64 32`）。所有副本使用同一把金鑰，並妥善保存：缺少它時，所有人都無法用驗證器應用登入，通行密鑰和復原碼仍然可用。
 
 如需為遺失驗證方式的使用者關閉兩步驟驗證，先確認請求確實來自本人，再執行：
