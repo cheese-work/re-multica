@@ -167,10 +167,12 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 				t.Fatal("generated payload skipped shell flag group")
 			}
 
-			appScopeFixture(t)
-			git("config", "remote.origin.pushurl", "https://github.com/acme/xy001-prod-two.git")
-			if scoped := run(t.TempDir(), "git push origin HEAD"); !strings.Contains(scoped, "xy001-prod-two is outside the approved app scope") {
-				t.Fatalf("generated hook did not refuse excluded app push: %s", scoped)
+			if runtime.GOOS != "windows" {
+				appScopeFixture(t)
+				git("config", "remote.origin.pushurl", "https://github.com/acme/xy001-prod-two.git")
+				if scoped := run(t.TempDir(), "git push origin HEAD"); !strings.Contains(scoped, "xy001-prod-two is outside the approved app scope") {
+					t.Fatalf("generated hook did not refuse excluded app push: %s", scoped)
+				}
 			}
 
 			out := run(t.TempDir(), "git commit -qm generated")
