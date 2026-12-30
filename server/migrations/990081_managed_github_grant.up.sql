@@ -1,3 +1,4 @@
+-- old-version-safe: Creates a standalone grant table that the previous server never reads or writes.
 -- Pending grants carry the run's security scope before the upstream request.
 -- Workspace deletion marks these for revocation through member removal.
 -- The worker retains outstanding credentials until revocation or expiry.
