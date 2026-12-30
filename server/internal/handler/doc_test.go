@@ -399,6 +399,9 @@ func TestReorderDocTreeFoldersAndDocs(t *testing.T) {
 	// Reorder docs across folders without bumping revision or updated_at.
 	d1 := createDoc("First", &fA.ID)
 	d2 := createDoc("Second", nil)
+	for kind, id := range map[string]string{"doc": d1.ID, "folder": child.ID} {
+		testutil.Call(t, testHandler.ReorderDocTree, newRequest("POST", "/api/docs/reorder", map[string]any{"kind": kind, "siblings_only": true, "ordered_ids": []string{id}})).Want(http.StatusConflict)
+	}
 	testutil.Call(t, testHandler.ReorderDocTree, newRequest("POST", "/api/docs/reorder", map[string]any{
 		"kind":        "doc",
 		"parent_id":   nil,
