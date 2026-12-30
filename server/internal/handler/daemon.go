@@ -1934,6 +1934,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 
 	if len(authorizedIDs) > 0 {
 		h.Metrics.RecordDaemonResources(runtimes[authorizedIDs[0]].DaemonID.String, req.Resources)
+		h.storeHostMetrics(ctx, authorizedIDs, req.Resources)
 	}
 
 	redisStart := time.Now()
@@ -2028,6 +2029,7 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 		lease.MarkMembershipVerified(now)
 	}
 	h.Metrics.RecordDaemonResources(lease.DaemonID, req.Resources)
+	h.storeHostMetrics(ctx, []string{runtimeID}, req.Resources)
 	// One pipelined Redis round trip covers the liveness write and every
 	// pending-work probe. It runs only after the membership check above so a
 	// revoked principal's runtime is never refreshed.

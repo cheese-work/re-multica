@@ -101,6 +101,8 @@ const (
 	AuditRead             Capability = "audit.read"
 )
 
+const RuntimeHostMetricsRead Capability = "runtime.host_metrics.read"
+
 type definition struct {
 	roles  string
 	listed bool
@@ -114,6 +116,8 @@ type definition struct {
 type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	RuntimeHostMetricsRead: {"OA", false},
+
 	WorkspaceConfigApprove: {"O", false},
 
 	WorkspaceReadFull:    {"OAM", true},
