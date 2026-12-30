@@ -4,9 +4,13 @@
 // --docs without IDs reads workspace docs through MULTICA_CLI_PATH.
 // Fetches origin's default branch once; never changes the checkout or documents.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const githubRepo = /^[\w.-]+\/[\w.-]+$/;
+const sha = /^[a-f0-9]{40}$/;
+const headDigest = /^[a-f0-9]{64}$/;
 const issueRef = /^[A-Z][A-Z0-9]*-[1-9][0-9]*$/;
 const alias = /^[a-z][a-z0-9-]{0,47}$/;
 const revision = value => Number.isSafeInteger(value) && value > 0;
@@ -17,6 +21,19 @@ const display = value => typeof value === "string" && value.trim() && value.leng
 const record = value => value && uuid.test(value.id) && revision(value.revision);
 const order = (left, right) => left.id.localeCompare(right.id);
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+function version(tag) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.+-]+)?$/.exec(tag);
+  const parts = match?.slice(1).map(Number);
+  return parts?.every(Number.isSafeInteger) ? parts : null;
+}
+
+function atLeastVersion(tag, minimum) {
+  const parts = version(tag);
+  if (!parts) return false;
+  const firstDifference = parts.findIndex((part, index) => part !== minimum[index]);
+  return firstDifference === -1 || parts[firstDifference] > minimum[firstDifference];
+}
 
 function loadBaseline(path) {
   try {
@@ -29,7 +46,7 @@ function loadBaseline(path) {
   }
 }
 
-function sourceCheck(source, cli, releases) {
+function sourceCheck(source, cli, github) {
   if (!source || typeof source.id !== "string") return "malformed baseline";
   const { type, id } = source;
   if (type === "doc") {
@@ -39,17 +56,19 @@ function sourceCheck(source, cli, releases) {
     return doc.revision > source.revision ? "source changed" : null;
   }
   if (type === "releases") {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(id) || typeof source.prefix !== "string" ||
-        !/^[\w.-]+$/.test(source.prefix) || typeof source.assetSuffix !== "string" ||
+    const minimum = typeof source.minimumVersion === "string" && version(source.minimumVersion);
+    if (!githubRepo.test(id) || !minimum || typeof source.assetSuffix !== "string" ||
         !/^\.[a-z0-9]+$/.test(source.assetSuffix) ||
         !Array.isArray(source.assets) || !source.assets.every(revision)) return "malformed baseline";
-    const list = releases(id);
-    if (!Array.isArray(list) || !list.every(item => typeof item.tag_name === "string" &&
+    const pages = github("repos/" + id + "/releases?per_page=100", "--paginate", "--slurp");
+    if (!Array.isArray(pages) || !pages.every(Array.isArray)) return "source unavailable";
+    const list = pages.flat();
+    if (!list.every(item => typeof item.tag_name === "string" &&
         Array.isArray(item.assets) && item.assets.every(asset =>
           revision(asset.id) && typeof asset.name === "string" && typeof asset.state === "string"))) {
       return "source unavailable";
     }
-    const assets = list.filter(item => item.tag_name.startsWith(source.prefix))
+    const assets = list.filter(item => atLeastVersion(item.tag_name, minimum))
       .flatMap(item => item.assets.filter(asset => asset.state === "uploaded" &&
         asset.name.toLowerCase().endsWith(source.assetSuffix)).map(asset => asset.id));
     return equal(assets.sort(), [...source.assets].sort()) ? null : "source changed";
@@ -86,13 +105,23 @@ function sourceCheck(source, cli, releases) {
   }
   if (type === "pull-requests") {
     if (!Array.isArray(source.records) || !source.records.every(item =>
-      item && uuid.test(item.id) && display(item.state) && display(item.mergeability))) return "malformed baseline";
+      item && uuid.test(item.id) && display(item.state) && headDigest.test(item.headDigest))) return "malformed baseline";
     const { pull_requests: prs } = cli("issue", "pull-requests", id);
-    if (!Array.isArray(prs) || !prs.every(pr => uuid.test(pr.id) && display(pr.state) &&
-        pr.snapshot_available && !pr.snapshot_stale)) return "source unavailable";
-    const latest = prs.map(pr => ({ id: pr.id, state: pr.state, mergeability: pr.mergeable_state || "unknown" })).sort(order);
-    const previous = source.records.map(({ id, state, mergeability }) => ({ id, state, mergeability })).sort(order);
-    return equal(latest, previous) ? null : "source changed";
+    if (!Array.isArray(prs)) return "source unavailable";
+    const latest = [];
+    for (const pr of prs) {
+      const repo = pr.repo_owner + "/" + pr.repo_name;
+      if (!uuid.test(pr.id) || pr.provider !== "github" || !githubRepo.test(repo) ||
+          !revision(pr.number)) return "source unavailable";
+      const { head, state, merged, draft } = github("repos/" + repo + "/pulls/" + pr.number,
+        "--jq", "{head: .head.sha, state, merged, draft}");
+      if (!sha.test(head) || !["open", "closed"].includes(state) ||
+          typeof merged !== "boolean" || typeof draft !== "boolean") return "source unavailable";
+      const checkedState = merged ? "merged" : state === "open" && draft ? "draft" : state;
+      latest.push({ id: pr.id, state: checkedState, headDigest: createHash("sha256").update(head).digest("hex") });
+    }
+    const previous = source.records.map(({ id, state, headDigest }) => ({ id, state, headDigest }));
+    return equal(latest.sort(order), previous.sort(order)) ? null : "source changed";
   }
   return "malformed baseline";
 }
@@ -135,8 +164,8 @@ function main(args) {
     return cache.get(key);
   };
   const cli = (...args) => readJson(process.env.MULTICA_CLI_PATH, [...args, "--output", "json"]);
-  const releases = repo => {
-    const args = ["api", "repos/" + repo + "/releases?per_page=100"];
+  const github = (...parameters) => {
+    const args = ["api", ...parameters];
     return process.env.MULTICA_GH_PATH
       ? readJson(process.env.MULTICA_GH_PATH, args)
       : readJson(process.env.MULTICA_CLI_PATH, ["gh", ...args]);
@@ -181,6 +210,9 @@ function main(args) {
       flagSource(name, "page", "source unavailable");
       continue;
     }
+    const heading = /^## Nguồn[ \t]*\r?$/m.exec(body);
+    const lines = heading ? body.slice(heading.index + heading[0].length).split(/^#{1,2} /m)[0].split(/\r?\n/) : [];
+    const checks = lines.filter(line => line.trim().startsWith("Đã kiểm:"));
     if (page) {
       checked++;
       if (!display(page.title) || !display(page.owner) || !date(page.checked) ||
@@ -192,21 +224,17 @@ function main(args) {
       } else {
         for (const source of page.sources) {
           let reason;
-          try { reason = sourceCheck(source, cli, releases); } catch { reason = "source unavailable"; }
+          try { reason = sourceCheck(source, cli, github); } catch { reason = "source unavailable"; }
           if (reason) flagSource(name, source.alias, reason);
         }
       }
-      if (page.git !== true) continue;
+      if (page.git !== true && !checks.length) continue;
     }
-    const heading = /^## Nguồn[ \t]*\r?$/m.exec(body);
     if (!heading) {
       if (page) flagSource(name, "git", "missing Git baseline");
       continue;
     }
     if (!page) checked++;
-    const section = body.slice(heading.index + heading[0].length).split(/^#{1,2} /m)[0];
-    const lines = section.split(/\r?\n/);
-    const checks = lines.filter(line => line.trim().startsWith("Đã kiểm:"));
     const check = checks.length === 1 && /^Đã kiểm: (\d{4}-\d{2}-\d{2}) · ([\w.-]+\/[\w.-]+)@([a-fA-F0-9]{40})$/.exec(checks[0]);
     if (!check || !date(check[1])) {
       flag(name, "-", "", "malformed check line"); continue;

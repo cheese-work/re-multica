@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -84,25 +85,31 @@ test('source history flags changes but ignores unrelated commits', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('weekly check flags changed source receipts but ignores unrelated discussion', () => {
+test('weekly check flags changed source receipts but ignores unrelated discussion', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'doc-freshness-'));
   const page = '00000000-0000-4000-8000-000000000001';
   const overview = '00000000-0000-4000-8000-000000000002';
   const source = '00000000-0000-4000-8000-000000000003';
   const anchor = '00000000-0000-4000-8000-000000000004';
+  const pull = '00000000-0000-4000-8000-000000000006';
+  const pullHead = 'a'.repeat(40);
   const baseline = join(dir, 'baseline.json');
   const fake = join(dir, 'cli.mjs');
   try {
     const sources = [
       { type: 'doc', id: source, alias: 'capability', revision: 2 },
       { type: 'issue', id: 'ZZ-1', alias: 'pixel-status', status: 'in_progress', descriptionRevision: 0 },
-      { type: 'releases', id: 'example/private-catalog', alias: 'candidate-build', prefix: '2.0-', assetSuffix: '.apk', assets: [10] },
-      { type: 'comments', id: 'ZZ-1', alias: 'pixel-proof', anchor, pattern: 'hosted run: (?:passed|failed)',
+      { type: 'releases', id: 'example/private-catalog', alias: 'candidate-build', minimumVersion: '2.0.0', assetSuffix: '.apk', assets: [10] },
+      { type: 'releases', id: 'example/private-catalog', alias: 'store-build', minimumVersion: '2.0.0', assetSuffix: '.aab', assets: [] },
+      { type: 'comments', id: 'ZZ-1', alias: 'pixel-proof', anchor, pattern: "(?:hosted run:\\s*(?:passed|failed)|(?=[^\\n]*(?:https?://|\\n[ \\t]*(?:bằng chứng|proof)[^\\n]*https?://))(?=[^\\n]*(?:\\bpixel\\b|máy chủ chính thức|\\bcloudflare\\b))(?=[^\\n]*(?:\\bhosted\\b|máy chủ chính thức|\\bcloudflare\\b|\\bcài\\b|\\binstall(?:ed|ation)?\\b))[^\\n]*(?:\\bpassed\\b|\\bfailed\\b|\\bsuccessfully\\b|đã\\s+(?:đạt|cài|chạy|hoàn tất)|cài\\s+(?:thành công|xong)|thất bại|thành công))",
         records: [{ id: anchor, revision: 1 }] },
+      { type: 'pull-requests', id: 'ZZ-1', alias: 'outcome-changes', records: [
+        { id: pull, state: 'draft', headDigest: createHash('sha256').update(pullHead).digest('hex') },
+      ] },
     ];
     const pages = [
       { id: page, title: 'Entrance', owner: 'Editor', checked: '2026-12-30', sources },
-      { id: overview, title: 'Build overview', owner: 'Editor', checked: '2026-12-30', sources: [sources[1], sources[3]] },
+      { id: overview, title: 'Build overview', owner: 'Editor', checked: '2026-12-30', sources: [sources[1], sources[4]] },
     ];
     writeFileSync(baseline, JSON.stringify({ pages }));
     writeFileSync(fake, `#!/usr/bin/env node
@@ -114,17 +121,32 @@ if (change === 'missing' && action === '${source}') {
   process.exit(1);
 }
 const apk = id => ({ id, name: 'fixture.apk', state: 'uploaded' });
-const response = domain === 'api' ? [
-  { tag_name: '2.0-rc01', assets: [apk(10)] },
-  { tag_name: '2.0-rc02', assets: change === 'candidate' ? [apk(11)] : [] },
-  { tag_name: '1.0-stable', assets: [apk(12)] },
-] : domain === 'doc' && command === 'list' ? { docs: [{ id: '${page}' }, { id: '${overview}' }] }
+const releases = [
+  { tag_name: '2.0.0-rc01', assets: [apk(10)] },
+  { tag_name: '2.0.0-rc02', assets: change === 'candidate' ? [apk(11)] : [] },
+  { tag_name: '2.0.1-rc01', assets: change === 'candidate-patch' ? [apk(13)] : [] },
+  { tag_name: '2.1.0-rc01', assets: change === 'candidate-minor' ? [{ ...apk(14), name: 'fixture.aab' }] : [] },
+  { tag_name: '1.0.0', assets: [apk(12)] },
+];
+const response = domain === 'api' && command.endsWith('/pulls/1')
+  ? { state: 'open', draft: true, merged: false, head: change === 'pr-head' ? 'b'.repeat(40) : '${pullHead}' }
+  : domain === 'api' ? (process.argv.includes('--slurp') ? [releases.slice(0, 2), releases.slice(2)] : releases)
+  : domain === 'issue' && command === 'pull-requests' ? { pull_requests: [
+    { id: '${pull}', provider: 'github', repo_owner: 'example', repo_name: 'private-catalog', number: 1,
+      state: 'draft', snapshot_available: true, mergeable_state: change === 'unrelated' ? 'blocked' : 'clean' },
+  ] }
+  : domain === 'doc' && command === 'list' ? { docs: [{ id: '${page}' }, { id: '${overview}' }] }
   : domain === 'doc' && action === '${source}' ? { id: action, revision: change === 'doc' ? 3 : 2 }
-  : domain === 'doc' ? { id: action, title: 'Fixture', content: '## Nguồn\\nHuman-readable prose' }
+  : domain === 'doc' ? { id: action, title: 'Fixture', content: change === 'git-baseline'
+    ? '## Nguồn\\nĐã kiểm: yesterday\\n- \x60src\x60' : '## Nguồn\\nHuman-readable prose' }
   : command === 'get' ? { identifier: action, status: change === 'status' ? 'done' : 'in_progress', description_revision: 0 }
   : [
     ...(change === 'missing-proof' ? [] : [{ id: '${anchor}', revision: 1, content: 'Temporary install passed.' }]),
-    { ...added, content: change === 'proof' ? 'hosted run: passed (private-proof-url)' : 'Lunch moved.' },
+    { ...added, content: {
+      proof: 'hosted run: passed (private-proof-url)',
+      'plain-proof': 'Bản hosted đã đạt trên Pixel. Bằng chứng: https://example.invalid/private-proof',
+      'unrelated': 'Lịch họp bàn về Pixel trên máy hosted: https://example.invalid/private-meeting',
+    }[change] ?? 'Lunch moved.' },
   ];
 console.log(JSON.stringify(response));`);
     execFileSync('chmod', ['+x', fake]);
@@ -136,15 +158,22 @@ console.log(JSON.stringify(response));`);
       ['doc', 1, /Entrance \| capability \| source changed/],
       ['status', 1, /Build overview \| pixel-status \| source changed/],
       ['candidate', 1, /Entrance \| candidate-build \| source changed/],
+      ['candidate-patch', 1, /Entrance \| candidate-build \| source changed/],
+      ['candidate-minor', 1, /Entrance \| store-build \| source changed/],
+      ['plain-proof', 1, /Build overview \| pixel-proof \| source changed/],
+      ['pr-head', 1, /Entrance \| outcome-changes \| source changed/],
+      ['git-baseline', 1, /Entrance .*malformed check line/],
       ['proof', 1, /Build overview \| pixel-proof \| source changed/],
       ['missing', 1, /Entrance \| capability \| source unavailable/],
       ['missing-proof', 1, /Entrance \| pixel-proof \| source unavailable/],
     ]) {
-      const result = run(change);
-      assert.equal(result.status, expected, change + '\n' + result.stdout + result.stderr);
-      if (flag) assert.match(result.stdout, flag);
-      if (change === 'proof' || change === 'status') assert.match(result.stdout, /FLAG Entrance/);
-      assert.doesNotMatch(result.stdout + result.stderr, /ZZ-1|private-/);
+      await t.test(change, () => {
+        const result = run(change);
+        assert.equal(result.status, expected, result.stdout + result.stderr);
+        if (flag) assert.match(result.stdout, flag);
+        if (['proof', 'plain-proof', 'status'].includes(change)) assert.match(result.stdout, /FLAG Entrance/);
+        assert.doesNotMatch(result.stdout + result.stderr, /ZZ-1|private-/);
+      });
     }
     delete sources[0].revision;
     writeFileSync(baseline, JSON.stringify({ pages }));
