@@ -140,6 +140,12 @@ func (h *Handler) sealAgentCustomArgs(workspaceID pgtype.UUID, raw []byte) ([]by
 	return h.AgentSecrets.Write(agentsecret.FieldAgentCustomArgs, workspaceID, raw, agentArgsPlaceholder)
 }
 
+func (h *Handler) setAgentUpdateCustomArgs(params *db.UpdateAgentParams, workspaceID pgtype.UUID, raw []byte) error {
+	var err error
+	params.CustomArgs, params.CustomArgsSealed, err = h.sealAgentCustomArgs(workspaceID, raw)
+	return err
+}
+
 // sealWorkspaceMcpServerConfig returns the (config, config_sealed) pair.
 func (h *Handler) sealWorkspaceMcpServerConfig(workspaceID pgtype.UUID, raw []byte) ([]byte, []byte, error) {
 	return h.AgentSecrets.Write(agentsecret.FieldWorkspaceMcpServerConfig, workspaceID, raw, nil)
