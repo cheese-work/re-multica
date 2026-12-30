@@ -392,13 +392,16 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 		mintURL = "/access_tokens"
 	)
 	allow := map[site]policy{
-		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:       {purpose: "Daemon credential boundary"},
-		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}: {purpose: "Plugin installation credential boundary"},
-		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
+		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:                                     {purpose: "Daemon credential boundary"},
+		{router, "NewRouterWithOptions", "AdmitDaemonGitHubRepoRead"}:                                      {purpose: "Daemon GitHub quota admission boundary"},
+		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "handleDaemonGitHubRepoToken"}: {purpose: "Daemon credential boundary"},
+		{handler + "github_user_identity.go", "AdmitDaemonGitHubRepoRead", "handleDaemonGitHubRepoToken"}:  {purpose: "Admission-only path with a fixed read quota bucket"},
+		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}:                               {purpose: "Plugin installation credential boundary"},
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
 			purpose: "Managed Bot write grant for a live task and its workspace-approved repositories",
 			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
 		},
-		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issuePackageRunToken"}: {
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issuePackageRunToken"}: {
 			purpose: "Package-run dispatch with a resolved workspace caller",
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
 		},
