@@ -136,7 +136,7 @@ func (h *Handler) ResendAgentSecretApproval(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if p.Status == "applied" {
-		writeRecoveredSecretReceipt(w, r, q, p, task)
+		writeRecoveredAgentContinuationReceipt(w, r, q, p, task)
 		return
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM agent_runtime WHERE id = $1 AND workspace_id = $2 FOR SHARE NOWAIT`, target.RuntimeID, target.WorkspaceID); err != nil {
@@ -159,7 +159,7 @@ func writeAgentSecretAwaitingReceipt(w http.ResponseWriter, p db.AgentConfigProp
 		"target_agent_id": uuidToString(p.TargetAgentID), "changes": json.RawMessage(p.Changes), "expires_at": p.ExpiresAt.Time})
 }
 
-func writeRecoveredSecretReceipt(w http.ResponseWriter, r *http.Request, q *db.Queries, p db.AgentConfigProposal, task db.AgentTaskQueue) {
+func writeRecoveredAgentContinuationReceipt(w http.ResponseWriter, r *http.Request, q *db.Queries, p db.AgentConfigProposal, task db.AgentTaskQueue) {
 	next, err := readConfigContinuation(r.Context(), q, p, task)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read approval continuation")

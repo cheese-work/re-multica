@@ -211,6 +211,7 @@ type AgentRuntimePoolMember struct {
 	AuthorizedBy     pgtype.UUID        `json:"authorized_by"`
 	Healthy          bool               `json:"healthy"`
 	HealthChangedAt  pgtype.Timestamptz `json:"health_changed_at"`
+	ApprovalID       pgtype.UUID        `json:"approval_id"`
 }
 
 type AgentSkill struct {

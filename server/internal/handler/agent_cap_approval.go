@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
@@ -56,44 +57,67 @@ func checkAgentTaskCap(w http.ResponseWriter, r *http.Request, q *db.Queries, p 
 
 func (h *Handler) applyApprovedAgentSettings(w http.ResponseWriter, r *http.Request, tx pgx.Tx, q *db.Queries, p db.AgentConfigProposal, member db.Member, target db.Agent, settings approvedAgentSettings, source db.AgentTaskQueue) {
 	ctx := r.Context()
+	updated := target
+	if settings.runtimeOrder != nil {
+		if err := service.ApplyApprovedRuntimeOrder(ctx, q, target, *settings.runtimeOrder, p.ID, member.UserID); err != nil {
+			writeError(w, http.StatusConflict, "failed to verify the runtime order update")
+			return
+		}
+	} else {
+		var ok bool
+		updated, ok = h.writeApprovedAgentSettings(w, r, q, p, target, settings)
+		if !ok {
+			return
+		}
+	}
+	h.finishAgentSettingsApproval(w, r, tx, q, p, member, target, updated, source)
+}
+
+func (h *Handler) writeApprovedAgentSettings(w http.ResponseWriter, r *http.Request, q *db.Queries, p db.AgentConfigProposal, target db.Agent, settings approvedAgentSettings) (db.Agent, bool) {
+	ctx := r.Context()
 	params := settings.UpdateAgentParams
 	if p.Operation.String == agentModelArgsResendOperation && !h.AgentSecrets.WritesSealed() {
 		writeError(w, http.StatusServiceUnavailable, "sealed argument storage is unavailable")
-		return
+		return target, false
 	}
 	if settings.args != nil {
 		raw, _ := json.Marshal(*settings.args)
 		if err := h.setAgentUpdateCustomArgs(&params, target.WorkspaceID, raw, p.Operation.String == agentModelArgsResendOperation); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to prepare the agent argument update")
-			return
+			return target, false
 		}
 	}
 	updated, err := q.UpdateAgent(ctx, params)
 	if err != nil || (params.MaxConcurrentTasks.Valid && updated.MaxConcurrentTasks != params.MaxConcurrentTasks.Int32) ||
 		(params.Model.Valid && updated.Model != params.Model) {
 		writeError(w, http.StatusInternalServerError, "failed to verify the agent settings update")
-		return
+		return target, false
 	}
 	if settings.args != nil {
 		if args, err := h.agentCustomArgs(updated); err != nil || !slices.Equal(args, *settings.args) {
 			writeError(w, http.StatusInternalServerError, "failed to verify the agent argument update")
-			return
+			return target, false
 		}
 	}
+	return updated, true
+}
+
+func (h *Handler) finishAgentSettingsApproval(w http.ResponseWriter, r *http.Request, tx pgx.Tx, q *db.Queries, p db.AgentConfigProposal, member db.Member, target, updated db.Agent, source db.AgentTaskQueue) {
+	ctx := r.Context()
 	receipt, err := q.RecordConfigApproval(ctx, db.RecordConfigApprovalParams{ID: p.ID, AppliedBy: member.UserID, Operation: p.Operation})
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusConflict, "agent settings proposal is no longer current")
 		return
 	}
 	var continuation *configContinuation
-	if err == nil && p.Operation.String == agentModelArgsResendOperation {
+	if err == nil && (p.Operation.String == agentModelArgsResendOperation || p.Operation.String == agentRuntimeOrderOperation) {
 		next, queueErr := queueConfigContinuation(ctx, q, receipt, source, "Agent settings approved",
 			"The approved agent settings were applied. Verify the current configuration before continuing the original task.")
 		continuation, err = &next, queueErr
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {
-		writeErrorCode(w, http.StatusConflict, "wakeup_capacity_exceeded", pgErr.Message+". Disable an existing wakeup and resend.")
+		writeErrorCode(w, http.StatusConflict, "wakeup_capacity_exceeded", pgErr.Message+". Disable an existing wakeup and retry.")
 		return
 	}
 	if err != nil || tx.Commit(ctx) != nil {

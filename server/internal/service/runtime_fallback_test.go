@@ -391,3 +391,69 @@ func TestRuntimeFallbackLostRunsFreeTheLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeFallbackUsesApprovedOrderRevision(t *testing.T) {
+	for _, mode := range []string{"off", "log"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("MULTICA_CONFIG_WRITE_MODE", mode)
+			f := newFallbackFixture(t, true)
+			ctx := t.Context()
+			agentID, ownerID := util.MustParseUUID(f.agentID), util.MustParseUUID(f.fx.UserID)
+			earlier := f.now.Add(-time.Minute)
+			taskID := f.queue("failed", testutil.Cols{"failure_reason": "agent_error.provider_quota_limit", "completed_at": earlier})
+			order := []pgtype.UUID{util.MustParseUUID(f.runtimes[0]), util.MustParseUUID(f.runtimes[1]), util.MustParseUUID(f.runtimes[2])}
+			legacyRows, err := f.svc.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+				AgentID: agentID, Now: pgtype.Timestamptz{Time: f.now, Valid: true},
+			})
+			if err != nil || len(legacyRows) != 3 {
+				t.Fatalf("sample legacy plan: %v", err)
+			}
+			changes, err := json.Marshal(map[string]any{"runtime_order": order, "agent_owner_id": ownerID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			approvalID := util.MustParseUUID(f.fx.Insert(t, "agent_config_proposal", testutil.Cols{
+				"workspace_id": f.fx.WorkspaceID, "target_agent_id": f.agentID, "requester_agent_id": f.agentID,
+				"task_id": taskID, "source_id": f.agentID, "source_kind": "comment", "reason": "Reauthorize",
+				"operation": "agent.runtime-order.update.v1", "input_digest": "fixture", "request_key": "runtime-proof",
+				"changes": string(changes), "before_hash": "fixture", "status": "applied", "applied_by": f.fx.UserID, "applied_at": earlier,
+			}))
+			if err := f.svc.runInTx(ctx, func(q *db.Queries) error {
+				a, err := q.GetAgentForUpdate(ctx, agentID)
+				if err != nil {
+					return err
+				}
+				return ApplyApprovedRuntimeOrder(ctx, q, a, order, approvalID, ownerID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.now = f.now.Add(time.Second)
+			rows, err := f.svc.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+				AgentID: agentID, Now: pgtype.Timestamptz{Time: f.now, Valid: true},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			from, to, reason, ok := planRuntimeFallback(rows, f.now)
+			if !ok || reason != RuntimeMoveExhausted || to.RuntimeID != order[2] {
+				t.Fatal("quota fallback did not plan the approved non-exhausted runtime")
+			}
+			move := db.InsertRuntimeMoveParams{AgentID: agentID, WorkspaceID: from.WorkspaceID,
+				FromRuntimeID: from.RuntimeID, ToRuntimeID: to.RuntimeID, Reason: reason,
+				Applied: true, CreatedAt: pgtype.Timestamptz{Time: f.now, Valid: true}}
+			if err := f.svc.applyRuntimeFallback(ctx, legacyRows[2], move); !errors.Is(err, errFallbackStale) {
+				t.Fatalf("a plan sampled before approval should be discarded, got %v", err)
+			}
+			f.exec("UPDATE agent SET model = 'changed-during-plan' WHERE id = $1", f.agentID)
+			if err := f.svc.applyRuntimeFallback(ctx, to, move); !errors.Is(err, errFallbackStale) {
+				t.Fatalf("changed settings should discard the fallback plan, got %v", err)
+			}
+			f.wantAt(0, "stale configuration")
+			f.exec("UPDATE agent SET model = 'model-0' WHERE id = $1", f.agentID)
+			if err := f.svc.applyRuntimeFallback(ctx, to, move); err != nil {
+				t.Fatal(err)
+			}
+			f.wantAt(2, "approved quota fallback")
+		})
+	}
+}
