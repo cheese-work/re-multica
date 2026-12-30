@@ -5,7 +5,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"os"
@@ -248,7 +252,7 @@ func TestNewEmailService_FromEmailResolution(t *testing.T) {
 		},
 		{
 			name: "default",
-			want: "noreply@multica.ai",
+			want: "",
 		},
 	}
 
@@ -533,6 +537,7 @@ type testSMTPServer struct {
 	ExpectedPass  string
 	// If true, advertise STARTTLS in EHLO
 	AdvertiseSTARTTLS bool
+	Data              chan string
 }
 
 func startTestSMTPServer(t *testing.T, cfg testSMTPServer) (*testSMTPServer, func()) {
@@ -644,12 +649,19 @@ func (s *testSMTPServer) handleConn(conn net.Conn) {
 
 		case upper == "DATA":
 			writeLine("354 Start mail input; end with <CRLF>.<CRLF>")
-			// Read until line containing only "."
+			var data strings.Builder
 			for {
-				dataLine := readLine()
-				if dataLine == "." {
+				dataLine, err := rw.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if dataLine == ".\r\n" {
 					break
 				}
+				data.WriteString(dataLine)
+			}
+			if s.Data != nil {
+				s.Data <- data.String()
 			}
 			writeLine("250 OK")
 
@@ -812,5 +824,39 @@ func TestSendSMTP_LoginAuthRejectsUnencryptedRemote(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unencrypted connection") {
 		t.Errorf("expected 'unencrypted connection' error, got: %v", err)
+	}
+}
+
+// Verify the relay gets both MIME alternatives, including the configured CTA.
+func TestSendSMTPMultipart(t *testing.T) {
+	data := make(chan string, 1)
+	relay, closeRelay := startTestSMTPServer(t, testSMTPServer{Data: data})
+	defer closeRelay()
+	host, port, err := net.SplitHostPort(relay.Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &EmailService{smtpHost: host, smtpPort: port, fromEmail: "notify@example.test", appURL: "https://workspace.example.test"}
+	if err := s.SendInvitationEmail("alex@example.test", "Sam", "Studio", "sample"); err != nil {
+		t.Fatal(err)
+	}
+	message, err := mail.ReadMessage(strings.NewReader(<-data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	contentType, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+	if contentType != "multipart/alternative" || err != nil {
+		t.Fatalf("Content-Type = %q: %v", contentType, err)
+	}
+	parts := multipart.NewReader(message.Body, params["boundary"])
+	for _, want := range []string{"text/plain", "text/html"} {
+		part, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(part)
+		if err != nil || !strings.HasPrefix(part.Header.Get("Content-Type"), want) || !strings.Contains(string(body), s.appURL+"/invite/sample") {
+			t.Errorf("invalid %s alternative: %s (%v)", want, body, err)
+		}
 	}
 }

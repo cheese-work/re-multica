@@ -154,10 +154,15 @@ access := taskRunAccessForRole(role)`,
 	// snapshot. The bound sets come from Go's policy, including after demotion.
 	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
 AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
-AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))
+WHERE m.user_id = sqlc.arg(user_id) AND m.role = ANY(sqlc.arg(workspace_grants)::text[])
+AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);`,
 	// This is the inbox recipient discriminator, which is separate from its grants.
-	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
-	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
+	"server/internal/handler/inbox.go":                         `return "member"`,
+	"server/migrations/990111_account_security_inbox.up.sql":   `CHECK ((recipient_type IN ('member', 'agent') AND type <> 'account_security') OR (recipient_type = 'account_security' AND type = 'account_security')) NOT VALID;`,
+	"server/migrations/990111_account_security_inbox.down.sql": `ADD CONSTRAINT inbox_item_recipient_type_check CHECK (recipient_type IN ('member', 'agent')) NOT VALID;`,
+	"server/cmd/server/read_volume_inbox.go":                   `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go":              `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 	// These projections format built-in permission facts and the server's reveal decision for display.
