@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Line, LineChart, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
-import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@multica/ui/components/ui/chart";
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@multica/ui/components/ui/chart";
 import { useT, useTimeAgo } from "../../i18n";
 
 type Point = Awaited<ReturnType<typeof api.getRuntimeHostMetrics>>[number];
@@ -58,57 +58,57 @@ export function HostReadings({ sample, online, now }: { sample?: Point; online: 
   );
 }
 
-const chartSeries = {
-  CPU: { label: "CPU", color: "var(--chart-1)" },
-  RAM: { label: "RAM", color: "var(--chart-2)" },
-  Disk: { label: "Disk", color: "var(--chart-3)" },
-  GPU: { label: "GPU", color: "var(--chart-4)" },
-  "GPU memory": { label: "GPU memory", color: "var(--chart-5)" },
-  "GPU temperature": { label: "GPU temperature", color: "var(--chart-1)" },
-};
+const metrics = ["CPU", "RAM", "Disk", "GPU", "VRAM", "GPU °C"] as const;
 
 export function HostHistory({ workspace, machine }: { workspace: string; machine: string }) {
   const { t } = useT("runtimes");
   const [range, setRange] = useState<Range>("1h");
+  const [metric, setMetric] = useState<(typeof metrics)[number]>("CPU");
   const points = useHostMetrics(workspace, true, machine, range);
-  const data = (points ?? []).flatMap((point, index) => {
-    const timestamp = Date.parse(point.at);
-    const [cpu, ram, disk, gpu] = readings(point.gauges);
-    const previous = points?.[index - 1];
-    const gap = previous && timestamp - Date.parse(previous.at) > (range === "1h" ? 2 : 20) * 60_000;
-    const entry = { timestamp, CPU: cpu?.value, RAM: ram?.value, Disk: disk?.value, GPU: gpu?.value,
-      "GPU memory": percent(gpu?.used ?? NaN, gpu?.total ?? NaN), "GPU temperature": gpu?.temperature };
-    return gap ? [{ timestamp: timestamp - 1, CPU: null, RAM: null, Disk: null, GPU: null,
-      "GPU memory": null, "GPU temperature": null }, entry] : [entry];
+  const samples = (points ?? []).map(({ at, gauges }) => {
+    const usage = readings(gauges).map(({ value }) => value);
+    const vram = percent(gauges.host_gpu_memory_used_bytes, gauges.host_gpu_memory_total_bytes);
+    return { timestamp: Date.parse(at), values: [...usage, vram, gauges.host_gpu_temperature_celsius] };
   });
-  const series = Object.keys(chartSeries).filter((name) =>
-    data.some((point) => point[name as keyof typeof chartSeries] != null));
-  const timeLabel = (value: number) => new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const available = metrics.filter((_, index) => samples.some(({ values }) => values[index] != null));
+  const selected = available.includes(metric) ? metric : available[0];
+  const index = selected ? metrics.indexOf(selected) : -1;
+  const data = samples.flatMap(({ timestamp, values }, i) => {
+    const gap = timestamp - (samples[i - 1]?.timestamp ?? timestamp) > (range === "1h" ? 2 : 20) * 60_000;
+    const point = { timestamp, value: values[index] ?? null };
+    return gap ? [{ timestamp: timestamp - 1, value: null }, point] : [point];
+  });
+  const thermal = selected === "GPU °C";
+  const withUnit = (value: number) => `${Math.round(value)}${thermal ? "°C" : "%"}`;
+  const tickLabel = (value: number) => range === "7d"
+    ? new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    : new Date(value).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
   return (
-    <section aria-label={t(($) => $.host.history)} className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-body font-medium">{t(($) => $.host.title)}</h2>
-        <div className="flex gap-1">
-          {(["1h", "24h", "7d"] as const).map((option) => (
-            <Button key={option} variant={range === option ? "secondary" : "ghost"} size="sm" className="min-h-11 min-w-11" aria-pressed={range === option} onClick={() => setRange(option)}>{option}</Button>
-          ))}
-        </div>
+    <section aria-label={t(($) => $.host.history)} className="space-y-3">
+      <div className="flex items-center gap-1">
+        <h2 className="flex-1 pr-2 text-body font-medium">{t(($) => $.host.title)}</h2>
+        {(["1h", "24h", "7d"] as const).map((option) => (
+          <Button key={option} variant={range === option ? "secondary" : "ghost"} size="sm" className="min-h-11 min-w-11" aria-pressed={range === option} onClick={() => setRange(option)}>{option}</Button>
+        ))}
       </div>
-      {series.length ? (
-        <ChartContainer config={chartSeries} className="h-52 w-full">
-          <LineChart data={data} accessibilityLayer>
-            <ChartLegend content={<ChartLegendContent className="flex-wrap" />} />
-            <XAxis dataKey="timestamp" type="number" domain={["dataMin", "dataMax"]} tickFormatter={timeLabel} />
-            <YAxis yAxisId="percent" domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} width="auto" />
-            {series.includes("GPU temperature") && <YAxis yAxisId="temperature" orientation="right" tickFormatter={(v: number) => `${v}°C`} width="auto" />}
-            <ChartTooltip labelFormatter={(value) => typeof value === "number" ? timeLabel(value) : value} content={<ChartTooltipContent />} />
-            {series.map((name) => (
-              <Line key={name} dataKey={name} yAxisId={name === "GPU temperature" ? "temperature" : "percent"}
-                stroke={chartSeries[name as keyof typeof chartSeries].color} dot={data.length === 1} strokeDasharray={name === "GPU temperature" ? "4 3" : undefined} isAnimationActive={false} />
+      {selected ? (
+        <div className="min-w-0 rounded-lg border">
+          <div className="grid grid-cols-3 gap-x-1 border-b px-2 py-1 sm:flex sm:flex-wrap">
+            {available.map((name) => (
+              <Button key={name} variant={selected === name ? "secondary" : "ghost"} size="sm" className="min-h-11 min-w-11" aria-pressed={selected === name} onClick={() => setMetric(name)}>{name}</Button>
             ))}
-          </LineChart>
-        </ChartContainer>
+          </div>
+          <ChartContainer config={{ value: { label: selected, color: thermal ? "var(--destructive)" : "var(--chart-1)" } }} className="h-56 w-full px-2 py-3 sm:h-64 sm:px-4">
+            <AreaChart data={data} accessibilityLayer margin={{ left: 0, right: 12, top: 6, bottom: 0 }}>
+              <CartesianGrid vertical={false} />
+              <XAxis dataKey="timestamp" type="number" domain={["dataMin", "dataMax"]} tickFormatter={tickLabel} tick={{ fill: "var(--muted-foreground)" }} minTickGap={26} axisLine={false} tickLine={false} tickMargin={10} />
+              <YAxis domain={[0, thermal ? "auto" : 100]} tickFormatter={withUnit} tick={{ fill: "var(--muted-foreground)" }} tickCount={5} width={45} axisLine={false} tickLine={false} />
+              <ChartTooltip content={({ active, payload, label }) => <ChartTooltipContent active={active} payload={payload} labelFormatter={() => new Date(Number(label)).toLocaleString()} formatter={(value) => <span className="font-medium tabular-nums">{selected} · {withUnit(Number(value))}</span>} />} />
+              <Area dataKey="value" name={selected} stroke="var(--color-value)" strokeWidth={2} fill="var(--color-value)" fillOpacity={0.13} dot={data.filter(({ value }) => value !== null).length === 1} isAnimationActive={false} />
+            </AreaChart>
+          </ChartContainer>
+        </div>
       ) : <p className="text-caption text-muted-foreground">{points ? t(($) => $.host.empty) : t(($) => $.host.loading)}</p>}
     </section>
   );
