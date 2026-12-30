@@ -1,5 +1,10 @@
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+import io
+import json
+import os
 from pathlib import Path
+import re
 import runpy
 
 module = runpy.run_path(str(Path(__file__).with_name("queue_wait.py")))
@@ -25,7 +30,8 @@ def gh(route):
             job(999, age=90000),
             job(999, runner_id=0, runner_name="", status="completed"),
             job(0, age=300, runner_id=0, runner_name="", status="queued")]
-    return [dict(id=1, conclusion="success"), dict(id=2, conclusion="skipped")]
+    return [dict(id=1, conclusion="success", status="completed", updated_at=END.isoformat()),
+            dict(id=2, conclusion="skipped", status="completed", updated_at=END.isoformat())]
 
 
 summary, rows = measure(gh, ["o/a"], "cheese-x99", START, END)
@@ -35,4 +41,81 @@ assert list(summary["by_labels"]) == ["cheese-x99,self-hosted"]
 assert stats([]) == dict(jobs=0, over_60s=0, p50=None, p90=None, max=None)
 summary, _ = measure(gh, ["o/a", "o/broken"], "cheese-x99", START, END)
 assert summary["jobs"] == 10 and list(summary["errors"]) == ["o/broken"]
+
+
+def history(age_days, updated=END, status="completed"):
+    """One fast run of today and one slow job in a run first created age_days before the window."""
+    old = START - timedelta(days=age_days)
+
+    def fake(route):
+        if "/runs/1/jobs" in route:
+            return [job(2)]
+        if "/runs/2/jobs" in route:
+            return [job(200)]
+        low, high = (datetime.fromisoformat(value.replace("Z", "+00:00"))
+                     for value in re.search(r"created=([^&]+)", route)[1].split(".."))
+        runs = [(1, START + timedelta(hours=1), END, "completed"), (2, old, updated, status)]
+        return [dict(id=key, conclusion="success" if state == "completed" else None, status=state,
+                     updated_at=changed.isoformat())
+                for key, created, changed, state in runs if low <= created <= high]
+
+    return fake
+
+
+# A rerun of an old run counts, up to GitHub's 30-day limit.
+for age in (1, 25 / 24, 29):
+    summary, _ = measure(history(age), ["o/a"], "cheese-x99", START, END)
+    assert (summary["jobs"], summary["p90"]) == (2, 200), age
+# Jobs are not read for a run that finished before the window; an unfinished one is read.
+before = START - timedelta(hours=1)
+assert measure(history(5, updated=before), ["o/a"], "cheese-x99", START, END)[0]["jobs"] == 1
+assert measure(history(5, updated=before, status="in_progress"), ["o/a"], "cheese-x99", START, END)[0]["jobs"] == 2
+
+
+# A partial rerun repeats an earlier execution under a new creation time.
+def copied(route):
+    if "/jobs?" in route:
+        original = job(30, age=7200, completed_at=(END - timedelta(seconds=7000)).isoformat())
+        return [original, dict(original, created_at=(END - timedelta(seconds=600)).isoformat())]
+    return [dict(id=1, conclusion="success", status="completed", updated_at=END.isoformat())]
+
+
+summary, _ = measure(copied, ["o/a"], "cheese-x99", START, END)
+assert (summary["jobs"], summary["p90"]) == (1, 30)
+
+main = module["main"]
+
+
+def listed(name, private=True):
+    return dict(full_name=name, private=private, archived=False, disabled=False)
+
+
+def run_main(inventory, *extra, required="o/a o/b"):
+    def fake(route):
+        if route.startswith("orgs/"):
+            if inventory is None:
+                raise Failure("HTTP 403")
+            return inventory
+        return history(1)(route)
+
+    main.__globals__["api"] = fake
+    os.environ["RC1305_REQUIRED_REPOS"] = required
+    out = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(io.StringIO()):
+        try:
+            code = main(["--end", END.isoformat(), *extra])
+        except SystemExit as stop:
+            code = stop.code
+    return code, json.loads(out.getvalue() or "{}")
+
+
+code, summary = run_main([listed("o/a")])
+assert code == 2 and summary["errors"] == {"o/b": "missing from GitHub repository inventory"}
+code, summary = run_main([listed("o/a"), listed("o/b"), listed("o/public", private=False)])
+assert code == 0 and summary["repos"] == 2 and not summary["errors"]
+assert run_main(None)[0] == 2
+code, summary = run_main(None, "--repo", "o/a")
+assert code == 0 and summary["repos"] == 1
+for hours in ("0", "-24", "nan", "inf"):
+    assert run_main(None, "--repo", "o/a", "--hours", hours) == (2, {}), hours
 print("queue wait passed")

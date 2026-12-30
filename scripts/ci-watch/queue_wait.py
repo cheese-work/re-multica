@@ -1,10 +1,13 @@
 """Queue wait of self-hosted CI jobs, so that before and after use one method (RC-1353).
 
 A wait is job.started_at - job.created_at for every job that got a runner and was
-created inside the window. Percentiles are nearest-rank. A run is looked up if it
-was created up to one day before the window, which covers late jobs and reruns.
+created inside the window. Percentiles are nearest-rank. GitHub allows a rerun up
+to 30 days after a run, so older runs are listed too; jobs are read only for runs
+that changed since the window started.
+
 By default only private repositories are read: public ones stay on GitHub-hosted
-runners, and reading their runs would spend most of the API budget.
+runners, and reading their runs would spend most of the API budget. Name in
+RC1305_REQUIRED_REPOS the repositories that the discovered list must contain.
 
   python3 -I scripts/ci-watch/queue_wait.py --hours 24 [--end 2026-12-30T09:00:00Z]
 """
@@ -13,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import math
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -20,21 +24,28 @@ import sys
 WATCH = runpy.run_path(str(Path(__file__).with_name("watch.py")))
 api, runs_between, when, Failure, ORG = (WATCH[name] for name in ("api", "runs_between", "when", "Failure", "ORG"))
 SLOW = 60
+# The 30-day rerun limit, plus one day for jobs that are created late.
+LOOKBACK = timedelta(days=31)
 
 
 def repo_jobs(gh, repo, label, start, end):
     url = f"repos/{repo}/actions/runs"
-    runs = runs_between(gh, f"{url}?exclude_pull_requests=true", start - timedelta(days=1), end)
+    runs = runs_between(gh, f"{url}?exclude_pull_requests=true", start - LOOKBACK, end)
     rows = []
     for run in runs:
-        # A skipped run never asks for a runner.
-        if run["conclusion"] == "skipped":
+        # A skipped run never asks for a runner. A run that finished before the
+        # window cannot hold a job created inside it.
+        if run["conclusion"] == "skipped" or run["status"] == "completed" and when(run["updated_at"]) < start:
             continue
         for job in gh(f"{url}/{run['id']}/jobs?filter=all&per_page=100"):
             if label not in job["labels"] or not start <= when(job["created_at"]) <= end:
                 continue
             assigned = bool(job["runner_id"] or job["runner_name"])
             if not assigned and job["status"] != "queued":
+                continue
+            # A partial rerun lists the jobs it did not repeat again, with a new
+            # creation time and the old execution. They never waited a second time.
+            if assigned and job["completed_at"] and when(job["completed_at"]) < when(job["created_at"]):
                 continue
             until = when(job["started_at"]) if assigned else end
             rows.append(dict(repo=repo, job=job["name"], labels=",".join(sorted(job["labels"])), assigned=assigned,
@@ -73,6 +84,17 @@ def measure(gh, repos, label, start, end):
     return summary, rows
 
 
+def discover(gh):
+    """Return (private repositories to read, required repositories that GitHub did not list)."""
+    listed = gh(f"orgs/{ORG}/repos?type=all&per_page=100")
+    missing = set(os.environ.get("RC1305_REQUIRED_REPOS", "").split()) - {repo["full_name"] for repo in listed}
+    repos = [repo["full_name"] for repo in listed
+             if repo["private"] and not repo["archived"] and not repo["disabled"]]
+    if not repos:
+        raise Failure("no repositories visible")
+    return repos, {name: "missing from GitHub repository inventory" for name in sorted(missing)}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--hours", type=float, default=24)
@@ -81,16 +103,16 @@ def main(argv=None):
     parser.add_argument("--repo", action="append", help=f"owner/name, repeatable (default: private repos of {ORG})")
     parser.add_argument("--dump", type=Path, help="also write one JSON line per job to this file")
     args = parser.parse_args(argv)
+    if not (math.isfinite(args.hours) and args.hours > 0):
+        parser.error("--hours must be a positive number")
     end = args.end or datetime.now(timezone.utc).replace(microsecond=0)
     try:
-        repos = args.repo or [repo["full_name"] for repo in api(f"orgs/{ORG}/repos?type=all&per_page=100")
-                              if repo["private"] and not repo["archived"] and not repo["disabled"]]
-        if not repos:
-            raise Failure("no repositories visible")
+        repos, missing = (args.repo, {}) if args.repo else discover(api)
     except Failure as error:
         print(f"cannot list repositories: {error}", file=sys.stderr)
         return 2
     summary, rows = measure(api, repos, args.label, end - timedelta(hours=args.hours), end)
+    summary["errors"].update(missing)
     summary["repos"] = len(repos)
     if args.dump:
         args.dump.write_text("".join(json.dumps(row) + "\n" for row in rows))
