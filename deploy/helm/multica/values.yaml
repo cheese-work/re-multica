@@ -179,7 +179,8 @@ backend:
     frontendOrigin: http://multica.dev.lan
     corsAllowedOrigins: ""
     cookieDomain: ""
-    resendFromEmail: noreply@multica.ai
+    resendFromEmail: ""
+    supportEmail: ""
     allowSignup: true
     allowedEmails: ""
     allowedEmailDomains: ""
