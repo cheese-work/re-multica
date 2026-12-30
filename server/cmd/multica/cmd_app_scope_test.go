@@ -100,6 +100,7 @@ func TestAppScopeSingleRepoProject(t *testing.T) {
 	dir, git, _ := secretRepo(t)
 	t.Chdir(dir)
 	appScopeFixture(t)
+	t.Setenv("MULTICA_GH_GUARD_DIR", t.TempDir())
 	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
 	// The run's gh can only access its own app repository. The policy
 	// repository is outside that scope for every project in this replay.
