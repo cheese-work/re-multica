@@ -45,6 +45,7 @@
     "buy_runs_web": "在网页端打开 Multica 加购执行次数。"
   },
   "type": {
+    "read_volume_alert": "读取量异常",
     "assigned": "已分配",
     "subscribed": "已订阅",
     "issue_created": "新任务",
@@ -76,6 +77,7 @@
     "autopilot_quota_exceeded": "自动化运行次数已达上限",
     "app_tool_calls_quota_exceeded": "应用调用次数已用完",
     "agent_cache_alarm": "提示缓存失效",
+    "managed_github_revocation_failed": "GitHub 凭据撤销失败",
     "set_status": "状态设为",
     "set_priority": "优先级设为",
     "assigned_to": "分配给 {{name}}",

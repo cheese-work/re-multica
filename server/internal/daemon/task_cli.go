@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -83,6 +84,9 @@ func configureGHGuard(env map[string]string, dir, repos string) error {
 		env[ghGuardTitlesEnv] = "required"
 	}
 	env[ghGuardDirEnv] = dir
+	if value, ok := os.LookupEnv(ciguard.AppScopeOrgEnv); ok {
+		env[ciguard.AppScopeOrgEnv] = value
+	}
 	if repos != "" {
 		env[ghGuardReposEnv] = repos
 	}

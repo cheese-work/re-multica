@@ -39,6 +39,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
+	"github.com/multica-ai/multica/server/internal/integrations/discord"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
@@ -1452,6 +1453,49 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("telegram integration", "MULTICA_TELEGRAM_SECRET_KEY", err)
 	}
 
+	// Discord integration. Same shape as Telegram: BYO bot token pasted at
+	// install, one Gateway WebSocket connection per active installation
+	// supervised by the shared engine.Supervisor, resolvers on the generic
+	// channel_* tables, outbound replies posted on the event bus. Gated by
+	// MULTICA_DISCORD_SECRET_KEY (the at-rest token encryption key); when unset
+	// the handlers return 503 and no Factory is registered.
+	if discordKey, err := secretbox.LoadKey("MULTICA_DISCORD_SECRET_KEY"); err == nil {
+		box, err := secretbox.New(discordKey)
+		if err != nil {
+			slog.Error("discord: secretbox.New failed; discord integration disabled", "error", err)
+		} else {
+			discordBindingSvc := discord.NewBindingTokenService(queries, pool)
+			h.DiscordBindingTokens = discordBindingSvc
+			discordReplier := discord.NewOutboundReplier(discord.OutboundReplierConfig{
+				Binding: discordBindingSvc,
+				Decrypt: box.Open,
+				// The bind link (/discord/bind) is a web-app page: app URL, not
+				// the API URL. Mirrors the Slack and Telegram repliers.
+				AppURL: appURLFromEnv(),
+				Logger: slog.Default(),
+			})
+			channelRouter.Register(discord.TypeDiscord, discord.NewDiscordResolverSet(queries, pool, discordReplier))
+			discord.NewOutbound(queries, box.Open, "", slog.Default()).Register(bus)
+
+			// Per-installation inbound: the Supervisor builds + supervises one
+			// Gateway connection per active Discord installation.
+			discord.RegisterDiscord(channelRegistry, discord.ChannelDeps{
+				Decrypt: box.Open,
+				Logger:  slog.Default(),
+			})
+
+			installSvc, ierr := discord.NewInstallService(queries, pool, box, slog.Default())
+			if ierr != nil {
+				slog.Error("discord: InstallService init failed; install disabled", "error", ierr)
+			} else {
+				h.DiscordInstall = installSvc
+			}
+			slog.Info("discord integration enabled (per-installation gateway)")
+		}
+	} else {
+		logSecretboxGateDisabled("discord integration", "MULTICA_DISCORD_SECRET_KEY", err)
+	}
+
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
 	// composio_mcp_apps feature flag, which also gates Connected Apps as a whole:
 	// those run without a Composio key when MULTICA_APPS_SECRET_KEY is set. The env var is the project-scoped key the
@@ -1980,6 +2024,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
 		r.Post("/workspaces/{workspaceId}/github/repo-token", h.IssueDaemonGitHubRepoToken)
+		r.Get("/workspaces/{workspaceId}/github/app-scope-policy", h.GetDaemonAppScopePolicy)
 		r.Post("/workspaces/{workspaceId}/github/sync-prs", h.SyncDaemonGitHubPRs)
 		r.Get("/workspaces/{workspaceId}/github/local-prs", h.ListDaemonLocalGitHubPRs)
 		r.Get("/issues/{issueId}/gc-check", h.GetIssueGCCheck)
@@ -2029,10 +2074,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	}
 	var readVolume *middleware.ReadVolumeMonitor
 	// Explicitly enabling API observation or enforcement also enables the
-	// security read-volume log. The default configuration adds no Redis calls.
+	// security read-volume alert. The default configuration adds no Redis calls.
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("RATE_LIMIT_API_ACTION"))) {
 	case "observe", "enforce":
-		readVolume = middleware.NewReadVolumeMonitor(apiRateLimitRedis)
+		readVolume = middleware.NewReadVolumeMonitor(apiRateLimitRedis, notifyReadVolumeOwners(queries, bus))
 	}
 
 	mcpService := publicmcp.New(publicmcp.Config{
@@ -2212,6 +2257,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
+					nonConfigWrite(r).Post("/repo-add-proposals", h.CreateRepoAddProposal)
+					nonConfigWrite(r).Post("/confirmations/{proposalId}/passkey-begin", h.BeginConfigApproval)
+					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
+					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
+					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineRepoAddApproval)
+					r.Get("/confirmations/{proposalId}/receipt", h.GetConfigApprovalReceipt)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
 					r.With(handler.RequireHumanActor).Post("/setups", h.ApplyWorkspaceSetup)
@@ -2222,6 +2273,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
 					r.Get("/features", h.GetWorkspaceFeatures)
+					r.Get("/stop", h.GetWorkspaceStop)
 					// The plan's member and guest limits for upgrade UI; every admission
 					// is checked on the server regardless.
 					r.Get("/member-limit", h.GetMemberLimit)
@@ -2272,6 +2324,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// steered by the content it works on.
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
+					r.With(handler.RequireHumanActor).Post("/stop/confirm", h.ConfirmWorkspaceStop)
 					// Drains merges stranded before or despite the delivery gate (RC-308).
 					r.With(handler.RequireHumanActor).Post("/delivery/reconcile", h.ReconcileDelivery)
 					// Who belongs to the workspace, and with what role, is decided by a
@@ -2448,6 +2501,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/telegram/installations/{installationId}", h.RevokeTelegramInstallation)
 					r.Post("/telegram/install", h.RegisterTelegramBot)
 				})
+
+				// Discord integration. Same admin/member split: listing is
+				// member-visible; install + revoke are admin-only.
+				r.Group(func(r chi.Router) {
+					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
+					r.Get("/discord/installations", h.ListDiscordInstallations)
+				})
+				r.Group(func(r chi.Router) {
+					r.Use(handler.RequireHumanActor)
+					r.Delete("/discord/installations/{installationId}", h.RevokeDiscordInstallation)
+					r.Post("/discord/install", h.RegisterDiscordBot)
+				})
 			})
 		})
 
@@ -2478,6 +2543,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// workspace-scoped, identity from the session, token proves only
 		// "this Telegram user id requested binding".
 		r.With(handler.RequireHumanActor).Post("/api/telegram/binding/redeem", h.RedeemTelegramBindingToken)
+		// Discord binding-token redemption. Same rationale: not workspace-scoped,
+		// identity from the session, token proves only "this Discord user id
+		// requested binding".
+		r.With(handler.RequireHumanActor).Post("/api/discord/binding/redeem", h.RedeemDiscordBindingToken)
 
 		// Composio integration (MUL-3720). User-scoped (no workspace context):
 		// a connection belongs to a user. These four require a logged-in
@@ -2679,6 +2748,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/tasks/{taskId}/cancel", h.CancelTask)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements", h.CreateTaskSupplement)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements/{commentId}/retry", h.RetryTaskSupplement)
+					r.Get("/provider-safety-hold", h.GetIssueProviderRefusal)
+					nonConfigWrite(r).With(handler.RequireWorkspaceAction(capability.WorkspaceUpdate)).Delete("/provider-safety-hold/{taskId}", h.ReleaseIssueProviderRefusal)
 					nonConfigWrite(r).Post("/rerun", h.RerunIssue)
 					nonConfigWrite(r).Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
 					nonConfigWrite(r).Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)
@@ -3060,7 +3131,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/", h.UpdateSkill)
 					r.Delete("/", h.DeleteSkill)
 					r.Post("/refresh", h.RefreshSkill)
-					r.Get("/labels", h.ListLabelsForSkill)
+					read.Get("/labels", h.ListLabelsForSkill)
 					r.Post("/labels", h.AttachLabelToSkill)
 					r.Delete("/labels/{labelId}", h.DetachLabelFromSkill)
 					read.Get("/files", h.ListSkillFiles)
@@ -3298,7 +3369,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.GetNotificationPreferences)
 				r.Patch("/", h.PatchNotificationPreferences)
 				r.Put("/", h.UpdateNotificationPreferences)
-				nonConfigWrite(r).Post("/auto-archive-prompt", h.ResolveAutoArchivePrompt)
+				r.Post("/auto-archive-prompt", h.ResolveAutoArchivePrompt)
 			})
 		})
 	})

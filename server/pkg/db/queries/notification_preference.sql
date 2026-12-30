@@ -8,7 +8,9 @@ INSERT INTO notification_preference (workspace_id, user_id, preferences)
 SELECT $1, $2, $3
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, user_id)
-DO UPDATE SET preferences = $3, updated_at = now()
+DO UPDATE SET
+    preferences = EXCLUDED.preferences || jsonb_strip_nulls(jsonb_build_object('agent_handoffs', notification_preference.preferences -> 'agent_handoffs')),
+    updated_at = now()
 RETURNING *;
 
 -- name: PatchNotificationPreference :one

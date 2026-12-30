@@ -120,11 +120,21 @@ func (q *Queries) ListAgentReviewRetries(ctx context.Context) ([]GithubPullReque
 }
 
 const listPullRequestAuthorProviders = `-- name: ListPullRequestAuthorProviders :many
-SELECT DISTINCT (a.name || ' (Multica)')::text AS author, COALESCE(r.provider, '')::text AS provider FROM issue_pull_request l
-JOIN agent_task_queue t ON t.issue_id = l.issue_id
-JOIN agent a ON a.id = t.agent_id
+WITH names AS (
+    SELECT input.author, a.id, (a.name || ' (Multica)')::text AS canonical_author,
+        count(*) OVER (PARTITION BY input.author) AS matches
+    FROM (SELECT DISTINCT unnest($3::text[]) AS author) input
+    JOIN agent a ON a.workspace_id = $2
+        AND (input.author = a.name || ' (Multica)'
+            OR (length(input.author) > length(a.name) + length(' () (Multica)')
+                AND right(input.author, length(a.name) + length(' () (Multica)')) = ' (' || a.name || ') (Multica)'))
+)
+SELECT DISTINCT n.author::text AS author, n.canonical_author, COALESCE(r.provider, '')::text AS provider
+FROM names n
+JOIN agent_task_queue t ON t.agent_id = n.id AND t.started_at IS NOT NULL
+JOIN issue_pull_request l ON l.issue_id = t.issue_id AND l.pull_request_id = $1
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE t.started_at IS NOT NULL AND l.pull_request_id = $1 AND a.workspace_id = $2 AND a.name || ' (Multica)' = ANY($3::text[])
+WHERE n.matches = 1
 `
 
 type ListPullRequestAuthorProvidersParams struct {
@@ -134,8 +144,9 @@ type ListPullRequestAuthorProvidersParams struct {
 }
 
 type ListPullRequestAuthorProvidersRow struct {
-	Author   string `json:"author"`
-	Provider string `json:"provider"`
+	Author          string `json:"author"`
+	CanonicalAuthor string `json:"canonical_author"`
+	Provider        string `json:"provider"`
 }
 
 func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPullRequestAuthorProvidersParams) ([]ListPullRequestAuthorProvidersRow, error) {
@@ -147,7 +158,7 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 	items := []ListPullRequestAuthorProvidersRow{}
 	for rows.Next() {
 		var i ListPullRequestAuthorProvidersRow
-		if err := rows.Scan(&i.Author, &i.Provider); err != nil {
+		if err := rows.Scan(&i.Author, &i.CanonicalAuthor, &i.Provider); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -36,18 +36,21 @@ export function MachinePauseSection({
   machineName,
   runtimes,
   editableRuntimeId,
+  daemon = false,
 }: {
   wsId: string;
   machineName: string;
   runtimes: AgentRuntime[];
   /** A runtime the viewer may edit, or null when they may edit none. */
   editableRuntimeId: string | null;
+  daemon?: boolean;
 }) {
   const { t } = useT("runtimes");
   const update = useUpdateRuntime(wsId);
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState("");
   const paused = runtimes.filter((runtime) => runtime.paused_at);
+  const offline = daemon && !runtimes.some((runtime) => runtime.status === "online");
   const note = paused.find((runtime) => runtime.pause_reason)?.pause_reason;
 
   const machineRuntime = runtimes.find(
@@ -63,7 +66,7 @@ export function MachinePauseSection({
   const handedOver = runs?.some((run) => run.state === "moved" || run.state === "moving");
 
   const apply = (next: boolean) => {
-    if (!editableRuntimeId) return;
+    if (!editableRuntimeId || (next && offline)) return;
     const trimmed = reason.trim();
     void update
       .mutateAsync({
@@ -84,11 +87,10 @@ export function MachinePauseSection({
   };
 
   const state =
-    paused.length === 0
-      ? t(($) => $.machine.pause.state_active)
-      : paused.length === runtimes.length
-        ? t(($) => $.machine.pause.state_paused)
-        : t(($) => $.machine.pause.state_partial, { paused: paused.length, total: runtimes.length });
+    offline ? t(($) => $.health.offline.label)
+      : paused.length === 0 ? t(($) => daemon ? $.sandbox.daemon_taking_runs : $.machine.pause.state_active)
+      : paused.length === runtimes.length ? t(($) => daemon ? $.machine.pause.badge : $.machine.pause.state_paused)
+      : t(($) => $.machine.pause.state_partial, { paused: paused.length, total: runtimes.length });
 
   return (
     <ObjectSection
@@ -96,10 +98,14 @@ export function MachinePauseSection({
         <span className="flex items-center gap-1">
           {t(($) => $.machine.pause.title)}
           <HelpPopover label={t(($) => $.machine.pause.help_label)}>
-            <p>{t(($) => $.machine.pause.help_what)}</p>
-            <p>{t(($) => $.machine.pause.help_when)}</p>
+            {daemon ? <p>{t(($) => $.sandbox.daemon_pause_effect)}</p> : (
+              <>
+                <p>{t(($) => $.machine.pause.help_what)}</p>
+                <p>{t(($) => $.machine.pause.help_when)}</p>
+              </>
+            )}
             <p>{t(($) => $.machine.pause.help_running)}</p>
-            <p>{t(($) => $.machine.drain.help)}</p>
+            <p>{t(($) => daemon ? $.sandbox.daemon_drain_effect : $.machine.drain.help)}</p>
           </HelpPopover>
         </span>
       }
@@ -107,8 +113,9 @@ export function MachinePauseSection({
       <ObjectSectionCard className="flex flex-wrap items-center gap-2 divide-y-0 px-3 py-2 text-caption">
         <div className="min-w-0 flex-1 basis-48">
           <p>{state}</p>
+          {offline && <p className="text-muted-foreground">{t(($) => $.sandbox.offline_recovery)}</p>}
           {note && <p className="break-words text-muted-foreground">{note}</p>}
-          {machineRuntime && (
+          {machineRuntime && !daemon && (
             <MachineShutdownState wsId={wsId} runtimeId={machineRuntime.id} paused={paused.length > 0} />
           )}
           {runs && handedOver && (
@@ -117,7 +124,7 @@ export function MachinePauseSection({
             </p>
           )}
           {machineRuntime && (runsFailed || runs === null) && (
-            <p className="text-muted-foreground">{t(($) => $.machine.drain.runs_failed)}</p>
+            <p className="text-muted-foreground">{t(($) => daemon ? $.sandbox.daemon_runs_failed : $.machine.drain.runs_failed)}</p>
           )}
           {!editableRuntimeId && (
             <p className="text-muted-foreground">{t(($) => $.machine.pause.no_permission)}</p>
@@ -132,7 +139,7 @@ export function MachinePauseSection({
           <Button
             size="sm"
             variant="outline"
-            disabled={!editableRuntimeId || update.isPending}
+            disabled={offline || !editableRuntimeId || update.isPending}
             onClick={() => {
               setReason("");
               setConfirming(true);
@@ -146,17 +153,18 @@ export function MachinePauseSection({
             wsId={wsId}
             runtimeId={machineRuntime.id}
             disabled={update.isPending}
+            daemon={daemon}
           />
         )}
       </ObjectSectionCard>
       {machineRuntime && !!runs?.length && (
-        <MachineRuns wsId={wsId} runtimeId={machineRuntime.id} runs={runs} paused={paused.length > 0} />
+        <MachineRuns wsId={wsId} runtimeId={machineRuntime.id} runs={runs} paused={paused.length > 0} daemon={daemon} />
       )}
 
       <AlertDialog open={confirming} onOpenChange={(open) => !update.isPending && setConfirming(open)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t(($) => $.machine.pause.confirm_title, { name: machineName })}</AlertDialogTitle>
+            <AlertDialogTitle>{t(($) => daemon ? $.sandbox.pause_daemon : $.machine.pause.confirm_title, { name: machineName })}</AlertDialogTitle>
             <AlertDialogDescription>{t(($) => $.machine.pause.confirm_effect)}</AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5">
@@ -172,7 +180,7 @@ export function MachinePauseSection({
             <AlertDialogCancel disabled={update.isPending}>
               {t(($) => $.machine.rename_dialog.cancel)}
             </AlertDialogCancel>
-            <Button disabled={update.isPending} onClick={() => apply(true)}>
+            <Button disabled={offline || update.isPending} onClick={() => apply(true)}>
               {t(($) => $.machine.pause.pause)}
             </Button>
           </AlertDialogFooter>

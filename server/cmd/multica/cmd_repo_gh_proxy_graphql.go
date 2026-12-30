@@ -88,6 +88,9 @@ func ghGraphQLFields(args []string) (map[string]string, bool) {
 		switch flag {
 		case "-f", "--raw-field", "-F", "--field":
 			key, val, _ := strings.Cut(value, "=")
+			if _, seen := fields[key]; seen && !strings.HasSuffix(key, "[]") {
+				return nil, false
+			}
 			fields[key] = val
 		}
 	}

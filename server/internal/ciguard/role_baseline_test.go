@@ -4,11 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -129,6 +133,30 @@ var roleDataLines = map[string]string{
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// The transcript target query returns membership data. These call sites
+	// pass it into taskRunAccessForRole, whose decisions use capability.Can.
+	"server/pkg/db/queries/task_message.sql": `SELECT jsonb_object_agg(m.user_id::text, m.role)
+) END)::jsonb AS transcript_member_roles`,
+	"server/internal/handler/daemon.go":        `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
+	"server/internal/handler/agent.go":         `taskRunAccessForRole(member.Role).projectRuns(resp)`,
+	"server/internal/handler/plugin_action.go": `access = taskRunAccessForRole(actor.Member.Role)`,
+	"server/internal/handler/task_run_projection.go": `func taskRunAccessForRole(role string) taskRunAccess {
+return taskRunAccessForRole(member.Role)
+func taskTranscriptReaders(rawRoles []byte) map[string]bool {
+var roles map[string]string
+if len(rawRoles) == 0 {
+if err := json.Unmarshal(rawRoles, &roles); err != nil {
+slog.Warn("decode task transcript member roles", "error", err)
+for userID, role := range roles {
+access := taskRunAccessForRole(role)`,
+	// Inbox queries apply capability.BuiltInGrantees to the current database
+	// snapshot. The bound sets come from Go's policy, including after demotion.
+	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
+AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+	// This is the inbox recipient discriminator, which is separate from its grants.
+	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
@@ -316,6 +344,146 @@ func TestRoleScannerCapabilityAndRecipientBoundaries(t *testing.T) {
 	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) && m.Role == "guest" {}`, `WHERE i.recipient_type = 'member' AND m.role = 'admin'`, `if other.Can(m.Role, action, resource) {}`} {
 		if len(roleLines(source)) == 0 {
 			t.Errorf("raw role check escaped: %s", source)
+		}
+	}
+}
+
+// Guard the GitHub App credential boundary, including method values handed to
+// routers. A new caller or direct mint must name its purpose and authorization.
+func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
+	type site struct{ file, function, target string }
+	type policy struct {
+		purpose string
+		checks  []string
+	}
+	const (
+		handler = "internal/handler/"
+		router  = "cmd/server/router.go"
+		snap    = "internal/integrations/ghsnapshot/client.go"
+		mintURL = "/access_tokens"
+	)
+	allow := map[site]policy{
+		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:       {purpose: "Daemon credential boundary"},
+		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}: {purpose: "Plugin installation credential boundary"},
+		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
+			purpose: "Managed Bot write grant for a live task and its workspace-approved repositories",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issuePackageRunToken"}: {
+			purpose: "Package-run dispatch with a resolved workspace caller",
+			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
+		},
+		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
+			purpose: "Read the configured workspace-approved policy for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
+		},
+		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {
+			purpose: "Metadata grant for a running issue task and one repository in its effective project scope",
+			checks:  []string{"requireDaemonTaskAccessWithScope", "resolveClaimProjectContext", "managedRepoTokenAllows"},
+		},
+		{handler + "plugin_repository_token.go", "IssuePluginRepositoryToken", "requestRepositoriesInstallationToken"}: {
+			purpose: "Read grant for an authorized plugin installation and its requested repositories on the linked App",
+			checks:  []string{"BearerToken", "pluginCaller", "decodePluginRepositoryTokenRequest", "ListGitHubInstallationsByWorkspace"},
+		},
+		{handler + "github_user_identity.go", "issueWorkspaceRepositoriesToken", "createRepositoriesInstallationToken"}:                 {purpose: "Managed Bot mint after its caller's task and repository checks"},
+		{handler + "github_user_identity.go", "createRepositoriesInstallationToken", "requestRepositoriesInstallationToken"}:            {purpose: "Managed Bot permission negotiation"},
+		{handler + "github_user_identity.go", "requestRepositoriesInstallationToken", mintURL}:                                          {purpose: "Multi-repository GitHub transport"},
+		{handler + "github.go", "requestRepositoryInstallationToken", mintURL}:                                                          {purpose: "Single-repository GitHub transport"},
+		{handler + "github.go", "createRepositoryInstallationToken", "requestRepositoryInstallationToken"}:                              {purpose: "Single-repository permission negotiation"},
+		{handler + "github.go", "issueRepositoryToken", "createRepositoryInstallationToken"}:                                            {purpose: "Select the linked workspace installation for a single repository"},
+		{handler + "github.go", "issueQoderRepositoryToken", "issueRepositoryToken"}:                                                    {purpose: "Single-repository Qoder bridge mint"},
+		{handler + "qoder_connection.go", "runQoderSupervisor", "issueQoderRepositoryToken"}:                                            {purpose: "Internal bridge callback for task-selected repository resources"},
+		{handler + "github_local_pr.go", "hydrateExternalGitHubPRForLink", "issueRepositoryToken"}:                                      {purpose: "Server-side metadata hydration for the linked PR repository"},
+		{handler + "github.go", "createGitHubInstallationReadToken", mintURL}:                                                           {purpose: "Server-only installation inventory transport"},
+		{handler + "github.go", "fetchGitHubInstallationRepositories", "createGitHubInstallationReadToken"}:                             {purpose: "Server-only inventory through the linked installation, revoked on return"},
+		{handler + "github_install_ownership.go", "assertUserAdministersInstallationRepositories", "createGitHubInstallationReadToken"}: {purpose: "Compare an OAuth user's admin repository set to the App inventory, revoke on return"},
+		{snap, "mintInstallationToken", mintURL}:                                                                                        {purpose: "Server-only snapshot and reconciliation transport"},
+		{snap, "installationGrant", "mintInstallationToken"}:                                                                            {purpose: "Refresh the server-only installation cache"},
+		{snap, "installationToken", "installationGrant"}:                                                                                {purpose: "Server-only installation REST authentication"},
+		{snap, "installationCanRead", "installationGrant"}:                                                                              {purpose: "Check granted snapshot read scopes"},
+		{snap, "restDo", "installationToken"}:                                                                                           {purpose: "Attach the server-side grant to GitHub requests"},
+		{snap, "PostCommitStatus", "installationGrant"}:                                                                                 {purpose: "Server-side status publication, gated by statuses:write"},
+	}
+	targets := make(map[string]bool)
+	for key := range allow {
+		targets[key.target] = true
+	}
+	seen := make(map[site]bool)
+	root := filepath.Join("..", "..")
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		for _, decl := range file.Decls {
+			name, body := "<package scope>", ast.Node(decl)
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				if fn.Body == nil {
+					continue
+				}
+				name, body = fn.Name.Name, fn.Body
+			}
+			checks := make(map[string]token.Pos)
+			ast.Inspect(body, func(node ast.Node) bool {
+				var target string
+				switch n := node.(type) {
+				case *ast.CallExpr:
+					var called string
+					switch fun := n.Fun.(type) {
+					case *ast.Ident:
+						called = fun.Name
+					case *ast.SelectorExpr:
+						called = fun.Sel.Name
+					}
+					if called != "" && !checks[called].IsValid() {
+						checks[called] = n.Pos()
+					}
+				case *ast.Ident:
+					target = n.Name
+				case *ast.BasicLit:
+					if literal, err := strconv.Unquote(n.Value); err == nil && strings.Contains(literal, mintURL) {
+						target = mintURL
+					}
+				}
+				if !targets[target] {
+					return true
+				}
+				key := site{rel, name, target}
+				rule, allowed := allow[key]
+				if !allowed || seen[key] {
+					t.Errorf("%s: unlisted GitHub credential reference from %s to %s", fset.Position(node.Pos()), name, target)
+				}
+				seen[key] = true
+				for _, check := range rule.checks {
+					if pos := checks[check]; !pos.IsValid() || pos >= node.Pos() {
+						t.Errorf("%s: %s requires %s before credential issuance", fset.Position(node.Pos()), rule.purpose, check)
+					}
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, rule := range allow {
+		if !seen[key] {
+			t.Errorf("%s: stale GitHub credential allowlist entry %s to %s (%s)", key.file, key.function, key.target, rule.purpose)
 		}
 	}
 }

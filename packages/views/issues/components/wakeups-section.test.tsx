@@ -288,7 +288,11 @@ it("blocks re-enabling on terminal issues", () => {
   expect(mutate).not.toHaveBeenCalled();
   expect(screen.getByText(/cannot be enabled/)).toBeVisible();
 });
-it("requires a new future time for an expired one-shot", async () => {
+it("requires a new future time for an expired one-shot", async ({ onTestFinished }) => {
+  vi.setSystemTime(new Date(2026, 0, 1, 12));
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   wakeup.enabled = false;
   wakeup.disabled_at = "2020-01-01T00:00:00Z";
   wakeup.kind = "at";
