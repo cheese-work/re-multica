@@ -83,6 +83,7 @@
     "open_questions_other": "미답변 질문 {{count}}개"
   },
   "detail": {
+    "open_security_settings": "보안 설정 열기",
     "select_prompt": "자세히 볼 알림을 선택하세요",
     "restore": "인박스로 되돌리기",
     "more_actions": "알림 작업 더 보기",
@@ -103,6 +104,7 @@
     "open_doc": "문서 열기"
   },
   "types": {
+    "account_security": "계정 보안",
     "read_volume_alert": "비정상적인 읽기량",
     "issue_assigned": "할당됨",
     "issue_subscribed": "구독됨",

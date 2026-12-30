@@ -202,7 +202,7 @@ plugin_storage_rows AS (
     DELETE FROM plugin_storage AS ps WHERE ps.scope_type = 'user' AND ps.scope_id = $1
 ),
 inbox AS (
-    DELETE FROM inbox_item WHERE recipient_type = 'member' AND recipient_id = $1
+    DELETE FROM inbox_item WHERE (recipient_type = 'member' OR recipient_type = 'account_security') AND recipient_id = $1
 ),
 pinned_agents AS (
     DELETE FROM chat_pinned_agent WHERE user_id = $1
