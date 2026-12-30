@@ -235,11 +235,24 @@ export function RuntimePicker({
     ? machines.find((m) => m.id === machineId) ?? null
     : null;
 
-  const onlineCountLabel = (machine: RuntimeMachine) =>
-    t(($) => $.create_dialog.runtime_group_online, {
-      online: machine.onlineCount,
-      total: machine.runtimes.length,
-    });
+  const onlineCountLabel = (machine: RuntimeMachine) => (
+    <>
+      {t(($) => $.create_dialog.runtime_group_online, {
+        online: machine.onlineCount,
+        total: machine.runtimes.length,
+      })}
+      {machine.id.startsWith("host:") && (
+        <span className="block max-w-32">
+          <SandboxReadings
+            scope="machine"
+            compact
+            explainUnknown
+            entries={machine.runtimes.map((runtime) => ({ runtime }))}
+          />
+        </span>
+      )}
+    </>
+  );
 
   const picker = (
     <PropertyPicker
@@ -476,8 +489,6 @@ export function RuntimePicker({
                     </span>
                   )}
                 </div>
-                {machine.id.startsWith("host:") && <SandboxReadings scope="machine" compact explainUnknown
-                  entries={machine.runtimes.map((runtime) => ({ runtime }))} />}
               </div>
               <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
                 {onlineCountLabel(machine)}
