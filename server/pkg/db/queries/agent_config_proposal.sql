@@ -9,3 +9,7 @@ RETURNING *;
 -- name: GetAgentConfigProposalByRequestKey :one
 SELECT * FROM agent_config_proposal
 WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3;
+
+-- name: GetRepoAddApproval :one
+SELECT * FROM agent_config_proposal
+WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1';

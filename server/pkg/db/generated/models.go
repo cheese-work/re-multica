@@ -2911,13 +2911,14 @@ type UserPasskey struct {
 }
 
 type UserPasskeyCeremony struct {
-	ID             pgtype.UUID        `json:"id"`
-	UserID         pgtype.UUID        `json:"user_id"`
-	Purpose        string             `json:"purpose"`
-	LoginTokenHash pgtype.Text        `json:"login_token_hash"`
-	Session        []byte             `json:"session"`
-	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ID                  pgtype.UUID        `json:"id"`
+	UserID              pgtype.UUID        `json:"user_id"`
+	Purpose             string             `json:"purpose"`
+	LoginTokenHash      pgtype.Text        `json:"login_token_hash"`
+	Session             []byte             `json:"session"`
+	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	ConfirmationBinding pgtype.Text        `json:"confirmation_binding"`
 }
 
 type UserRecoveryCode struct {
