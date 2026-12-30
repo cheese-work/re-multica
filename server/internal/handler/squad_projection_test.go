@@ -128,8 +128,9 @@ func TestSquadInstructionsProjection(t *testing.T) {
 		}
 		for _, ev := range deliveries {
 			payload, ok := ev.Payload.(map[string]any)
-			if !ok || len(payload) != 1 || payload["squad_id"] == nil {
-				t.Errorf("%s must identify the squad without setup text", ev.Type)
+			squad, hasSquad := payload["squad"].(SquadResponse)
+			if !ok || !hasSquad || squad.ID == "" || squad.Instructions != "" {
+				t.Errorf("%s must include a squad summary with empty instructions", ev.Type)
 			}
 		}
 	})
