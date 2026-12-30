@@ -24,14 +24,14 @@ export function TaskModelSource({ taskId, open, models, error }: {
   });
   const managed = data === "multica";
   const gatewayFailure = /model gateway (?:is unavailable|refused the connection|rate limit|refused the request|request failed|returned an unsupported response)/;
-  const leaseFailure = /model (?:run lease (?:has ended|is unavailable)|run is busy or expired|connection credential is unavailable)/;
+  const leaseFailure = /model (?:run lease (?:has ended|is unavailable)|run is busy or expired|run budget is unavailable|connection credential is unavailable)/;
   const connectionFailed = !!error && (error.startsWith("managed Claude") ||
     (managed && (gatewayFailure.test(error) || leaseFailure.test(error))));
   const spend = managed && error?.match(/workspace_model_spend_limit: spent (\d+), remaining (\d+), required (\d+) microusd/);
   const settings = useQuery({
     queryKey: ["model-connection", workspaceId],
     queryFn: () => api.getModelConnection(workspaceId),
-    enabled: open && !!workspaceId && connectionFailed,
+    enabled: open && !!workspaceId && (connectionFailed || !!spend),
     retry: false,
   });
   if (!managed && !connectionFailed) return null;
@@ -40,18 +40,18 @@ export function TaskModelSource({ taskId, open, models, error }: {
   return (
     <section className="shrink-0 space-y-1 border-b border-border px-4 py-2 text-caption" aria-label={t(($) => $.model_connections.run_source)}>
       <p>{t(($) => $.model_connections.run_source)}{observed.length > 0 && ` · ${observed.join(", ")}`}</p>
-      {spend && <p role="status">{t(($) => $.model_connections.run_limit, {
-        spent: currency.format(Number(spend[1]) / 1_000_000),
-        remaining: currency.format(Number(spend[2]) / 1_000_000),
-        required: currency.format(Number(spend[3]) / 1_000_000),
-      })}</p>}
-      {connectionFailed && (
-        <p role="status">{t(($) => $.model_connections.run_connection_failed)}{" "}
+      {(spend || connectionFailed) && (
+        <p role="status">
+          {spend ? t(($) => $.model_connections.run_limit, {
+            spent: currency.format(Number(spend[1]) / 1_000_000),
+            remaining: currency.format(Number(spend[2]) / 1_000_000),
+            required: currency.format(Number(spend[3]) / 1_000_000),
+          }) : t(($) => $.model_connections.run_connection_failed)}{" "}
           {settings.data?.can_manage && workspace
             ? <a className="underline" href={`${paths.workspace(workspace.slug).settings()}?tab=model-connections`}>
                 {t(($) => $.model_connections.title)}
               </a>
-            : t(($) => $.model_connections.run_contact_admin)}
+            : !spend && settings.data && t(($) => $.model_connections.run_contact_admin)}
         </p>
       )}
     </section>
