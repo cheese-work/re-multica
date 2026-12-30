@@ -131,6 +131,7 @@
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
     "agent_cache_alarm": "プロンプトキャッシュ低下",
     "storage_quota_exceeded": "添付ファイルの保存容量が上限に達しました",
+    "config_approval_requested": "設定変更の承認リクエスト",
     "managed_github_revocation_failed": "GitHub の認証情報を無効化できませんでした",
     "app_action_requested": "確認が必要",
     "agent_question": "回答待ち",

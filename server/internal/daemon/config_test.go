@@ -18,6 +18,32 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
+func TestLoadConfig_DefaultDiskCriticalWatermark(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	t.Setenv("MULTICA_GC_DISK_CRITICAL_WATERMARK", "")
+
+	cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		total, want int64
+	}{
+		{"large volume", 1000 * testGiB, 20 * testGiB},
+		{"100 GiB volume", 100 * testGiB, 10 * testGiB},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := effectiveDiskCriticalWatermark(cfg.GCDiskCriticalWatermark, cfg.GCDiskCriticalWatermarkSet, tc.total)
+			if got != tc.want {
+				t.Fatalf("critical watermark = %s, want %s", formatGiB(got), formatGiB(tc.want))
+			}
+		})
+	}
+}
+
 func TestResolveAgentExecutablePath_PreservesDispatchShimName(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks requires elevated privileges on Windows")

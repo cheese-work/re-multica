@@ -25,11 +25,18 @@ type CheckContext struct {
 	Conclusion      string
 	DetailsURL      string
 	IsStatusContext bool
+	AppID           int64
 }
+
+// ErrHeadChanged means the pull request advanced while its checks were being read.
+var ErrHeadChanged = errors.New("ghsnapshot: pull request head changed during fetch")
 
 // PRSnapshot is the atomic unit written per fetch. It mirrors exactly what the
 // API returned — no incremental inference from webhook events.
 type PRSnapshot struct {
+	BaseRef          string
+	Body             string
+	Labels           []struct{ Name string }
 	HeadSHA          string
 	Mergeable        string  // MERGEABLE / CONFLICTING / UNKNOWN (raw enum)
 	MergeStateStatus string  // CLEAN / DIRTY / BLOCKED / BEHIND / UNSTABLE / ... (raw enum)
@@ -91,6 +98,9 @@ type restPullRequest struct {
 		Label string         `json:"label"`
 		Repo  restRepository `json:"repo"`
 	} `json:"head"`
+	Base           struct{ Ref string }
+	Body           string
+	Labels         []struct{ Name string }
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
 	State          string `json:"state"`
@@ -152,6 +162,7 @@ type restCheckRun struct {
 	} `json:"check_suite"`
 	App struct {
 		Slug string `json:"slug"`
+		ID   int64  `json:"id"`
 	} `json:"app"`
 }
 
@@ -226,7 +237,7 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 			// refresh queue and the persisted running-check counts.
 			status, conclusion = "queued", ""
 		}
-		snap.Contexts = append(snap.Contexts, CheckContext{Name: run.Name, Status: status, Conclusion: conclusion, DetailsURL: run.DetailsURL})
+		snap.Contexts = append(snap.Contexts, CheckContext{Name: run.Name, Status: status, Conclusion: conclusion, DetailsURL: run.DetailsURL, AppID: run.App.ID})
 	}
 	seenStatuses := make(map[string]struct{}, len(statuses))
 	for _, entry := range statuses {
@@ -246,8 +257,9 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 		return nil, err
 	}
 	if latest.Head.SHA != snap.HeadSHA {
-		return nil, errors.New("ghsnapshot: pull request head changed during fetch")
+		return nil, ErrHeadChanged
 	}
+	snap.BaseRef, snap.Body, snap.Labels = latest.Base.Ref, latest.Body, latest.Labels
 	snap.Mergeable = "UNKNOWN"
 	if latest.Mergeable != nil {
 		if *latest.Mergeable {

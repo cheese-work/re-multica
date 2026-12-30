@@ -57,6 +57,7 @@ export type InboxItemType =
   // Connected Apps (MUL-8516): an agent waits on the recipient to confirm an
   // app call, or to connect their account.
   | "app_action_requested"
+  | "config_approval_requested"
   | "agent_question"
   // Dismissed without an answer. The existing personal action stays in Inbox.
   | "question_follow_up"

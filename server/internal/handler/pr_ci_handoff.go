@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -25,13 +26,15 @@ const (
 	ciReviewHandoffNote = "CI finished green on the current pull request head."
 )
 
-func (h *Handler) reviewIssuesForCISnapshot(ctx context.Context, prID pgtype.UUID) {
+var errReviewCIWaiting = errors.New("review CI waiting")
+
+func (h *Handler) reviewIssuesForCISnapshot(ctx context.Context, prID pgtype.UUID, unavailable bool) {
 	ids, err := h.Queries.ListIssueIDsForPullRequest(ctx, prID)
 	if err != nil {
 		return
 	}
 	for _, id := range ids {
-		h.tryCIReviewHandoff(ctx, id, prID)
+		h.tryCIReviewHandoff(ctx, id, prID, unavailable)
 	}
 }
 
@@ -51,22 +54,22 @@ func (h *Handler) recheckCIReview(ctx context.Context, issueID pgtype.UUID, comp
 		}
 		if completed && pr.SnapshotHeadSha == pr.HeadSha && pr.SnapshotFetchedAt.Valid &&
 			time.Since(pr.SnapshotFetchedAt.Time) <= ghsnapshot.StaleThreshold {
-			h.tryCIReviewHandoff(ctx, issueID, pr.ID)
+			h.tryCIReviewHandoff(ctx, issueID, pr.ID, false)
 		} else {
 			h.PRRefresh.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
 		}
 	}
 }
 
-func (h *Handler) tryCIReviewHandoff(ctx context.Context, issueID, prID pgtype.UUID) {
-	err := h.handoffGreenPR(ctx, issueID, prID)
+func (h *Handler) tryCIReviewHandoff(ctx context.Context, issueID, prID pgtype.UUID, unavailable bool) {
+	err := h.handoffGreenPR(ctx, issueID, prID, unavailable)
 	_, declined := service.AdmissionReason(err)
 	if err != nil && !declined && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, service.ErrDuplicatePendingTask) {
 		slog.Warn("CI review handoff failed", "issue_id", uuidToString(issueID), "pr_id", uuidToString(prID), "err", err)
 	}
 }
 
-func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID) error {
+func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID, unavailable bool) error {
 	issue, err := h.Queries.GetIssue(ctx, issueID)
 	if err != nil || issue.Status != "in_progress" || issue.TriageState.Valid || !issue.ProjectID.Valid ||
 		issuestatus.Category(ctx, h.Queries, issue.WorkspaceID, issue.Status) != issuestatus.CategoryStarted {
@@ -91,9 +94,9 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 
 	pr, err := h.Queries.GetGitHubPullRequestByID(ctx, prID)
 	if err != nil || pr.WorkspaceID != issue.WorkspaceID || pr.HeadSha == "" ||
-		pr.HeadSha != pr.SnapshotHeadSha || !pr.SnapshotFetchedAt.Valid ||
-		time.Since(pr.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold ||
-		(pr.State != "open" && pr.State != "draft") || pr.ApiMergeable.String != "MERGEABLE" {
+		(!unavailable && (pr.HeadSha != pr.SnapshotHeadSha || !pr.SnapshotFetchedAt.Valid ||
+			time.Since(pr.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold)) ||
+		(pr.State != "open" && pr.State != "draft") {
 		return err
 	}
 	ws, err := h.Queries.GetWorkspace(ctx, issue.WorkspaceID)
@@ -103,7 +106,19 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 	if ready, err := ciReviewAvailable(ctx, h.DB, h.Queries, issue, pr); err != nil || !ready {
 		return err
 	}
-	if ready, err := h.livePRAllowsCIReview(ctx, pr); err != nil || !ready {
+	ready := false
+	if unavailable {
+		err = errReviewCIWaiting
+	} else {
+		ready, err = h.livePRAllowsCIReview(ctx, pr)
+	}
+	timedOut := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged) && pr.PrUpdatedAt.Valid &&
+		time.Since(pr.PrUpdatedAt.Time) >= reviewCIWait && issue.AssigneeType.String == "agent" &&
+		issue.AssigneeID.Valid && issue.AssigneeID != trigger.AgentID
+	if !ready && !timedOut {
+		if errors.Is(err, errReviewCIWaiting) {
+			return nil
+		}
 		return err
 	}
 
@@ -115,10 +130,14 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
 	// Match the enqueue lock order before excluding every in-flight issue run.
-	if _, err := q.LockAgentForTaskEnqueue(ctx, trigger.AgentID); err != nil {
+	recipient := trigger.AgentID
+	if timedOut {
+		recipient = issue.AssigneeID
+	}
+	if _, err := q.LockAgentForTaskEnqueue(ctx, recipient); err != nil {
 		return err
 	}
-	if err := q.LockRunAdmission(ctx, db.LockRunAdmissionParams{IssueID: issueID, AgentID: trigger.AgentID}); err != nil {
+	if err := q.LockRunAdmission(ctx, db.LockRunAdmissionParams{IssueID: issueID, AgentID: recipient}); err != nil {
 		return err
 	}
 	current, err := q.LockIssueByIDForUpdate(ctx, issueID)
@@ -127,18 +146,36 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID)
 	}
 	snapshot, err := q.GetGitHubPRSnapshotForUpdate(ctx, prID)
 	if err != nil || snapshot.HeadSha != pr.HeadSha || snapshot.State != pr.State ||
-		snapshot.SnapshotFetchedAt != pr.SnapshotFetchedAt || snapshot.ApiMergeable.String != "MERGEABLE" {
+		snapshot.SnapshotFetchedAt != pr.SnapshotFetchedAt {
 		return err
 	}
 	if ready, err := ciReviewAvailable(ctx, tx, q, current, pr); err != nil || !ready {
 		return err
 	}
 
+	tasks := h.TaskService.ForIssueHandoffTransaction(tx)
+	if timedOut {
+		note := reviewCITimeoutNote(pr.PrNumber, pr.HeadSha)
+		var sent bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2)`, issueID, note).Scan(&sent); err != nil || sent {
+			return err
+		}
+		task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{})
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
+		h.TaskService.PublishCommittedIssueHandoff(ctx, task)
+		return nil
+	}
+
 	updated, err := q.UpdateIssue(ctx, params)
 	if err != nil {
 		return err
 	}
-	tasks := h.TaskService.ForIssueHandoffTransaction(tx)
 	var task db.AgentTaskQueue
 	if trigger.AssigneeType == "squad" {
 		task, err = tasks.EnqueueTaskForWorkflowSquadLeader(ctx, updated, trigger.AgentID, updated.AssigneeID, ciReviewHandoffNote, service.RunActor{})
@@ -178,41 +215,21 @@ func ciReviewAvailable(ctx context.Context, conn dbExecutor, q *db.Queries, issu
 	) AND NOT EXISTS (
 		SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND (
 			status IN ('queued','dispatched','running','waiting_local_directory','deferred')
-			OR ((workflow_step=$4 OR handoff_note=$6) AND context->>'head_sha'=$3)
+			OR (status='completed' AND (workflow_step=$4 OR handoff_note=$6) AND context->>'head_sha'=$3)
 		)
 	) AND NOT EXISTS (SELECT 1 FROM agent_review_pass WHERE pull_request_id=$2 AND head_sha=$3)
 	AND NOT EXISTS (
 		SELECT 1 FROM comment WHERE issue_id=$1 AND question IS NOT NULL
 			AND question_answered_at IS NULL AND deleted_at IS NULL
-	) AND EXISTS (
-		SELECT 1 FROM github_pull_request_check_run WHERE pr_id=$2 AND head_sha=$3
-		HAVING bool_or(name<>'no-hold') AND bool_and(status='completed' AND COALESCE(
-			conclusion IN ('success','neutral','skipped') OR (name='no-hold' AND conclusion='failure'), false))
 	) AND NOT issue_has_open_blockers($5::uuid, $1::uuid)`,
 		issue.ID, pr.ID, pr.HeadSha, ciReviewStep, issue.WorkspaceID, ciReviewHandoffNote).Scan(&idle)
 	return idle, err
 }
 
-func greenCIForReview(checks []ghsnapshot.CheckContext) bool {
-	hasCI := false
-	for _, check := range checks {
-		if check.Status != "completed" {
-			return false
-		}
-		if check.Name == "no-hold" && check.Conclusion == "failure" {
-			continue
-		}
-		switch check.Conclusion {
-		case "success", "neutral", "skipped":
-			hasCI = hasCI || check.Name != "no-hold"
-		default:
-			return false
-		}
-	}
-	return hasCI
-}
-
 func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequest) (bool, error) {
+	if !h.PRRefresh.Enabled() {
+		return false, nil
+	}
 	client := h.PRRefresh.Client()
 	base := fmt.Sprintf("/repos/%s/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName))
 	path := fmt.Sprintf("%s/pulls/%d", base, pr.PrNumber)
@@ -245,28 +262,22 @@ func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequ
 			}
 		}
 	}
-	// A rerun on the same head can invalidate stored green CI while we read
-	// the review history. Refresh the checks before committing the handoff.
-	fresh, err := ghsnapshot.FetchPRSnapshot(ctx, client, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
-	if err != nil {
-		return false, err
-	}
-	var live struct {
-		Head      struct{ SHA string }
-		State     string
-		Body      string
-		Mergeable *bool
-		Labels    []struct{ Name string }
-	}
-	if err := client.GetFreshJSON(ctx, pr.InstallationID, path, &live); err != nil {
+	live, ready, err := h.liveReviewCI(ctx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+	if err != nil || live == nil || live.HeadSHA != pr.HeadSha || live.Lifecycle == nil ||
+		(live.Lifecycle.State != "open" && live.Lifecycle.State != "draft") {
 		return false, err
 	}
 	firstLine, _, _ := strings.Cut(live.Body, "\n")
-	if fresh.HeadSHA != pr.HeadSha || !greenCIForReview(fresh.Contexts) ||
-		live.Head.SHA != pr.HeadSha || live.State != "open" || live.Mergeable == nil || !*live.Mergeable || live.Labels == nil ||
-		strings.TrimSpace(firstLine) == "<!-- multica:review-wip -->" || slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
-		return strings.EqualFold(label.Name, "hold")
-	}) {
+	if live.Labels == nil || strings.TrimSpace(firstLine) == "<!-- multica:review-wip -->" ||
+		slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
+			return strings.EqualFold(label.Name, "hold")
+		}) {
+		return false, nil
+	}
+	if !ready {
+		if live.Mergeable != "UNKNOWN" {
+			return false, errReviewCIWaiting
+		}
 		return false, nil
 	}
 	return true, nil

@@ -134,6 +134,7 @@
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "agent_cache_alarm": "Cache de prompt perdu",
     "storage_quota_exceeded": "Limite de stockage des pièces jointes atteinte",
+    "config_approval_requested": "Approbation d’une modification de configuration demandée",
     "managed_github_revocation_failed": "Échec de la révocation des informations d’authentification GitHub",
     "app_action_requested": "Confirmation requise",
     "agent_question": "Attend votre réponse",

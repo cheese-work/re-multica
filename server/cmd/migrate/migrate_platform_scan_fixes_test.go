@@ -202,7 +202,8 @@ func TestPlatformScanQueriesStayWithinTheirScope(t *testing.T) {
 	pool := openTestPoolWithSearchPath(t, schema)
 
 	// 30,000 GitHub App PRs, one in twenty open or draft, each linked to an
-	// issue; a tenth of the open ones are undecided. 50 workspaces with 400
+	// issue; a tenth of the open ones are undecided, and some links are
+	// eligible for the first review timeout check. 50 workspaces with 400
 	// chat sessions each and one with 5, each session with an agent state.
 	// 300 workspaces with 50 skills each, a tenth from a plugin.
 	execFixture(t, ctx, func(ctx context.Context, sql string) error { _, err := pool.Exec(ctx, sql); return err }, []string{
@@ -217,10 +218,15 @@ func TestPlatformScanQueriesStayWithinTheirScope(t *testing.T) {
 			head_sha TEXT NOT NULL DEFAULT '',
 			snapshot_head_sha TEXT NOT NULL DEFAULT '',
 			snapshot_fetched_at TIMESTAMPTZ,
+			pr_updated_at TIMESTAMPTZ NOT NULL DEFAULT now() - interval '1 day 15 minutes',
 			api_mergeable TEXT,
 			checks_rollup_state TEXT
 		)`,
 		`CREATE INDEX idx_github_pull_request_open_draft ON github_pull_request (id) WHERE state IN ('open', 'draft')`,
+		`CREATE TABLE issue (
+			id UUID PRIMARY KEY,
+			status TEXT NOT NULL
+		)`,
 		`CREATE TABLE issue_pull_request (
 			issue_id UUID NOT NULL,
 			pull_request_id UUID NOT NULL,
@@ -242,6 +248,9 @@ func TestPlatformScanQueriesStayWithinTheirScope(t *testing.T) {
 		        CASE WHEN n % 10 = 0 THEN NULL ELSE 'MERGEABLE' END, 'SUCCESS'
 		 FROM generate_series(1, 300) w, generate_series(1, 100) n`,
 		`INSERT INTO issue_pull_request (issue_id, pull_request_id) SELECT gen_random_uuid(), id FROM github_pull_request`,
+		`INSERT INTO issue (id, status)
+		 SELECT link.issue_id, CASE WHEN pr.pr_number % 2 = 0 THEN 'in_progress' ELSE 'done' END
+		 FROM issue_pull_request link JOIN github_pull_request pr ON pr.id = link.pull_request_id`,
 		`INSERT INTO github_pull_request_check_run (pr_id, ordinal, status)
 		 SELECT id, 1, 'completed' FROM github_pull_request`,
 		`CREATE TABLE chat_session (
@@ -268,7 +277,7 @@ func TestPlatformScanQueriesStayWithinTheirScope(t *testing.T) {
 		`INSERT INTO skill (workspace_id, name, plugin_installation_id)
 		 SELECT md5('ws-' || w)::uuid, 'skill-' || n, CASE WHEN n % 10 = 0 THEN md5('plugin-' || w)::uuid END
 		 FROM generate_series(1, 300) w, generate_series(1, 50) n`,
-		`VACUUM ANALYZE github_pull_request, issue_pull_request, github_pull_request_check_run,
+		`VACUUM ANALYZE github_pull_request, issue, issue_pull_request, github_pull_request_check_run,
 		     chat_session, chat_session_agent_state, skill`,
 	})
 
@@ -288,7 +297,7 @@ func TestPlatformScanQueriesStayWithinTheirScope(t *testing.T) {
 		"undecided sweep, bound":   explainPlan(t, ctx, pool, sweepBound),
 	} {
 		probe := regexp.MustCompile(`(?s)Limit\s.*?Index (Only )?Scan using idx_issue_pull_request_pr on issue_pull_request.*?Index Cond: \(pull_request_id = pr\.id\)`)
-		if planReadsAll(plan, "issue_pull_request") || !probe.MatchString(plan) {
+		if planReadsAll(plan, "issue_pull_request") || planReadsAll(plan, "issue") || !probe.MatchString(plan) {
 			t.Errorf("%s must probe idx_issue_pull_request_pr per open PR:\n%s", name, plan)
 		}
 	}

@@ -134,6 +134,7 @@
     "app_tool_calls_quota_exceeded": "App call limit reached",
     "agent_cache_alarm": "Prompt cache lost",
     "storage_quota_exceeded": "Attachment storage limit reached",
+    "config_approval_requested": "Configuration approval requested",
     "managed_github_revocation_failed": "GitHub credential revocation failed",
     "app_action_requested": "Needs your confirmation",
     "agent_question": "Waiting for your answer",
