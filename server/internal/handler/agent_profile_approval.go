@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 const agentProfileOperation = "agent.profile.update.v1"
@@ -164,7 +165,7 @@ func deliverAgentProfileApproval(ctx context.Context, q *db.Queries, notices *in
 			continue
 		}
 		if _, _, err := inbox.Deliver(ctx, q, notices, inbox.Notification{Params: db.CreateInboxItemParams{
-			WorkspaceID: p.WorkspaceID, RecipientType: "member", RecipientID: member.UserID,
+			WorkspaceID: p.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: member.UserID,
 			Type: inbox.TypeConfigApprovalRequested, Severity: "attention", Title: "Review an agent profile change",
 			ActorType: pgtype.Text{String: "system", Valid: true}, Details: details,
 		}}); err != nil {
