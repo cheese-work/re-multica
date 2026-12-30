@@ -1,4 +1,0 @@
-{
-  "lines": 29,
-  "repayment": "Remove the verification path and its omission diagnostics when upstream provides verified answers scoped to repository files."
-}

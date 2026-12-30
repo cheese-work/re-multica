@@ -1,4 +1,0 @@
-{
-  "lines": 18,
-  "repayment": "RC-881: remove the fork delta when upstream supports a dedicated Redis URL for REST rate limits, or repay through equivalent production deletions."
-}
