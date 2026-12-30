@@ -327,6 +327,11 @@ try {
   // A different PR cannot spend a reserved receipt through an ordinary exemption.
   const singlePRGrants = [
     {
+      issue: "RC-1151", path: "fork-features/size-exemptions/rc-1151-comment-run-lock.json",
+      approval: "01a2c508-73f3-7011-8843-8410a9d0b350", max: 300, scope: "comments",
+      branch: "agent/devpool/rc-1151-comment-run-lock", feature: "finished-run comment lock",
+    },
+    {
       issue: "RC-973", path: "fork-features/size-exemptions/rc-973-discord-port.json",
       approval: "01a2baed-2321-716e-85d2-5e0904c734ad", number: 398, max: 3700, scope: "discord",
       feature: "Discord port",
