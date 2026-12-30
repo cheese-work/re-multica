@@ -30,3 +30,18 @@ label = "Storybook"
 start = "pnpm -C apps/storybook exec storybook dev -p $MULTICA_PORT --host 127.0.0.1 --no-open --ci"
 url = "http://127.0.0.1:$MULTICA_PORT"
 ttl = "24h"
+
+# Disposable self-hosted stack. Requires the daemon's HTTP Tailscale bridge,
+# rootless Podman, Node and jq. The preview uses the node's tailnet IPv4 address
+# to keep sign-in cookies separate from applications on its DNS name.
+# Sign in with an @example.test address and the code in the private file named
+# in the log. For a same-repository PR with a branch ending in -preview, the
+# Preview images workflow builds both tags. Load its verified artifact first.
+# Database and uploads use tmpfs. Stop with multica env stop preview, or wait two hours.
+[environments.preview]
+label = "Private preview"
+start = "bash scripts/preview-environment.sh start"
+stop = "bash scripts/preview-environment.sh stop"
+url = "http://127.0.0.1:$MULTICA_PORT/login"
+ready = "http://127.0.0.1:$MULTICA_PORT/__preview_ready"
+ttl = "2h"
