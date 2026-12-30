@@ -34,7 +34,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	locator, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
 	if isNotFound(err) {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
+		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return
 	}
 	if err != nil {
@@ -47,7 +47,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to apply repository proposal")
+		writeError(w, http.StatusInternalServerError, "failed to apply configuration proposal")
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -97,23 +97,24 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	proposal, err := q.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
 	if isNotFound(err) {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
+		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read repository proposal")
+		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
 		return
 	}
 	if err := lockConfigApprovalSource(ctx, tx, proposal); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check proposal source")
 		return
 	}
-	task, ok := reviewConfigApprovalSource(w, r, q, tx, proposal, member, true, "repository proposal not found")
+	task, ok := reviewConfigApprovalSource(w, r, q, tx, proposal, member, true, "configuration proposal not found")
 	if !ok {
 		return
 	}
 	var settings approvedAgentSettings
 	var stored []workspaceRepoRef
+	var workspaceSettings db.UpdateWorkspaceParams
 	if proposal.Operation.String == agentRuntimeOrderOperation {
 		settings, ok = h.checkRuntimeOrderApproval(w, r, q, tx, proposal, target, task, member, generation)
 		if !ok {
@@ -127,6 +128,11 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		settings, ok = h.validateAgentSettingsApproval(w, r, q, proposal, target, task, generation, catalog, nil)
+		if !ok {
+			return
+		}
+	} else if proposal.Operation.String == workspaceSettingsOperation {
+		workspaceSettings, ok = h.checkWorkspaceConfigApproval(w, r, q, tx, proposal, workspace, generation)
 		if !ok {
 			return
 		}
@@ -185,12 +191,27 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		h.applyApprovedAgentSettings(w, r, tx, q, proposal, member, target, settings, task)
 		return
 	}
-	updated, err := q.AppendApprovedWorkspaceRepo(ctx, db.AppendApprovedWorkspaceRepoParams{
-		ID: workspace.ID, BeforeRepos: workspace.Repos, Change: proposal.Changes,
-	})
-	if err != nil || !updated.Verified {
-		writeError(w, http.StatusInternalServerError, "failed to verify the repository append")
-		return
+	var updated db.Workspace
+	title, instruction := "Workspace settings approved", "Verify the workspace context and settings before continuing the original task."
+	if proposal.Operation.String == workspaceSettingsOperation {
+		result, err := q.ApplyApprovedWorkspaceSettings(ctx, db.ApplyApprovedWorkspaceSettingsParams{
+			ID: workspace.ID, Context: workspaceSettings.Context, Settings: workspaceSettings.Settings,
+		})
+		if err != nil || !result.Verified {
+			writeError(w, http.StatusInternalServerError, "failed to verify the workspace settings")
+			return
+		}
+		updated = result.Workspace
+	} else {
+		result, err := q.AppendApprovedWorkspaceRepo(ctx, db.AppendApprovedWorkspaceRepoParams{
+			ID: workspace.ID, BeforeRepos: workspace.Repos, Change: proposal.Changes,
+		})
+		if err != nil || !result.Verified {
+			writeError(w, http.StatusInternalServerError, "failed to verify the repository append")
+			return
+		}
+		updated = result.Workspace
+		title, instruction = "Repository approved", repoAddInstruction(stored[0])
 	}
 	receipt, err := q.RecordConfigApproval(ctx, db.RecordConfigApprovalParams{ID: id, AppliedBy: member.UserID, Operation: proposal.Operation})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -199,7 +220,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	var next configContinuation
 	if err == nil {
-		next, err = queueConfigContinuation(ctx, q, receipt, task, "Repository approved", repoAddInstruction(stored[0]))
+		next, err = queueConfigContinuation(ctx, q, receipt, task, title, instruction)
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {
@@ -207,12 +228,16 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil || tx.Commit(ctx) != nil {
-		writeError(w, http.StatusInternalServerError, "failed to apply repository proposal")
+		writeError(w, http.StatusInternalServerError, "failed to apply configuration proposal")
 		return
 	}
 	h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
-		map[string]any{"workspace": h.workspaceToResponse(updated.Workspace)})
-	writeRepoAddReceipt(w, receipt, stored[0], next)
+		map[string]any{"workspace": h.workspaceToResponse(updated)})
+	if proposal.Operation.String == workspaceSettingsOperation {
+		writeAgentSettingsReceipt(w, receipt, &next)
+	} else {
+		writeRepoAddReceipt(w, receipt, stored[0], next)
+	}
 }
 
 func lockConfigApprovalSource(ctx context.Context, tx pgx.Tx, proposal db.AgentConfigProposal) error {
