@@ -342,6 +342,11 @@ try {
       feature: "workspace Stop server enforcement",
     },
     {
+      issue: "RC-1149", path: "fork-features/size-exemptions/rc-1149-reader-flag.json",
+      approval: "01a2c528-f0f9-75a6-a9ac-dcf4ee22a272", number: 490, max: 90, scope: "access",
+      feature: "restricted tool details reader flag",
+    },
+    {
       issue: "RC-1141", path: "fork-features/size-exemptions/rc-1141-vault-projects.json",
       approval: "01a2bffd-a84f-735a-b7aa-f79979f7b305", number: 478, max: 100, scope: "access",
       feature: "vault-projects",
