@@ -85,14 +85,15 @@ def measure(gh, repos, label, start, end):
 
 
 def discover(gh):
-    """Return (private repositories to read, required repositories that GitHub did not list)."""
+    """Return (private repositories to read, what makes the inventory incomplete)."""
     listed = gh(f"orgs/{ORG}/repos?type=all&per_page=100")
     missing = set(os.environ.get("RC1305_REQUIRED_REPOS", "").split()) - {repo["full_name"] for repo in listed}
     repos = [repo["full_name"] for repo in listed
              if repo["private"] and not repo["archived"] and not repo["disabled"]]
+    errors = {name: "missing from GitHub repository inventory" for name in sorted(missing)}
     if not repos:
-        raise Failure("no repositories visible")
-    return repos, {name: "missing from GitHub repository inventory" for name in sorted(missing)}
+        errors[ORG] = "no repositories visible"
+    return repos, errors
 
 
 def main(argv=None):

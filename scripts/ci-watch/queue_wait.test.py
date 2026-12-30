@@ -114,6 +114,9 @@ assert code == 2 and summary["errors"] == {"o/b": "missing from GitHub repositor
 code, summary = run_main([listed("o/a"), listed("o/b"), listed("o/public", private=False)])
 assert code == 0 and summary["repos"] == 2 and not summary["errors"]
 assert run_main(None)[0] == 2
+# With no private repository visible, the missing names still reach the JSON.
+code, summary = run_main([])
+assert code == 2 and sorted(summary["errors"]) == ["cheese-work", "o/a", "o/b"] and summary["jobs"] == 0
 code, summary = run_main(None, "--repo", "o/a")
 assert code == 0 and summary["repos"] == 1
 for hours in ("0", "-24", "nan", "inf"):
