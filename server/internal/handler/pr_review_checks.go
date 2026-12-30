@@ -44,7 +44,12 @@ func requiredReviewChecks(ctx context.Context, client *ghsnapshot.Client, instal
 			Checks []reviewCheck `json:"required_status_checks"`
 		}
 	}
-	rulesErr := client.GetFreshJSON(ctx, installationID, repo+"/rules/branches/"+escaped, &rules)
+	if err := client.GetFreshJSON(ctx, installationID, repo+"/rules/branches/"+escaped, &rules); err != nil {
+		return nil, err
+	}
+	if rules == nil {
+		return nil, errors.New("GitHub branch rules response is missing")
+	}
 	var protection struct {
 		Protection *struct {
 			Required struct {
@@ -57,16 +62,13 @@ func requiredReviewChecks(ctx context.Context, client *ghsnapshot.Client, instal
 		}
 	}
 	protectionErr := client.GetFreshJSON(ctx, installationID, repo+"/branches/"+escaped, &protection)
-	if rulesErr != nil && protectionErr != nil {
-		return nil, errors.Join(rulesErr, protectionErr)
-	}
 	var checks []reviewCheck
 	for _, rule := range rules {
 		if rule.Type == "required_status_checks" {
 			checks = append(checks, rule.Parameters.Checks...)
 		}
 	}
-	if protection.Protection != nil {
+	if protectionErr == nil && protection.Protection != nil {
 		for _, check := range protection.Protection.Required.Checks {
 			checks = append(checks, reviewCheck(check))
 		}

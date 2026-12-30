@@ -81,8 +81,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id = $1", pr.ID)
 	dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)", issue, pr.ID)
 	type githubState struct {
-		head, body, labels, verdict, conclusion, required, updated string
-		mergeable, protectionForbidden, checksForbidden            bool
+		head, body, labels, verdict, conclusion, required, updated      string
+		mergeable, protectionForbidden, checksForbidden, rulesForbidden bool
 	}
 	clean := githubState{head: head, labels: "[]", verdict: "[]", conclusion: "success", required: "build", mergeable: true, updated: time.Now().UTC().Format(time.RFC3339)}
 	var state atomic.Value
@@ -102,6 +102,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			fmt.Fprintf(w, `{"total_count":2,"check_runs":[{"id":1,"head_sha":%q,"name":"build","status":"completed","conclusion":%q},{"id":2,"head_sha":%q,"name":"no-hold","status":"completed","conclusion":"failure"}]}`, current.head, current.conclusion, current.head)
+		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && current.rulesForbidden:
+			w.WriteHeader(http.StatusForbidden)
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && current.required == "":
 			fmt.Fprint(w, `[]`)
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main"):
@@ -335,7 +337,12 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			t.Fatal("a second automatic review claimed the same head")
 		}
 	})
-	for _, mode := range []string{"agent mention", "wakeup", "agent rerun", "human mention", "human rerun", "OpsReview", "no CI", "protection forbidden", "checks unavailable", "stale red and checks unavailable", "timeout retry", "follow-up"} {
+	for _, mode := range []string{
+		"agent mention", "wakeup", "agent rerun", "human mention", "human rerun",
+		"plain OpsReview mention on red", "member comment on red", "completed head then OpsReview mention",
+		"completed head then hand-back", "rules 403 with no build", "no CI", "protection forbidden",
+		"checks unavailable", "stale red and checks unavailable", "timeout retry", "follow-up",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			id := dbfx.Issue(t, mode, testutil.Cols{"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer})
 			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
@@ -355,8 +362,16 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			case "protection forbidden":
 				current = clean
 				current.protectionForbidden = true
-			case "checks unavailable", "timeout retry", "follow-up":
+			case "rules 403 with no build":
+				current.conclusion, current.rulesForbidden = "", true
+			case "checks unavailable", "timeout retry", "follow-up", "completed head then hand-back":
 				current = clean
+			}
+			if mode == "completed head then hand-back" || mode == "completed head then OpsReview mention" {
+				dbfx.Task(t, reviewer, testutil.Cols{
+					"issue_id": id, "runtime_id": reviewRuntime, "status": "completed",
+					"workflow_step": review, "started_at": time.Now(), "context": fmt.Sprintf(`{"head_sha":%q}`, newHead),
+				})
 			}
 			state.Store(current)
 			refresh(newHead)
@@ -405,7 +420,13 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 					"workflow_step": review, "started_at": time.Now(), "context": fmt.Sprintf(`{"head_sha":%q}`, newHead),
 				})
 				dbfx.Task(t, reviewer, testutil.Cols{"issue_id": id, "runtime_id": reviewRuntime, "status": "queued", "workflow_step": review, "retry_of_task_id": prior})
-			case "no CI", "protection forbidden", "checks unavailable", "stale red and checks unavailable":
+			case "completed head then hand-back":
+				updateIssueForTest(t, id, map[string]any{"status": "in_progress", "suppress_run": true}).Want(http.StatusOK)
+				updateIssueForTest(t, id, map[string]any{"status": review}).Want(http.StatusOK)
+			case "member comment on red":
+				req := newRequest(http.MethodPost, "/api/issues/"+id+"/comments", map[string]any{"content": "Can you check the test evidence?"})
+				testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", id)).Want(http.StatusCreated)
+			case "no CI", "protection forbidden", "rules 403 with no build", "checks unavailable", "stale red and checks unavailable":
 				if _, err := testHandler.TaskService.EnqueueTaskForWorkflowHandoff(ctx, row, "", pgtype.UUID{}); err != nil {
 					t.Fatal(err)
 				}
@@ -424,8 +445,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				fields := testutil.Cols{"author_type": author, "author_id": authorID}
 				if mode == "human mention" {
 					author, authorID = "member", testUserID
-				} else if mode == "OpsReview" {
-					message = "Please do a read-only, clean-session OpsReview of the staging maintenance plan. Reply `OpsReview (<app> <model>) <this comment ID>: PASS` or `CHANGES NEEDED`.\n- Target is service A in staging.\n- Restore the saved configuration on rollback.\n- Verify that the service reports healthy."
+				} else if mode == "plain OpsReview mention on red" || mode == "completed head then OpsReview mention" {
+					message = "Please do an OpsReview of the staging maintenance plan."
 				} else if mode == "follow-up" {
 					dbfx.Task(t, reviewer, testutil.Cols{
 						"issue_id": id, "runtime_id": reviewRuntime, "status": "completed", "workflow_step": review,
@@ -446,7 +467,9 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			makeDue()
 			claimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
 			switch mode {
-			case "human mention", "human rerun", "OpsReview", "no CI", "protection forbidden", "timeout retry", "follow-up":
+			case "human mention", "human rerun", "plain OpsReview mention on red", "member comment on red",
+				"completed head then OpsReview mention", "completed head then hand-back",
+				"no CI", "protection forbidden", "timeout retry", "follow-up":
 				if claimed == "" {
 					t.Fatalf("eligible request did not start: %s", raw)
 				}

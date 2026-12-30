@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -17,6 +20,8 @@ import (
 )
 
 const reviewCIWait = 30 * time.Minute
+
+var opsReviewRequest = regexp.MustCompile(`(?i)\bOpsReview\b`)
 
 func (h *Handler) checkPRReviewClaim(ctx context.Context, issue db.Issue, task *db.AgentTaskQueue, expectedHead string) *claimBuildFailure {
 	reviewer, err := h.isWorkflowReviewer(ctx, issue, *task)
@@ -75,7 +80,6 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		Notified bool `json:"review_ci_timeout_notified"`
 	}
 	_ = json.Unmarshal(task.Context, &input)
-	followUp := false
 	explicit := task.TriggerEvidenceKind.String == "rerun"
 	if task.TriggerEvidenceKind.String == "issue_wakeup" {
 		err := h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM issue_wakeup_receipt WHERE task_id=$1
@@ -89,17 +93,12 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return h.rejectClaimSourceLoad(ctx, task, err, "review request", uuidToString(issue.ID))
 		}
-		// OpsReview plans tag the reviewer and include the expected reply template.
-		opsRequest := strings.Contains(comment.Content, "Reply `OpsReview (<app> <model>)")
-		explicit = strings.Contains(comment.Content, "mention://agent/"+uuidToString(task.AgentID)+")") &&
-			(comment.AuthorType == "member" || opsRequest)
-		if comment.ParentID.Valid {
-			parent, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: comment.ParentID, WorkspaceID: issue.WorkspaceID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return h.rejectClaimSourceLoad(ctx, task, err, "review thread", uuidToString(issue.ID))
-			}
-			followUp = parent.AuthorType == "agent" && parent.AuthorID == task.AgentID
-		}
+		// Attribution carries the actor of the accepted action, including edits.
+		memberRequest := task.TriggerEvidenceKind.String == string(attribution.EvidenceComment) &&
+			task.OriginatorSource.String == string(attribution.SourceDirectHuman)
+		explicit = memberRequest || (!task.TriggerEvidenceKind.Valid && comment.AuthorType == "member") ||
+			(opsReviewRequest.MatchString(comment.Content) &&
+				strings.Contains(comment.Content, "mention://agent/"+uuidToString(task.AgentID)+")"))
 	}
 	if explicit {
 		red := h.storedReviewWasRed(ctx, pr)
@@ -120,7 +119,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
 	}
 	if ready {
-		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task, followUp)
+		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task)
 		if claimErr != nil {
 			return h.rejectClaimSourceLoad(ctx, task, claimErr, "review reservation", uuidToString(issue.ID))
 		}
@@ -156,7 +155,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
 }
 
-func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, followUp bool) (bool, bool, error) {
+func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue) (bool, bool, error) {
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		return false, false, err
@@ -165,15 +164,29 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('review-ci:' || $1::text, 0))", task.IssueID); err != nil {
 		return false, false, err
 	}
+	// A hand-back's issue revision or a new comment identifies a separate request
+	// on the same code. Automatic CI handoffs and reruns still deduplicate by head.
+	var request struct {
+		Revision *int64 `json:"workflow_handoff_revision"`
+	}
+	if task.HandoffNote.String != ciReviewHandoffNote {
+		_ = json.Unmarshal(task.Context, &request)
+	}
+	commentID := task.TriggerCommentID
+	if task.RerunOfTaskID.Valid || request.Revision != nil {
+		commentID = pgtype.UUID{}
+	}
 	var otherStarted, otherClaimed bool
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(bool_or(status IN ('running','completed') AND started_at IS NOT NULL AND
-		(workflow_step='agent_review' OR context->>'review_ci_admitted'=$4)), false),
+		(workflow_step='agent_review' OR context->>'review_ci_admitted'=$4)
+		AND ($5::bigint IS NULL OR context->'workflow_handoff_revision'=to_jsonb($5::bigint))
+		AND ($6::uuid IS NULL OR trigger_comment_id=$6 OR $6=ANY(delivered_comment_ids))), false),
 		COALESCE(bool_or(status IN ('dispatched','waiting_local_directory') AND context->>'review_ci_admitted'=$4), false)
 		FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND id<>$3 AND context->>'head_sha'=$4`,
-		task.IssueID, task.AgentID, task.ID, pr.HeadSha).Scan(&otherStarted, &otherClaimed); err != nil {
+		task.IssueID, task.AgentID, task.ID, pr.HeadSha, request.Revision, commentID).Scan(&otherStarted, &otherClaimed); err != nil {
 		return false, false, err
 	}
-	if otherStarted && !task.RetryOfTaskID.Valid && !followUp {
+	if otherStarted && !task.RetryOfTaskID.Valid {
 		return false, true, nil
 	}
 	if otherClaimed {
