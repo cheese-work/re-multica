@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 // sampleDisk is nil on Windows.
 var sampleDisk func(s protocol.Resources, root string)
+var sampleDarwinMemory = func(context.Context, protocol.Resources) {}
 
 // resourceLoop leaves a sample for the next heartbeat every minute, and sizes
 // the daemon's folders in the background every six hours.
@@ -32,14 +34,25 @@ func (d *Daemon) resourceLoop(ctx context.Context) {
 			d.logger.Info("resources: folders sized", "folders", len(sizes), "duration", time.Since(start))
 		}
 	}()
+	gpuExecutable, _ := exec.LookPath("nvidia-smi")
+	var previousBusy, previousTotal float64
 	for ctx.Err() == nil {
-		s := d.sampleResources()
+		s, total := d.sampleResources()
+		busy := s["host_cpu_busy_seconds_total"]
+		if previousTotal > 0 && total > previousTotal && busy >= previousBusy && busy-previousBusy <= total-previousTotal {
+			s[protocol.HostCPUPercent] = 100 * (busy - previousBusy) / (total - previousTotal)
+		}
+		previousBusy, previousTotal = busy, total
+		if gpuExecutable != "" {
+			sampleGPU(ctx, s, gpuExecutable)
+		}
+		sampleDarwinMemory(ctx, s)
 		d.client.resources.Store(&s)
 		_ = sleepWithContext(ctx, time.Minute)
 	}
 }
 
-func (d *Daemon) sampleResources() protocol.Resources {
+func (d *Daemon) sampleResources() (protocol.Resources, float64) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	s := protocol.Resources{
@@ -47,7 +60,7 @@ func (d *Daemon) sampleResources() protocol.Resources {
 		"process_memory_bytes": float64(mem.Sys - mem.HeapReleased),
 		"process_goroutines":   float64(runtime.NumGoroutine()),
 	}
-	parseProc(s, func(name string) string {
+	cpuTotal := parseProc(s, func(name string) string {
 		raw, _ := os.ReadFile("/proc/" + name)
 		return string(raw)
 	})
@@ -57,7 +70,7 @@ func (d *Daemon) sampleResources() protocol.Resources {
 	if sizes := d.folderSizes.Load(); sizes != nil {
 		maps.Copy(s, *sizes)
 	}
-	return s
+	return s, cpuTotal
 }
 
 // measureFolders sizes the folders this daemon and its runs write, one child
@@ -98,10 +111,12 @@ func (d *Daemon) measureFolders(deadline time.Time) protocol.Resources {
 }
 
 // parseProc adds what Linux keeps in /proc; elsewhere the files are empty.
-func parseProc(s protocol.Resources, read func(name string) string) {
+func parseProc(s protocol.Resources, read func(name string) string) float64 {
+	var cpuTotal float64
 	var user, nice, system, idle, iowait, irq, softirq, steal, load float64
 	if n, _ := fmt.Sscanf(read("stat"), "cpu %f %f %f %f %f %f %f %f", &user, &nice, &system, &idle, &iowait, &irq, &softirq, &steal); n == 8 {
 		s["host_cpu_busy_seconds_total"] = (user + nice + system + irq + softirq + steal) / 100 // USER_HZ
+		cpuTotal = s["host_cpu_busy_seconds_total"] + (idle+iowait)/100
 	}
 	if n, _ := fmt.Sscan(read("loadavg"), &load); n == 1 {
 		s["host_load1"] = load
@@ -120,4 +135,5 @@ func parseProc(s protocol.Resources, read func(name string) string) {
 		}
 		s["host_swap_total_bytes"], s["host_swap_used_bytes"] = mem["SwapTotal:"], mem["SwapTotal:"]-mem["SwapFree:"]
 	}
+	return cpuTotal
 }
