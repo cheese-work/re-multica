@@ -67,6 +67,7 @@ func (c *ManagedClaudeConnection) environment(daemon map[string]string) []string
 	allowed["ANTHROPIC_DEFAULT_OPUS_MODEL"] = modelconnection.Opus
 	allowed["CLAUDE_CODE_SUBAGENT_MODEL"] = modelconnection.Sonnet
 	allowed["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "32000"
+	allowed["CLAUDE_CODE_DISABLE_1M_CONTEXT"] = "1"
 	allowed["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
 	allowed["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
 	allowed["DISABLE_AUTOUPDATER"] = "1"
