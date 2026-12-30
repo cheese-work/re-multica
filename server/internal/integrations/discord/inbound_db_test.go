@@ -350,3 +350,38 @@ func TestDiscordInboundGateDB(t *testing.T) {
 		t.Fatal("missing safe approval event")
 	}
 }
+
+func TestOutboundReviewMigration(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires a test database")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// Shadow only the affected table so concurrent tests never see our DDL.
+	if _, err := tx.Exec(ctx, "CREATE TEMP TABLE channel_task_delivery(task_id uuid); INSERT INTO channel_task_delivery VALUES (gen_random_uuid())"); err != nil {
+		t.Fatal(err)
+	}
+	for _, direction := range []string{"up", "down", "up"} {
+		sql, err := os.ReadFile("../../../migrations/990125_outbound_review." + direction + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM channel_task_delivery WHERE review_id IS NULL AND approved_at IS NULL").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("legacy delivery count %d, error %v", n, err)
+	}
+}
