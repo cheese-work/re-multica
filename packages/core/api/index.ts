@@ -27,6 +27,7 @@ export {
   parseAccountDeletionBlockers,
   parseAccountDeletionChanged,
   parseTwoFactorRequired,
+  PasskeyCeremonySchema,
 } from "./schemas";
 export type { RuntimeRestart, DuplicateIssueErrorBody } from "./schemas";
 export { WSClient } from "./ws-client";

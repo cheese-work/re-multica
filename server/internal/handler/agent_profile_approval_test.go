@@ -41,7 +41,7 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	}
 	id := created["id"].(string)
 	retry := propose(admin, issueRun, proposal, http.StatusOK).Map()
-	if retry["id"] != id || retry["changes"] != nil {
+	if retry["id"] != id || retry["changes"] != nil || created["card_reference"] != "[[config-approval:"+id+"]]" || retry["card_reference"] != created["card_reference"] {
 		t.Fatalf("retry changed the proposal: %v", retry)
 	}
 	memberRun := f.task(t, "running", testutil.Cols{"originator_user_id": member})
@@ -133,6 +133,10 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, nil).Want(http.StatusBadRequest)
 	call(owner, session, testHandler.DeclineRepoAddApproval, http.MethodPost, declined, nil).Want(http.StatusOK)
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, proof).Want(http.StatusOK)
+	staleCard := call(owner, session, testHandler.GetConfigApproval, http.MethodGet, stale, nil).Want(http.StatusOK).Map()
+	if staleCard["can_decide"] != false || staleCard["status"] != "stale" {
+		t.Fatalf("stale profile still actionable: %v", staleCard)
+	}
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, stale, staleProof).Want(http.StatusConflict)
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, proof).Want(http.StatusConflict)
 	applied := call(admin, session, testHandler.GetConfigApproval, http.MethodGet, id, nil).Want(http.StatusOK).Map()

@@ -120,7 +120,7 @@ func (h *Handler) CreateRepoAddProposal(w http.ResponseWriter, r *http.Request) 
 		ExpiresAt time.Time `json:"expires_at"`
 	}{
 		AgentConfigProposalResponse: AgentConfigProposalResponse{ID: uuidToString(row.ID), Status: row.Status,
-			TaskID: uuidToString(row.TaskID), SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes},
+			TaskID: uuidToString(row.TaskID), SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes, CardReference: configApprovalReference(row.ID)},
 		Operation: row.Operation.String, ExpiresAt: row.ExpiresAt.Time,
 	})
 }

@@ -176,7 +176,8 @@
     "unist-util-visit": "^5.1.0",
     "y-protocols": "catalog:",
     "yaml": "catalog:",
-    "yjs": "catalog:"
+    "yjs": "catalog:",
+    "zod": "catalog:"
   },
   "peerDependencies": {
     "@tanstack/react-query": "catalog:",

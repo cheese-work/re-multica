@@ -19,6 +19,7 @@ export const GUARDS = [
   ["internal/agentsecret/guard_test.go", "internal/agentsecret/guard_norace_test.go"],
   ["internal/handler/workspace_write_fence_scan_test.go"],
   ["internal/handler/internal_error_boundary_test.go"],
+  ["internal/handler/config_approval_renderers_test.go"],
   ["internal/service/agent_delete_test.go"],
   ["internal/extension/boundary_test.go", "internal/extension/e2e_scope_test.go"],
   ["internal/integrations/wecom/language_lint_test.go"],

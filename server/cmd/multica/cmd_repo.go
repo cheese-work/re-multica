@@ -43,6 +43,7 @@ var repoAddCmd = &cobra.Command{
 
 var repoProposeAddCmd = &cobra.Command{
 	Use:   "propose-add <url>",
+	Long:  "Propose a repository addition. Place card_reference on its own line in your reply. Keep proposed values out of the reply.",
 	Short: "Propose adding a repository from the current agent run",
 	Args:  exactArgs(1),
 	RunE:  runRepoProposeAdd,

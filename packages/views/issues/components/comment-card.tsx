@@ -101,6 +101,7 @@ import { WakeupSourceChip } from "./wakeup-source-chip";
 import { RunLabel } from "./run-label";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentOriginBadge } from "./comment-origin-badge";
+import { ConfigApprovalReference } from "../../auth/config-approval-card";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
 import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
@@ -1368,6 +1369,7 @@ function CommentRowImpl({
               <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
+          {entry.actor_type === "agent" && !isDeletedComment(entry) && <div className={REPLY_BODY_INSET}><ConfigApprovalReference content={entry.content ?? ""} /></div>}
           <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", REPLY_BODY_INSET)} />
           <CommentReplyActions
             issueId={issueId}
@@ -2230,6 +2232,7 @@ function CommentCardImpl({
                     <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
+                {entry.actor_type === "agent" && !isDeletedComment(entry) && <div className={ROOT_BODY_INDENT}><ConfigApprovalReference content={entry.content ?? ""} /></div>}
                 <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
                 <CommentReplyActions
                   issueId={issueId}

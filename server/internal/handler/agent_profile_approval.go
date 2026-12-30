@@ -126,12 +126,41 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	response := map[string]any{"id": uuidToString(p.ID), "status": status}
 	if canPreviewConfigApproval(r, member) {
+		revision, name := h.configApprovalPreviewRevision(r.Context(), p)
+		canDecide := generation != "" && status == "pending" && configApprovalCurrent(p, revision, generation)
+		if status == "pending" && p.BeforeHash != revision {
+			response["status"] = "stale"
+		}
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
+		response["target_name"] = name
 		response["changes"] = json.RawMessage(p.Changes)
-		response["can_decide"] = generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
+		response["can_decide"] = canDecide
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func configApprovalReference(id pgtype.UUID) string {
+	return "[[config-approval:" + uuidToString(id) + "]]"
+}
+
+func (h *Handler) configApprovalPreviewRevision(ctx context.Context, p db.AgentConfigProposal) (revision, targetName string) {
+	if p.Operation.String == workspaceRepoAddOperation {
+		workspace, err := h.Queries.GetWorkspace(ctx, p.WorkspaceID)
+		if err == nil {
+			return sha256Hex(string(workspace.Repos)), ""
+		}
+		return "", ""
+	}
+	target, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: p.TargetAgentID, WorkspaceID: p.WorkspaceID})
+	if err != nil {
+		return "", ""
+	}
+	profile, err := readAgentProfile(target)
+	if err != nil {
+		return "", target.Name
+	}
+	return agentProfileRevision(target, profile), target.Name
 }
 
 func canPreviewConfigApproval(r *http.Request, member db.Member) bool {

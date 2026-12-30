@@ -65,12 +65,13 @@ type agentConfigProposalRequest struct {
 
 // AgentConfigProposalResponse echoes the stored change set, never current values.
 type AgentConfigProposalResponse struct {
-	ID         string          `json:"id"`
-	Status     string          `json:"status"`
-	TaskID     string          `json:"task_id"`
-	SourceKind string          `json:"source_kind"`
-	SourceID   string          `json:"source_id"`
-	Changes    json.RawMessage `json:"changes,omitempty"`
+	ID            string          `json:"id"`
+	Status        string          `json:"status"`
+	TaskID        string          `json:"task_id"`
+	SourceKind    string          `json:"source_kind"`
+	SourceID      string          `json:"source_id"`
+	Changes       json.RawMessage `json:"changes,omitempty"`
+	CardReference string          `json:"card_reference,omitempty"`
 }
 
 // CreateAgentConfigProposal records a run's proposal; it changes no setting or run.
@@ -231,11 +232,13 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "request_key was already used for a different proposal in this run")
 		return
 	}
+	response := AgentConfigProposalResponse{ID: uuidToString(row.ID), Status: row.Status, TaskID: uuidToString(row.TaskID),
+		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes}
 	if row.Operation.String == agentProfileOperation {
-		row.Changes = nil
+		response.Changes = nil
+		response.CardReference = configApprovalReference(row.ID)
 	}
-	writeJSON(w, code, AgentConfigProposalResponse{ID: uuidToString(row.ID), Status: row.Status, TaskID: uuidToString(row.TaskID),
-		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes})
+	writeJSON(w, code, response)
 }
 
 // saveAgentConfigProposal rechecks the run while holding the workspace, then the

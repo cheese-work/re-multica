@@ -14,6 +14,7 @@ import {
 import { AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
+import { ConfigApprovalReference, withoutApprovalReference } from "../../auth/config-approval-card";
 import { ChatVirtualList, type ChatListHandle } from "./chat-virtual-list";
 import { cn } from "@multica/ui/lib/utils";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
@@ -1547,7 +1548,7 @@ function AssistantMessage({
   // show a localized "no text reply" notice instead of an empty markdown block.
   const isNoResponse = message?.message_kind === "no_response";
   const settledContent = message
-    ? canonicalAnswerText(message, transformContent)
+    ? withoutApprovalReference(canonicalAnswerText(message, transformContent))
     : undefined;
   // Empty persisted content is valid for attachment-only/no-response turns and
   // for legacy rows whose transcript is the only remaining text source. Only
@@ -1631,6 +1632,7 @@ function AssistantMessage({
               hideActiveTiming={hideActiveWakeupTiming}
             />
           )}
+          <ConfigApprovalReference content={message.content} />
           <MessageFooter
             message={message}
             timeline={timeline}

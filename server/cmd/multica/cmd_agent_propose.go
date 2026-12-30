@@ -19,7 +19,8 @@ var agentProposeUpdateCmd = &cobra.Command{
 		"run's source comment or chat message and changes no setting. Omit a flag to keep " +
 		"the value, pass \"\" to clear model, thinking level or service tier, and " +
 		"--custom-args '[]' to clear arguments. Repeating the same proposal returns the " +
-		"saved one. To request a profile approval, pass both --description and --conversation-starters.",
+		"saved one. To request a profile approval, pass both --description and --conversation-starters. " +
+		"Place card_reference on its own line in your reply. Keep the proposed values out of the reply.",
 	Args: exactArgs(1),
 	RunE: runAgentProposeUpdate,
 }

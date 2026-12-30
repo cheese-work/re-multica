@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { ConfigApprovalCard } from "../../auth/config-approval-card";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useV1SidebarPrefs } from "@multica/core/navigation";
 import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
@@ -1876,6 +1877,9 @@ export function InboxPage() {
           {detailItem.body}
         </div>
       ) : null}
+      {detailItem.type === "config_approval_requested" && detailItem.details?.proposal_id && (
+        <ConfigApprovalCard proposalId={detailItem.details.proposal_id} />
+      )}
       {detailItem.details?.request_id && detailItem.type.startsWith("app_") && (
         <InboxAppRequest
           requestId={detailItem.details.request_id}

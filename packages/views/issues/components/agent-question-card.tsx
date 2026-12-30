@@ -1,5 +1,6 @@
 "use client";
 
+import { withoutApprovalReference } from "../../auth/config-approval-card";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -89,7 +90,8 @@ export function commentVisibleText(entry: TimelineEntry): string {
   ) {
     return entry.reply_actions_text;
   }
-  return entry.content ?? "";
+  const content = entry.content ?? "";
+  return entry.actor_type === "agent" ? withoutApprovalReference(content) : content;
 }
 
 /**
