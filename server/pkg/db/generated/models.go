@@ -2872,6 +2872,12 @@ type TaskUsageRuntime struct {
 	RuntimeID pgtype.UUID `json:"runtime_id"`
 }
 
+type TeamConnectionAccess struct {
+	MemberID pgtype.UUID `json:"member_id"`
+	Enabled  bool        `json:"enabled"`
+	Revision int64       `json:"revision"`
+}
+
 type ThemeStoreDownload struct {
 	ThemeID   string             `json:"theme_id"`
 	Downloads int64              `json:"downloads"`

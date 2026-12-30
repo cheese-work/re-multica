@@ -134,3 +134,18 @@ func TestSeparateSetupReadAndSecretScopes(t *testing.T) {
 		t.Fatal("removed broad secret action still admitted")
 	}
 }
+
+func TestTeamConnectionGrantScope(t *testing.T) {
+	for _, role := range []string{"owner", "admin", "member", "guest", "unknown"} {
+		for action := range definitions {
+			for _, visible := range []bool{false, true} {
+				r := Resource{Visible: visible, Listed: true, Owned: true}
+				want := Can(role, action, r) || (visible && role == "member" && action == AppConnectionManage)
+				r.TeamConnectionGranted = true
+				if Can(role, action, r) != want {
+					t.Errorf("grant changed %s/%s visible=%v, want %v", role, action, visible, want)
+				}
+			}
+		}
+	}
+}

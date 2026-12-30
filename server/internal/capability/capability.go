@@ -111,7 +111,13 @@ type definition struct {
 // Listed additionally requires the action's resource allow-list or ownership.
 // Owned must be resolved from the resource owner for an own-scoped decision.
 // Failed lookups must leave these fields false.
-type Resource struct{ Visible, Listed, Owned bool }
+type Resource struct {
+	Visible, Listed, Owned bool
+	// Set only after resolving the member grant for a team connection operation.
+	TeamConnectionGranted bool
+}
+
+func TeamConnectionEligible(role string) bool { return role == "member" }
 
 var definitions = map[Capability]definition{
 	WorkspaceConfigApprove: {"O", false},
@@ -227,7 +233,7 @@ func Can(role string, action Capability, resource Resource) bool {
 	}
 	for _, builtIn := range builtInRoles {
 		if role == builtIn.name {
-			return strings.ContainsRune(d.roles, builtIn.key)
+			return strings.ContainsRune(d.roles, builtIn.key) || (action == AppConnectionManage && resource.TeamConnectionGranted && TeamConnectionEligible(role))
 		}
 	}
 	return false

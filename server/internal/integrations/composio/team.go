@@ -25,7 +25,7 @@ var ErrTeamConnectRefused = errors.New("composio: team account not included in t
 // account, whether the workspace may add it. It returns ErrTeamConnectRefused
 // to refuse, or admitted, which runs once the account is written. The handler
 // supplies it; nil admits every account, as on a self-hosted deployment.
-type TeamConnectGate func(ctx context.Context, workspaceID pgtype.UUID, toolkitSlug string) (admitted func(context.Context), err error)
+type TeamConnectGate func(ctx context.Context, workspaceID, actorID pgtype.UUID, toolkitSlug string) (admitted func(context.Context), err error)
 
 // SetTeamConnectGate installs the gate. Call it before serving requests.
 func (s *Service) SetTeamConnectGate(gate TeamConnectGate) { s.teamConnectGate = gate }
@@ -171,7 +171,7 @@ func (s *Service) completeTeamCallback(ctx context.Context, claims stateClaims, 
 	}
 	admitted := func(context.Context) {}
 	if s.teamConnectGate != nil {
-		gateAdmitted, err := s.teamConnectGate(ctx, workspaceID, claims.ToolkitSlug)
+		gateAdmitted, err := s.teamConnectGate(ctx, workspaceID, actorID, claims.ToolkitSlug)
 		if err != nil {
 			// Keep the existing connection and drop the account Composio just
 			// created, so it holds no grant Multica does not track.

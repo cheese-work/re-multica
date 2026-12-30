@@ -1,0 +1,89 @@
+package handler
+
+import (
+	"net/http"
+	"net/url"
+	"testing"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/testutil"
+)
+
+func TestTeamConnectionGrant(t *testing.T) {
+	enablePasskeys(t)
+	f := newRemoteAppsFixture(t)
+	owner, email := newTwoFactorUser(t)
+	key, _ := enrollPasskey(t, owner, email)
+	dbfx.Member(t, testWorkspaceID, owner, "owner")
+	admin := createTestUserAndMember(t, "admin")
+	member, _ := ctxMember(appsReqAs(t, f.member, "GET", "/", nil).Context())
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sid": "browser"}).SignedString(auth.JWTSecret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(user, source string, body any) *http.Request {
+		r := appsReqAs(t, user, "PUT", "/", body)
+		r.Header.Set("Authorization", "Bearer "+signed)
+		if source == "task_token" {
+			r.Header.Set("X-Actor-Source", source)
+		}
+		if source == "browser" {
+			p := middleware.Principal{CredentialType: middleware.CredentialSessionBearer, UserID: user, Client: auth.SessionClientLogin}
+			r = r.WithContext(middleware.WithPrincipal(middleware.WithLoginSession(r.Context()), p))
+		}
+		return r
+	}
+	change := func(user, source string, on bool, proof *SecondFactorRequest) *testutil.Response {
+		r := withURLParam(request(user, source, map[string]any{"enabled": on, "proof": proof}), "memberId", uuidToString(member.ID))
+		return testutil.Call(t, f.h.TeamConnectionAccess, r)
+	}
+	save := func(on bool) {
+		var c passkeyCeremony
+		change(owner, "browser", on, nil).Want(200).JSON(&c)
+		proof := SecondFactorRequest{Method: twoFactorMethodPasskey, Ceremony: c.Ceremony, Credential: key.get(t, c.Options)}
+		change(owner, "browser", on, &proof).Want(200)
+		change(owner, "browser", on, &proof).Want(403)
+	}
+	connect := func(source string) *testutil.Response {
+		return testutil.Call(t, f.h.ConnectTeamApp, request(f.member, source, map[string]string{"toolkit_slug": "mobbin"}))
+	}
+	change(admin, "browser", true, nil).Want(403)
+	change(owner, "task_token", true, nil).Want(403)
+	change(owner, "pat", true, nil).Want(403)
+	connect("browser").Want(403)
+	save(true)
+	connect("task_token").Want(403)
+	connect("pat").Want(403)
+	testutil.Call(t, f.h.UpdateAppSettings, request(f.member, "browser", nil)).Want(403)
+	var init ComposioConnectInitResponse
+	connect("browser").Want(200).JSON(&init)
+	redirect, err := url.Parse(init.RedirectURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.h.ConnectedApps.CompleteRemoteConnect(t.Context(), redirect.Query().Get("state"), "auth-code", ""); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err = testPool.QueryRow(t.Context(), "SELECT id FROM remote_app_connection WHERE owner_id=$1 AND app_slug='mobbin' AND status='active'", testWorkspaceID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	disconnect := func() *testutil.Response {
+		return testutil.Call(t, f.h.DisconnectTeamApp, withURLParam(request(f.member, "browser", nil), "id", id))
+	}
+	disconnect().Want(204)
+	connect("browser").Want(200).JSON(&init)
+	redirect, err = url.Parse(init.RedirectURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(false)
+	disconnect().Want(403)
+
+	connect("browser").Want(403)
+	if _, err = f.h.ConnectedApps.CompleteRemoteConnect(t.Context(), redirect.Query().Get("state"), "auth-code", ""); err == nil {
+		t.Fatal("revoked callback admitted")
+	}
+}

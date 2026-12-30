@@ -379,7 +379,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	}
 	admitted := func(context.Context) {}
 	if st.Scope == ScopeTeam && s.remote.teamGate != nil {
-		gateAdmitted, err := s.remote.teamGate(ctx, owner, app.Slug)
+		gateAdmitted, err := s.remote.teamGate(ctx, owner, actor, app.Slug)
 		if err != nil {
 			return result, err
 		}
