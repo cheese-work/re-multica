@@ -48,6 +48,7 @@ func newTwoFactorUser(t *testing.T, over ...testutil.Cols) (userID, email string
 	t.Helper()
 	email = "two-factor-" + uuid.NewString()[:8] + "@example.test"
 	userID = dbfx.User(t, "Two Factor Test", email, over...)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE recipient_id = $1 AND type = 'account_security'`, userID)
 	for _, table := range twoFactorTables {
 		dbfx.Cleanup(t, `DELETE FROM `+table+` WHERE user_id = $1`, userID)
 	}

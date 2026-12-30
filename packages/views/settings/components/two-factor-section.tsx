@@ -121,6 +121,7 @@ export function TwoFactorSection() {
   const userId = useAuthStore((s) => s.user?.id ?? "");
   const { data: status } = useQuery({ ...twoFactorStatusOptions(userId), enabled: !!userId });
   const passkeysHere = usePasskeysUsable();
+  const { t: tAuth } = useT("auth");
   const [dialog, setDialog] = useState<DialogState>({
     target: { kind: "setup_totp" },
     open: false,
@@ -213,6 +214,11 @@ export function TwoFactorSection() {
             ) : undefined
           }
         >
+          {status.passkey_replacement_host && (
+            <p className="text-body text-muted-foreground">
+              {tAuth(($) => $.two_factor.passkey_other_address, { host: status.passkey_replacement_host })}
+            </p>
+          )}
           <SettingsCard>
             {enabled ? (
               <>
