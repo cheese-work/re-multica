@@ -53,7 +53,8 @@ export function CliEnrollment({ workspaceId, requestId, userId }: Props) {
       <Card className="w-full min-w-0 max-w-md gap-5 px-6 text-center shadow-floating" aria-live="polite">
         <div className="mx-auto"><MulticaIcon size={36} /></div>
         <CardTitle className="text-title-lg">{t(($) => $.enroll_title)}</CardTitle>
-        {message ? <p role={error ? "alert" : "status"} className="text-body">{message}</p>
+        {error ? <p role="alert" className="text-body">{message}</p>
+          : message ? <p role="status" className="text-body">{message}</p>
           : !data ? <Loader2 className="mx-auto size-5 animate-spin motion-reduce:animate-none" />
           : <>
             <div className="flex flex-col gap-1 break-all">
