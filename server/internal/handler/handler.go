@@ -369,6 +369,7 @@ type Handler struct {
 	// ConnectedApps serves agents' app calls through the MCP gateway (MUL-8516).
 	// Wired together with Composio; nil when Composio is.
 	ConnectedApps *connectedapps.Service
+	GA4           *connectedapps.GA4
 	// ChannelSupervisor owns the per-installation supervisor goroutines
 	// that hold the §4.4 WS lease and drive each channel.Channel
 	// (MUL-3620 generalized the Feishu-only Hub into this channel-agnostic
