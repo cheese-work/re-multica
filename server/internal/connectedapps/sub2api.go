@@ -171,7 +171,8 @@ func describeBurnWindow(row Row, a sub2apiAccount, w *sub2apiWindow, observed *t
 			row["resets_at"] = reset.UTC().Format(time.RFC3339)
 		}
 	}
-	fresh := observed != nil && !observed.After(now) && now.Sub(*observed) <= sub2apiFreshness
+	// The upstream can record a sample while this query is in flight.
+	fresh := observed != nil && now.Sub(*observed) <= sub2apiFreshness
 	cutoff := now.Add(-7 * 24 * time.Hour)
 	if window == "5h" {
 		cutoff = now.Add(-5 * time.Hour)

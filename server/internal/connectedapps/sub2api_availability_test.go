@@ -109,6 +109,7 @@ func TestSub2APIBurnWindowReasons(t *testing.T) {
 		{"stale open window", `,"last_used_at":null`, stale, fmt.Sprintf(`{"utilization":5,"resets_at":%q}`, active), "stale_read", "passive", false},
 		{"failed read while idle", `,"last_used_at":null`, "", `null`, "read_failed", "passive", true},
 		{"fresh open window", "", fresh, fmt.Sprintf(`{"utilization":5,"resets_at":%q}`, active), "", "passive", false},
+		{"sample recorded during query", "", contractNow.Add(2 * time.Second).Format(time.RFC3339), fmt.Sprintf(`{"utilization":90,"resets_at":%q}`, active), "", "passive", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			get := func(_ context.Context, path string, query url.Values, out any) error {
