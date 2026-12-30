@@ -480,6 +480,10 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !validWorkspaceDoc(w, uuidToString(wsUUID), actorType, visibility, req.Title, folderUUID.Valid) {
+		return
+	}
+
 	doc, err := qtx.CreateDoc(ctx, db.CreateDocParams{
 		WorkspaceID: wsUUID,
 		FolderID:    folderUUID,
@@ -649,6 +653,10 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 	if writeIfFieldTooLong(w, fieldlimit.CheckDocContent(content, doc.Content)) {
 		return
 	}
+	if title != doc.Title && !validWorkspaceDoc(w, uuidToString(wsUUID), actorType, doc.Visibility, title, doc.FolderID.Valid) {
+		return
+	}
+
 	if req.Action == "edit" && title == doc.Title && content == doc.Content {
 		writeJSON(w, http.StatusOK, DocResponse{DocSummaryResponse: docToSummary(doc), Content: doc.Content})
 		return
