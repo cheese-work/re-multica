@@ -973,10 +973,30 @@ func TestPasskeyLimitAndRename(t *testing.T) {
 	}
 	wantTwoFactorError(t, beginPasskeyRegistration(t, userID, passkeyProof(t, userID, passkey)),
 		http.StatusConflict, passkeyLimitReachedCode)
-	// Passkeys of another relying party neither count nor show.
+	// Passkeys of another relying party never count as usable.
 	dbfx.Exec(t, `UPDATE user_passkey SET rp_id = 'old.example.test' WHERE user_id = $1 AND name = 'Filler'`, userID)
 	if status := twoFactorStatusOf(t, userID); len(status.Passkeys) != 1 {
 		t.Fatalf("passkeys listed = %d, want only the one for this relying party", len(status.Passkeys))
+	}
+	response := testutil.Call(t, testHandler.GetTwoFactorStatus, sessionRequest(userID, http.MethodGet, "/api/me/two-factor", nil)).Want(http.StatusOK).Map()
+	if got := response["passkey_replacement_host"]; got != testPasskeyRPID {
+		t.Fatalf("passkey replacement host = %v, want %s", got, testPasskeyRPID)
+	}
+	if got := passEmailFirstFactor(t, email).Want(http.StatusForbidden).Map()["passkey_replacement_host"]; got != testPasskeyRPID {
+		t.Fatalf("sign-in replacement host = %v, want %s", got, testPasskeyRPID)
+	}
+	addressRows := func() int {
+		return dbfx.Count(t, `SELECT count(*) FROM inbox_item
+			WHERE recipient_id = $1 AND type = 'account_security' AND title = 'Passkeys registered for another address'`, userID)
+	}
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE recipient_id = $1`, userID)
+	if n := addressRows(); n != 1 {
+		t.Fatalf("address notices = %d, want 1 across security and sign-in", n)
+	}
+	dbfx.Exec(t, `DELETE FROM inbox_item WHERE recipient_id = $1 AND title = 'Passkeys registered for another address'`, userID)
+	twoFactorStatusOf(t, userID)
+	if n := addressRows(); n != 0 {
+		t.Fatalf("deleted address notice returned: %d rows", n)
 	}
 	addPasskey(t, userID, passkeyProof(t, userID, passkey), "Tablet")
 }

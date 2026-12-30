@@ -153,7 +153,10 @@ access := taskRunAccessForRole(role)`,
 	// snapshot. The bound sets come from Go's policy, including after demotion.
 	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
 AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
-AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))
+WHERE m.user_id = sqlc.arg(user_id) AND m.role = ANY(sqlc.arg(workspace_grants)::text[])
+AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);
+'member', sqlc.arg(user_id), 'account_security', 'attention', sqlc.arg(title), sqlc.arg(body)`,
 	// This is the inbox recipient discriminator, which is separate from its grants.
 	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
 	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
