@@ -24,6 +24,7 @@ type Launchd struct {
 	Label, Plist  string // the job and the file it is loaded from
 	Health        string // the daemon's /health URL
 	Journal, Live string
+	ControlDir    string
 	Guard         string // if set, the only executable the job may guard with
 }
 
@@ -122,7 +123,7 @@ func (l Launchd) Drain(ctx context.Context, id string) error {
 	if err != nil || !loaded {
 		return fmt.Errorf("update: launchd job unavailable: %w", err)
 	}
-	if err := drainDaemon(ctx, l.Health, strconv.Itoa(pid), id); err != nil {
+	if err := drainDaemon(ctx, l.Health, strconv.Itoa(pid), id, l.ControlDir); err != nil {
 		return err
 	}
 	_, current, loaded, err := l.job(ctx)

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 func TestSystemdUnitKillModeProcessOnlyWhenOptedIn(t *testing.T) {
@@ -91,9 +93,17 @@ func TestDrainOptionsRefuseUnsafeSupervisorWithoutReleasing(t *testing.T) {
 }
 
 func TestRequestDaemonDrainSpeaksTheHealthProtocol(t *testing.T) {
+	const profile = "drain-protocol"
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	dir, err := cli.ProfileDir(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var token string
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/drain" {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/drain" || r.Header.Get("Authorization") != "Bearer "+token {
 			http.NotFound(w, r)
 			return
 		}
@@ -107,14 +117,19 @@ func TestRequestDaemonDrainSpeaksTheHealthProtocol(t *testing.T) {
 	}))
 	defer srv.Close()
 	var port int
-	if _, err := fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port); err != nil {
+	if _, err := fmt.Sscanf(srv.Listener.Addr().String(), "127.0.0.1:%d", &port); err != nil {
 		t.Fatal(err)
 	}
-	res, code, err := requestDaemonDrain(http.MethodPost, port, "")
+	token, err = controlauth.Write(dir, strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	res, code, err := requestDaemonDrain(profile, http.MethodPost, port, "")
 	if err != nil || code != http.StatusConflict || res.Status != "deferred" {
 		t.Fatalf("first = %+v %d %v", res, code, err)
 	}
-	res, code, err = requestDaemonDrain(http.MethodPost, port, "")
+	res, code, err = requestDaemonDrain(profile, http.MethodPost, port, "")
 	if err != nil || code != http.StatusOK || res != (daemon.DrainResult{Status: "draining", ActiveTasks: 2}) {
 		t.Fatalf("second = %+v %d %v", res, code, err)
 	}
