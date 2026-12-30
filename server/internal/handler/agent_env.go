@@ -68,9 +68,8 @@ func (h *Handler) agentEnvAccessFor(ctx context.Context, agent db.Agent, member 
 	if !access.CanReveal {
 		return access
 	}
-	var name string
+	var reveal agentEnvReveal
 	var createdAt pgtype.Timestamptz
-	var keys []byte
 	err := h.DB.QueryRow(ctx, `
 		SELECT COALESCE(u.name, ''), al.created_at, al.details->'revealed_keys'
 		FROM activity_log al
@@ -79,18 +78,13 @@ func (h *Handler) agentEnvAccessFor(ctx context.Context, agent db.Agent, member 
 		  AND al.action = $2 AND al.actor_type = 'member'
 		  AND al.details->>'agent_id' = $3
 		ORDER BY al.created_at DESC, al.id DESC LIMIT 1
-	`, agent.WorkspaceID, agentEnvActivityRevealed, uuidToString(agent.ID)).Scan(&name, &createdAt, &keys)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return access
-	}
-	if err != nil {
+	`, agent.WorkspaceID, agentEnvActivityRevealed, uuidToString(agent.ID)).Scan(&reveal.ActorName, &createdAt, &reveal.Keys)
+	if err == nil {
+		reveal.CreatedAt = timestampToString(createdAt)
+		access.LastReveal = &reveal
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-	reveal := &agentEnvReveal{ActorName: name, CreatedAt: timestampToString(createdAt)}
-	if json.Unmarshal(keys, &reveal.Keys) != nil {
-		return nil
-	}
-	access.LastReveal = reveal
 	return access
 }
 
@@ -156,8 +150,7 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 	return agent, member, true
 }
 
-// canManageAgentEnv is the pure half of the env authorization rule:
-// a role with workspace-wide agent secret access, or the agent's owner.
+// canManageAgentEnv grants workspace-wide or agent-owner secret access.
 //
 // The owner comparison deliberately runs against member.UserID rather
 // than requestUserID(r). agent.owner_id is nullable (migration 001) and
@@ -167,15 +160,10 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 // lookup succeeded, and the empty-owner guard below closes the case
 // from the other side as well.
 func canManageAgentEnv(agent db.Agent, member db.Member) bool {
-	if capability.Can(member.Role, capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}) {
-		return true
-	}
 	ownerID := uuidToString(agent.OwnerID)
-	return capability.Can(member.Role, capability.AgentSecretsReadOwn, capability.Resource{
-		Visible: true,
-		Listed:  true,
-		Owned:   ownerID != "" && ownerID == uuidToString(member.UserID),
-	})
+	resource := capability.Resource{Visible: true, Listed: true, Owned: ownerID != "" && ownerID == uuidToString(member.UserID)}
+	return capability.Can(member.Role, capability.AgentSecretsReadAny, resource) ||
+		capability.Can(member.Role, capability.AgentSecretsReadOwn, resource)
 }
 
 // GetAgentEnv returns the plaintext custom_env map for a single agent
