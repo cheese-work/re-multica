@@ -39,6 +39,8 @@ PAT를 저장소, 태스크, 댓글, 스크린샷, 로그에 넣지 마세요. �
 
 ## CLI와 PAT
 
+`multica login` 또는 `multica setup`으로 브라우저에서 로그인하면 `--remote`를 사용할 때도 워크스페이스 하나에만 유효한 토큰이 생성됩니다. 여러 곳에 속해 있다면 `--workspace-id <UUID>`를 추가하세요. 아직 없다면 먼저 브라우저에서 만드세요. `--token`은 입력한 토큰의 권한을 유지합니다.
+
 `multica login`을 실행하면 CLI가 브라우저에서 명시적인 승인 단계를 열고 루프백 콜백(기본값은 `localhost`, `127.0.0.1`, `[::1]`만 허용하며, RFC 1918 LAN IPv4 주소는 자체 호스팅 서버가 `ALLOW_PRIVATE_CLI_CALLBACK=true`를 설정한 경우에만 허용)으로 돌아온 뒤 90일 동안 유효한 PAT를 만들어 현재 profile의 설정 파일에 저장합니다.
 
 ```text
