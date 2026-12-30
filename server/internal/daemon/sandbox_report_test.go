@@ -29,13 +29,13 @@ func TestReadSandboxStateTracksWrapperConfiguration(t *testing.T) {
 		{"sandbox = [", ""},
 	} {
 		write(filepath.Join(root, "rc-run.toml"), test.config)
-		if got, plain := readSandboxState(shim, "codex"); got != test.want || plain {
+		if got, plain := inspectSandboxState(shim, "codex"); got != test.want || plain {
 			t.Errorf("config %q: got %q (plain=%t), want %q from wrapper", test.config, got, plain, test.want)
 		}
 	}
 	write(filepath.Join(root, "rc-run.toml"), "sandbox = \"on\"")
 	write(shim, "#!/bin/sh\nexec /usr/bin/codex \"$@\"\n")
-	if got, plain := readSandboxState(shim, "codex"); got != "" || !plain {
+	if got, plain := inspectSandboxState(shim, "codex"); got != "" || !plain {
 		t.Errorf("unrecognized launcher reported %q (plain=%t), want no sandbox state", got, plain)
 	}
 }
@@ -69,6 +69,7 @@ func TestSandboxReportAntigravityUsesAgyShim(t *testing.T) {
 }
 
 func TestSandboxReportHostMaintenance(t *testing.T) {
+	t.Setenv("MULTICA_SANDBOX_REQUIRED", "true")
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
@@ -109,6 +110,9 @@ func TestSandboxReportHostMaintenance(t *testing.T) {
 			}
 			client := &Client{sandboxReport: d.runtimeSandboxReport}
 			report := client.sandboxReports([]string{"claude-id"})["claude-id"]
+			if test.path == plain && (report == nil || !report.ClaimBlocked) {
+				t.Fatal("plain CLI must stay blocked when sandbox is required")
+			}
 			if report == nil || report.State != test.state || report.HostMaintenance != test.maintenance {
 				t.Fatalf("heartbeat sandbox report = %+v, want %s (maintenance=%t)", report, test.state, test.maintenance)
 			}
