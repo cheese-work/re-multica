@@ -261,7 +261,7 @@ func handOverChildEvents(ctx context.Context, tx pgx.Tx, q *db.Queries, parentID
 	if !ready {
 		return nil, created, q.FinishChildEvents(ctx, ids)
 	}
-	active, err := wakeupIssueActive(ctx, q, parent)
+	active, err := IssueAllowsWakeups(ctx, q, parent)
 	if err != nil {
 		return nil, created, err
 	}
@@ -558,7 +558,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE wakeup_id=$1 AND revision<>$2 AND processed_at IS NULL", w.ID, w.Revision); err != nil {
 		return err
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/capability"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -76,20 +78,9 @@ func (h *Handler) ApplyRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read repository proposal")
 		return
 	}
-	// Use the source-before-task lock order shared by proposal creation and deletion.
-	for _, lock := range []struct {
-		sql string
-		id  pgtype.UUID
-	}{
-		{`SELECT 1 FROM issue i JOIN comment c ON c.issue_id = i.id WHERE c.id = $1 FOR SHARE OF i, c`, proposal.SourceID},
-		{`SELECT 1 FROM chat_session WHERE id = (SELECT chat_session_id FROM agent_task_queue WHERE id = $1) FOR KEY SHARE`, proposal.TaskID},
-		{`SELECT 1 FROM agent_task_queue WHERE id = $1 FOR SHARE`, proposal.TaskID},
-		{`SELECT 1 FROM chat_message WHERE id = $1 FOR SHARE`, proposal.SourceID},
-	} {
-		if _, err := tx.Exec(ctx, lock.sql, lock.id); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to check proposal source")
-			return
-		}
+	if err := lockRepoAddSource(ctx, tx, proposal); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check proposal source")
+		return
 	}
 	task, ok := reviewRepoAddSource(w, r, q, tx, proposal, member, true, "repository proposal not found")
 	if !ok {
@@ -141,8 +132,14 @@ func (h *Handler) ApplyRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "repository proposal is no longer current")
 		return
 	}
+	var next repoAddContinuation
 	if err == nil {
-		err = queueRepoAddContinuation(ctx, q, receipt, task, stored[0])
+		next, err = queueRepoAddContinuation(ctx, q, receipt, task, stored[0])
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {
+		writeErrorCode(w, http.StatusConflict, "wakeup_capacity_exceeded", pgErr.Message+". Disable an existing wakeup and approve again.")
+		return
 	}
 	if err != nil || tx.Commit(ctx) != nil {
 		writeError(w, http.StatusInternalServerError, "failed to apply repository proposal")
@@ -150,5 +147,23 @@ func (h *Handler) ApplyRepoAddApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
 		map[string]any{"workspace": h.workspaceToResponse(updated.Workspace)})
-	writeRepoAddReceipt(w, receipt, stored[0], repoAddContinuation{State: "scheduled", WakeupID: uuidToString(receipt.ID)})
+	writeRepoAddReceipt(w, receipt, stored[0], next)
+}
+
+func lockRepoAddSource(ctx context.Context, tx pgx.Tx, proposal db.AgentConfigProposal) error {
+	// Use the source-before-task lock order shared by proposal creation and deletion.
+	for _, lock := range []struct {
+		sql string
+		id  pgtype.UUID
+	}{
+		{`SELECT 1 FROM issue i JOIN comment c ON c.issue_id = i.id WHERE c.id = $1 FOR SHARE OF i, c`, proposal.SourceID},
+		{`SELECT 1 FROM chat_session WHERE id = (SELECT chat_session_id FROM agent_task_queue WHERE id = $1) FOR KEY SHARE`, proposal.TaskID},
+		{`SELECT 1 FROM agent_task_queue WHERE id = $1 FOR SHARE`, proposal.TaskID},
+		{`SELECT 1 FROM chat_message WHERE id = $1 FOR SHARE`, proposal.SourceID},
+	} {
+		if _, err := tx.Exec(ctx, lock.sql, lock.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

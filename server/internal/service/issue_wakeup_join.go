@@ -417,7 +417,7 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	if err != nil {
 		return task.Context, err
 	}
-	active, err := wakeupIssueActive(ctx, q, issue)
+	active, err := IssueAllowsWakeups(ctx, q, issue)
 	if err != nil {
 		return task.Context, err
 	}

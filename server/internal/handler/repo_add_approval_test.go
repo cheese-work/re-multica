@@ -227,9 +227,15 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 	key, _ := enrollPasskey(t, owner, email)
 	outsider, _ := newTwoFactorUser(t)
 	for _, tc := range []struct {
-		mode, kind string
-	}{{"off", "comment"}, {"log", "chat_message"}} {
-		t.Run(tc.kind, func(t *testing.T) {
+		name, mode, kind, issueStatus string
+		full                          bool
+	}{
+		{"private_issue", "off", "comment", "in_progress", false},
+		{"owner_chat", "log", "chat_message", "", false},
+		{"done_issue", "log", "comment", "done", false},
+		{"full_issue", "off", "comment", "in_progress", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("MULTICA_CONFIG_WRITE_MODE", tc.mode)
 			workspace := dbfx.Workspace(t, "Source replay", "repo-continuation-"+uuid.NewString())
 			f := testutil.New(testPool, workspace, owner)
@@ -245,7 +251,7 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 				project := f.Project(t, "Private source", testutil.Cols{"visibility": "private"})
 				f.InsertNoID(t, "project_member", testutil.Cols{"project_id": project, "workspace_id": workspace,
 					"user_id": owner, "added_by": owner}, "project_id = $1 AND user_id = $2", project, owner)
-				issue = f.Issue(t, "Register a repository", testutil.Cols{"project_id": project, "status": "in_progress"})
+				issue = f.Issue(t, "Register a repository", testutil.Cols{"project_id": project, "status": tc.issueStatus})
 				sourceID = f.Comment(t, issue, "Please add the repository")
 				taskCols["issue_id"], taskCols["trigger_comment_id"] = issue, sourceID
 				f.Task(t, agent, taskCols)
@@ -284,8 +290,36 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 			var ceremony passkeyCeremony
 			call(testHandler.BeginRepoAddApproval, http.MethodPost, owner, id, nil).Want(http.StatusOK).JSON(&ceremony)
 			proof := map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
+			call(testHandler.DeclineRepoAddApproval, http.MethodPost, outsider, id, nil).Want(http.StatusNotFound)
 			call(testHandler.ApplyRepoAddApproval, http.MethodPost, outsider, id, proof).Want(http.StatusNotFound)
-			call(testHandler.ApplyRepoAddApproval, http.MethodPost, owner, id, proof).Want(http.StatusOK)
+			if tc.full {
+				_, err := testPool.Exec(t.Context(), `INSERT INTO issue_wakeup
+					(id, workspace_id, issue_id, agent_id, created_by, kind, mode, instruction, next_fire_at)
+					SELECT gen_random_uuid(), $1, $2, $3, $4, 'at', 'once', 'fixture', now() + interval '1 hour'
+					FROM generate_series(1, 32)`, workspace, issue, agent, owner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response := call(testHandler.ApplyRepoAddApproval, http.MethodPost, owner, id, proof).Want(http.StatusConflict).Map()
+				if response["code"] != "wakeup_capacity_exceeded" {
+					t.Fatalf("apply did not explain the capacity conflict: %+v", response)
+				}
+				current, err := testHandler.Queries.GetWorkspace(t.Context(), workspaceID)
+				if err != nil || string(current.Repos) != string(ws.Repos) {
+					t.Fatalf("apply at capacity changed repos: %s, err = %v", current.Repos, err)
+				}
+				call(testHandler.GetRepoAddReceipt, http.MethodGet, owner, id, nil).Want(http.StatusNotFound)
+				if _, err := testPool.Exec(t.Context(), `UPDATE issue_wakeup SET enabled = false WHERE id = (
+					SELECT id FROM issue_wakeup WHERE issue_id = $1 AND enabled ORDER BY id LIMIT 1)`, issue); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var immediate repoAddReceipt
+			call(testHandler.ApplyRepoAddApproval, http.MethodPost, owner, id, proof).Want(http.StatusOK).JSON(&immediate)
+			call(testHandler.DeclineRepoAddApproval, http.MethodPost, owner, id, nil).Want(http.StatusConflict)
+			if tc.issueStatus == "done" && (immediate.Continuation.State != "unavailable" || immediate.Continuation.WakeupID != "") {
+				t.Fatalf("apply on a done issue: %+v", immediate.Continuation)
+			}
 			t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "")
 			var receipt struct {
 				ID           string `json:"id"`
@@ -305,6 +339,16 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 				call(testHandler.GetRepoAddReceipt, http.MethodGet, owner, id, nil).Want(http.StatusOK).JSON(&receipt)
 			}
 			read()
+			if tc.issueStatus == "done" {
+				if receipt.Continuation.State != "unavailable" || receipt.Continuation.TaskID != "" {
+					t.Fatalf("readback on a done issue: %+v", receipt)
+				}
+				var wakeups int
+				if err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM issue_wakeup WHERE id = $1`, id).Scan(&wakeups); err != nil || wakeups != 0 {
+					t.Fatalf("done issue continuation should not reserve a wakeup: %d, err = %v", wakeups, err)
+				}
+				return
+			}
 			if receipt.ID != id || receipt.AppliedBy != owner || receipt.Continuation.State != "scheduled" {
 				t.Fatalf("receipt before dispatch: %+v", receipt)
 			}
@@ -331,6 +375,13 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 			if err != nil || continued.AgentID != parseUUID(agent) || continued.OriginatorUserID != parseUUID(owner) ||
 				uuidToString(continued.IssueID) != issue || uuidToString(continued.ChatSessionID) != chat {
 				t.Fatalf("wrong continued run: %+v, err = %v", continued, err)
+			}
+			if _, err := testPool.Exec(t.Context(), `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, task); err != nil {
+				t.Fatal(err)
+			}
+			read()
+			if receipt.ID != id || receipt.AppliedBy != owner || receipt.Continuation.State != "started" {
+				t.Fatalf("readback after source cancellation: %+v", receipt)
 			}
 			var count int
 			if err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1`, agent).Scan(&count); err != nil || count != 2 {

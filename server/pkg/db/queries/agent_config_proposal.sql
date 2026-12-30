@@ -20,3 +20,10 @@ SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
 WHERE id = $1 AND operation = 'workspace.repo.add.v1'
     AND status = 'pending' AND expires_at > clock_timestamp()
 RETURNING *;
+
+-- name: DeclineRepoAddApproval :execrows
+UPDATE agent_config_proposal
+SET status = 'declined'
+WHERE id = @id AND workspace_id = @workspace_id AND operation = 'workspace.repo.add.v1'
+    AND approval_generation = @approval_generation AND status = 'pending'
+    AND expires_at > clock_timestamp();
