@@ -281,10 +281,7 @@ export function ActiveTaskRow({
   const [cancelling, setCancelling] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const tone = STATUS_TONE[task.status];
-  const statusLabel = useStatusLabel(task.status);
-  const label = task.status === "queued" && task.provider_wait_reason
-    ? `${statusLabel} · ${task.provider_wait_reason}`
-    : statusLabel;
+  const label = useStatusLabel(task.status);
   const trigger = useTriggerText(task);
 
   // Running rows show a live-ticking elapsed timer (the ticking digits carry
@@ -361,7 +358,10 @@ export function ActiveTaskRow({
             <span className="sr-only">{label}</span>
           </>
         ) : (
-          <span className={`${tone} min-w-0 truncate`}>{label}</span>
+          <span className={`${tone} min-w-0 truncate`} title={task.provider_wait_reason}>
+            {label}
+            {task.status === "queued" && task.provider_wait_reason && ` · ${task.provider_wait_reason}`}
+          </span>
         )}
       </RowStatus>
       <RowActions>
