@@ -1324,7 +1324,7 @@
   "tokens": {
     "title": "API Token",
     "description": "个人访问 token 让 CLI 和外部集成可以代表你的账号进行身份验证。可通过 multica login --token 使用，或在调用 API 时作为 Bearer token 发送。",
-    "security_note": "Token 拥有你账号的完整访问权限，请像密码一样妥善保管。",
+    "security_note": "请像保管密码一样妥善保管 API Token。",
     "empty": "暂无 API token。",
     "load_failed": "无法加载 API token，请刷新页面重试。",
     "name_placeholder": "Token 名称（例如：我的 CLI）",
@@ -1364,7 +1364,25 @@
       "done": "完成"
     },
     "purpose": "用于 CLI 和 API 身份验证。",
-    "usage_help": "使用方法"
+    "usage_help": "使用方法",
+    "workspace_limit": {
+      "count_other": "{{count}} 个 API Token 未限制工作区",
+      "unlimited": "未限制工作区",
+      "single_workspace": "已限制到一个工作区",
+      "limit": "限制",
+      "limit_named": "限制 {{name}}",
+      "limit_all": "全部限制",
+      "undo": "撤销限制",
+      "undo_named": "撤销 {{name}} 的限制",
+      "undo_all": "撤销所有限制",
+      "limit_title": "限制 API Token 的访问范围？",
+      "undo_title": "撤销工作区限制？",
+      "confirm_limit_other": "{{count}} 个 API Token 将仅能在{{workspace}}中使用。",
+      "confirm_undo_other": "限制在{{workspace}}的 {{count}} 个 API Token 将恢复对你所有工作区的访问。",
+      "limited": "已限制 API Token 的访问范围",
+      "undone": "已撤销工作区限制",
+      "failed": "无法更新 API Token 的访问范围"
+    }
   },
   "workspace": {
     "section_general": "工作区信息",
@@ -2886,6 +2904,29 @@
       "skill_labels": "Skill 标签",
       "properties": "自定义属性"
     }
+  },
+  "workspace_stop": {
+    "title": "停止新的运行和连接器读取",
+    "off": "停止开关已关闭",
+    "on": "停止开关已开启",
+    "blocked": "新的运行和连接器读取已被阻止。已发送到运行环境的运行可以继续完成。",
+    "read_only": "只有工作区所有者和管理员可以更改停止开关。",
+    "turn_on": "开启停止开关",
+    "turn_off": "关闭停止开关",
+    "confirm_on": "{{workspace}} 中新的运行和连接器读取将被阻止。已发送到运行环境的运行可以继续完成。",
+    "confirm_off": "{{workspace}} 将重新允许新的运行和连接器读取。工作区的其他控制仍然有效。",
+    "passkey": "用通行密钥确认",
+    "verifying": "正在等待通行密钥确认...",
+    "loading": "正在检查停止开关状态...",
+    "offline": "当前处于离线状态。重新连接后即可刷新停止开关状态。",
+    "load_failed": "无法刷新停止开关状态。",
+    "save_failed": "无法确认更改。请刷新停止开关状态后重试。",
+    "passkey_required": "请先在账号设置中添加通行密钥，再更改停止开关。",
+    "passkey_unavailable": "请使用支持通行密钥的浏览器更改停止开关。",
+    "retry": "重试",
+    "refresh": "刷新状态",
+    "ending": "仍在结束中的运行",
+    "empty": "你可查看的运行中没有仍在结束的运行。"
   },
   "dispatch_pause": {
     "title": "暂停智能体运行",
