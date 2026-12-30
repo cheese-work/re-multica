@@ -100,6 +100,11 @@ func TestAutopilotFailureMonitor_PausesOffenderAndNotifiesCreator(t *testing.T) 
 	agentID := pickFixtureAgent(t)
 	offender := seedAutopilot(t, queries, "Failure monitor: offender", "member", parseUUID(testUserID), agentID)
 	innocent := seedAutopilot(t, queries, "Failure monitor: innocent", "member", parseUUID(testUserID), agentID)
+	if _, err := testPool.Exec(context.Background(),
+		`UPDATE autopilot SET description = $1, issue_title_template = $2 WHERE id = $3`,
+		"Fixture prompt", "Fixture issue template", offender.ID); err != nil {
+		t.Fatalf("seed autopilot setup: %v", err)
+	}
 
 	now := time.Now()
 	// 12 runs in window, 11 failed → 91.6% > 90% and ≥10 min runs.
@@ -132,6 +137,11 @@ func TestAutopilotFailureMonitor_PausesOffenderAndNotifiesCreator(t *testing.T) 
 	}
 	if got := updateEvents[0].Payload.(map[string]any)["reason"]; got != "auto_paused_high_failure_rate" {
 		t.Fatalf("expected reason auto_paused_high_failure_rate, got %v", got)
+	}
+
+	autopilotEvent := updateEvents[0].Payload.(map[string]any)["autopilot"].(map[string]any)
+	if autopilotEvent["description"] != nil || autopilotEvent["issue_title_template"] != nil {
+		t.Fatal("auto-pause event exposed autopilot setup")
 	}
 
 	if len(inboxEvents) != 1 {
