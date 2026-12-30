@@ -346,6 +346,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = $1
       AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $14::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (

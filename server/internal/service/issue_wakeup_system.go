@@ -980,7 +980,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		// The signal fires only once. A pause and a full WIP cap lift by
 		// themselves, so its inputs stay and a later pass asks again; the
 		// timeline says so once.
-		held := reason == dispatch.ReasonDispatchPaused || reason == dispatch.ReasonWIPFull
+		held := reason == dispatch.ReasonWorkspaceStopped || reason == dispatch.ReasonDispatchPaused || reason == dispatch.ReasonWIPFull
 		if held {
 			err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: heldNote(reason), Valid: true}})
 		} else {

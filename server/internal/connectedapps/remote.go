@@ -168,6 +168,20 @@ func newRemoteSupport(cfg Config, publicBase string) *remoteSupport {
 	// Connectors are remote apps whose server is this process.
 	connectors := map[string]*Connector{}
 	for _, c := range cfg.Connectors {
+		c.checkStop = func(ctx context.Context) error {
+			workspaceID, err := util.ParseUUID(c.WorkspaceID)
+			if err != nil {
+				return errors.New("connector workspace is unavailable")
+			}
+			state, err := cfg.Queries.GetWorkspaceStop(ctx, workspaceID)
+			if err != nil {
+				return errors.New("connector workspace is unavailable")
+			}
+			if state.Stopped {
+				return errConnectorStopped
+			}
+			return nil
+		}
 		endpoint := connectorEndpoint + c.Slug
 		connectors[endpoint] = &c
 		apps = append(apps[:len(apps):len(apps)], RemoteApp{Slug: c.Slug, Name: c.Name, Category: c.Category, Endpoint: endpoint, connector: &c})

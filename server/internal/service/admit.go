@@ -157,6 +157,9 @@ func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string
 	}
 	params := db.GetRunAdmissionFactsParams{IssueID: req.IssueID, AgentID: req.AgentID, HeadSha: req.HeadSHA, Instruction: req.Instruction}
 	row, err := q.GetRunAdmissionFacts(ctx, params)
+	if err == nil && row.Stopped {
+		return "", &RunNotAdmittedError{Reason: dispatch.ReasonWorkspaceStopped}
+	}
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
 		return "", nil
 	}
@@ -164,6 +167,9 @@ func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string
 		if err = q.LockRunAdmission(ctx, db.LockRunAdmissionParams{IssueID: req.IssueID, AgentID: req.AgentID}); err == nil {
 			row, err = q.GetRunAdmissionFacts(ctx, params)
 		}
+	}
+	if err == nil && row.Stopped {
+		return "", &RunNotAdmittedError{Reason: dispatch.ReasonWorkspaceStopped}
 	}
 	policy, perr := ParseDispatchPolicy(row.Settings)
 	if err = errors.Join(err, perr); err != nil {
@@ -292,6 +298,9 @@ func admitWorkspaceRun(ctx context.Context, q *db.Queries, workspaceID pgtype.UU
 	ws, err := q.GetWorkspace(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("run admission: %w", err)
+	}
+	if ws.Stopped {
+		return &RunNotAdmittedError{Reason: dispatch.ReasonWorkspaceStopped}
 	}
 	policy, err := ParseDispatchPolicy(ws.Settings)
 	if err != nil {

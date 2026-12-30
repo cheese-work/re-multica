@@ -29,6 +29,7 @@ type Connector struct {
 	WorkspaceID          string
 	BaseURL              string
 	RunReadable          bool
+	checkStop            func(context.Context) error
 	// Header carries Secret on every request.
 	Header, Secret string
 	Queries        []Query
@@ -45,6 +46,8 @@ func ConnectorsFromEnv(getenv func(string) string) []Connector {
 	}
 	return out
 }
+
+var errConnectorStopped = errors.New("connector reads are stopped in this workspace")
 
 var connectorBuilders = []func(func(string) string) (Connector, bool){Sub2APIConnector}
 
@@ -131,6 +134,11 @@ func (c *Connector) get(ctx context.Context, path string, query url.Values, out 
 // run executes a query and refuses a result that breaks its schema or carries
 // a credential.
 func (c *Connector) run(ctx context.Context, q Query, now time.Time) ([]Row, error) {
+	if c.checkStop != nil {
+		if err := c.checkStop(ctx); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := q.Run(ctx, c.get, now)
 	if err != nil {
 		return nil, err
@@ -309,6 +317,9 @@ func (s *Service) CollectConnectorMetrics(ctx context.Context) {
 func (s *Service) storePoints(ctx context.Context, c *Connector, q Query, workspace pgtype.UUID) error {
 	now, source := s.now(), c.Slug+"."+q.Name
 	rows, err := c.run(ctx, q, now)
+	if errors.Is(err, errConnectorStopped) {
+		return nil
+	}
 	if err != nil {
 		today := pgtype.Date{Time: now.In(ictZone), Valid: true}
 		return errors.Join(err, s.q.ClearMetricPoints(context.WithoutCancel(ctx), db.ClearMetricPointsParams{WorkspaceID: workspace, Source: source, At: today}))

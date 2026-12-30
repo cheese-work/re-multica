@@ -434,6 +434,7 @@ http	POST	/api/workspaces/{id}/setups	gated	ApplyWorkspaceSetup
 http	POST	/api/workspaces/{id}/setups/{setupID}/stage	gated	StageWorkspaceSetup
 http	POST	/api/workspaces/{id}/share-links	gated	CreateShareLink
 http	POST	/api/workspaces/{id}/slack/install/byo	gated	RegisterSlackBYO
+http	POST	/api/workspaces/{id}/stop/confirm	gated	ConfirmWorkspaceStop
 http	POST	/api/workspaces/{id}/storage-cleanup	gated	RunStorageCleanup
 http	POST	/api/workspaces/{id}/storage-cleanup/preview	non-config	PreviewStorageCleanup
 http	POST	/api/workspaces/{id}/telegram/install	gated	RegisterTelegramBot
