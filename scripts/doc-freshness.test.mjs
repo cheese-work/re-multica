@@ -83,3 +83,71 @@ test('source history flags changes but ignores unrelated commits', () => {
     assert.equal(fromDocs('doc-id').status, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('weekly check flags changed source receipts but ignores unrelated discussion', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'doc-freshness-'));
+  const page = '00000000-0000-4000-8000-000000000001';
+  const overview = '00000000-0000-4000-8000-000000000002';
+  const source = '00000000-0000-4000-8000-000000000003';
+  const anchor = '00000000-0000-4000-8000-000000000004';
+  const baseline = join(dir, 'baseline.json');
+  const fake = join(dir, 'cli.mjs');
+  try {
+    const sources = [
+      { type: 'doc', id: source, alias: 'capability', revision: 2 },
+      { type: 'issue', id: 'ZZ-1', alias: 'pixel-status', status: 'in_progress', descriptionRevision: 0 },
+      { type: 'releases', id: 'example/private-catalog', alias: 'candidate-build', prefix: '2.0-', assetSuffix: '.apk', assets: [10] },
+      { type: 'comments', id: 'ZZ-1', alias: 'pixel-proof', anchor, pattern: 'hosted run: (?:passed|failed)',
+        records: [{ id: anchor, revision: 1 }] },
+    ];
+    const pages = [
+      { id: page, title: 'Entrance', owner: 'Editor', checked: '2026-12-30', sources },
+      { id: overview, title: 'Build overview', owner: 'Editor', checked: '2026-12-30', sources: [sources[1], sources[3]] },
+    ];
+    writeFileSync(baseline, JSON.stringify({ pages }));
+    writeFileSync(fake, `#!/usr/bin/env node
+const [domain, command, action] = process.argv.slice(2);
+const change = process.env.FRESHNESS_TEST_CHANGE;
+const added = { id: '00000000-0000-4000-8000-000000000005', revision: 1 };
+if (change === 'missing' && action === '${source}') {
+  console.error('private-cli-diagnostics');
+  process.exit(1);
+}
+const apk = id => ({ id, name: 'fixture.apk', state: 'uploaded' });
+const response = domain === 'api' ? [
+  { tag_name: '2.0-rc01', assets: [apk(10)] },
+  { tag_name: '2.0-rc02', assets: change === 'candidate' ? [apk(11)] : [] },
+  { tag_name: '1.0-stable', assets: [apk(12)] },
+] : domain === 'doc' && command === 'list' ? { docs: [{ id: '${page}' }, { id: '${overview}' }] }
+  : domain === 'doc' && action === '${source}' ? { id: action, revision: change === 'doc' ? 3 : 2 }
+  : domain === 'doc' ? { id: action, title: 'Fixture', content: '## Nguồn\\nHuman-readable prose' }
+  : command === 'get' ? { identifier: action, status: change === 'status' ? 'done' : 'in_progress', description_revision: 0 }
+  : [
+    ...(change === 'missing-proof' ? [] : [{ id: '${anchor}', revision: 1, content: 'Temporary install passed.' }]),
+    { ...added, content: change === 'proof' ? 'hosted run: passed (private-proof-url)' : 'Lunch moved.' },
+  ];
+console.log(JSON.stringify(response));`);
+    execFileSync('chmod', ['+x', fake]);
+    const run = (change) => spawnSync(process.execPath, [script, '--docs', '--baseline', baseline], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, MULTICA_CLI_PATH: fake, MULTICA_GH_PATH: fake, FRESHNESS_TEST_CHANGE: change },
+    });
+    for (const [change, expected, flag] of [
+      ['unrelated', 0],
+      ['doc', 1, /Entrance \| capability \| source changed/],
+      ['status', 1, /Build overview \| pixel-status \| source changed/],
+      ['candidate', 1, /Entrance \| candidate-build \| source changed/],
+      ['proof', 1, /Build overview \| pixel-proof \| source changed/],
+      ['missing', 1, /Entrance \| capability \| source unavailable/],
+      ['missing-proof', 1, /Entrance \| pixel-proof \| source unavailable/],
+    ]) {
+      const result = run(change);
+      assert.equal(result.status, expected, change + '\n' + result.stdout + result.stderr);
+      if (flag) assert.match(result.stdout, flag);
+      if (change === 'proof' || change === 'status') assert.match(result.stdout, /FLAG Entrance/);
+      assert.doesNotMatch(result.stdout + result.stderr, /ZZ-1|private-/);
+    }
+    delete sources[0].revision;
+    writeFileSync(baseline, JSON.stringify({ pages }));
+    assert.match(run('unrelated').stdout, /Entrance \| capability \| malformed baseline/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
