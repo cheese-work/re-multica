@@ -155,6 +155,7 @@ services:
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
       GITHUB_API_HEADROOM_FLOOR: ${GITHUB_API_HEADROOM_FLOOR:-}
+      MULTICA_APP_SCOPE_ORG: ${MULTICA_APP_SCOPE_ORG:-}
       MULTICA_APP_SCOPE_SOURCE: ${MULTICA_APP_SCOPE_SOURCE:-}
       # Public URL the API is reachable at from the open internet, no
       # trailing slash. Used to mint absolute webhook URLs for autopilot

@@ -40,6 +40,8 @@ func TestReleaseCandidateGuardsMerge(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case "/repos/config-owner/policy/contents/guard.json":
 			fmt.Fprint(w, `{"version":1,"repository_allowlist":{"acme":["XY001-app"]}}`)
+		case appPath + "/actions/workflows/ci.yml/runs":
+			fmt.Fprint(w, `{"workflow_runs":[{"name":"CI main"},{"name":"CI 1.2.2-rc04","run_started_at":"2026-01-01T09:00:00Z","updated_at":"2026-01-01T09:09:00Z"}]}`)
 		case appPath + "/pulls/17":
 			fmt.Fprintf(w, `{"merged":true,"merged_at":%q,"merge_commit_sha":%q,"changed_files":1,"base":{"ref":"release/1.2.3"}}`, time.Now().Add(-2*time.Hour).Format(time.RFC3339), mergeSHA)
 		case appPath + "/pulls/17/files":
@@ -96,6 +98,11 @@ func TestReleaseCandidateGuardsMerge(t *testing.T) {
 	if count != 1 || !strings.Contains(report, "RC owed") || !strings.Contains(report, "#17") || !strings.Contains(report, "#18") || !strings.Contains(report, "holder") {
 		t.Fatalf("expected one RC debt report with merged and open work, got %d %q", count, report)
 	}
+	for _, want := range []string{"ETA", "9m0s", "RC holder", "release owner", "Blocked", "no RC tag contains"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("missing %q in %q", want, report)
+		}
+	}
 	tagged.Store(true)
 	replay("in_progress")
 	contains.Store(true)
@@ -106,5 +113,14 @@ func TestReleaseCandidateGuardsMerge(t *testing.T) {
 	testHandler.completeIssuesForSnapshotMerge(t.Context(), otherPR)
 	if status := issueStatusForTest(t, otherIssue); status != "merged" {
 		t.Fatalf("out-of-scope status = %s, want merged", status)
+	}
+}
+
+func TestReleaseCandidateETAUnavailable(t *testing.T) {
+	for _, err := range []error{nil, fmt.Errorf("Actions unavailable")} {
+		got := releaseCandidateETA(func(string, any) error { return err })
+		if !strings.Contains(got, "unknown") {
+			t.Fatalf("ETA without usable history = %q", got)
+		}
 	}
 }

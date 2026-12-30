@@ -24,13 +24,12 @@ import (
 
 var (
 	releaseCandidateBranch     = regexp.MustCompile(`^release/([0-9]+\.[0-9]+\.[0-9]+)$`)
-	releaseCandidateNumber     = regexp.MustCompile(`^(0[1-9]|[1-9][0-9]+)$`)
+	releaseCandidateName       = regexp.MustCompile(`^(CI |refs/tags/)[0-9]+\.[0-9]+\.[0-9]+-rc(0[1-9]|[1-9][0-9]+)$`)
 	releaseCandidateRepo       = regexp.MustCompile(`(?i)^[a-z]{2,3}[0-9]{3}`)
 	releaseCandidateNonProduct = regexp.MustCompile(`(?i)^(\.github|docs?|evidence|scripts|tests?|tools)/|(^|/)src/(test[^/]*|androidTest[^/]*)/|^[^/]+\.(md|mdx|rst|adoc)$`)
 )
 
-// checkReleaseCandidates guards linked app merges before any completion write.
-// Other open pull requests are included in the report and cannot hold an RC.
+// Open PRs are reported but never hold an RC.
 func (h *Handler) checkReleaseCandidates(ctx context.Context, issue db.Issue, target string) (string, error) {
 	org := strings.ToLower(strings.TrimSpace(os.Getenv(ciguard.AppScopeOrgEnv)))
 	if org == "" {
@@ -42,18 +41,17 @@ func (h *Handler) checkReleaseCandidates(ctx context.Context, issue db.Issue, ta
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	var approved []string
-	var reports []string
-	var refusedRepo string
+	var approved, reports []string
+	var rejection error
 	for _, pr := range prs {
 		if pr.State != "merged" || !strings.EqualFold(pr.RepoOwner, org) || !releaseCandidateRepo.MatchString(pr.RepoName) {
 			continue
 		}
 		repo := org + "/" + pr.RepoName
 		if approved == nil {
-			approved, err = h.releaseCandidateRepos(ctx, issue.WorkspaceID, org)
-			if err != nil {
-				report := "RC status unavailable. Retry once the app scope policy is readable."
+			approved = h.releaseCandidateRepos(ctx, issue.WorkspaceID, org)
+			if len(approved) == 0 {
+				report := "RC blocked by unreadable app scope policy. Holder · workspace admin. ETA unknown until access returns."
 				return report, releaseCandidateRejection(target, repo, report)
 			}
 		}
@@ -63,20 +61,16 @@ func (h *Handler) checkReleaseCandidates(ctx context.Context, issue db.Issue, ta
 		report, included, err := releaseCandidateReport(ctx, h.PRRefresh.Client(), pr.InstallationID, repo, pr.PrNumber, pr.ChecksRollupState.String)
 		if err != nil {
 			slog.Warn("release candidate status unavailable", "repo", repo, "pr", pr.PrNumber, "err", err)
-			report = fmt.Sprintf("%s#%d · RC status unavailable. Retry to read the milestone from GitHub.", repo, pr.PrNumber)
+			report = fmt.Sprintf("%s#%d · RC blocked by unavailable GitHub evidence. Holder · release owner. ETA unknown until retry.", repo, pr.PrNumber)
 		}
 		if report != "" {
 			reports = append(reports, report)
 		}
-		if !included && refusedRepo == "" {
-			refusedRepo = repo
+		if !included && rejection == nil {
+			rejection = releaseCandidateRejection(target, repo, report)
 		}
 	}
-	report := strings.Join(reports, "\n\n")
-	if refusedRepo != "" {
-		return report, releaseCandidateRejection(target, refusedRepo, report)
-	}
-	return report, nil
+	return strings.Join(reports, "\n\n"), rejection
 }
 
 func releaseCandidateRejection(target, repo, report string) *transitiongate.Rejection {
@@ -84,41 +78,41 @@ func releaseCandidateRejection(target, repo, report string) *transitiongate.Reje
 		Reason: report, Hint: "Retry the status change after a release candidate tag contains the merge commit."}
 }
 
-func (h *Handler) releaseCandidateRepos(ctx context.Context, workspaceID pgtype.UUID, org string) ([]string, error) {
+func (h *Handler) releaseCandidateRepos(ctx context.Context, workspaceID pgtype.UUID, org string) []string {
 	ws, err := h.Queries.GetWorkspace(ctx, workspaceID)
 	if err != nil || !githubFeaturesEnabled(ws) {
-		return nil, errors.New("workspace GitHub policy unavailable")
+		return nil
 	}
-	raw, status, reason := h.workspaceAppScopePolicy(ctx, ws)
-	if status != 0 {
-		return nil, errors.New(reason)
-	}
+	raw, _, _ := h.workspaceAppScopePolicy(ctx, ws)
 	var policy struct {
 		Version int                 `json:"version"`
 		Repos   map[string][]string `json:"repository_allowlist"`
 	}
-	if err := json.Unmarshal(raw, &policy); err != nil || policy.Version != 1 || len(policy.Repos[org]) == 0 {
-		return nil, errors.New("invalid app scope policy")
+	if json.Unmarshal(raw, &policy) != nil || policy.Version != 1 {
+		return nil
 	}
-	return policy.Repos[org], nil
+	return policy.Repos[org]
+}
+
+type milestonePR struct {
+	Number    int
+	State     string
+	Merged    bool
+	MergedAt  time.Time `json:"merged_at"`
+	SHA       string    `json:"merge_commit_sha"`
+	FileCount int       `json:"changed_files"`
+	Base      struct{ Ref string }
+	User      struct{ Login string }
+	Assignees []struct{ Login string }
 }
 
 func releaseCandidateReport(ctx context.Context, gh *ghsnapshot.Client, installation int64, repo string, number int32, checks string) (string, bool, error) {
-	if !gh.Enabled() || installation == 0 {
-		return "", false, errors.New("GitHub App read access is unavailable")
-	}
 	base := "/repos/" + repo
 	get := func(endpoint string, out any) error { return gh.GetFreshJSON(ctx, installation, base+endpoint, out) }
 	prPath := fmt.Sprintf("/pulls/%d", number)
-	var merged struct {
-		Merged    bool      `json:"merged"`
-		MergedAt  time.Time `json:"merged_at"`
-		SHA       string    `json:"merge_commit_sha"`
-		FileCount int       `json:"changed_files"`
-		Base      struct{ Ref string }
-	}
-	if err := get(prPath, &merged); err != nil {
-		return "", false, err
+	var merged milestonePR
+	if !gh.Enabled() || installation == 0 || get(prPath, &merged) != nil {
+		return "", false, errors.New("GitHub pull request unavailable")
 	}
 	version := releaseCandidateBranch.FindStringSubmatch(merged.Base.Ref)
 	if version == nil {
@@ -132,10 +126,7 @@ func releaseCandidateReport(ctx context.Context, gh *ghsnapshot.Client, installa
 			Name     string `json:"filename"`
 			Previous string `json:"previous_filename"`
 		}
-		if err := get(fmt.Sprintf("%s/files?per_page=100&page=%d", prPath, seen/100+1), &files); err != nil {
-			return "", false, err
-		}
-		if len(files) != min(100, merged.FileCount-seen) {
+		if get(fmt.Sprintf("%s/files?per_page=100&page=%d", prPath, seen/100+1), &files) != nil || len(files) != min(100, merged.FileCount-seen) {
 			return "", false, errors.New("incomplete pull request file list")
 		}
 		for _, f := range files {
@@ -149,35 +140,30 @@ func releaseCandidateReport(ctx context.Context, gh *ghsnapshot.Client, installa
 }
 
 func readReleaseCandidateMilestone(get func(string, any) error, repo, version, mergeSHA string, mergedAt time.Time, checks string) (string, bool, error) {
-	tagPrefix := "refs/tags/" + version + "-rc"
 	var refs []struct{ Ref string }
 	if err := get("/git/matching-refs/tags/"+version+"-rc", &refs); err != nil {
 		return "", false, err
 	}
 	var tags []string
 	for _, ref := range refs {
-		if suffix, matched := strings.CutPrefix(ref.Ref, tagPrefix); matched && releaseCandidateNumber.MatchString(suffix) {
+		if strings.HasPrefix(ref.Ref, "refs/tags/"+version+"-rc") && releaseCandidateName.MatchString(ref.Ref) {
 			tags = append(tags, ref.Ref)
 		}
 	}
-	slices.SortFunc(tags, func(a, b string) int {
-		return cmp.Or(len(b)-len(a), strings.Compare(b, a))
-	})
+	slices.SortFunc(tags, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(b, a)) })
 	covered := ""
 	for _, tag := range tags {
 		var cmp struct{ Status string }
 		if err := get("/compare/"+mergeSHA+"..."+url.PathEscape(tag), &cmp); err != nil {
 			return "", false, err
 		}
-		switch cmp.Status {
-		case "ahead", "identical":
+		if cmp.Status == "ahead" || cmp.Status == "identical" {
 			covered = strings.TrimPrefix(tag, "refs/tags/")
-		case "behind", "diverged":
-			continue
-		default:
+			break
+		}
+		if cmp.Status != "behind" && cmp.Status != "diverged" {
 			return "", false, errors.New("unknown comparison status")
 		}
-		break
 	}
 	state := "RC owed"
 	switch {
@@ -187,6 +173,9 @@ func readReleaseCandidateMilestone(get func(string, any) error, repo, version, m
 		state = "RC red (merged PR checks failed)"
 	case time.Since(mergedAt) < time.Hour:
 		state = "RC fresh (merge is less than one hour old)"
+	}
+	if covered == "" {
+		state += " · Blocked because no RC tag contains the merge · RC holder · release owner (build approval) · ETA " + releaseCandidateETA(get)
 	}
 	branch := "release/" + version
 	after := map[string]bool{}
@@ -199,8 +188,8 @@ func readReleaseCandidateMilestone(get func(string, any) error, repo, version, m
 				Commits []struct{ SHA string }
 			}
 			endpoint := "/compare/" + url.PathEscape(tags[0]) + "..." + url.PathEscape(branch)
-			if err := get(fmt.Sprintf("%s?per_page=100&page=%d", endpoint, page), &cmp); err != nil {
-				return "", false, err
+			if get(fmt.Sprintf("%s?per_page=100&page=%d", endpoint, page), &cmp) != nil || len(cmp.Commits) != min(100, cmp.Ahead-len(after)) {
+				return "", false, errors.New("incomplete release branch comparison")
 			}
 			for _, commit := range cmp.Commits {
 				after[commit.SHA] = true
@@ -208,21 +197,12 @@ func readReleaseCandidateMilestone(get func(string, any) error, repo, version, m
 			if len(after) >= cmp.Ahead {
 				break
 			}
-			if len(cmp.Commits) != 100 {
-				return "", false, errors.New("incomplete release branch comparison")
-			}
+
 		}
 	}
 	var merged, open []string
-	for page := 1; ; page++ {
-		var prs []struct {
-			Number    int
-			State     string
-			MergedAt  *time.Time `json:"merged_at"`
-			SHA       string     `json:"merge_commit_sha"`
-			User      struct{ Login string }
-			Assignees []struct{ Login string }
-		}
+	for page, more := 1, true; more; page++ {
+		var prs []milestonePR
 		endpoint := fmt.Sprintf("/pulls?state=all&base=%s&per_page=100&page=%d", url.QueryEscape(branch), page)
 		if err := get(endpoint, &prs); err != nil {
 			return "", false, err
@@ -230,22 +210,18 @@ func readReleaseCandidateMilestone(get func(string, any) error, repo, version, m
 		for _, pr := range prs {
 			ref := fmt.Sprintf("[#%d](https://github.com/%s/pull/%d)", pr.Number, repo, pr.Number)
 			switch {
-			case pr.MergedAt != nil && (len(tags) == 0 || after[pr.SHA]):
+			case !pr.MergedAt.IsZero() && (len(tags) == 0 || after[pr.SHA]):
 				merged = append(merged, ref)
 			case pr.State == "open":
 				var holders []string
 				for _, user := range pr.Assignees {
 					holders = append(holders, escapeMarkdownInline(user.Login))
 				}
-				if len(holders) == 0 {
-					holders = append(holders, "unassigned (author "+escapeMarkdownInline(pr.User.Login)+")")
-				}
-				open = append(open, ref+" · "+strings.Join(holders, ", "))
+				holder := cmp.Or(strings.Join(holders, ", "), "unassigned (author "+escapeMarkdownInline(pr.User.Login)+")")
+				open = append(open, ref+" · "+holder)
 			}
 		}
-		if len(prs) < 100 {
-			break
-		}
+		more = len(prs) == 100
 	}
 	report := fmt.Sprintf("%s `%s` · **%s**\n\nLatest RC · %s\n\nMerged since RC · %s\n\nOpen PRs · %s",
 		repo, branch, state, last, cmp.Or(strings.Join(merged, ", "), "none"), cmp.Or(strings.Join(open, " · "), "none"))
@@ -258,3 +234,21 @@ func (h *Handler) noteReleaseCandidate(ctx context.Context, issue db.Issue, repo
 }
 
 type releaseCandidatesContextKey struct{}
+
+func releaseCandidateETA(get func(string, any) error) string {
+	var history struct {
+		Runs []struct {
+			Name  string
+			Start time.Time `json:"run_started_at"`
+			End   time.Time `json:"updated_at"`
+		} `json:"workflow_runs"`
+	}
+	if get("/actions/workflows/ci.yml/runs?status=success&per_page=100", &history) == nil {
+		for _, run := range history.Runs {
+			if strings.HasPrefix(run.Name, "CI ") && releaseCandidateName.MatchString(run.Name) && !run.Start.IsZero() && run.End.After(run.Start) {
+				return run.End.Sub(run.Start).Round(time.Second).String() + " from build start (last successful RC build)"
+			}
+		}
+	}
+	return "unknown (no readable successful RC build history)"
+}
