@@ -106,6 +106,7 @@
     },
     "not_found_description": "Puede haberse eliminado o puede que no tengas acceso.",
     "back_to_list": "Todas las automatizaciones",
+    "prompt_redacted": "No tienes permiso para leer estas instrucciones.",
     "no_prompt": "Aún no hay ningún runbook.",
     "copy_link": "Copiar enlace",
     "link_copied": "Enlace copiado",

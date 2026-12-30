@@ -1,5 +1,33 @@
 {
   "sandbox": {
+    "daemon_sandbox": "샌드박스",
+    "daemon_maintenance": "샌드박스 외부 · SysAdminus",
+    "unknown_recovery": "최근 보고가 없습니다. 데몬 버전과 샌드박스 설정을 확인하세요.",
+    "paused_daemons": "{{count}}개 일시 중지됨",
+    "show_daemons": "{{name}}의 데몬 표시",
+    "close": "닫기",
+    "daemon_actions": "데몬 작업",
+    "offline_recovery": "데몬 프로세스와 네트워크 연결을 확인하세요.",
+    "daemon_taking_runs": "이 데몬은 새 실행을 받습니다.",
+    "daemon_pause_effect": "일시 중지하면 이 데몬이 새 실행을 받지 않습니다.",
+    "pause_daemon": "데몬 {{name}}을(를) 일시 중지할까요?",
+    "rename_daemon": "데몬 이름 변경",
+    "rename_daemon_description": "이 데몬과 해당 데몬의 모든 런타임에 사용됩니다.",
+    "daemon_renamed": "데몬 이름이 변경되었습니다",
+    "daemon_name_cleared": "데몬 이름이 지워졌습니다",
+    "daemon_rename_failed": "데몬 이름을 변경하지 못했습니다",
+    "edit_slots": "슬롯 편집",
+    "daemon_drain_effect": "드레인은 이 데몬을 일시 중지하고 실행을 백업으로 옮깁니다. 취소되는 실행은 없습니다.",
+    "daemon_drain_failed": "데몬을 드레인하지 못했습니다. 다시 시도하세요.",
+    "daemon_runs_failed": "이 데몬의 실행 목록을 불러오지 못했습니다.",
+    "daemon_runs": "이 데몬의 실행",
+    "daemon_slots_usage": "이 데몬에서 실행 중인 작업 {{active}} / {{max}}",
+    "daemon_slots_hint": "이 데몬의 모든 런타임에 적용됩니다({{min}}–{{max}}).",
+    "slots_wait": "데몬이 다시 연결되어 한도를 보고하면 슬롯을 저장할 수 있습니다.",
+    "select_daemon": "선택",
+    "offline_named": "오프라인 · {{names}}",
+    "setup_unconfirmed": "샌드박스 설정이 확인되지 않았습니다. 머신에서 rc-run을 확인하세요.",
+    "hermes_no_report": "Hermes는 샌드박스 상태를 보고하지 않습니다. 머신에서 확인하세요.",
     "on": "샌드박스 켜짐",
     "off": "샌드박스 꺼짐",
     "inside": "샌드박스 내부",
@@ -13,6 +41,7 @@
     "recovery": "새 실행을 일시 중지하고 이 머신의 rc-run.toml에 sandbox = \"on\"을 설정하세요."
   },
   "page": {
+    "add_machine": "머신 추가",
     "title": "런타임",
     "scope_mine": "내 것",
     "scope_all": "전체",
@@ -43,6 +72,10 @@
       "qoder_manage_hint": "연결됨 · 연결 관리"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "실행 중",
+      "queued": "대기 중",
+      "slots": "슬롯",
       "name": "이름",
       "harness": "CLI",
       "agents": "에이전트",
@@ -51,6 +84,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "데몬 {{count}}개",
         "title": "머신"
       },
       "cloud": {
@@ -451,6 +485,7 @@
     "backup_count": "+{{count}} 백업"
   },
   "profiles": {
+    "close": "닫기",
     "cta": "런타임 추가",
     "add_custom": "사용자 지정 런타임 추가",
     "this_machine": "이 기기",
@@ -460,7 +495,6 @@
     "dialog_description": "사용자 지정 런타임은 한 컴퓨터에만 속합니다.",
     "create_dialog_description": "이 사용자 지정 명령은 {{machine}}에서만 등록됩니다.",
     "learn_more": "설정 가이드 보기",
-    "close": "닫기",
     "add_new": "새 사용자 지정 런타임",
     "list_title": "기본 런타임",
     "custom_section_title": "사용자 지정 런타임({{count}})",

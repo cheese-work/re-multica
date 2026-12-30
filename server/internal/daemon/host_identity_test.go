@@ -3,6 +3,9 @@ package daemon
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -27,5 +30,35 @@ func TestRuntimeHostID(t *testing.T) {
 		if runtimeHostID(invalid, workspace) != "" {
 			t.Fatal("missing or unusable identity must be omitted")
 		}
+	}
+}
+
+func TestClientRegisterSendsHostID(t *testing.T) {
+	const machine = "a0f2b9bb-1e99-4dca-a21a-e79a40636746"
+	const workspace = "workspace-1"
+	previous := readMachineIDOnce
+	readMachineIDOnce = func() string { return machine }
+	t.Cleanup(func() { readMachineIDOnce = previous })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			HostID string `json:"host_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode registration: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if want := runtimeHostID(machine, workspace); body.HostID != want {
+			t.Errorf("registration host_id = %q, want %q", body.HostID, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"runtimes":[]}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL)
+	if _, err := client.Register(t.Context(), map[string]any{"workspace_id": workspace}); err != nil {
+		t.Fatal(err)
 	}
 }

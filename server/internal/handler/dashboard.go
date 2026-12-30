@@ -134,7 +134,6 @@ func parseSquadScopeParam(w http.ResponseWriter, r *http.Request) (string, pgtyp
 }
 
 type dashboardScope struct {
-	member           db.Member
 	projectID        pgtype.UUID
 	squadScope       string
 	squadID          pgtype.UUID
@@ -144,10 +143,6 @@ type dashboardScope struct {
 // resolveDashboardScope applies the viewer's project scope and the requested
 // filters. A hidden project returns the same empty rollup as a missing one.
 func (h *Handler) resolveDashboardScope(w http.ResponseWriter, r *http.Request, workspaceID string) (dashboardScope, bool) {
-	member, ok := h.workspaceMember(w, r, workspaceID)
-	if !ok {
-		return dashboardScope{}, false
-	}
 	projectID, ok := parseProjectIDParam(w, r)
 	if !ok {
 		return dashboardScope{}, false
@@ -164,18 +159,7 @@ func (h *Handler) resolveDashboardScope(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusOK, []struct{}{})
 		return dashboardScope{}, false
 	}
-	return dashboardScope{member, projectID, squadScope, squadID, hidden.Param()}, true
-}
-
-// resolveDashboardAgentScope also resolves which agent IDs must be folded.
-func (h *Handler) resolveDashboardAgentScope(w http.ResponseWriter, r *http.Request, workspaceID string) (dashboardScope, map[string]struct{}, bool) {
-	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
-	if !ok {
-		return dashboardScope{}, nil, false
-	}
-	member := scope.member
-	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
-	return scope, restricted, ok
+	return dashboardScope{projectID, squadScope, squadID, hidden.Param()}, true
 }
 
 // DashboardUsageDailyResponse is one (date, provider, model) bucket. Cost-side
@@ -208,6 +192,9 @@ type DashboardUsageDailyResponse struct {
 // sliced into calendar days under the viewer's tz.
 func (h *Handler) GetDashboardUsageDaily(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
+	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+		return
+	}
 	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
 		return
@@ -293,7 +280,15 @@ type DashboardUsageByAgentResponse struct {
 // task_usage_hourly with the viewer's tz applied to the `?days=` cutoff.
 func (h *Handler) GetDashboardUsageByAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	scope, restricted, ok := h.resolveDashboardAgentScope(w, r, workspaceID)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
 	if !ok {
 		return
 	}
@@ -419,7 +414,15 @@ type DashboardUsageBySquadResponse struct {
 // aggregates for the workspace, optionally scoped to a project and/or squad.
 func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	scope, restricted, ok := h.resolveDashboardAgentScope(w, r, workspaceID)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
 	if !ok {
 		return
 	}
@@ -513,7 +516,15 @@ type DashboardAgentRunTimeResponse struct {
 // finite duration.
 func (h *Handler) GetDashboardAgentRunTime(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	scope, restricted, ok := h.resolveDashboardAgentScope(w, r, workspaceID)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
 	if !ok {
 		return
 	}
@@ -596,7 +607,15 @@ type DashboardSquadRunTimeResponse struct {
 // and task counts for the workspace.
 func (h *Handler) GetDashboardSquadRunTime(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	scope, restricted, ok := h.resolveDashboardAgentScope(w, r, workspaceID)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
 	if !ok {
 		return
 	}
@@ -674,6 +693,9 @@ type DashboardRunTimeDailyResponse struct {
 // boundaries line up with the per-agent run-time card.
 func (h *Handler) GetDashboardRunTimeDaily(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
+	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+		return
+	}
 	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
 		return
@@ -726,6 +748,9 @@ type DashboardDeliveryDailyResponse struct {
 // the same cutoff; the qualifying run uses the Runs tile's exact N-day window.
 func (h *Handler) GetDashboardDeliveryDaily(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
+	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+		return
+	}
 	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
 		return
@@ -788,6 +813,9 @@ type DashboardFailureDailyResponse struct {
 // page's Errors trend and errors-by-class breakdown.
 func (h *Handler) GetDashboardFailuresDaily(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
+	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+		return
+	}
 	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
 	if !ok {
 		return
@@ -836,7 +864,15 @@ type DashboardFailureByAgentResponse struct {
 // Powers the Usage page's "top offenders" list.
 func (h *Handler) GetDashboardFailuresByAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	scope, restricted, ok := h.resolveDashboardAgentScope(w, r, workspaceID)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
 	if !ok {
 		return
 	}
@@ -887,7 +923,15 @@ type DashboardFailureBySquadResponse struct {
 // terminal-task counts for the Errors tab's Squad view.
 func (h *Handler) GetDashboardFailuresBySquad(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	scope, restricted, ok := h.resolveDashboardAgentScope(w, r, workspaceID)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	scope, ok := h.resolveDashboardScope(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
 	if !ok {
 		return
 	}

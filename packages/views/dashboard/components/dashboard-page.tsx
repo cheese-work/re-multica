@@ -285,27 +285,117 @@ export function DashboardPage() {
   const weekCount = Math.max(1, Math.ceil(days / 7));
   const chartFetchDays = weekCount * 7;
 
-  const queryScope = [projectId, viewTZ, historyLimit, squadFilterParam] as const;
-  const showSquadBreakdown = !!wsId && historyLimit !== undefined && squadFilterParam === null;
-
-  const dailyQuery = useQuery(dashboardUsageDailyOptions(wsId, chartFetchDays, ...queryScope));
-  const byAgentQuery = useQuery(dashboardUsageByAgentOptions(wsId, days, ...queryScope));
+  const dailyQuery = useQuery(
+    dashboardUsageDailyOptions(
+      wsId,
+      chartFetchDays,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
+  const byAgentQuery = useQuery(
+    dashboardUsageByAgentOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
   const bySquadQuery = useQuery({
-    ...dashboardUsageBySquadOptions(wsId, days, ...queryScope),
-    enabled: showSquadBreakdown,
+    ...dashboardUsageBySquadOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+    enabled:
+      !!wsId &&
+      historyLimit !== undefined &&
+      squadFilterParam === null,
   });
-  const runTimeQuery = useQuery(dashboardAgentRunTimeOptions(wsId, days, ...queryScope));
+  const runTimeQuery = useQuery(
+    dashboardAgentRunTimeOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
   const squadRunTimeQuery = useQuery({
-    ...dashboardSquadRunTimeOptions(wsId, days, ...queryScope),
-    enabled: showSquadBreakdown,
+    ...dashboardSquadRunTimeOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+    enabled:
+      !!wsId &&
+      historyLimit !== undefined &&
+      squadFilterParam === null,
   });
-  const runTimeDailyQuery = useQuery(dashboardRunTimeDailyOptions(wsId, chartFetchDays, ...queryScope));
-  const deliveryDailyQuery = useQuery(dashboardDeliveryDailyOptions(wsId, days, ...queryScope));
-  const failuresDailyQuery = useQuery(dashboardFailuresDailyOptions(wsId, chartFetchDays, ...queryScope));
-  const failuresByAgentQuery = useQuery(dashboardFailuresByAgentOptions(wsId, days, ...queryScope));
+  const runTimeDailyQuery = useQuery(
+    dashboardRunTimeDailyOptions(
+      wsId,
+      chartFetchDays,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
+  const deliveryDailyQuery = useQuery(
+    dashboardDeliveryDailyOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
+  const failuresDailyQuery = useQuery(
+    dashboardFailuresDailyOptions(
+      wsId,
+      chartFetchDays,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
+  const failuresByAgentQuery = useQuery(
+    dashboardFailuresByAgentOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
   const failuresBySquadQuery = useQuery({
-    ...dashboardFailuresBySquadOptions(wsId, days, ...queryScope),
-    enabled: showSquadBreakdown,
+    ...dashboardFailuresBySquadOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+    enabled:
+      !!wsId &&
+      historyLimit !== undefined &&
+      squadFilterParam === null,
   });
 
   const dailyUsage = dailyQuery.data ?? EMPTY_DAILY;

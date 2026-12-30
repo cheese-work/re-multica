@@ -1,4 +1,4 @@
-import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import type { AgentSkillRef, AgentTask, TimelineEntry } from "@multica/core/types";
 import { buildSteps, type TraceCallStep } from "../common/task-transcript/build-steps";
 import type { TimelineItem } from "../common/task-transcript";
 
@@ -102,6 +102,15 @@ export interface TimelineRow {
 export const slugOf = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/-multica(-\d+)?$/, "");
 
+/** The trace names skills by slug, so a shared slug cannot identify one assignment. */
+export function readableAssignedSkills(skills: readonly AgentSkillRef[], projection?: ReadonlyMap<string, string>): AgentSkillRef[] {
+  return skills.filter((skill) => {
+    if (skill.restricted || (projection && projection.get(skill.id) !== skill.name)) return false;
+    const slug = slugOf(skill.name);
+    return !!slug && !skills.some((other) => other !== skill && slugOf(other.name) === slug);
+  });
+}
+
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const WRITES = new Set(["write", "edit", "multiedit"]);
 
@@ -134,11 +143,20 @@ export interface TimelineRows {
   hidden: boolean;
 }
 
-/** One row per assigned skill and server, used or not, and per other one the runs used. */
+export interface TimelineAssignments {
+  skills: string[];
+  servers: string[];
+  /** When supplied, the run timeline also shows usage outside the current assignments. */
+  assignedSkillKeys?: ReadonlySet<string>;
+  /** Disabled assignments appear only when the run recorded usage. */
+  usedOnlySkillKeys?: ReadonlySet<string>;
+}
+
+/** Rows for readable assignments and eligible usage recorded in the runs. */
 export function timelineRows(
   segments: RunSegment[],
   itemsByRun: ReadonlyMap<string, TimelineItem[]>,
-  assigned: { skills: string[]; servers: string[] },
+  assigned: TimelineAssignments,
 ): TimelineRows {
   const rowsOf = (names: string[]) =>
     new Map(names.map((name): [string, TimelineRow] => [slugOf(name), { key: slugOf(name), name, bars: [] }]));
@@ -168,14 +186,20 @@ export function timelineRows(
       const end = inFlight ? segment.left + segment.width : at(startedMs + (step.durationMs ?? 0)) || start;
       const { skills: usedSkills, server } = callUses(step);
       const used = [
-        ...usedSkills.map((name) => add(skills, name, { start, width: end - start })),
+        ...usedSkills
+          .filter((name) => {
+            const key = slugOf(name);
+            return skills.has(key) || (assigned.assignedSkillKeys && !assigned.assignedSkillKeys.has(key));
+          })
+          .map((name) => add(skills, name, { start, width: end - start })),
         add(servers, server, { start, width: end - start }),
       ].filter((row) => row !== null);
       if (inFlight) current = used;
     }
   }
   for (const row of current) row.now = true;
-  return { skills: [...skills.values()], servers: [...servers.values()], current: current[0]?.name ?? null, hidden };
+  const skillRows = [...skills.values()].filter(({ key, bars }) => bars.length > 0 || !assigned.usedOnlySkillKeys?.has(key));
+  return { skills: skillRows, servers: [...servers.values()], current: current[0]?.name ?? null, hidden };
 }
 
 export interface HandoffNote {

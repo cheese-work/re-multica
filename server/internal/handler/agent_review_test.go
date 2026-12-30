@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -53,6 +54,8 @@ type fakeReviewGitHub struct {
 	labels       []string
 	files        []string
 	authors      []string
+	commits      []any
+	objects      map[string]any
 	failFiles    bool
 	moveHead     bool // the next PR read returns the head, later reads H2
 	labelLater   bool // the next PR read returns the labels, later reads add tier-2
@@ -114,7 +117,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 			labelsJSON = nil
 		}
 		write(w, map[string]any{"head": map[string]string{"sha": g.head}, "base": map[string]string{"sha": g.base},
-			"labels": labelsJSON, "commits": len(g.authors), "changed_files": len(g.files)})
+			"labels": labelsJSON, "commits": max(len(g.authors), len(g.commits)), "changed_files": len(g.files)})
 		if g.nullOnReread {
 			g.nullLabels = true
 		}
@@ -149,10 +152,22 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		for _, a := range g.authors {
 			out = append(out, map[string]any{"commit": map[string]any{"author": map[string]string{"name": a}}})
 		}
+		if g.commits != nil {
+			out = g.commits
+		}
 		if r.URL.Query().Get("page") != "1" {
 			out = out[:0]
 		}
 		write(w, out)
+	})
+	mux.HandleFunc("GET /repos/acme/{repo}/{tail...}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if object, ok := g.objects[r.PathValue("tail")]; ok {
+			write(w, object)
+			return
+		}
+		http.NotFound(w, r)
 	})
 	mux.HandleFunc("POST /repos/acme/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
@@ -645,13 +660,11 @@ func TestAgentReviewRetryAndCleanSession(t *testing.T) {
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by anthropic")
 	// Even a fresh session cannot approve the reviewer's own commit.
 	f.gh.set(func(g *fakeReviewGitHub) {
-		g.authors = []string{"Reviewer-" + strings.TrimPrefix(f.authorName, "Author-") + " (Multica)"}
+		g.authors = []string{"Display (Reviewer-" + strings.TrimPrefix(f.authorName, "Author-") + ") (Multica)"}
 	})
 	dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1`, f.prID)
 	testHandler.RetryAgentReviews(context.Background())
-	if f.gh.last(t).State == "success" {
-		t.Fatal("reviewer approved own commit")
-	}
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "authored")
 }
 
 // A rerun's enqueue flag is not proof that the provider started a clean session.
@@ -693,6 +706,106 @@ func TestAgentReviewCleanSessionUsesDaemonReceipt(t *testing.T) {
 				if count != 0 {
 					t.Fatal("rejected session stored a PASS")
 				}
+			}
+		})
+	}
+}
+
+func TestAgentReviewManagedAuthorName(t *testing.T) {
+	for _, tc := range []struct {
+		name, state        string
+		unknown, ambiguous bool
+	}{
+		{name: "unique decorated name", state: "success"},
+		{name: "unknown agent", state: "failure", unknown: true},
+		{name: "ambiguous even without another run", state: "failure", ambiguous: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixture(t, "codex")
+			name := f.authorName
+			if tc.unknown {
+				name = "Unknown-" + name
+			}
+			decorated := "Display (" + name + ")"
+			if tc.ambiguous {
+				dbfx.Agent(t, decorated, f.reviewerRuntime)
+			}
+			f.gh.set(func(g *fakeReviewGitHub) { g.authors = []string{decorated + " (Multica)"} })
+			f.recordPass(t, reviewHeadH, reviewBaseB)
+			if got := f.gh.last(t); got.State != tc.state {
+				t.Fatalf("status = %+v, want %s", got, tc.state)
+			}
+		})
+	}
+}
+
+func TestAgentReviewGitHubBaseMerge(t *testing.T) {
+	t.Setenv("GITHUB_APP_SLUG", "acme-app")
+	for _, tc := range []struct {
+		name, state                   string
+		edited, unrelated, unverified bool
+	}{
+		{name: "clean overlapping file", state: "success"},
+		{name: "edited work in merge", state: "failure", edited: true},
+		{name: "second parent outside base", state: "failure", unrelated: true},
+		{name: "unverified bot commit", state: "failure", unverified: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixture(t, "codex")
+			oid := func(c string) string { return strings.Repeat(c, 40) }
+			ancestor, baseParent, headParent := oid("3"), oid("4"), oid("5")
+			ancestorTree, baseTree, headTree, mergedTree := oid("6"), oid("7"), oid("8"), oid("9")
+			ancestorBlob, baseBlob, headBlob, mergedBlob := oid("a"), oid("b"), oid("c"), oid("d")
+			tree := func(sha, blob string) map[string]any {
+				return map[string]any{"sha": sha, "truncated": false, "tree": []any{
+					map[string]string{"path": "docs/guide.md", "mode": "100644", "type": "blob", "sha": blob},
+				}}
+			}
+			blob := func(sha, body string) map[string]any {
+				return map[string]any{"sha": sha, "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(body)), "size": len(body)}
+			}
+			common := "top\nkeep 1\nkeep 2\nbottom\n"
+			incoming := "top\nkeep 1\nkeep 2\nnew bottom\n"
+			head := "new top\nkeep 1\nkeep 2\nbottom\n"
+			merged := "new top\nkeep 1\nkeep 2\nnew bottom\n"
+			if tc.edited {
+				merged += "extra edit\n"
+			}
+			ancestorOnBase := baseParent
+			if tc.unrelated {
+				ancestorOnBase = ancestor
+			}
+			f.gh.set(func(g *fakeReviewGitHub) {
+				g.commits = []any{
+					map[string]any{"commit": map[string]any{"author": map[string]string{"name": f.authorName + " (Multica)"}}},
+					map[string]any{
+						"sha": reviewHeadH, "author": map[string]string{"login": "acme-app[bot]", "type": "Bot"},
+						"committer": map[string]string{"login": "web-flow"},
+						"parents":   []any{map[string]string{"sha": headParent}, map[string]string{"sha": baseParent}},
+						"commit": map[string]any{
+							"author": map[string]string{"name": "acme-app[bot]"}, "tree": map[string]string{"sha": mergedTree},
+							"verification": map[string]any{"verified": !tc.unverified},
+						},
+					},
+				}
+				g.objects = map[string]any{
+					"compare/" + baseParent + "..." + reviewBaseB: map[string]any{"merge_base_commit": map[string]string{"sha": ancestorOnBase}},
+					"compare/" + headParent + "..." + baseParent:  map[string]any{"merge_base_commit": map[string]any{"sha": ancestor, "commit": map[string]any{"tree": map[string]string{"sha": ancestorTree}}}},
+					"git/commits/" + headParent:                   map[string]any{"sha": headParent, "tree": map[string]string{"sha": headTree}},
+					"git/commits/" + baseParent:                   map[string]any{"sha": baseParent, "tree": map[string]string{"sha": baseTree}},
+					"git/trees/" + ancestorTree:                   tree(ancestorTree, ancestorBlob),
+					"git/trees/" + baseTree:                       tree(baseTree, baseBlob),
+					"git/trees/" + headTree:                       tree(headTree, headBlob),
+					"git/trees/" + mergedTree:                     tree(mergedTree, mergedBlob),
+					"git/blobs/" + ancestorBlob:                   blob(ancestorBlob, common),
+					"git/blobs/" + baseBlob:                       blob(baseBlob, incoming),
+					"git/blobs/" + headBlob:                       blob(headBlob, head),
+					"git/blobs/" + mergedBlob:                     blob(mergedBlob, merged),
+				}
+			})
+			f.recordPass(t, reviewHeadH, reviewBaseB)
+			if got := f.gh.last(t); got.State != tc.state {
+				t.Fatalf("status = %+v, want %s", got, tc.state)
 			}
 		})
 	}

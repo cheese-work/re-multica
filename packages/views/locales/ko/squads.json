@@ -135,6 +135,7 @@
     "more_members_other": "+{{count}}명 더 보기"
   },
   "instructions_tab": {
+    "redacted": "이 지침을 읽을 권한이 없습니다.",
     "description": "리더와 모든 에이전트 멤버는 이 스쿼드에 할당된 태스크를 처리할 때마다 이 지침을 읽습니다.",
     "unsaved_changes": "저장하지 않은 변경사항",
     "save_button": "저장",

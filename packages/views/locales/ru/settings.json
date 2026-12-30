@@ -1723,6 +1723,11 @@
     "scan_error_rate_limited": "Слишком много попыток. Подождите несколько минут и попробуйте снова.",
     "byo_failed_toast": "Не удалось подключить бота WeCom"
   },
+    "discord": {
+      "page_description": "Общайтесь с агентами в Discord или создавайте задачи через /issue.",
+      "section_title": "Discord",
+      "bot_token_label": "Токен бота"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Общайтесь с агентами в Telegram или создавайте задачи через /issue.",

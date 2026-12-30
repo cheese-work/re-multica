@@ -12,13 +12,19 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // RecoverFinishedIssue extends the existing stopped-issue check at completion.
 // Its receipts live on the source and recovery runs; retries inherit context.
 // The workspace's existing opt-in remains the kill switch.
 func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.AgentTaskQueue) error {
-	if !task.IssueID.Valid || task.Status != "completed" || s.Tasks.TxStarter == nil {
+	if !task.IssueID.Valid || (task.Status != "completed" && task.Status != "failed") || s.Tasks.TxStarter == nil {
+		return nil
+	}
+	// A provider refusal or unsafe process state still needs operator action.
+	switch taskfailure.Reason(task.FailureReason.String) {
+	case taskfailure.ReasonAgentProviderContentFilter, taskfailure.ReasonProcessCleanupUnconfirmed, taskfailure.ReasonProcessCleanupBlocked:
 		return nil
 	}
 	q := s.Tasks.Queries
@@ -63,14 +69,29 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	if current.AssigneeID != issue.AssigneeID || current.AssigneeType != issue.AssigneeType {
 		return nil
 	}
-	// Match the sweep: review and blocked states may be intentional human waits.
-	if current.Status != "in_progress" || current.TriageState.Valid {
+	// Todo requires a work run by the current agent. A comment alone
+	// does not start work, even if the original comment was deleted.
+	todoAfterRun := current.Status == "todo" && target.Type == "agent" && target.Agent.ID == task.AgentID
+	if (current.Status != "in_progress" && !todoAfterRun) || current.TriageState.Valid {
 		return nil
 	}
 	var eligible bool
 	// The last finished run owns recovery, even when runs finish out of creation order.
 	// A recovery must never recover itself.
-	err = tx.QueryRow(ctx, "SELECT id=$2 AND status='completed' AND NOT COALESCE(starts_with(handoff_note, 'Stopped-issue check:'),false) AND NOT (COALESCE(context,'{}'::jsonb) ?| ARRAY['stopped_issue_recovered','stopped_issue_recovery']) FROM agent_task_queue WHERE issue_id=$1 ORDER BY completed_at DESC NULLS LAST,id DESC LIMIT 1", issue.ID, task.ID).Scan(&eligible)
+	err = tx.QueryRow(ctx, `
+		SELECT id=$2 AND status IN ('completed','failed')
+		  AND NOT COALESCE(starts_with(handoff_note, $3),false)
+		  AND NOT (COALESCE(context,'{}'::jsonb) ?| ARRAY['stopped_issue_recovered','stopped_issue_recovery'])
+		  AND (NOT $4::boolean
+		    OR (trigger_comment_id IS NULL AND trigger_evidence_kind IS DISTINCT FROM 'comment')
+		    OR EXISTS (
+		      SELECT 1 FROM agent_task_queue prior
+		      WHERE prior.issue_id=source.issue_id AND prior.agent_id=source.agent_id
+		        AND prior.status IN ('completed','failed')
+		        AND prior.trigger_comment_id IS NULL AND prior.trigger_evidence_kind IS DISTINCT FROM 'comment'
+		    ))
+		FROM agent_task_queue source WHERE issue_id=$1
+		ORDER BY completed_at DESC NULLS LAST,id DESC LIMIT 1`, issue.ID, task.ID, stoppedIssueNotePrefix, todoAfterRun).Scan(&eligible)
 	if err != nil || !eligible {
 		return err
 	}
@@ -84,7 +105,7 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 		return err
 	}
 	tasks := s.Tasks.ForIssueHandoffTransaction(tx)
-	note := fmt.Sprintf("%s run %s finished with no next step. Continue using the current workflow, or record the durable wait that prevents progress.", stoppedIssueNotePrefix, util.UUIDToString(task.ID))
+	note := fmt.Sprintf("%s run %s ended with status %s and no next step. Continue using the current workflow, or record the durable wait that prevents progress.", stoppedIssueNotePrefix, util.UUIDToString(task.ID), task.Status)
 	var next db.AgentTaskQueue
 	if target.Type == "squad" {
 		next, err = tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, current, target.Agent.ID, target.SquadID, note, pgtype.UUID{})

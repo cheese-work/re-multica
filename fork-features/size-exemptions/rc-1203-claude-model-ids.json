@@ -1,4 +1,0 @@
-{
-  "lines": 6,
-  "repayment": "RC-1203: Remove the two-model exception once the Claude runtime model list reliably includes both supported 5.6 IDs and their 1m variants, or repay through equivalent production deletions."
-}

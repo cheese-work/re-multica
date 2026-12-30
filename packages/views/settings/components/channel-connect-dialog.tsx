@@ -169,6 +169,7 @@ function ChannelConnectSteps({
             >
               <Label>{t(($) => $.channels.platform_label)}</Label>
               {CHANNEL_INTEGRATIONS.filter((id) => {
+                if (id === "discord") return available(id);
                 if (id === "wecom") return available(id) || (isAdmin && queries.wecom.isError);
                 return queries[id].data?.configured || isAdmin;
               })
@@ -372,7 +373,9 @@ function ChannelCredentials({
           : [
               {
                 key: "token",
-                label: t(($) => $.telegram.bot_token_label),
+                label: channel === "discord"
+                  ? t(($) => $.discord.bot_token_label)
+                  : t(($) => $.telegram.bot_token_label),
                 secret: true,
               },
             ];
@@ -404,9 +407,9 @@ function ChannelCredentials({
                   secret: v.secret,
                   bot_name: v.botName || undefined,
                 })
-              : await api.registerTelegramBot(wsId, agentId, {
-                  bot_token: v.token,
-                });
+              : channel === "discord"
+                ? await api.registerDiscordBot(wsId, agentId, { bot_token: v.token })
+                : await api.registerTelegramBot(wsId, agentId, { bot_token: v.token });
       if (!installation.id || installation.status !== "active")
         throw new Error(t(($) => $.channels.connect_failed));
       await qc.invalidateQueries({

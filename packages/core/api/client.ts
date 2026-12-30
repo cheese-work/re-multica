@@ -317,6 +317,10 @@ import type {
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
+  DiscordInstallation,
+  ListDiscordInstallationsResponse,
+  RegisterDiscordRequest,
+  RedeemDiscordBindingTokenResponse,
   Squad,
   SquadExportPreview,
   ExportSquadRequest,
@@ -585,6 +589,12 @@ import {
   TelegramInstallationSchema,
   ListTelegramInstallationsResponseSchema,
   RedeemTelegramBindingTokenResponseSchema,
+  DiscordInstallationSchema,
+  ListDiscordInstallationsResponseSchema,
+  RedeemDiscordBindingTokenResponseSchema,
+  EMPTY_DISCORD_INSTALLATION,
+  EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE,
+  EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE,
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
@@ -4072,6 +4082,7 @@ export class ApiClient {
     path: string,
     params: DashboardRequestParams,
     schema: ZodType,
+    endpoint: string,
   ): Promise<T[]> {
     const search = new URLSearchParams();
     if (params.days) search.set("days", String(params.days));
@@ -4085,7 +4096,7 @@ export class ApiClient {
       parseDashboardHistoryLimit(res.headers.get(DASHBOARD_HISTORY_LIMIT_HEADER)),
     );
     const raw: unknown = await res.json();
-    return parseWithFallback<T[]>(raw, schema, [], { endpoint: `GET ${path}` });
+    return parseWithFallback<T[]>(raw, schema, [], { endpoint });
   }
 
   async getDashboardUsageDaily(params: DashboardRequestParams): Promise<DashboardUsageDaily[]> {
@@ -4093,6 +4104,7 @@ export class ApiClient {
       "/api/dashboard/usage/daily",
       params,
       DashboardUsageDailyListSchema,
+      "GET /api/dashboard/usage/daily",
     );
   }
 
@@ -4101,6 +4113,7 @@ export class ApiClient {
       "/api/dashboard/usage/by-agent",
       params,
       DashboardUsageByAgentListSchema,
+      "GET /api/dashboard/usage/by-agent",
     );
   }
 
@@ -4109,6 +4122,7 @@ export class ApiClient {
       "/api/dashboard/agent-runtime",
       params,
       DashboardAgentRunTimeListSchema,
+      "GET /api/dashboard/agent-runtime",
     );
   }
 
@@ -4117,6 +4131,7 @@ export class ApiClient {
       "/api/dashboard/runtime/daily",
       params,
       DashboardRunTimeDailyListSchema,
+      "GET /api/dashboard/runtime/daily",
     );
   }
 
@@ -4125,6 +4140,7 @@ export class ApiClient {
       "/api/dashboard/delivery/daily",
       params,
       DashboardDeliveryDailyListSchema,
+      "GET /api/dashboard/delivery/daily",
     );
   }
 
@@ -4133,6 +4149,7 @@ export class ApiClient {
       "/api/dashboard/failures/daily",
       params,
       DashboardFailureDailyListSchema,
+      "GET /api/dashboard/failures/daily",
     );
   }
 
@@ -4141,6 +4158,7 @@ export class ApiClient {
       "/api/dashboard/failures/by-agent",
       params,
       DashboardFailureByAgentListSchema,
+      "GET /api/dashboard/failures/by-agent",
     );
   }
 
@@ -4149,6 +4167,7 @@ export class ApiClient {
       "/api/dashboard/usage/by-squad",
       params,
       DashboardUsageBySquadListSchema,
+      "GET /api/dashboard/usage/by-squad",
     );
   }
 
@@ -4157,6 +4176,7 @@ export class ApiClient {
       "/api/dashboard/squad-runtime",
       params,
       DashboardSquadRunTimeListSchema,
+      "GET /api/dashboard/squad-runtime",
     );
   }
 
@@ -4165,6 +4185,7 @@ export class ApiClient {
       "/api/dashboard/failures/by-squad",
       params,
       DashboardFailureBySquadListSchema,
+      "GET /api/dashboard/failures/by-squad",
     );
   }
 
@@ -8049,6 +8070,55 @@ export class ApiClient {
       RedeemTelegramBindingTokenResponseSchema,
       EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
       { endpoint: "POST /api/telegram/binding/redeem" },
+    );
+  }
+
+  async listDiscordInstallations(
+    workspaceId: string,
+  ): Promise<ListDiscordInstallationsResponse> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/discord/installations`);
+    return parseWithFallback(
+      raw,
+      ListDiscordInstallationsResponseSchema,
+      EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE,
+      { endpoint: "GET /api/workspaces/:id/discord/installations" },
+    );
+  }
+
+  async registerDiscordBot(
+    workspaceId: string,
+    agentId: string,
+    body: RegisterDiscordRequest,
+  ): Promise<DiscordInstallation> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/discord/install?${search.toString()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+    return parseWithFallback(raw, DiscordInstallationSchema, EMPTY_DISCORD_INSTALLATION, {
+      endpoint: "POST /api/workspaces/:id/discord/install",
+    });
+  }
+
+  async deleteDiscordInstallation(workspaceId: string, installationId: string): Promise<void> {
+    await this.fetch(`/api/workspaces/${workspaceId}/discord/installations/${installationId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async redeemDiscordBindingToken(token: string): Promise<RedeemDiscordBindingTokenResponse> {
+    const raw = await this.fetch<unknown>(`/api/discord/binding/redeem`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    return parseWithFallback(
+      raw,
+      RedeemDiscordBindingTokenResponseSchema,
+      EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE,
+      { endpoint: "POST /api/discord/binding/redeem" },
     );
   }
 }

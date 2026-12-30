@@ -11,10 +11,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const appendApprovedWorkspaceRepo = `-- name: AppendApprovedWorkspaceRepo :one
+UPDATE workspace
+SET repos = repos || $1::jsonb, updated_at = clock_timestamp()
+WHERE id = $2 AND repos = $3::jsonb
+RETURNING workspace.id, workspace.name, workspace.slug, workspace.description, workspace.settings, workspace.created_at, workspace.updated_at, workspace.context, workspace.repos, workspace.issue_prefix, workspace.issue_counter, workspace.avatar_url, workspace.attribution_fail_closed, workspace.deletion_pending_at, workspace.stopped, workspace.stop_revision,
+    (repos = $3::jsonb || $1::jsonb)::bool AS verified
+`
+
+type AppendApprovedWorkspaceRepoParams struct {
+	Change      []byte      `json:"change"`
+	ID          pgtype.UUID `json:"id"`
+	BeforeRepos []byte      `json:"before_repos"`
+}
+
+type AppendApprovedWorkspaceRepoRow struct {
+	Workspace Workspace `json:"workspace"`
+	Verified  bool      `json:"verified"`
+}
+
+func (q *Queries) AppendApprovedWorkspaceRepo(ctx context.Context, arg AppendApprovedWorkspaceRepoParams) (AppendApprovedWorkspaceRepoRow, error) {
+	row := q.db.QueryRow(ctx, appendApprovedWorkspaceRepo, arg.Change, arg.ID, arg.BeforeRepos)
+	var i AppendApprovedWorkspaceRepoRow
+	err := row.Scan(
+		&i.Workspace.ID,
+		&i.Workspace.Name,
+		&i.Workspace.Slug,
+		&i.Workspace.Description,
+		&i.Workspace.Settings,
+		&i.Workspace.CreatedAt,
+		&i.Workspace.UpdatedAt,
+		&i.Workspace.Context,
+		&i.Workspace.Repos,
+		&i.Workspace.IssuePrefix,
+		&i.Workspace.IssueCounter,
+		&i.Workspace.AvatarUrl,
+		&i.Workspace.AttributionFailClosed,
+		&i.Workspace.DeletionPendingAt,
+		&i.Workspace.Stopped,
+		&i.Workspace.StopRevision,
+		&i.Verified,
+	)
+	return i, err
+}
+
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspace (name, slug, description, context, issue_prefix)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
+RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at, stopped, stop_revision
 `
 
 type CreateWorkspaceParams struct {
@@ -49,6 +93,8 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
 		&i.DeletionPendingAt,
+		&i.Stopped,
+		&i.StopRevision,
 	)
 	return i, err
 }
@@ -263,7 +309,7 @@ func (q *Queries) GetDaemonWorkspace(ctx context.Context, id pgtype.UUID) (GetDa
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at FROM workspace
+SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at, stopped, stop_revision FROM workspace
 WHERE id = $1
 `
 
@@ -285,6 +331,8 @@ func (q *Queries) GetWorkspace(ctx context.Context, id pgtype.UUID) (Workspace, 
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
 		&i.DeletionPendingAt,
+		&i.Stopped,
+		&i.StopRevision,
 	)
 	return i, err
 }
@@ -304,7 +352,7 @@ func (q *Queries) GetWorkspaceAttributionFailClosed(ctx context.Context, id pgty
 }
 
 const getWorkspaceBySlug = `-- name: GetWorkspaceBySlug :one
-SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at FROM workspace
+SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at, stopped, stop_revision FROM workspace
 WHERE slug = $1
 `
 
@@ -326,6 +374,8 @@ func (q *Queries) GetWorkspaceBySlug(ctx context.Context, slug string) (Workspac
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
 		&i.DeletionPendingAt,
+		&i.Stopped,
+		&i.StopRevision,
 	)
 	return i, err
 }
@@ -566,6 +616,34 @@ func (q *Queries) LockWorkspaceForDelete(ctx context.Context, id pgtype.UUID) (p
 	return id_2, err
 }
 
+const lockWorkspaceForRepoApproval = `-- name: LockWorkspaceForRepoApproval :one
+SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at, stopped, stop_revision FROM workspace WHERE id = $1 AND deletion_pending_at IS NULL FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockWorkspaceForRepoApproval(ctx context.Context, id pgtype.UUID) (Workspace, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceForRepoApproval, id)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.Settings,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Context,
+		&i.Repos,
+		&i.IssuePrefix,
+		&i.IssueCounter,
+		&i.AvatarUrl,
+		&i.AttributionFailClosed,
+		&i.DeletionPendingAt,
+		&i.Stopped,
+		&i.StopRevision,
+	)
+	return i, err
+}
+
 const setWorkspacePinned = `-- name: SetWorkspacePinned :one
 UPDATE member
 SET pinned_at = CASE WHEN $1::bool THEN COALESCE(pinned_at, now()) ELSE NULL END
@@ -607,7 +685,7 @@ UPDATE workspace SET
     avatar_url = COALESCE($10, avatar_url),
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
+RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at, stopped, stop_revision
 `
 
 type UpdateWorkspaceParams struct {
@@ -652,6 +730,8 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
 		&i.DeletionPendingAt,
+		&i.Stopped,
+		&i.StopRevision,
 	)
 	return i, err
 }

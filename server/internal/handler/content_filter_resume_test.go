@@ -26,6 +26,10 @@ func TestContentFilterResume(t *testing.T) {
 		resumable         bool
 	}{
 		{"legacy", "api_invalid_request", filtered, true},
+		{"cyber legacy", "agent_error.unknown", `HTTP 200 {"error":{"code":"cyber_policy"}}`, false},
+		{"cyber normalized", "agent_error.provider_content_filter", "code: cyber_policy", false},
+		{"cyber text", "agent_error.provider_network", "This content was flagged for possible cybersecurity risk", false},
+		{"different code", "agent_error.provider_network", "code: cyber_policy_unavailable", true},
 		{"normalized", "agent_error.provider_content_filter", filtered, true},
 		{"parenthesized", "api_invalid_request", "HTTP 400 invalid_request_error (reason: content_filter)", true},
 		{"longer value", "api_invalid_request", `HTTP 400 {"type":"invalid_request_error","reason":"content_filter service unavailable"}`, false},
@@ -94,5 +98,20 @@ func TestContentFilterLegacy400Report(t *testing.T) {
 	claimed := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
 	if claimed.PriorSessionID != "prior" {
 		t.Fatalf("manual rerun session=%q, want prior", claimed.PriorSessionID)
+	}
+}
+
+func TestContentFilterRejectsLegacyPinnedChat(t *testing.T) {
+	ctx := t.Context()
+	agentID, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "legacy pinned chat")
+	dbfx.Exec(t, "UPDATE chat_session SET session_id='refused', runtime_id=$2 WHERE id=$1", sessionID, runtimeID)
+	dbfx.Task(t, agentID, testutil.Cols{
+		"chat_session_id": sessionID, "runtime_id": runtimeID, "status": "failed", "session_id": "refused",
+		"failure_reason": "agent_error.unknown", "error": "code: cyber_policy", "completed_at": testutil.Raw("now()"),
+	})
+	sendDirectChat(t, ctx, agentID, sessionID, "An independent request")
+	got := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
+	if got.PriorSessionID != "" || !got.PriorSessionResumeUnavailable || got.ChatMessage != "An independent request" {
+		t.Fatalf("legacy pointer or independent input mishandled: %+v", got)
 	}
 }

@@ -82,6 +82,12 @@ func TestConfigWriteGateOnRESTRouter(t *testing.T) {
 	if got := f.Count(t, "SELECT max_concurrent_tasks FROM agent WHERE id = $1", agentID); got != 1 {
 		t.Fatalf("refused request changed concurrency to %d", got)
 	}
+	autoArchivePrompt := call(t, router, pat, http.MethodPost,
+		"/api/notification-preferences/auto-archive-prompt", map[string]any{"auto_archive_on_agent_trigger": true})
+	autoArchivePrompt.Want(http.StatusForbidden)
+	if !strings.Contains(autoArchivePrompt.Body.String(), "unsupported_confirmation_operation") {
+		t.Fatal("the auto-archive preference writer did not use the config gate")
+	}
 	issuePath := "/api/issues/" + issueID
 	call(t, router, pat, http.MethodPut, issuePath, map[string]any{"title": "Edited by PAT"}).Want(http.StatusOK)
 	call(t, router, pat, http.MethodPost, issuePath+"/comments", map[string]any{"content": "Content still works"}).Want(http.StatusCreated)

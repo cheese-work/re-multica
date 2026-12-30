@@ -77,7 +77,7 @@ export interface CollectionSelection<T> {
 export interface CollectionGroup<T> {
   key: string;
   label: ReactNode;
-  count?: number;
+  count?: ReactNode;
   actions?: ReactNode;
   rows: readonly T[];
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,8 +23,8 @@ import (
 
 const (
 	// PasskeyRPIDEnv overrides the relying party ID, which otherwise is the
-	// host of the app URL. Set it to a parent domain to share passkeys between
-	// hosts below it. Changing it once passkeys exist makes them unusable.
+	// host of the app URL. The override must cover the app URL or a trusted
+	// origin. Changing it once passkeys exist makes them unusable.
 	PasskeyRPIDEnv = "MULTICA_PASSKEY_RP_ID"
 
 	// PasskeyCeremonyTTL is how long the browser has to answer a challenge.
@@ -32,42 +33,32 @@ const (
 	passkeyRPDisplayName = "Multica"
 )
 
-// NewPasskeyRelyingParty builds the WebAuthn relying party for the app served
-// at appURL. rpIDOverride replaces the relying party ID when not empty.
-// trustedOrigins are other origins the deployment serves the app from; those
-// that could use the relying party ID are accepted next to appURL's own.
-//
-// It returns an error, and passkeys stay unavailable, when the app URL cannot
-// carry passkeys or the override does not cover it.
+// NewPasskeyRelyingParty uses the app URL's host as the default relying party
+// ID. An explicit override can use the host or a parent domain of any eligible
+// app or trusted origin. Only origins covered by the relying party ID can use
+// passkeys. If no eligible origin is covered, passkeys stay unavailable.
 func NewPasskeyRelyingParty(appURL, rpIDOverride string, trustedOrigins []string) (*webauthn.WebAuthn, error) {
-	appOrigin, host, err := passkeyOrigin(appURL)
-	if err != nil {
-		return nil, fmt.Errorf("app URL %q: %w", appURL, err)
-	}
-
+	appOrigin, host, appErr := passkeyOrigin(appURL)
 	rpID := strings.ToLower(strings.TrimSpace(rpIDOverride))
 	if rpID == "" {
+		if appErr != nil {
+			return nil, fmt.Errorf("app URL %q: %w", appURL, appErr)
+		}
 		rpID = host
-	} else if !hostWithinRelyingParty(host, rpID) {
-		return nil, fmt.Errorf("%s %q does not cover the app host %q: it must be that host or a parent domain of it", PasskeyRPIDEnv, rpID, host)
 	}
 
-	origins := []string{appOrigin}
+	var origins []string
+	if appErr == nil && hostWithinRelyingParty(host, rpID) {
+		origins = append(origins, appOrigin)
+	}
 	for _, candidate := range trustedOrigins {
 		origin, candidateHost, err := passkeyOrigin(candidate)
-		if err != nil || !hostWithinRelyingParty(candidateHost, rpID) {
-			continue
-		}
-		known := false
-		for _, existing := range origins {
-			if existing == origin {
-				known = true
-				break
-			}
-		}
-		if !known {
+		if err == nil && hostWithinRelyingParty(candidateHost, rpID) && !slices.Contains(origins, origin) {
 			origins = append(origins, origin)
 		}
+	}
+	if len(origins) == 0 {
+		return nil, fmt.Errorf("%s %q does not cover the app host or any trusted origin that can use passkeys", PasskeyRPIDEnv, rpID)
 	}
 
 	return webauthn.New(&webauthn.Config{

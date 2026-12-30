@@ -93,6 +93,7 @@
     "field_prompt": "執行指令",
     "field_subscribers": "訂閱者",
     "field_subscribers_none": "無",
+    "prompt_redacted": "你沒有權限閱讀這些指令。",
     "no_prompt": "尚未設定執行指令。",
     "copy_link": "複製連結",
     "link_copied": "連結已複製",
