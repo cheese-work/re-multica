@@ -494,6 +494,7 @@ export function LoginPage({
                 embedded
                 logo={logo}
                 methods={twoFactor.methods}
+                passkeyReplacementHost={twoFactor.passkeyReplacementHost}
                 onVerify={handleTwoFactorVerify}
                 onPasskeyBegin={handleTwoFactorPasskeyBegin}
                 onBrowserLogin={onBrowserLogin}

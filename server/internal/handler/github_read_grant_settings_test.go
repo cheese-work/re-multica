@@ -30,6 +30,7 @@ func TestGitHubReadGrantGenericSettings(t *testing.T) {
 		},
 		"transition_evidence_gate":       map[string]any{"enabled": true, "repository": "example/repo"},
 		"runtime_capacity_spill_observe": false,
+		"runtime_capacity_spill_enabled": true,
 	}); status != http.StatusOK {
 		t.Fatalf("unrelated settings: HTTP %d, want 200", status)
 	}
@@ -50,6 +51,7 @@ func TestGitHubReadGrantGenericSettings(t *testing.T) {
 	if err := json.Unmarshal(settings["transition_evidence_gate"], &gate); err != nil ||
 		!gate.Enabled || gate.Repository != "example/repo" ||
 		len(gate.AcceptanceStatuses) != 1 || gate.AcceptanceStatuses[0] != "done" ||
+		string(settings["runtime_capacity_spill_enabled"]) != "true" ||
 		string(settings["runtime_capacity_spill_observe"]) != "false" {
 		t.Fatalf("generic settings update lost a targeted patch: %s", ws.Settings)
 	}

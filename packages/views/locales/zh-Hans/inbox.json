@@ -83,6 +83,7 @@
     "open_questions_other": "{{count}} 个提问待回答"
   },
   "detail": {
+    "open_security_settings": "打开安全设置",
     "select_prompt": "选择一条通知查看详情",
     "restore": "移回收件箱",
     "more_actions": "更多通知操作",
@@ -103,6 +104,7 @@
     "open_doc": "打开文档"
   },
   "types": {
+    "account_security": "账号安全",
     "read_volume_alert": "读取量异常",
     "issue_assigned": "已分配",
     "issue_subscribed": "已订阅",
