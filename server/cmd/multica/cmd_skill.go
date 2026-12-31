@@ -68,13 +68,13 @@ var skillDeleteCmd = &cobra.Command{
 
 var skillImportCmd = &cobra.Command{
 	Use:   "import",
-	Short: "Import a skill from a URL (clawhub.ai, skills.sh, github.com), a local .skill/.zip archive, or a local directory",
+	Short: "Import a local .skill/.zip archive or directory (hosted imports require the owner in the web app)",
 	RunE:  runSkillImport,
 }
 
 var skillRefreshCmd = &cobra.Command{
 	Use:   "refresh <id>",
-	Short: "Re-download a skill from its imported source, preserving its id and agent assignments",
+	Short: "Refresh from source requires the workspace owner in the web app",
 	Args:  exactArgs(1),
 	RunE:  runSkillRefresh,
 }
@@ -163,7 +163,7 @@ func init() {
 	skillDeleteCmd.Flags().Bool("yes", false, "Skip confirmation prompt")
 
 	// skill import
-	skillImportCmd.Flags().String("url", "", "URL to import from (clawhub.ai, skills.sh, or github.com). Mutually exclusive with --file and --dir.")
+	skillImportCmd.Flags().String("url", "", "Hosted imports require the workspace owner in the web app.")
 	skillImportCmd.Flags().String("file", "", "Path to a local skill archive (.skill or .zip) to import. Mutually exclusive with --url and --dir.")
 	skillImportCmd.Flags().String("dir", "", "Path to a local skill directory containing SKILL.md to pack and import. Mutually exclusive with --url and --file.")
 	skillImportCmd.Flags().String("on-conflict", "fail", "Conflict strategy when a skill with the same name exists: fail, overwrite, rename, or skip")

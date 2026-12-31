@@ -448,6 +448,7 @@ export function ChatConversationBody({
           <ChatMessageList
             key={messageListKey}
             revealKey={sessionId}
+            showConfigApprovals
             enterTransition={enterTransition}
             messages={messages}
             pendingTask={pendingTask}

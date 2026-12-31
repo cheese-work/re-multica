@@ -184,8 +184,8 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 	runGitForGC(t, remoteDir, "fetch", barePath, mergedBranch)
 	runGitForGC(t, remoteDir, "-c", "commit.gpgsign=false", "merge", "--no-ff", "-m", "merge PR", "FETCH_HEAD")
 
-	// 3) Squash-merged branch (patch-equivalent commit on origin/main) -> whole task dir removed.
-	squashDir, squashWT := newOpenTaskWithWorktree("t-squash", "iss-3", "33333333-3333-3333-3333-333333333333", false)
+	// 3) An equivalent patch on origin/main does not prove the local commit was pushed.
+	_, squashWT := newOpenTaskWithWorktree("t-squash", "iss-3", "33333333-3333-3333-3333-333333333333", false)
 	if err := os.WriteFile(filepath.Join(squashWT, "squash.txt"), []byte("squash\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -255,12 +255,12 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 		}
 	}
 
-	// Verify merged & squash-merged tasks: whole task dir removed.
+	// Verify the merged task: whole task dir removed.
 	if _, err := os.Stat(mergedDir); !os.IsNotExist(err) {
 		t.Errorf("merged branch task dir should be removed, stat err = %v", err)
 	}
-	if _, err := os.Stat(squashDir); !os.IsNotExist(err) {
-		t.Errorf("squash-merged branch task dir should be removed, stat err = %v", err)
+	if _, err := os.Stat(squashWT); err != nil {
+		t.Errorf("checkout without published commit proof should remain, stat err = %v", err)
 	}
 
 	// Verify all protected checkouts survived.
@@ -459,13 +459,13 @@ func TestGC_DiskQuotaLRUPriorityAndProtections(t *testing.T) {
 	// Tier 3: clean unchanged checkout.
 	_, unchangedWT := makeTask("t-unchanged", "iss-unchanged", "33333333-3333-3333-3333-333333333333", recentCompleted.Add(-8*time.Minute), true)
 
-	// Tier 4: clean pushed-unmerged checkout.
+	// Tier 4: a review checkout at a commit published under another branch name.
 	_, pushedWT := makeTask("t-pushed", "iss-pushed", "44444444-4444-4444-4444-444444444444", recentCompleted.Add(-7*time.Minute), true)
 	writeFile(t, filepath.Join(pushedWT, "pr.txt"), 2048)
 	runGitForGC(t, pushedWT, "add", "pr.txt")
 	runGitForGC(t, pushedWT, "-c", "commit.gpgsign=false", "commit", "-m", "pushed commit")
 	pushedBranch := strings.TrimSpace(runGitOutputForGC(t, pushedWT, "symbolic-ref", "--short", "HEAD"))
-	runGitForGC(t, remoteDir, "fetch", barePath, pushedBranch+":"+pushedBranch)
+	runGitForGC(t, remoteDir, "fetch", barePath, pushedBranch+":refs/heads/feature-for-review")
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("cache.Fetch: %v", err)
 	}
@@ -722,9 +722,8 @@ func indexContaining(items []string, sub string) int {
 	return -1
 }
 
-// Regression test for Must-fix 1: partial clones must never invoke `git cherry`
-// (which triggers unlocked promisor lazy fetches and breaks --dry-run).
-func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *testing.T) {
+// Checkout inspection must not fetch missing blobs from a promisor remote.
+func TestInspectCheckoutGitState_PartialCloneDoesNotFetch(t *testing.T) {
 	t.Parallel()
 
 	srcDir := t.TempDir()
@@ -793,12 +792,12 @@ func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *tes
 	packDir := filepath.Join(barePath, "objects", "pack")
 	beforePacks, _ := os.ReadDir(packDir)
 
-	if !isCheckoutPartialClone(context.Background(), res.Path) {
+	if runGitForGC(t, barePath, "config", "--bool", "remote.origin.promisor") != "true" {
 		t.Fatal("expected worktree backed by partial bare cache to be detected as partial clone")
 	}
 	got := inspectCheckoutGitState(context.Background(), res.Path)
 	if got != checkoutStateUnpushed {
-		t.Fatalf("inspectCheckoutGitState = %s, want unpushed (fail-closed without invoking git cherry)", got)
+		t.Fatalf("inspectCheckoutGitState = %s, want unpushed", got)
 	}
 
 	afterPacks, _ := os.ReadDir(packDir)
@@ -867,7 +866,7 @@ func TestCleanTaskArtifacts_ProtectsNonGitAmbiguousAndNonWorkdirDirs(t *testing.
 		ChatSessionID:  "cs-local",
 		WorkspaceID:    "ws1",
 		LocalDirectory: true,
-		CompletedAt:    time.Now(),
+		CompletedAt:    time.Now().Add(-time.Hour),
 	})
 	writeFile(t, filepath.Join(localDir, "workdir", "node_modules", "stay.js"), 256)
 	writeFile(t, filepath.Join(localDir, "codex-home", ".sandbox-bin", "codex"), 256)
@@ -1018,7 +1017,7 @@ func TestMaintainRepoCache_DefersWhilePendingEnvRootMarkActive(t *testing.T) {
 	d := newGCTestDaemon(t, http.NewServeMux())
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "pending-guard.git")
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 	runGitForGC(t, "", "-C", barePath, "branch", "agent/stale/87654321", "HEAD")
 
 	d.pendingEnvRootMarks.Store(1)
@@ -1031,5 +1030,70 @@ func TestMaintainRepoCache_DefersWhilePendingEnvRootMarkActive(t *testing.T) {
 	d.maintainRepoCache(context.Background(), barePath, &gcStats{})
 	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); !os.IsNotExist(err) {
 		t.Fatalf("heavy maintenance should complete once pendingEnvRootMarks == 0, stat err = %v", err)
+	}
+}
+
+func TestGCReviewBranchOriginReachability(t *testing.T) {
+	t.Parallel()
+
+	const wsID = "ws-review-reachability"
+	d := newGCTestDaemon(t, http.NewServeMux())
+	remote, bare, cache := setupRemoteAndBareCache(t, d.cfg.WorkspacesRoot, wsID)
+	runGitForGC(t, remote, "switch", "-c", "feature")
+	runGitForGC(t, remote, "commit", "--allow-empty", "-m", "published feature")
+	runGitForGC(t, remote, "switch", "main")
+	if err := cache.Fetch(bare); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tracking := range []string{"--no-track", "--track"} {
+		t.Run(tracking, func(t *testing.T) {
+			task := t.TempDir()
+			worktree := filepath.Join(task, "workdir", "review")
+			branch := "review/" + strings.TrimPrefix(tracking, "--")
+			runGitForGC(t, bare, "worktree", "add", tracking, "-b", branch, worktree, "origin/main")
+			runGitForGC(t, worktree, "merge", "--ff-only", "origin/feature")
+
+			checkState := func(want checkoutGitState) {
+				t.Helper()
+				if got := inspectCheckoutGitState(t.Context(), worktree); got != want {
+					t.Errorf("review checkout state = %s, want %s", got, want)
+				}
+			}
+			checkState(checkoutStatePushedUnmerged)
+			dirty := filepath.Join(worktree, "dirty.txt")
+			if err := os.WriteFile(dirty, []byte("unsaved work"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			checkState(checkoutStateDirty)
+			if err := os.Remove(dirty); err != nil {
+				t.Fatal(err)
+			}
+			runGitForGC(t, worktree, "commit", "--allow-empty", "-m", "local review work")
+			checkState(checkoutStateUnpushed)
+		})
+	}
+}
+
+func TestPruneWorktreeKeepsUnpushedAgentBranch(t *testing.T) {
+	t.Parallel()
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	_, bare, _ := setupRemoteAndBareCache(t, d.cfg.WorkspacesRoot, "ws-prune-reachability")
+	worktree := filepath.Join(t.TempDir(), "agent")
+	const local = "agent/local/12345678"
+	const published = "agent/published/87654321"
+	runGitForGC(t, bare, "worktree", "add", "-b", local, worktree, "origin/main")
+	runGitForGC(t, worktree, "commit", "--allow-empty", "-m", "only local commit")
+	runGitForGC(t, bare, "worktree", "remove", worktree)
+	runGitForGC(t, bare, "branch", published, "origin/main")
+
+	d.pruneWorktree(bare)
+
+	if !gitRefExists(t, bare, "refs/heads/"+local) {
+		t.Errorf("prune removed the only branch holding the local commit")
+	}
+	if gitRefExists(t, bare, "refs/heads/"+published) {
+		t.Errorf("prune kept an inactive branch reachable from origin")
 	}
 }
