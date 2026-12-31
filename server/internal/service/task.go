@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
@@ -3593,6 +3594,31 @@ func (s *TaskService) CancelTaskByUser(ctx context.Context, taskID pgtype.UUID, 
 	return &result.Task, nil
 }
 
+// CancelIssueRunsByUser stops the selected issue runs inside the caller's
+// status transaction. The caller broadcasts the committed cancellations.
+func CancelIssueRunsByUser(ctx context.Context, q *db.Queries, ids []pgtype.UUID, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+	cancelled := make([]db.AgentTaskQueue, 0, len(ids))
+	for _, id := range ids {
+		task, err := q.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
+			ID:              id,
+			CancelledByType: pgtype.Text{String: actor.Type, Valid: true},
+			CancelledByID:   actor.ID,
+			CancelledByName: pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // The run became terminal while the issue was being closed.
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := q.MarkPiTaskProcessCleanupPending(ctx, task.ID); err != nil {
+			return nil, err
+		}
+		cancelled = append(cancelled, task)
+	}
+	return cancelled, SettleTerminalTaskState(ctx, q, cancelled...)
+}
+
 // CancelTaskWithReason cancels a task the SERVER decided to stop, persisting an
 // actionable reason onto the row. It runs the same full cancellation flow as
 // CancelTask — audit capture, chat settle, agent status reconcile,
@@ -4813,6 +4839,17 @@ func (s *TaskService) FinalizeTaskClaim(
 		if !allowed {
 			return &ClaimDeliveryAuthzError{Reason: "error_pilot_route_ineligible", Detail: "task runtime route no longer permits delivery"}
 		}
+		if p := middleware.Pilot(ctx); p != nil {
+			scope := *p
+			scope.TaskID = task.ID
+			if _, err := qtx.LockPilotAccess(ctx, scope); err != nil {
+				return err
+			}
+		}
+		// No pilot task credentials or comment receipts until scoped issue I/O.
+		if task.PilotRuntimeID.Valid {
+			return nil
+		}
 		if _, err := qtx.CreateTaskToken(ctx, token); err != nil {
 			return fmt.Errorf("create task token: %w", err)
 		}
@@ -5435,6 +5472,17 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 		return nil, fmt.Errorf("lock task start claim: %w", err)
 	}
 	var change *qoderIssueChange
+	if p := middleware.Pilot(ctx); p != nil {
+		scope := *p
+		scope.TaskID = task.ID
+		if _, err := qtx.LockPilotAccess(ctx, scope); err != nil {
+			return nil, err
+		}
+	} else if task.PilotRuntimeID.Valid && task.Status == "running" {
+		if allowed, err := qtx.CheckTaskPilotRouteForDelivery(ctx, task.ID); err != nil || !allowed {
+			return nil, pgx.ErrNoRows
+		}
+	}
 	replay := task.Status == "running"
 	if !replay {
 		var offered TaskStartCapabilities
@@ -7541,6 +7589,11 @@ func (s *TaskService) ExpireStaleQueuedTasks(ctx context.Context, arg db.ExpireS
 // RecoverOrphanedTasksForRuntime fails work a restarted daemon reports it lost.
 func (s *TaskService) RecoverOrphanedTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]db.AgentTaskQueue, error) {
 	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
+		if p := middleware.Pilot(ctx); p != nil {
+			if _, err := qtx.LockPilotAccess(ctx, *p); err != nil {
+				return nil, err
+			}
+		}
 		return qtx.RecoverOrphanedTasksForRuntime(ctx, runtimeID)
 	})
 }
