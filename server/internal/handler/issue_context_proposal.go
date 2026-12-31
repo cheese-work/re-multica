@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 )
 
@@ -57,7 +58,8 @@ func (h *Handler) CreateIssueContextProposal(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if member.Role != "owner" || uuidToString(member.UserID) != credential.UserID {
+	if uuidToString(member.UserID) != credential.UserID ||
+		!capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
 		writeError(w, http.StatusForbidden, "only a workspace owner can file this proposal")
 		return
 	}
