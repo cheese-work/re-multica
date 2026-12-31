@@ -226,6 +226,40 @@ func newShadow(repo Repo, trustedCommon bool, knownRemote func(string) bool) (_ 
 	return s, os.WriteFile(filepath.Join(s.dir, "config"), []byte(s.written), 0o600)
 }
 
+// NetworkRemoteURL reads a network URL without loading checkout configuration
+// into a Git transport process. A private snapshot works on every platform.
+func (r Repo) NetworkRemoteURL(name string) (string, error) {
+	scratch, err := os.MkdirTemp("", "multica-gitguard-config-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(scratch)
+	reader := shadow{scratch: scratch}
+	entries, err := reader.read(filepath.Join(r.CommonDir, "config"))
+	if err != nil {
+		return "", err
+	}
+	if slices.ContainsFunc(entries, func(e entry) bool {
+		return e.key == "extensions.worktreeconfig" && (e.bare || truthy(e.value))
+	}) {
+		own, err := reader.read(filepath.Join(r.GitDir, "config.worktree"))
+		if err != nil {
+			return "", err
+		}
+		entries = append(slices.Clone(entries), own...)
+	}
+	for _, e := range entries {
+		if e.key != "remote."+name+".url" {
+			continue
+		}
+		if !networkURL(e.value) || strings.ContainsAny(e.value, "\r\n") {
+			return "", refuse("remote %s is not a network URL", name)
+		}
+		return e.value, nil
+	}
+	return "", refuse("remote %s has no URL", name)
+}
+
 func truthy(value string) bool {
 	switch strings.ToLower(value) {
 	case "", "0", "false", "no", "off":

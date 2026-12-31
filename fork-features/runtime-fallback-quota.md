@@ -7,7 +7,7 @@
 - **Reproduce:** Give an agent two runtimes on different providers and fail one run on the first with a quota error. Without the patch the agent stays. `TestRuntimeFallbackMovesOffAnExhaustedProvider` covers the move.
 - **Retire when:** Upstream moves waiting work to another provider on quota or rate-limit failures and returns it when the provider answers again.
 - **Rollback:** Unset `runtime_fallback_enabled` to record moves without applying them, or revert the PR; it has no migration.
-- **Upstream checked:** f49c6daa93f158e65c60e33bbc78bda13a92be9d 2026-12-30; nearest: https://github.com/multica-ai/multica/pull/8931; lacks: proactive cross-provider moves and priority admission.
+- **Upstream checked:** 264c011402a2d007537af498402fdd416c86d8a8 2026-12-31; nearest: https://github.com/multica-ai/multica/issues/10054; lacks: manager inbox notices for eligible queues, repeated cancellations and missing reviews.
 
 ## Daemon provider holds
 
@@ -54,3 +54,17 @@ Running work continues. A later poll admits queued work after expiry.
 Approve `{"provider_limits":{"enabled":false}}` to clear both limits.
 Replay `TestProviderLimitMove`, `TestProviderLimitRace` and
 `TestProviderLimitMixed` against a migrated test database.
+
+## Manager inbox watchdog (RC-1423)
+
+After the 30-second fallback pass, notify workspace managers when an agent has
+eligible work but no start for ten minutes, three cancellations within thirty
+minutes without an intervening completion, or a review has no run for ten
+minutes. The check also runs when automatic moves are disabled. It never
+dispatches a recovery run. The stopped-issue check still owns stalled work
+in progress and decisions. Both checks use the same effective-wait evaluation.
+
+Replay the redacted 30 December incident with `TestRuntimeWatchdogReplay`.
+Revert the watchdog PR to stop new notices. Existing inbox history remains.
+Retire this addition when upstream reports all three conditions to managers
+and suppresses repeated alerts and intentional holds.

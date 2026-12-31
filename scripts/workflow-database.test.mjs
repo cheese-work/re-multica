@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { parse } from "yaml";
@@ -60,7 +61,7 @@ test("handler shard matrix covers every test exactly once within its runner budg
 });
 
 // Maintenance must not advertise the workflow SHA as a live deployment.
-test("only E5 cutover and verification jobs use the production environment", () => {
+test("only E5 cutover, verification and token provisioning use the production environment", () => {
   const users = [];
   for (const name of readdirSync(workflows).filter(n => /\.ya?ml$/.test(n))) {
     for (const [id, job] of Object.entries(read(name).jobs ?? {})) {
@@ -68,7 +69,52 @@ test("only E5 cutover and verification jobs use the production environment", () 
       if (environment === "e5-production") users.push(name + ":" + id);
     }
   }
-  assert.deepEqual(users.sort(), ["cd-deploy.yml:deploy", "cd-deploy.yml:verify"]);
+  assert.deepEqual(users.sort(), [
+    "cd-deploy.yml:deploy",
+    "cd-deploy.yml:verify",
+    "e5-posthog-provision.yml:provision",
+  ]);
+});
+
+test("E5 token provisioning requires both owners on main and uses safe dispatch defaults", () => {
+  const workflow = read("e5-posthog-provision.yml");
+  const { provision } = workflow.jobs;
+  const { deploy } = read("cd-deploy.yml").jobs;
+  assert.deepEqual(workflow.on, { workflow_dispatch: null });
+  assert.deepEqual(provision.environment, deploy.environment);
+  assert.deepEqual(provision.concurrency, deploy.concurrency);
+  assert.deepEqual(provision["runs-on"], deploy["runs-on"]);
+  assert.match(provision.if, /github.ref == 'refs\/heads\/main' && github.ref_protected/);
+  const [guard, checkout, transfer] = provision.steps;
+  assert.equal(checkout.with.ref, "${{ github.sha }}");
+  assert.equal(transfer.env.REGION, "us");
+  assert.equal(transfer.env.POSTHOG_TOKEN, "${{ secrets.E5_POSTHOG_PROJECT_TOKEN }}");
+  assert.match(transfer.run, /printf '%s' "\$token" \| bash deploy\/cd\/e5\/metrics\/provision\.sh "\$REGION"/);
+  const replay = (overrides) => spawnSync("bash", ["-c", guard.run], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      DEPLOY_OWNERS: "other, owner",
+      GITHUB_ACTOR: "owner",
+      GITHUB_TRIGGERING_ACTOR: "owner",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_SHA: "a".repeat(40),
+      ...overrides,
+    },
+  });
+  const owner = replay({});
+  assert.equal(owner.status, 0, owner.stderr);
+  for (const overrides of [
+    { GITHUB_ACTOR: "re-cheese-dev[bot]" },
+    { GITHUB_TRIGGERING_ACTOR: "other-user" },
+  ]) {
+    const run = replay(overrides);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /must both be allowed E5 owners/);
+  }
+  const branch = replay({ GITHUB_REF: "refs/heads/test" });
+  assert.equal(branch.status, 1);
+  assert.match(branch.stderr, /requires main and its dispatch SHA/);
 });
 
 test("scheduled policy renewal keeps host access without recording a deployment", () => {
