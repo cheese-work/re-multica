@@ -2337,6 +2337,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Post("/stop/confirm", h.ConfirmWorkspaceStop)
+					r.With(handler.RequireLoginSession).Get("/github/read-grants", h.GetWorkspaceGitHubReadGrants)
+					r.With(handler.RequireLoginSession).Put("/github/read-grants", h.UpdateWorkspaceGitHubReadGrants)
 					// Drains merges stranded before or despite the delivery gate (RC-308).
 					r.With(handler.RequireHumanActor).Post("/delivery/reconcile", h.ReconcileDelivery)
 					// Who belongs to the workspace, and with what role, is decided by a

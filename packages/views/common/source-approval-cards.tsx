@@ -21,7 +21,7 @@ function WorkspaceApprovalCards({ conversation, conversationId, sourceId, classN
   const { data } = useQuery({
     queryKey: ["configApprovals", workspaceId, conversation, conversationId, userId],
     queryFn: () => api.configApprovals(workspaceId, conversation, conversationId),
-    enabled: !!userId, gcTime: 0, retry: false,
+    enabled: !!userId, staleTime: 30_000, gcTime: 0, retry: false,
   });
   const cards = data?.filter((card) => card.source_id === sourceId);
   return cards && cards.length ? <div className={className}>

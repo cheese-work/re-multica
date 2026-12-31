@@ -60,6 +60,7 @@ vi.mock("./route-data-prefetch", () => ({
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 vi.mock("./workspace-presence-prefetch", () => ({ WorkspacePresencePrefetch: () => null }));
+vi.mock("../workspace/runtime-claim-banner", () => ({ RuntimeClaimBanner: () => null }));
 vi.mock("./workspace-loader", () => ({ AppShellSkeleton: () => null }));
 vi.mock("./app-rail", () => ({ AppRail: () => <nav data-testid="app-rail" /> }));
 vi.mock("./bottom-bar", () => ({ AppBottomBar: () => <div data-testid="app-bottom-bar" /> }));

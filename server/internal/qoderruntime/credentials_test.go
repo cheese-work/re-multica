@@ -138,6 +138,54 @@ func TestGitHubAppPermissionErrorIsActionable(t *testing.T) {
 	}
 }
 
+func TestRepositoryCredentialPolicy(t *testing.T) {
+	resources := []map[string]any{{"url": "https://github.com/acme/app"}}
+	for _, source := range []string{"app", "manual", "file"} {
+		t.Run(source, func(t *testing.T) {
+			denied := errors.New("repository credentials disabled")
+			policyOn := false
+			mints := 0
+			b := &Bridge{cfg: Config{
+				AuthorizeRepositoryCredentials: func(context.Context) error {
+					if policyOn {
+						return denied
+					}
+					return nil
+				},
+			}}
+			switch source {
+			case "app":
+				b.cfg.GitHubAppToken = func(context.Context, string, string) (string, int64, error) {
+					mints++
+					return "scoped-app-fixture", 7, nil
+				}
+			case "manual":
+				b.cfg.GitHubTokens = map[string]string{"https://github.com/acme/app": "manual-fixture"}
+			case "file":
+				file := filepath.Join(t.TempDir(), "credential")
+				if err := os.WriteFile(file, []byte("file-fixture"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				b.cfg.GitHubTokenFiles = map[string]string{"https://github.com/acme/app": file}
+			}
+
+			got, _, _, err := b.sessionResources(context.Background(), resources)
+			if err != nil || len(got) != 1 || got[0]["authorization_token"] == nil {
+				t.Fatalf("policy off: expected repository credential, got error %v", err)
+			}
+			before := mints
+			policyOn = true
+			got, fingerprint, rotating, err := b.sessionResources(context.Background(), resources)
+			if !errors.Is(err, denied) || len(got) != 0 || fingerprint != "" || rotating || mints != before {
+				t.Fatalf("policy on: credential resolution was not denied before mint or delivery, err=%v", err)
+			}
+			if _, _, _, err := b.sessionResources(context.Background(), nil); err != nil {
+				t.Fatalf("repository-free managed run rejected: %v", err)
+			}
+		})
+	}
+}
+
 func TestRepositoryCredentialValidation(t *testing.T) {
 	for _, raw := range []string{"https://github.com/owner", "https://github.com:443/a/b", "https://github.com/a/b?token=x", "https://user@github.com/a/b", "https://github.com/a/b/extra", "https://github.com/a/%62", "https://github.com/a/.."} {
 		if _, err := repositoryKey(raw); err == nil {

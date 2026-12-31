@@ -131,6 +131,19 @@ func (h *Handler) prepareMachinePause(ctx context.Context, workspace pgtype.UUID
 	return machinePauseChange{input, name, rt.DaemonID.String, state.Running}, revision, err
 }
 
+func (h *Handler) machinePausePreviewCurrent(ctx context.Context, p db.AgentConfigProposal, task db.AgentTaskQueue) bool {
+	var change machinePauseChange
+	if json.Unmarshal(p.Changes, &change) != nil || !change.valid() {
+		return false
+	}
+	rt, err := machinePauseTarget(ctx, h.Queries, p.WorkspaceID, task.OriginatorUserID, change.RuntimeID)
+	if err != nil || rt.DaemonID.String != change.DaemonID {
+		return false
+	}
+	_, revision, err := machinePauseRevision(ctx, h.DB, rt, false)
+	return err == nil && revision == p.BeforeHash
+}
+
 func checkMachinePauseApproval(w http.ResponseWriter, ctx context.Context, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, task db.AgentTaskQueue, generation string, lock bool) (db.SetAgentRuntimesPausedParams, int, bool) {
 	var change machinePauseChange
 	var params db.SetAgentRuntimesPausedParams

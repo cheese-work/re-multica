@@ -116,7 +116,8 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
-	if _, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, p, member, false, missing); !ok {
+	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, p, member, false, missing)
+	if !ok {
 		return
 	}
 	generation := configApprovalGeneration()
@@ -134,10 +135,25 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 				response["status"] = status
 			}
 			response["target_name"] = target.Name
-			response["expires_at"] = p.ExpiresAt.Time
-			if p.AppliedAt.Valid {
-				response["applied_at"] = p.AppliedAt.Time
+		} else if p.Operation.String == machinePauseOperation {
+			if status == "pending" && !h.machinePausePreviewCurrent(r.Context(), p, task) {
+				status = "stale"
+				response["status"] = status
 			}
+		} else if status == "pending" {
+			workspace, err := h.Queries.GetWorkspace(r.Context(), member.WorkspaceID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to read the repository registry")
+				return
+			}
+			if sha256Hex(string(workspace.Repos)) != p.BeforeHash {
+				status = "stale"
+				response["status"] = status
+			}
+		}
+		response["expires_at"] = p.ExpiresAt.Time
+		if p.AppliedAt.Valid {
+			response["applied_at"] = p.AppliedAt.Time
 		}
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
@@ -159,7 +175,7 @@ func (p agentProfileInput) hasFields() bool {
 	return p.Description != nil || p.ConversationStarters != nil
 }
 
-func deliverConfigApprovalRequest(ctx context.Context, q *db.Queries, notices *inbox.Deferred, p db.AgentConfigProposal, task db.AgentTaskQueue) error {
+func deliverConfigApproval(ctx context.Context, q *db.Queries, notices *inbox.Deferred, p db.AgentConfigProposal, task db.AgentTaskQueue) error {
 	members, err := q.ListMembers(ctx, p.WorkspaceID)
 	if err != nil {
 		return err
@@ -170,10 +186,16 @@ func deliverConfigApprovalRequest(ctx context.Context, q *db.Queries, notices *i
 	}
 	details, _ := json.Marshal(map[string]string{"proposal_id": uuidToString(p.ID)})
 	title := "Review an agent profile change"
-	if p.Operation.String == machinePauseOperation {
+	switch p.Operation.String {
+	case machinePauseOperation:
 		title = "Review a machine pause or resume request"
+	case workspaceRepoAddOperation:
+		title = "Review a repository addition"
 	}
 	for _, member := range members {
+		if p.Operation.String == workspaceRepoAddOperation && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
+			continue
+		}
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
 			continue
 		}

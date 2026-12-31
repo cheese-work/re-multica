@@ -1,7 +1,5 @@
 # Numbers report
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=8EVsG1e6gH)
-
 ## Purpose
 
 A person in Numbers reads the aggregate for a placed GA4 property. Numbers is private and starts with only the workspace owner.

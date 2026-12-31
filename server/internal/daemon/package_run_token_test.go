@@ -33,7 +33,7 @@ func TestPackageRunTokenBindsLocalRun(t *testing.T) {
 			t.Fatal("cacheable credential")
 		}
 	}
-	body := `{"repo_url":"https://github.com/tevo-studio/allowed"}`
+	body := `{"repo_url":"https://github.com/sample-org/allowed"}`
 	call("run-token", body, 200)
 	if seen["purpose"] != "package-run" || seen["task_id"] != "task-package" || len(seen) != 3 {
 		t.Fatalf("request not bound to run: %v", seen)
@@ -54,7 +54,7 @@ func TestPackageRunTokenRefusesUnattestedServer(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(response) }))
 		d := newTestDaemonForHealth(t, server.URL)
 		d.registerActiveRepoCheckoutTask("run-token", activeRepoCheckoutTask{WorkspaceID: "ws-package", TaskID: "task-package", RuntimeMode: "local", RuntimeOwnerID: "u1", InitiatorID: "u1"})
-		r := httptest.NewRequest("POST", "/repo/package-token", strings.NewReader(`{"repo_url":"https://github.com/tevo-studio/allowed"}`))
+		r := httptest.NewRequest("POST", "/repo/package-token", strings.NewReader(`{"repo_url":"https://github.com/sample-org/allowed"}`))
 		r.Header.Set("Authorization", "Bearer run-token")
 		w := httptest.NewRecorder()
 		d.packageRunTokenHandler()(w, r)

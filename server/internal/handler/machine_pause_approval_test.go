@@ -85,6 +85,10 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 		t.Fatalf("unexpected machine preview: %v", changes)
 	}
 	stale, _ := proposalChanges(t, propose("stale", true, "Stale reason", http.StatusCreated))
+	card := ownerCall(testHandler.GetConfigApproval, view.ID, nil).Want(http.StatusOK).Map()
+	if card["status"] != "pending" || card["can_decide"] != true {
+		t.Fatalf("unexpected current card: %v", card)
+	}
 	assertState(true, "Earlier reason")
 	startedAt := func() time.Time {
 		t.Helper()
@@ -109,6 +113,10 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 		t.Fatal("replacing the reason reset the original pause timestamp")
 	}
 	ownerCall(testHandler.GetConfigApprovalReceipt, view.ID, nil).Want(http.StatusOK)
+	card = ownerCall(testHandler.GetConfigApproval, stale.ID, nil).Want(http.StatusOK).Map()
+	if card["status"] != "stale" || card["can_decide"] != false {
+		t.Fatalf("unexpected stale card: %v", card)
+	}
 	ownerCall(testHandler.ApplyConfigApproval, stale.ID, staleProof).Want(http.StatusConflict)
 	assertState(true, exact)
 	resume, _ := proposalChanges(t, propose("resume", false, "", http.StatusCreated))
