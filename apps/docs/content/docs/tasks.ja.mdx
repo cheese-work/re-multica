@@ -119,12 +119,16 @@ Antigravity がサブエージェントを起動すると、親の実行履歴�
 | `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries in a fresh session after 30 seconds, 2 minutes, then 5 minutes (four total attempts unless retries are disabled); after exhaustion, check the MCP service and retry manually |
 | `environment_prepare_failed` | デーモンがこの実行に必要な環境（作業ディレクトリ、およびそこに書き込むローカルランタイム設定）を準備できなかった | 生のエラーでどの段階が失敗したかを確認し、そのマシンのディスク空き容量・権限・ディレクトリの使用状況、AI コーディングツールのローカル設定を点検 |
 | `local_directory_missing` | プロジェクトに関連付けたローカルフォルダが、エージェントを実行するコンピュータ上にもう存在しない（関連付けた後に削除または移動された） | フォルダを元のパスに戻してから再試行。新しい場所を使う場合は、**リソース** で古いフォルダの **⋯** メニューから **削除** し、そのコンピュータの Desktop から新しい場所を関連付ける（ブラウザではフォルダを選択できない）。[プロジェクトリソース](/project-resources) を参照 |
+| `local_directory_error` | プロジェクトのローカルフォルダは存在するが利用できない、または並列実行の変更をブランチに保存できなかった | 生のエラーを確認し、フォルダのパスや権限を直すか、示された Git の問題を解決する |
 | `cancelled` | 手動で停止されたか、アーカイブ・削除に伴ってキャンセルされた | 対処不要 |
 | `timeout` | デーモンに設定された実行時間の上限を超えた | タスクの範囲を狭めるか、デーモンの `agent_timeout` を調整する |
 | `iteration_limit` | 実行の反復回数の上限に達した | タスクの範囲を狭める |
 | `agent_blocked` | エージェントが続行できないと自ら報告した | エージェントがコメントで求めた情報を補う |
 | `api_invalid_request` | モデル API がこの会話を拒否した。リクエストが無効と判定された（画像を読み取れないなど）か、モデルが回答を拒否した | 次回の実行は自動的に新しいセッションで始まる。同じリクエストが拒否され続ける場合は、言い換えるかモデルを変更する |
 | `codex_semantic_inactivity` | Codex が長時間有効な出力を出さず、停滞と判定された | リトライするか、Codex の停滞タイムアウトを調整する |
+| `cleanup_unconfirmed` | この実行のプロセスが終了したことを、まだ確認できていない | そのマシンに残っているプロセスを確認してから手動でリトライ。終了が確認されるか手動のリトライが成功するまで、同じエージェントのそのランタイムでの後続の実行は待機するか、開始されない |
+| `cleanup_blocked` | 同じエージェントのそのランタイムでの前回の実行について、プロセスの終了をまだ確認できていないため、この実行は開始されなかった。前回の実行は失敗した場合も、キャンセルされた場合もある | 残っているプロセスを確認してから手動でリトライ。自動の実行は、そのリトライが成功するか終了が確認されるまで再開しない。リトライが失敗してもブロックは解除されない |
+| `invalid_task_identity` | 実行がエージェントまたは依頼者と一致しなくなった。例: 開始前にエージェントが別のランタイムに移った、ウェイクアップの権限が失われた、アカウントが無効になった | 生のエラーを確認する。エージェントが移っただけならリトライし、それ以外は示されたアクセス権を先に回復する |
 
 </Tab>
 <Tab value="ツール側（agent_error.*）" id="agent-error-reasons">

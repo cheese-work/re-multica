@@ -60,6 +60,7 @@ import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
 import { machineSlotsRuntime } from "./runtime-daemon-slots";
 import { MachinePauseSection } from "./machine-pause-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
+import { RunVerificationSection } from "./run-verification-section";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
 import { canDeleteRuntime } from "./runtime-permissions";
@@ -397,6 +398,8 @@ export function RuntimeDetailPage({
               editableRuntimeId={renameTarget?.runtimeId ?? null}
             />
           )}
+
+          <RunVerificationSection runtimes={machine.runtimes} currentUserId={currentUserId} now={now} />
 
           <ObjectSection
             title={t(($) => $.machine.metrics.runtimes)}

@@ -13,7 +13,7 @@ import { useModalStore } from "@multica/core/modals";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
 import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import {
-  isStandaloneNewProjectWorkspace,
+  isProjectsFeatureIntroWorkspace,
   useProjectsFeatureIntroSeen,
 } from "@multica/core/projects/feature-intro-store";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
@@ -110,12 +110,12 @@ interface ProjectsFeatureIntroModalProps {
 }
 
 /**
- * One-time feature introduction modal for standalone `new_project` workspaces.
+ * One-time feature introduction modal for the new Projects.
  *
  * Shows once per member (per browser/Desktop profile) when entering a
- * workspace with `new_project=true` and `multica_v1=false`. Never opens for
- * guests, when `new_project` is off, or when `multica_v1` is on (which keeps
- * the existing 1.0 layout tour). Coordinates with `useSessionPromptStore` and
+ * workspace on the classic layout. Never opens for guests, when the server
+ * predates the new Projects, or when `multica_v1` is on (which keeps the
+ * existing 1.0 layout tour). Coordinates with `useSessionPromptStore` and
  * `useModalStore` so two dialogs never stack.
  */
 export function ProjectsFeatureIntroModal({
@@ -124,7 +124,7 @@ export function ProjectsFeatureIntroModal({
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const wsSlug = workspace?.slug ?? "";
-  const standaloneNewProject = isStandaloneNewProjectWorkspace(workspace);
+  const introWorkspace = isProjectsFeatureIntroWorkspace(workspace);
   const { member, isLoading: memberLoading } = useCurrentMember(wsId);
   const isGuest = useIsGuest(wsId);
   const canCreateProject = !!member && !isGuest;
@@ -139,7 +139,7 @@ export function ProjectsFeatureIntroModal({
 
   const eligible =
     !suppressed &&
-    standaloneNewProject &&
+    introWorkspace &&
     Boolean(wsId) &&
     Boolean(userId) &&
     !memberLoading &&

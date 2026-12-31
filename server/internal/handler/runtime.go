@@ -990,7 +990,7 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 	if !actsAsMember || !lockedRuntime.OwnerID.Valid || lockedRuntime.OwnerID != member.UserID {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeOwnerChanged
 	}
-	managed, err := h.qoderManagesRuntime(ctx, lockedRuntime)
+	managed, err := qoderManagesRuntime(ctx, tx, lockedRuntime)
 	if err != nil {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, err
 	}
@@ -1000,7 +1000,9 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 	var admission featureAdmission
 	if runtimeMemberSharingAdds(lockedRuntime, next) {
 		var ok bool
-		if admission, ok = sharing.addition(ctx, runtimeSharingOpAddMembers); !ok {
+		if admission, ok = sharing.decide(runtimeSharingOpAddMembers); !ok {
+			_ = tx.Rollback(ctx)
+			admission.rejected(ctx)
 			return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeFeatureLocked
 		}
 	}
@@ -1450,7 +1452,7 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		}
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), lockedRuntime, "the Qoder runtime is always shared with the workspace") {
+	if refuseQoderManagedRuntime(w, r.Context(), tx, lockedRuntime, "the Qoder runtime is always shared with the workspace") {
 		return
 	}
 	if sameRuntimeAccess(lockedRuntime, next) {
@@ -1462,7 +1464,9 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 	}
 	var admission featureAdmission
 	if runtimeMemberSharingAdds(lockedRuntime, next) {
-		if admission, ok = sharing.addition(r.Context(), runtimeSharingOpAddMembers); !ok {
+		if admission, ok = sharing.decide(runtimeSharingOpAddMembers); !ok {
+			_ = tx.Rollback(r.Context())
+			admission.rejected(r.Context())
 			writeFeatureLocked(w, entitlement.FeatureRuntimeMemberSharing)
 			return
 		}
@@ -1661,7 +1665,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), rt, "disconnect Qoder to remove its runtime") {
+	if refuseQoderManagedRuntime(w, r.Context(), h.DB, rt, "disconnect Qoder to remove its runtime") {
 		return
 	}
 	userID := uuidToString(member.UserID)
@@ -1958,7 +1962,7 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), rt, "disconnect Qoder to remove its runtime") {
+	if refuseQoderManagedRuntime(w, r.Context(), h.DB, rt, "disconnect Qoder to remove its runtime") {
 		return
 	}
 	userID := uuidToString(member.UserID)

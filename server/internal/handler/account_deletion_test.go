@@ -80,6 +80,7 @@ func newDeletionTestUser(t *testing.T, language string) (userID, email string) {
 	userID = dbfx.User(t, "Deletion Test", email, testutil.Cols{"language": language})
 	dbfx.Cleanup(t, `DELETE FROM account_deletion WHERE user_id = $1`, userID)
 	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 	dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	return userID, email
 }
@@ -134,6 +135,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 		"user_id": userID, "endpoint": "https://fcm.googleapis.com/fcm/send/" + uuid.NewString(),
 		"p256dh": "p", "auth": "a", "session_id": uuid.NewString(), "session_valid_until": testutil.Raw("now() + interval '1 hour'"),
 	})
+	dbfx.InsertNoID(t, "user_acquisition", testutil.Cols{
+		"user_id": userID, "channel": "google", "utm_campaign": "spring", "raw_source": `{"utm_source":"google"}`,
+	}, "user_id = $1", userID)
 	sharedLink := createTestShareLink(t, shared, "member", 0, 0)
 	pat := "mul_" + uuid.NewString()
 	dbfx.Insert(t, "personal_access_token", testutil.Cols{
@@ -239,6 +243,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM verification_code WHERE email = $1`, email); n != 0 {
 		t.Fatalf("verification codes left = %d", n)
 	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM verification_code_send WHERE email = $1`, email); n != 0 {
+		t.Fatalf("verification code sends left = %d", n)
+	}
 	deletedEmail := outbox.last(t)
 	if deletedEmail.To != email || deletedEmail.Subject != "你的 Multica 账号已删除" {
 		t.Fatalf("account deleted email = to %q subject %q", deletedEmail.To, deletedEmail.Subject)
@@ -271,6 +278,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM pinned_item WHERE user_id = $1`, userID); n != 0 {
 		t.Fatalf("pinned items left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_acquisition WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("user_acquisition rows left = %d", n)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, shared, otherOwner); n != 1 {
 		t.Fatal("the shared workspace keeps its other owner")

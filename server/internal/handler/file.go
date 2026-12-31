@@ -1562,6 +1562,7 @@ func (h *Handler) setAttachmentPreviewSecurityHeaders(w http.ResponseWriter) {
 	// Attachment preview responses may be loaded by the web app in same-origin
 	// deployments or split app/api self-hosted deployments. Allow only the API
 	// origin itself plus configured frontend/CORS origins.
+	w.Header().Del("X-Frame-Options")
 	w.Header().Set("Content-Security-Policy", attachmentPreviewCSPHeader(h.cfg.AttachmentFrameAncestors))
 }
 

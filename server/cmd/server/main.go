@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dbstartup"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
@@ -387,6 +388,14 @@ func newMainHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
+// Keep upstream run verification separate from the fork's passkey and
+// runtime approval policies, even when an upstream flag file is reused.
+func forkServerFlags(configured *featureflag.Service) *featureflag.Service {
+	policy := featureflag.NewStaticProvider()
+	policy.Set(featureflags.TwoFactorRuns, featureflag.Rule{Default: false})
+	return featureflag.NewService(featureflag.NewChainProvider(policy, configured.Provider()), featureflag.WithLogger(slog.Default()))
+}
+
 func main() {
 	logger.Init()
 	if res, err := processhardening.Apply(os.Getenv); err != nil {
@@ -443,7 +452,7 @@ func main() {
 		slog.Error("feature flag configuration failed to load", "error", err)
 		os.Exit(1)
 	}
-	_ = flags // adopted by the router (opts.FeatureFlags) and server-side toggle points; see server/pkg/featureflag
+	flags = forkServerFlags(flags)
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -1026,7 +1035,7 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
-	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags})); err != nil {
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register project checkins", "error", err)
 	}
 	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
@@ -1077,6 +1086,21 @@ func main() {
 		return sweepExpiredQueuedTasks(ctx, taskSvc, runtimeReconnectGrace, queuedExpireBatchSize)
 	})); err != nil {
 		slog.Error("scheduler: register queued task expiry", "error", err)
+	}
+	// MUL-12583: cancels runs nobody verified for a day, and drops new
+	// instructions nobody confirmed. It does not depend on the feature switch,
+	// so turning that off leaves nothing waiting forever.
+	if err := schedulerMgr.Register(scheduler.HeldRunExpiryJob(func(ctx context.Context) (int, error) {
+		runs, runsErr := taskSvc.ExpireHeldRuns(ctx)
+		changes, changesErr := taskSvc.ExpireInstructionChanges(ctx)
+		return runs + changes, errors.Join(runsErr, changesErr)
+	})); err != nil {
+		slog.Error("scheduler: register held run expiry", "error", err)
+	}
+	// MUL-12648: deletes verification code rows that are no longer used. Its
+	// deletes read rows of every address, so they run here and not in a request.
+	if err := schedulerMgr.Register(scheduler.VerificationCodeCleanupJob(queries)); err != nil {
+		slog.Error("scheduler: register verification code cleanup", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

@@ -929,12 +929,12 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 			return commit()
 		}
 	}
-	attr, err := s.childDoneRunAs(ctx, issue, agent)
+	attr, err := childDoneRunAs(ctx, q, issue, agent)
 	if err != nil {
 		return err
 	}
 	// Recorded without a run, like an assignee whose agent cannot run.
-	if err = s.Tasks.guardRunProjectAccess(ctx, issue, agent, attr.UserID, attr.AccountableUserID); err != nil {
+	if err = guardRunProjectsAccess(ctx, q, issue.WorkspaceID, agent, attr.UserID, attr.AccountableUserID, issue.ProjectID); err != nil {
 		if !errors.Is(err, ErrProjectAccessDenied) {
 			return err
 		}
@@ -1000,7 +1000,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	} else if admitErr != nil {
 		return admitErr
 	}
-	overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	overlay, err := s.Tasks.buildRuntimeMCPOverlayWithQueries(ctx, q, attr.UserID, agent)
 	if err != nil {
 		return err
 	}

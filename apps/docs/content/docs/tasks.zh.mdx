@@ -119,12 +119,16 @@ Antigravity 启动子智能体时，主运行会将这次派发记录为一条�
 | `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries in a fresh session after 30 seconds, 2 minutes, then 5 minutes (four total attempts unless retries are disabled); after exhaustion, check the MCP service and retry manually |
 | `environment_prepare_failed` | 守护进程没能准备好本次执行的运行环境——工作目录，或写入其中的本地运行时配置 | 先看原始错误定位是哪一步失败，再检查那台机器：磁盘空间、权限、目录是否仍被占用，或 AI 编程工具的本地配置 |
 | `local_directory_missing` | 项目关联的本地文件夹在运行智能体的那台电脑上已不存在——关联之后被删除或移走了 | 把文件夹恢复到原路径后重试。要换到新位置，在 **资源** 中通过旧文件夹的 **⋯** 菜单 **移除** 它，再在那台电脑的 Desktop 中关联新位置（浏览器无法选择文件夹）；参见 [项目资源](/project-resources) |
+| `local_directory_error` | 项目的本地文件夹存在但无法使用，或并行运行的改动没能保存到它的分支 | 先看原始错误，再修正文件夹的路径或权限，或解决其中指出的 Git 问题 |
 | `cancelled` | 被手动停止，或随归档、删除一并取消 | 无需处理 |
 | `timeout` | 超过守护进程配置的执行时长上限 | 缩小任务范围，或调整守护进程的 `agent_timeout` |
 | `iteration_limit` | 达到执行轮次上限 | 缩小任务范围 |
 | `agent_blocked` | 智能体主动报告无法继续 | 按它在评论中的说明补充信息 |
 | `api_invalid_request` | 模型 API 拒绝了这段对话：请求被判为无效（例如图片无法读取），或模型拒绝回答 | 下一次运行会自动开启新会话。如果同样的请求一直被拒，换个说法或换个模型 |
 | `codex_semantic_inactivity` | Codex 长时间无有效输出被判停滞 | 重试，或调整 Codex 停滞超时 |
+| `cleanup_unconfirmed` | 这次运行的进程尚未确认退出 | 检查那台机器上有没有残留进程，然后手动重试。在确认退出或某次手动重试成功之前，同一智能体在该运行时上的后续运行会排队等待或被拦下 |
+| `cleanup_blocked` | 同一智能体在该运行时上的上次运行，其进程尚未确认退出，这次运行因此没有启动。上次运行可能是失败，也可能是被取消 | 检查有没有残留进程，然后手动重试。只有这次重试成功或确认进程已退出，自动运行才会恢复；重试失败不会解除阻塞 |
+| `invalid_task_identity` | 运行与它的智能体或所代表的人对不上了，例如运行开始前智能体换了运行时、唤醒失去授权，或账号被停用 | 先看原始错误。如果是智能体换了运行时，直接重试；否则先恢复其中指出的权限 |
 
 </Tab>
 <Tab value="工具侧（agent_error.*）" id="agent-error-reasons">
