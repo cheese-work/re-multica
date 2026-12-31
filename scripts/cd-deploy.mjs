@@ -471,12 +471,21 @@ export async function cutover(o, deps = {}) {
         status = exec(podman, ["inspect", probeName, "--format",
           "{{.State.Health.Status}}|{{len .State.Health.Log}}"], true, 5_000);
         if (status.startsWith("healthy|")) break;
+        if (i < 3) await sleep(2_000);
       }
     } catch (err) {
       if (!(err instanceof GateError)) throw err;
       status = err.message;
     } finally {
-      exec(podman, ["rm", "-f", "--ignore", probeName], true, 10_000);
+      try {
+        // The probe's PID 1 can ignore SIGTERM. Skip the default stop grace period.
+        exec(podman, ["rm", "-f", "--time", "0", "--ignore", probeName], true, 10_000);
+      } catch (err) {
+        if (!(err instanceof GateError)) throw err;
+        const warning = `WARNING: Podman health scheduler probe cleanup failed (${probeName}): ${err.message}`;
+        log(warning);
+        summary(warning);
+      }
     }
     const line = status.startsWith("healthy|")
       ? "Podman health scheduler preflight: automatic check passed."

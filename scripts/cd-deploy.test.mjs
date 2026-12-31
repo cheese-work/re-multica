@@ -350,6 +350,9 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     if (args[0] === "images") return { status: 0, stdout: JSON.stringify(host.images) };
     if (args[0] === "rmi") return { status: args[1] === "held" ? 2 : 0, stdout: "" };
     if (args[0] === "rm") {
+      if (database.cleanupTimeout && args.at(-1).startsWith("cd-health-")) {
+        return { status: null, error: new Error("spawnSync podman ETIMEDOUT") };
+      }
       if (Object.hasOwn(host.running, args.at(-1))) host.running[args.at(-1)] = "";
       return { status: 0, stdout: "" };
     }
@@ -440,8 +443,25 @@ test("cutover actively checks Postgres when the scheduler leaves it starting wit
   assert.equal(database.checks, 2);
   assert.match(summaries[0], /scheduler.*starting.*0/i);
   const calls = host.calls;
-  assert.ok(calls.findIndex(c => c.includes("rm -f --ignore cd-health-")) < calls.findIndex(c => c.includes("--no-start")));
+  const cleanup = calls.findIndex(c => c.includes("rm -f --time 0 --ignore cd-health-"));
+  assert.ok(cleanup >= 0 && cleanup < calls.findIndex(c => c.includes("--no-start")));
   assert.ok(calls.findLastIndex(c => c.includes("healthcheck run")) < calls.indexOf("/opt/e5/podman start be"));
+});
+
+test("the scheduler probe waits for a check and warns if cleanup times out", async () => {
+  const database = { scheduler: false, cleanupTimeout: true };
+  const { h, host, go, logs, summaries } = e5({ database, observeSeconds: 0 });
+  const waits = [];
+  host.onSleep = (ms) => {
+    waits.push(ms);
+    database.scheduler = true;
+  };
+  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
+  assert.deepEqual(waits, [2000]);
+  assert.ok(summaries.some(line => line.includes("automatic check passed")));
+  for (const output of [logs, summaries]) {
+    assert.ok(output.some(line => /WARNING:.*probe cleanup failed.*ETIMEDOUT/.test(line)));
+  }
 });
 
 test("failed database checks are bounded and rollback checks its database too", async () => {
