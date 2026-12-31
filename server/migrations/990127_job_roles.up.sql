@@ -1,3 +1,4 @@
+-- old-version-safe: Creates standalone job-role tables unused by previous servers.
 CREATE TABLE job_role (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id uuid NOT NULL,
@@ -5,7 +6,6 @@ CREATE TABLE job_role (
     name text NOT NULL,
     UNIQUE (workspace_id, key)
 );
-
 CREATE TABLE job_role_holder (
     role_id uuid NOT NULL,
     member_id uuid NOT NULL,
