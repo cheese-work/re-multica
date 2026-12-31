@@ -149,11 +149,9 @@ jobs:
 
   deploy:
     # Name the candidate in the workflow run.
-    name: ${{ inputs.metrics_region != '' && 'provision-metrics-secret' || format('deploy {0}', needs.authorize.outputs.sha) }}
+    name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
-    if: >-
-      ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && inputs.metrics_region != '' && !inputs.dry_run && !inputs.adopt)
-      || (inputs.metrics_region == '' && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result))) }}
+    if: ${{ !cancelled() && ((needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result)) || (github.ref == 'refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && inputs.metrics_region != '' && !inputs.dry_run && !inputs.adopt)) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
