@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -143,6 +142,25 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 		r.incomplete = err != nil && !errors.Is(err, os.ErrNotExist)
 		return r
 	}
+	budget := maxNestedGitScanEntries
+	if wholeTask {
+		// The general wrapper scan skips .cache. Inspect the designated scratch
+		// subtree before removing the whole task, since it can hold a checkout
+		// whose state would otherwise be hidden by the scratch ignore file.
+		cache := filepath.Join(workdirPath, ".cache")
+		if info, err := os.Lstat(cache); err == nil && info.IsDir() && info.Mode()&linkedDirModes == 0 {
+			scratch := filepath.Join(workdirPath, taskScratchRelPath)
+			if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+				repos, ok := findGitRepos(ctx, scratch, &budget, nil)
+				r.incomplete = !ok
+				for _, repo := range repos {
+					r.others = append(r.others, workdirCheckoutInfo{Path: repo, State: inspectCheckoutGitState(ctx, repo)})
+				}
+			}
+		} else if err != nil && !os.IsNotExist(err) {
+			r.incomplete = true
+		}
+	}
 	// A repository at workdir itself accounts for everything below it; its
 	// submodules and nested repositories are not separate checkouts.
 	if _, err := os.Lstat(filepath.Join(workdirPath, ".git")); err == nil {
@@ -161,7 +179,6 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 		r.incomplete = true
 		return r
 	}
-	budget := maxNestedGitScanEntries
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			r.hasNonCheckoutContent = true
@@ -219,6 +236,10 @@ func findGitRepos(ctx context.Context, root string, budget *int, skipDirs map[st
 			return err
 		}
 		if info.Mode()&linkedDirModes != 0 {
+			return filepath.SkipDir
+		}
+		if isBareRepo(path) {
+			repos = append(repos, path)
 			return filepath.SkipDir
 		}
 		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
@@ -326,7 +347,7 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	// other repository, including a submodule whose metadata lives under the
 	// parent's .git/modules, loses them together with this directory.
 	isIsolated := !repo.Linked
-	if checkoutHasActiveOperationOrLock(repo.GitDir) {
+	if checkoutHasActiveOperationOrLock(repo.GitDir) || gitHistoryHasGrafts(repo.CommonDir) {
 		return checkoutStateUnknown
 	}
 
@@ -373,15 +394,13 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	}
 
 	if isIsolated {
-		// An isolated checkout owns its own refs/heads/* namespace. Refuse to
-		// treat the checkout as clean/reclaimable if another local branch holds
-		// unpushed commits that are not already merged into baseRef.
-		if !isolatedOtherBranchesSafe(ctx, repoDir, branch, baseRef) {
-			return checkoutStateUnpushed
+		// Removing an isolated checkout also removes its other local branches.
+		if state := isolatedOtherBranchesPushState(ctx, repoDir, branch); state != checkoutStatePushedUnmerged {
+			return state
 		}
 	}
 
-	aheadStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", baseRef+"..HEAD")
+	aheadStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "--no-replace-objects", "rev-list", "--count", baseRef+".."+headSHA)
 	if err != nil {
 		return checkoutStateUnknown
 	}
@@ -397,11 +416,15 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 		return checkoutStateUnchanged
 	}
 
-	if allCommitsPatchMerged(ctx, repoDir, baseRef, "HEAD") {
-		return checkoutStateMerged
-	}
+	return classifyOriginPushState(func(args ...string) (string, error) {
+		return runGitGCReadOnlyCommandContext(ctx, repoDir, args...)
+	}, headSHA)
+}
 
-	return classifyAheadCheckoutPushState(ctx, repoDir, branch)
+// Git grafts override commit ancestry even when replacement refs are disabled.
+func gitHistoryHasGrafts(commonDir string) bool {
+	_, err := os.Lstat(filepath.Join(commonDir, "info", "grafts"))
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 func checkoutHasActiveOperationOrLock(gitDir string) bool {
@@ -448,30 +471,23 @@ func resolveCheckoutDefaultBaseRef(ctx context.Context, repoDir string) string {
 	return ""
 }
 
-func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, baseRef string) bool {
-	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+func isolatedOtherBranchesPushState(ctx context.Context, repoDir, currentBranch string) checkoutGitState {
+	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "for-each-ref", "--format=%(refname)", "refs/heads/")
 	if err != nil {
-		return false
+		return checkoutStateUnknown
 	}
-	for _, line := range strings.Split(out, "\n") {
-		b := strings.TrimSpace(line)
-		if b == "" || b == currentBranch {
+	for _, ref := range strings.Split(out, "\n") {
+		if ref == "" || ref == "refs/heads/"+currentBranch {
 			continue
 		}
-		ref := "refs/heads/" + b
-		countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", ref, "--not", "--remotes=origin")
-		if err != nil {
-			return false
-		}
-		n, err := strconv.Atoi(strings.TrimSpace(countStr))
-		if err != nil {
-			return false
-		}
-		if n > 0 && !allCommitsPatchMerged(ctx, repoDir, baseRef, ref) {
-			return false
+		state := classifyOriginPushState(func(args ...string) (string, error) {
+			return runGitGCReadOnlyCommandContext(ctx, repoDir, args...)
+		}, ref)
+		if state != checkoutStatePushedUnmerged {
+			return state
 		}
 	}
-	return true
+	return checkoutStatePushedUnmerged
 }
 
 // checkoutHadLocalCommits distinguishes a branch whose commits were merged
@@ -516,108 +532,22 @@ func checkoutHadLocalCommits(ctx context.Context, repoDir, branch, baseRef, head
 	return false
 }
 
-// isCheckoutPartialClone reports whether repoDir (or its shared bare cache) is
-// configured with any promisor remote. Any lookup error fails closed (returns
-// true) so callers skip commands that could trigger an unlocked lazy fetch.
-func isCheckoutPartialClone(ctx context.Context, repoDir string) bool {
-	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "config", "--get-regexp", `^remote\..*\.promisor$`)
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return false
-		}
-		return true
-	}
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.EqualFold(fields[len(fields)-1], "true") {
-			return true
-		}
-	}
-	return false
-}
-
-// allCommitsPatchMerged reports whether every commit in baseRef..targetRef has
-// an equivalent patch already present on baseRef (e.g. single-commit squash or
-// cherry-pick merge). Skipped for partial clones because `git cherry` computes
-// patch-ids by lazily fetching missing blobs from the promisor remote without
-// holding the bare repo lock (and would violate --dry-run read-only semantics).
-func allCommitsPatchMerged(ctx context.Context, repoDir, baseRef, targetRef string) bool {
-	if isCheckoutPartialClone(ctx, repoDir) {
-		return false
-	}
-	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "cherry", baseRef, targetRef)
-	if err != nil || strings.TrimSpace(out) == "" {
-		return false
-	}
-	seen := 0
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if !strings.HasPrefix(line, "- ") {
-			return false
-		}
-		seen++
-	}
-	return seen > 0
-}
-
-func classifyAheadCheckoutPushState(ctx context.Context, repoDir, branch string) checkoutGitState {
-	// Check the matching remote-tracking branch first: `git worktree add -b
-	// <branch> <path> refs/remotes/origin/main` configures @{u} to track
-	// origin/main, so checking @{u} first would misclassify a branch pushed
-	// to origin/<branch> without `-u` as unpushed.
-	if branch != "" {
-		remoteRef := "refs/remotes/origin/" + branch
-		if _, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", "--quiet", remoteRef); err == nil {
-			countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", remoteRef+"..HEAD")
-			if err != nil {
-				return checkoutStateUnknown
-			}
-			n, err := strconv.Atoi(strings.TrimSpace(countStr))
-			if err != nil {
-				return checkoutStateUnknown
-			}
-			if n == 0 {
-				return checkoutStatePushedUnmerged
-			}
-		}
-	}
-	// Only treat @{u} as pushed when it resolves to an actual remote-tracking
-	// ref (refs/remotes/...). A branch tracking another local branch
-	// (refs/heads/...) has not been pushed to any remote.
-	if upstreamRef, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--symbolic-full-name", "--quiet", "@{u}"); err == nil && strings.HasPrefix(upstreamRef, "refs/remotes/") {
-		countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", upstreamRef+"..HEAD")
-		if err != nil {
-			return checkoutStateUnknown
-		}
-		n, err := strconv.Atoi(strings.TrimSpace(countStr))
-		if err != nil {
-			return checkoutStateUnknown
-		}
-		if n == 0 {
-			return checkoutStatePushedUnmerged
-		}
-		return checkoutStateUnpushed
-	}
-	if branch != "" {
-		return checkoutStateUnpushed
-	}
-	// Detached HEAD: verify whether HEAD is reachable from any origin ref.
-	countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", "HEAD", "--not", "--remotes=origin")
+// classifyOriginPushState uses locally known origin refs as evidence of a
+// push. Branch names, configured upstreams and equivalent patches cannot prove
+// that a commit is on origin. Stop at the first commit missing from origin.
+func classifyOriginPushState(runGit func(args ...string) (string, error), ref string) checkoutGitState {
+	out, err := runGit("--no-replace-objects", "rev-list", "--count", "--max-count=1", ref, "--not", "--remotes=origin")
 	if err != nil {
 		return checkoutStateUnknown
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(countStr))
-	if err != nil {
-		return checkoutStateUnknown
-	}
-	if n == 0 {
+	switch out {
+	case "0":
 		return checkoutStatePushedUnmerged
+	case "1":
+		return checkoutStateUnpushed
+	default:
+		return checkoutStateUnknown
 	}
-	return checkoutStateUnpushed
 }
 
 func allCheckoutsMatch(checkouts []workdirCheckoutInfo, allowed func(checkoutGitState) bool) bool {

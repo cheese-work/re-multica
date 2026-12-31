@@ -56,7 +56,7 @@ func TestBuiltInParity(t *testing.T) {
 		"doc.read": "OAM", "doc.create": "OAM", "doc.access.manage": "OA", "doc.delete.any": "OA",
 		"agent.read": "OAMG", "agent.run": "OAM", "agent.create": "OA", "agent.manage.any": "OA",
 		"agent.instructions.read": "OAM", "agent.secrets.read.own": "OAM", "agent.secrets.read.any": "O",
-		"skill.read": "OAM", "skill.manage.any": "OA", "squad.create": "OA", "squad.manage.any": "OA", "autopilot.manage.any": "OA",
+		"skill.read": "OAM", "skill.manage.any": "OA", "skill.import.hosted": "O", "squad.create": "OA", "squad.manage.any": "OA", "autopilot.manage.any": "OA",
 		"runtime.read": "OAM", "runtime.manage.any": "OA", "runtime.tools.manage": "OA",
 		"app.request.manage": "OA", "app.connection.manage": "OA", "mcp.configure": "OA", "mcp.log.read.any": "OA",
 		"token.create": "OAM", "workflow.manage": "OA", "view.manage.shared": "OA", "wakeup.manage.any": "OA",

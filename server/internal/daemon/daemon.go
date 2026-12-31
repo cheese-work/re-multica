@@ -9955,6 +9955,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// handleTask already validated + locked the path for worker tasks; leader
 	// tasks intentionally skip the assignment.
 	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	taskCtx.ScratchEnabled = !task.CodeVerification && !slices.ContainsFunc(task.ProjectResources, func(resource ProjectResourceData) bool {
+		return resource.ResourceType == localDirectoryResourceType
+	})
 
 	// Claim the env root HERE, in the daemon parent, and hold it for the whole
 	// task run, for the same lifetime as the active guard above.
@@ -10800,6 +10803,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}()
 	}
+	var taskScratchDir string
+	if taskCtx.ScratchEnabled {
+		if scratch, err := prepareTaskScratch(env.WorkDir); err != nil {
+			taskLog.Warn("scratch directory unavailable", "error", err)
+		} else {
+			taskScratchDir = scratch
+		}
+	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
 	if err != nil {
 		// Same phase as execenv.Prepare: the agent process was never launched,
@@ -11221,6 +11232,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if taskCacheDir != "" {
 		for k, v := range execenv.TaskCacheEnv(taskCacheDir, agentCustomEnv) {
 			agentEnv[k] = v
+		}
+	}
+	if taskScratchDir != "" {
+		agentEnv[taskScratchEnv] = taskScratchDir
+		if value, ok := agentCustomEnv[taskScratchEnv]; ok {
+			agentEnv[taskScratchEnv] = value
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
@@ -14171,6 +14188,10 @@ func annotateCodexRetiredCompaction(errMsg, provider string) string {
 
 func layerCustomEnvAndHermesHome(agentEnv, customEnv map[string]string, overlayHome string, logger *slog.Logger) {
 	for k, v := range customEnv {
+		// Scratch is configurable only when the run has a managed workdir.
+		if k == taskScratchEnv {
+			continue
+		}
 		if isBlockedEnvKey(k) {
 			if logger != nil {
 				logger.Warn("custom_env: blocked key skipped", "key", k)
