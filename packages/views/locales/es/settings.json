@@ -41,6 +41,7 @@
     "test_cost": "Cada prueba envía una solicitud pequeña por modelo y puede consumir cuota de Sub2API.",
     "changed": "Es posible que la configuración haya cambiado. Revisa el equipo y las comprobaciones antes de volver a intentarlo.",
     "discard": "Descartar cambios",
+    "open_step": "Abrir paso de configuración: {{step}}",
     "setup": "Configurar conexión",
     "source": "Origen del modelo",
     "workspace_connection": "Conexión del espacio de trabajo",

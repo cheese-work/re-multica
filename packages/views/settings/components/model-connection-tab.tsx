@@ -73,6 +73,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   const currentStep = current?.enabled || (checked && !dirty) ? "enable"
     : current?.configured && !dirty ? "test" : eligible.has(runtimeId) ? "key" : "runtime";
   const visibleStep = openStep ?? currentStep;
+  const savedMachineIneligible = current?.configured && !eligible.has(current.runtime_id);
   const canTest = current?.available && current.configured && !busy && !dirty && eligible.has(runtimeId);
 
   useEffect(() => {
@@ -175,6 +176,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                     {setupSteps.map((step) => (
                       <li key={step}>
                         <button type="button" aria-controls={`model-connection-step-${step}`}
+                          aria-label={t(($) => $.model_connections.open_step, { step: t(($) => $.model_connections[step]) })}
                           aria-current={currentStep === step ? "step" : undefined}
                           aria-expanded={visibleStep === step || (step === "test" && visibleStep === "enable") || (step === "enable" && visibleStep === "test")}
                           onClick={() => setOpenStep(step)}
@@ -255,7 +257,13 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                     ))}
                   </ul>
                   <p className="text-caption text-muted-foreground">{t(($) => $.model_connections.test_cost)}</p>
+                  {savedMachineIneligible && (
+                    <p id="model-connection-test-blocked" className="text-caption text-muted-foreground">
+                      {t(($) => $.model_connections.machine_unavailable)}
+                    </p>
+                  )}
                   <Button type="button" variant="outline" disabled={!canTest}
+                    aria-describedby={savedMachineIneligible ? "model-connection-test-blocked" : undefined}
                     onClick={() => {
                       setSaveFeedback(undefined);
                       setOpenStep(undefined);
