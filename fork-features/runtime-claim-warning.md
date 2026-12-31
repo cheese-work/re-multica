@@ -2,7 +2,7 @@
 
 - **Status:** delivered
 - **Verdict:** public
-- **PR:** RC-1425
+- **PR:** #688
 - **Gap:** An online daemon can report pressure while appearing available in the web app.
 - **Reproduce:** Queue a run for a daemon reporting low disk space with an otherwise free slot.
 - **Retire when:** Upstream explains claim holds in Runtimes and queued run views and clears the workspace warning on recovery.

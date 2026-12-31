@@ -12,8 +12,7 @@ import { AlertTriangle } from "@multica/ui/icons";
 import { useT } from "../i18n";
 import { AppLink } from "../navigation";
 import { waitingMachine } from "../runtimes/components/claim-status";
-import { runtimeMachineId } from "../runtimes/components/runtime-machines";
-import { useDaemonLabel } from "../runtimes/components/sandbox-reading";
+import { runtimeDeviceName, runtimeMachineId } from "../runtimes/components/runtime-machines";
 
 export function RuntimeClaimBanner() {
   const wsId = useWorkspaceId();
@@ -21,7 +20,6 @@ export function RuntimeClaimBanner() {
   const workspace = useCurrentWorkspace();
   const paused = useDispatchPause(workspace?.settings);
   const { t } = useT("runtimes");
-  const daemonLabel = useDaemonLabel();
   const { data: tasks } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: false });
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
   // Heartbeats don't emit runtime-list events. The shared cache also feeds
@@ -37,7 +35,7 @@ export function RuntimeClaimBanner() {
     return waitingMachine(runtimes, agents, tasks);
   }, [paused, queued, runtimes, agents, tasks]);
   if (!waiting) return null;
-  const name = daemonLabel(waiting.runtime);
+  const name = waiting.runtime.custom_name || runtimeDeviceName(waiting.runtime) || waiting.runtime.name;
   const reason = t(($) => $.claim_pause.reason[waiting.reason]);
   return (
     <section role="status" className="mx-3 my-2 flex shrink-0 items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-caption">
