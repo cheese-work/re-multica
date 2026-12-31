@@ -27,7 +27,7 @@ vi.mock("@multica/views/i18n", () => ({
 }));
 
 const sampleReport: StorageReport = {
-  workspaces_root: "/Users/dev/multica_workspaces",
+  workspaces_root: "/fixtures/desktop/multica_workspaces",
   generated_at: "2026-12-09T12:00:00Z",
   tasks: [
     {
@@ -35,7 +35,7 @@ const sampleReport: StorageReport = {
       workspace_short: "multica-ai",
       task_short: "mul-10884-11111111",
       display_label: "MUL-10884",
-      path: "/Users/dev/multica_workspaces/ws-1/mul-10884-11111111",
+      path: "/fixtures/desktop/multica_workspaces/ws-1/mul-10884-11111111",
       kind: "issue",
       parent_status: "in_progress",
       age_seconds: 120,
@@ -73,7 +73,7 @@ const sampleReport: StorageReport = {
       workspace_short: "multica-ai",
       task_short: "chat-33333333",
       display_label: "chat-33333333",
-      path: "/Users/dev/multica_workspaces/ws-1/chat-33333333",
+      path: "/fixtures/desktop/multica_workspaces/ws-1/chat-33333333",
       kind: "chat",
       parent_status: "",
       age_seconds: 2 * 86400,
@@ -93,7 +93,7 @@ const sampleReport: StorageReport = {
     {
       workspace_id: "ws-1",
       name: "legacy-demo",
-      path: "/Users/dev/multica_workspaces/.repos/ws-1/legacy-demo.git",
+      path: "/fixtures/desktop/multica_workspaces/.repos/ws-1/legacy-demo.git",
       size_bytes: 1024 ** 3,
       physical_bytes: 1024 ** 3,
       worktree_count: 0,
