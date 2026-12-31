@@ -3042,6 +3042,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Comments
 			r.Route("/api/comments/{commentId}", func(r chi.Router) {
+				nonConfigWrite(r).With(handler.RequireHumanActor).Post("/code-block-verifications", h.RequestCodeBlockVerification)
 				r.With(handler.RequireHumanActor).Get("/sub-issue-preview", h.PreviewCommentSubIssue)
 				nonConfigWrite(r).With(handler.RequireHumanActor).Post("/sub-issues", h.CreateCommentSubIssue)
 				nonConfigWrite(r).Put("/", h.UpdateComment)
