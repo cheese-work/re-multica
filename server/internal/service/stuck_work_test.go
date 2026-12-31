@@ -74,6 +74,7 @@ func TestStuckWorkAutopilotFailureReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	add := func(status string, at time.Time) {
+		f.now = at
 		t.Helper()
 		f.exec("INSERT INTO autopilot_run(autopilot_id,source,status,triggered_at,completed_at) VALUES ($1,'schedule',$2,$3,$3)", autopilot, status, at)
 	}
@@ -104,6 +105,12 @@ func TestStuckWorkAutopilotFailureReplay(t *testing.T) {
 	add("completed", date.Add(30*time.Hour))
 	add("failed", date.Add(31*time.Hour))
 	verify(1)
+	f.exec("UPDATE autopilot SET status='paused' WHERE id=$1", autopilot)
 	add("failed", date.Add(32*time.Hour))
+	verify(1)
+	f.exec("UPDATE autopilot SET status='active' WHERE id=$1", autopilot)
+	f.now = date.Add(57 * time.Hour)
+	verify(1)
+	add("failed", date.Add(58*time.Hour))
 	verify(2)
 }

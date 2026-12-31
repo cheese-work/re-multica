@@ -1,14 +1,14 @@
 -- old-version-safe: adds isolated notice state tables and a read-only function unused by previous servers.
 CREATE TABLE stuck_work_digest (
-    workspace_id uuid NOT NULL REFERENCES workspace(id) ON DELETE CASCADE,
-    recipient_id uuid NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    workspace_id uuid NOT NULL,
+    recipient_id uuid NOT NULL,
     digest_day date NOT NULL,
     stuck_count integer NOT NULL,
     PRIMARY KEY (workspace_id, recipient_id)
 );
 
 CREATE TABLE scheduled_autopilot_alert (
-    autopilot_id uuid PRIMARY KEY REFERENCES autopilot(id) ON DELETE CASCADE,
+    autopilot_id uuid PRIMARY KEY,
     incident text NOT NULL
 );
 

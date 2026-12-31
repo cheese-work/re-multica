@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -19,20 +20,21 @@ func (s *TaskService) NoticeScheduledAutopilotFailures(ctx context.Context) erro
 }
 
 func (s *TaskService) noticeScheduledAutopilotFailures(ctx context.Context, ws, autopilot pgtype.UUID) error {
-	rows, err := s.Queries.ListScheduledAutopilotFailures(ctx, db.ListScheduledAutopilotFailuresParams{Workspace: ws, Autopilot: autopilot})
+	since := pgtype.Timestamptz{Time: s.now().Add(-24 * time.Hour), Valid: true}
+	rows, err := s.Queries.ListScheduledAutopilotFailures(ctx, db.ListScheduledAutopilotFailuresParams{Workspace: ws, Autopilot: autopilot, RecentSince: since})
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, row := range rows {
-		if err := s.noticeScheduledAutopilotFailure(ctx, row); err != nil {
+		if err := s.noticeScheduledAutopilotFailure(ctx, row, since); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *TaskService) noticeScheduledAutopilotFailure(ctx context.Context, row db.ListScheduledAutopilotFailuresRow) error {
+func (s *TaskService) noticeScheduledAutopilotFailure(ctx context.Context, row db.ListScheduledAutopilotFailuresRow, since pgtype.Timestamptz) error {
 	var pending inbox.Deferred
 	err := s.runInTx(ctx, func(q *db.Queries) error {
 		if err := q.LockProviderOutageNotice(ctx, db.LockProviderOutageNoticeParams{
@@ -40,7 +42,7 @@ func (s *TaskService) noticeScheduledAutopilotFailure(ctx context.Context, row d
 		}); err != nil {
 			return err
 		}
-		current, err := q.ListScheduledAutopilotFailures(ctx, db.ListScheduledAutopilotFailuresParams{Workspace: row.WorkspaceID, Autopilot: row.ID})
+		current, err := q.ListScheduledAutopilotFailures(ctx, db.ListScheduledAutopilotFailuresParams{Workspace: row.WorkspaceID, Autopilot: row.ID, RecentSince: since})
 		if err != nil || len(current) == 0 {
 			return err
 		}

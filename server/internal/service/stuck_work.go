@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,7 +76,11 @@ func (s *IssueWakeupService) noticeStuckWorkOwner(ctx context.Context, owner db.
 	if err != nil {
 		return err
 	}
-	blocked, active, err := s.countStuckWork(ctx, tx, owner.WorkspaceID, hidden, plan)
+	edges, err := stuckWorkEdges(ctx, q, owner.WorkspaceID, hidden)
+	if err != nil {
+		return err
+	}
+	blocked, active, stranded, err := s.countStuckWork(ctx, tx, owner.WorkspaceID, hidden, plan, edges)
 	if err != nil {
 		return err
 	}
@@ -88,7 +93,7 @@ func (s *IssueWakeupService) noticeStuckWorkOwner(ctx context.Context, owner db.
 		} else {
 			body += " No count is available for yesterday."
 		}
-		ranked, refs, err := stuckWorkBlockers(ctx, q, member, hidden)
+		ranked, refs, err := stuckWorkBlockers(ctx, q, member, hidden, edges, stranded)
 		if err != nil {
 			return err
 		}
@@ -112,55 +117,69 @@ func (s *IssueWakeupService) noticeStuckWorkOwner(ctx context.Context, owner db.
 	return nil
 }
 
-func (s *IssueWakeupService) countStuckWork(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden projectaccess.Hidden, plan time.Time) (blocked, active int32, err error) {
-	q := db.New(tx)
-	rows, err := q.ListStrandedWaitIssues(ctx, db.ListStrandedWaitIssuesParams{
-		WorkspaceID: ws, HiddenProjectIds: hidden.Param(), Statuses: []string{"blocked", "in_progress"},
+func (s *IssueWakeupService) countStuckWork(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden projectaccess.Hidden, plan time.Time, edges []db.ListIssueBlockersRow) (blocked, active int32, stranded map[pgtype.UUID][]string, err error) {
+	dependencies := map[pgtype.UUID][]pgtype.UUID{}
+	var blockers []pgtype.UUID
+	for _, edge := range edges {
+		if !edge.Closed.Bool {
+			dependencies[edge.IssueID] = append(dependencies[edge.IssueID], edge.ID)
+			blockers = append(blockers, edge.ID)
+		}
+	}
+	rows, err := db.New(tx).ListStuckWorkCandidates(ctx, db.ListStuckWorkCandidatesParams{
+		WorkspaceID: ws, Hidden: hidden.Param(), BlockerIds: blockers,
 		IdleBefore: pgtype.Timestamptz{Time: plan.Add(-stoppedIssueQuiet), Valid: true},
 	})
-	if err != nil || len(rows) == 0 {
-		return 0, 0, err
+	if err != nil {
+		return 0, 0, nil, err
 	}
 	ids := make([]pgtype.UUID, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 	}
-	waiters, err := q.ListStuckWorkWaiters(ctx, db.ListStuckWorkWaitersParams{WorkspaceID: ws, IssueIds: ids})
+	stranded, err = s.strandedWaitReasons(ctx, tx, ws, ids, hidden, dependencies)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
-	stranded, err := s.StrandedWaitReasons(ctx, tx, ws, ids, hidden)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, id := range waiters {
-		delete(stranded, id)
+	// Start with idle leaves. Propagate only through idle issues without
+	// their own active run or effective wakeup. Cycles cannot seed a stall.
+	stalled := map[pgtype.UUID]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, row := range rows {
+			_, noPath := stranded[row.ID]
+			deps := dependencies[row.ID]
+			if row.Idle && noPath && !stalled[row.ID] &&
+				(len(deps) == 0 || slices.ContainsFunc(deps, func(id pgtype.UUID) bool { return stalled[id] })) {
+				stalled[row.ID], changed = true, true
+			}
+		}
 	}
 	for _, row := range rows {
-		if _, ok := stranded[row.ID]; ok {
-			if row.Status == "blocked" {
+		if stalled[row.ID] {
+			switch row.Status {
+			case "blocked":
 				blocked++
-			} else {
+			case "in_progress":
 				active++
 			}
 		}
 	}
-	return blocked, active, nil
+	return blocked, active, stranded, nil
 }
 
-func stuckWorkBlockers(ctx context.Context, q *db.Queries, owner db.Member, hidden projectaccess.Hidden) ([]string, []string, error) {
-	ws := owner.WorkspaceID
+func stuckWorkEdges(ctx context.Context, q *db.Queries, ws pgtype.UUID, hidden projectaccess.Hidden) ([]db.ListIssueBlockersRow, error) {
 	ids, err := q.ListStuckWorkDependents(ctx, db.ListStuckWorkDependentsParams{WorkspaceID: ws, Hidden: hidden.Param()})
 	if err != nil || len(ids) == 0 {
-		return nil, nil, err
+		return nil, err
 	}
-	edges, err := q.ListIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: ws, IssueIds: ids})
-	if err != nil {
-		return nil, nil, err
-	}
+	return q.ListIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: ws, IssueIds: ids})
+}
+
+func stuckWorkBlockers(ctx context.Context, q *db.Queries, owner db.Member, hidden projectaccess.Hidden, edges []db.ListIssueBlockersRow, stranded map[pgtype.UUID][]string) ([]string, []string, error) {
+	ws := owner.WorkspaceID
 	type blocker struct {
-		id         pgtype.UUID
-		number     int32
+		issue      db.ListIssueBlockersRow
 		dependents map[pgtype.UUID]struct{}
 	}
 	byID := map[pgtype.UUID]*blocker{}
@@ -169,7 +188,7 @@ func stuckWorkBlockers(ctx context.Context, q *db.Queries, owner db.Member, hidd
 			continue
 		}
 		if byID[edge.ID] == nil {
-			byID[edge.ID] = &blocker{edge.ID, edge.Number, map[pgtype.UUID]struct{}{}}
+			byID[edge.ID] = &blocker{edge, map[pgtype.UUID]struct{}{}}
 		}
 		byID[edge.ID].dependents[edge.IssueID] = struct{}{}
 	}
@@ -182,7 +201,7 @@ func stuckWorkBlockers(ctx context.Context, q *db.Queries, owner db.Member, hidd
 		if len(a.dependents) != len(b.dependents) {
 			return len(a.dependents) > len(b.dependents)
 		}
-		return a.number < b.number
+		return a.issue.Number < b.issue.Number
 	})
 	workspace, err := q.GetWorkspace(ctx, ws)
 	if err != nil {
@@ -190,36 +209,27 @@ func stuckWorkBlockers(ctx context.Context, q *db.Queries, owner db.Member, hidd
 	}
 	var lines, refs []string
 	for _, b := range ranked[:min(len(ranked), 3)] {
-		issue, err := q.GetIssue(ctx, b.id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
+		_, noPath := stranded[b.issue.ID]
+		actor, action, err := stuckWorkNextActor(ctx, q, b.issue, ws, owner.UserID, noPath)
 		if err != nil {
 			return nil, nil, err
 		}
-		if !hidden.CanSeeProject(issue.ProjectID) {
-			continue
-		}
-		actor, action, err := stuckWorkNextActor(ctx, q, issue, owner.UserID)
-		if err != nil {
-			return nil, nil, err
-		}
-		refs = append(refs, util.UUIDToString(issue.ID))
+		refs = append(refs, util.UUIDToString(b.issue.ID))
 		lines = append(lines, fmt.Sprintf("%s-%d (%d waiting). Next: %s. Owner action: %s.",
-			workspace.IssuePrefix, b.number, len(b.dependents), actor, action))
+			workspace.IssuePrefix, b.issue.Number, len(b.dependents), actor, action))
 	}
 	return lines, refs, nil
 }
 
-func stuckWorkNextActor(ctx context.Context, q *db.Queries, issue db.Issue, owner pgtype.UUID) (string, string, error) {
+func stuckWorkNextActor(ctx context.Context, q *db.Queries, issue db.ListIssueBlockersRow, ws, owner pgtype.UUID, noPath bool) (string, string, error) {
 	var name string
 	var err error
 	switch issue.AssigneeType.String {
 	case "agent":
-		agent, lookupErr := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID})
+		agent, lookupErr := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: ws})
 		name, err = agent.Name, lookupErr
 	case "squad":
-		squad, lookupErr := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID})
+		squad, lookupErr := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: ws})
 		name, err = squad.Name, lookupErr
 	case string(publicapiv1.ActorMember):
 		user, lookupErr := q.GetUser(ctx, issue.AssigneeID)
@@ -233,6 +243,9 @@ func stuckWorkNextActor(ctx context.Context, q *db.Queries, issue db.Issue, owne
 	}
 	if issue.AssigneeType.String == string(publicapiv1.ActorMember) && issue.AssigneeID == owner {
 		return name, "review the blocker and record the next step", nil
+	}
+	if noPath {
+		return name, "follow up with the assignee", nil
 	}
 	return name, "nothing", nil
 }

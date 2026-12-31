@@ -13,19 +13,20 @@ import (
 
 const claimScheduledAutopilotAlert = `-- name: ClaimScheduledAutopilotAlert :one
 INSERT INTO scheduled_autopilot_alert (autopilot_id, incident)
-VALUES ($1, $2)
+SELECT a.id, $1::text FROM autopilot a WHERE a.id = $2::uuid
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = a.workspace_id FOR KEY SHARE) FOR KEY SHARE OF a
 ON CONFLICT (autopilot_id) DO UPDATE SET incident = EXCLUDED.incident
 WHERE scheduled_autopilot_alert.incident <> EXCLUDED.incident
 RETURNING autopilot_id
 `
 
 type ClaimScheduledAutopilotAlertParams struct {
-	AutopilotID pgtype.UUID `json:"autopilot_id"`
 	Incident    string      `json:"incident"`
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
 }
 
 func (q *Queries) ClaimScheduledAutopilotAlert(ctx context.Context, arg ClaimScheduledAutopilotAlertParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, claimScheduledAutopilotAlert, arg.AutopilotID, arg.Incident)
+	row := q.db.QueryRow(ctx, claimScheduledAutopilotAlert, arg.Incident, arg.AutopilotID)
 	var autopilot_id pgtype.UUID
 	err := row.Scan(&autopilot_id)
 	return autopilot_id, err
@@ -65,20 +66,22 @@ LEFT JOIN LATERAL (
 ) success ON true
 WHERE ($1::uuid IS NULL OR a.workspace_id = $1)
   AND ($2::uuid IS NULL OR a.id = $2)
-  AND a.status <> 'archived'
+  AND a.status = 'active'
   AND NOT EXISTS (SELECT 1 FROM scheduled_autopilot_alert alert WHERE alert.autopilot_id = a.id
                   AND alert.incident = COALESCE(success.id::text, 'first'))
   AND EXISTS (
     SELECT 1 FROM autopilot_run r
     WHERE r.autopilot_id = a.id AND r.source = 'schedule' AND r.status IN ('failed','cancelled')
       AND (success.id IS NULL OR (COALESCE(r.completed_at, r.triggered_at), r.id) > (success.ended_at, success.id))
-    OFFSET 1
+    HAVING count(*) >= 2
+       AND max(COALESCE(r.completed_at, r.triggered_at)) >= $3::timestamptz
   )
 `
 
 type ListScheduledAutopilotFailuresParams struct {
-	Workspace pgtype.UUID `json:"workspace"`
-	Autopilot pgtype.UUID `json:"autopilot"`
+	Workspace   pgtype.UUID        `json:"workspace"`
+	Autopilot   pgtype.UUID        `json:"autopilot"`
+	RecentSince pgtype.Timestamptz `json:"recent_since"`
 }
 
 type ListScheduledAutopilotFailuresRow struct {
@@ -91,7 +94,7 @@ type ListScheduledAutopilotFailuresRow struct {
 
 // A success from any source ends the outage. Only scheduled failures start one.
 func (q *Queries) ListScheduledAutopilotFailures(ctx context.Context, arg ListScheduledAutopilotFailuresParams) ([]ListScheduledAutopilotFailuresRow, error) {
-	rows, err := q.db.Query(ctx, listScheduledAutopilotFailures, arg.Workspace, arg.Autopilot)
+	rows, err := q.db.Query(ctx, listScheduledAutopilotFailures, arg.Workspace, arg.Autopilot, arg.RecentSince)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +109,56 @@ func (q *Queries) ListScheduledAutopilotFailures(ctx context.Context, arg ListSc
 			&i.ProjectID,
 			&i.Incident,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStuckWorkCandidates = `-- name: ListStuckWorkCandidates :many
+SELECT i.id, i.status,
+       (greatest(i.updated_at, i.last_activity_at) < $1::timestamptz)::bool AS idle
+FROM issue i
+WHERE i.workspace_id = $2
+  AND (i.id = ANY($3::uuid[]) OR
+       (i.status IN ('blocked','in_progress') AND greatest(i.updated_at, i.last_activity_at) < $1))
+  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4)))
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+      AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+`
+
+type ListStuckWorkCandidatesParams struct {
+	IdleBefore  pgtype.Timestamptz `json:"idle_before"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	BlockerIds  []pgtype.UUID      `json:"blocker_ids"`
+	Hidden      []pgtype.UUID      `json:"hidden"`
+}
+
+type ListStuckWorkCandidatesRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Status string      `json:"status"`
+	Idle   bool        `json:"idle"`
+}
+
+func (q *Queries) ListStuckWorkCandidates(ctx context.Context, arg ListStuckWorkCandidatesParams) ([]ListStuckWorkCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listStuckWorkCandidates,
+		arg.IdleBefore,
+		arg.WorkspaceID,
+		arg.BlockerIds,
+		arg.Hidden,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStuckWorkCandidatesRow{}
+	for rows.Next() {
+		var i ListStuckWorkCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Status, &i.Idle); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -187,49 +240,10 @@ func (q *Queries) ListStuckWorkOwners(ctx context.Context, arg ListStuckWorkOwne
 	return items, nil
 }
 
-const listStuckWorkWaiters = `-- name: ListStuckWorkWaiters :many
-SELECT i.id FROM issue i
-WHERE i.workspace_id = $1 AND i.id = ANY($2::uuid[])
-  AND (EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.workspace_id = i.workspace_id
-                AND c.deleted_at IS NULL AND c.question IS NOT NULL AND c.question_answered_at IS NULL)
-    OR EXISTS (SELECT 1 FROM issue child WHERE child.parent_issue_id = i.id
-                AND child.workspace_id = i.workspace_id AND child.status NOT IN ('done','cancelled')
-                AND NOT EXISTS (SELECT 1 FROM issue_status s WHERE s.workspace_id = i.workspace_id
-                                 AND s.key = child.status AND s.category IN ('done','closed')))
-    OR EXISTS (SELECT 1 FROM issue_pull_request l JOIN github_pull_request p ON p.id = l.pull_request_id
-                WHERE l.issue_id = i.id AND lower(p.state) = 'open')
-    OR EXISTS (SELECT 1 FROM issue_vcs_pull_request l JOIN vcs_pull_request p ON p.id = l.pull_request_id
-                WHERE l.issue_id = i.id AND lower(p.state) = 'open'))
-`
-
-type ListStuckWorkWaitersParams struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	IssueIds    []pgtype.UUID `json:"issue_ids"`
-}
-
-func (q *Queries) ListStuckWorkWaiters(ctx context.Context, arg ListStuckWorkWaitersParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listStuckWorkWaiters, arg.WorkspaceID, arg.IssueIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const saveStuckWorkDigest = `-- name: SaveStuckWorkDigest :exec
 INSERT INTO stuck_work_digest (workspace_id, recipient_id, digest_day, stuck_count)
-VALUES ($1, $2, $3, $4)
+SELECT $1::uuid, $2::uuid, $3::date, $4::int
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, recipient_id) DO UPDATE
 SET digest_day = EXCLUDED.digest_day, stuck_count = EXCLUDED.stuck_count
 WHERE stuck_work_digest.digest_day < EXCLUDED.digest_day
