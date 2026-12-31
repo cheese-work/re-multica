@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { diffWordsWithSpace } from "diff";
 import { api, ApiError, errorCode } from "@multica/core/api";
@@ -58,31 +58,65 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
   </div>;
 }
 
+const MAX_CONTEXT_DIFF_LENGTH = 24_000;
+const MAX_CONTEXT_DIFF_EDITS = 256;
+
+function previewContextChange(before: string, after: string | undefined) {
+  if (after === undefined || before === after) return { coarse: false, parts: [] };
+
+  if (before.length + after.length <= MAX_CONTEXT_DIFF_LENGTH) {
+    const parts = diffWordsWithSpace(before, after, { maxEditLength: MAX_CONTEXT_DIFF_EDITS });
+    if (parts) return { coarse: false, parts };
+  }
+
+  // Keep the remaining change together, omitting matching outer lines in linear time.
+  const oldLines = before.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const newLines = after.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const sharedLength = Math.min(oldLines.length, newLines.length);
+  let start = 0;
+  while (start < sharedLength && oldLines[start] === newLines[start]) start++;
+  let suffix = 0;
+  while (suffix < sharedLength - start && oldLines.at(-1 - suffix) === newLines.at(-1 - suffix)) suffix++;
+  return {
+    coarse: true,
+    parts: [
+      { removed: true, added: false, value: oldLines.slice(start, oldLines.length - suffix).join("") },
+      { removed: false, added: true, value: newLines.slice(start, newLines.length - suffix).join("") },
+    ],
+  };
+}
+
 function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation: "workspace.settings.patch.v1" }> }) {
   const { t } = useT("common");
   const { before, after, filing } = data.changes;
-  const contextDiff = after.context === undefined ? [] : diffWordsWithSpace(before.context ?? "", after.context);
+  const oldContext = before.context ?? "";
+  const newContext = after.context;
+  const contextPreview = useMemo(() => previewContextChange(oldContext, newContext), [oldContext, newContext]);
   return <div className="mt-3">
     {filing && <p>{t(($) => $.config_approval.filed_via, { channel: filing.channel, name: filing.name })}</p>}
     <div className="mt-2 grid gap-3 @sm:grid-cols-2">
-      {(["before", "after"] as const).map((side) => (
-        <section key={side} className="min-w-0 rounded-md border p-3">
-          <h4 className="mb-2 font-semibold">{side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after)}</h4>
+      {(["before", "after"] as const).map((side) => {
+        const heading = side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after);
+        return <section key={side} className="min-w-0 rounded-md border p-3">
+          <h4 className="mb-2 font-semibold">{heading}</h4>
           {Object.keys(after).map((field) => {
             const value = (side === "before" ? before : after)[field as keyof typeof after];
             const fragments = field === "context"
-              ? contextDiff.filter((part) => side === "before" ? part.removed : part.added)
+              ? contextPreview.parts.filter((part) => part.value.length && (side === "before" ? part.removed : part.added))
                   .map((part) => part.value.trim() ? part.value : JSON.stringify(part.value))
               : [typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—"];
+            const preview = (fragments.length ? fragments : ["—"]).map((fragment, index) => (
+              <p key={index} className="break-words whitespace-pre-wrap">{fragment}</p>
+            ));
             return <div key={field} className="mb-2">
               <div className="text-caption font-medium">{field === "context" ? t(($) => $.config_approval.agent_context) : field}</div>
-              {(fragments.length ? fragments : ["—"]).map((fragment, index) => (
-                <p key={index} className="break-words whitespace-pre-wrap">{fragment}</p>
-              ))}
+              {field === "context" && contextPreview.coarse
+                ? <div role="region" aria-label={heading} tabIndex={0} className="max-h-48 overflow-auto">{preview}</div>
+                : preview}
             </div>;
           })}
-        </section>
-      ))}
+        </section>;
+      })}
     </div>
   </div>;
 }

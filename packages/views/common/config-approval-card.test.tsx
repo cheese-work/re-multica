@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
@@ -136,6 +136,31 @@ it("offers a new request immediately for a stale preview without starting a pass
   expect(await screen.findByText("Request copied. Paste it into the original conversation.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
   expect(begin).not.toHaveBeenCalled();
+});
+
+it.each([300, 10_000])("keeps Decline usable for a %i-word context rewrite", async (words) => {
+  const previous = "legacy ".repeat(words).trimEnd();
+  const updated = "replacement ".repeat(words).trimEnd();
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    changes: {
+      before: { context: `Shared header\n${previous}\nShared footer` },
+      after: { context: `Shared header\n${updated}\nShared footer` },
+    },
+  });
+  decide.mockResolvedValueOnce({ status: "declined" });
+  open();
+
+  expect(within(await screen.findByRole("region", { name: "Before" })).getByText(previous)).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "After" })).getByText(updated)).toBeInTheDocument();
+  expect(screen.queryByText(/Shared header|Shared footer/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  expect(await screen.findByText("Declined")).toBeInTheDocument();
+  expect(decide).toHaveBeenCalledExactlyOnceWith("workspace", "proposal", "decline");
 });
 
 it("opens a repository approval at its source and verifies a one-passkey apply", async () => {
