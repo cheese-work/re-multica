@@ -105,6 +105,8 @@
   },
   "types": {
     "account_security": "계정 보안",
+    "stuck_work_digest": "일일 작업 정체 현황",
+    "scheduled_autopilot_failed": "예약된 자동 실행이 두 번 실패했습니다",
     "read_volume_alert": "비정상적인 읽기량",
     "issue_assigned": "할당됨",
     "issue_subscribed": "구독됨",

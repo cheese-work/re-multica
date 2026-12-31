@@ -294,7 +294,7 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Do not put an `@` in front of a name in it: a mention would email that person on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
-		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside the workspace GitHub App scope are blocked. Use a workspace connector or hand the operation to a person.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthManagedRelay:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) so shell PATH changes cannot bypass the managed bot token.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthCustomEnv:
@@ -1630,6 +1630,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		mark(briefSegmentRules)
 	}
 	writeShellSafety(&b, taskKind)
+	if ctx.ScratchEnabled {
+		b.WriteString("\nIf `$MULTICA_SCRATCH_DIR` is set to a directory, put downloads and tools that a command can fetch again (browsers, Node, SDKs, archives) there. It can be deleted after the run. Never put evidence, results, databases, VM or emulator images, signing files, captured data, or your own changes there.\n")
+	}
 	writeIssueBodyFormatting(&b)
 
 	if taskKind == kindIssue {

@@ -67,6 +67,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check added internal names and test the guard
+        if: github.event_name == 'pull_request'
+        run: |
+          node --test scripts/check-internal-names.test.mjs
+          node scripts/check-internal-names.mjs HEAD^1 HEAD
+
       - name: Admit the newest main push at the batch cutoff
         id: batch
         if: github.event_name == 'push'
@@ -107,7 +113,7 @@ jobs:
       # frontend-quality action.
       - name: Test CI selection
         if: steps.batch.outputs.deferred != 'true'
-        run: node --test scripts/ci-scope.test.mjs scripts/go-test-scope.test.mjs scripts/go-affected-packages.test.mjs scripts/cd-deploy.test.mjs && if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then node scripts/cd-deploy.mjs migrations HEAD^1; fi
+        run: node --test scripts/ci-scope.test.mjs scripts/go-test-scope.test.mjs scripts/go-affected-packages.test.mjs scripts/cd-deploy.test.mjs
 
       - name: Check verification feature map
         if: steps.batch.outputs.deferred != 'true'
@@ -134,6 +140,21 @@ jobs:
           PUSH_BASE_SHA: ${{ steps.green.outputs.sha }}
           FILTER_RESULTS: ${{ toJSON(steps.filter.outputs) }}
         run: node scripts/ci-scope.mjs decide
+
+  # Keep approval-only migrations visible without skipping tests or blocking required jobs.
+  migration-compatibility:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - run: node scripts/cd-deploy.mjs migrations HEAD^1 --strict
 
   sqlc-check:
     needs: changes

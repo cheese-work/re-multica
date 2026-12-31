@@ -31,8 +31,10 @@ const mono = "font-mono text-caption";
 
 export function SkillsIntro({
   onCreate,
+  canImportHosted,
 }: {
   onCreate: (method: CreateSkillMethod) => void;
+  canImportHosted: boolean;
 }) {
   const { t } = useT("skills");
 
@@ -53,6 +55,7 @@ export function SkillsIntro({
       action={
         <SkillCreateMenu
           onCreate={onCreate}
+          canImportHosted={canImportHosted}
           align="start"
           trigger={
             <Button>
@@ -70,7 +73,7 @@ export function SkillsIntro({
             id: "methods",
             title: t(($) => $.intro.slides.methods.title),
             description: t(($) => $.intro.slides.methods.description),
-            art: <MethodsArt />,
+            art: <MethodsArt canImportHosted={canImportHosted} />,
           },
           {
             id: "assign",
@@ -90,14 +93,14 @@ export function SkillsIntro({
   );
 }
 
-function MethodsArt() {
+function MethodsArt({ canImportHosted }: { canImportHosted: boolean }) {
   const { t } = useT("skills");
   return (
     <IntroArtCard className="p-1.5">
-      {SKILL_CREATE_METHODS.map(({ key, icon: Icon }, i) => (
+      {SKILL_CREATE_METHODS.filter(({ key }) => key !== "url" || canImportHosted).map(({ key, icon: Icon }) => (
         <div
           key={key}
-          className={cn("flex items-center gap-2 rounded-md p-1.5", i === 2 && "bg-muted")}
+          className={cn("flex items-center gap-2 rounded-md p-1.5", key === "url" && "bg-muted")}
         >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-surface ring-1 ring-surface-border">
             <Icon className="size-3.5" />

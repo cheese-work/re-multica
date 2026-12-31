@@ -174,6 +174,7 @@ import {
 import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
 import { useInboxShortcut } from "./use-inbox-shortcut";
 import { InboxAppRequest } from "../../common/app-requests";
+import { ConfigApprovalCard } from "../../common/config-approval-card";
 import { useT } from "../../i18n";
 
 
@@ -1888,6 +1889,8 @@ export function InboxPage() {
           chatSessionId={detailItem.details.chat_session_id}
         />
       )}
+      {detailItem.type === "config_approval_requested" && detailItem.details?.proposal_id &&
+        <ConfigApprovalCard workspaceId={wsId} proposalId={detailItem.details.proposal_id} />}
       {isQuickCreateOutcome(detailItem.type) && detailItem.details?.original_prompt && (
         <div className="mt-4 rounded-md border bg-muted/40 p-3">
           <p className="text-caption font-medium text-muted-foreground">

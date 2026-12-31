@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -231,5 +232,22 @@ func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, 
 		_ = os.RemoveAll(sessionDir)
 		return "", "", nil, err
 	}
+	// Reserve the PID record before launch so a daemon crash during Start
+	// still protects the directory from cleanup while the worker may live.
+	if err := os.WriteFile(filepath.Join(sessionDir, warmWorkerPIDFile), nil, 0o600); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, fmt.Errorf("reserve warm %s worker PID record: %w", provider, err)
+	}
 	return sessionDir, taskEnvFile, childEnv, nil
+}
+
+const warmWorkerPIDFile = "worker.pid"
+
+func recordWarmWorkerPID(dir string, pid int, logger *slog.Logger) {
+	if dir == "" {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dir, warmWorkerPIDFile), []byte(fmt.Sprintln(pid)), 0o600); err != nil {
+		logger.Warn("could not record warm worker PID", "dir", dir, "error", err)
+	}
 }

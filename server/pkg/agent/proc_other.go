@@ -96,3 +96,7 @@ func waitProcessGroupGone(cmd *exec.Cmd, timeout time.Duration) bool {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func warmWorkerGroupGone(pid int) bool {
+	return errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH)
+}

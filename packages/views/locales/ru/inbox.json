@@ -114,6 +114,8 @@
   },
   "types": {
     "account_security": "Безопасность аккаунта",
+    "stuck_work_digest": "Ежедневный отчёт о задержках",
+    "scheduled_autopilot_failed": "Запланированный автопилот дважды завершился сбоем",
     "read_volume_alert": "Аномальный объём чтения",
     "issue_assigned": "Назначено",
     "issue_subscribed": "Подписка оформлена",

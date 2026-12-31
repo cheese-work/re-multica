@@ -105,6 +105,8 @@
   },
   "types": {
     "account_security": "账号安全",
+    "stuck_work_digest": "每日停滞工作",
+    "scheduled_autopilot_failed": "计划自动运行连续两次失败",
     "read_volume_alert": "读取量异常",
     "issue_assigned": "已分配",
     "issue_subscribed": "已订阅",

@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 連線 GitHub 後，Multica 根據任務編號自動關聯 pull request。任務詳情中可直接檢視 PR 狀態、改動規模、CI 結果和合並衝突。
 
-在**沿用執行節點本機身分**（相容）模式下，GitHub App 僅讀取安裝時授權的倉庫，AI 代理直接使用本機 Git 與 `gh` 憑證。啟用**託管 Bot 身分**後，GitHub App 會透過 Multica 的 `gh` 代理依倉庫按需簽發短效憑證，用於以 Multica Bot 身分推送分支、建立 pull request，並在安裝授予 **Workflows: Read and write** 時修改 `.github/workflows/` CI 檔案、授予 **Issues: Read and write** 時評論或關閉 GitHub issue。對於帳號/倉庫管理類操作或未安裝 App 的外部倉庫，託管 Bot 模式**僅在確認是本人直接觸發的個人本機執行節點**上自動回退本機 `gh`；雲端節點、跨成員任務、無主節點與無人值守 autopilot 均禁止借用本機憑證。
+在**沿用執行節點本機身分**（相容）模式下，GitHub App 僅讀取安裝時授權的倉庫，AI 代理直接使用本機 Git 與 `gh` 憑證。啟用**託管 Bot 身分**後，GitHub App 會透過 Multica 的 `gh` 代理依倉庫按需簽發短效憑證，用於以 Multica Bot 身分推送分支、建立 pull request，並在安裝授予 **Workflows: Read and write** 時修改 `.github/workflows/` CI 檔案、授予 **Issues: Read and write** 時評論或關閉 GitHub issue。託管 Bot 會封鎖管理操作及對 GitHub App 授權範圍外儲存庫的存取。請使用連接器或聯絡有權限的人員。
 
 自部署的 Multica 還可以並行連線自託管的 Forgejo、Gitea 或 GitLab 例項，獲得同樣的 PR 自動關聯、合併後改狀態和 CI 展示，入口在 **設定 → 程式碼**，詳見[自託管 Git 程式碼託管](/vcs-integration)。Multica Cloud 不提供該入口。
 
@@ -101,7 +101,7 @@ Resolves MUL-123
 
 CI 狀態和可合併性來自 Multica 從 GitHub API 拉取的快照，兩者互相獨立；已合併或已關閉的 PR 不再顯示這兩項。GitHub 暫時不可用時，卡片保留上一次的快照並標記為過期。Multica 只為關聯到 Multica 任務、或有對話喚醒在等待其檢查結束的 PR 更新快照：webhook、CI 事件和定期更新都會跳過其他 PR，因此安裝的 GitHub API 配額只花在 Multica 用到的 PR 上。
 
-對於未安裝 GitHub App 的倉庫（例如外部開源倉庫，或尚未安裝 App 的工作區），成員依然可以直接從側欄的**新增 → Pull Request** 貼上公開 GitHub PR 連結；在本人本機執行節點上透過本機 `gh` 操作 PR 時，也會自動同步 PR 狀態、CI 檢查與可合併性。每位成員的本機 daemon 僅會定期輪詢**該成員本人關聯或同步過**的開放態本機 `gh` PR（不會輪詢其他成員的 PR），且一旦後續接入了 GitHub App，App webhook 始終優先。在 **設定 → 程式碼 → GitHub → ⋯ → 暫停 GitHub 功能** 中暫停後，本機 PR 同步與輪詢也會一併關閉。
+對於未安裝 GitHub App 的倉庫（例如外部開源倉庫，或尚未安裝 App 的工作區），成員依然可以直接從側欄的**新增 → Pull Request** 貼上公開 GitHub PR 連結。僅在**沿用執行節點本機身分**模式下，由本機執行節點擁有者直接啟動的任務透過本機 `gh` 操作 PR 時，才會自動同步 PR 狀態、CI 檢查與可合併性。每位成員的本機 daemon 僅會定期輪詢**該成員本人關聯或同步過**的開放態本機 `gh` PR（不會輪詢其他成員的 PR），且一旦後續接入了 GitHub App，App webhook 始終優先。在 **設定 → 程式碼 → GitHub → ⋯ → 暫停 GitHub 功能** 中暫停後，本機 PR 同步與輪詢也會一併關閉。
 
 列表下方有一行說明接下來會發生什麼，例如"等待 #19 合併後改為 已完成"，或者哪個 PR 已關閉、未合併。只有一個 PR 等待合併時，改為直接顯示在它那一列，例如「合併後 → 已完成」。工作區設定為不改變、或者任務已經是目標狀態時，不顯示這行說明。
 

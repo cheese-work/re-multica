@@ -12,6 +12,8 @@ import (
 )
 
 const TypeAccountSecurity = "account_security"
+const TypeStuckWorkDigest = "stuck_work_digest"
+const TypeScheduledAutopilotFailed = "scheduled_autopilot_failed"
 const TypeReadVolumeAlert = "read_volume_alert"
 const TypeConfigApprovalRequested = "config_approval_requested"
 
@@ -55,10 +57,12 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":          "",
-	TypeReadVolumeAlert:         "",
-	TypeAccountSecurity:         "",
-	TypeConfigApprovalRequested: "",
+	"issue_subscribed":           "",
+	TypeStuckWorkDigest:          "",
+	TypeScheduledAutopilotFailed: "",
+	TypeReadVolumeAlert:          "",
+	TypeAccountSecurity:          "",
+	TypeConfigApprovalRequested:  "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",
