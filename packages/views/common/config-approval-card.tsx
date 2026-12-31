@@ -10,11 +10,12 @@ import { KeyRound } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { getPasskey, isPasskeyPromptDismissed, passkeysUsable } from "../auth/passkey";
 import { useT } from "../i18n";
+import { GitHubMark } from "../settings/components/github-mark";
 
 type Props = { workspaceId: string; proposalId: string };
 type Preview = Extract<Awaited<ReturnType<typeof api.configApproval>>, { operation: string }>;
 
-function ProfilePreview({ data }: { data: Preview }) {
+function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.profile.update.v1" }> }) {
   const { t } = useT("common");
   return <div className="mt-3 grid gap-3 @sm:grid-cols-2">
     {(["before", "after"] as const).map((side) => (
@@ -39,9 +40,25 @@ function ProfilePreview({ data }: { data: Preview }) {
   </div>;
 }
 
+function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "workspace.repo.add.v1" }> }) {
+  const { t } = useT("common");
+  const [repo] = data.changes;
+  const github = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/i.test(repo.url);
+  return <div className="mt-3 space-y-2">
+    {github ? <a href={repo.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 underline">
+      <GitHubMark className="size-4 shrink-0" /> <span className="min-w-0 break-all">{repo.url}</span>
+    </a> : <p className="break-all">{repo.url}</p>}
+    {repo.description && <p className="break-words whitespace-pre-wrap">{repo.description}</p>}
+    {!!repo.sparse_paths?.length && <ul className="list-disc break-all ps-5" aria-label={t(($) => $.config_approval.sparse_paths)}>
+      {repo.sparse_paths.map((path) => <li key={path}>{path}</li>)}
+    </ul>}
+  </div>;
+}
+
 const renderers = {
-  "agent.profile.update.v1": ProfilePreview,
-} satisfies Record<Preview["operation"], React.ComponentType<{ data: Preview }>>;
+  "agent.profile.update.v1": (data) => data.operation === "agent.profile.update.v1" && <ProfilePreview data={data} />,
+  "workspace.repo.add.v1": (data) => data.operation === "workspace.repo.add.v1" && <RepositoryPreview data={data} />,
+} satisfies Record<Preview["operation"], (data: Preview) => React.ReactNode>;
 
 export function ConfigApprovalCard(props: Props) {
   const userId = useAuthStore((state) => state.user?.id);
@@ -93,14 +110,15 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
 
   if (query.isError) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
   if (!data?.operation) return null;
-  const Preview = renderers[data.operation];
   const status = result?.status ?? data.status;
   const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
   const pending = status === "pending" && !stale;
   const time = result?.applied_at ?? data.applied_at;
   return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
-    <h3 className="font-semibold">{t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
-    {pending && <Preview data={data} />}
+    <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
+      ? t(($) => $.config_approval.add_repo)
+      : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
+    {pending && renderers[data.operation](data)}
     <div className="mt-3" aria-live="polite">
       {status === "applied" && <p className="font-medium">{t(($) => $.config_approval.verified)}{time && <> · <time dateTime={time}>{new Date(time).toLocaleString()}</time></>}</p>}
       {status === "declined" && <p>{t(($) => $.config_approval.declined)}</p>}

@@ -137,3 +137,22 @@ it("offers a new request immediately for a stale preview without starting a pass
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
   expect(begin).not.toHaveBeenCalled();
 });
+
+it("opens a repository approval at its source and verifies a one-passkey apply", async () => {
+  const url = "https://github.com/example/repository";
+  list.mockResolvedValue([{ id: "proposal", source_id: "comment" }]);
+  get.mockResolvedValue({
+    status: "pending", operation: "workspace.repo.add.v1", can_decide: true,
+    changes: [{ url, description: "Shared tooling", sparse_paths: ["tools"] }],
+  });
+  begin.mockResolvedValue({ ceremony: "ticket", options: { challenge: "challenge" } });
+  passkey.mockResolvedValue({ id: "assertion" });
+  decide.mockResolvedValue({ status: "applied" });
+  open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="comment" />);
+  expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", url);
+  expect(screen.getByText("Shared tooling")).toBeInTheDocument();
+  expect(screen.getByText("tools")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByText("Applied and verified")).toBeInTheDocument();
+  expect(passkey).toHaveBeenCalledOnce();
+});
