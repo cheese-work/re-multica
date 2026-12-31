@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { CancelledError, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CheckCircle2, CircleEqual, Loader2, UserMinus } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -154,6 +154,7 @@ function CommentReplyActionsBar({
         }),
       );
     } catch (err) {
+      if (err instanceof CancelledError) return;
       switch (errorCode(err)) {
         case "duplicate_target_is_duplicate":
           toast.error(
@@ -166,11 +167,7 @@ function CommentReplyActionsBar({
           toast.error(tModals(($) => $.mark_duplicate.error_has_duplicates));
           break;
         default:
-          toast.error(
-            err instanceof Error && err.message
-              ? err.message
-              : t(($) => $.detail.update_failed),
-          );
+          toast.error(err instanceof Error && err.message ? err.message : t(($) => $.detail.update_failed));
       }
     } finally {
       setBusyIndex(null);
