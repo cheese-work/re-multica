@@ -181,6 +181,8 @@
     "close": "Close"
   },
   "config_approval": {
+    "sparse_paths": "Sparse paths",
+    "add_repo": "Add a repository to this workspace",
     "update_profile": "Update {{agent}}’s profile",
     "before": "Before",
     "after": "After",

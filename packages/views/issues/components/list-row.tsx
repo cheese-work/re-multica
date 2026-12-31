@@ -13,7 +13,7 @@ import type {
   IssueProperty,
   UpdateIssueRequest,
 } from "@multica/core/types";
-import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
+import { dueDateHasTime, formatDateOnly, formatIssueDueDate, isIssueDueDatePast } from "@multica/core/issues/date";
 import { issueBehavesAsAny } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useModalStore } from "@multica/core/modals";
@@ -704,7 +704,7 @@ function ListRowContent({
             {showDueDateSlot && (
               <div
                 data-slot="issue-row-due-date"
-                className="flex w-[78px] shrink-0 items-center justify-end"
+                className={`flex shrink-0 items-center justify-end ${dueDateHasTime(issue.due_date) ? "w-[130px]" : "w-[78px]"}`}
               >
                 {canEdit ? (
                   <DueDatePicker
@@ -719,12 +719,12 @@ function ListRowContent({
                           aria-label={dueDateLabel}
                           {...stopPointerProps}
                           className={`relative z-10 inline-flex h-6 cursor-pointer items-center rounded-sm px-1.5 text-caption tabular-nums whitespace-nowrap transition-[background-color,color] duration-100 motion-reduce:transition-none outline-none hover:bg-surface-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-surface-selected ${
-                            !isDone && isPastDateOnly(issue.due_date)
+                            !isDone && isIssueDueDatePast(issue.due_date)
                               ? "text-destructive"
                               : "text-muted-foreground hover:text-foreground data-popup-open:text-foreground"
                           }`}
                         >
-                          {formatDate(issue.due_date, locale)}
+                          {formatIssueDueDate(issue.due_date, locale)}
                         </button>
                       ) : (
                         <button
@@ -741,12 +741,12 @@ function ListRowContent({
                 ) : issue.due_date ? (
                   <span
                     className={`px-1.5 text-caption tabular-nums whitespace-nowrap ${
-                      !isDone && isPastDateOnly(issue.due_date)
+                      !isDone && isIssueDueDatePast(issue.due_date)
                         ? "text-destructive"
                         : "text-muted-foreground"
                     }`}
                   >
-                    {formatDate(issue.due_date, locale)}
+                    {formatIssueDueDate(issue.due_date, locale)}
                   </span>
                 ) : null}
               </div>
