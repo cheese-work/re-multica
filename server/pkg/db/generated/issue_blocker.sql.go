@@ -137,7 +137,7 @@ func (q *Queries) IssueHasTypedWait(ctx context.Context, arg IssueHasTypedWaitPa
 }
 
 const listIssueBlockers = `-- name: ListIssueBlockers :many
-SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,i.assignee_type,i.assignee_id,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM (SELECT DISTINCT unnest($1::uuid[])) AS t(issue_id)
 CROSS JOIN LATERAL (
@@ -156,15 +156,17 @@ type ListIssueBlockersParams struct {
 }
 
 type ListIssueBlockersRow struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	ID        pgtype.UUID `json:"id"`
-	Number    int32       `json:"number"`
-	Title     string      `json:"title"`
-	Status    string      `json:"status"`
-	ProjectID pgtype.UUID `json:"project_id"`
-	Private   bool        `json:"private"`
-	Via       string      `json:"via"`
-	Closed    pgtype.Bool `json:"closed"`
+	IssueID      pgtype.UUID `json:"issue_id"`
+	ID           pgtype.UUID `json:"id"`
+	Number       int32       `json:"number"`
+	Title        string      `json:"title"`
+	Status       string      `json:"status"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+	Private      bool        `json:"private"`
+	Via          string      `json:"via"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	Closed       pgtype.Bool `json:"closed"`
 }
 
 // The view is read once per issue (MUL-11540). Matched against the array, the
@@ -192,6 +194,8 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 			&i.ProjectID,
 			&i.Private,
 			&i.Via,
+			&i.AssigneeType,
+			&i.AssigneeID,
 			&i.Closed,
 		); err != nil {
 			return nil, err
@@ -205,7 +209,7 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 }
 
 const listIssueBlockersForIssue = `-- name: ListIssueBlockersForIssue :many
-SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,i.assignee_type,i.assignee_id,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
@@ -219,15 +223,17 @@ type ListIssueBlockersForIssueParams struct {
 }
 
 type ListIssueBlockersForIssueRow struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	ID        pgtype.UUID `json:"id"`
-	Number    int32       `json:"number"`
-	Title     string      `json:"title"`
-	Status    string      `json:"status"`
-	ProjectID pgtype.UUID `json:"project_id"`
-	Private   bool        `json:"private"`
-	Via       string      `json:"via"`
-	Closed    pgtype.Bool `json:"closed"`
+	IssueID      pgtype.UUID `json:"issue_id"`
+	ID           pgtype.UUID `json:"id"`
+	Number       int32       `json:"number"`
+	Title        string      `json:"title"`
+	Status       string      `json:"status"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+	Private      bool        `json:"private"`
+	Via          string      `json:"via"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	Closed       pgtype.Bool `json:"closed"`
 }
 
 // ListIssueBlockers for one issue. Through the array query, a cached statement
@@ -252,6 +258,8 @@ func (q *Queries) ListIssueBlockersForIssue(ctx context.Context, arg ListIssueBl
 			&i.ProjectID,
 			&i.Private,
 			&i.Via,
+			&i.AssigneeType,
+			&i.AssigneeID,
 			&i.Closed,
 		); err != nil {
 			return nil, err
@@ -265,7 +273,7 @@ func (q *Queries) ListIssueBlockersForIssue(ctx context.Context, arg ListIssueBl
 }
 
 const listIssueDependents = `-- name: ListIssueDependents :many
-SELECT i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+SELECT i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,i.assignee_type,i.assignee_id,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
@@ -279,14 +287,16 @@ type ListIssueDependentsParams struct {
 }
 
 type ListIssueDependentsRow struct {
-	ID        pgtype.UUID `json:"id"`
-	Number    int32       `json:"number"`
-	Title     string      `json:"title"`
-	Status    string      `json:"status"`
-	ProjectID pgtype.UUID `json:"project_id"`
-	Private   bool        `json:"private"`
-	Via       string      `json:"via"`
-	Closed    pgtype.Bool `json:"closed"`
+	ID           pgtype.UUID `json:"id"`
+	Number       int32       `json:"number"`
+	Title        string      `json:"title"`
+	Status       string      `json:"status"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+	Private      bool        `json:"private"`
+	Via          string      `json:"via"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	Closed       pgtype.Bool `json:"closed"`
 }
 
 // The reverse of ListIssueBlockers: the issues that wait on one issue.
@@ -307,6 +317,8 @@ func (q *Queries) ListIssueDependents(ctx context.Context, arg ListIssueDependen
 			&i.ProjectID,
 			&i.Private,
 			&i.Via,
+			&i.AssigneeType,
+			&i.AssigneeID,
 			&i.Closed,
 		); err != nil {
 			return nil, err

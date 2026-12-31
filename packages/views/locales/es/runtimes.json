@@ -13,6 +13,32 @@
     "live": "En directo",
     "not_measured": "Sin medición"
   },
+  "claim_pause": {
+    "since": "Desde {{since}}",
+    "since_unknown": "Hora de inicio sin informar",
+    "waiting": "En espera · {{reason}}",
+    "banner": "Ejecuciones en espera de {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "Poco espacio en disco",
+      "low_memory": "Memoria insuficiente",
+      "update_hold": "Actualización en curso",
+      "paused": "Pausa manual",
+      "offline": "Sin conexión",
+      "busy": "Todas las plazas ocupadas",
+      "quota": "En espera por la cuota del proveedor",
+      "unknown": "Motivo sin informar"
+    },
+    "resume": {
+      "low_disk": "Se reanuda al recuperarse el espacio en disco",
+      "low_memory": "Se reanuda cuando haya memoria disponible",
+      "update_hold": "Se reanuda al finalizar la actualización",
+      "paused": "Se reanuda cuando un operador reactive los envíos",
+      "offline": "Se reanuda al reconectarse el daemon",
+      "busy": "Se reanuda cuando se libere una plaza",
+      "quota": "Se reanuda cuando el proveedor admita más trabajo",
+      "unknown": "Consulta el estado del daemon"
+    }
+  },
   "sandbox": {
     "blocked": "Se requiere aislamiento · Ejecuciones bloqueadas",
     "daemon_sandbox": "Entorno aislado",

@@ -1,7 +1,5 @@
 # Access recovery
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=M0-KQPuLbe)
-
 ## Purpose
 
 Recover from missing scope, lost internet, server failure or an empty GA4 result.

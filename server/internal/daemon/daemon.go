@@ -925,6 +925,8 @@ type Daemon struct {
 	claimPressure  atomic.Pointer[claimPressure]
 	diskClaimPause atomic.Pointer[string]
 
+	claimUpdateHold atomic.Pointer[claimPressure]
+
 	// Memory claim gate, see memory_gate.go.
 	memoryProbe func() (available, total int64, ok bool)
 	memoryGate  atomic.Int32
