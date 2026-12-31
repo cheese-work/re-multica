@@ -1219,6 +1219,7 @@ const configApprovalOwnerFields = configApprovalStatus.extend({
   expires_at: z.string().optional(),
   applied_at: z.string().optional(),
 });
+const providerBrakePolicy = z.object({ mode: z.enum(["normal", "saver", "stop"]), until: z.string(), reason: z.string() });
 const configApprovalOwner = z.discriminatedUnion("operation", [
   configApprovalOwnerFields.extend({
     operation: z.literal("agent.profile.update.v1"),
@@ -1229,6 +1230,17 @@ const configApprovalOwner = z.discriminatedUnion("operation", [
     changes: z.tuple([z.object({
       url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional(),
     })]),
+  }),
+  configApprovalOwnerFields.extend({
+    operation: z.literal("workspace.settings.patch.v1"),
+    changes: z.object({
+      after: z.object({ provider_limits: z.object({
+        enabled: z.boolean(), claude: providerBrakePolicy.optional(), codex: providerBrakePolicy.optional(),
+      }) }),
+    }),
+    provider_brake_impacts: z.array(z.object({
+      agent_id: z.uuid(), name: z.string(), provider: z.enum(["claude", "codex"]), autopilots: z.array(z.string()), private_autopilots: z.number().int().nonnegative(),
+    })).optional(),
   }),
 ]);
 const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
@@ -2277,7 +2289,7 @@ export class ApiClient {
   }
 
   async configApprovalDecision(workspaceId: string, proposalId: string, action: "apply" | "decline",
-    proof?: { ceremony: string; credential: PasskeyCredentialJSON }) {
+    proof?: { ceremony: string; credential: PasskeyCredentialJSON; provider_brake_confirmations?: string[] }) {
     return configApprovalResult.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/${action}`, {
       method: "POST", body: proof && JSON.stringify(proof),
     }));

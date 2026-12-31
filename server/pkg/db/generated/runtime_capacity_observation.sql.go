@@ -372,7 +372,10 @@ WITH candidates AS MATERIALIZED (
     LEFT JOIN agent_runtime peer ON peer.id = t.runtime_id AND peer.workspace_id = a.workspace_id
     WHERE t.status IN ('queued', 'deferred') AND t.started_at IS NULL AND t.pilot_runtime_id IS NULL
       AND t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
-      AND (peer.status IS DISTINCT FROM 'online' OR peer.paused_at IS NOT NULL OR NOT EXISTS (
+      AND (peer.status IS DISTINCT FROM 'online' OR peer.paused_at IS NOT NULL
+          OR (peer.provider <> current_runtime.provider AND provider_wait_reason(t, peer) IS NOT NULL
+              AND provider_wait_reason(t, current_runtime) IS NULL)
+          OR NOT EXISTS (
           SELECT 1 FROM agent_runtime_pool_member entry
           JOIN member m ON m.user_id = entry.authorized_by AND m.workspace_id = entry.workspace_id
           WHERE entry.agent_id = a.id AND entry.runtime_id = t.runtime_id

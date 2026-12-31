@@ -57,8 +57,29 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
   </div>;
 }
 
+type BrakePreview = Extract<Preview, { operation: "workspace.settings.patch.v1" }>;
+const brakeProviders = { claude: "Anthropic", codex: "OpenAI" } as const;
+const brakeImpactKey = (impact: NonNullable<BrakePreview["provider_brake_impacts"]>[number]) =>
+  `${impact.provider}/${impact.agent_id}`;
+
+function ProviderBrakePreview({ data }: { data: BrakePreview }) {
+  const { t } = useT("common");
+  const limits = data.changes.after.provider_limits;
+  if (!limits.enabled) return <p className="mt-3">{t(($) => $.config_approval.clear_provider_limits)}</p>;
+  return <ul className="mt-3 space-y-2">
+    {(["claude", "codex"] as const).map((provider) => {
+      const limit = limits[provider];
+      return limit && <li key={provider} className="break-words">
+        <strong>{brakeProviders[provider]}</strong>{": "}{limit.mode} · <time dateTime={limit.until}>{new Date(limit.until).toLocaleString()}</time>
+        <p>{limit.reason}</p>
+      </li>;
+    })}
+  </ul>;
+}
+
 const renderers = {
   "agent.profile.update.v1": (data) => data.operation === "agent.profile.update.v1" && <ProfilePreview data={data} />,
+  "workspace.settings.patch.v1": (data) => data.operation === "workspace.settings.patch.v1" && <ProviderBrakePreview data={data} />,
   "workspace.repo.add.v1": (data) => data.operation === "workspace.repo.add.v1" && <RepositoryPreview data={data} />,
 } satisfies Record<Preview["operation"], (data: Preview) => React.ReactNode>;
 
@@ -75,12 +96,16 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const query = useQuery({ queryKey: ["configApproval", ...args, userId], queryFn: () => api.configApproval(...args), gcTime: 0, retry: false });
   const busy = useRef(false);
   const [step, setStep] = useState<"passkey" | "saving">();
-  const [failure, setFailure] = useState<"stale" | "failed" | "setup">();
+  const [failure, setFailure] = useState<"stale" | "failed" | "setup" | "routes-changed">();
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.configApprovalReceipt>>>();
   const [copied, setCopied] = useState<boolean>();
   const data = query.data;
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const impacts = data?.operation === "workspace.settings.patch.v1" ? data.provider_brake_impacts ?? [] : [];
+  const missingConfirmation = impacts.some((impact) => !confirmed.includes(brakeImpactKey(impact)));
+
   async function decide(action: "apply" | "decline") {
-    if (busy.current || !data?.operation || !data.can_decide) return;
+    if (busy.current || !data?.operation || !data.can_decide || (action === "apply" && missingConfirmation)) return;
     busy.current = true;
     setFailure(undefined);
     setStep(action === "apply" ? "passkey" : "saving");
@@ -95,13 +120,19 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
         const credential = await getPasskey(options);
         setStep("saving");
         sentApply = true;
-        setResult(await api.configApprovalDecision(...args, action, { ceremony, credential }));
+        setResult(await api.configApprovalDecision(...args, action, {
+          ceremony, credential,
+          ...(impacts.length > 0 ? { provider_brake_confirmations: impacts.map(brakeImpactKey) } : {}),
+        }));
       }
     } catch (error) {
       if (!sentApply && action === "apply" && isPasskeyPromptDismissed(error)) return;
       const recovered = sentApply ? await api.configApprovalReceipt(...args).catch(() => undefined) : undefined;
       if (recovered) setResult(recovered);
-      else if (["passkey_not_registered", "passkeys_not_available"].includes(errorCode(error) ?? "")) setFailure("setup");
+      else if (errorCode(error) === "provider_brake_confirmation_required") {
+        setConfirmed([]);
+        setFailure("routes-changed");
+      } else if (["passkey_not_registered", "passkeys_not_available"].includes(errorCode(error) ?? "")) setFailure("setup");
       else setFailure(error instanceof ApiError && error.status === 409 ? "stale" : "failed");
     } finally {
       busy.current = false;
@@ -119,8 +150,28 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
     <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
       ? t(($) => $.config_approval.add_repo)
+      : data.operation === "workspace.settings.patch.v1" ? t(($) => $.config_approval.provider_limits)
       : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
     {pending && renderers[data.operation](data)}
+    {pending && impacts.length > 0 && <fieldset className="mt-3 space-y-2" disabled={!!step}>
+      <legend className="font-semibold">{t(($) => $.config_approval.no_provider_route)}</legend>
+      {impacts.map((impact) => {
+        const key = brakeImpactKey(impact);
+        return <label key={key} className="flex items-start gap-2 break-words">
+          <input type="checkbox" className="mt-1" checked={confirmed.includes(key)} onChange={(event) => {
+            const checked = event.currentTarget.checked;
+            setConfirmed((previous) => checked ? [...previous, key] : previous.filter((id) => id !== key));
+          }} />
+          <span>
+            {t(($) => $.config_approval.confirm_provider_hold, { agent: impact.name, provider: brakeProviders[impact.provider] })}
+            {impact.autopilots.length > 0 && <span className="block text-muted-foreground">{impact.autopilots.join(", ")}</span>}
+            {impact.private_autopilots > 0 && <span className="block text-muted-foreground">
+              {t(($) => $.config_approval.private_autopilots, { count: impact.private_autopilots })}
+            </span>}
+          </span>
+        </label>;
+      })}
+    </fieldset>}
     <div className="mt-3" aria-live="polite">
       {status === "applied" && <p className="font-medium">{t(($) => $.config_approval.verified)}{time && <> · <time dateTime={time}>{new Date(time).toLocaleString()}</time></>}</p>}
       {status === "declined" && <p>{t(($) => $.config_approval.declined)}</p>}
@@ -128,6 +179,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       {step === "saving" && <p>{t(($) => $.config_approval.applying)}</p>}
       {stale && <p>{t(($) => $.config_approval.stale)}</p>}
       {failure === "failed" && <p>{t(($) => $.config_approval.failed)}</p>}
+      {failure === "routes-changed" && <p>{t(($) => $.config_approval.provider_routes_changed)}</p>}
       {failure === "setup" && <p>{t(($) => $.config_approval.setup)}{" "}
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
       {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString() })}</p>}
@@ -137,7 +189,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
     }}>{t(($) => $.config_approval.request_again)}</Button>}
     {copied !== undefined && <p role="status">{copied ? t(($) => $.config_approval.request_copied) : t(($) => $.config_approval.request_copy_failed)}</p>}
     {pending && data.can_decide && <div className="mt-3 flex flex-wrap gap-2">
-      <Button type="button" className="min-h-11" disabled={!!step} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>
+      <Button type="button" className="min-h-11" disabled={!!step || missingConfirmation} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>
       <Button type="button" className="min-h-11" variant="outline" disabled={!!step} onClick={() => void decide("decline")}>{t(($) => $.config_approval.decline)}</Button>
     </div>}
   </section>;

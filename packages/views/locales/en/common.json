@@ -181,6 +181,13 @@
     "close": "Close"
   },
   "config_approval": {
+    "provider_limits": "Provider limits",
+    "clear_provider_limits": "Lift both provider limits.",
+    "provider_routes_changed": "Provider routes changed. Review the updated list and confirm again.",
+    "no_provider_route": "Agents without an available alternate provider",
+    "private_autopilots_one": "{{count}} autopilot in a private project",
+    "private_autopilots_other": "{{count}} autopilots in private projects",
+    "confirm_provider_hold": "Allow {{agent}}’s work to wait when {{provider}} is limited",
     "sparse_paths": "Sparse paths",
     "add_repo": "Add a repository to this workspace",
     "update_profile": "Update {{agent}}’s profile",

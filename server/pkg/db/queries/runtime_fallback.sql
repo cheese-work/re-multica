@@ -51,6 +51,13 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
        COALESCE(rt.provider, '')::text AS provider,
        EXISTS (SELECT 1 FROM exhausted x
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
+       EXISTS (
+           SELECT 1 FROM runtime_rate_limit rl, jsonb_array_elements(
+               CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) sample
+           WHERE rl.runtime_id = rt.id
+             AND (sample->>'status' = 'rejected' OR (sample->>'used_percent')::float8 >= 100)
+             AND (sample->>'resets_at')::timestamptz > sqlc.arg('now')::timestamptz
+       ) AS quota_capped,
        COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
                 < sqlc.arg('now')::timestamptz - interval '60 seconds', false)::bool AS provider_held,
        COALESCE(runtime_prompt_cache_held(rt.id, p.workspace_id, sqlc.arg('now')::timestamptz), false)::bool AS cache_held,
