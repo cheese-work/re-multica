@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
 mode=${1:-}
@@ -107,16 +108,15 @@ LOCAL_UPLOAD_BASE_URL=$origin
 AUTH_TOKEN_TTL=2h
 DO_NOT_TRACK=true
 ENV
-printf '%s\n' "POSTGRES_PASSWORD=$password" > "$state/db.env"
 
 podman pod create --exit-policy stop --name "$instance" \
   --publish "127.0.0.1:$web_port:3000" --publish "127.0.0.1:$api_port:8080" >/dev/null
 run() { podman run --detach --rm --timeout 7200 --pod "$instance" "$@" >/dev/null; }
-run --name "$instance-db" --env-file "$state/db.env" --env POSTGRES_DB=preview --env POSTGRES_USER=preview \
-  --tmpfs /var/lib/postgresql/data:rw,size=512m docker.io/pgvector/pgvector:pg17
+TEST_DB_ENGINE=podman POSTGRES_PASSWORD="$password" POSTGRES_DB=preview POSTGRES_USER=preview \
+  bash "$script_dir/test-db.sh" start-in-pod "$instance-db" "$instance"
 run --name "$instance-api" --env-file "$state/api.env" --tmpfs /app/data/uploads:rw,size=128m "$api_image"
 run --name "$instance-web" --env REMOTE_API_URL=http://127.0.0.1:8080 "$web_image"
-rm -f -- "$state/api.env" "$state/db.env"
+rm -f -- "$state/api.env"
 flock -u 9
 
 ready() {

@@ -2275,16 +2275,21 @@ func runDaemonDiskUsage(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	if !taskContext {
+		report.PodmanStoreSizeBytes = daemon.PodmanStoreSize(cmd.Context())
+	}
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, report)
 	}
 
 	if byWorkspace {
 		printDiskUsageWorkspaceTable(os.Stdout, report)
+		printPodmanDiskUsage(os.Stdout, report.PodmanStoreSizeBytes)
 		printDiskUsageOtherRootsHint(os.Stdout, report, profile, rootOverride, taskContext)
 		return nil
 	}
 	printDiskUsageTaskTable(os.Stdout, report)
+	printPodmanDiskUsage(os.Stdout, report.PodmanStoreSizeBytes)
 	printDiskUsageOtherRootsHint(os.Stdout, report, profile, rootOverride, taskContext)
 	return nil
 }
@@ -2431,6 +2436,7 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 		}
 	}
 
+	agg.PodmanStoreSizeBytes = daemon.PodmanStoreSize(cmd.Context())
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, agg)
 	}
@@ -2525,6 +2531,13 @@ func printAggregateDiskUsage(w io.Writer, agg daemon.AggregateDiskUsageReport, b
 	if agg.TotalRepoCacheCount > 0 || agg.TotalRepoCacheSizeBytes > 0 {
 		fmt.Fprintf(w, "Repo cache (.repos): %s across %d repo(s) in all roots, not included above.\n",
 			formatBytes(agg.TotalRepoCacheSizeBytes), agg.TotalRepoCacheCount)
+	}
+	printPodmanDiskUsage(w, agg.PodmanStoreSizeBytes)
+}
+
+func printPodmanDiskUsage(w io.Writer, size *int64) {
+	if size != nil {
+		fmt.Fprintf(w, "Shared Podman store: %s (separate from workspace totals).\n", formatBytes(*size))
 	}
 }
 

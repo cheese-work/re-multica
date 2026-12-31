@@ -87,6 +87,7 @@ type WorkspaceDiskUsage struct {
 // fields always reflect the entire scan, never the post-`--top` truncated
 // view — consumers that need the displayed subtotals can sum the slice.
 type DiskUsageReport struct {
+	PodmanStoreSizeBytes          *int64               `json:"podman_store_size_bytes,omitempty"`
 	WorkspacesRoot                string               `json:"workspaces_root"`
 	GeneratedAt                   time.Time            `json:"generated_at"`
 	ArtifactPatterns              []string             `json:"artifact_patterns"`
@@ -138,6 +139,7 @@ type RootDiskUsage struct {
 // (never the post-`--top` truncated view) so the combined footprint stays
 // accurate even when each root's table is trimmed for display.
 type AggregateDiskUsageReport struct {
+	PodmanStoreSizeBytes    *int64          `json:"podman_store_size_bytes,omitempty"`
 	GeneratedAt             time.Time       `json:"generated_at"`
 	ArtifactPatterns        []string        `json:"artifact_patterns"`
 	ManagedArtifactSubpaths []string        `json:"managed_artifact_subpaths"`

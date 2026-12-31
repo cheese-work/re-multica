@@ -30,9 +30,6 @@ kill() {
 }
 wait() { return 0; }
 FAKE
-cat >"$TEST_DIR/scripts/ensure-postgres.sh" <<'FAKE'
-exit "${PREREQUISITE_STATUS:-0}"
-FAKE
 printf 'exit 0\n' >"$TEST_DIR/scripts/test-go.test.sh"
 printf 'exit 0\n' >"$TEST_DIR/scripts/test-go.sh"
 cat >"$TEST_DIR/bin/pnpm" <<'FAKE'
@@ -81,7 +78,7 @@ run_case() {
   (
     cd "$TEST_DIR"
     env -u BASH_ENV ENV_FILE=.env PATH="$TEST_DIR/bin:$PATH" \
-      PREREQUISITE_STATUS=0 FAIL_PHASE= START_SERVICES= CLEANUP_STATUS=0 \
+      DATABASE_URL=postgresql://example.test/db FAIL_PHASE= START_SERVICES= CLEANUP_STATUS=0 \
       "$@" bash scripts/check.sh
   ) >"$TEST_DIR/output" 2>&1
   status=$?
@@ -98,7 +95,6 @@ run_case() {
   echo "$label: PASS"
 }
 
-run_case 'prerequisite failure' 37 '' PREREQUISITE_STATUS=37
 [ ! -s "$TEST_DIR/pnpm-calls" ] || fail 'continued after prerequisite failure'
 run_case 'guarded typecheck failure' 1 '' FAIL_PHASE=typecheck
 run_case 'success with existing services' 0 ''

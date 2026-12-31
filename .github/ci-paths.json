@@ -76,6 +76,7 @@
     "scripts/go-affected-packages.test.mjs",
     "scripts/test-go-handler-shard.mjs",
     "scripts/test-go-handler-shard.test.mjs",
+    "scripts/test-db.sh",
     "scripts/test-go.sh",
     "scripts/test-go.test.sh",
     "Makefile",

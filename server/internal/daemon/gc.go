@@ -125,6 +125,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 			extraBytes = rc.diskShortfall
 		}
 		d.pruneTaskGoCache(ctx, extraBytes, stats)
+		d.cleanFinishedPodmanTestDBs(ctx)
 	}
 
 	root := d.cfg.WorkspacesRoot
