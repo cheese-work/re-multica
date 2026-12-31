@@ -5,6 +5,7 @@
 // that serves anyone: it kills processes and recreates containers.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { isIPv4 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -182,6 +183,11 @@ export function startupTimeline(logs) {
   });
 }
 
+export function postgresHostsOverride(address) {
+  assert(isIPv4(address), "Postgres has no rehearsal IPv4 address");
+  return `services:\n  backend:\n    extra_hosts:\n      - "postgres:${address}"\n`;
+}
+
 const answers = async (url) => (await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null))?.ok ?? false;
 const serving = async () => (await answers(`${API}/readyz`)) && (await answers(`${WEB}/api/config`));
 async function until(what, check, seconds = 180) {
@@ -204,7 +210,8 @@ async function main() {
   const send = (to) => (writeFileSync(join(state, "upstream.tmp"), `${to}\n`), renameSync(join(state, "upstream.tmp"), join(state, "upstream")));
   send("127.0.0.1");
   const envFile = file("stack.env", "JWT_SECRET=rehearsal-only-0123456789abcdef0123456789\nBACKEND_PORT=18080\nFRONTEND_PORT=13000\n");
-  const compose = file("compose", `#!/bin/sh\ncd '${root}' && exec podman-compose --env-file '${envFile}' -p rehearsal -f docker-compose.selfhost.yml "$@"\n`, 0o700);
+  const composeWrapper = (extra = "") => file("compose", `#!/bin/sh\ncd '${root}' && exec podman-compose --env-file '${envFile}' -p rehearsal -f docker-compose.selfhost.yml${extra} "$@"\n`, 0o700);
+  const compose = composeWrapper();
   const config = file("host.env", `COMPOSE=${compose}\nBACKUP=true\nHEALTH_URL=${API}/health\nREADY_URL=${API}/readyz\nSTATE_DIR=${dir}/state\nBACKEND_CONTAINER=${CONTAINERS[0]}\nWEB_CONTAINER=${CONTAINERS[1]}\nOBSERVE_SECONDS=10\nPROXY_STATE_DIR=${state}\n`);
   mkdirSync(join(dir, "state"));
   const images = file("from.yml", `services:\n  backend:\n    image: ${FROM.backend}\n  frontend:\n    image: ${FROM.web}\n`);
@@ -223,6 +230,22 @@ async function main() {
   // The database predates the job, as it does on a real host.
   sh(compose, ["up", "-d", "postgres"]);
   await until("Postgres", () => { try { sh("podman", ["healthcheck", "run", "rehearsal_postgres_1"]); return true; } catch { return false; } }, 60);
+
+  // Postgres stays up across this rehearsal. Bind its inspected address in the
+  // backend so a transient resolver outage cannot stall the database connection.
+  const postgresAddress = () => sh("podman", ["inspect", "rehearsal_postgres_1", "--format",
+    '{{(index .NetworkSettings.Networks "rehearsal_default").IPAddress}}']);
+  const databaseIP = postgresAddress();
+  const hosts = file("postgres-host.yml", postgresHostsOverride(databaseIP));
+  composeWrapper(` -f '${hosts}'`);
+  const checkDatabaseHost = () => {
+    assert(postgresAddress() === databaseIP, "Postgres changed address during the rehearsal");
+    const entries = sh("podman", ["exec", CONTAINERS[0], "cat", "/etc/hosts"])
+      .split("\n").map((line) => line.trim().split(/\s+/));
+    assert(entries.some(([ip, ...names]) => ip === databaseIP && names.includes("postgres")),
+      "the replacement backend lacks the rehearsal Postgres host entry");
+  };
+  console.log(`Rehearsal backend maps postgres to ${databaseIP}`);
 
   console.log("== outage: containers started the old way die with the job");
   sh(compose, ["-f", images, "up", "-d", "--no-build", "backend", "frontend"], { ...env, RUNNER_TRACKING_ID: TRACKING_ID });
@@ -291,6 +314,7 @@ async function main() {
       }
     }
     assert(outcome === "deployed", `cutover ${round} ended as ${outcome}`);
+    checkDatabaseHost();
     const after = ids();
     assert(before.every((id, i) => id !== after[i]), "a container was not replaced, so there was no cutover to measure");
     errors.push(...failures.map((e) => `cutover ${round}: ${e}`));
