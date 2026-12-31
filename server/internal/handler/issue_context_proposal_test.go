@@ -21,7 +21,7 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 	issue := dbfx.Issue(t, "Agent context proposal")
 	dbfx.Cleanup(t, "DELETE FROM agent_config_proposal WHERE source_kind='issue' AND source_id=$1", issue)
 	const body = `{"context":"New Agent context","reason":"Add context","request_key":"replay"}`
-	pat := middleware.PATAuth{UserID: owner, AuthType: "pat", TokenName: "Local agent"}
+	pat := middleware.PATAuth{UserID: owner, TokenName: "Local agent"}
 	oauth := middleware.PATAuth{UserID: owner, AuthType: "oauth", ClientName: "Local MCP", WorkspaceID: testWorkspaceID, Scopes: []string{auth.PATScopeMCPWrite}}
 	file := func(user, issue, channel, body string, token middleware.PATAuth, status int) *testutil.Response {
 		t.Helper()
@@ -30,7 +30,12 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 		r.Header.Set("X-Workspace-ID", testWorkspaceID)
 		r.Header.Set("X-Actor-Source", channel)
 		if token.UserID != "" {
-			r = r.WithContext(middleware.WithPersonalAccessToken(r.Context(), token))
+			kind := middleware.CredentialPAT
+			if token.AuthType == "oauth" {
+				kind = middleware.CredentialMCPOAuth
+			}
+			ctx := middleware.WithPersonalAccessToken(r.Context(), token)
+			r = r.WithContext(middleware.WithPrincipal(ctx, middleware.Principal{CredentialType: kind, UserID: token.UserID}))
 		} else {
 			r = r.WithContext(middleware.WithPrincipal(r.Context(), middleware.Principal{CredentialType: middleware.CredentialTaskToken, UserID: user}))
 		}

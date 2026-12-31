@@ -31,7 +31,8 @@ func (h *Handler) CreateIssueContextProposal(w http.ResponseWriter, r *http.Requ
 	}
 	ctx := r.Context()
 	credential, ok := middleware.PersonalAccessTokenFromContext(ctx)
-	if !ok {
+	principal, _ := middleware.PrincipalFromContext(ctx)
+	if !ok || (principal.CredentialType != middleware.CredentialPAT && principal.CredentialType != middleware.CredentialMCPOAuth) {
 		writeError(w, http.StatusForbidden, "an owner token is required")
 		return
 	}
@@ -45,11 +46,11 @@ func (h *Handler) CreateIssueContextProposal(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		filing.Channel = "MCP PAT"
-		if credential.AuthType == "oauth" {
+		if principal.CredentialType == middleware.CredentialMCPOAuth {
 			filing.Channel = "MCP OAuth"
 			filing.Name = credential.ClientName
 		}
-	case credential.AuthType != "pat" || !auth.PATAllowsREST(credential.Scopes) ||
+	case principal.CredentialType != middleware.CredentialPAT || !auth.PATAllowsREST(credential.Scopes) ||
 		(credential.WorkspaceID != "" && credential.WorkspaceID != workspaceID):
 		writeError(w, http.StatusForbidden, "an owner PAT is required")
 		return
