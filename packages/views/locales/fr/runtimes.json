@@ -1,4 +1,31 @@
 {
+  "claim_pause": {
+    "status": "{{name}} · {{reason}}",
+    "since": "Depuis le {{since}}",
+    "since_unknown": "Heure de début non signalée",
+    "waiting": "En attente · {{reason}}",
+    "banner": "Exécutions en attente de {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "Espace disque insuffisant",
+      "low_memory": "Mémoire insuffisante",
+      "update_hold": "Mise à jour en cours",
+      "paused": "Pause manuelle",
+      "offline": "Hors ligne",
+      "busy": "Tous les créneaux sont occupés",
+      "quota": "En attente du quota du fournisseur",
+      "unknown": "Motif non signalé"
+    },
+    "resume": {
+      "low_disk": "Reprend dès que de l’espace disque est disponible",
+      "low_memory": "Reprend dès que de la mémoire est disponible",
+      "update_hold": "Reprend à la fin de la mise à jour",
+      "paused": "Reprend après réactivation par un opérateur",
+      "offline": "Reprend dès que le daemon se reconnecte",
+      "busy": "Reprend dès qu’un créneau se libère",
+      "quota": "Reprend lorsque le fournisseur accepte d’autres tâches",
+      "unknown": "Consultez l’état du daemon"
+    }
+  },
   "sandbox": {
     "blocked": "Bac à sable requis · Exécutions bloquées",
     "daemon_sandbox": "Bac à sable",

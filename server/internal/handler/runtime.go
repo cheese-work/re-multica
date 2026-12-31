@@ -66,8 +66,10 @@ type AgentRuntimeResponse struct {
 
 // DaemonSlots is a daemon's machine-wide task limit and current use.
 type DaemonSlots struct {
-	Reason        protocol.ClaimPause `json:"claims_paused_reason,omitempty"`
-	PausedSeconds int64               `json:"claims_paused_seconds,omitempty"`
+	ClaimPauseReported bool                `json:"claim_pause_reported,omitempty"`
+	PausedSince        *time.Time          `json:"claims_paused_since,omitempty"`
+	Reason             protocol.ClaimPause `json:"claims_paused_reason,omitempty"`
+	PausedSeconds      int64               `json:"claims_paused_seconds,omitempty"`
 
 	Max        int   `json:"max"`
 	Active     int64 `json:"active"`
@@ -84,7 +86,12 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 	if err != nil || snap.Instance == nil || snap.Instance.MaxTasks == 0 {
 		return nil
 	}
-	return &DaemonSlots{Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
+	var since *time.Time
+	if elapsed := snap.Instance.PausedSeconds; snap.Instance.Reason != "" && elapsed >= 0 && elapsed <= int64((1<<63-1)/time.Second) {
+		at := snap.observedAt.Add(-time.Duration(elapsed) * time.Second).UTC()
+		since = &at
+	}
+	return &DaemonSlots{ClaimPauseReported: snap.Instance.ClaimPauseReported, PausedSince: since, Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
 }
 
 // ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.

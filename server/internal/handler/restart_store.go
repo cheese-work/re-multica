@@ -55,9 +55,10 @@ func newRestartBeat(key string, instance *protocol.RestartInstance) restartBeat 
 }
 
 type restartSnapshot struct {
-	Instance  *protocol.RestartInstance `json:"instance"`
-	Ambiguous bool                      `json:"ambiguous"`
-	Operation *restartOperation         `json:"operation"`
+	observedAt time.Time
+	Instance   *protocol.RestartInstance `json:"instance"`
+	Ambiguous  bool                      `json:"ambiguous"`
+	Operation  *restartOperation         `json:"operation"`
 	// PendingMaxTasks is a requested slot limit the daemon has yet to apply.
 	PendingMaxTasks int `json:"-"`
 }
@@ -326,7 +327,7 @@ func (s *RestartStore) access(ctx context.Context, key string, change restartCha
 		pipe := s.rdb.Pipeline()
 		op := pipe.Get(ctx, keys[2])
 		sample := pipe.Get(ctx, keys[1])
-		live := pipe.ZRangeByScore(ctx, keys[0], &redis.ZRangeBy{Min: fmt.Sprint(now.Add(-restartLeaseTTL).UnixMilli()), Max: "+inf"})
+		live := pipe.ZRangeByScoreWithScores(ctx, keys[0], &redis.ZRangeBy{Min: fmt.Sprint(now.Add(-restartLeaseTTL).UnixMilli()), Max: "+inf"})
 		queued := pipe.Get(ctx, keys[3])
 		_, _ = pipe.Exec(ctx)
 		for _, cmd := range []redis.Cmder{op, sample, live, queued} {
@@ -338,8 +339,9 @@ func (s *RestartStore) access(ctx context.Context, key string, change restartCha
 		slots = parseSlotRequest(queued.Val())
 		count = len(live.Val())
 		var inst protocol.RestartInstance
-		if count == 1 && json.Unmarshal([]byte(last), &inst) == nil && inst.ID != "" && live.Val()[0] == inst.ID {
+		if count == 1 && json.Unmarshal([]byte(last), &inst) == nil && inst.ID != "" && live.Val()[0].Member == inst.ID {
 			snap.Instance = &inst
+			snap.observedAt = time.UnixMilli(int64(live.Val()[0].Score))
 		}
 	} else {
 		s.mu.Lock()
@@ -349,6 +351,7 @@ func (s *RestartStore) access(ctx context.Context, key string, change restartCha
 		count = len(mem.live)
 		if inst := mem.last; count == 1 && inst.ID != "" && now.Before(mem.live[inst.ID]) {
 			snap.Instance = &inst
+			snap.observedAt = mem.live[inst.ID].Add(-restartLeaseTTL)
 		}
 		if now.Before(mem.slotsUntil) {
 			slots = mem.slots
