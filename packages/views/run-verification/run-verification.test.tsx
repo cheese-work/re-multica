@@ -212,9 +212,13 @@ describe("the second-step prompt", () => {
   });
 });
 
+function verificationWindowEnd() {
+  return new Date(Date.now() + 30 * 60 * 1000).toISOString();
+}
+
 describe("the held runs dialog", () => {
   const unverified = [{ runtime_id: "runtime-1", window_seconds: 1800, verified_until: null }];
-  const verified = [{ ...unverified[0]!, verified_until: "2999-01-01T00:00:00Z" }];
+  const verified = () => [{ ...unverified[0]!, verified_until: verificationWindowEnd() }];
   const modal = (data: Record<string, unknown> | null, onClose = vi.fn()) => {
     show(<HeldRunsModal open onClose={onClose} data={data} />);
     return onClose;
@@ -242,7 +246,7 @@ describe("the held runs dialog", () => {
   });
 
   it("takes one click while an earlier verification still counts", async () => {
-    server.state = { available: true, machines: verified, held_runs: [run("1"), run("2")] };
+    server.state = { available: true, machines: verified(), held_runs: [run("1"), run("2")] };
     const onClose = modal(null);
     await userEvent.click(await screen.findByRole("button", { name: "Start 2 runs" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -260,7 +264,7 @@ describe("the held runs dialog", () => {
 
   it("says whose run it is and what was asked, without the comment's markup", async () => {
     server.state = {
-      available: true, machines: verified,
+      available: true, machines: verified(),
       held_runs: [run("1", { summary: "[@Atlas](mention://agent/agent-1) please look" })],
     };
     modal(null);
@@ -363,7 +367,7 @@ describe("the machine setting", () => {
   });
 
   it("shows other people that it is on, and lets them end their own verification", async () => {
-    server.state = { ...server.state, machines: [{ ...machine, verified_until: "2999-01-01T00:00:00Z" }] };
+    server.state = { ...server.state, machines: [{ ...machine, verified_until: verificationWindowEnd() }] };
     section("somebody-else");
     await screen.findByText("Required before runs start");
     expect(screen.queryByRole("switch")).toBeNull();
