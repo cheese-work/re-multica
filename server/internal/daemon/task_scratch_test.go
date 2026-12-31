@@ -27,13 +27,13 @@ IFS= read -r _
 printf '%s\n' '{"type":"system","session_id":"scratch-session"}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"scratch-session","result":"done"}'
 `))
-	d, _ := newLocalWorktreeReuseTestDaemon(t, "claude", fake)
+	d, logs := newLocalWorktreeReuseTestDaemon(t, "claude", fake)
 	task := leaderReuseTestTask("scratch-first")
 	task.IsLeaderTask = false
 	capture := filepath.Join(t.TempDir(), "capture")
 	env := map[string]string{"CAPTURE": capture, "CUSTOM_SCRATCH": filepath.Join(t.TempDir(), "custom")}
 	task.Agent.CustomEnv = env
-	run := func(task Task, want string, brief bool) string {
+	run := func(t *testing.T, task Task, want string, brief bool) string {
 		t.Helper()
 		result, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
 		if err != nil || result.Status != "completed" {
@@ -51,10 +51,10 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		}
 		return result.WorkDir
 	}
-	workdir := run(task, "", true)
+	workdir := run(t, task, "", true)
 	task.ID, task.PriorWorkDir = "scratch-retry", workdir
 	task.PriorSessionResumeUnavailable = true
-	run(task, "", true)
+	run(t, task, "", true)
 	probe := filepath.Join(workdir, ".cache", "scratch", "probe")
 	if got := readScratchProbe(t, probe); got != "retained\nretained" {
 		t.Fatalf("probe after reuse = %q", got)
@@ -62,10 +62,62 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 
 	task.ID = "scratch-custom"
 	env["MULTICA_SCRATCH_DIR"] = env["CUSTOM_SCRATCH"]
-	run(task, env["CUSTOM_SCRATCH"], true)
+	run(t, task, env["CUSTOM_SCRATCH"], true)
 	if _, err := os.Stat(env["CUSTOM_SCRATCH"]); !os.IsNotExist(err) {
 		t.Fatalf("daemon touched the custom path: %v", err)
 	}
+
+	runGitForGC(t, workdir, "init")
+	status := runGitForGC(t, workdir, "status", "--short", "--untracked-files=all", "--", ".cache")
+	if status != "" {
+		t.Fatalf("scratch appears in git status: %s", status)
+	}
+	cache := filepath.Join(workdir, ".cache")
+	if err := os.Rename(cache, filepath.Join(workdir, ".cache-original")); err != nil {
+		t.Fatal(err)
+	}
+	delete(env, "MULTICA_SCRATCH_DIR")
+	for _, kind := range []string{"symlink", "file"} {
+		t.Run(kind, func(t *testing.T) {
+			target := t.TempDir()
+			if kind == "symlink" {
+				if err := os.Symlink(target, cache); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(cache, []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Remove(cache); err != nil {
+					t.Error(err)
+				}
+			})
+
+			retry := task
+			retry.ID = "scratch-path-" + kind
+			logStart := logs.Len()
+			if got := run(t, retry, "<unset>", true); got != workdir {
+				t.Fatalf("run used %q instead of reusing %q", got, workdir)
+			}
+			if brief := readScratchProbe(t, capture+".brief"); !strings.Contains(brief, "If `$MULTICA_SCRATCH_DIR` is set") {
+				t.Error("brief should make the scratch instruction conditional")
+			}
+			if !strings.Contains(logs.String()[logStart:], "scratch directory unavailable") {
+				t.Error("missing scratch setup warning")
+			}
+			if kind == "symlink" {
+				if got, err := os.Readlink(cache); err != nil || got != target {
+					t.Fatalf("cache link changed: %q, %v", got, err)
+				}
+				if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+					t.Fatalf("cache link target was touched: %v, %v", entries, err)
+				}
+			} else if got := readScratchProbe(t, cache); got != "keep" {
+				t.Fatalf("cache file changed: %q", got)
+			}
+		})
+	}
+	env["MULTICA_SCRATCH_DIR"] = env["CUSTOM_SCRATCH"]
 
 	local := t.TempDir()
 	ref, err := json.Marshal(localDirectoryRef{LocalPath: local, DaemonID: d.cfg.DaemonID})
@@ -74,19 +126,14 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	}
 	task.ID, task.PriorWorkDir = "scratch-local", ""
 	task.ProjectResources = []ProjectResourceData{{ResourceType: localDirectoryResourceType, ResourceRef: ref}}
-	run(task, "<unset>", false)
+	run(t, task, "<unset>", false)
 	if _, err := os.Stat(filepath.Join(local, ".cache")); !os.IsNotExist(err) {
 		t.Fatalf("local project got a scratch cache: %v", err)
 	}
 
 	task.ID, task.IsLeaderTask = "scratch-local-leader", true
-	run(task, "<unset>", false)
+	run(t, task, "<unset>", false)
 
-	runGitForGC(t, workdir, "init")
-	status := runGitForGC(t, workdir, "status", "--short", "--untracked-files=all", "--", ".cache")
-	if status != "" {
-		t.Fatalf("scratch appears in git status: %s", status)
-	}
 }
 
 func readScratchProbe(t *testing.T, path string) string {

@@ -10803,9 +10803,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	var taskScratchDir string
 	if taskCtx.ScratchEnabled {
-		taskScratchDir, err = prepareTaskScratch(env.WorkDir)
-		if err != nil {
-			return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare scratch directory: %w", err))
+		if scratch, err := prepareTaskScratch(env.WorkDir); err != nil {
+			taskLog.Warn("scratch directory unavailable", "error", err)
+		} else {
+			taskScratchDir = scratch
 		}
 	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
