@@ -730,18 +730,16 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, errAccountDeletionCodeUsed
 	}
 
+	if err := anonymizeInstanceEmailActor(ctx, tx, userID); err != nil {
+		return out, err
+	}
+
 	// Kept only until the cleanup removes the object behind it.
 	report.PendingAvatarURL = locked.AvatarUrl.String
 	if _, err := qtx.TombstoneUser(ctx, userID); err != nil {
 		if isNotFound(err) {
 			return out, errAccountAlreadyDeleted
 		}
-		return out, err
-	}
-	if _, err := tx.Exec(ctx, "DELETE FROM instance_email_test WHERE actor_id=$1", userID); err != nil {
-		return out, err
-	}
-	if _, err := tx.Exec(ctx, "UPDATE instance_email_revision SET actor_id=NULL, actor_email=NULL WHERE actor_id=$1", userID); err != nil {
 		return out, err
 	}
 	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {

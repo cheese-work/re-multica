@@ -255,3 +255,11 @@ func (e *instanceEmail) save(w http.ResponseWriter, r *http.Request, member db.M
 func canManageInstanceEmail(member db.Member) bool {
 	return capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true})
 }
+
+func anonymizeInstanceEmailActor(ctx context.Context, tx pgx.Tx, userID pgtype.UUID) error {
+	if _, err := tx.Exec(ctx, "DELETE FROM instance_email_test WHERE actor_id=$1", userID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE instance_email_revision SET actor_id=NULL, actor_email=NULL WHERE actor_id=$1", userID)
+	return err
+}
