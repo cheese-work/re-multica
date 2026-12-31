@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -886,10 +887,13 @@ type daemonGitHubRepoTokenRequest struct {
 	TaskID   string   `json:"task_id,omitempty"`
 	RepoURL  string   `json:"repo_url,omitempty"`
 	RepoURLs []string `json:"repo_urls,omitempty"`
+
+	ReadGrant bool `json:"read_grant,omitempty"`
 }
 
 type daemonGitHubRepoTokenResponse struct {
 	Managed            bool   `json:"managed"`
+	ReadGrant          bool   `json:"read_grant,omitempty"`
 	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
 	Token              string `json:"token,omitempty"`
 	BotLogin           string `json:"bot_login,omitempty"`
@@ -929,13 +933,18 @@ func parseGitHubOwnerRepo(rawURL string) (owner, repo string, ok bool) {
 	return strings.ToLower(segments[0]), strings.ToLower(segments[1]), true
 }
 
-func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, optional map[string]string) (repositoriesInstallationToken, error) {
+func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, optional map[string]string, readGrant bool) (repositoriesInstallationToken, error) {
 	var grant repositoriesInstallationToken
-	_, err := mintWithGrantedPermissions(ctx, appJWT, installationID, optional, func(permissions map[string]string) (string, error) {
+	mint := func(permissions map[string]string) (string, error) {
 		var err error
 		grant, err = requestRepositoriesInstallationToken(ctx, appJWT, installationID, owner, repos, permissions)
 		return grant.Token, err
-	})
+	}
+	if readGrant {
+		_, err := mint(githubReadPermissions)
+		return grant, err
+	}
+	_, err := mintWithGrantedPermissions(ctx, appJWT, installationID, optional, mint)
 	return grant, err
 }
 
@@ -1022,7 +1031,7 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 	return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions, OwnerID: payload.Repositories[0].Owner.ID, OwnerType: payload.Repositories[0].Owner.Type, Repository: payload.Repositories[0].Owner.Login + "/" + payload.Repositories[0].Name}, nil
 }
 
-func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string, beforeMint func() error) (repositoriesInstallationToken, error) {
+func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string, readGrant bool, beforeMint func() error) (repositoriesInstallationToken, error) {
 	ws, err := parseStrictUUID(workspaceID)
 	if err != nil {
 		return repositoriesInstallationToken{}, qoderruntime.ErrGitHubAppNotCovered
@@ -1048,7 +1057,7 @@ func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspace
 			}
 		}
 		h.githubQuotaClient().CountRepoGrant(installation.InstallationID)
-		grant, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos, managedAgentTokenOptionalPermissions)
+		grant, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos, managedAgentTokenOptionalPermissions, readGrant)
 		if err == nil {
 			return grant, nil
 		}
@@ -1120,6 +1129,16 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusNotFound, "not found")
 			return
 		}
+		id, err := parseStrictUUID(workspaceID)
+		if err != nil {
+			writeError(w, http.StatusForbidden, "GitHub credentials are unavailable")
+			return
+		}
+		ws, err := h.Queries.GetWorkspace(r.Context(), id)
+		if err != nil || req.ReadGrant || githubReadGrantPolicy(ws.Settings).Enabled {
+			writeError(w, http.StatusForbidden, "package credentials are unavailable")
+			return
+		}
 		h.issuePackageRunToken(w, r, workspaceID, req, &audit)
 		return
 	}
@@ -1144,6 +1163,12 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 	scope, allowed := h.managedRepoTokenScope(ctx, ws, task)
 	if !allowed {
 		writeError(w, http.StatusForbidden, "GitHub credentials require current run access")
+		return
+	}
+
+	policy := githubReadGrantPolicy(ws.Settings)
+	if policy.Enabled && !policy.allows(req, task, scope.project, rawURLs) || req.ReadGrant != policy.Enabled {
+		writeError(w, http.StatusForbidden, "repository is outside the GitHub read grant")
 		return
 	}
 
@@ -1176,6 +1201,10 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 	}
 
 	if multipleOwners || len(repos) == 0 || !githubFeaturesEnabled(ws) || workspaceAgentGitIdentityMode(ws.Settings) != AgentGitIdentityModeBot {
+		if policy.Enabled {
+			writeError(w, http.StatusForbidden, "GitHub read credentials are unavailable")
+			return
+		}
 		if bucket != "" {
 			writeError(w, http.StatusForbidden, "managed GitHub read unavailable")
 			return
@@ -1193,7 +1222,7 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 	caller, _ := parseStrictUUID(managedRepoTokenUser(r))
 	var grantID pgtype.UUID
 	var reserveErr error
-	grant, err := h.issueWorkspaceRepositoriesToken(ctx, workspaceID, commonOwner, repos, func() error {
+	grant, err := h.issueWorkspaceRepositoriesToken(ctx, workspaceID, commonOwner, repos, policy.Enabled, func() error {
 		if !grantID.Valid {
 			grantID, reserveErr = h.reserveManagedGitHubGrant(ctx, ws.ID, task, scope, caller)
 		}
@@ -1214,6 +1243,10 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusServiceUnavailable, "GitHub credential storage unavailable")
 			return
 		}
+		if policy.Enabled {
+			writeError(w, http.StatusBadGateway, "failed to mint GitHub read credentials")
+			return
+		}
 		if errors.Is(err, qoderruntime.ErrGitHubAppNotCovered) {
 			audit.result = "unmanaged"
 			writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
@@ -1228,7 +1261,11 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 	audit.permissions = grant.Permissions
-	if !grant.ExpiresAt.After(time.Now()) || !managedRepoTokenPermissionsValid(grant.Permissions) {
+	validPermissions := managedRepoTokenPermissionsValid(grant.Permissions)
+	if policy.Enabled {
+		validPermissions = maps.Equal(grant.Permissions, githubReadPermissions)
+	}
+	if !grant.ExpiresAt.After(time.Now()) || !validPermissions {
 		h.refuseManagedGitHubGrant(saveCtx, ws.ID, grantID, grant)
 		writeError(w, http.StatusBadGateway, "GitHub returned an invalid grant")
 		return
@@ -1243,7 +1280,10 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 	current, allowed := h.managedRepoTokenTask(r, workspaceID, req.TaskID)
 	currentWorkspace, workspaceErr := h.Queries.GetWorkspace(ctx, ws.ID)
 	currentScope, hasScope := h.managedRepoTokenScope(ctx, currentWorkspace, current)
+	currentPolicy := githubReadGrantPolicy(currentWorkspace.Settings)
 	if pending || !allowed || workspaceErr != nil || !hasScope || current.RuntimeID != task.RuntimeID ||
+		current.AgentID != task.AgentID || currentPolicy.Enabled != policy.Enabled ||
+		(policy.Enabled && (currentPolicy.Revision != policy.Revision || !currentPolicy.allows(req, current, currentScope.project, rawURLs))) ||
 		currentScope.project != scope.project || !slices.Equal(currentScope.people, scope.people) ||
 		!githubFeaturesEnabled(currentWorkspace) || workspaceAgentGitIdentityMode(currentWorkspace.Settings) != AgentGitIdentityModeBot ||
 		!managedRepoTokenAllowsAll(currentScope.repos, commonOwner, repos) ||
@@ -1263,6 +1303,7 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 		BotEmail: botEmail,
 		Owner:    commonOwner,
 	}
+	resp.ReadGrant = policy.Enabled
 	if len(repos) == 1 {
 		resp.Repo = repos[0]
 	}

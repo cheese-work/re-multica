@@ -509,6 +509,7 @@ http	PUT	/api/squads/{id}/	gated	UpdateSquad
 http	PUT	/api/system-wakeups/{rule}	gated	UpdateWorkspaceSystemWakeup
 http	PUT	/api/w/{slug}/mcp	protocol	*publicmcp.Service
 http	PUT	/api/workspaces/{id}/	gated	UpdateWorkspace
+http	PUT	/api/workspaces/{id}/github/read-grants	gated	UpdateWorkspaceGitHubReadGrants
 http	PUT	/api/workspaces/{id}/mcp-servers/{serverId}	gated	UpdateWorkspaceMcpServer
 http	PUT	/api/workspaces/{id}/members/{memberId}/projects	gated	SetMemberProjects
 http	PUT	/api/workspaces/{id}/model-connection	gated	PutModelConnection
@@ -516,6 +517,7 @@ http	PUT	/api/workspaces/{id}/pin	non-config	SetWorkspacePinned
 http	PUT	/api/workspaces/{id}/plugins/{installationId}/config	gated	ConfigurePlugin
 http	PUT	/api/workspaces/{id}/plugins/{installationId}/mcp/{hookKey}/tools	gated	ApprovePluginMCPTools
 http	PUT	/api/workspaces/{id}/qoder	gated	SaveQoderConnection
+http	PUT	/api/workspaces/{id}/roles/{roleKey}	gated	PutJobRole
 http	PUT	/api/workspaces/{id}/runtime-profiles/{profileId}	gated	UpdateRuntimeProfile
 http	PUT	/internal/collab/*	protocol	handler
 http	PUT	/mcp	protocol	*publicmcp.Service

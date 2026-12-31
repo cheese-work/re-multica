@@ -29,6 +29,9 @@ type Config struct {
 	OnReady          func(context.Context, string) error   `json:"-"`
 	GitHubTokens     map[string]string                     `json:"-"`
 	GitHubTokenFiles map[string]string                     `json:"github_token_files,omitempty"`
+	// AuthorizeRepositoryCredentials is checked before resolving credentials
+	// for a repository-backed session, including on session reuse.
+	AuthorizeRepositoryCredentials func(context.Context) error `json:"-"`
 	// GitHubAppToken issues a short-lived installation token restricted to one
 	// repository through the workspace's GitHub App integration. It returns
 	// ErrGitHubAppNotCovered when no bound installation authorizes the

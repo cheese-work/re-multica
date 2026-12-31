@@ -470,6 +470,13 @@
   white-space: nowrap;
 }
 
+/* Docs can have sentence-length headings. Let the table fit measure wrapped
+   labels before switching to fixed column widths and horizontal scrolling. */
+[data-doc-body] .rich-text-editor th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Mention chips truncate inside a cell instead of widening its column. Column
    widths start from each cell's min-content, where the chip's percentage
    max-width does not apply, so its whole title became the column's minimum

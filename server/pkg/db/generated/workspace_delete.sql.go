@@ -113,6 +113,12 @@ func (q *Queries) DeleteUnlockedWorkspaceUsageRollups(ctx context.Context, works
 
 const deleteWorkspaceAdministration = `-- name: DeleteWorkspaceAdministration :exec
 WITH deleted_stuck_work AS (DELETE FROM stuck_work_digest WHERE workspace_id = $1),
+deleted_job_role_holders AS (
+    DELETE FROM job_role_holder WHERE role_id IN (SELECT id FROM job_role WHERE workspace_id = $1)
+),
+deleted_job_roles AS (
+    DELETE FROM job_role WHERE workspace_id = $1
+),
 deleted_members AS (
     DELETE FROM member WHERE member.workspace_id = $1
 ),
@@ -602,6 +608,9 @@ deleted_agent_config_proposals AS (
 ),
 deleted_agent_review_passes AS (
     DELETE FROM agent_review_pass WHERE workspace_id = $1
+),
+deleted_host_samples AS (
+    DELETE FROM runtime_host_sample WHERE workspace_id = $1
 ),
 deleted_metric_points AS (
     DELETE FROM metric_point WHERE workspace_id = $1

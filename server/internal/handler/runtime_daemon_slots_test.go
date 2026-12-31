@@ -6,16 +6,13 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type daemonSlotsView struct {
-	DaemonSlots *struct {
-		Max        int   `json:"max"`
-		Active     int64 `json:"active"`
-		PendingMax int   `json:"pending_max"`
-	} `json:"daemon_slots"`
+	DaemonSlots *DaemonSlots `json:"daemon_slots"`
 }
 
 func TestRuntimeDaemonSlots(t *testing.T) {
@@ -63,13 +60,13 @@ func TestRuntimeDaemonSlots(t *testing.T) {
 				return view
 			}
 			set := func(n int) map[string]any { return map[string]any{"daemon_max_concurrent_tasks": n} }
-			listed := func() daemonSlotsView {
+			listed := func(user string) daemonSlotsView {
 				t.Helper()
 				var views []struct {
 					ID string `json:"id"`
 					daemonSlotsView
 				}
-				if err := json.Unmarshal(do(h.ListAgentRuntimes, owner, http.MethodGet, "", nil, 200), &views); err != nil {
+				if err := json.Unmarshal(do(h.ListAgentRuntimes, user, http.MethodGet, "", nil, 200), &views); err != nil {
 					t.Fatal(err)
 				}
 				for _, view := range views {
@@ -81,8 +78,15 @@ func TestRuntimeDaemonSlots(t *testing.T) {
 				return daemonSlotsView{}
 			}
 			boot := randomID()
+			var pause *protocol.ClaimPause
 			instance := func(max int) map[string]any {
-				return map[string]any{"id": boot, "profile": "work", "pid": 42, "active_tasks": 2, "max_concurrent_tasks": max}
+				sample := map[string]any{"id": boot, "profile": "work", "pid": 42, "active_tasks": 2, "max_concurrent_tasks": max}
+				if pause != nil {
+					sample["claim_pause_reported"] = true
+					sample["claims_paused_reason"] = *pause
+					sample["claims_paused_seconds"] = 120
+				}
+				return sample
 			}
 			// beat sends one HTTP heartbeat and returns the offered limit.
 			beat := func(max int) int {
@@ -100,14 +104,32 @@ func TestRuntimeDaemonSlots(t *testing.T) {
 			patch(owner, "", set(24), http.StatusConflict) // no live daemon
 			beat(0)                                        // a daemon that predates live resizing
 			patch(owner, "", set(24), http.StatusConflict)
-			if listed().DaemonSlots != nil {
+			if listed(owner).DaemonSlots != nil {
 				t.Fatal("listed slots the daemon never reported")
 			}
 
 			beat(10)
-			slots := listed().DaemonSlots
+			slots := listed(owner).DaemonSlots
 			if slots == nil || slots.Max != 10 || slots.Active != 2 || slots.PendingMax != 0 {
 				t.Fatalf("listed slots = %+v, want 2 of 10", slots)
+			}
+
+			if slots.ClaimPauseReported {
+				t.Fatal("legacy daemon unexpectedly reported claiming status")
+			}
+			lowDisk := protocol.LowDisk
+			pause = &lowDisk
+			start := time.Now().Add(-2 * time.Minute)
+			beat(10)
+			public := listed(other).DaemonSlots
+			if public == nil || public.Reason != lowDisk || !public.ClaimPauseReported || public.PausedSince == nil ||
+				public.PausedSince.Before(start.Add(-time.Second)) || public.PausedSince.After(time.Now().Add(-2*time.Minute)) {
+				t.Fatalf("unexpected pause report for a workspace member: %+v", public)
+			}
+			lowDisk = ""
+			beat(10)
+			if resumed := listed(other).DaemonSlots; resumed == nil || !resumed.ClaimPauseReported || resumed.Reason != "" || resumed.PausedSince != nil {
+				t.Fatalf("did not clear pause after heartbeat: %+v", resumed)
 			}
 
 			patch(other, "", set(24), http.StatusForbidden)
@@ -168,7 +190,7 @@ func TestRuntimeDaemonSlots(t *testing.T) {
 				t.Fatalf("an applied change was offered again: %d", got)
 			}
 			beat(24)
-			slots = listed().DaemonSlots
+			slots = listed(owner).DaemonSlots
 			if slots == nil || slots.Max != 24 || slots.PendingMax != 0 {
 				t.Fatalf("listed slots after apply = %+v", slots)
 			}
@@ -195,7 +217,7 @@ func TestRuntimeDaemonSlots(t *testing.T) {
 			if got := beat(40); got != 50 {
 				t.Fatalf("offered limit = %d, want the latest request 50", got)
 			}
-			if slots := listed().DaemonSlots; slots == nil || slots.Max != 40 || slots.PendingMax != 50 {
+			if slots := listed(owner).DaemonSlots; slots == nil || slots.Max != 40 || slots.PendingMax != 50 {
 				t.Fatalf("listed slots = %+v, want 40 with 50 pending", slots)
 			}
 			// Back at a limit it had left: that change came from elsewhere and wins.

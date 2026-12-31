@@ -1535,6 +1535,15 @@ type IssueChildEvent struct {
 	PreviousStatus pgtype.Text        `json:"previous_status"`
 }
 
+type IssueDeadline struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	DueTime     pgtype.Time `json:"due_time"`
+	Basis       string      `json:"basis"`
+	MemberSet   bool        `json:"member_set"`
+	WakeupID    pgtype.UUID `json:"wakeup_id"`
+}
+
 type IssueDependency struct {
 	ID               pgtype.UUID `json:"id"`
 	IssueID          pgtype.UUID `json:"issue_id"`
@@ -1885,6 +1894,20 @@ type IssueWorkflow struct {
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 	IsDefault        bool               `json:"is_default"`
 	OwnerID          pgtype.UUID        `json:"owner_id"`
+}
+
+type JobRole struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Key         string      `json:"key"`
+	Name        string      `json:"name"`
+}
+
+type JobRoleHolder struct {
+	RoleID   pgtype.UUID `json:"role_id"`
+	MemberID pgtype.UUID `json:"member_id"`
+	Position int32       `json:"position"`
+	Source   string      `json:"source"`
 }
 
 type LarkAppConnection struct {
@@ -2561,6 +2584,15 @@ type RollupUsageBucket struct {
 	UncostedCacheReadTokens  pgtype.Int8        `json:"uncosted_cache_read_tokens"`
 	UncostedCacheWriteTokens pgtype.Int8        `json:"uncosted_cache_write_tokens"`
 	TaskCount                int64              `json:"task_count"`
+}
+
+type RuntimeHostSample struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Machine     string             `json:"machine"`
+	Coarse      bool               `json:"coarse"`
+	Bucket      pgtype.Timestamptz `json:"bucket"`
+	SampledAt   pgtype.Timestamptz `json:"sampled_at"`
+	Gauges      []byte             `json:"gauges"`
 }
 
 type RuntimeProfile struct {

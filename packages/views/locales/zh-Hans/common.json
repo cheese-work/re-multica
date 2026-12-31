@@ -181,6 +181,8 @@
     "close": "关闭"
   },
   "config_approval": {
+    "sparse_paths": "稀疏检出路径",
+    "add_repo": "向此工作区添加仓库",
     "update_profile": "更新 {{agent}} 的资料",
     "before": "更改前",
     "after": "更改后",

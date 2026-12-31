@@ -11,6 +11,65 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const capacityCheckoutProbe = `-- name: CapacityCheckoutProbe :one
+SELECT t.id, t.issue_id, prev.id AS prior_id, prev.work_dir,
+       (p.resource_ref->>'url')::text AS repo_url
+FROM agent_task_queue t
+JOIN agent a ON a.id=t.agent_id
+JOIN workspace w ON w.id=a.workspace_id
+JOIN issue i ON i.id=t.issue_id AND i.workspace_id=w.id
+JOIN project_resource p ON p.project_id=i.project_id AND p.resource_type='github_repo'
+JOIN agent_task_queue prev ON prev.agent_id=t.agent_id AND prev.issue_id=t.issue_id AND prev.id<>t.id
+WHERE t.status='queued' AND t.runtime_id = $1 AND t.runtime_id=a.runtime_id
+  AND w.settings->'runtime_capacity_spill_enabled'='true'::jsonb AND NOT w.stopped
+  AND ($2::uuid IS NULL OR t.id=$2)
+  AND t.capacity_spilled_at IS NULL AND t.started_at IS NULL AND t.first_dispatched_at IS NULL
+  AND t.session_id IS NULL AND t.work_dir IS NULL AND t.durable_work_dir IS NULL
+  AND prev.runtime_id=t.runtime_id AND prev.status='completed' AND prev.session_id IS NOT NULL
+  AND prev.work_dir IS NOT NULL AND prev.durable_work_dir IS NULL
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue other WHERE other.agent_id=t.agent_id
+    AND other.issue_id=t.issue_id AND other.id NOT IN (prev.id,t.id)
+    AND (other.work_dir IS NOT NULL OR other.session_id IS NOT NULL OR other.durable_work_dir IS NOT NULL)
+    AND (other.work_dir IS DISTINCT FROM prev.work_dir OR other.runtime_id IS DISTINCT FROM prev.runtime_id
+         OR other.durable_work_dir IS NOT NULL OR other.status <> 'completed'))
+  AND COALESCE(p.resource_ref->>'ref','')='' AND p.resource_ref->>'url' LIKE 'https://github.com/%'
+  AND NOT EXISTS (SELECT 1 FROM project_resource other WHERE other.project_id=i.project_id
+    AND other.id<>p.id AND other.resource_type IN ('github_repo','local_directory'))
+ORDER BY (t.created_at,t.id) <= (SELECT last_task.created_at,last_task.id FROM agent_task_queue last_task
+                                WHERE last_task.id = $3::uuid AND last_task.runtime_id=t.runtime_id),
+         t.created_at,t.id,prev.created_at DESC,prev.id DESC LIMIT 1
+`
+
+type CapacityCheckoutProbeParams struct {
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+	TaskID    pgtype.UUID `json:"task_id"`
+	AfterID   pgtype.UUID `json:"after_id"`
+}
+
+type CapacityCheckoutProbeRow struct {
+	ID      pgtype.UUID `json:"id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+	PriorID pgtype.UUID `json:"prior_id"`
+	WorkDir pgtype.Text `json:"work_dir"`
+	RepoUrl string      `json:"repo_url"`
+}
+
+// One known local checkout and one project repository. Ambiguous history
+// cannot establish that moving a follow-up leaves no work behind.
+// Wrap after the last attempted task, even if its daemon returned no proof.
+func (q *Queries) CapacityCheckoutProbe(ctx context.Context, arg CapacityCheckoutProbeParams) (CapacityCheckoutProbeRow, error) {
+	row := q.db.QueryRow(ctx, capacityCheckoutProbe, arg.RuntimeID, arg.TaskID, arg.AfterID)
+	var i CapacityCheckoutProbeRow
+	err := row.Scan(
+		&i.ID,
+		&i.IssueID,
+		&i.PriorID,
+		&i.WorkDir,
+		&i.RepoUrl,
+	)
+	return i, err
+}
+
 const capacitySpillMachineLoad = `-- name: CapacitySpillMachineLoad :one
 SELECT count(*) FILTER (WHERE t.status IN ('dispatched', 'running', 'waiting_local_directory')) AS active,
        count(*) FILTER (WHERE t.capacity_spilled_at IS NOT NULL AND t.capacity_spill_from_runtime_id IS NOT NULL
@@ -113,15 +172,15 @@ SELECT t.id, t.agent_id, COALESCE(t.fire_at, t.created_at)::timestamptz AS queue
          WHEN EXISTS (SELECT 1 FROM project_resource p WHERE p.project_id = i.project_id
                       AND p.resource_type = 'local_directory') THEN 'project_folder'
          WHEN EXISTS (SELECT 1 FROM agent_task_run_preset p WHERE p.task_id = t.id) THEN 'runtime_preset'
-         WHEN EXISTS (SELECT 1 FROM agent_task_queue previous
-                      WHERE previous.issue_id = t.issue_id AND previous.agent_id = t.agent_id AND previous.id <> t.id
-                        AND (previous.session_id IS NOT NULL OR previous.work_dir IS NOT NULL
-                             OR previous.durable_work_dir IS NOT NULL)) THEN 'session_or_workdir'
          WHEN EXISTS (SELECT 1 FROM agent_task_queue active
                       WHERE active.issue_id = t.issue_id AND active.agent_id = t.agent_id
                         AND active.status IN ('dispatched', 'running', 'waiting_local_directory')) THEN 'issue_busy'
          WHEN (SELECT count(*) FROM agent_task_queue active WHERE active.agent_id = t.agent_id
                AND active.status IN ('dispatched', 'running', 'waiting_local_directory')) >= a.max_concurrent_tasks THEN 'agent_full'
+         WHEN EXISTS (SELECT 1 FROM agent_task_queue previous
+                      WHERE previous.issue_id = t.issue_id AND previous.agent_id = t.agent_id AND previous.id <> t.id
+                        AND (previous.session_id IS NOT NULL OR previous.work_dir IS NOT NULL
+                             OR previous.durable_work_dir IS NOT NULL)) THEN 'session_or_workdir'
          ELSE ''
        END)::text AS blocker
 FROM agent_task_queue t
@@ -255,8 +314,11 @@ const moveCapacitySpillTask = `-- name: MoveCapacitySpillTask :one
 UPDATE agent_task_queue
 SET runtime_id = $1, capacity_spill_from_runtime_id = runtime_id,
     capacity_spilled_at = statement_timestamp(),
-    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('capacity_spill_reason', $2::text)
-WHERE id = $3 AND status = 'queued' AND runtime_id = $4
+    force_fresh_session = force_fresh_session OR $2::text <> '',
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('capacity_spill_reason', $3::text,
+        'capacity_checkout_sha', $2::text, 'capacity_checkout_url', $4::text,
+        'capacity_checkout_branch', $5::text, 'capacity_was_fresh', force_fresh_session)
+WHERE id = $6 AND status = 'queued' AND runtime_id = $7
   AND capacity_spilled_at IS NULL
   AND lock_task_owner_rows(agent_id, issue_id, $1)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
@@ -264,7 +326,10 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 
 type MoveCapacitySpillTaskParams struct {
 	TargetRuntimeID pgtype.UUID `json:"target_runtime_id"`
+	CheckoutSha     string      `json:"checkout_sha"`
 	SpillReason     string      `json:"spill_reason"`
+	CheckoutUrl     string      `json:"checkout_url"`
+	CheckoutBranch  string      `json:"checkout_branch"`
 	TaskID          pgtype.UUID `json:"task_id"`
 	SourceRuntimeID pgtype.UUID `json:"source_runtime_id"`
 }
@@ -272,7 +337,10 @@ type MoveCapacitySpillTaskParams struct {
 func (q *Queries) MoveCapacitySpillTask(ctx context.Context, arg MoveCapacitySpillTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, moveCapacitySpillTask,
 		arg.TargetRuntimeID,
+		arg.CheckoutSha,
 		arg.SpillReason,
+		arg.CheckoutUrl,
+		arg.CheckoutBranch,
 		arg.TaskID,
 		arg.SourceRuntimeID,
 	)
@@ -360,6 +428,24 @@ func (q *Queries) MoveCapacitySpillTask(ctx context.Context, arg MoveCapacitySpi
 	return i, err
 }
 
+const noteUnverifiedCheckout = `-- name: NoteUnverifiedCheckout :exec
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || '{"capacity_spill_reason":"checkout_unverified"}'::jsonb
+WHERE id = $1 AND status = 'queued' AND runtime_id = $2
+  AND started_at IS NULL AND capacity_spilled_at IS NULL
+  AND context->>'capacity_spill_reason' IS DISTINCT FROM 'checkout_unverified'
+`
+
+type NoteUnverifiedCheckoutParams struct {
+	TaskID    pgtype.UUID `json:"task_id"`
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) NoteUnverifiedCheckout(ctx context.Context, arg NoteUnverifiedCheckoutParams) error {
+	_, err := q.db.Exec(ctx, noteUnverifiedCheckout, arg.TaskID, arg.RuntimeID)
+	return err
+}
+
 const returnUnavailableCapacitySpills = `-- name: ReturnUnavailableCapacitySpills :many
 WITH candidates AS MATERIALIZED (
     SELECT t.id, a.runtime_id
@@ -386,7 +472,9 @@ WITH candidates AS MATERIALIZED (
     FOR NO KEY UPDATE OF t SKIP LOCKED
 )
 UPDATE agent_task_queue t
-SET runtime_id = candidates.runtime_id, capacity_spill_from_runtime_id = NULL
+SET runtime_id = candidates.runtime_id, capacity_spill_from_runtime_id = NULL,
+    force_fresh_session = CASE WHEN t.context->>'capacity_checkout_sha' <> ''
+        THEN t.context->'capacity_was_fresh' = 'true'::jsonb ELSE t.force_fresh_session END
 FROM candidates
 WHERE t.id = candidates.id
 RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at, t.not_before, t.pilot_runtime_id, t.pilot_generation, t.pilot_model, t.claimed_project_id, t.issue_project_captured, t.run_project_id, t.first_human_id, t.run_project_resolved, t.capacity_spill_from_runtime_id, t.capacity_spilled_at

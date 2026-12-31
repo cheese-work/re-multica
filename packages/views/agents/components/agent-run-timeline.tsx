@@ -66,8 +66,10 @@ export function AgentRunTimeline({ runId, issueRef, ...props }: Props & { runId:
 
   const error = issue.error ?? runs.error;
   let body = <TimelineSkeleton />;
-  if (runs.data?.some(({ id, agent_id }) => id === runId && agent_id === props.agent.id)) {
-    body = <CollectionPageState icon={Clock} title={t(($) => $.run_timeline.not_started)} />;
+  const pending = runs.data?.find(({ id, agent_id }) => id === runId && agent_id === props.agent.id);
+  if (pending) {
+    body = <CollectionPageState icon={Clock} title={pending.status === "queued" && pending.capacity_spill_reason === "checkout_unverified"
+      ? t(($) => $.run_timeline.checkout_unverified) : t(($) => $.run_timeline.not_started)} />;
   } else if (error && !(error instanceof ApiError && (error.status === 403 || error.status === 404))) {
     body = <LoadFailed onRetry={() => void (issue.error ? issue : runs).refetch()} />;
   } else if (error || runs.data || !issueRef) {
