@@ -19,10 +19,12 @@ import { MapPanel } from "./map-panel";
 
 const ARROWS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
+type MapDrawing = { map: ComponentMapData; drawing: Drawing };
+
 /** `rows` is computed at once; `TB` and `LR` wait for dagre. */
-function useDrawing(map: ComponentMapData): Drawing | null {
-  const rows = useMemo(() => (map.layout === "rows" ? layoutRows(map) : null), [map]);
-  const [graph, setGraph] = useState<{ map: ComponentMapData; drawing: Drawing } | null>(null);
+function useDrawing(map: ComponentMapData): MapDrawing | null {
+  const rows = useMemo(() => (map.layout === "rows" ? { map, drawing: layoutRows(map) } : null), [map]);
+  const [graph, setGraph] = useState<MapDrawing | null>(null);
   useEffect(() => {
     if (map.layout === "rows") return;
     let stale = false;
@@ -35,14 +37,18 @@ function useDrawing(map: ComponentMapData): Drawing | null {
       stale = true;
     };
   }, [map]);
-  return rows ?? (graph?.map === map ? graph.drawing : null);
+  // Keep the mounted drawing while dagre works, with the components it was laid out for.
+  return rows ?? (graph?.map.id === map.id ? graph : null);
 }
 
 export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (line: number) => void }) {
   const { t } = useT("docs");
   const components = useMemo(() => uniqueComponents(map), [map]);
-  const drawing = useDrawing(map);
-  const canvas = useZoomCanvas({ content: drawing });
+  const snapshot = useDrawing(map);
+  const drawing = snapshot?.drawing ?? null;
+  const drawnMap = snapshot?.map ?? map;
+  const drawnComponents = useMemo(() => uniqueComponents(drawnMap), [drawnMap]);
+  const canvas = useZoomCanvas({ content: drawing, preserveTransformOnContentResize: true });
   const [selected, setSelected] = useState<string | null>(null);
   const [showDrawing, setShowDrawing] = useState(false);
   /** The text in the find box, or null while it is closed. */
@@ -200,7 +206,7 @@ export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (
           <div className={cn("min-h-96 flex-1 flex-col", showDrawing ? "flex" : "hidden @[40rem]:flex")}>
             {drawing ? (
               <ZoomCanvas canvas={canvas} content={drawing} label={t(($) => $.map.label)}>
-                <MapBoxes drawing={drawing} {...view} />
+                <MapBoxes drawing={drawing} {...view} components={drawnComponents} />
               </ZoomCanvas>
             ) : (
               <div role="status" aria-label={t(($) => $.map.loading)} className="flex flex-wrap gap-6 p-6">

@@ -9,6 +9,7 @@ import { test, expect, type FileChooser, type Page } from "@playwright/test";
 // Tests read the mode from `data-doc-mode`. The few that exist in one mode only
 // skip in the other and say why; run both setups to cover everything.
 import { TestApiClient } from "./fixtures";
+import { storefrontMap } from "../packages/views/component-map/fixtures";
 
 type DocMode = "live" | "solo";
 
@@ -33,6 +34,7 @@ test.beforeEach(async ({ page }) => {
   slug = ws.slug;
   await api.markUserOnboarded();
   await page.addInitScript((token) => {
+    if (window.top !== window) return;
     localStorage.setItem("multica_token", token!);
     localStorage.setItem("multica:chat:isOpen", "false");
   }, api.getToken());
@@ -189,6 +191,36 @@ test("a colleague's write merges into a doc open for live editing", async ({ pag
     title: "My new title", content: "A colleague's newer content",
   });
 });
+
+for (const layout of ["TB", "LR"] as const) {
+  test(`a colleague's edit preserves focus and zoom on a ${layout} map`, async ({ page }) => {
+    const content = storefrontMap(layout);
+    const doc = await api.createDoc("Storefront map", content);
+    await page.goto(`/${slug}/docs/${doc.id}`);
+    test.skip((await docMode(page)) === "solo", "This scenario needs live collaboration.");
+
+    const map = page.getByRole("region", { name: "Component map" });
+    const cart = map.getByRole("application").locator('[data-map-id="storefront/cart"]');
+    const zoom = map.locator('[aria-live="polite"]');
+    await expect(cart).toHaveAccessibleName(/Items vanish after sign-in/);
+    const initialZoom = await zoom.innerText();
+    await map.getByRole("button", { name: "Zoom in" }).click();
+    await expect(zoom).not.toHaveText(initialZoom);
+    const zoomed = await zoom.innerText();
+    await cart.focus();
+
+    const colleague = new TestApiClient();
+    const email = `${slug}-colleague@multica.ai`;
+    await colleague.login(email, "Robin Miller");
+    await api.addMemberByEmail(email);
+    colleague.setWorkspaceSlug(slug);
+    const revision = (await colleague.getDoc(doc.id)).revision;
+    await colleague.updateDoc(doc.id, revision, content.replace("Items vanish after sign-in", "Cart remembers items"));
+    await expect(cart).toHaveAccessibleName(/Cart remembers items/);
+    await expect(cart).toBeFocused();
+    await expect(zoom).toHaveText(zoomed);
+  });
+}
 
 test("create a nested doc, edit Markdown, and delete it with confirmation", async ({page}) => {
   await page.goto(`/${slug}/docs`);

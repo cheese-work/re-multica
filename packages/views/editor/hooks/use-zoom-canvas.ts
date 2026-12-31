@@ -48,6 +48,8 @@ import {
 interface UseZoomCanvasOptions {
   /** Natural (unscaled) size of the content, or null while it is unknown. */
   content: Size | null;
+  /** Keep the current pan and zoom when the same surface updates its layout. */
+  preserveTransformOnContentResize?: boolean;
   /**
    * Whether Left/Right pan the canvas. Set false when the surrounding viewer
    * binds those keys itself — image-sequence prev/next (MUL-5752) — so the two
@@ -99,6 +101,7 @@ function nearlyEqual(a: number, b: number): boolean {
 
 export function useZoomCanvas({
   content,
+  preserveTransformOnContentResize = false,
   horizontalArrowPan = true,
 }: UseZoomCanvasOptions): ZoomCanvasApi {
   const [viewportNode, setViewportNode] = useState<HTMLDivElement | null>(null);
@@ -177,8 +180,12 @@ export function useZoomCanvas({
     previousContentKeyRef.current = contentKey;
     if (!ready) return;
     setIsAnimated(false);
-    setTransform(computeFitTransform(contentSize, viewport));
-  }, [contentKey, ready, contentSize, viewport]);
+    setTransform((current) =>
+      preserveTransformOnContentResize
+        ? clampTransform(current, contentSize, viewport)
+        : computeFitTransform(contentSize, viewport),
+    );
+  }, [contentKey, ready, contentSize, viewport, preserveTransformOnContentResize]);
 
   // Keep the content in view when the window/pane is resized under it — and
   // keep a still-fitted image fitted (see `resizeTransform`).

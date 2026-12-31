@@ -24,6 +24,7 @@ vi.mock("../docs/components/doc-mention-card", () => ({ DocMentionCard: () => nu
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -69,14 +70,29 @@ describe("ComponentMap", () => {
     await waitFor(() => expect(box("orders")).toHaveFocus());
   });
 
-  it.each(["TB", "LR"] as const)("redraws a %s map when a component is added", async (layout) => {
+  it.each(["TB", "LR"] as const)("redraws a %s map without losing focus or zoom", async (layout) => {
     const content = storefrontMap(layout);
-    const { box, update } = mount(content);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const { box, update, user } = mount(content);
     await waitFor(() => expect(box("cart").closest(".zoom-canvas")).toBeInTheDocument());
 
+    const zoom = () => screen.getByText(/^\d+%$/).textContent;
+    const initial = zoom();
+    await user.click(screen.getByRole("button", { name: "Zoom in" }));
+    const zoomed = zoom();
+    expect(zoomed).not.toBe(initial);
+    const cart = box("cart");
+    cart.focus();
+
+    update(content.replace("# Storefront", "# Storefront notes"));
+    expect(cart).toHaveFocus();
     update(content.replace("\n\n## After the sale", "\n| `storefront/payments` | Payments | Timeouts | open | - | - |\n\n## After the sale"));
 
     await waitFor(() => expect(box("payments").closest(".zoom-canvas")).toBeInTheDocument());
+    expect(box("cart")).toBe(cart);
+    expect(cart).toHaveFocus();
+    expect(zoom()).toBe(zoomed);
   });
 
   it("finds a component by name", async () => {
