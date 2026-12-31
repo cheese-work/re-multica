@@ -64,40 +64,6 @@ env:
   SCHEDULE: ${{ vars.CD_SCHEDULE }}
 
 jobs:
-  provision-metrics-secret:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && inputs.metrics_region != '' && !inputs.dry_run && !inputs.adopt }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
-    environment:
-      name: e5-production
-      deployment: false
-    permissions:
-      contents: read
-    timeout-minutes: 3
-    steps:
-      - name: Require an E5 owner and the exact dispatch revision
-        env:
-          APPROVED_REVISION: ${{ inputs.workflow_sha }}
-          REGION: ${{ inputs.metrics_region }}
-        run: |
-          set -euo pipefail
-          [[ $APPROVED_REVISION == "$GITHUB_SHA" && $APPROVED_REVISION =~ ^[a-f0-9]{40}$ ]]
-          [[ $REGION == us || $REGION == eu ]]
-          owners=",${DEPLOY_OWNERS//[[:space:]]/},"
-          [[ $owners == *",$GITHUB_ACTOR,"* && $owners == *",$GITHUB_TRIGGERING_ACTOR,"* ]]
-      - uses: actions/checkout@v6.1.0
-        with:
-          persist-credentials: false
-      - name: Send the E5 project token to Podman over stdin
-        env:
-          POSTHOG_TOKEN: ${{ secrets.E5_POSTHOG_PROJECT_TOKEN }}
-          REGION: ${{ inputs.metrics_region }}
-        run: |
-          set +x
-          set -euo pipefail
-          token=$POSTHOG_TOKEN
-          unset POSTHOG_TOKEN
-          printf '%s' "$token" | bash deploy/cd/e5/metrics/provision.sh "$REGION"
-
   authorize:
     if: ${{ inputs.metrics_region == '' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
     runs-on: ubuntu-24.04
@@ -183,9 +149,11 @@ jobs:
 
   deploy:
     # Name the candidate in the workflow run.
-    name: deploy ${{ needs.authorize.outputs.sha }}
+    name: ${{ inputs.metrics_region != '' && 'provision-metrics-secret' || format('deploy {0}', needs.authorize.outputs.sha) }}
     needs: [authorize, plan, build]
-    if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
+    if: >-
+      ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && inputs.metrics_region != '' && !inputs.dry_run && !inputs.adopt)
+      || (inputs.metrics_region == '' && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result))) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
@@ -201,33 +169,61 @@ jobs:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
       QUALIFY_RUN: ${{ needs.authorize.outputs.run || github.run_id }}
     steps:
+      - name: Require an E5 owner and the exact dispatch revision
+        if: ${{ inputs.metrics_region != '' }}
+        env:
+          APPROVED_REVISION: ${{ inputs.workflow_sha }}
+          REGION: ${{ inputs.metrics_region }}
+        run: |
+          set -euo pipefail
+          [[ $APPROVED_REVISION == "$GITHUB_SHA" && $APPROVED_REVISION =~ ^[a-f0-9]{40}$ ]]
+          [[ $REGION == us || $REGION == eu ]]
+          owners=",${DEPLOY_OWNERS//[[:space:]]/},"
+          [[ $owners == *",$GITHUB_ACTOR,"* && $owners == *",$GITHUB_TRIGGERING_ACTOR,"* ]]
       - uses: actions/checkout@v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Send the E5 project token to Podman over stdin
+        if: ${{ inputs.metrics_region != '' }}
+        env:
+          POSTHOG_TOKEN: ${{ secrets.E5_POSTHOG_PROJECT_TOKEN }}
+          REGION: ${{ inputs.metrics_region }}
+        run: |
+          set +x
+          set -euo pipefail
+          token=$POSTHOG_TOKEN
+          unset POSTHOG_TOKEN
+          printf '%s' "$token" | bash deploy/cd/e5/metrics/provision.sh "$REGION"
       - uses: actions/setup-node@v6.5.0
+        if: ${{ inputs.metrics_region == '' }}
         with:
           node-version: 22
       - name: Recheck the trigger on every attempt
+        if: ${{ inputs.metrics_region == '' }}
         env:
           WORKFLOW_SHA: ${{ inputs.workflow_sha }}
           ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
+        if: ${{ inputs.metrics_region == '' }}
         run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
       - uses: actions/download-artifact@v4.3.0
+        if: ${{ inputs.metrics_region == '' }}
         with:
           name: cd-qualification-${{ env.CANDIDATE_SHA }}
           run-id: ${{ env.QUALIFY_RUN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/record
       - name: Admit the qualification record
+        if: ${{ inputs.metrics_region == '' }}
         id: admit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs admit "$RUNNER_TEMP/record/cd-qualification.json"
       - name: Cut over, read back, observe and roll back on failure
+        if: ${{ inputs.metrics_region == '' }}
         id: cutover
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
