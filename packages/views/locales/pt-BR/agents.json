@@ -1237,6 +1237,8 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "run_timeline": {
+    "spill_disk": "Faltava espaço em disco em {{from}}. A execução foi movida para {{to}}.",
+    "spill_memory": "Faltava memória em {{from}}. A execução foi movida para {{to}}.",
     "capacity_spill": "{{from}} estava sem capacidade. A execução foi movida para {{to}}.",
     "link": "Ver linha do tempo",
     "open_issue": "Abrir {{issue}}",

@@ -1237,6 +1237,8 @@
     "unrecorded_other": "{{count}} sans utilisation enregistrée"
   },
   "run_timeline": {
+    "spill_disk": "{{from}} manquait d’espace disque. L’exécution a été transférée vers {{to}}.",
+    "spill_memory": "{{from}} manquait de mémoire. L’exécution a été transférée vers {{to}}.",
     "capacity_spill": "{{from}} était saturé. L’exécution a été transférée vers {{to}}.",
     "link": "Voir la chronologie",
     "open_issue": "Ouvrir {{issue}}",

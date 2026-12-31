@@ -422,6 +422,7 @@ type TaskCancellationActor struct {
 
 type AgentTaskResponse struct {
 	ProviderWaitReason         string `json:"provider_wait_reason,omitempty"`
+	CapacitySpillReason        string `json:"capacity_spill_reason,omitempty"`
 	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
 
 	// Internal receipt data from the same comment rows used to build the payload.
@@ -1041,8 +1042,9 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		branchName = t.BranchName.String
 	}
 	var wakeupContext struct {
-		ID         string `json:"wakeup_id"`
-		SystemRule string `json:"wakeup_system"`
+		SpillReason string `json:"capacity_spill_reason"`
+		ID          string `json:"wakeup_id"`
+		SystemRule  string `json:"wakeup_system"`
 	}
 	_ = json.Unmarshal(t.Context, &wakeupContext)
 	handoffNote := ""
@@ -1050,6 +1052,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		handoffNote = t.HandoffNote.String
 	}
 	return AgentTaskResponse{
+		CapacitySpillReason:        wakeupContext.SpillReason,
 		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
 
 		// Task-scoped provenance must not transfer through copied retry context.
