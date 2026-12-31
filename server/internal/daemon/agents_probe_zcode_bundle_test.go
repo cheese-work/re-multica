@@ -12,7 +12,7 @@ import (
 )
 
 func TestZcodeDesktopBundlePathsFor(t *testing.T) {
-	const home = "/home/jane"
+	const home = "/fixtures/zcode"
 	local := filepath.Join(home, "AppData", "Local")
 	macBundle := filepath.Join("ZCode.app", "Contents", "Resources", "glm", "zcode.cjs")
 	for _, tc := range []struct {

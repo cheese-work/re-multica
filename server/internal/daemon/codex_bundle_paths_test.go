@@ -38,20 +38,21 @@ func writeCodexMsix(t *testing.T, programFiles, packageName string) string {
 }
 
 func TestCodexDesktopBundlePathsFor_LinuxIsEmpty(t *testing.T) {
-	if got := codexDesktopBundlePathsFor("linux", envFrom(nil), "/home/jane"); got != nil {
+	if got := codexDesktopBundlePathsFor("linux", envFrom(nil), "/fixtures/codex"); got != nil {
 		t.Fatalf("linux candidates = %#v, want nil", got)
 	}
 }
 
 func TestCodexDesktopBundlePathsFor_DarwinKeepsHistoricalOrder(t *testing.T) {
-	got := codexDesktopBundlePathsFor("darwin", envFrom(nil), "/Users/jane")
+	const home = "/fixtures/codex"
+	got := codexDesktopBundlePathsFor("darwin", envFrom(nil), home)
 	wantSuffixes := []string{
 		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
 		"/Applications/ChatGPT.app/Contents/Resources/codex",
 		"/Applications/Codex.app/Contents/Resources/codex",
-		"/Users/jane/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-		"/Users/jane/Applications/ChatGPT.app/Contents/Resources/codex",
-		"/Users/jane/Applications/Codex.app/Contents/Resources/codex",
+		home + "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+		home + "/Applications/ChatGPT.app/Contents/Resources/codex",
+		home + "/Applications/Codex.app/Contents/Resources/codex",
 	}
 	if len(got) != len(wantSuffixes) {
 		t.Fatalf("got %d candidates %#v, want %d", len(got), got, len(wantSuffixes))

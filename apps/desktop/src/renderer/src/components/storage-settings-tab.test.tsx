@@ -53,7 +53,7 @@ const sampleReport: StorageReport = {
       workspace_short: "multica-ai",
       task_short: "mul-10841-22222222",
       display_label: "MUL-10841",
-      path: "/Users/dev/multica_workspaces/ws-1/mul-10841-22222222",
+      path: "/fixtures/desktop/multica_workspaces/ws-1/mul-10841-22222222",
       kind: "issue",
       parent_status: "done",
       age_seconds: 3 * 86400,
@@ -131,7 +131,7 @@ describe("StorageSettingsTab", () => {
         dry_run: true,
         items: [
           {
-            path: "/Users/dev/multica_workspaces/ws-1/mul-10841-22222222",
+            path: "/fixtures/desktop/multica_workspaces/ws-1/mul-10841-22222222",
             action: "clean",
             bytes_reclaimed: 4 * 1024 ** 3,
             removed: false,
@@ -584,7 +584,7 @@ describe("StorageSettingsTab", () => {
     });
     expect(cleanStorage).toHaveBeenCalledWith({
       mode: "delete",
-      target_paths: ["/Users/dev/multica_workspaces/ws-1/mul-10841-22222222"],
+      target_paths: ["/fixtures/desktop/multica_workspaces/ws-1/mul-10841-22222222"],
       force: false,
     });
 
@@ -643,7 +643,7 @@ describe("StorageSettingsTab", () => {
     await waitFor(() =>
       expect(cleanStorage).toHaveBeenCalledWith({
         mode: "delete",
-        target_paths: ["/Users/dev/multica_workspaces/ws-1/mul-10841-22222222"],
+        target_paths: ["/fixtures/desktop/multica_workspaces/ws-1/mul-10841-22222222"],
         force: false,
       }),
     );

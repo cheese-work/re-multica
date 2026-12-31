@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -81,12 +82,16 @@ func (h *Handler) GetRunVerification(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	resp.Available = true
 	workspaceID := h.resolveWorkspaceID(r)
 	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
 	if !ok {
 		return
 	}
+	if !capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true}) {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	resp.Available = true
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
 	if !ok {
 		return

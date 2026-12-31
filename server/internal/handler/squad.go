@@ -144,7 +144,7 @@ func (h *Handler) canManageSquad(r *http.Request, member db.Member, squad db.Squ
 // it through squad routing (MUL-4223). An agent run wires only agents every
 // person behind it could invoke.
 func (h *Handler) memberCanWireAgent(r *http.Request, q *db.Queries, member db.Member, agent db.Agent, workspaceID string) bool {
-	if roleAllowed(member.Role, "owner", "admin") {
+	if capability.Can(member.Role, capability.SquadManageAny, capability.Resource{Visible: true, Listed: true}) {
 		return true
 	}
 	people := []pgtype.UUID{member.UserID}

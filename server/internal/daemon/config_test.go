@@ -1601,7 +1601,7 @@ func TestLoadConfig_PrefersNestedChatGPTCodexCLIPath(t *testing.T) {
 }
 
 func TestCodexDesktopAppBundlePaths_IncludesChatGPTAndLegacy(t *testing.T) {
-	paths := codexDesktopBundlePathsFor("darwin", envFrom(nil), "/Users/jane")
+	paths := codexDesktopBundlePathsFor("darwin", envFrom(nil), "/fixtures/codex")
 	const (
 		nestedSuffix = "ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
 		flatSuffix   = "ChatGPT.app/Contents/Resources/codex"

@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useCurrentMember } from "@multica/core/permissions";
+import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import { runVerificationOptions } from "@multica/core/run-verification";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { ShieldCheck } from "@multica/ui/icons";
@@ -12,9 +12,11 @@ import { useT } from "../i18n";
 export function RunVerificationMark({ runtimeId }: { runtimeId: string }) {
   const { t } = useT("runtimes");
   const wsId = useWorkspaceId();
-  const { role } = useCurrentMember(wsId);
-  const { data } = useQuery(runVerificationOptions(wsId, role !== null && role !== "guest"));
-  if (!data?.machines.some((machine) => machine.runtime_id === runtimeId)) return null;
+  const { member } = useCurrentMember(wsId);
+  const isGuest = useIsGuest(wsId);
+  const canRead = member !== null && !isGuest;
+  const { data } = useQuery(runVerificationOptions(wsId, canRead));
+  if (!canRead || !data?.machines.some((machine) => machine.runtime_id === runtimeId)) return null;
   const note = t(($) => $.run_verification.agent_note);
   return (
     <Tooltip>
