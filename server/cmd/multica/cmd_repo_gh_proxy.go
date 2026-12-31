@@ -71,7 +71,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	// Agents reach this through MULTICA_GH_PATH without the PATH gh guard, so
 	// the agent PR rules run here, before any auth request.
 	if strings.TrimSpace(os.Getenv("MULTICA_GH_GUARD_DIR")) != "" {
-		if err := checkBeforeProxy(args, os.Getenv); err != nil {
+		if err := checkGHRules(args, os.Getenv); err != nil {
 			return err
 		}
 	}
@@ -117,9 +117,9 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 			cleanup()
 			os.Exit(1)
 		}
-	case "host", "host_fallback":
-		if authResp.Mode == "host_fallback" && authResp.Reason != "" {
-			fmt.Fprintf(os.Stderr, "[multica] Using local gh identity (%s)\n", authResp.Reason)
+	case "host":
+		if os.Getenv(agent.IsolateHostGHEnv) == "1" || os.Getenv("MULTICA_ISOLATED_GH_CONFIG_DIR") != "" {
+			return fmt.Errorf("gh blocked: host credentials unavailable in managed mode")
 		}
 	default:
 		reason := authResp.Reason
@@ -260,41 +260,18 @@ func envLookup(env []string) func(string) string {
 }
 
 func buildGHEnv(base []string, auth ghProxyAuthResponse) []string {
-	var hostGHConfigDir string
-	var isolatedGHConfigDir string
-	for _, kv := range base {
-		key, val, _ := strings.Cut(kv, "=")
-		switch strings.ToUpper(key) {
-		case "MULTICA_HOST_GH_CONFIG_DIR":
-			hostGHConfigDir = strings.TrimSpace(val)
-		case "MULTICA_ISOLATED_GH_CONFIG_DIR":
-			isolatedGHConfigDir = strings.TrimSpace(val)
-		}
-	}
 	out := make([]string, 0, len(base)+2)
-	droppedIsolated := false
+
 	for _, kv := range base {
-		key, val, _ := strings.Cut(kv, "=")
+		key, _, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
 		if auth.Mode == "bot" && (upper == "GH_TOKEN" || upper == "GITHUB_TOKEN" || upper == "GH_ENTERPRISE_TOKEN" || upper == "GITHUB_ENTERPRISE_TOKEN") {
 			continue
-		}
-		if (auth.Mode == "host_fallback" || auth.Mode == "host") && upper == "GH_CONFIG_DIR" {
-			// Only drop GH_CONFIG_DIR when it points to the daemon's read-only
-			// empty isolation directory; preserve user/custom GH_CONFIG_DIR in
-			// explicit host compatibility mode.
-			if isolatedGHConfigDir != "" && strings.TrimSpace(val) == isolatedGHConfigDir {
-				droppedIsolated = true
-				continue
-			}
 		}
 		out = append(out, kv)
 	}
 	if auth.Mode == "bot" && auth.Token != "" {
 		out = append(out, "GH_TOKEN="+auth.Token)
-	}
-	if droppedIsolated && hostGHConfigDir != "" {
-		out = append(out, "GH_CONFIG_DIR="+hostGHConfigDir)
 	}
 	return out
 }
