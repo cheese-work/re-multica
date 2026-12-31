@@ -20,6 +20,7 @@ type ModalType =
   | "issue-rename"
   | "issue-delete-confirm"
   | "issue-run-confirm"
+  | "issue-cancel-runs"
   | "inbox-snooze"
   | "issue-workflow-handoff"
   | "keyboard-shortcuts"

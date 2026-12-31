@@ -52,6 +52,7 @@ func addIssueBatchUpdateFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.Bool("ids-stdin", false, "Read issue ids from stdin, one per line (in addition to arguments)")
 	f.String("status", "", "New status")
+	f.String("cancel-runs", "", "When cancelling issues with active runs: stop or keep")
 	f.String("priority", "", "New priority")
 	f.String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
 	f.String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
@@ -127,6 +128,9 @@ func collectIssueBatchArgs(cmd *cobra.Command, args []string, stdin io.Reader) (
 func buildIssueBatchUpdateBody(ctx context.Context, client *cli.APIClient, cmd *cobra.Command) (map[string]any, error) {
 	flags := cmd.Flags()
 	updates := map[string]any{}
+	if action, _ := flags.GetString("cancel-runs"); action != "" {
+		updates["cancel_runs"] = action
+	}
 	if flags.Changed("status") {
 		v, _ := flags.GetString("status")
 		if err := validateIssueStatus(v); err != nil {

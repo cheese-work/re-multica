@@ -3592,6 +3592,31 @@ func (s *TaskService) CancelTaskByUser(ctx context.Context, taskID pgtype.UUID, 
 	return &result.Task, nil
 }
 
+// CancelIssueRunsByUser stops the selected issue runs inside the caller's
+// status transaction. The caller broadcasts the committed cancellations.
+func CancelIssueRunsByUser(ctx context.Context, q *db.Queries, ids []pgtype.UUID, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+	cancelled := make([]db.AgentTaskQueue, 0, len(ids))
+	for _, id := range ids {
+		task, err := q.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
+			ID:              id,
+			CancelledByType: pgtype.Text{String: actor.Type, Valid: true},
+			CancelledByID:   actor.ID,
+			CancelledByName: pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // The run became terminal while the issue was being closed.
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := q.MarkPiTaskProcessCleanupPending(ctx, task.ID); err != nil {
+			return nil, err
+		}
+		cancelled = append(cancelled, task)
+	}
+	return cancelled, SettleTerminalTaskState(ctx, q, cancelled...)
+}
+
 // CancelTaskWithReason cancels a task the SERVER decided to stop, persisting an
 // actionable reason onto the row. It runs the same full cancellation flow as
 // CancelTask — audit capture, chat settle, agent status reconcile,
