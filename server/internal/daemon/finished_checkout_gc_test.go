@@ -2,10 +2,15 @@ package daemon
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestFinishedCheckoutEstimate(t *testing.T) {
@@ -146,5 +151,60 @@ func TestFinishedCheckoutEstimateCountsOnlyIgnoredFiles(t *testing.T) {
 				t.Fatalf("estimate=%+v err=%v", report, err)
 			}
 		})
+	}
+}
+
+func TestFinishedCheckoutEstimateCountsIgnoredNestedRepository(t *testing.T) {
+	root := t.TempDir()
+	checkout := filepath.Join(root, "workdir", "repo")
+	pushedGCRepo(t, checkout)
+	nested := filepath.Join(checkout, "apps", "mirror")
+	pushedGCRepo(t, nested)
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/apps/mirror/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, "apps", "source"), []byte("source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, checkout, "add", "apps/source")
+	runGitForGC(t, checkout, "-c", "commit.gpgsign=false", "commit", "-m", "track source")
+
+	report, err := estimateFinishedCheckouts(t.Context(), root, nil)
+	want := dirSize(nested)
+	if err != nil || want <= 0 || report.ignoredFolders["apps"] != want || report.reclaimable != 0 {
+		t.Fatalf("estimate=%+v err=%v, want %d ignored bytes in apps", report, err, want)
+	}
+}
+
+func TestFinishedCheckoutEstimateSurvivesIgnoredScanTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a shell wrapper for Git")
+	}
+	root := t.TempDir()
+	checkout := filepath.Join(root, "workdir", "repo")
+	pushedGCRepo(t, checkout)
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/cache\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, "cache"), []byte("cache"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	wrapper := fmt.Sprintf("#!/bin/sh\nif [ \"$3\" = ls-files ] && [ \"$4\" = --others ]; then command -p sleep 30; exit; fi\nexec %q \"$@\"\n", git)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	report, err := estimateFinishedCheckouts(ctx, root, nil)
+	if ctx.Err() != context.DeadlineExceeded || err != nil || report.ignoredScanFailures != 1 || report.allocated == 0 ||
+		report.kept["ignored"] != report.allocated || report.reclaimable != 0 {
+		t.Fatalf("estimate=%+v err=%v", report, err)
 	}
 }
