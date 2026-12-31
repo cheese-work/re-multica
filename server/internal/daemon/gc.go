@@ -609,6 +609,12 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 	removedBefore := stats.artifactRemoved
 	switch action {
 	case gcActionClean, gcActionOrphan:
+		if action == gcActionClean && removal.verifyMergedBeforeClean {
+			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
+				stats.skipped++
+				return 0
+			}
+		}
 		if dryRun {
 			bytes, err := dirSizeContext(ctx, taskDir)
 			if err != nil {
@@ -627,12 +633,6 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 				Bytes:  bytes,
 			})
 			return 1
-		}
-		if action == gcActionClean && removal.verifyMergedBeforeClean {
-			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
-				stats.skipped++
-				return 0
-			}
 		}
 		bytes, removed := d.cleanTaskDir(taskDir)
 		if !removed {
@@ -2597,9 +2597,16 @@ func runGitGCCommandContext(ctx context.Context, barePath string, args ...string
 // status/inspection probes never write index.lock or contend with concurrent
 // tasks, and with interactive credential prompts disabled.
 func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
+	return runGitGCReadOnlyInput(ctx, repoDir, "", args...)
+}
+
+func runGitGCReadOnlyInput(ctx context.Context, repoDir, input string, args ...string) (string, error) {
 	cmd, finish, err := gitguard.Command(repoDir, gitguard.Options{Env: append(os.Environ(), gitReadOnlyEnv...)}, args...)
 	if err != nil {
 		return "", err
+	}
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
 	}
 	out, err := runGitGCProcess(ctx, cmd, gitCmdTimeout)
 	return out, errors.Join(err, finish())
@@ -2664,7 +2671,7 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 		return s == checkoutStateMerged || s == checkoutStateUnchanged
 	}) && anyCheckoutMatches(repos.checkouts, func(s checkoutGitState) bool {
 		return s == checkoutStateMerged
-	})
+	}) && repos.verifyForRemoval(ctx, taskDir)
 }
 
 type repoMaintenanceArtifactSnapshot map[string]struct{}

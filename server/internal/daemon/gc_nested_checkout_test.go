@@ -73,6 +73,7 @@ func TestEarlyGCPreservesIgnoredNestedWork(t *testing.T) {
 					t.Fatalf("parent should be clean: %q", status)
 				}
 				t.Logf("parent checkout state: %s", inspectCheckoutGitState(context.Background(), repo))
+				useLiveGCOrigin(t, repo)
 				preview := d.RunManualGC(context.Background(), ManualGCOptions{DryRun: true, HasMaxBytes: true, MaxBytes: 0})
 				if state != "none" {
 					for _, item := range preview.Items {
