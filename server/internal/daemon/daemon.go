@@ -922,6 +922,7 @@ type Daemon struct {
 	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
 	// for lack of disk space, nil while it is not.
 	diskSpaceProbe func(path string) (free, total int64, err error)
+	claimPressure  atomic.Pointer[claimPressure]
 	diskClaimPause atomic.Pointer[string]
 
 	// Memory claim gate, see memory_gate.go.
@@ -6520,7 +6521,10 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		// A nearly full disk fails whatever starts next and can cost the tasks
 		// already running their work, so nothing is claimed until space is back.
 		// Low memory is the same: see memory_gate.go.
-		if d.claimsPausedForDisk() != "" || d.claimsPausedForMemory() {
+		d.claimsPausedForMemory()
+		reason := d.resourcePause()
+		d.trackPressure(reason, time.Now())
+		if reason != "" {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
 			}
