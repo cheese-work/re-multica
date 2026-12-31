@@ -2686,8 +2686,8 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 	case sourceGitHub:
 		imported, err = fetchFromGitHub(ctx, httpClient, normalized)
 	}
-	if policy.blocked.Load() {
-		writeError(w, http.StatusForbidden, errBlockedSkillSource.Error())
+	if refusal := policy.refusal.Load(); refusal != nil {
+		writeError(w, http.StatusForbidden, (*refusal).Error())
 		return
 	}
 	if err != nil {

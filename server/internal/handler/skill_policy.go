@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 )
 
 var errBlockedSkillSource = errors.New("this source is blocked in this workspace")
+var errGitHubRepositoryRedirect = errors.New("GitHub redirected to a repository ID that cannot be checked against workspace policy. Use the current GitHub repository URL.")
 
 // Hosted imports and refreshes require an interactive owner session until
 // they can go through the config approval flow.
@@ -23,8 +25,7 @@ func (h *Handler) requireSkillImportOwner(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusForbidden, "only the workspace owner signed in through the browser can import or refresh a hosted skill")
 		return false
 	}
-	_, ok = h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner")
-	return ok
+	return h.requireWorkspaceCapability(w, r, workspaceID, capability.SkillImportHosted)
 }
 
 func blockedSkillSource(u *url.URL) bool {
@@ -49,12 +50,23 @@ func blockedSkillSource(u *url.URL) bool {
 
 // Repository lookups may fall back to another endpoint on error. Keep
 // refusals sticky across the whole fetch, including parallel file requests.
-type skillSourceTransport struct{ blocked atomic.Bool }
+type skillSourceTransport struct{ refusal atomic.Pointer[error] }
+
+func (s *skillSourceTransport) refuse(err error) error {
+	s.refusal.CompareAndSwap(nil, &err)
+	return *s.refusal.Load()
+}
 
 func (s *skillSourceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if s.blocked.Load() || blockedSkillSource(req.URL) {
-		s.blocked.Store(true)
-		return nil, errBlockedSkillSource
+	if err := s.refusal.Load(); err != nil {
+		return nil, *err
+	}
+	if strings.EqualFold(req.URL.Hostname(), "api.github.com") &&
+		strings.HasPrefix(strings.ToLower(req.URL.Path), "/repositories/") {
+		return nil, s.refuse(errGitHubRepositoryRedirect)
+	}
+	if blockedSkillSource(req.URL) {
+		return nil, s.refuse(errBlockedSkillSource)
 	}
 	return http.DefaultTransport.RoundTrip(req)
 }
@@ -62,8 +74,7 @@ func (s *skillSourceTransport) RoundTrip(req *http.Request) (*http.Response, err
 func (s *skillSourceTransport) client() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second, Transport: s, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || req.URL.Scheme != "https" || req.URL.User != nil || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
-			s.blocked.Store(true)
-			return errBlockedSkillSource
+			return s.refuse(errBlockedSkillSource)
 		}
 		return nil
 	}}

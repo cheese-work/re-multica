@@ -25,6 +25,10 @@ func (s *skillPolicyTransport) RoundTrip(r *http.Request) (*http.Response, error
 		resp.StatusCode = 302
 		resp.Header.Set("Location", "https://www.skills.sh/a/b/c")
 	}
+	if r.URL.Hostname() == "api.github.com" && strings.HasPrefix(r.URL.Path, "/repos/example/moved-skill") {
+		resp.StatusCode = 301
+		resp.Header.Set("Location", "https://api.github.com/repositories/123")
+	}
 	return resp, nil
 }
 
@@ -42,16 +46,18 @@ func TestSkillSourcePolicy(t *testing.T) {
 	member := createRuntimeLocalSkillTestMember(t, "member")
 	admin := createRuntimeLocalSkillTestMember(t, "admin")
 	for i, src := range []struct {
-		kind, url         string
-		allowed, redirect bool
+		kind, url       string
+		allowed         bool
+		redirectMessage string
 	}{
-		{"skills_sh", "https://skills.sh/a/b/c", false, false},
-		{"github", "https://www.skills.sh/a/b/c", false, false},
-		{"github", "https://github.com/vercel-labs/a", false, false},
-		{"github", "https://github.com/vercel/a", false, false},
-		{"clawhub", "https://clawhub.ai/a/redirect-test", false, true},
-		{"clawhub", "https://clawhub.ai/a/example", true, false},
-		{"github", "https://github.com/vercel-example/a", true, false},
+		{"skills_sh", "https://skills.sh/a/b/c", false, ""},
+		{"github", "https://www.skills.sh/a/b/c", false, ""},
+		{"github", "https://github.com/vercel-labs/a", false, ""},
+		{"github", "https://github.com/vercel/a", false, ""},
+		{"clawhub", "https://clawhub.ai/a/redirect-test", false, "blocked in this workspace"},
+		{"clawhub", "https://clawhub.ai/a/example", true, ""},
+		{"github", "https://github.com/vercel-example/a", true, ""},
+		{"github", "https://github.com/example/moved-skill", false, "Use the current GitHub repository URL"},
 	} {
 		id := createImportTargetSkillWithConfig(t, fmt.Sprintf("policy-%d", i), member, fmt.Sprintf(`{"origin":{"type":%q,"source_url":%q}}`, src.kind, src.url), nil)
 		for _, caller := range []struct {
@@ -89,10 +95,12 @@ func TestSkillSourcePolicy(t *testing.T) {
 						return
 					}
 					want := 0
-					if owner && src.redirect {
+					message := "blocked in this workspace"
+					if owner && src.redirectMessage != "" {
 						want = 1
+						message = src.redirectMessage
 					}
-					if w.Code != 403 || tr.calls != want || owner && !strings.Contains(w.Body.String(), "blocked in this workspace") {
+					if w.Code != 403 || tr.calls != want || owner && !strings.Contains(w.Body.String(), message) {
 						t.Errorf("calls=%d want=%d status=%d %s", tr.calls, want, w.Code, w.Body.String())
 					}
 				})

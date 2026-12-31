@@ -142,7 +142,11 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	imported, err := fetchImportedSkillFromOrigin(ctx, httpClient, origin)
-	if policy.blocked.Load() || errors.Is(err, errBlockedSkillSource) {
+	if refusal := policy.refusal.Load(); refusal != nil {
+		writeError(w, http.StatusForbidden, (*refusal).Error())
+		return
+	}
+	if errors.Is(err, errBlockedSkillSource) {
 		writeError(w, http.StatusForbidden, errBlockedSkillSource.Error())
 		return
 	}
