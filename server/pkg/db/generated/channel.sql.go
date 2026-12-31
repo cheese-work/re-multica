@@ -1027,7 +1027,7 @@ JOIN channel_chat_context_generation AS generation
   ON generation.chat_session_id = binding.chat_session_id
  AND generation.revision = $2
 WHERE binding.chat_session_id = $3
-RETURNING task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id
+RETURNING task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id, review_id, review_digest, review_reason, approved_by, approved_at
 `
 
 type CreateChannelTaskDeliveryFromSessionParams struct {
@@ -1077,6 +1077,11 @@ func (q *Queries) CreateChannelTaskDeliveryFromSession(ctx context.Context, arg 
 		&i.Config,
 		&i.CreatedAt,
 		&i.ChannelSenderID,
+		&i.ReviewID,
+		&i.ReviewDigest,
+		&i.ReviewReason,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
 	)
 	return i, err
 }
@@ -1968,7 +1973,7 @@ func (q *Queries) GetChannelReplyTurn(ctx context.Context, id pgtype.UUID) (GetC
 }
 
 const getChannelTaskDelivery = `-- name: GetChannelTaskDelivery :one
-SELECT task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id FROM channel_task_delivery WHERE task_id = $1
+SELECT task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id, review_id, review_digest, review_reason, approved_by, approved_at FROM channel_task_delivery WHERE task_id = $1
 `
 
 func (q *Queries) GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (ChannelTaskDelivery, error) {
@@ -1987,6 +1992,11 @@ func (q *Queries) GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID
 		&i.Config,
 		&i.CreatedAt,
 		&i.ChannelSenderID,
+		&i.ReviewID,
+		&i.ReviewDigest,
+		&i.ReviewReason,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
 	)
 	return i, err
 }

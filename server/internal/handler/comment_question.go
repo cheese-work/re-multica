@@ -381,14 +381,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		h.publishQuestionStatus(ctx, prevIssue, issue, actorType, actorID)
 	}
 
-	var root *db.Comment
-	if rootRow, err := h.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
-		CommentID:   question.ID,
-		WorkspaceID: issue.WorkspaceID,
-	}); err == nil {
-		root = &rootRow
-	}
-	h.TaskService.AutoUnresolveThreadOnReply(ctx, root, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
+	h.TaskService.AutoUnresolveThreadOnReply(ctx, answer, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
 
 	slog.Info("question answered", append(logger.RequestAttrs(r),
 		"question_comment_id", uuidToString(question.ID),

@@ -186,7 +186,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 	// only to count keys; the map never reaches the response. A coarse
 	// has_custom_env / key_count is what the UI gets — to read the values
 	// the caller must hit GET /api/agents/{id}/env (agent owner or
-	// workspace owner/admin, audited).
+	// workspace owner, audited).
 	// A sealed value that cannot be opened renders as absent (already logged
 	// without its contents) rather than failing every list that includes it.
 	envKeyCount, hasHermesHome := 0, false
@@ -421,6 +421,8 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
+
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	observeDifficulty         func(context.Context, *AgentTaskResponse) error
@@ -1047,6 +1049,8 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		handoffNote = t.HandoffNote.String
 	}
 	return AgentTaskResponse{
+		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
+
 		// Task-scoped provenance must not transfer through copied retry context.
 		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
 		ReassignedToTaskID: func() string {
@@ -1411,9 +1415,8 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// mcp_config still uses the workspace-level always-redact setting and
-	// the per-row owner/admin gate — secrets in MCP server configs follow
-	// the same exposure rules as custom_env used to. custom_env itself is
+	// mcp_config uses the workspace-level always-redact setting and the
+	// per-agent secret access gate. custom_env is
 	// never serialized on agent resources anymore (MUL-2600); see the
 	// AgentResponse comment.
 	ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(workspaceID))
@@ -1596,12 +1599,14 @@ func (h *Handler) redactAgentSecretsForViewer(r *http.Request, agent db.Agent, a
 	}
 	alwaysRedact := workspaceAlwaysRedactSecrets(ws.Settings)
 	// Agent actors NEVER see mcp_config (see ListAgents for the rationale).
-	if actsAsAgent(r, actorType) || alwaysRedact {
-		redactMcpConfig(resp)
-	} else if member, ok := ctxMember(ctx); ok {
-		if !canViewAgentSecrets(agent, userID, member.Role) {
-			redactMcpConfig(resp)
+	member, ok := ctxMember(ctx)
+	if !ok && !actsAsAgent(r, actorType) {
+		if loaded, err := h.getWorkspaceMember(ctx, userID, uuidToString(agent.WorkspaceID)); err == nil {
+			member = loaded
 		}
+	}
+	if actsAsAgent(r, actorType) || alwaysRedact || !canViewAgentSecrets(agent, userID, member.Role) {
+		redactMcpConfig(resp)
 	}
 	// composio_toolkit_allowlist visibility is strictly owner-only (see
 	// ListAgents for the rationale). No workspace owner/admin bypass.
@@ -2105,7 +2110,7 @@ type UpdateAgentRequest struct {
 	RuntimeConfig        any                         `json:"runtime_config"`
 	// custom_env is intentionally NOT updatable through this endpoint.
 	// Use `PUT /api/agents/{id}/env` for env changes — that path admits
-	// the agent owner or a workspace owner/admin, denies agent actors,
+	// the agent owner or workspace owner, denies agent actors,
 	// and writes a persisted audit log entry. A `PUT /api/agents/{id}`
 	// body that carries
 	// `custom_env` is rejected with 400 in the handler below so a
@@ -2176,15 +2181,33 @@ func workspaceAlwaysRedactSecrets(settings []byte) bool {
 	return s.AlwaysRedactEnv
 }
 
-// canViewAgentSecrets checks whether the requesting user is allowed to
-// see the agent's secret-bearing fields (currently `mcp_config`). Only
-// the agent owner or workspace owner/admin qualify; for everyone else
-// the response is redacted. `custom_env` is no longer part of an agent
-// resource response (see MUL-2600), so this predicate is shared only by
-// the remaining mcp_config redaction path.
+// canViewAgentSecrets gates secret reads and access to the configuration that
+// runs with those secrets. A missing owner never matches a missing caller.
 func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool {
-	return capability.Can(memberRole, capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}) ||
-		uuidToString(agent.OwnerID) == userID
+	resource := capability.Resource{Visible: true, Listed: true, Owned: userID != "" && uuidToString(agent.OwnerID) == userID}
+	return capability.Can(memberRole, capability.AgentSecretsReadAny, resource) ||
+		capability.Can(memberRole, capability.AgentSecretsReadOwn, resource)
+}
+
+func (h *Handler) requireAgentExecutionWriter(w http.ResponseWriter, r *http.Request, agent db.Agent, member db.Member) bool {
+	if actorType, _ := h.resolveActor(r, requestUserID(r), uuidToString(agent.WorkspaceID)); actsAsAgent(r, actorType) {
+		writeError(w, http.StatusForbidden, "only a person can change agent execution settings")
+		return false
+	}
+	if !canManageAgentEnv(agent, member) {
+		writeError(w, http.StatusForbidden, "only the agent owner or workspace owner can change agent execution settings")
+		return false
+	}
+	return true
+}
+
+// Shared launch settings can affect agents belonging to several people.
+func requireSharedAgentExecutionWriter(w http.ResponseWriter, member db.Member) bool {
+	if !capability.Can(member.Role, capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}) {
+		writeError(w, http.StatusForbidden, "only the workspace owner can change shared agent execution settings")
+		return false
+	}
+	return true
 }
 
 // broadcastAgentResponse publishes identity only. Subscribers refetch setup
@@ -2335,11 +2358,18 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Match the JSON decoder's case folding, including explicit null for MCP.
+	executionFields := []string{"instructions", "conversation_starters", "runtime_id", "runtime_config",
+		"custom_args", "mcp_config", "model", "thinking_level", "service_tier"}
+	executionWrite := false
 	for key, value := range rawFields {
 		if strings.EqualFold(key, "setup_redacted") && string(value) != "false" {
 			writeError(w, http.StatusBadRequest, "a redacted agent reply cannot be saved; fetch the full agent first")
 			return
 		}
+		executionWrite = executionWrite || slices.ContainsFunc(executionFields, func(field string) bool {
+			return strings.EqualFold(key, field)
+		})
 	}
 
 	// Hard-reject any attempt to write custom_env through the generic
@@ -2348,23 +2378,15 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// users believing they had rotated a secret when the value was
 	// actually unchanged. env values move only through `PUT
 	// /api/agents/{id}/env` — that endpoint admits the agent owner or a
-	// workspace owner/admin, denies agent actors, and writes a queryable
+	// workspace owner, denies agent actors, and writes a queryable
 	// audit row.
 	if _, ok := rawFields["custom_env"]; ok {
 		writeError(w, http.StatusBadRequest, "custom_env is no longer accepted on this endpoint; use PUT /api/agents/{id}/env (or `multica agent env set`)")
 		return
 	}
-	// What an agent executes is set by a person. An agent run, even one its
-	// owner started, may be steered by the content it works on.
-	// encoding/json matches keys case-insensitively, so a field counts as sent
-	// under any casing of its name.
-	if isMachineCredentialActor(r) {
-		sent := req.McpConfig != nil || req.CustomArgs != nil
-		for key := range rawFields {
-			sent = sent || strings.EqualFold(key, "mcp_config") || strings.EqualFold(key, "custom_args")
-		}
-		if sent {
-			writeError(w, http.StatusForbidden, "mcp_config and custom_args can only be changed by a person, not by an agent run")
+	if executionWrite {
+		member, ok := h.workspaceMember(w, r, uuidToString(existing.WorkspaceID))
+		if !ok || !h.requireAgentExecutionWriter(w, r, existing, member) {
 			return
 		}
 	}

@@ -2,28 +2,39 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// ObserveRuntimeCapacity samples queued waits in opted-in workspaces. These are
-// point-in-time decisions. Only the normal claim path can dispatch a task.
+// ObserveRuntimeCapacity returns queued spills when their peers become unusable.
+// It then samples queued waits and offers at most one run per enabled workspace
+// to its ordered backup.
 func (s *TaskService) ObserveRuntimeCapacity(ctx context.Context, readSlots func(context.Context, db.AgentRuntime) (int64, int)) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	returned, err := s.Queries.ReturnUnavailableCapacitySpills(ctx)
+	if err != nil {
+		return fmt.Errorf("return unavailable capacity spills: %w", err)
+	}
+	for _, task := range returned {
+		s.notifyTaskAvailable(task)
+	}
 	workspaces, err := s.Queries.ListRuntimeCapacityObservationWorkspaces(ctx)
 	if err != nil {
 		return err
 	}
 	for _, workspace := range workspaces {
 		if err := s.observeWorkspaceCapacity(ctx, workspace, readSlots); err != nil {
-			return fmt.Errorf("workspace %s: %w", util.UUIDToString(workspace), err)
+			return fmt.Errorf("workspace %s: %w", util.UUIDToString(workspace.ID), err)
 		}
 	}
 	return nil
@@ -35,11 +46,11 @@ type runtimeSlotReport struct {
 }
 
 func (r runtimeSlotReport) known() bool {
-	return r.max > 0 && r.active >= 0
+	return r.max > 0 && r.max <= protocol.MaxDaemonConcurrentTasks && r.active >= 0
 }
 
-func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace pgtype.UUID, readSlots func(context.Context, db.AgentRuntime) (int64, int)) error {
-	runtimes, err := s.Queries.ListAgentRuntimes(ctx, workspace)
+func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db.ListRuntimeCapacityObservationWorkspacesRow, readSlots func(context.Context, db.AgentRuntime) (int64, int)) error {
+	runtimes, err := s.Queries.ListAgentRuntimes(ctx, workspace.ID)
 	if err != nil {
 		return err
 	}
@@ -67,6 +78,7 @@ func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace pg
 	now := s.now()
 	var known, unknown, full, waits, eligible int
 	var entries map[pgtype.UUID][]fallbackEntry
+	var candidate *capacitySpill
 	for _, rt := range runtimes {
 		if rt.Status != "online" {
 			continue
@@ -81,13 +93,13 @@ func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace pg
 			continue
 		}
 		full++
-		rows, err := s.Queries.ListRuntimeCapacityWaits(ctx, db.ListRuntimeCapacityWaitsParams{RuntimeID: rt.ID, WorkspaceID: workspace})
+		rows, err := s.Queries.ListRuntimeCapacityWaits(ctx, db.ListRuntimeCapacityWaitsParams{RuntimeID: rt.ID, WorkspaceID: workspace.ID})
 		if err != nil {
 			return err
 		}
 		if len(rows) > 0 && entries == nil {
 			ordered, err := s.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
-				WorkspaceID: workspace, Now: pgtype.Timestamptz{Time: now, Valid: true},
+				WorkspaceID: workspace.ID, Now: pgtype.Timestamptz{Time: now, Valid: true},
 			})
 			if err != nil {
 				return err
@@ -98,35 +110,127 @@ func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace pg
 			}
 		}
 		for _, row := range rows {
-			target, reason, err := s.capacityWaitDecision(ctx, row, rt, entries[row.AgentID], byID, slots)
+			target, reason, err := capacityWaitDecision(ctx, s.Queries, row, rt, entries[row.AgentID], byID, slots)
 			if err != nil {
 				return err
 			}
 			waits++
-			if target.Valid {
+			if reason == "eligible" {
 				eligible++
+				if candidate == nil && workspace.Spill {
+					candidate = &capacitySpill{row.ID, row.AgentID, rt.ID, target}
+				}
+			}
+			if !workspace.Observe {
+				continue
 			}
 			slog.Info("runtime capacity: queued wait",
-				"workspace_id", util.UUIDToString(workspace), "task_id", util.UUIDToString(row.ID),
+				"workspace_id", util.UUIDToString(workspace.ID), "task_id", util.UUIDToString(row.ID),
 				"source_runtime_id", util.UUIDToString(rt.ID), "provider", rt.Provider,
 				"target_runtime_id", util.UUIDToString(target), "reason", reason,
 				"queued_at", row.QueuedAt.Time)
 		}
 	}
-	slog.Info("runtime capacity: observation complete", "workspace_id", util.UUIDToString(workspace),
-		"known_runtime_slots", known, "unknown_runtime_slots", unknown, "full_runtimes", full,
-		"queued_waits", waits, "eligible_waits", eligible)
+	if workspace.Observe {
+		slog.Info("runtime capacity: observation complete", "workspace_id", util.UUIDToString(workspace.ID),
+			"known_runtime_slots", known, "unknown_runtime_slots", unknown, "full_runtimes", full,
+			"queued_waits", waits, "eligible_waits", eligible)
+	}
+	if candidate != nil {
+		return s.spillQueuedRun(ctx, workspace.ID, *candidate, readSlots)
+	}
 	return nil
 }
 
-func (s *TaskService) capacityWaitDecision(ctx context.Context, row db.ListRuntimeCapacityWaitsRow, source db.AgentRuntime,
+type capacitySpill struct {
+	task, agent, source, target pgtype.UUID
+}
+
+func (s *TaskService) spillQueuedRun(ctx context.Context, workspace pgtype.UUID, move capacitySpill,
+	readSlots func(context.Context, db.AgentRuntime) (int64, int),
+) error {
+	if s.TxStarter == nil {
+		return errors.New("runtime capacity spill requires a transaction")
+	}
+	var moved db.AgentTaskQueue
+	err := s.runInTx(ctx, func(q *db.Queries) error {
+		// The workspace row serializes passes and fences the feature switch.
+		// Runtime locks permit enqueue's KEY SHARE. Take them before the agent,
+		// as claim delivery does, and use NOWAIT for the task (failure locks it first).
+		if _, err := q.LockWorkspaceForCapacitySpill(ctx, workspace); err != nil {
+			return err
+		}
+		locked, err := q.LockCapacitySpillRuntimes(ctx, db.LockCapacitySpillRuntimesParams{
+			WorkspaceID: workspace, RuntimeIds: []pgtype.UUID{move.source, move.target},
+		})
+		if err != nil || len(locked) != 2 {
+			return err
+		}
+		if _, err := q.GetAgentForUpdate(ctx, move.agent); err != nil {
+			return err
+		}
+		if _, err := q.LockCapacitySpillTask(ctx, move.task); err != nil {
+			return err
+		}
+		rows, err := q.ListRuntimeCapacityWaits(ctx, db.ListRuntimeCapacityWaitsParams{
+			RuntimeID: move.source, WorkspaceID: workspace, TaskID: move.task,
+		})
+		if err != nil || len(rows) == 0 || rows[0].AgentID != move.agent {
+			return err
+		}
+		ordered, err := q.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+			WorkspaceID: workspace, AgentID: move.agent, Now: pgtype.Timestamptz{Time: s.now(), Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		runtimes := map[pgtype.UUID]db.AgentRuntime{locked[0].ID: locked[0], locked[1].ID: locked[1]}
+		source, peer := runtimes[move.source], runtimes[move.target]
+		if err := q.LockRuntimeClaimCapacity(ctx, move.target); err != nil {
+			return err
+		}
+		load, err := q.CapacitySpillMachineLoad(ctx, db.CapacitySpillMachineLoadParams{
+			WorkspaceID: workspace, OwnerID: peer.OwnerID, DaemonID: peer.DaemonID,
+		})
+		if err != nil {
+			return err
+		}
+		active, limit := readSlots(ctx, source)
+		peerActive, peerLimit := readSlots(ctx, peer)
+		sourceReport := runtimeSlotReport{active, limit}
+		report := runtimeSlotReport{peerActive, peerLimit}
+		if !sourceReport.known() || active < int64(limit) || !report.known() {
+			return nil
+		}
+		report.active = max(peerActive, load.Active) + load.Reserved
+		target, reason, err := capacityWaitDecision(ctx, q, rows[0], source, ordered, runtimes, func(db.AgentRuntime) runtimeSlotReport {
+			return report
+		})
+		if err != nil || reason != "eligible" || target != move.target {
+			return err
+		}
+		moved, err = q.MoveCapacitySpillTask(ctx, db.MoveCapacitySpillTaskParams{
+			TaskID: move.task, SourceRuntimeID: move.source, TargetRuntimeID: move.target,
+		})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) || IsLockNotAvailable(err) {
+		return nil
+	}
+	if err == nil && moved.ID.Valid {
+		s.notifyTaskAvailable(moved)
+	}
+	return err
+}
+
+func capacityWaitDecision(ctx context.Context, q *db.Queries, row db.ListRuntimeCapacityWaitsRow, source db.AgentRuntime,
 	entries []fallbackEntry, runtimes map[pgtype.UUID]db.AgentRuntime, slots func(db.AgentRuntime) runtimeSlotReport,
 ) (pgtype.UUID, string, error) {
 	noTarget := pgtype.UUID{}
 	if row.Blocker != "" {
 		return noTarget, row.Blocker, nil
 	}
-	held, err := runtimeFallbackHeld(ctx, s.Queries, row.AgentID)
+	held, err := runtimeFallbackHeld(ctx, q, row.AgentID)
 	if err != nil {
 		return noTarget, "", err
 	}
@@ -166,7 +270,7 @@ func (s *TaskService) capacityWaitDecision(ctx context.Context, row db.ListRunti
 				continue
 			}
 			if peer.MaxConcurrentTasks.Valid {
-				active, err := s.Queries.CountActiveTasksByRuntime(ctx, peer.ID)
+				active, err := q.CountActiveTasksByRuntime(ctx, peer.ID)
 				if err != nil {
 					return noTarget, "", err
 				}
@@ -176,7 +280,7 @@ func (s *TaskService) capacityWaitDecision(ctx context.Context, row db.ListRunti
 				}
 			}
 			for _, check := range []func(context.Context, pgtype.UUID) (bool, error){
-				s.Queries.TaskHeldByProcessCleanupCheck, s.Queries.TaskBlockedByProcessCleanup,
+				q.TaskHeldByProcessCleanupCheck, q.TaskBlockedByProcessCleanup,
 			} {
 				blocked, err := check(ctx, row.ID)
 				if err != nil {

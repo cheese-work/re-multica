@@ -1164,6 +1164,7 @@ export interface AppConfigResponse {
   cdn_signed?: boolean;
   allow_signup: boolean;
   google_client_id?: string;
+  support_email?: string;
   /** Whether this deployment explicitly opts in to RFC 1918 IPv4 CLI callbacks
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
@@ -1607,6 +1608,7 @@ export const AppConfigSchema = z.object({
   cdn_signed: BooleanWithDefaultSchema(false),
   allow_signup: BooleanWithDefaultSchema(true),
   google_client_id: OptionalStringSchema,
+  support_email: OptionalStringSchema,
   allow_private_cli_callback: BooleanWithDefaultSchema(false).optional(),
   posthog_key: OptionalStringSchema,
   posthog_host: OptionalStringSchema,
@@ -2910,6 +2912,7 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  capacity_spill_from_runtime_id: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
   reassigned_to_task_id: z.string().optional().catch(undefined),
@@ -4003,6 +4006,7 @@ export const TwoFactorStatusSchema = z
     totp_enabled: z.boolean().optional(),
     totp_enabled_at: z.string().nullable().optional(),
     passkeys_available: z.boolean().catch(false).default(false),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     // One unreadable passkey leaves the list empty rather than partly shown:
     // which methods remain decides what may be removed.
     passkeys: z.array(TwoFactorPasskeySchema).catch([]).default([]),
@@ -4100,6 +4104,7 @@ const TwoFactorRequiredBodySchema = z
     // than none. An empty or unknown-only list is kept as sent: the server
     // did say what it accepts, and this client cannot provide it.
     methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     expires_in: z.number().positive().nullable().catch(null),
   })
   .loose();
@@ -4112,8 +4117,11 @@ const TwoFactorRequiredBodySchema = z
 export function parseTwoFactorRequired(body: unknown): TwoFactorChallenge | null {
   const result = TwoFactorRequiredBodySchema.safeParse(body);
   if (!result.success) return null;
-  const { challenge, methods, expires_in } = result.data;
-  return { challenge, methods, expiresIn: expires_in };
+  const { challenge, methods, expires_in, passkey_replacement_host } = result.data;
+  return {
+    challenge, methods, expiresIn: expires_in,
+    ...(passkey_replacement_host ? { passkeyReplacementHost: passkey_replacement_host } : {}),
+  };
 }
 
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).
@@ -4821,6 +4829,7 @@ const BatchIssueResultSchema = z
     outcome: z.string(),
     code: z.string().optional().catch(undefined),
     message: z.string().optional().catch(undefined),
+    run_ids: z.array(z.string()).optional().catch(undefined),
   })
   .loose()
   .transform(
@@ -4830,6 +4839,7 @@ const BatchIssueResultSchema = z
       outcome: BATCH_ISSUE_OUTCOMES.includes(value.outcome) ? (value.outcome as BatchIssueOutcome) : "skipped",
       code: value.code,
       message: value.message,
+      ...(value.run_ids && { run_ids: value.run_ids }),
     }),
   );
 
