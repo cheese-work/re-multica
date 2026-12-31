@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/integrations/discord"
+	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -55,6 +58,8 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
 	"provider-safety-hold/{taskId}":    func(f *privateRouteFixture, _ string) string { return f.providerSafetyHold() },
+	"outbound-reviews/{taskID}":        func(f *privateRouteFixture, _ string) string { return f.outboundTask() },
+	"outbound-reviews/{reviewID}":      func(f *privateRouteFixture, _ string) string { return f.outboundReview() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
@@ -178,6 +183,8 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"GET /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}":       {ownerOnly: true},
+	"POST /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}/send": {ownerOnly: true},
 	"GET /api/workspaces/{id}/confirmations/{proposalId}/receipt": {ownerOnly: true, params: map[string]privateRouteResolver{
 		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(true) },
 	}},
@@ -193,6 +200,16 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 		return fmt.Sprintf(`{"label_id":%q}`, f.shared.labelID)
 	}},
 	"PUT /api/issues/{id}/metadata/{key}": {body: func(*privateRouteFixture, string) string { return `{"value":"probe"}` }},
+	"POST /api/comments/{commentId}/code-block-verifications": {
+		body: func(*privateRouteFixture, string) string { return `{"block_index":0}` },
+		params: map[string]privateRouteResolver{
+			"comments/{commentId}": func(f *privateRouteFixture, _ string) string {
+				return f.once("shellComment", func() string {
+					return f.fx.Comment(f.t, f.issue(), "```bash\npwd\n```")
+				})
+			},
+		},
+	},
 	"POST /api/comments/{commentId}/sub-issues": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"mode":"manual","capture_token":%q,"issue":{"title":"Probe sub-issue"}}`, f.captureToken())
 	}},
@@ -205,6 +222,7 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 }
 
 type privateRouteShared struct {
+	reviews                            *outboundguard.Reviews
 	insiderID                          string
 	agentID, runtimeID                 string
 	labelID, propertyID, quickActionID string
@@ -248,6 +266,49 @@ func (f *privateRouteFixture) issueRun() string {
 			"issue_id": f.issue(), "runtime_id": f.shared.runtimeID, "status": "failed",
 			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
 		})
+	})
+}
+
+func (f *privateRouteFixture) outboundTask() string {
+	return f.once("outboundTask", func() string {
+		return f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
+			"issue_id": f.issue(), "chat_session_id": f.fx.ChatSession(f.t, f.shared.agentID),
+			"runtime_id": f.shared.runtimeID, "status": "completed",
+			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
+		})
+	})
+}
+
+// Hold a real reply so the member control reaches both preview and delivery.
+func (f *privateRouteFixture) outboundReview() string {
+	return f.once("outboundReview", func() string {
+		t, fx := f.t, f.fx
+		taskID := f.outboundTask()
+		task, err := db.New(testPool).GetAgentTask(t.Context(), util.MustParseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		chat := util.UUIDToString(task.ChatSessionID)
+		inst := fx.Insert(t, "channel_installation", dbfx.Cols{"workspace_id": fx.WorkspaceID, "agent_id": f.shared.agentID,
+			"installer_user_id": fx.UserID, "channel_type": "discord", "config": dbfx.Raw(`'{"bot_token_encrypted":"dGVzdA=="}'::jsonb`)})
+		binding := fx.Insert(t, "channel_chat_session_binding", dbfx.Cols{"installation_id": inst, "chat_session_id": chat,
+			"channel_type": "discord", "channel_chat_id": "probe", "chat_type": "group", "route_revision": 1})
+		fx.InsertNoID(t, "channel_task_delivery", dbfx.Cols{"installation_id": inst, "binding_id": binding, "task_id": taskID,
+			"channel_type": "discord", "channel_chat_id": "probe", "chat_type": "group", "route_revision": 1}, "task_id=$1", taskID)
+		const content = "Private QA-123"
+		fx.Insert(t, "chat_message", dbfx.Cols{"chat_session_id": chat, "task_id": taskID, "role": "assistant", "content": content})
+		draft := outboundguard.Draft{
+			Target:   outboundguard.Target{Workspace: fx.WorkspaceID, Installation: inst, Channel: "discord", Conversation: "probe"},
+			Messages: []string{content},
+		}
+		fx.Cleanup(t, `DELETE FROM inbox_item WHERE workspace_id=$1 AND details->>'task_id'=$2`, fx.WorkspaceID, taskID)
+		fx.Cleanup(t, `DELETE FROM channel_outbound_message WHERE installation_id=$1`, inst)
+		if err := f.shared.reviews.Request(t.Context(), task, draft, outboundguard.IssueKey); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		fx.QueryRow(t, "SELECT review_id FROM channel_task_delivery WHERE task_id=$1", taskID).Scan(&id)
+		return id
 	})
 }
 
@@ -561,14 +622,26 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
 	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set("comment_code_verification", featureflag.Rule{
+		AllowBy: "workspace_id",
+		Allow:   []string{fx.WorkspaceID},
+	})
 	flagProvider.Set(featureflags.MulticaV1, featureflag.Rule{
 		Default: false,
 		AllowBy: "workspace_id",
 		Allow:   []string{fx.WorkspaceID},
 	})
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
+	router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
 		FeatureFlags: featureflag.NewService(flagProvider),
 	})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":"probe-reply"}`) }))
+	defer provider.Close()
+	shared.reviews = &outboundguard.Reviews{Pool: testPool, Bus: events.New()}
+	h.DiscordOutbound = discord.NewOutbound(db.New(testPool), outboundguard.Gate{
+		Terms:   func(context.Context, string) ([]outboundguard.Term, error) { return nil, nil },
+		Meaning: func(context.Context, string, []string) (bool, error) { return true, nil },
+	}, func(b []byte) ([]byte, error) { return b, nil }, provider.URL, slog.Default())
+	h.DiscordOutbound.Reviews = shared.reviews
 	call := func(token, method, path, body string) routeAnswer {
 		var req *http.Request
 		switch method {

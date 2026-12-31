@@ -4827,6 +4827,7 @@ func newIssueAssignTestCmd() *cobra.Command {
 
 func newIssueStatusTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "status"}
+	cmd.Flags().String("cancel-runs", "", "")
 	cmd.Flags().Bool("no-start", false, "")
 	cmd.Flags().String("duplicate-of", "", "")
 	cmd.Flags().String("decision-kind", "", "")
@@ -5111,6 +5112,21 @@ func newDuplicateMarkTestServer(t *testing.T, recorded bool, body *map[string]an
 	t.Setenv("MULTICA_TASK_CONFIG_ROOT", t.TempDir())
 	t.Setenv("MULTICA_TOKEN", "mat_test-token")
 	return srv
+}
+
+func TestRunIssueStatusSendsCancelRunsChoice(t *testing.T) {
+	var body map[string]any
+	newDuplicateMarkTestServer(t, true, &body)
+	cmd := newIssueStatusTestCmd()
+	if err := cmd.Flags().Set("cancel-runs", "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runIssueStatus(cmd, []string{"MUL-2", "cancelled"}); err != nil {
+		t.Fatal(err)
+	}
+	if body["cancel_runs"] != "keep" || body["status"] != "cancelled" {
+		t.Fatalf("expected cancellation request with keep: %#v", body)
+	}
 }
 
 func TestRunIssueStatusDuplicateOfSendsMark(t *testing.T) {

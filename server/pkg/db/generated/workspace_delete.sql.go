@@ -126,6 +126,9 @@ deleted_notification_preferences AS (
 deleted_pins AS (
     DELETE FROM pinned_item WHERE pinned_item.workspace_id = $1
 ),
+deleted_custom_roles AS (
+    DELETE FROM workspace_custom_role WHERE workspace_id = $1
+),
 deleted_daemon_tokens AS (
     DELETE FROM daemon_token WHERE daemon_token.workspace_id = $1
 ),
@@ -255,6 +258,9 @@ func (q *Queries) DeleteWorkspaceChatMessages(ctx context.Context, workspaceID p
 }
 
 const deleteWorkspaceComments = `-- name: DeleteWorkspaceComments :exec
+WITH deleted_verifications AS (
+    DELETE FROM comment_code_verification WHERE comment_id IN (SELECT id FROM comment WHERE workspace_id = $1)
+)
 DELETE FROM comment WHERE comment.workspace_id = $1
 `
 

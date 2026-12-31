@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -746,6 +747,10 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
+	if middleware.Pilot(r.Context()) != nil {
+		writeJSON(w, http.StatusOK, map[string]string{"comment_id": uuidToString(row.CommentID), "author_type": row.AuthorType, "author_name": row.AuthorName, "content": row.Content})
+		return
+	}
 	content := row.Content
 	atts, attsOK := h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
 	if attsOK {

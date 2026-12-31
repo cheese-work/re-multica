@@ -20,7 +20,7 @@ WITH target AS (
 )
 INSERT INTO member (workspace_id, user_id, role)
 SELECT target.id, $1, $2 FROM target
-RETURNING id, workspace_id, user_id, role, created_at, pinned_at
+RETURNING id, workspace_id, user_id, role, created_at, pinned_at, custom_role_id
 `
 
 type CreateMemberParams struct {
@@ -44,6 +44,7 @@ func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) (Mem
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.CustomRoleID,
 	)
 	return i, err
 }
@@ -80,7 +81,7 @@ func (q *Queries) DeleteMember(ctx context.Context, id pgtype.UUID) error {
 }
 
 const getMember = `-- name: GetMember :one
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, custom_role_id FROM member
 WHERE id = $1
 `
 
@@ -94,12 +95,13 @@ func (q *Queries) GetMember(ctx context.Context, id pgtype.UUID) (Member, error)
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.CustomRoleID,
 	)
 	return i, err
 }
 
 const getMemberByUserAndWorkspace = `-- name: GetMemberByUserAndWorkspace :one
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, custom_role_id FROM member
 WHERE user_id = $1 AND workspace_id = $2
   AND role IN ('owner', 'admin', 'member', 'guest')
 `
@@ -123,12 +125,13 @@ func (q *Queries) GetMemberByUserAndWorkspace(ctx context.Context, arg GetMember
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.CustomRoleID,
 	)
 	return i, err
 }
 
 const getMemberForUpdate = `-- name: GetMemberForUpdate :one
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member WHERE id = $1 FOR UPDATE
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, custom_role_id FROM member WHERE id = $1 FOR UPDATE
 `
 
 // Locks a member row for a role change, so concurrent changes to the same
@@ -143,6 +146,7 @@ func (q *Queries) GetMemberForUpdate(ctx context.Context, id pgtype.UUID) (Membe
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.CustomRoleID,
 	)
 	return i, err
 }
@@ -239,7 +243,7 @@ func (q *Queries) ListDepartedMemberAssetHolders(ctx context.Context) ([]ListDep
 }
 
 const listMembers = `-- name: ListMembers :many
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, custom_role_id FROM member
 WHERE workspace_id = $1
 ORDER BY created_at ASC
 `
@@ -260,6 +264,7 @@ func (q *Queries) ListMembers(ctx context.Context, workspaceID pgtype.UUID) ([]M
 			&i.Role,
 			&i.CreatedAt,
 			&i.PinnedAt,
+			&i.CustomRoleID,
 		); err != nil {
 			return nil, err
 		}
@@ -379,7 +384,7 @@ func (q *Queries) LockWorkspaceOwners(ctx context.Context, workspaceID pgtype.UU
 const updateMemberRole = `-- name: UpdateMemberRole :one
 UPDATE member SET role = $2
 WHERE id = $1
-RETURNING id, workspace_id, user_id, role, created_at, pinned_at
+RETURNING id, workspace_id, user_id, role, created_at, pinned_at, custom_role_id
 `
 
 type UpdateMemberRoleParams struct {
@@ -397,6 +402,7 @@ func (q *Queries) UpdateMemberRole(ctx context.Context, arg UpdateMemberRolePara
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.CustomRoleID,
 	)
 	return i, err
 }

@@ -18,7 +18,7 @@ vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: clipboard.copyText }));
 function renderInstructions() {
   return render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
-      <CliInstallInstructions />
+      <CliInstallInstructions wsId="11111111-1111-4111-8111-111111111111" />
     </I18nProvider>,
   );
 }
@@ -72,7 +72,7 @@ describe("CliInstallInstructions", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "Copy" })[1]!);
     expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
-      "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com",
+      "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id 11111111-1111-4111-8111-111111111111",
     );
   });
 
@@ -83,14 +83,14 @@ describe("CliInstallInstructions", () => {
     const user = userEvent.setup();
     render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
-        <CliInstallInstructions />
+        <CliInstallInstructions wsId="11111111-1111-4111-8111-111111111111" />
       </I18nProvider>,
     );
 
     await user.click(screen.getByRole("tab", { name: "Windows" }));
 
     expect(screen.getByText(WINDOWS_CMD)).toBeInTheDocument();
-    expect(screen.getByText("multica setup")).toBeInTheDocument();
+    expect(screen.getByText("multica setup --workspace-id 11111111-1111-4111-8111-111111111111")).toBeInTheDocument();
   });
 
   it("renders self-host setup command when daemon URLs are configured", () => {
@@ -102,13 +102,13 @@ describe("CliInstallInstructions", () => {
 
     render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
-        <CliInstallInstructions />
+        <CliInstallInstructions wsId="11111111-1111-4111-8111-111111111111" />
       </I18nProvider>,
     );
 
     expect(
       screen.getByText(
-        "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com",
+        "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id 11111111-1111-4111-8111-111111111111",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("multica setup")).not.toBeInTheDocument();

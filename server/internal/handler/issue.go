@@ -336,7 +336,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
-		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
+		issue, cancelledWakeups, innerErr = updateIssueAndRuns(ctx, q, current, params)
 		if innerErr != nil {
 			return innerErr
 		}
@@ -378,11 +378,9 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 	return current, nil
 }
 
-// updateIssueStoppingWakeups writes params and, when the write moves the issue
-// into a done/closed status, ends its wakeups with the same queries. Callers
-// run it inside the status write's transaction and broadcast the returned runs
-// after commit.
-func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
+// updateIssueAndRuns commits the status, wakeup cleanup and any explicitly
+// stopped runs together. Callers broadcast the returned runs after commit.
+func updateIssueAndRuns(ctx context.Context, q *db.Queries, prev db.Issue, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) && params.ParentIssueID.Valid {
 		// UpdateIssue writes nothing when the new parent was deleted after the
@@ -397,6 +395,13 @@ func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.Up
 	cancelled, err := service.StopClosedIssueWakeups(ctx, q, issue)
 	if err != nil {
 		return db.Issue{}, nil, fmt.Errorf("stop closed issue wakeups: %w", err)
+	}
+	if issue.Status == issuestatus.Cancelled && prev.Status != issue.Status {
+		stopped, err := applyIssueCancelRuns(ctx, q, issue.ID, false)
+		if err != nil {
+			return db.Issue{}, nil, err
+		}
+		cancelled = append(cancelled, stopped...)
 	}
 	return issue, cancelled, nil
 }
@@ -4228,6 +4233,7 @@ func (h *Handler) createIssueRunOutcome(
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are
 // read only through parseIssueBlockerEdit.
 type UpdateIssueRequest struct {
+	CancelRuns               string  `json:"cancel_runs,omitempty"`
 	ConfirmAudienceExpansion bool    `json:"confirm_audience_expansion"`
 	ExpectedRevision         *int64  `json:"expected_revision,omitempty"`
 	Title                    *string `json:"title"`
@@ -4462,7 +4468,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			return db.Issue{}, current, false, err
 		}
 	}
-	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
+	issue, cancelledWakeups, err := updateIssueAndRuns(ctx, qtx, current, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
 	}
@@ -4589,6 +4595,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	var req UpdateIssueRequest
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if !validateIssueCancelRuns(w, req.CancelRuns) {
 		return
 	}
 	if h.rejectOversizedHandoffNote(w, r, req.HandoffNote, userID, workspaceID) {
@@ -4836,7 +4845,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// workflow, and hand the issue off when it enters a step with a handler.
 	// A handoff assignee passes the same gate as a hand-picked one.
 	// An agent's run may only move the issue from the step it works on.
-	callerType, _ := h.resolveActor(r, userID, workspaceID)
+	callerType, callerID := h.resolveActor(r, userID, workspaceID)
 	callerRun := h.agentRunOnIssue(r, callerType, prevIssue)
 	handoff, err := h.applyIssueWorkflow(r.Context(), prevIssue, &params, req.Status != nil, touchedType || touchedID, req.EnterWorkflowStep, callerRun)
 	if err != nil {
@@ -4901,6 +4910,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// not also through its event wakeups.
 	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
 	writeCtx = withIssueProjectMove(writeCtx, r, prevIssue.ProjectID, rawFields, req.ConfirmAudienceExpansion)
+	writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.CancelRuns, callerType, callerID, callerRun)
 	var issue db.Issue
 	attachmentsChanged := false
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
@@ -4919,6 +4929,11 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		var choice *issueCancelRunsRequired
+		if errors.As(err, &choice) {
+			writeJSON(w, http.StatusConflict, map[string]any{"code": issueCancelRunsCode, "error": choice.Error(), "run_ids": choice.ids})
+			return
+		}
 		if writeAudienceError(w, err) || writeIssueBlockerError(w, err) {
 			return
 		}
@@ -5097,16 +5112,12 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// and it self-cancelled a run that reassigned the issue from inside itself.
 	// Ownership handoff no longer implies interruption; the new assignee's run,
 	// if any, is enqueued by WillEnqueueRun below and runs alongside whatever
-	// was already in flight. No status change — not even → cancelled — cancels
-	// active tasks: a user clicking "cancel" on an issue has no expectation that
-	// it stops in-flight agent runs, so that implicit coupling is gone
-	// (MUL-4465). Deleting an issue still cancels its tasks (see DeleteIssue),
-	// because the tasks' owning issue ceases to exist.
+	// was already in flight. Cancelling the issue requires a separate run choice (MUL-4465).
 	//
 	// A workflow handoff counts as a fresh assignment even when the step's
 	// handler already owns the issue: entering the step is the handler's cue
 	// to work on it, with the step's brief as the handoff note. (MUL-7420)
-	if handoff != nil && req.StopPreviousAssigneeRuns {
+	if handoff != nil && issue.Status != issuestatus.Cancelled && req.StopPreviousAssigneeRuns {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
 	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
@@ -5578,6 +5589,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if !validateIssueCancelRuns(w, req.Updates.CancelRuns) {
+		return
+	}
 	if req.DryRun {
 		r = withRequestReads(withRunRoomReadOnly(r))
 	}
@@ -5743,6 +5757,17 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	identifierOf := func(issue db.Issue) string { return prefix + "-" + strconv.Itoa(int(issue.Number)) }
 	skip := func(issueID, identifier, code, message string) {
 		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeSkipped, Code: code, Message: message})
+	}
+	skipRunChoice := func(issueID, identifier string, err error) bool {
+		var choice *issueCancelRunsRequired
+		if !errors.As(err, &choice) {
+			return false
+		}
+		results = append(results, batchIssueResult{
+			IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeSkipped,
+			Code: issueCancelRunsCode, Message: choice.Error(), RunIDs: choice.ids,
+		})
+		return true
 	}
 	// One Resolver for the whole batch — a per-issue filler would query the
 	// catalog once per custom-status row. (MUL-6243)
@@ -5942,6 +5967,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		}
 
 		writeCtx := withIssueProjectMove(r.Context(), r, prevIssue.ProjectID, rawUpdates, req.Updates.ConfirmAudienceExpansion)
+		if params.Status.String == issuestatus.Cancelled {
+			actorType, actorID := h.resolveActor(r, userID, workspaceID)
+			writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.Updates.CancelRuns, actorType, actorID, callerRun)
+		}
 		if req.DryRun {
 			if move, ok := writeCtx.Value(issueProjectMoveKey{}).(issueProjectMove); ok {
 				err := checkProjectMove(writeCtx, h.Queries, wsUUID, move.source, params.ProjectID, move.approval)
@@ -5962,6 +5991,16 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					continue
 				} else if err != nil {
 					skip(issueID, identifier, "internal_error", "failed to check the issue's waits")
+					continue
+				}
+			}
+			if params.Status.String == issuestatus.Cancelled && prevIssue.Status != issuestatus.Cancelled {
+				_, err := applyIssueCancelRuns(writeCtx, h.Queries, prevIssue.ID, true)
+				if skipRunChoice(issueID, identifier, err) {
+					continue
+				}
+				if err != nil {
+					skip(issueID, identifier, "internal_error", "failed to check active runs")
 					continue
 				}
 			}
@@ -6013,6 +6052,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
 		}
 		if err != nil {
+			if skipRunChoice(issueID, identifier, err) {
+				continue
+			}
 			if denial := audienceError(err); denial != nil {
 				skip(issueID, identifier, denial.code, denial.message)
 				continue
@@ -6137,7 +6179,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// Same single predicate as UpdateIssue — batch must not grow its own
 			// copy of the enqueue rule (the historical source of four-entry-point
 			// drift, MUL-3375). suppress_run applies batch-wide.
-			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
+			if handoff != nil && issue.Status != issuestatus.Cancelled && req.Updates.StopPreviousAssigneeRuns {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
 			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
@@ -6147,9 +6189,6 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if issueRunTriggeredAgent(runOutcome) {
 				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
 			}
-
-			// No status change — not even → cancelled — cancels active tasks here,
-			// mirroring UpdateIssue (MUL-4465). See that handler for the rationale.
 
 			if statusChanged || prevIssue.ParentIssueID != issue.ParentIssueID || prevIssue.Stage != issue.Stage {
 				changedParents = append(changedParents, issue.ParentIssueID, prevIssue.ParentIssueID)
