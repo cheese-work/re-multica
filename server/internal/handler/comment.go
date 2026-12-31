@@ -35,6 +35,7 @@ import (
 )
 
 type CommentResponse struct {
+	CodeBlockVerifications []codeBlockVerification `json:"code_block_verifications,omitempty"`
 	// Only bounded root lists need the exact key for a page cut by the caller.
 	RootCursorAt   string  `json:"root_cursor_at,omitempty"`
 	ID             string  `json:"id"`
@@ -734,10 +735,12 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	grouped := h.groupReactions(r, commentIDs)
 	groupedAtt := h.groupAttachments(r, commentIDs)
 
+	verifications := h.commentCodeVerifications(r.Context(), result.Comments)
 	resp := make([]CommentResponse, len(result.Comments))
 	for i, c := range result.Comments {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, grouped[cid], groupedAtt[cid])
+		resp[i].CodeBlockVerifications = verifications[c.ID]
 		if rootLimit > 0 {
 			resp[i].RootCursorAt = c.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
 		}
@@ -2408,20 +2411,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// entity-encode Markdown syntax characters (>, ", &, <) and corrupt the
 	// source. See issue #1303 / discussion in MUL-1119, MUL-1125.
 
-	// parent_id stores the exact comment being replied to. Thread-level behavior
-	// (for example auto-unresolving a resolved thread) resolves the root
-	// separately so storing a reply-to-reply does not destroy the direct-parent
-	// signal used by trigger decisions.
-	var rootComment *db.Comment
-	if parentID.Valid {
-		if root, err := h.Queries.GetThreadRoot(r.Context(), db.GetThreadRootParams{
-			CommentID:   parentID,
-			WorkspaceID: issue.WorkspaceID,
-		}); err == nil {
-			rootComment = &root
-		}
-	}
-
 	// Idempotency is checked after every guard above, so a replay is only
 	// served to a request that would itself be allowed to post the comment.
 	idem, ok := commentIdempotencyFromRequest(w, r, issue, parentID, req.Type, authorType, authorID)
@@ -2437,7 +2426,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// affects run coalescing, so infer only for posts without an agent route.
 	if canInferParent && !parentID.Valid && req.Type == "comment" && req.Question == nil &&
 		(isNoteComment(req.Content) || (issue.AssigneeType.String != "squad" && !hasAgentOrSquadMention(util.ParseMentions(req.Content)))) {
-		rootComment = h.defaultReportParent(r.Context(), issue, req.Content)
+		rootComment := h.defaultReportParent(r.Context(), issue, req.Content)
 		if rootComment != nil {
 			parentID = rootComment.ID
 		}
@@ -2586,6 +2575,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment := created.Comment()
+	h.autoVerifyComment(r, comment)
 	if commentSaved != nil {
 		commentSaved(r.Context(), comment)
 	}
@@ -2593,6 +2583,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// Fetch linked attachments so the response includes them.
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
+	resp.CodeBlockVerifications = h.commentCodeVerifications(r.Context(), []db.Comment{comment})[comment.ID]
 	h.decorateCommentReplyAction(r, uuidToString(issue.WorkspaceID), &resp)
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
@@ -2613,8 +2604,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
 	// so the reply is visible regardless of the unresolve outcome. Shared with
 	// the agent task path (TaskService.createAgentComment) — both reply paths
-	// must keep the resolved root in sync.
-	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
+	// must keep the thread in sync.
+	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), comment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
 
 	originatorUserID := h.invokeOriginatorFromRequest(r, authorType, authorID)
 	// The comment is already saved; a blocked mention must not fail the whole
@@ -4524,6 +4515,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	if commentSaved != nil {
 		commentSaved(r.Context(), comment)
 	}
+	if oldContent != comment.Content {
+		h.autoVerifyComment(r, comment)
+	}
 	retriggerEditedComment := func() []CommentTriggerOutcome {
 		if oldContent == comment.Content {
 			return nil
@@ -4547,6 +4541,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, grouped[cid], groupedAtt[cid])
+	resp.CodeBlockVerifications = h.commentCodeVerifications(r.Context(), []db.Comment{comment})[comment.ID]
 	h.decorateCommentReplyAction(r, workspaceID, &resp)
 	resp.IssueRevision = issueRevision
 	slog.Info("comment updated", append(logger.RequestAttrs(r), "comment_id", commentId)...)
@@ -4968,6 +4963,9 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		return out, err
 	}
 	if err := qtx.DeleteCommentDeliveryObligationsForComment(ctx, target.ID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteCommentCodeVerifications(ctx, target.ID); err != nil {
 		return out, err
 	}
 	// Keep receipt admission locked through deletion so a concurrent retry

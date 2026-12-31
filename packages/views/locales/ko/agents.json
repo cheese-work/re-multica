@@ -1191,6 +1191,9 @@
     "unrecorded_other": "사용 기록 없음 {{count}}개"
   },
   "run_timeline": {
+    "spill_disk": "{{from}}의 디스크 공간 부족으로 실행을 {{to}}로 옮겼습니다.",
+    "spill_memory": "{{from}}의 메모리 부족으로 실행을 {{to}}로 옮겼습니다.",
+    "capacity_spill": "{{from}}에 빈 슬롯이 없어 실행을 {{to}}(으)로 옮겼습니다.",
     "link": "타임라인 보기",
     "open_issue": "{{issue}} 열기",
     "this_run": "이 실행",
@@ -1264,6 +1267,8 @@
     "ready": "준비됨",
     "blocked": {
       "cache_held": "프롬프트 캐시 손실로 보류됨",
+      "provider_saver": "공급자 절약 모드",
+      "provider_stop": "공급자 중지됨",
       "provider_held": "공급자 일시 중지",
       "offline": "오프라인",
       "paused": "일시 중지됨",
@@ -1280,6 +1285,8 @@
     "last_move_logged": "{{from}}에서 {{to}}(으)로 이동했을 것입니다.",
     "reason": {
       "cache_held": "{{from}}의 프롬프트 캐시가 손실되었습니다.",
+      "provider_saver": "{{from}} · 공급자 절약 모드",
+      "provider_stop": "{{from}} · 공급자 중지됨",
       "provider_held": "{{from}}의 데몬이 공급자를 일시 중지했습니다.",
       "offline": "{{from}} 런타임이 오프라인이었습니다.",
       "paused": "{{from}} 런타임이 일시 중지되어 있었습니다.",

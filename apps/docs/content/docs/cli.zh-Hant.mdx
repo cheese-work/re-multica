@@ -69,6 +69,8 @@ multica auth status
 multica daemon status
 ```
 
+使用 `multica login` 或 `multica setup` 透過瀏覽器登入時（包括使用 `--remote` 時），只會為一個工作區建立權杖。如果你加入了多個工作區，請加上 `--workspace-id <UUID>`。如果還沒有工作區，請先在瀏覽器中建立一個。`--token` 會保留所提供權杖的權限。
+
 如果只需要重新登入，不想覆蓋其他配置，執行 `multica login`。
 
 在沒有瀏覽器的機器上（例如 SSH 工作階段、容器或雲端主機），加上 `--remote`（`multica setup` 同樣支援）：
@@ -196,7 +198,7 @@ multica issue question ask MUL-123 --file questions.json --content-file why.md -
 
 這五個 flag 分別對應 `--file` 中的 `details.change_summary`、`details.weak_point`、`details.permission_need`、`details.permission_risk` 和 `details.without_permission`。flag 會覆寫對應的 JSON 欄位。缺少必填內容時，伺服器會回傳 HTTP 422，並列出缺少的內容。
 
-同一專案、同一父任務下已有標題相同（不區分大小寫，忽略多餘空格）且未關閉的任務時，`issue create` 會拒絕建立並給出那個任務。確實要再建一個，加 `--allow-duplicate`；要把一個任務標為另一個的重複，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
+同一專案、同一父任務下已有標題相同（不區分大小寫，忽略多餘空格）且未關閉的任務時，`issue create` 會拒絕建立並給出那個任務。確實要再建一個，加 `--allow-duplicate`；要把一個任務標為另一個的重複，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。 取消仍有活躍或排隊執行的任務時，請傳入 `--cancel-runs stop` 或 `--cancel-runs keep`。拒絕訊息會列出受影響的執行 ID。
 
 一個任務要依次提交多個 PR 時，用 `issue create --title "..." --pr-auto-complete off` 或 `issue update <id> --pr-auto-complete off`，讓這個任務在 PR 合併後保持原狀態。用 `--pr-auto-complete on` 恢復工作區規則，從下一次 PR 事件起生效。`issue pull-requests <id>` 會顯示任務開關、工作區開關、目標狀態和判斷結果，沒有關聯 PR 時也會顯示。如果 PR 無法關聯到工作區的任務，會多一行 `Auto-link` 說明原因：既沒有連接 [GitHub 整合](/github-integration)，也沒有連接[自託管 Git 程式碼託管](/vcs-integration)，或者工作區設定裡關閉了自動關聯。支援該欄位的伺服器會在建立交易內儲存開關；舊伺服器會補呼叫一次 PUT，失敗時 CLI 會提供已建立的任務 ID 和重試用的 update 命令，請勿重複建立。
 
@@ -523,7 +525,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | 檢視或更新當前使用者資料 |
 | `auth`、`login`、`setup` | 登入、檢視認證狀態和初始化連線 |
 | `config` | 檢視或修改當前 CLI profile 的本地配置 |
-| `github rate-limit` | 顯示目前工作區的 GitHub App 配額和主要 API 呼叫者。指令碼可使用 `--output json`。 |
+| `github rate-limit` | 顯示目前工作區的 GitHub App 的 REST 與 GraphQL 配額和主要 API 呼叫者。指令碼可使用 `--output json`。 |
 | `api` | 呼叫你已有權限存取的任何 API 端點 |
 | `update`、`version` | 更新 CLI 或檢視版本 |
 
@@ -743,7 +745,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 檢視認證狀態；`logout` 只刪除本地儲存的令牌，不弔銷服務端令牌 | |
 | `user` | `profile get/update` | 檢視或更新當前使用者資料 | |
-| `login` | — | 瀏覽器登入並自動配置全部工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入） |
+| `login` | — | 透過瀏覽器登入一個工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入） |
 | `setup` | `cloud`（預設）、`self-host` | 儲存服務地址、完成登入並啟動守護程序 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下載附件或在對話回覆中附加本機檔案 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 檢視或修改當前 profile 的本地配置 | 優先順序：命令列 flag > 環境變數 > `config.json` > 內建預設；設為空串可清除 |

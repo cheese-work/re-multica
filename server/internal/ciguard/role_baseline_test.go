@@ -134,12 +134,22 @@ var roleDataLines = map[string]string{
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// Storage and workspace cleanup carry role data without deciding access.
+	// Exempt only the exact SQL lines so authorization checks stay guarded.
+	"server/migrations/990115_workspace_custom_role.up.sql": `CREATE TABLE IF NOT EXISTS workspace_custom_role (
+ALTER TABLE member ADD COLUMN IF NOT EXISTS custom_role_id UUID;`,
+	"server/migrations/990115_workspace_custom_role.down.sql": `ALTER TABLE member DROP COLUMN IF EXISTS custom_role_id;
+DROP TABLE IF EXISTS workspace_custom_role;`,
+	"server/pkg/db/queries/workspace_delete.sql": `deleted_custom_roles AS (
+DELETE FROM workspace_custom_role WHERE workspace_id = $1`,
+	"server/internal/testutil/workspaces.go": `deleted_workspace_custom_role AS (DELETE FROM workspace_custom_role WHERE workspace_id IN (SELECT id FROM doomed)),`,
 	// The transcript target query returns membership data. These call sites
 	// pass it into taskRunAccessForRole, whose decisions use capability.Can.
 	"server/pkg/db/queries/task_message.sql": `SELECT jsonb_object_agg(m.user_id::text, m.role)
 ) END)::jsonb AS transcript_member_roles`,
-	"server/internal/handler/daemon.go":        `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
-	"server/internal/handler/agent.go":         `taskRunAccessForRole(member.Role).projectRuns(resp)`,
+	"server/internal/handler/daemon.go": `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
+	"server/internal/handler/agent.go": `taskRunAccessForRole(member.Role).projectRuns(resp)
+if actsAsAgent(r, actorType) || alwaysRedact || !canViewAgentSecrets(agent, userID, member.Role) {`,
 	"server/internal/handler/plugin_action.go": `access = taskRunAccessForRole(actor.Member.Role)`,
 	"server/internal/handler/task_run_projection.go": `func taskRunAccessForRole(role string) taskRunAccess {
 return taskRunAccessForRole(member.Role)
@@ -154,10 +164,15 @@ access := taskRunAccessForRole(role)`,
 	// snapshot. The bound sets come from Go's policy, including after demotion.
 	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
 AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
-AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))
+WHERE m.user_id = sqlc.arg(user_id) AND m.role = ANY(sqlc.arg(workspace_grants)::text[])
+AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);`,
 	// This is the inbox recipient discriminator, which is separate from its grants.
-	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
-	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
+	"server/internal/handler/inbox.go":                         `return "member"`,
+	"server/migrations/990111_account_security_inbox.up.sql":   `CHECK ((recipient_type IN ('member', 'agent') AND type <> 'account_security') OR (recipient_type = 'account_security' AND type = 'account_security')) NOT VALID;`,
+	"server/migrations/990111_account_security_inbox.down.sql": `ADD CONSTRAINT inbox_item_recipient_type_check CHECK (recipient_type IN ('member', 'agent')) NOT VALID;`,
+	"server/cmd/server/read_volume_inbox.go":                   `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go":              `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 	// These projections format built-in permission facts and the server's reveal decision for display.
@@ -181,7 +196,8 @@ canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?
 <RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
 <RolePermissions facts={roleFacts[role]} />
 <RolePermissions facts={roleFacts[shareLinkRole]} />`,
-	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),`,
+	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),
+return canViewAgentSecrets(agent, uuidToString(member.UserID), member.Role)`,
 }
 
 // Anthropic's message field is input to protocol validation, independent of workspace authorization.
@@ -386,23 +402,38 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 		mintURL = "/access_tokens"
 	)
 	allow := map[site]policy{
-		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:       {purpose: "Daemon credential boundary"},
-		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}: {purpose: "Plugin installation credential boundary"},
-		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
+		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:                                     {purpose: "Daemon credential boundary"},
+		{router, "NewRouterWithOptions", "AdmitDaemonGitHubRepoRead"}:                                      {purpose: "Daemon GitHub quota admission boundary"},
+		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "handleDaemonGitHubRepoToken"}: {purpose: "Daemon credential boundary"},
+		{handler + "github_user_identity.go", "AdmitDaemonGitHubRepoRead", "handleDaemonGitHubRepoToken"}:  {purpose: "Admission-only path with a fixed read quota bucket"},
+		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}:                               {purpose: "Plugin installation credential boundary"},
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
 			purpose: "Managed Bot write grant for a live task and its workspace-approved repositories",
 			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
 		},
-		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issuePackageRunToken"}: {
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issuePackageRunToken"}: {
 			purpose: "Package-run dispatch with a resolved workspace caller",
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
 		},
 		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
-		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
-			purpose: "Read the configured workspace-approved policy for an authorized running task",
-			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "workspaceAppScopePolicy"}: {
+			purpose: "Read app scope for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope"},
 		},
-		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
-			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+		{handler + "release_candidate.go", "releaseCandidateRepos", "workspaceAppScopePolicy"}: {
+			purpose: "Resolve app scope for release candidate enforcement in the issue workspace",
+			checks:  []string{"GetWorkspace", "githubFeaturesEnabled"},
+		},
+		{handler + "app_scope_policy.go", "workspaceAppScopePolicy", "readRepositoryJSON"}: {
+			purpose: "Read the configured policy from the workspace-approved repository",
+			checks:  []string{"parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "repository_checkout.go", "RepositoryCheckout", "readRepositoryJSON"}: {
+			purpose: "Read-only check for one visible project resource listed in this member's workspace",
+			checks:  []string{"loadProjectForResource", "canProposeWorkspaceRepo", "GetProjectResourceInWorkspace", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readRepositoryJSON", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on one approved repository through a linked workspace installation",
 			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
 		},
 		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {

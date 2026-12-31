@@ -1237,6 +1237,9 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "run_timeline": {
+    "spill_disk": "Faltaba espacio en disco en {{from}}. La ejecución se trasladó a {{to}}.",
+    "spill_memory": "Faltaba memoria en {{from}}. La ejecución se trasladó a {{to}}.",
+    "capacity_spill": "{{from}} no tenía capacidad. La ejecución se trasladó a {{to}}.",
     "link": "Ver cronología",
     "open_issue": "Abrir {{issue}}",
     "this_run": "Esta ejecución",
@@ -1312,6 +1315,8 @@
     "ready": "Listo",
     "blocked": {
       "cache_held": "En pausa por la caché",
+      "provider_saver": "Proveedor en modo de ahorro",
+      "provider_stop": "Proveedor detenido",
       "provider_held": "Proveedor en espera",
       "offline": "Desconectado",
       "paused": "En pausa",
@@ -1328,6 +1333,8 @@
     "last_move_logged": "Habría pasado de {{from}} a {{to}}.",
     "reason": {
       "cache_held": "{{from}} perdió la caché de prompts.",
+      "provider_saver": "{{from}} · Proveedor en modo de ahorro",
+      "provider_stop": "{{from}} · Proveedor detenido",
       "provider_held": "El daemon de {{from}} detuvo temporalmente al proveedor.",
       "offline": "{{from}} estaba desconectado.",
       "paused": "{{from}} estaba en pausa.",

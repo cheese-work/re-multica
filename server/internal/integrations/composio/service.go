@@ -621,6 +621,14 @@ func RedirectURL(frontendURL string, result CallbackResult, success bool, reason
 		if err != nil {
 			q = url.Values{}
 		}
+		// A retry can start before the page has removed the previous result.
+		for _, key := range []string{"app_connected", "app_connect_error", "app_connect_error_reason", "connected"} {
+			q.Del(key)
+		}
+		if q.Get("error") == "composio_connect_failed" {
+			q.Del("error")
+			q.Del("reason")
+		}
 		if success {
 			q.Set("app_connected", result.ToolkitSlug)
 		} else {

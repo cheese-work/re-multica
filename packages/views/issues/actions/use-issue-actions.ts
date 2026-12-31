@@ -2,7 +2,7 @@
 
 import { subIssueCreateDefaults } from "@multica/core/issues";
 import { useCallback } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { CancelledError, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Issue, UpdateIssueRequest } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
@@ -152,7 +152,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
             { id: issueId, ...updates },
             {
               onSuccess: (updated) => options?.onSuccess?.(updated),
-              onError: (err) => options?.onError?.(err),
+              onError: (err) => { if (!(err instanceof CancelledError)) options?.onError?.(err); },
               onSettled: () => options?.onSettled?.(),
             },
           )
@@ -170,6 +170,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
               }
             },
             (err: unknown) => {
+              if (err instanceof CancelledError) return;
               toast.error(
                 errorCode(err) === "revision_conflict"
                   ? t(($) => $.revision.conflict)

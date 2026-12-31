@@ -455,6 +455,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
 
   return useMemo(() => {
     if (!isQueued) return t(($) => $.inline_run.queued);
+    if (task.provider_wait_reason) return task.provider_wait_reason;
     const agent = agents?.find((a) => a.id === task.agent_id);
     const runtime = agent ? (runtimes?.find((r) => r.id === agent.runtime_id) ?? null) : null;
     const presence =

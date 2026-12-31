@@ -35,7 +35,7 @@ export function useAppConnectReturn({ tab }: { tab?: string } = {}) {
   const params = navigation.searchParams;
   const connected = params.get("app_connected") ?? params.get("connected");
   const failed = params.get("app_connect_error") ?? (params.get("error") === CONNECT_FAILED ? CONNECT_FAILED : null);
-  const locked = (params.get("app_connect_error_reason") ?? params.get("reason")) === FEATURE_LOCKED_CODE;
+  const reason = params.get("app_connect_error_reason") ?? params.get("reason");
   const consumed = useRef<string | null>(null);
 
   useEffect(() => {
@@ -45,9 +45,13 @@ export function useAppConnectReturn({ tab }: { tab?: string } = {}) {
     if (connected) {
       toast.success(t(($) => $.connected_apps.toast_connected));
       void qc.invalidateQueries({ queryKey: connectedAppsKeys.all(wsId) });
-    } else if (locked) {
+    } else if (reason === FEATURE_LOCKED_CODE) {
       toast.error(tBilling(($) => $.paid_feature.locked_error));
       void qc.invalidateQueries({ queryKey: workspaceFeatureKeys.all(wsId) });
+    } else if (reason === "connector_key_rejected") {
+      toast.error(t(($) => $.connected_apps.connector_key_rejected));
+    } else if (reason === "connector_read_failed") {
+      toast.error(t(($) => $.connected_apps.connector_read_failed));
     } else {
       toast.error(t(($) => $.connected_apps.toast_connect_failed));
     }

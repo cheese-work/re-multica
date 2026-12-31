@@ -111,7 +111,7 @@ For a self-hosted instance, use `multica setup self-host`. For a remote service,
 multica setup self-host --server-url https://api.example.com --app-url https://app.example.com
 ```
 
-`setup` saves the addresses, opens a browser for the user to approve sign-in, discovers workspaces, and starts the daemon. Over SSH, add `--remote` to the setup command. Have the user open the printed URL on a device that can reach the web app and paste the one-time code into the original terminal.
+`setup` saves the addresses, opens a browser for the user to approve sign-in, selects one workspace (add `--workspace-id <UUID>` if you have several), and starts the daemon. Over SSH, add `--remote` to the setup command. Have the user open the printed URL on a device that can reach the web app and paste the one-time code into the original terminal.
 
 If the profile already points to the right server and web app, `multica login` or `multica login --remote` signs in again without running setup. To use a [personal access token](https://multica.ai/docs/auth-tokens#personal-access-tokens), have the user run `multica login --token` and enter it at the prompt.
 

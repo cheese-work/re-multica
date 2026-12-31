@@ -1,5 +1,6 @@
 {
   "sandbox": {
+    "blocked": "샌드박스 필요 · 실행 차단됨",
     "daemon_sandbox": "샌드박스",
     "daemon_maintenance": "샌드박스 외부 · SysAdminus",
     "unknown_recovery": "최근 보고가 없습니다. 데몬 버전과 샌드박스 설정을 확인하세요.",

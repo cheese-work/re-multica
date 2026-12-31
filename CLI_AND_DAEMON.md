@@ -96,7 +96,7 @@ multica daemon start
 # 3. Done — agents in your watched workspaces can now execute tasks on your machine
 ```
 
-`multica login` automatically discovers all workspaces you belong to and adds them to the daemon watch list.
+Browser sign-in with `multica login` or `multica setup` (including `--remote`) creates a token for one workspace. If you belong to several, add `--workspace-id <UUID>`. If you have none, create one in the browser first. `--token` keeps the access of the supplied token.
 
 ## Authentication
 
@@ -106,7 +106,7 @@ multica daemon start
 multica login
 ```
 
-For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication, creates a 90-day personal access token, and discovers your workspaces.
+For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication and creates a 90-day personal access token for your selected workspace.
 
 ### Remote Login (no browser on this machine)
 
@@ -421,6 +421,8 @@ start = "pnpm dev --port $MULTICA_PORT"
 # stop = "docker compose down"                      # runs before the process group is signalled
 ttl = "24h"                                         # 1m to 7d, default 24h
 ```
+
+A daemon using the shipped run sandbox refuses declared environment starts and restarts, including starts from the issue sidebar. Stopping an existing declared environment signals its process without running its repository stop command. These daemons also refuse on-demand CLI app activation. The same restriction can be enabled for another run sandbox with `MULTICA_DAEMON_BLOCK_HOST_COMMANDS=true`.
 
 Each environment gets ten ports, `MULTICA_PORT` through `MULTICA_PORT+9`. Parallel runs therefore never collide. `start` runs with `/bin/sh -c` from the directory that holds `.multica/`, with the caller's `PATH`. The daemon's `MULTICA_*` credentials are not passed to it. Output goes to a log under `<workspaces root>/.environments/v1/`, and `multica env start` prints its path. The full log file stays on the machine; the daemon can send portions of it to the server for the sidebar, as described below.
 

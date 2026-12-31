@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { paths } from "@multica/core/paths";
 import { clearClientSessionData } from "@multica/core/platform";
-import { CliRemoteAuthorizePage } from "@multica/views/auth";
+import { CliEnrollment, CliRemoteAuthorizePage } from "@multica/views/auth";
 import { Loader2 } from "@multica/ui/icons";
 
 // Opened from the URL `multica login --remote` prints (MUL-11130).
@@ -34,6 +34,15 @@ function CliAuthorizeRouteContent() {
       <div className="flex h-full items-center justify-center bg-background">
         <Loader2 className="size-6 animate-spin text-muted-foreground motion-reduce:animate-none" />
       </div>
+    );
+  }
+
+  const requestId = searchParams.get("request_id");
+  if (requestId !== null) {
+    const workspaceId = searchParams.get("workspace_id") ?? "";
+    return (
+      <CliEnrollment key={returnPath + user.id}
+        requestId={requestId} workspaceId={workspaceId} userId={user.id} />
     );
   }
 

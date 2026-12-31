@@ -137,6 +137,7 @@ vi.mock("@multica/core/paths", () => ({
   },
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
+    settings: () => "/acme/settings",
     issues: () => "/acme/issues",
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
@@ -242,6 +243,7 @@ const push = vi.fn();
 let searchParams = new URLSearchParams();
 
 vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children }: React.PropsWithChildren<{ href: string }>) => <a href={href}>{children}</a>,
   useNavigation: () => ({ searchParams, replace, push }),
   useOptionalNavigation: () => ({ searchParams, replace, push, getShareableUrl: (href: string) => href }),
   resolveClickIntent: () => "push",
@@ -494,6 +496,21 @@ describe("InboxPage", () => {
 
     expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-9");
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("offers account security settings from a private account notice", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=security");
+    listData.active = [item({
+      id: "security", issue_id: null, type: "account_security",
+      title: "Recovery code used", body: "Recovery codes remaining: 3.",
+    })];
+    render(<InboxPage />);
+    expect(screen.getByText("Recovery codes remaining: 3.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
+      "href", "/acme/settings?tab=profile&section=two-step-verification",
+    );
   });
 
   it("opens a notification the Work panel offered despite a type filter", () => {

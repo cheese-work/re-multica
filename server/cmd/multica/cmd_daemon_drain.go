@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 // rollingDrainEnv opts a managed install into the rolling drain: the generated
@@ -54,7 +55,7 @@ func runDaemonDrain(cmd *cobra.Command, _ []string) error {
 	port := resolveHealthPort(profile)
 	deadline := time.Now().Add(wait)
 	for {
-		res, code, err := requestDaemonDrain(method, port, id)
+		res, code, err := requestDaemonDrain(profile, method, port, id)
 		if err != nil {
 			return fmt.Errorf("daemon %s is not reachable: %w", describeProfile(profile), err)
 		}
@@ -73,7 +74,7 @@ func runDaemonDrain(cmd *cobra.Command, _ []string) error {
 	}
 }
 
-func requestDaemonDrain(method string, port int, id string) (daemon.DrainResult, int, error) {
+func requestDaemonDrain(profile, method string, port int, id string) (daemon.DrainResult, int, error) {
 	var res daemon.DrainResult
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -82,7 +83,11 @@ func requestDaemonDrain(method string, port int, id string) (daemon.DrainResult,
 		return res, 0, err
 	}
 	req.Header.Set("X-Multica-Drain-ID", id)
-	resp, err := http.DefaultClient.Do(req)
+	if err := authorizeDaemonControl(req, profile); err != nil {
+		return res, 0, err
+	}
+	client := controlauth.Client()
+	resp, err := client.Do(req)
 	if err != nil {
 		return res, 0, err
 	}
