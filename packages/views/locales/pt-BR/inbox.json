@@ -86,6 +86,7 @@
     "open_questions_other": "{{count}} perguntas sem resposta"
   },
   "detail": {
+    "open_security_settings": "Abrir configurações de segurança",
     "select_prompt": "Selecione uma notificação para ver os detalhes",
     "restore": "Mover de volta para a caixa de entrada",
     "more_actions": "Mais ações da notificação",
@@ -106,6 +107,9 @@
     "open_doc": "Abrir documento"
   },
   "types": {
+    "account_security": "Segurança da conta",
+    "stuck_work_digest": "Trabalho parado do dia",
+    "scheduled_autopilot_failed": "O piloto automático agendado falhou duas vezes",
     "read_volume_alert": "Volume de leitura incomum",
     "issue_assigned": "Atribuída",
     "issue_subscribed": "Inscrito",
@@ -133,6 +137,7 @@
     "autopilot_quota_exceeded": "Limite de execuções de automação atingido",
     "app_tool_calls_quota_exceeded": "Limite de chamadas de apps atingido",
     "agent_cache_alarm": "Cache de prompt perdido",
+    "config_approval_requested": "Aprovação de alteração na configuração solicitada",
     "managed_github_revocation_failed": "Falha ao revogar a credencial do GitHub",
     "app_action_requested": "Precisa da sua confirmação",
     "agent_question": "Aguarda sua resposta",

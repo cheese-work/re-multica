@@ -7,7 +7,7 @@
 - **Reproduce:** Give an agent two runtimes on different providers and fail one run on the first with a quota error. Without the patch the agent stays. `TestRuntimeFallbackMovesOffAnExhaustedProvider` covers the move.
 - **Retire when:** Upstream moves waiting work to another provider on quota or rate-limit failures and returns it when the provider answers again.
 - **Rollback:** Unset `runtime_fallback_enabled` to record moves without applying them, or revert the PR; it has no migration.
-- **Upstream checked:** 62f5ebd493922ad107841ee5450c149d7f3d009a 2026-12-26; nearest: https://github.com/multica-ai/multica/pull/8579; lacks: it is open and unmerged, so upstream main has no quota or rate-limit trigger.
+- **Upstream checked:** 264c011402a2d007537af498402fdd416c86d8a8 2026-12-31; nearest: https://github.com/multica-ai/multica/issues/10054; lacks: manager inbox notices for eligible queues, repeated cancellations and missing reviews.
 
 ## Daemon provider holds
 
@@ -35,3 +35,36 @@ A provider with its own turn probe continues probing when fallback has emptied
 its queue, so recovery can clear the hold. For providers tested by queued tasks,
 a due probe stops blocking the server's fallback planner; the existing stable
 interval still gates return, and the daemon admits only one probe task.
+
+## Human provider limits
+
+Submit a full replacement through the workspace settings approval flow.
+For example, with a future RFC3339 deadline, use this settings value.
+
+```json
+{"provider_limits":{"enabled":true,"claude":{"mode":"saver","reason":"Reserve capacity for reviews","until":"2030-01-01T00:00:00Z"}}}
+```
+
+Keys are runtime providers (`claude` and `codex`). Omitted providers,
+`normal` and expired entries are unrestricted. Both limited modes prefer
+an unrestricted runtime from the saved order when fallback is enabled.
+With no alternative, `saver` admits urgent and high priority, direct human
+requests and assigned agent reviews. `stop` parks all new starts.
+Running work continues. A later poll admits queued work after expiry.
+Approve `{"provider_limits":{"enabled":false}}` to clear both limits.
+Replay `TestProviderLimitMove`, `TestProviderLimitRace` and
+`TestProviderLimitMixed` against a migrated test database.
+
+## Manager inbox watchdog (RC-1423)
+
+After the 30-second fallback pass, notify workspace managers when an agent has
+eligible work but no start for ten minutes, three cancellations within thirty
+minutes without an intervening completion, or a review has no run for ten
+minutes. The check also runs when automatic moves are disabled. It never
+dispatches a recovery run. The stopped-issue check still owns stalled work
+in progress and decisions. Both checks use the same effective-wait evaluation.
+
+Replay the redacted 30 December incident with `TestRuntimeWatchdogReplay`.
+Revert the watchdog PR to stop new notices. Existing inbox history remains.
+Retire this addition when upstream reports all three conditions to managers
+and suppresses repeated alerts and intentional holds.

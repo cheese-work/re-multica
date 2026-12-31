@@ -209,7 +209,8 @@ func init() {
 		cmd.Flags().String("project", "", "Project id, title or unique prefix for project-scoped docs")
 	}
 	docCmd.AddCommand(docListCmd, docSearchCmd, docGetCmd, docCreateCmd, docUpdateCmd, docEditCmd, docMoveCmd,
-		docHistoryCmd, docRestoreCmd, docCommentCmd, docFolderCmd)
+		docHistoryCmd, docRestoreCmd, docCommentCmd, docFolderCmd, docReorderCmd)
+	docReorderCmd.Flags().Bool("folders", false, "Order folders instead of docs")
 	docFolderCmd.AddCommand(docFolderListCmd, docFolderCreateCmd, docFolderUpdateCmd, docFolderMoveCmd)
 	docCommentCmd.AddCommand(docCommentListCmd, docCommentAddCmd)
 	docCommentAddCmd.Flags().String("parent", "", "Comment id in the discussion to reply in (required)")
@@ -351,34 +352,50 @@ func docWriteError(action string, base int64, err error) error {
 	return fmt.Errorf("%s: %w", action, err)
 }
 
-func docFolderPaths(folders []map[string]any) map[string]string {
-	byID := make(map[string]map[string]any, len(folders))
-	for _, f := range folders {
-		byID[strVal(f, "id")] = f
+// Server positions are local to siblings. Group before walking so a child's
+// position never competes with its parent or with items in another folder.
+func (tree docTree) tableRows(foldersOnly bool) [][]string {
+	folders, docs := make(map[string][]map[string]any), make(map[string][]map[string]any)
+	for _, f := range tree.Folders {
+		parent := strVal(f, "parent_id")
+		folders[parent] = append(folders[parent], f)
 	}
-	paths := make(map[string]string, len(folders))
-	var pathOf func(id string, depth int) string
-	pathOf = func(id string, depth int) string {
-		if p, ok := paths[id]; ok {
-			return p
+	if !foldersOnly {
+		for _, d := range tree.Docs {
+			parent := strVal(d, "folder_id")
+			docs[parent] = append(docs[parent], d)
 		}
-		f, ok := byID[id]
-		if !ok || depth > len(folders) {
-			return ""
-		}
-		p := strVal(f, "title")
-		if parent := strVal(f, "parent_id"); parent != "" {
-			if pp := pathOf(parent, depth+1); pp != "" {
-				p = pp + "/" + p
-			}
-		}
-		paths[id] = p
-		return p
 	}
-	for id := range byID {
-		pathOf(id, 0)
+	var rows [][]string
+	add := func(item map[string]any, kind, path string) {
+		id, vis := strVal(item, "id"), strVal(item, "visibility")
+		if vis == "" {
+			vis = "workspace"
+		}
+		updated := strVal(item, "updated_at")
+		if len(updated) > 10 {
+			updated = updated[:10]
+		}
+		if foldersOnly {
+			rows = append(rows, []string{id, vis, path, updated})
+		} else {
+			rows = append(rows, []string{id, vis, kind, path, strVal(item, "revision"), updated})
+		}
 	}
-	return paths
+	var walk func(string, string)
+	walk = func(parent, prefix string) {
+		for _, f := range folders[parent] {
+			path := prefix + strVal(f, "title") + "/"
+			add(f, "folder", path)
+			walk(strVal(f, "id"), path)
+		}
+		for _, d := range docs[parent] {
+			add(d, "doc", prefix+strVal(d, "title"))
+		}
+	}
+	walk("", "")
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i][1] > rows[j][1] })
+	return rows
 }
 
 func printDocSummary(doc map[string]any, output string) error {
@@ -418,36 +435,7 @@ func runDocList(cmd *cobra.Command, _ []string) error {
 		return cli.PrintJSON(os.Stdout, tree)
 	}
 
-	paths := docFolderPaths(tree.Folders)
-	rows := make([][]string, 0, len(tree.Folders)+len(tree.Docs))
-	for _, f := range tree.Folders {
-		vis := strVal(f, "visibility")
-		if vis == "" {
-			vis = "workspace"
-		}
-		rows = append(rows, []string{strVal(f, "id"), vis, "folder", paths[strVal(f, "id")] + "/", "", ""})
-	}
-	for _, d := range tree.Docs {
-		vis := strVal(d, "visibility")
-		if vis == "" {
-			vis = "workspace"
-		}
-		path := strVal(d, "title")
-		if folder := paths[strVal(d, "folder_id")]; folder != "" {
-			path = folder + "/" + path
-		}
-		updated := strVal(d, "updated_at")
-		if len(updated) >= 10 {
-			updated = updated[:10]
-		}
-		rows = append(rows, []string{strVal(d, "id"), vis, "doc", path, strVal(d, "revision"), updated})
-	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i][1] != rows[j][1] {
-			return rows[i][1] > rows[j][1] // workspace before private
-		}
-		return rows[i][3] < rows[j][3]
-	})
+	rows := tree.tableRows(false)
 	cli.PrintTable(os.Stdout, []string{"ID", "VISIBILITY", "TYPE", "PATH", "REVISION", "UPDATED"}, rows)
 	return nil
 }
@@ -507,6 +495,51 @@ func runDocSearch(cmd *cobra.Command, args []string) error {
 		rows = append(rows, []string{strVal(doc, "id"), vis, strVal(doc, "title"), updated, match})
 	}
 	cli.PrintTable(os.Stdout, []string{"ID", "VISIBILITY", "TITLE", "UPDATED", "MATCH"}, rows)
+	return nil
+}
+
+var docReorderCmd = &cobra.Command{
+	Use:   "reorder <id> [id...]",
+	Short: "Put sibling docs or folders first in the given order",
+	Long:  "List full IDs from doc list in the desired order. The items must share a parent and scope. Omitted siblings follow in their current order. Use move to change parents.",
+	Args:  cobra.RangeArgs(1, 2000),
+	RunE:  runDocReorder,
+}
+
+func runDocReorder(cmd *cobra.Command, ids []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	tree, err := fetchDocTree(ctx, client, "all")
+	if err != nil {
+		return err
+	}
+	kind, parentKey, items := "doc", "folder_id", tree.Docs
+	if folders, _ := cmd.Flags().GetBool("folders"); folders {
+		kind, parentKey, items = "folder", "parent_id", tree.Folders
+	}
+	byID := make(map[string]map[string]any, len(items))
+	for _, item := range items {
+		byID[strVal(item, "id")] = item
+	}
+	first := byID[ids[0]]
+	for _, id := range ids {
+		item := byID[id]
+		if item == nil {
+			return fmt.Errorf("expected distinct visible %s IDs from doc list: %q", kind, id)
+		}
+		delete(byID, id)
+		if item[parentKey] != first[parentKey] || item["visibility"] != first["visibility"] || item["project_id"] != first["project_id"] {
+			return fmt.Errorf("reorder requires siblings in the same folder and scope")
+		}
+	}
+	body := map[string]any{"kind": kind, "ordered_ids": ids, "parent_id": first[parentKey], "visibility": first["visibility"], "project_id": first["project_id"], "siblings_only": true}
+	if err := client.PostJSON(ctx, "/api/docs/reorder", body, nil); err != nil {
+		return fmt.Errorf("reorder %s list: %w", kind, err)
+	}
 	return nil
 }
 
@@ -985,26 +1018,7 @@ func runDocFolderList(cmd *cobra.Command, _ []string) error {
 		return cli.PrintJSON(os.Stdout, folders)
 	}
 
-	paths := docFolderPaths(folders)
-	rows := make([][]string, 0, len(folders))
-	for _, f := range folders {
-		id := strVal(f, "id")
-		vis := strVal(f, "visibility")
-		if vis == "" {
-			vis = "workspace"
-		}
-		updated := strVal(f, "updated_at")
-		if len(updated) >= 10 {
-			updated = updated[:10]
-		}
-		rows = append(rows, []string{id, vis, paths[id] + "/", updated})
-	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i][1] != rows[j][1] {
-			return rows[i][1] > rows[j][1]
-		}
-		return rows[i][2] < rows[j][2]
-	})
+	rows := tree.tableRows(true)
 	cli.PrintTable(os.Stdout, []string{"ID", "VISIBILITY", "PATH", "UPDATED"}, rows)
 	return nil
 }

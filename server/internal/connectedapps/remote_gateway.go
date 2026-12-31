@@ -198,6 +198,8 @@ func (s *Service) remoteRun(ctx context.Context, rn *run, app RemoteApp, name st
 	if outcome.IsError {
 		call.outcome, call.err = "error", "the tool returned an error"
 		logExecutionFailure(ctx, call, "tool_unsuccessful")
+	} else if app.connector != nil {
+		s.recordConnectorRead(ctx, acct)
 	}
 	s.recordCall(ctx, call)
 	return result

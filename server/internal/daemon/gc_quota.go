@@ -56,6 +56,7 @@ func (r *ManualGCReport) record(item ManualGCItem) {
 }
 
 type gcRunContext struct {
+	stats    *gcStats // shared with the regular pass when this is a full cycle
 	dryRun   bool
 	maxBytes int64
 	// diskShortfall is how far the volume is below its low watermark when a
@@ -194,7 +195,7 @@ func (d *Daemon) runArtifactsOnlyGC(ctx context.Context, dryRun bool, report *Ma
 			if meta, metaErr := execenv.ReadGCMeta(taskDir); metaErr == nil && meta.LocalDirectory {
 				activeMatcher = managedOnlyMatcher
 			}
-			removed, bytes, perPattern, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, activeMatcher, dryRun)
+			removed, bytes, perPattern, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, activeMatcher, dryRun, nil)
 			if release != nil {
 				release()
 			}
@@ -415,7 +416,8 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 			return 0, false
 		}
 	}
-	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
+	repos := inspectTaskWorkdir(ctx, taskDir)
+	if !repos.allCleanAndPushed() || !repos.verifyForRemoval(ctx, taskDir) {
 		return 0, false
 	}
 	if rc.dryRun {
@@ -472,7 +474,11 @@ func (d *Daemon) evictQuotaArtifacts(ctx context.Context, taskDir string, matche
 		}
 	}
 
-	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun)
+	if !gcArtifactRetentionExpired(taskDir, 30*time.Minute) {
+		return 0
+	}
+
+	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun, stats)
 	if removed == 0 {
 		return 0
 	}
@@ -533,7 +539,9 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 		if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
 			break
 		}
-		if !match(c.State) {
+		retryUnpushed := c.State == checkoutStateUnpushed && match(checkoutStatePushedUnmerged)
+		if !match(c.State) && !retryUnpushed {
+			stats.keepCheckout(c)
 			continue
 		}
 		absCheckout, err := filepath.Abs(c.Path)
@@ -551,6 +559,12 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 		if sizeErr != nil {
 			continue
 		}
+		state := verifyCheckoutGitState(ctx, absCheckout, absCheckout)
+		if !match(state) && !(retryUnpushed && state.isCleanAndPushed()) {
+			stats.keepCheckout(workdirCheckoutInfo{Path: absCheckout, State: state})
+			continue
+		}
+		c.State = state
 		if rc.dryRun {
 			if prior := rc.dryRunBytesUnder(absCheckout); prior > 0 {
 				size -= prior

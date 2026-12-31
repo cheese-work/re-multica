@@ -55,6 +55,57 @@ func (q *Queries) AppendApprovedWorkspaceRepo(ctx context.Context, arg AppendApp
 	return i, err
 }
 
+const applyApprovedWorkspaceSettings = `-- name: ApplyApprovedWorkspaceSettings :one
+WITH policy_lock AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock(hashtextextended($3::uuid::text || ':provider_limits', 0))
+)
+UPDATE workspace
+SET context = COALESCE($1::text, context),
+    settings = COALESCE($2::jsonb, settings),
+    updated_at = clock_timestamp()
+FROM policy_lock
+WHERE id = $3
+RETURNING workspace.id, workspace.name, workspace.slug, workspace.description, workspace.settings, workspace.created_at, workspace.updated_at, workspace.context, workspace.repos, workspace.issue_prefix, workspace.issue_counter, workspace.avatar_url, workspace.attribution_fail_closed, workspace.deletion_pending_at, workspace.stopped, workspace.stop_revision,
+    (($1::text IS NULL OR context IS NOT DISTINCT FROM $1::text)
+     AND ($2::jsonb IS NULL OR settings = $2::jsonb))::bool AS verified
+`
+
+type ApplyApprovedWorkspaceSettingsParams struct {
+	Context  pgtype.Text `json:"context"`
+	Settings []byte      `json:"settings"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+type ApplyApprovedWorkspaceSettingsRow struct {
+	Workspace Workspace `json:"workspace"`
+	Verified  bool      `json:"verified"`
+}
+
+func (q *Queries) ApplyApprovedWorkspaceSettings(ctx context.Context, arg ApplyApprovedWorkspaceSettingsParams) (ApplyApprovedWorkspaceSettingsRow, error) {
+	row := q.db.QueryRow(ctx, applyApprovedWorkspaceSettings, arg.Context, arg.Settings, arg.ID)
+	var i ApplyApprovedWorkspaceSettingsRow
+	err := row.Scan(
+		&i.Workspace.ID,
+		&i.Workspace.Name,
+		&i.Workspace.Slug,
+		&i.Workspace.Description,
+		&i.Workspace.Settings,
+		&i.Workspace.CreatedAt,
+		&i.Workspace.UpdatedAt,
+		&i.Workspace.Context,
+		&i.Workspace.Repos,
+		&i.Workspace.IssuePrefix,
+		&i.Workspace.IssueCounter,
+		&i.Workspace.AvatarUrl,
+		&i.Workspace.AttributionFailClosed,
+		&i.Workspace.DeletionPendingAt,
+		&i.Workspace.Stopped,
+		&i.Workspace.StopRevision,
+		&i.Verified,
+	)
+	return i, err
+}
+
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspace (name, slug, description, context, issue_prefix)
 VALUES ($1, $2, $3, $4, $5)
@@ -669,20 +720,25 @@ UPDATE workspace SET
     name = COALESCE($2, name),
     description = COALESCE($3, description),
     context = COALESCE($4, context),
-    settings = CASE WHEN $5::bool IS NULL
-                         AND $6::jsonb IS NULL
-        THEN COALESCE($7::jsonb, settings)
-        ELSE COALESCE($7::jsonb, settings, '{}'::jsonb)
+    -- Only ApplyApprovedWorkspaceSettings can replace human limits.
+    settings = (CASE WHEN $5::bool IS NULL
+                         AND $6::bool IS NULL
+                         AND $7::jsonb IS NULL
+        THEN COALESCE($8::jsonb, settings)
+        ELSE COALESCE($8::jsonb, settings, '{}'::jsonb)
             || CASE WHEN $5::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_observe', $5::bool) END
-            || CASE WHEN $6::jsonb IS NULL THEN '{}'::jsonb
+            || CASE WHEN $6::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_enabled', $6::bool) END
+            || CASE WHEN $7::jsonb IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('transition_evidence_gate',
-                    COALESCE(NULLIF(COALESCE($7::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
-                    || $6::jsonb) END
-    END,
-    repos = COALESCE($8, repos),
-    issue_prefix = COALESCE($9, issue_prefix),
-    avatar_url = COALESCE($10, avatar_url),
+                    COALESCE(NULLIF(COALESCE($8::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    || $7::jsonb) END
+    END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
+        THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
+    repos = COALESCE($9, repos),
+    issue_prefix = COALESCE($10, issue_prefix),
+    avatar_url = COALESCE($11, avatar_url),
     updated_at = now()
 WHERE id = $1
 RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at, stopped, stop_revision
@@ -694,6 +750,7 @@ type UpdateWorkspaceParams struct {
 	Description                 pgtype.Text `json:"description"`
 	Context                     pgtype.Text `json:"context"`
 	RuntimeCapacitySpillObserve pgtype.Bool `json:"runtime_capacity_spill_observe"`
+	RuntimeCapacitySpillEnabled pgtype.Bool `json:"runtime_capacity_spill_enabled"`
 	TransitionEvidenceGate      []byte      `json:"transition_evidence_gate"`
 	Settings                    []byte      `json:"settings"`
 	Repos                       []byte      `json:"repos"`
@@ -708,6 +765,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		arg.Description,
 		arg.Context,
 		arg.RuntimeCapacitySpillObserve,
+		arg.RuntimeCapacitySpillEnabled,
 		arg.TransitionEvidenceGate,
 		arg.Settings,
 		arg.Repos,

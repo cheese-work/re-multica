@@ -52,6 +52,7 @@ const ctx: SkillActionsContext = {
   agents: [],
   currentUserId: "user-1",
   isAdmin: true,
+  canImportHosted: true,
 };
 
 function renderDialog(

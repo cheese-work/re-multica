@@ -100,6 +100,7 @@ export type V1InboxWorkingEntry =
 const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   // An agent stopped until the viewer answers.
   agent_question: "ask",
+  config_approval_requested: "ask",
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
@@ -115,6 +116,9 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   app_tool_calls_quota_exceeded: "ask",
   managed_github_revocation_failed: "ask",
   agent_cache_alarm: "ask",
+  account_security: "news",
+  stuck_work_digest: "news",
+  scheduled_autopilot_failed: "ask",
   read_volume_alert: "news",
   // The issue is the viewer's own, and it is their turn.
   question_follow_up: "ask",

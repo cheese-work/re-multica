@@ -527,6 +527,12 @@
       "not_revealed_title_other": "已配置 {{count}} 个变量",
       "not_revealed_empty": "尚未配置环境变量。",
       "not_revealed_hint": "在解锁前所有值保持隐藏。每次解锁与编辑都会写入工作区审计日志。",
+      "reveal_rule_admins": "工作区所有者、管理员及此智能体的所有者可以查看变量值。",
+      "reveal_rule_owners": "工作区所有者和此智能体的所有者可以查看变量值。",
+      "reveal_history_unavailable": "无法显示查看记录。",
+      "last_reveal": "上次查看：{{name}}，{{date}}",
+      "unknown_revealer": "未知成员",
+      "no_reveals": "暂无查看记录。",
       "reveal_action": "解锁并编辑",
       "revealing": "正在解锁...",
       "reveal_failed_toast": "加载环境变量值失败",
@@ -1185,6 +1191,9 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "run_timeline": {
+    "spill_disk": "{{from}} 磁盘空间不足，运行已移至 {{to}}。",
+    "spill_memory": "{{from}} 内存不足，运行已移至 {{to}}。",
+    "capacity_spill": "{{from}} 已满，运行已移至 {{to}}。",
     "link": "查看时间线",
     "open_issue": "打开 {{issue}}",
     "this_run": "本次运行",
@@ -1258,6 +1267,8 @@
     "ready": "就绪",
     "blocked": {
       "cache_held": "因提示缓存失效而暂停",
+      "provider_saver": "提供商处于节省模式",
+      "provider_stop": "提供商已停用",
       "provider_held": "提供商已暂停",
       "offline": "离线",
       "paused": "已暂停",
@@ -1274,6 +1285,8 @@
     "last_move_logged": "本应从 {{from}} 移到 {{to}}。",
     "reason": {
       "cache_held": "{{from}} 的提示缓存已失效。",
+      "provider_saver": "{{from}} · 提供商处于节省模式",
+      "provider_stop": "{{from}} · 提供商已停用",
       "provider_held": "{{from}} 的守护进程已暂停该提供商。",
       "offline": "{{from}} 当时离线。",
       "paused": "{{from}} 当时已暂停。",

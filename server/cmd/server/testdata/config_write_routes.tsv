@@ -187,6 +187,7 @@ http	POST	/api/cloud-subscriptions/seats/purchase-preview	non-config	PreviewClou
 http	POST	/api/cloud-subscriptions/seats/purchases	gated	PurchaseCloudWorkspaceSubscriptionSeats
 http	POST	/api/cloud-subscriptions/seats/reconcile	gated	ReconcileCloudWorkspaceSubscriptionSeats
 http	POST	/api/cloud-subscriptions/trial	gated	StartCloudWorkspaceSubscriptionTrial
+http	POST	/api/comments/{commentId}/code-block-verifications	non-config	RequestCodeBlockVerification
 http	POST	/api/comments/{commentId}/pin	non-config	PinComment
 http	POST	/api/comments/{commentId}/question-answer	non-config	AnswerCommentQuestion
 http	POST	/api/comments/{commentId}/question-dismiss	non-config	DismissCommentQuestion
@@ -233,6 +234,7 @@ http	POST	/api/daemon/tasks/{taskId}/supplements/{commentId}/ack	protocol	AckTas
 http	POST	/api/daemon/tasks/{taskId}/usage	protocol	ReportTaskUsage
 http	POST	/api/daemon/tasks/{taskId}/wait-local-directory	protocol	MarkTaskWaitingLocalDirectory
 http	POST	/api/daemon/workspaces/{workspaceId}/gc-check	protocol	BatchWorkspaceGCCheck
+http	POST	/api/daemon/workspaces/{workspaceId}/github/repo-read/{quotaBucket}	protocol	AdmitDaemonGitHubRepoRead
 http	POST	/api/daemon/workspaces/{workspaceId}/github/repo-token	protocol	IssueDaemonGitHubRepoToken
 http	POST	/api/daemon/workspaces/{workspaceId}/github/sync-prs	protocol	SyncDaemonGitHubPRs
 http	POST	/api/daemon/workspaces/{workspaceId}/issues/gc-check	protocol	BatchIssueGCCheck
@@ -351,6 +353,7 @@ http	POST	/api/project-folders/	gated	Create
 http	POST	/api/project-folders/file	gated	File
 http	POST	/api/project-folders/{id}/move	gated	Move
 http	POST	/api/projects/	gated	CreateProject
+http	POST	/api/projects/from-repo	gated	CreateProjectFromRepo
 http	POST	/api/projects/{id}/archive	gated	ArchiveProject
 http	POST	/api/projects/{id}/chat/compact	non-config	CompactProjectChat
 http	POST	/api/projects/{id}/checkin/run	non-config	ProjectCheckin
@@ -396,6 +399,7 @@ http	POST	/api/tasks/{taskId}/retry-source-context	non-config	RetrySourceContext
 http	POST	/api/telegram/binding/redeem	gated	RedeemTelegramBindingToken
 http	POST	/api/tokens/	gated	CreatePersonalAccessToken
 http	POST	/api/tokens/current/renew	non-config	RenewCurrentPersonalAccessToken
+http	POST	/api/tokens/workspace-limit	gated	ChangePersonalAccessTokenWorkspaceLimit
 http	POST	/api/upload-file	non-config	UploadFile
 http	POST	/api/w/{slug}/mcp	protocol	*publicmcp.Service
 http	POST	/api/webhooks/autopilots/{token}	protocol	HandleAutopilotWebhook
@@ -406,8 +410,9 @@ http	POST	/api/wecom/binding/redeem	gated	RedeemWecomBindingToken
 http	POST	/api/workspaces/	gated	CreateWorkspace
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	DecideCLIEnrollment
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	InspectCLIEnrollment
+http	POST	/api/workspaces/{id}/config-proposals	non-config	CreateWorkspaceConfigProposal
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/apply	non-config	ApplyConfigApproval
-http	POST	/api/workspaces/{id}/confirmations/{proposalId}/decline	non-config	DeclineRepoAddApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/decline	non-config	DeclineWorkspaceConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/passkey-begin	non-config	BeginConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/resend	non-config	ResendAgentSecretApproval
 http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
@@ -418,6 +423,7 @@ http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer
 http	POST	/api/workspaces/{id}/members	gated	CreateInvitation
 http	POST	/api/workspaces/{id}/model-connection/test	gated	TestModelConnection
+http	POST	/api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}/send	non-config	ReviewOutbound
 http	POST	/api/workspaces/{id}/plugins	gated	InstallPlugin
 http	POST	/api/workspaces/{id}/plugins/packages	gated	PublishPluginPackage
 http	POST	/api/workspaces/{id}/plugins/packages/local	gated	PublishLocalPluginPackage

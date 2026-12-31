@@ -851,6 +851,7 @@ func main() {
 	// claim until the cache TTL expires.
 	taskSvc, autopilotSvc := backgroundServices(h)
 	registerAutopilotListeners(bus, autopilotSvc)
+	registerScheduledAutopilotAlerts(bus, taskSvc)
 	registerAdmissionListeners(bus, taskSvc)
 
 	// Construct a LivenessStore that mirrors the one wired into the HTTP
@@ -1001,6 +1002,13 @@ func main() {
 	}
 	if err := schedulerMgr.Register(scheduler.StoppedIssueCheckJob((&service.IssueWakeupService{Tasks: taskSvc}).CheckStoppedIssues)); err != nil {
 		slog.Error("scheduler: register stopped-issue check", "error", err)
+	}
+	wakeups := &service.IssueWakeupService{Tasks: taskSvc}
+	if err := schedulerMgr.Register(scheduler.StuckWorkDigestJob(wakeups.NoticeStuckWork)); err != nil {
+		slog.Error("scheduler: register stuck work digest", "error", err)
+	}
+	if err := schedulerMgr.Register(scheduler.ScheduledAutopilotFailureJob(taskSvc.NoticeScheduledAutopilotFailures)); err != nil {
+		slog.Error("scheduler: register scheduled autopilot failure alerts", "error", err)
 	}
 	if h.ConnectedApps != nil {
 		governor := service.BurnGovernor{Queries: queries, Source: h.ConnectedApps}

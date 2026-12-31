@@ -369,6 +369,7 @@ type Handler struct {
 	// ConnectedApps serves agents' app calls through the MCP gateway (MUL-8516).
 	// Wired together with Composio; nil when Composio is.
 	ConnectedApps *connectedapps.Service
+	GA4           *connectedapps.GA4
 	// ChannelSupervisor owns the per-installation supervisor goroutines
 	// that hold the §4.4 WS lease and drive each channel.Channel
 	// (MUL-3620 generalized the Feishu-only Hub into this channel-agnostic
@@ -462,6 +463,7 @@ type Handler struct {
 	WeixinInstall  *weixin.InstallService
 	WeixinOutbound *weixin.Outbound
 
+	DiscordOutbound *discord.Outbound
 	// DiscordInstall owns the Discord bot install lifecycle (register a pasted
 	// bot token / list / revoke) and the at-rest encryption of the token. Nil
 	// unless MULTICA_DISCORD_SECRET_KEY is set.
@@ -1548,7 +1550,8 @@ func (h *Handler) loadInboxItemForUser(w http.ResponseWriter, r *http.Request, i
 		return db.InboxItem{}, false
 	}
 
-	if item.RecipientType != "member" || uuidToString(item.RecipientID) != userID ||
+	personalSecurity := item.RecipientType == inbox.TypeAccountSecurity && middleware.IsLoginSession(r.Context())
+	if (item.RecipientType != "member" && !personalSecurity) || uuidToString(item.RecipientID) != userID ||
 		(item.Type == inbox.TypeReadVolumeAlert && !canReadVolumeAlerts(r)) {
 		writeError(w, http.StatusNotFound, "inbox item not found")
 		return db.InboxItem{}, false

@@ -38,6 +38,8 @@ O comentário de uma pessoa também mostra como foi escrito: **No app** (app web
 
 Quando uma tarefa tem um tópico ou subtarefas, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta visível (repasses internos de squad recolhidos omitem traços extras e aparecem como uma linha resumida expansível no índice). Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos. Em painéis estreitos no desktop, as marcações passam para o botão **Navegação rápida** no canto superior direito do cabeçalho, abrindo o mesmo índice junto com os botões para ir ao topo ou ao fim.
 
+Um relatório de agente de uma execução iniciada sem um comentário de gatilho pode entrar em uma conversa existente se citar um pull request ou incluir um link para o comentário de repasse e houver uma única conversa correspondente. Se nenhuma conversa corresponder ou se houver várias, o relatório inicia uma nova conversa. Comentários que podem iniciar outra execução de agente mantêm o roteamento original.
+
 ## Recolher repasses internos de squad
 
 Os repasses intermediários entre agentes ficam recolhidos em barras de resumo por padrão. A primeira discussão da tarefa e o primeiro comentário dos tópicos com respostas continuam visíveis. Isso também vale para comentários de pessoas, menções a pessoas, perguntas, comentários fixados ou resolvidos, execuções em andamento, com falha ou canceladas e respostas finais.
@@ -101,6 +103,8 @@ Anotar no Chat, inserir anotações no celular e sincronizar rascunhos entre dis
 ## Resolver uma thread [#resolve-a-discussion]
 
 Quando uma pergunta já tiver resposta, marque a thread inteira como resolvida ou defina uma resposta específica como resolução. Abra **Ações do comentário** no canto superior direito. No primeiro comentário, escolha **Resolver thread**. Em uma resposta, escolha **Resolver thread com comentário**.
+
+Quando uma tarefa passa para Concluída, as threads entre agentes são resolvidas automaticamente. Continuam abertas as threads com comentário de uma pessoa, menção a uma pessoa ou a @all, ou uma pergunta em aberto, além da thread com a última mensagem de agente fora de cartões de pergunta.
 
 <ResolveThreadDemo />
 

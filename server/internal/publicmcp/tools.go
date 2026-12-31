@@ -305,6 +305,7 @@ func init() {
 						"issue":                     strProp("Issue identifier (e.g. MUL-123) or UUID."),
 						"title":                     strProp("New issue title."),
 						"status":                    strProp("New status key."),
+						"cancel_runs":               map[string]any{"type": "string", "enum": []string{"stop", "keep"}, "description": "Required when cancelling an issue with active runs."},
 						"priority":                  strProp("New priority (urgent, high, medium, low, none)."),
 						"project_id":                strProp("Project UUID (pass empty string to clear)."),
 						"parent_issue_id":           strProp("Parent issue UUID (pass empty string to clear)."),

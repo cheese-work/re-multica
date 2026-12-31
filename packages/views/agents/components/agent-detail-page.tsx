@@ -773,7 +773,8 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
       </ObjectPage>
 
       <AgentAdvancedSettings
-        agent={agent}
+        agent={advancedSection === "env" ? detailAgent ?? agent : agent}
+        onEnvChanged={detailQuery.refetch}
         runtime={runtime}
         runtimes={runtimes}
         members={members}

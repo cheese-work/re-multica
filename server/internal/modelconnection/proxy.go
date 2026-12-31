@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -17,42 +18,57 @@ import (
 
 const maxRequest = 4 << 20
 
+var errUnsupportedModel = errors.New("the workspace connection supports only Claude Sonnet 5.6 and Opus 5.6")
 var errUnsupportedRequest = errors.New("unsupported Claude request")
 
 // ValidateRequest returns the canonical text and local-tool request the pinned
 // Claude billing profile permits.
-func ValidateRequest(route string, body []byte) ([]byte, error) {
+func ValidateRequest(route string, body []byte) ([]byte, modelProfile, error) {
 	var request map[string]json.RawMessage
 	if json.Unmarshal(body, &request) != nil {
-		return nil, errUnsupportedRequest
+		return nil, modelProfile{}, errUnsupportedRequest
 	}
 	var model string
-	if json.Unmarshal(request["model"], &model) != nil || model != Model {
-		return nil, errUnsupportedRequest
+	if json.Unmarshal(request["model"], &model) != nil {
+		return nil, modelProfile{}, errUnsupportedRequest
+	}
+	profile, ok := models[model]
+	if !ok {
+		return nil, modelProfile{}, errUnsupportedModel
 	}
 	for key := range request {
 		switch key {
 		case "model", "messages", "system", "tools", "tool_choice", "metadata", "context_management",
 			"stop_sequences", "temperature", "top_k", "top_p", "max_tokens", "stream", "thinking":
+		case "output_config":
+			var output map[string]string
+			if json.Unmarshal(request[key], &output) != nil || len(output) != 1 {
+				return nil, modelProfile{}, errUnsupportedRequest
+			}
+			switch output["effort"] {
+			case "low", "medium", "high", "xhigh", "max":
+			default:
+				return nil, modelProfile{}, errUnsupportedRequest
+			}
 		default:
-			return nil, errUnsupportedRequest
+			return nil, modelProfile{}, errUnsupportedRequest
 		}
 	}
 	if route == "messages" {
-		var maxTokens int
-		if json.Unmarshal(request["max_tokens"], &maxTokens) != nil || maxTokens < 1 || maxTokens > 64000 {
-			return nil, errUnsupportedRequest
+		var maxTokens int64
+		if json.Unmarshal(request["max_tokens"], &maxTokens) != nil || maxTokens < 1 || maxTokens > profile.outputLimit {
+			return nil, modelProfile{}, errUnsupportedRequest
 		}
 	}
 	var messages []struct {
 		Content json.RawMessage
 	}
 	if json.Unmarshal(request["messages"], &messages) != nil || messages == nil || !textBlocks(request["system"], false) {
-		return nil, errUnsupportedRequest
+		return nil, modelProfile{}, errUnsupportedRequest
 	}
 	for _, message := range messages {
 		if len(message.Content) == 0 || !textBlocks(message.Content, true) {
-			return nil, errUnsupportedRequest
+			return nil, modelProfile{}, errUnsupportedRequest
 		}
 	}
 	var tools []struct {
@@ -61,11 +77,11 @@ func ValidateRequest(route string, body []byte) ([]byte, error) {
 		InputSchema map[string]json.RawMessage `json:"input_schema"`
 	}
 	if raw := request["tools"]; raw != nil && json.Unmarshal(raw, &tools) != nil {
-		return nil, errUnsupportedRequest
+		return nil, modelProfile{}, errUnsupportedRequest
 	}
 	for _, tool := range tools {
 		if (tool.Type != "" && tool.Type != "custom") || tool.Name == "" || tool.InputSchema == nil {
-			return nil, errUnsupportedRequest
+			return nil, modelProfile{}, errUnsupportedRequest
 		}
 	}
 	// Canonicalize the entire body so the validator and gateway can't
@@ -74,7 +90,7 @@ func ValidateRequest(route string, body []byte) ([]byte, error) {
 	decoder.UseNumber()
 	var canonical map[string]any
 	if err := decoder.Decode(&canonical); err != nil {
-		return nil, errUnsupportedRequest
+		return nil, modelProfile{}, errUnsupportedRequest
 	}
 	// Context editing is a Claude CLI beta. The gateway receives the full
 	// conversation and enforces the pinned model's standard context limit.
@@ -89,14 +105,14 @@ func ValidateRequest(route string, body []byte) ([]byte, error) {
 	}
 	sanitized, err := json.Marshal(canonical)
 	if err != nil {
-		return nil, errUnsupportedRequest
+		return nil, modelProfile{}, errUnsupportedRequest
 	}
 	// Validate exact shapes of message/tool wrappers. Their free-form
 	// text and client-local tool data stay opaque to the proxy.
 	if !validWrappers(request) {
-		return nil, errUnsupportedRequest
+		return nil, modelProfile{}, errUnsupportedRequest
 	}
-	return sanitized, nil
+	return sanitized, profile, nil
 }
 
 func validWrappers(request map[string]json.RawMessage) bool {
@@ -222,9 +238,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		proxyError(w, 400, "invalid_request_error", "invalid Claude request body")
 		return
 	}
-	body, err = ValidateRequest(route, body)
+	body, profile, err := ValidateRequest(route, body)
 	if err != nil {
-		proxyError(w, 400, "invalid_request_error", errUnsupportedRequest.Error())
+		proxyError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
 	key, err := s.keys.Open(s.aad(l.workspace), l.credential)
@@ -236,7 +252,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	reservation := 0
 	if route == "messages" {
-		reservation = Reservation
+		reservation = profile.reservation()
 	}
 	charge := reservation
 	slot := uuid.New()
@@ -244,21 +260,29 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		UPDATE model_run_budget b SET reserved_microusd=b.reserved_microusd+$2,
 			busy_id=$4, busy_until=clock_timestamp()+interval '6 minutes'
 		WHERE b.run_id=(SELECT l.budget_id`+activeLease+`)
-		  AND reserved_microusd+$2 <= $3 AND (busy_until IS NULL OR busy_until<=clock_timestamp())`,
-		digest, reservation, Budget, slot)
+		  AND reserved_microusd <= $3 AND (busy_until IS NULL OR busy_until<=clock_timestamp())`,
+		digest, reservation, Budget-reservation, slot)
 	if err != nil {
 		proxyError(w, 503, "api_error", "model run budget is unavailable")
 		return
 	}
 	if tag.RowsAffected() != 1 {
-		proxyError(w, 429, "rate_limit_error", "model run is busy, expired or at its spending cap")
+		var spent int
+		if reservation > 0 && s.db.QueryRow(ctx, `SELECT b.reserved_microusd FROM model_run_budget b
+			WHERE b.run_id=(SELECT l.budget_id`+activeLease+`)
+			  AND (b.busy_until IS NULL OR b.busy_until<=clock_timestamp())`, digest).Scan(&spent) == nil &&
+			spent > Budget-reservation {
+			proxyError(w, 429, "rate_limit_error", fmt.Sprintf("workspace_model_spend_limit: spent %d, remaining %d, required %d microusd. The per-run limit is fixed.", spent, max(0, Budget-spent), reservation))
+			return
+		}
+		proxyError(w, 429, "rate_limit_error", "model run is busy or expired")
 		return
 	}
 	defer func() {
 		release, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
-		_, _ = s.db.Exec(release, `UPDATE model_run_budget SET reserved_microusd=reserved_microusd-$3,
-			busy_id=NULL, busy_until=NULL WHERE run_id=$1 AND busy_id=$2`, l.budget, slot, reservation-charge)
+		_, _ = s.db.Exec(release, `UPDATE model_run_budget SET reserved_microusd=LEAST(reserved_microusd::bigint-$3, $4),
+			busy_id=NULL, busy_until=NULL WHERE run_id=$1 AND busy_id=$2`, l.budget, slot, reservation-charge, maxRecordedCharge)
 	}()
 	done := make(chan struct{})
 	go func() {
@@ -312,7 +336,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	controller := http.NewResponseController(w)
 	stream := contentType == "text/event-stream"
-	measured := relayModelResponse(response.Body, stream, func(chunk []byte) error {
+	measured := relayModelResponse(response.Body, stream, profile, func(chunk []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

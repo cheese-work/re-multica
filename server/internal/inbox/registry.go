@@ -11,7 +11,11 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+const TypeAccountSecurity = "account_security"
+const TypeStuckWorkDigest = "stuck_work_digest"
+const TypeScheduledAutopilotFailed = "scheduled_autopilot_failed"
 const TypeReadVolumeAlert = "read_volume_alert"
+const TypeConfigApprovalRequested = "config_approval_requested"
 
 // Preference groups a member can mute. The keys are stored in
 // notification_preference.preferences and validated by the preferences API.
@@ -53,8 +57,12 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":  "",
-	TypeReadVolumeAlert: "",
+	"issue_subscribed":           "",
+	TypeStuckWorkDigest:          "",
+	TypeScheduledAutopilotFailed: "",
+	TypeReadVolumeAlert:          "",
+	TypeAccountSecurity:          "",
+	TypeConfigApprovalRequested:  "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",

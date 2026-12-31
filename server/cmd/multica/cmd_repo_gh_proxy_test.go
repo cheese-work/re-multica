@@ -323,10 +323,10 @@ func TestBuildGHEnv_BotHostFallbackAndExplicitHost(t *testing.T) {
 		t.Fatalf("bot GH_CONFIG_DIR = %q, want %q", botEnv["GH_CONFIG_DIR"], isolated)
 	}
 
-	// host_fallback restores host GH_CONFIG_DIR (dropping isolated dir).
+	// Even a legacy response must never restore host config.
 	fbEnv := envSliceToMap(buildGHEnv(baseBot, ghProxyAuthResponse{Mode: "host_fallback"}))
-	if fbEnv["GH_CONFIG_DIR"] != hostCustom {
-		t.Fatalf("host_fallback GH_CONFIG_DIR = %q, want %q", fbEnv["GH_CONFIG_DIR"], hostCustom)
+	if fbEnv["GH_CONFIG_DIR"] != isolated {
+		t.Fatalf("host_fallback GH_CONFIG_DIR = %q, want %q", fbEnv["GH_CONFIG_DIR"], isolated)
 	}
 
 	// Explicit host compatibility mode preserves user's custom GH_CONFIG_DIR

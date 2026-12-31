@@ -48,6 +48,7 @@ func TestBuiltInParity(t *testing.T) {
 		"run_preset.manage.any": "OA",
 
 		"workspace.config.approve": "O",
+		"stuck_work.notice":        "O",
 		"workspace.read":           "OAMG", "workspace.update": "OA", "workspace.delete": "O",
 		"member.read": "OAMG", "member.invite": "OA", "member.manage": "OA", "role.manage": "O",
 		"project.read": "OAMG", "project.create": "OAM", "project.access.manage": "OA", "project.recover": "O",
@@ -55,8 +56,8 @@ func TestBuiltInParity(t *testing.T) {
 		"comment.create": "OAMG", "comment.moderate": "OA",
 		"doc.read": "OAM", "doc.create": "OAM", "doc.access.manage": "OA", "doc.delete.any": "OA",
 		"agent.read": "OAMG", "agent.run": "OAM", "agent.create": "OA", "agent.manage.any": "OA",
-		"agent.instructions.read": "OAM", "agent.secrets.read.own": "OAM", "agent.secrets.read.any": "OA",
-		"skill.read": "OAM", "skill.manage.any": "OA", "squad.create": "OA", "squad.manage.any": "OA", "autopilot.manage.any": "OA",
+		"agent.instructions.read": "OAM", "agent.secrets.read.own": "OAM", "agent.secrets.read.any": "O",
+		"skill.read": "OAM", "skill.manage.any": "OA", "skill.import.hosted": "O", "squad.create": "OA", "squad.manage.any": "OA", "autopilot.manage.any": "OA",
 		"runtime.read": "OAM", "runtime.manage.any": "OA", "runtime.tools.manage": "OA",
 		"app.request.manage": "OA", "app.connection.manage": "OA", "mcp.configure": "OA", "mcp.log.read.any": "OA",
 		"token.create": "OAM", "workflow.manage": "OA", "view.manage.shared": "OA", "wakeup.manage.any": "OA",
@@ -123,8 +124,11 @@ func TestSeparateSetupReadAndSecretScopes(t *testing.T) {
 	if Can("member", AgentSecretsReadAny, resource) {
 		t.Fatal("member admitted to any secrets")
 	}
-	if !Can("admin", AgentSecretsReadAny, resource) {
-		t.Fatal("legacy manager refused")
+	if Can("admin", AgentSecretsReadAny, resource) {
+		t.Fatal("workspace admin admitted to another agent's secrets")
+	}
+	if !Can("owner", AgentSecretsReadAny, resource) || !Can("admin", AgentManageAny, resource) {
+		t.Fatal("workspace owner secret access or admin agent management refused")
 	}
 	resource.Owned = true
 	if !Can("member", AgentSecretsReadOwn, resource) {

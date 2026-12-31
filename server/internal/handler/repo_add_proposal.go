@@ -33,6 +33,11 @@ type repoAddProposalInput struct {
 // source. Approval rollout has its own generation so card rollback also
 // invalidates old proposals when direct configuration writes are off or logging.
 func (h *Handler) CreateRepoAddProposal(w http.ResponseWriter, r *http.Request) {
+	h.createWorkspaceConfigProposal(w, r, workspaceRepoAddOperation)
+}
+
+func (h *Handler) createWorkspaceConfigProposal(w http.ResponseWriter, r *http.Request, operation string) {
+	w.Header().Set("Cache-Control", "no-store")
 	generation := strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
 	if generation == "" {
 		http.NotFound(w, r)
@@ -41,7 +46,7 @@ func (h *Handler) CreateRepoAddProposal(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	principal, _ := middleware.PrincipalFromContext(ctx)
 	if principal.CredentialType != middleware.CredentialTaskToken {
-		writeError(w, http.StatusForbidden, "only an active agent run can propose adding a repository")
+		writeError(w, http.StatusForbidden, "only an active agent run can propose workspace changes")
 		return
 	}
 	member, ok := h.requireWorkspaceMember(w, r, workspaceIDFromURL(r, "id"), "workspace not found")
@@ -61,14 +66,25 @@ func (h *Handler) CreateRepoAddProposal(w http.ResponseWriter, r *http.Request) 
 	if !h.requireTaskVisible(w, r, uuidToString(workspaceID), task, http.StatusNotFound, "proposal source not found") {
 		return
 	}
-	input, change, err := decodeRepoAddProposal(r)
+	var input repoAddProposalInput
+	var patch workspaceConfigPatch
+	var change []byte
+	var reason, requestKey string
+	var err error
+	if operation == workspaceSettingsOperation {
+		patch, reason, requestKey, err = decodeWorkspaceConfigProposal(r)
+		change, _ = json.Marshal(patch)
+	} else {
+		input, change, err = decodeRepoAddProposal(r)
+		reason, requestKey = input.Reason, input.RequestKey
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	digestInput, _ := json.Marshal([]any{workspaceRepoAddOperation, generation, input.Reason, json.RawMessage(change)})
+	digestInput, _ := json.Marshal([]any{operation, generation, reason, json.RawMessage(change)})
 	digest := sha256Hex(string(digestInput))
-	key := cmp.Or(input.RequestKey, "auto:"+digest)
+	key := cmp.Or(requestKey, "auto:"+digest)
 	params := db.GetAgentConfigProposalByRequestKeyParams{WorkspaceID: workspaceID, TaskID: task.ID, RequestKey: key}
 	row, err := h.Queries.GetAgentConfigProposalByRequestKey(ctx, params)
 	code := http.StatusOK
@@ -78,20 +94,31 @@ func (h *Handler) CreateRepoAddProposal(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusNotFound, "workspace not found")
 			return
 		}
-		var existing []workspaceRepoRef
-		if err := json.Unmarshal(ws.Repos, &existing); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to read the repository registry")
-			return
-		}
-		if slices.ContainsFunc(existing, func(repo workspaceRepoRef) bool { return repo.URL == input.URL }) {
-			writeError(w, http.StatusConflict, "this repository is already registered")
-			return
+		beforeHash := sha256Hex(string(ws.Repos))
+		if operation == workspaceSettingsOperation {
+			preview, _, err := h.prepareWorkspaceConfigPatch(ctx, h.Queries, nil, ws, patch)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			change, _ = json.Marshal(preview)
+			beforeHash = workspaceConfigRevision(ws)
+		} else {
+			var existing []workspaceRepoRef
+			if err := json.Unmarshal(ws.Repos, &existing); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to read the repository registry")
+				return
+			}
+			if slices.ContainsFunc(existing, func(repo workspaceRepoRef) bool { return repo.URL == input.URL }) {
+				writeError(w, http.StatusConflict, "this repository is already registered")
+				return
+			}
 		}
 		row, code, status, msg = h.saveAgentConfigProposal(r, db.CreateAgentConfigProposalParams{
 			WorkspaceID: workspaceID, RequesterAgentID: task.AgentID, TaskID: task.ID,
-			SourceKind: sourceKind, SourceID: sourceID, Reason: input.Reason, RequestKey: key,
-			InputDigest: digest, Changes: change, BeforeHash: sha256Hex(string(ws.Repos)),
-			Operation:          pgtype.Text{String: workspaceRepoAddOperation, Valid: true},
+			SourceKind: sourceKind, SourceID: sourceID, Reason: reason, RequestKey: key,
+			InputDigest: digest, Changes: change, BeforeHash: beforeHash,
+			Operation:          pgtype.Text{String: operation, Valid: true},
 			ExpiresAt:          pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true},
 			ApprovalGeneration: pgtype.Text{String: generation, Valid: true},
 		})

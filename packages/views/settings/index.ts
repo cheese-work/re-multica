@@ -1,3 +1,4 @@
+export { TwoFactorSection } from "./components/two-factor-section";
 export {
   SettingsPage,
   useDesktopDeviceSettingsTabs,

@@ -35,6 +35,8 @@ Adicionar ou remover um método, regerar os códigos de recuperação e desativa
 
 Não é possível remover seu único método. Para deixar de usá-lo, abra o menu **Mais ações** ao lado de **Verificação em duas etapas** e escolha **Desativar a verificação em duas etapas**. Isso exclui do Multica suas chaves de acesso, a configuração do aplicativo autenticador e os códigos de recuperação.
 
+Os alertas de segurança também aparecem na sua caixa de entrada privada de um espaço de trabalho. Se o endereço de login mudar, use outro método de verificação e adicione uma chave de acesso no endereço indicado nas configurações de segurança.
+
 ## Se você perder o acesso [#lost-access]
 
 Cada código de recuperação funciona uma única vez. Quando restarem poucos, clique em **Regerar** para obter um novo conjunto; os códigos antigos deixam de funcionar.
@@ -45,7 +47,7 @@ Se você perder todos os métodos e todos os códigos de recuperação, não con
 
 Cada método só é oferecido quando o servidor consegue usá-lo. Se nenhum estiver disponível, **Verificação em duas etapas** não aparece nas configurações.
 
-- **Chaves de acesso** exigem que `MULTICA_APP_URL` seja um endereço HTTPS com nome de domínio; `http://localhost` também funciona. Elas ficam vinculadas a esse host. Para compartilhá-las entre subdomínios, defina `MULTICA_PASSKEY_RP_ID` como o domínio pai antes que alguém adicione uma chave de acesso: mudar esse valor depois inutiliza todas as chaves de acesso existentes.
+- **Chaves de acesso** funcionam em domínios com HTTPS e em `http://localhost`. Por padrão, elas ficam vinculadas ao host de `MULTICA_APP_URL`. Você pode definir `MULTICA_PASSKEY_RP_ID` como o host ou um domínio pai da URL do app ou de uma origem confiável em `CORS_ALLOWED_ORIGINS` (`FRONTEND_ORIGIN` quando a lista não estiver definida). As chaves de acesso só funcionam nas origens abrangidas por esse domínio. Alterar esse valor inutiliza as chaves de acesso existentes.
 - **Aplicativos autenticadores** exigem `MULTICA_TWO_FACTOR_SECRET_KEY`, uma chave de 32 bytes codificada em base64 (`openssl rand -base64 32`). Use a mesma chave em todas as réplicas e guarde-a: sem ela, ninguém consegue entrar com o aplicativo autenticador. Chaves de acesso e códigos de recuperação continuam funcionando.
 
 Para desativar a verificação em duas etapas de alguém que perdeu o acesso, primeiro confirme que o pedido vem mesmo dessa pessoa e depois execute:

@@ -16,6 +16,10 @@ import (
 // StrandedWaitReasons returns the candidate issues with no effective wakeup.
 // A stranded issue with no armed wakeups has an empty reason list.
 func (s *IssueWakeupService) StrandedWaitReasons(ctx context.Context, tx pgx.Tx, workspaceID pgtype.UUID, ids []pgtype.UUID, hidden projectaccess.Hidden) (map[pgtype.UUID][]string, error) {
+	return s.strandedWaitReasons(ctx, tx, workspaceID, ids, hidden, nil)
+}
+
+func (s *IssueWakeupService) strandedWaitReasons(ctx context.Context, tx pgx.Tx, workspaceID pgtype.UUID, ids []pgtype.UUID, hidden projectaccess.Hidden, dependencies map[pgtype.UUID][]pgtype.UUID) (map[pgtype.UUID][]string, error) {
 	stranded := make(map[pgtype.UUID][]string, len(ids))
 	if len(ids) == 0 {
 		return stranded, nil
@@ -33,7 +37,7 @@ func (s *IssueWakeupService) StrandedWaitReasons(ctx context.Context, tx pgx.Tx,
 	}
 	for _, w := range wakeups {
 		reasons, candidate := stranded[w.IssueID]
-		if !candidate {
+		if !candidate || (w.SystemRule.String == "blockers_done" && len(dependencies[w.IssueID]) > 0) {
 			continue
 		}
 		reason, err := s.ineffectiveWakeupReason(ctx, tx, q, w, hidden)

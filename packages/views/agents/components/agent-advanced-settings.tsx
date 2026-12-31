@@ -90,6 +90,7 @@ interface AgentAdvancedSettingsProps {
   runtimes: AgentRuntime[];
   members: MemberWithUser[];
   onUpdate: (id: string, data: Record<string, unknown>) => Promise<void>;
+  onEnvChanged?: () => void;
   currentUserId: string | null;
   canEdit: boolean;
   /** The open section, or `null` when the dialog is closed. */
@@ -110,6 +111,7 @@ export function AgentAdvancedSettings({
   runtimes,
   members,
   onUpdate,
+  onEnvChanged,
   currentUserId,
   canEdit,
   section,
@@ -301,7 +303,7 @@ export function AgentAdvancedSettings({
                     />
                   )}
                   {active.id === "env" && (
-                    <EnvTab agent={agent} onDirtyChange={setDirty} />
+                    <EnvTab agent={agent} onDirtyChange={setDirty} onChanged={onEnvChanged} />
                   )}
                   {active.id === "custom_args" && (
                     <CustomArgsTab

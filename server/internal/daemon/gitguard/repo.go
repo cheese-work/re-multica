@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -187,6 +188,35 @@ func (r Repo) openGitDir() (*os.Root, error) {
 	}
 	defer root.Close()
 	return root.OpenRoot(rel)
+}
+
+// ObjectAlternates reads the local alternate object directories Git will use.
+func ObjectAlternates(objectDir string) ([]string, error) {
+	data, err := readRegular(filepath.Join(objectDir, "info", "alternates"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		if line[0] == '"' {
+			line, err = strconv.Unquote(line)
+			if err != nil {
+				return nil, refuse("invalid alternate object path in %s", objectDir)
+			}
+		}
+		if !filepath.IsAbs(line) {
+			line = filepath.Join(objectDir, line)
+		}
+		paths = append(paths, line)
+	}
+	return paths, nil
 }
 
 // readRegular reads a small regular file.

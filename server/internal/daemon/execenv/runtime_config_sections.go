@@ -282,7 +282,7 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Keep the requester's name without an `@`: a mention would email them on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
-		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside the workspace GitHub App scope are blocked. Use a workspace connector or hand the operation to a person.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthManagedRelay:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) so shell PATH changes cannot bypass the managed bot token.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthCustomEnv:
@@ -776,6 +776,7 @@ const commentReceiptRule = "For final-result comments, use `--output table` to c
 // because agents cannot rely on which shell services the pipe.
 func writeCommentFormatting(b *strings.Builder) {
 	b.WriteString("## Comment Formatting\n\n")
+	b.WriteString("When asking a person to run a shell block, mark its fence with `verify` after the language, followed by `host=...` and `user=...` when known.\n\n")
 	if runtimeGOOS == "windows" {
 		b.WriteString("On Windows, **always write the comment body to a UTF-8 file with your file-write tool first, then post it with `--content-file <path>`** — do NOT pipe via `--content-stdin` (Windows PowerShell 5.1's `$OutputEncoding` may replace non-ASCII characters with `?`). Never use inline `--content` for agent-authored comments. Write the file inside your working directory, never `/tmp` or shared paths (MUL-4252). Keep the same `--parent` value from the trigger comment when replying. Delete the temp file (`Remove-Item ./reply.md` in PowerShell, `rm ./reply.md` in Git Bash) only after the post succeeded; do not rely on `\\n` escapes.\n\n")
 		b.WriteString(commentReceiptRule)
@@ -1082,11 +1083,11 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	} else {
 		b.WriteString("3. If any part of what this turn will produce is what the issue itself asks for, set `in_progress` FIRST (skip when the issue is already `in_progress`, or when your Agent Identity forbids status writes): the board should show the issue being worked while you work, not only after. The kind of activity — research, design, planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete " + step3Rest)
 	}
+	step4 := "4. **Post your final results as a comment — this step is mandatory** (unless the run has nothing to report, see `## Output`)"
 	if ctx.IsSquadLeader {
-		b.WriteString("4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol): post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. Your results are only visible to the user if posted via this CLI call; text in your terminal or run logs is NOT delivered.\n")
-	} else {
-		b.WriteString("4. **Post your final results as a comment — this step is mandatory** (unless the run has nothing to report, see `## Output`): post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. `## Output` states why this call is the only delivery channel.\n")
+		step4 = "4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol)"
 	}
+	b.WriteString(step4 + ": post it with `multica issue comment add` using `--content-file` (never inline `--content`). When the per-turn message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn), once per listed thread. Without a triggering comment, cite the full pull request URL or a link to the earlier hand-off when reporting on that same matter. Reports that cannot start a run can default to a reply when one thread matches. Use `--parent` when you need to target a known thread explicitly. New matters and unclear matches start a new top-level comment. Post the result via the CLI so the user receives it.\n")
 	if askQuestionsInBrief(ctx) {
 		b.WriteString(askQuestionStep4Line)
 	}
@@ -1566,6 +1567,10 @@ type briefSegment struct {
 // buildMetaSkillSegments builds the brief and reports, in order, the spans
 // that make it up. The spans concatenate to the brief.
 func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []briefSegment) {
+	if ctx.CodeVerification {
+		const rules = "Review the supplied shell block by inspection only. Never use tools or execute the block. Return the requested JSON in your final response."
+		return rules, []briefSegment{{kind: briefSegmentRules, text: rules}}
+	}
 	var b strings.Builder
 	var segments []briefSegment
 	start, kind := 0, briefSegmentRules
@@ -1604,6 +1609,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		mark(briefSegmentRules)
 	}
 	writeShellSafety(&b, taskKind)
+	if ctx.ScratchEnabled {
+		b.WriteString("\nIf `$MULTICA_SCRATCH_DIR` is set to a directory, put downloads and tools that a command can fetch again (browsers, Node, SDKs, archives) there. It can be deleted after the run. Never put evidence, results, databases, VM or emulator images, signing files, captured data, or your own changes there.\n")
+	}
 	writeIssueBodyFormatting(&b)
 
 	if taskKind == kindIssue {

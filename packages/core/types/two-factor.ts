@@ -19,6 +19,7 @@ export interface TwoFactorChallenge {
   methods: (TwoFactorMethod | (string & {}))[];
   /** Seconds the challenge stays usable, when the server said. */
   expiresIn: number | null;
+  passkeyReplacementHost?: string;
 }
 
 /**
@@ -74,6 +75,7 @@ export interface TwoFactorStatus {
   totp_enabled_at: string | null;
   /** Whether the server can use passkeys: it needs HTTPS on a domain name. */
   passkeys_available: boolean;
+  passkey_replacement_host?: string;
   passkeys: TwoFactorPasskey[];
 }
 
