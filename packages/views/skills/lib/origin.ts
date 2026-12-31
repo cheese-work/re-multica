@@ -39,7 +39,7 @@ export function readOrigin(skill: SkillSummary): OriginInfo {
  */
 export function isRefreshableOrigin(origin: OriginInfo): boolean {
   return (
-    (origin.type === "github" || origin.type === "skills_sh" || origin.type === "clawhub") &&
+    (origin.type === "github" || origin.type === "clawhub") &&
     typeof origin.source_url === "string" &&
     origin.source_url.length > 0
   );

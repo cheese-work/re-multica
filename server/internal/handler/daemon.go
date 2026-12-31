@@ -5207,6 +5207,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, true); failure != nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 			}
+			if qc.CodeVerification {
+				if !h.codeVerificationEnabled(r.Context()) || !requestHasClientCapability(r, protocol.DaemonCapabilityCodeVerificationV1) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "code_verification_unavailable", "code verification unavailable")
+				}
+				prompt, err := h.codeVerificationPrompt(r.Context(), *task, agent, runtime)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "code_verification_stale", "code block unavailable")
+				}
+				if err != nil {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.rejectClaimSourceLoad(r.Context(), task, err, "code block", "")
+				}
+				resp.CodeVerification, resp.QuickCreatePrompt, resp.ThreadName = true, prompt, "Shell block verification"
+				resp.Agent.CustomArgs, resp.Agent.CustomEnv, resp.Agent.RuntimeConfig = nil, nil, nil
+			}
 			if qc.SourceContextID != "" {
 				workspaceID, workspaceErr := util.ParseUUID(qc.WorkspaceID)
 				contextID, contextIDErr := util.ParseUUID(qc.SourceContextID)
@@ -6371,7 +6388,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// transaction (force session_id NULL + flag the row), so an auto-retry the
 	// same commit creates and wakes can never observe the withheld pointer or a
 	// missing continuity-gap flag.
-	task, transitioned, err := h.TaskService.CompleteTaskWithTransition(r.Context(), parseUUID(taskID), result, req.SessionID, req.WorkDir, req.BranchName, req.SessionRolloutMissing, req.RetiredSessionID, req.DurableWorkDir)
+	task, transitioned, err := h.TaskService.CompleteTaskWithTransition(r.Context(), parseUUID(taskID), result, req.SessionID, req.WorkDir, req.BranchName, req.SessionRolloutMissing, req.RetiredSessionID, req.DurableWorkDir,
+		func(qtx *db.Queries, completed db.AgentTaskQueue) error {
+			return h.saveCodeVerification(r.Context(), qtx, completed, workspaceID)
+		})
 	if err != nil {
 		// A CompleteTask error is an infrastructure failure (transaction /
 		// assistant-outcome write), not a bad request: an already-finalized
@@ -6395,6 +6415,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
+	h.warnIfReviewPassUnrecorded(r.Context(), *task, req.Output)
 	h.recheckCIReview(r.Context(), task.IssueID, true)
 	// Reconcile deliberate inputs first: their follow-up is already a next step.
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).RecoverFinishedIssue(r.Context(), *task); err != nil {

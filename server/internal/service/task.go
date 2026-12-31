@@ -1961,6 +1961,8 @@ func (s *TaskService) publishDeferredWorkflowHandoff(ctx context.Context, task d
 // onto the agent's Instructions, matching the behavior of issue-bound
 // tasks assigned to the squad.
 type QuickCreateContext struct {
+	CodeVerification bool `json:"code_verification,omitempty"`
+
 	Type          string   `json:"type"`
 	Prompt        string   `json:"prompt"`
 	RequesterID   string   `json:"requester_id"`
@@ -5738,7 +5740,8 @@ func (s *TaskService) CompleteTask(ctx context.Context, taskID pgtype.UUID, resu
 // completed compare-and-swap. Callers with transaction-external side effects
 // must only run them when transitioned is true; a replay against an already
 // terminal task is still an idempotent success but must not emit them again.
-func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgtype.UUID, result []byte, sessionID, workDir, branchName string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) (*db.AgentTaskQueue, bool, error) {
+// Finalizers run inside the transaction only when the status changes.
+func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgtype.UUID, result []byte, sessionID, workDir, branchName string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, finalize ...func(*db.Queries, db.AgentTaskQueue) error) (*db.AgentTaskQueue, bool, error) {
 	var task db.AgentTaskQueue
 	var change *qoderIssueChange
 	// chatAssistantMsg is the single assistant outcome row written for a chat
@@ -5767,6 +5770,11 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			return err
 		}
 		task = t
+		for _, write := range finalize {
+			if err := write(qtx, t); err != nil {
+				return err
+			}
+		}
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -5916,7 +5924,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// new issue by querying for the most recent issue this agent created in
 	// the requester's workspace since the task started — more robust than
 	// parsing the agent's stdout for an identifier.
-	if qc, ok := s.parseQuickCreateContext(task); ok {
+	if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification {
 		s.notifyQuickCreateCompleted(ctx, task, qc, result)
 	}
 
@@ -6722,7 +6730,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// without losing their original prompt. Skipped when an auto-retry is
 	// pending — the new attempt will write its own outcome.
 	if retried == nil {
-		if qc, ok := s.parseQuickCreateContext(task); ok {
+		if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification {
 			attached, attachedErr := s.sourceContextAttachedByTask(ctx, task, qc)
 			switch {
 			case attachedErr != nil:

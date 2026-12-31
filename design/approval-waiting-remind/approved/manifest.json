@@ -1,0 +1,214 @@
+{
+  "canvas": "mRAnnjvGod",
+  "page": "WC47SFH5BG",
+  "snapshot": "UGq7ARuYjj",
+  "frames": [
+    {
+      "id": "N4FoT7JJhN",
+      "name": "RC-1315 · Desktop · Non-owner · Waiting",
+      "updatedAt": "2026-12-30T08:36:36.293Z",
+      "width": 1280,
+      "height": 760,
+      "file": "frames/profile-waiting-desktop.html",
+      "sha256": "fcbae25ea630ab4f1800a621fa8fb7c587c4e947d7c1c97c6122e9a494995f24"
+    },
+    {
+      "id": "19ekjd59t-",
+      "name": "RC-1315 · PWA · Non-owner · Waiting",
+      "updatedAt": "2026-12-30T08:36:36.904Z",
+      "width": 390,
+      "height": 820,
+      "file": "frames/profile-waiting-pwa.html",
+      "sha256": "b1d41f4ca9b82779715caa82beb902108aa40f187d1c70a9b6ecf9abf552dc3f"
+    },
+    {
+      "id": "6r-2Uq2NI3",
+      "name": "RC-333 · Repository · Desktop · Non-owner · Waiting",
+      "updatedAt": "2026-12-30T08:36:39.655Z",
+      "width": 1280,
+      "height": 680,
+      "file": "frames/repository-waiting-desktop.html",
+      "sha256": "79267f91f600100df0ab0744f4edff8a28d7640b3ad6daa23c963f4cc3af0923"
+    },
+    {
+      "id": "va48uYWm2b",
+      "name": "RC-333 · Repository · PWA · Non-owner · Waiting",
+      "updatedAt": "2026-12-30T08:36:41.056Z",
+      "width": 390,
+      "height": 720,
+      "file": "frames/repository-waiting-pwa.html",
+      "sha256": "7cf0ebc2cb9358f1ce6ba5bea40f10f534e7d6ae17514333ae7d5892b35a3df2"
+    },
+    {
+      "id": "zSXXG85cGM",
+      "name": "RC-1315 · Desktop · Non-owner · Reminder sent",
+      "updatedAt": "2026-12-30T08:36:37.668Z",
+      "width": 1280,
+      "height": 760,
+      "file": "frames/profile-sent-desktop.html",
+      "sha256": "ee9e1ca41241b4d2366b1017bdda9f1b9014a5e6ff3aa920a352594bff92bd68"
+    },
+    {
+      "id": "rxCepQY4nM",
+      "name": "RC-1315 · PWA · Non-owner · Reminder sent",
+      "updatedAt": "2026-12-30T08:36:38.453Z",
+      "width": 390,
+      "height": 820,
+      "file": "frames/profile-sent-pwa.html",
+      "sha256": "1169b7cc6768b5aa7a9ebbe62e90a6d408387ab4e4dcd011221a2007b811e396"
+    },
+    {
+      "id": "zodOK4pyAI",
+      "name": "RC-333 · Repository · Desktop · Non-owner · Reminder sent",
+      "updatedAt": "2026-12-30T08:36:41.678Z",
+      "width": 1280,
+      "height": 680,
+      "file": "frames/repository-sent-desktop.html",
+      "sha256": "411ca52f8cfda65c8aef28bd91f8e3a70329873ea76e830b7f2f86d333b576bb"
+    },
+    {
+      "id": "SxdFpI05g2",
+      "name": "RC-333 · Repository · PWA · Non-owner · Reminder sent",
+      "updatedAt": "2026-12-30T08:36:43.515Z",
+      "width": 390,
+      "height": 720,
+      "file": "frames/repository-sent-pwa.html",
+      "sha256": "bf16e07e829d4b8f6560498e2f34fc0108eb8901068211b3ba3931a02b339ef8"
+    },
+    {
+      "id": "US4lQReREx",
+      "name": "Shared issue routing · doc",
+      "updatedAt": "2026-12-30T08:43:40.425Z",
+      "width": 620,
+      "height": 630,
+      "file": "frames/shared-issue-routing.html",
+      "sha256": "dd494a2680f00a6eddf53dfd9af85336355eadd375dfdb7a346f822331d6dc50"
+    },
+    {
+      "id": "K1sCe1H3Xd",
+      "name": "RC-333 · Desktop private chat · Ask in a shared issue",
+      "updatedAt": "2026-12-30T08:36:28.439Z",
+      "width": 1280,
+      "height": 680,
+      "file": "frames/repository-private-chat-desktop.html",
+      "sha256": "43f2fde9005fc764cf491ee814fec8bf30d81173d653441592a3ebc78687bb8a"
+    },
+    {
+      "id": "gCHyJ3g98V",
+      "name": "RC-333 · PWA chat · Member needs a shared issue",
+      "updatedAt": "2026-12-30T08:36:29.525Z",
+      "width": 390,
+      "height": 720,
+      "file": "frames/repository-private-chat-pwa.html",
+      "sha256": "43f2fde9005fc764cf491ee814fec8bf30d81173d653441592a3ebc78687bb8a"
+    },
+    {
+      "id": "N976132pMz",
+      "name": "RC-333 · Desktop · Owner inbox · Approval reminder",
+      "updatedAt": "2026-12-30T08:38:13.039Z",
+      "width": 1280,
+      "height": 760,
+      "file": "frames/owner-inbox-desktop.html",
+      "sha256": "e4de2ad8f82cf802b20d2bd9ef1a458d3f1e1f92b791ec9cb808d059823ea2db"
+    },
+    {
+      "id": "Lf9QR94AMn",
+      "name": "RC-333 · PWA · Owner inbox · Approval reminder",
+      "updatedAt": "2026-12-30T08:38:14.762Z",
+      "width": 390,
+      "height": 820,
+      "file": "frames/owner-inbox-pwa.html",
+      "sha256": "ad4980e9a4e77362ca6dda656aff8cdc2c0cbcf9c7a90a55060b78261a03f93a"
+    },
+    {
+      "id": "oBNEUKok-w",
+      "name": "RC-333 · Non-owner configuration card · doc",
+      "updatedAt": "2026-12-30T08:37:05.483Z",
+      "width": 760,
+      "height": 780,
+      "file": "frames/non-owner-configuration-card.html",
+      "sha256": "abd4d0e9fb252bafbc95d4d4307b407dc2779633eea0f00178cd1aabcb23e6e4"
+    },
+    {
+      "id": "VpPUVqzBPR",
+      "name": "RC-1315 · motion",
+      "updatedAt": "2026-12-30T06:30:18.151Z",
+      "width": 760,
+      "height": 395,
+      "file": "frames/motion.html",
+      "sha256": "982df9846d632f1b3f505677b040026b70908a531fbb4a691533146db667a2ea"
+    },
+    {
+      "id": "B3qF2a1wF8",
+      "name": "RC-333 · tokens",
+      "updatedAt": "2026-12-30T01:33:19.521Z",
+      "width": 620,
+      "height": 395,
+      "file": "frames/tokens.html",
+      "sha256": "6b6ec235e5f4a290f890f73703ab40667e2f6b59fd07fd31869aa52e040f6c88"
+    },
+    {
+      "id": "6M-7IYnK88",
+      "name": "RC-333 · Repository · PWA issue · Owner review from Inbox",
+      "updatedAt": "2026-12-30T08:34:56.954Z",
+      "width": 390,
+      "height": 820,
+      "file": "frames/owner-review-from-inbox-pwa.html",
+      "sha256": "7323aeca7da5efa0921344cfe01b724e56a7e9299939d712909f9e792cd85691"
+    },
+    {
+      "id": "mVXaeQtmlf",
+      "name": "RC-1315 · PWA · Applied receipt",
+      "updatedAt": "2026-12-30T06:30:23.035Z",
+      "width": 390,
+      "height": 820,
+      "file": "frames/profile-applied-receipt-pwa.html",
+      "sha256": "e300b2695a67eae5d52a26d19a073729f72a2e6bd292e3b008c2becbdc026712"
+    },
+    {
+      "id": "Fp9Gq2g5mQ",
+      "name": "RC-1315 · PWA · Declined",
+      "updatedAt": "2026-12-30T06:30:23.518Z",
+      "width": 390,
+      "height": 820,
+      "file": "frames/profile-declined-receipt-pwa.html",
+      "sha256": "3f16ea8b9343af42e7ddf217ee26d9dcfe80a0794c8d39d853e2286d0422ac00"
+    },
+    {
+      "id": "XrSIzdsgtr",
+      "name": "RC-1315 · Desktop · Non-owner · Applied",
+      "updatedAt": "2026-12-30T06:30:20.806Z",
+      "width": 1280,
+      "height": 760,
+      "file": "frames/profile-outcome-desktop.html",
+      "sha256": "d5ad7dc8910d7897c170a8af6bf9ee1e789ae43e1983600609d05f018f93edfd"
+    },
+    {
+      "id": "6ZMjyOQrnY",
+      "name": "RC-1315 · PWA · Non-owner · Applied",
+      "updatedAt": "2026-12-30T06:30:28.974Z",
+      "width": 390,
+      "height": 820,
+      "file": "frames/profile-outcome-pwa.html",
+      "sha256": "04c283730f934ed6b0706e508f34f179e34149f7dad331f6024590c85f7e8b55"
+    },
+    {
+      "id": "vga_uFcB1w",
+      "name": "Owner approval · Desktop",
+      "updatedAt": "2026-12-30T06:11:43.748Z",
+      "width": 1280,
+      "height": 680,
+      "file": "frames/owner-review-from-inbox-desktop.html",
+      "sha256": "db094de6e3dd99c763d8bc7d0650e61d69fb73885723f37911b16764f008ec3e"
+    },
+    {
+      "id": "ASLEpXVXL-",
+      "name": "PWA · Request declined",
+      "updatedAt": "2026-12-30T06:12:41.317Z",
+      "width": 390,
+      "height": 720,
+      "file": "frames/repository-declined-receipt-pwa.html",
+      "sha256": "3daef2ce14db3a59813e42f30769799d220827941deb675b4008bd38c1d026d6"
+    }
+  ]
+}

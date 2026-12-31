@@ -423,6 +423,7 @@ const countUnreadInbox = `-- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = $1
   AND (i.type <> 'read_volume_alert' OR $2::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   AND (i.recipient_type = $3 OR (i.recipient_type = 'account_security' AND $4::boolean))
@@ -469,6 +470,7 @@ FROM (
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
     WHERE (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND $2::boolean))
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
@@ -987,6 +989,7 @@ func (q *Queries) FollowUpQuestionAfterAnswerRemovalOnClosedIssue(ctx context.Co
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at FROM inbox_item i
 WHERE i.id = $1 AND i.workspace_id = $2
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
 `
@@ -1204,6 +1207,7 @@ WITH active_issue AS MATERIALIZED (
     FROM inbox_item i
     WHERE i.workspace_id = $1
       AND (i.type <> 'read_volume_alert' OR $4::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND $5::boolean))
@@ -1397,6 +1401,7 @@ FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND $4::boolean)) AND i.recipient_id = $3 AND i.archived = false
   AND (i.type <> 'read_volume_alert' OR $5::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row

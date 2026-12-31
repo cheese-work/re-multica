@@ -163,6 +163,9 @@ func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, moved
 		start = end
 	}
 	s.noticeExhaustedProviders(ctx, rows)
+	if err := s.noticeRuntimeStalls(ctx, now, pgtype.UUID{}); err != nil {
+		slog.Warn("runtime watchdog failed", "error", err)
+	}
 	return len(rows), moved, nil
 }
 

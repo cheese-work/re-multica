@@ -197,6 +197,7 @@ export function ChatWindowMessages({
           key={sessionId ?? "__new__"}
           active={isPresent}
           revealKey={sessionId}
+            showConfigApprovals
           enterTransition={sessionReveal.isSwitch ? "fade" : null}
           onRevealed={onReady}
           messages={messages}

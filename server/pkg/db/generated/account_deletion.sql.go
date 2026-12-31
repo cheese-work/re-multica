@@ -366,6 +366,7 @@ search_access AS (
 plugin_storage_rows AS (
     DELETE FROM plugin_storage AS ps WHERE ps.scope_type = 'user' AND ps.scope_id = $1
 ),
+stuck_work AS (DELETE FROM stuck_work_digest WHERE recipient_id = $1),
 inbox AS (
     DELETE FROM inbox_item WHERE (recipient_type = 'member' OR recipient_type = 'account_security') AND recipient_id = $1
 ),
