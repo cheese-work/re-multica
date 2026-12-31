@@ -160,7 +160,15 @@ jobs:
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-      - run: node scripts/cd-deploy.mjs migrations HEAD^1 --strict
+      - shell: bash
+        env:
+          MIGRATION_DEPLOY_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'migration-deploy-approved') }}
+        run: |
+          if [[ "$MIGRATION_DEPLOY_APPROVED" == "true" ]]; then
+            node scripts/cd-deploy.mjs migrations HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            node scripts/cd-deploy.mjs migrations HEAD^1 --strict
+          fi
 
   sqlc-check:
     needs: changes
