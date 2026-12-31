@@ -1213,14 +1213,24 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
 const configApprovalStatus = z.object({ status: z.string() });
 const profileStarter = z.object({ label: z.string(), prompt: z.string() });
 const configApprovalProfile = z.object({ description: z.string(), conversation_starters: z.array(profileStarter) });
-const configApprovalOwner = configApprovalStatus.extend({
-  operation: z.literal("agent.profile.update.v1"),
+const configApprovalOwnerFields = configApprovalStatus.extend({
   can_decide: z.boolean(),
   target_name: z.string().optional(),
   expires_at: z.string().optional(),
   applied_at: z.string().optional(),
-  changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
 });
+const configApprovalOwner = z.discriminatedUnion("operation", [
+  configApprovalOwnerFields.extend({
+    operation: z.literal("agent.profile.update.v1"),
+    changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
+  }),
+  configApprovalOwnerFields.extend({
+    operation: z.literal("workspace.repo.add.v1"),
+    changes: z.tuple([z.object({
+      url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional(),
+    })]),
+  }),
+]);
 const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
 function configApprovalPath(workspaceId: string, proposalId: string) {
   return `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations/${encodeURIComponent(proposalId)}`;

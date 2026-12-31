@@ -26,7 +26,6 @@ func TestConfigApprovalRendererCoverage(t *testing.T) {
 		"agent.model-args.resend.v1":    true,
 		"agent.runtime-order.update.v1": true,
 		"workspace.settings.patch.v1":   true, // Server path shipped in #621.
-		"workspace.repo.add.v1":         true, // Renderer lands in the repository card follow-up.
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

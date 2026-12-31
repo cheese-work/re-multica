@@ -267,9 +267,9 @@ EmptyJobRoles      []string`,
 	"server/internal/testutil/workspaces.go": `deleted_job_role_holder AS (DELETE FROM job_role_holder WHERE role_id IN (
 SELECT id FROM job_role WHERE workspace_id IN (SELECT id FROM doomed)
 deleted_job_role AS (DELETE FROM job_role WHERE workspace_id IN (SELECT id FROM doomed)),`,
-	"server/migrations/990127_job_roles.down.sql": `DROP TABLE job_role_holder;
+	"server/migrations/990128_job_roles.down.sql": `DROP TABLE job_role_holder;
 DROP TABLE job_role;`,
-	"server/migrations/990127_job_roles.up.sql": `CREATE TABLE job_role (
+	"server/migrations/990128_job_roles.up.sql": `CREATE TABLE job_role (
 CREATE TABLE job_role_holder (
 role_id uuid NOT NULL,
 PRIMARY KEY (role_id, member_id),

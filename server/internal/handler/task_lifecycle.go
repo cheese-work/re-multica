@@ -486,7 +486,7 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 	if res.AssigneeUpdated && res.UpdatedIssue != nil && res.PrevIssue != nil {
 		prev := *res.PrevIssue
 		updated := *res.UpdatedIssue
-		issueResp := issueToResponse(updated, h.getIssuePrefix(r.Context(), updated.WorkspaceID))
+		issueResp := h.issueWithDeadline(r.Context(), updated, h.getIssuePrefix(r.Context(), updated.WorkspaceID))
 		h.fillStatusCategory(r.Context(), updated.WorkspaceID, projectaccess.Hidden{}, &issueResp)
 		h.publish(protocol.EventIssueUpdated, workspaceIDStr, actorType, actorID, map[string]any{
 			"issue":                      issueResp,
