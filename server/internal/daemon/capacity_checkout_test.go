@@ -103,3 +103,27 @@ func TestCapacityCheckoutReports(t *testing.T) {
 		t.Fatalf("runtime cursors lost: %v", reports)
 	}
 }
+
+func TestCapacityCheckoutPreservesPendingProof(t *testing.T) {
+	d := new(Daemon)
+	proof := &protocol.CheckoutProof{Key: "verified"}
+	d.checkoutReady.Store("first", &protocol.CheckoutProgress{After: "verified", Proof: proof})
+
+	next := protocol.CheckoutProbe{TaskID: "newer"}
+	d.verifyCheckout("first", next)
+	if got := d.checkoutReports().For("first"); got.After != "verified" || got.Proof != proof {
+		t.Fatalf("newer probe displaced pending proof: %+v", got)
+	}
+
+	d.verifyCheckout("second", next)
+	if got := d.checkoutReports().For("second"); got.After != "newer" {
+		t.Fatalf("pending proof blocked a different runtime: %+v", got)
+	}
+
+	// Once the proof expires, its cursor remains and the next probe may advance it.
+	d.checkoutReady.Store("first", &protocol.CheckoutProgress{After: "verified"})
+	d.verifyCheckout("first", next)
+	if got := d.checkoutReports().For("first"); got.After != "newer" || got.Proof != nil {
+		t.Fatalf("probe failed to advance after proof expiration: %+v", got)
+	}
+}

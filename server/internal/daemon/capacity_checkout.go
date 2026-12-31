@@ -14,6 +14,11 @@ import (
 // A busy runtime cannot suppress another runtime's heartbeat request.
 func (d *Daemon) verifyCheckout(runtime string, q protocol.CheckoutProbe) {
 	defer d.checkoutBusy.Delete(runtime)
+	// Keep reporting the proof for its full observation window. Once it
+	// expires, the cursor alone lets the server request the next checkout.
+	if current, ok := d.checkoutReady.Load(runtime); ok && current.(*protocol.CheckoutProgress).Proof != nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	result := &protocol.CheckoutProgress{After: q.TaskID, Proof: checkoutProof(ctx, d.cfg.WorkspacesRoot, q)}
