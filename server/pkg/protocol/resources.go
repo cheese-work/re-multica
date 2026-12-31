@@ -4,6 +4,14 @@ package protocol
 // ResourceGauges names. It carries numbers only, never a path.
 type Resources map[string]float64
 
+const (
+	HostCPUPercent     = "host_cpu_percent"
+	HostGPUPercent     = "host_gpu_percent"
+	HostGPUUsed        = "host_gpu_memory_used_bytes"
+	HostGPUTotal       = "host_gpu_memory_total_bytes"
+	HostGPUTemperature = "host_gpu_temperature_celsius"
+)
+
 // ResourceGauges is every value the server accepts, with its metric help. A
 // daemon leaves out what its platform does not measure.
 var ResourceGauges = map[string]string{
