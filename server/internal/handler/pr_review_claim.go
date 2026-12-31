@@ -25,7 +25,10 @@ const (
 	reviewClaimLookupTimeout = 20 * time.Second
 	reviewClaimLookupRetry   = 5 * time.Second
 	reviewClaimResultTTL     = 30 * time.Second
-	reviewClaimLookupLimit   = 32
+	// A green result must outlive the daemon's three-minute WebSocket safety
+	// poll, or a missed wakeup could leave it expired at every claim.
+	reviewClaimReadyTTL    = 5 * time.Minute
+	reviewClaimLookupLimit = 32
 )
 
 var opsReviewRequest = regexp.MustCompile(`(?i)\bOpsReview\b`)
@@ -127,7 +130,13 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	if starting && input.CheckedPR == uuidToString(pr.ID) &&
 		input.PRVersion == pr.UpdatedAt.Time.UnixMicro() && time.Now().Before(validUntil) {
 		// Start may be routed to a different backend replica than claim.
-		result = reviewClaimResult{ready: true, expiresAt: validUntil}
+		result = reviewClaimResult{ready: true}
+	} else if starting {
+		// Preparation outlived the grant. StartTask is outside the batch claim
+		// budget, so check again here rather than requeue and prepare forever.
+		lookupCtx, cancel := context.WithTimeout(ctx, reviewClaimLookupTimeout)
+		result = fetchReviewClaimResult(lookupCtx, h.PRRefresh, pr)
+		cancel()
 	} else {
 		result, pending = h.lookupClaimReviewCI(pr)
 	}
@@ -137,7 +146,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
 	}
 	if ready {
-		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task, result.expiresAt)
+		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task, time.Now().Add(reviewClaimResultTTL))
 		if claimErr != nil {
 			return h.rejectClaimSourceLoad(ctx, task, claimErr, "review reservation", uuidToString(issue.ID))
 		}
@@ -162,6 +171,9 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
 	}
+	if requeued && pending {
+		h.wakeWhenReviewCIKnown(reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}, task.ID)
+	}
 	if requeued && !input.Delayed {
 		obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
 	}
@@ -183,6 +195,7 @@ type reviewClaimResult struct {
 type reviewClaimLookups struct {
 	mu      sync.Mutex
 	results map[reviewClaimLookupKey]reviewClaimResult
+	waiters map[reviewClaimLookupKey]map[pgtype.UUID]bool
 	active  int
 }
 
@@ -223,23 +236,78 @@ func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewC
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), reviewClaimLookupTimeout)
 		defer cancel()
-		started := time.Now()
-		_, ready, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
-		elapsed := time.Since(started)
-		if err == nil && ctx.Err() != nil {
-			ready, err = false, ctx.Err()
-		}
-		if err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged) {
-			slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "error", err)
-		} else {
-			slog.Debug("review CI lookup finished", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "ready", ready)
-		}
+		result := fetchReviewClaimResult(ctx, refresh, pr)
 		lookups.mu.Lock()
 		lookups.active--
-		lookups.results[key] = reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(reviewClaimResultTTL), ready: ready, err: err}
+		lookups.results[key] = result
+		waiters := lookups.waiters[key]
+		delete(lookups.waiters, key)
 		lookups.mu.Unlock()
+		for taskID := range waiters {
+			h.wakeReviewClaim(taskID)
+		}
 	}()
 	return reviewClaimResult{}, true
+}
+
+func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr db.ListPullRequestsByIssueRow) reviewClaimResult {
+	started := time.Now()
+	_, ready, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+	elapsed := time.Since(started)
+	if err == nil && ctx.Err() != nil {
+		ready, err = false, ctx.Err()
+	}
+	if err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged) {
+		slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "error", err)
+	} else {
+		slog.Debug("review CI lookup finished", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "ready", ready)
+	}
+	ttl := reviewClaimResultTTL
+	if ready {
+		ttl = reviewClaimReadyTTL
+	}
+	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl), ready: ready, err: err}
+}
+
+// Register only after the requeue committed, so a fast lookup cannot wake the
+// task before its delay is written.
+func (h *Handler) wakeWhenReviewCIKnown(key reviewClaimLookupKey, taskID pgtype.UUID) {
+	lookups := h.reviewClaimLookups
+	lookups.mu.Lock()
+	result, ok := lookups.results[key]
+	if ok && result.expiresAt.IsZero() {
+		if lookups.waiters == nil {
+			lookups.waiters = make(map[reviewClaimLookupKey]map[pgtype.UUID]bool)
+		}
+		if lookups.waiters[key] == nil {
+			lookups.waiters[key] = make(map[pgtype.UUID]bool)
+		}
+		lookups.waiters[key][taskID] = true
+	}
+	lookups.mu.Unlock()
+	// Without a result or a running lookup (limit reached), the delay retries.
+	if ok && !result.expiresAt.IsZero() {
+		h.wakeReviewClaim(taskID)
+	}
+}
+
+// An idle daemon sleeps through a short not_before, so make the task due and
+// tell its runtime once the lookup has an answer.
+func (h *Handler) wakeReviewClaim(taskID pgtype.UUID) {
+	ctx, cancel := context.WithTimeout(context.Background(), batchClaimRecoveryTimeout)
+	defer cancel()
+	var runtimeID pgtype.UUID
+	err := h.DB.QueryRow(ctx, `UPDATE agent_task_queue SET not_before=now()
+		WHERE id=$1 AND status='queued' AND context->>'review_ci_delayed'='true'
+		RETURNING runtime_id`, taskID).Scan(&runtimeID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		slog.Warn("wake review claim", "task_id", uuidToString(taskID), "error", err)
+		return
+	}
+	h.TaskService.NotifyRuntimeMayHaveWork(runtimeID)
 }
 
 func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, expiresAt time.Time) (bool, bool, error) {

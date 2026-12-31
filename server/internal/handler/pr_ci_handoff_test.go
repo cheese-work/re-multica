@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -355,6 +356,18 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		if reclaimed != task {
 			t.Fatalf("expected the same review to resume: %s", raw)
 		}
+		expireGrant := func(id string) {
+			dbfx.Exec(t, "UPDATE agent_task_queue SET context=context || '{\"review_ci_valid_until\":1}' WHERE id=$1", id)
+		}
+		state.Store(red) // no refresh: only a live check at start can see it
+		expireGrant(task)
+		startReview(task, http.StatusConflict)
+		state.Store(clean)
+		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE id=$1", task)
+		waitForClaimCI(t, issue)
+		if reclaimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime); reclaimed != task {
+			t.Fatalf("expected the same review to resume after a late red start: %s", raw)
+		}
 		waitReq := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+task+"/wait-local-directory", nil), "taskId", task)
 		testutil.Call(t, testHandler.MarkTaskWaitingLocalDirectory, waitReq).Want(http.StatusOK)
 		startReview(task, http.StatusOK)
@@ -426,12 +439,34 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			if reply := completeTaskViaHandler(t, next, "Finished."); reply.Code != http.StatusOK {
 				t.Fatalf("complete unrelated run: HTTP %d %s", reply.Code, reply.Body)
 			}
+			// An idle daemon polls minutes apart. Only the finished lookup may
+			// make this task due again.
+			previousWakeup := testHandler.TaskService.Wakeup
+			wakeups := &recordingTaskWakeup{}
+			testHandler.TaskService.Wakeup = wakeups
+			defer func() { testHandler.TaskService.Wakeup = previousWakeup }()
+			dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now()+interval '1 hour' WHERE id=$1", first)
 			deadline := time.Now().Add(16 * time.Second)
+			for !wakeups.woke(reviewRuntime) {
+				if time.Now().After(deadline) {
+					t.Fatal("finished CI lookup did not wake the review runtime")
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			// The green result must outlive that safety poll.
+			testHandler.reviewClaimLookups.mu.Lock()
+			result := testHandler.reviewClaimLookups.results[reviewClaimLookupKey{prID: pr.ID, head: newHead}]
+			testHandler.reviewClaimLookups.mu.Unlock()
+			if !result.ready || time.Until(result.expiresAt) <= 3*time.Minute {
+				t.Errorf("green result ready=%t expires in %s, want more than the 3m poll", result.ready, time.Until(result.expiresAt))
+			}
 			for time.Now().Before(deadline) {
 				if got := poll(); len(got) == 1 && got[0].ID == first {
 					req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+first+"/start", nil), "taskId", first)
 					otherBackend := *testHandler
 					otherBackend.reviewClaimLookups = &reviewClaimLookups{}
+					// Slow preparation: the grant is gone by the time of start.
+					dbfx.Exec(t, "UPDATE agent_task_queue SET context=context || '{\"review_ci_valid_until\":1}' WHERE id=$1", first)
 					testutil.Call(t, otherBackend.StartTask, req).Want(http.StatusOK)
 					if reply := completeTaskViaHandler(t, first, "Reviewed."); reply.Code != http.StatusOK {
 						t.Fatalf("complete slow review: HTTP %d %s", reply.Code, reply.Body)
@@ -648,4 +683,24 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		})
 	}
 
+}
+
+type recordingTaskWakeup struct {
+	mu       sync.Mutex
+	runtimes map[string]bool
+}
+
+func (r *recordingTaskWakeup) NotifyTaskAvailable(runtimeID, _ string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.runtimes == nil {
+		r.runtimes = map[string]bool{}
+	}
+	r.runtimes[runtimeID] = true
+}
+
+func (r *recordingTaskWakeup) woke(runtimeID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.runtimes[runtimeID]
 }
