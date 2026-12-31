@@ -66,12 +66,20 @@ func chooseReviewRuntime(entries []db.ListRuntimeFallbackEntriesRow, evidence re
 }
 
 func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task db.AgentTaskQueue) (evidence reviewRuntimeEvidence, applicable bool, err error) {
+	reviewer, err := h.isWorkflowReviewer(ctx, issue, task)
+	if err != nil || !reviewer {
+		return evidence, false, err
+	}
 	if task.TriggerCommentID.Valid {
 		comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: task.TriggerCommentID, WorkspaceID: issue.WorkspaceID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return evidence, false, err
 		}
-		if opsReviewRequest.MatchString(comment.Content) {
+		// An explicit request starts with "OpsReview request:" and names the
+		// workflow reviewer on that line. Discussion and verdicts are prose.
+		firstLine, _, _ := strings.Cut(strings.TrimSpace(comment.Content), "\n")
+		if comment.IssueID == issue.ID && strings.HasPrefix(strings.ToLower(firstLine), "opsreview request:") &&
+			strings.Contains(firstLine, "](mention://agent/"+uuidToString(task.AgentID)+")") {
 			evidence.ops = true
 			if comment.AuthorType == "agent" && comment.AuthorID != task.AgentID {
 				source, err := h.Queries.GetAgentTask(ctx, comment.SourceTaskID)
@@ -81,10 +89,6 @@ func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task d
 			}
 			return evidence, true, nil
 		}
-	}
-	reviewer, err := h.isWorkflowReviewer(ctx, issue, task)
-	if err != nil || !reviewer {
-		return evidence, false, err
 	}
 	head, err := h.Queries.GetIssueReviewHeadSha(ctx, issue.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -146,6 +150,10 @@ func (h *Handler) reviewRuntime(ctx context.Context, issue db.Issue, task db.Age
 	if err != nil {
 		return reviewRuntimeChoice{}, true, err
 	}
+	if len(entries) == 0 {
+		choice, err := h.reviewRuntimeBinding(ctx, issue, task, evidence)
+		return choice, true, err
+	}
 	// Keep the provider admission policy authoritative for saver, including
 	// direct requests and priority. A review route never overrides a stop.
 	rows, err := h.DB.Query(ctx, `SELECT r.id FROM agent_task_queue t
@@ -161,6 +169,33 @@ func (h *Handler) reviewRuntime(ctx context.Context, issue db.Issue, task db.Age
 		return !slices.Contains(admitted, entry.RuntimeID)
 	})
 	return chooseReviewRuntime(entries, evidence), true, err
+}
+
+// A binding already admits normal work without an approved order. Use it
+// for review only when its lab is known and independent of all authors.
+func (h *Handler) reviewRuntimeBinding(ctx context.Context, issue db.Issue, task db.AgentTaskQueue, evidence reviewRuntimeEvidence) (reviewRuntimeChoice, error) {
+	if len(evidence.labs) == 0 || slices.Contains(evidence.labs, "") {
+		return reviewRuntimeChoice{}, nil
+	}
+	var id pgtype.UUID
+	var provider string
+	err := h.DB.QueryRow(ctx, `SELECT r.id, r.provider FROM agent_task_queue t
+		JOIN agent a ON a.id=t.agent_id AND a.workspace_id=$2
+		JOIN agent_runtime r ON r.id=a.runtime_id AND r.workspace_id=a.workspace_id
+		WHERE t.id=$1 AND r.status='online' AND provider_wait_reason(t,r) IS NULL
+		AND NOT runtime_fallback_holds_task(t.agent_id,r.id,t.issue_id,t.chat_session_id,t.autopilot_run_id)`,
+		task.ID, issue.WorkspaceID).Scan(&id, &provider)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return reviewRuntimeChoice{}, nil
+	}
+	if err != nil {
+		return reviewRuntimeChoice{}, err
+	}
+	lab := agentreview.LabForProvider(provider)
+	if (lab != "openai" && lab != "anthropic") || slices.Contains(evidence.labs, lab) {
+		return reviewRuntimeChoice{}, nil
+	}
+	return reviewRuntimeChoice{id: id}, nil
 }
 
 func reviewRuntimeIDs(entries []db.ListRuntimeFallbackEntriesRow) []pgtype.UUID {
@@ -216,7 +251,7 @@ func (h *Handler) routeQueuedReviews(ctx context.Context) error {
     AND (t.context @> '{"review_runtime_selected":true}' OR
       (w.settings->>'runtime_fallback_enabled'='true' AND
        (t.workflow_step='agent_review' OR (i.status='agent_review' AND i.assignee_id=t.agent_id)
-        OR c.content ~* '\mOpsReview\M')))
+        OR c.content ~* '^[[:space:]]*OpsReview request:')))
   ORDER BY t.context->>'review_runtime_checked_at' NULLS FIRST, t.created_at, t.id
   LIMIT 50`)
 	if err != nil {

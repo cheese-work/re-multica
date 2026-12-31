@@ -18,25 +18,49 @@ func TestReviewRuntimeHoldsOpsReviewWithUnknownAuthor(t *testing.T) {
 	runtime := dbfx.Runtime(t, "review", testutil.Cols{"provider": "codex"})
 	reviewer := dbfx.Agent(t, "reviewer", runtime)
 	setWorkflowHandoff(t, wf.ID, review, handToAgent(reviewer, "Review")).Want(200)
-	useReviewRouting(t, "codex", "saver")
-	issue := dbfx.Issue(t, "Maintenance", testutil.Cols{"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer})
-	comment := dbfx.Comment(t, issue, "OpsReview requested")
-	task := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "trigger_comment_id": comment, "workflow_step": review})
-	claimed, _, _, raw := claimAgentInstructionsForTest(t, runtime)
-	if claimed == task {
-		t.Fatalf("OpsReview launched with unknown plan attribution: %s", claimed)
+	useReviewRouting(t, "claude", "saver")
+	for _, tc := range []struct {
+		name, message string
+		worker, hold  bool
+	}{
+		{name: "unknown plan author holds", message: "OpsReview request: " + reviewRuntimeTestMention(reviewer), hold: true},
+		{name: "worker proceeds", worker: true},
+		{name: "reviewer discussing a plan proceeds", message: reviewRuntimeTestMention(reviewer) + " no OpsReview is needed here"},
+		{name: "reviewer receiving a verdict proceeds", message: "OpsReview (Claude) plan-123: PASS " + reviewRuntimeTestMention(reviewer)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent, message, step := reviewer, tc.message, review
+			if tc.worker {
+				agent = dbfx.Agent(t, "worker", runtime)
+				message = "OpsReview request: " + reviewRuntimeTestMention(agent)
+				step = "in_progress"
+			}
+			issue := dbfx.Issue(t, "Maintenance", testutil.Cols{"project_id": project, "status": step, "assignee_type": "agent", "assignee_id": agent})
+			comment := dbfx.Comment(t, issue, message)
+			task := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "trigger_comment_id": comment, "workflow_step": step})
+			claimed, _, _, raw := claimAgentInstructionsForTest(t, runtime)
+			if (claimed != task) != tc.hold {
+				t.Fatalf("claim = %q, task = %q, want hold = %v (%s)", claimed, task, tc.hold, raw)
+			}
+			if tc.hold {
+				row, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(task))
+				if err != nil || row.Status != "queued" {
+					t.Fatalf("OpsReview must stay queued: %s %v", row.Status, err)
+				}
+			}
+		})
 	}
-	row, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(task))
-	if err != nil || row.Status != "queued" {
-		t.Fatalf("OpsReview must stay queued: %s %v (%s)", row.Status, err, raw)
-	}
+}
+
+func reviewRuntimeTestMention(agent string) string {
+	return "[@Agent](mention://agent/" + agent + ")"
 }
 
 func TestReviewRuntimeRoutesPRByStartedAuthor(t *testing.T) {
 	for _, tc := range []struct {
-		name, writer, limited, mode          string
-		mixed, unknown, offline, stopAtStart bool
-		wantTarget                           bool
+		name, writer, limited, mode             string
+		mixed, unknown, offline, stopAtStart    bool
+		wantTarget, noOrder, independentBinding bool
 	}{
 		{name: "Anthropic saver", writer: "codex", limited: "claude", mode: "saver", wantTarget: true},
 		{name: "OpenAI saver", writer: "claude", limited: "codex", mode: "saver", wantTarget: true},
@@ -46,13 +70,19 @@ func TestReviewRuntimeRoutesPRByStartedAuthor(t *testing.T) {
 		{name: "unknown author", writer: "claude", limited: "codex", mode: "saver", unknown: true},
 		{name: "stopped review provider", writer: "claude", limited: "codex", mode: "stop"},
 		{name: "offline review runtime", writer: "claude", limited: "codex", mode: "saver", offline: true},
+		{name: "independent binding without order", writer: "claude", limited: "codex", mode: "saver", noOrder: true, independentBinding: true, wantTarget: true},
+		{name: "same-lab binding without order", writer: "claude", limited: "codex", mode: "saver", noOrder: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opposite := "codex"
 			if tc.writer == opposite {
 				opposite = "claude"
 			}
-			f := newAgentReviewFixture(t, tc.writer)
+			binding := tc.writer
+			if tc.independentBinding {
+				binding = opposite
+			}
+			f := newAgentReviewFixture(t, binding)
 			dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", f.taskID)
 			useReviewRouting(t, tc.limited, tc.mode)
 			review := createTestCustomStatus(t, "agent_review", "started").Key
@@ -61,7 +91,9 @@ func TestReviewRuntimeRoutesPRByStartedAuthor(t *testing.T) {
 			setProjectWorkflow(t, project, map[string]any{"workflow_id": wf.ID}).Want(200)
 			setWorkflowHandoff(t, wf.ID, review, handToAgent(f.reviewerID, "Review this PR")).Want(200)
 			dbfx.Exec(t, "UPDATE issue SET project_id=$2,status=$3,assignee_type='agent',assignee_id=$4 WHERE id=$1", f.issueID, project, review, f.reviewerID)
-			dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", f.authorTaskID, f.reviewerRuntime)
+			if !tc.independentBinding {
+				dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", f.authorTaskID, f.reviewerRuntime)
+			}
 			if tc.unknown {
 				dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=NULL WHERE id=$1", f.authorTaskID)
 			}
@@ -70,7 +102,14 @@ func TestReviewRuntimeRoutesPRByStartedAuthor(t *testing.T) {
 				status = "offline"
 			}
 			target := dbfx.Runtime(t, "independent", testutil.Cols{"provider": opposite, "status": status})
-			for i, runtime := range []string{f.reviewerRuntime, target} {
+			if tc.independentBinding {
+				target = f.reviewerRuntime
+			}
+			var runtimeOrder []string
+			if !tc.noOrder {
+				runtimeOrder = []string{f.reviewerRuntime, target}
+			}
+			for i, runtime := range runtimeOrder {
 				dbfx.Exec(t, `INSERT INTO agent_runtime_pool_member (workspace_id,agent_id,runtime_id,position,authorized_by)
      VALUES ($1,$2,$3,$4,$5)`, testWorkspaceID, f.reviewerID, runtime, i+1, testUserID)
 				dbfx.Cleanup(t, "DELETE FROM agent_runtime_pool_member WHERE agent_id=$1 AND runtime_id=$2", f.reviewerID, runtime)
