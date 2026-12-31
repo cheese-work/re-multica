@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 // Read after fallback has settled. The watchdog never enqueues or moves work.
@@ -82,12 +83,22 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		changes, err := q.SyncRuntimeQueueIncidents(ctx, db.SyncRuntimeQueueIncidentsParams{
 			Scope: scope, StalledAgentIds: stalled,
 		})
+		if err != nil || len(changes) == 0 {
+			return err
+		}
+		recipients, err := listStuckWorkOwners(ctx, q, scope)
 		if err != nil {
 			return err
 		}
+		byWorkspace := make(map[pgtype.UUID][]pgtype.UUID)
+		for _, recipient := range recipients {
+			byWorkspace[recipient.WorkspaceID] = append(byWorkspace[recipient.WorkspaceID], recipient.UserID)
+		}
 		for _, change := range changes {
-			if err := deliverQueueStall(ctx, q, &pending, change); err != nil {
-				return err
+			for _, recipient := range byWorkspace[change.WorkspaceID] {
+				if err := deliverQueueStall(ctx, q, &pending, change, recipient); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -98,7 +109,7 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 	return rows, err
 }
 
-func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow) error {
+func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, recipient pgtype.UUID) error {
 	title := change.AgentName + "'s queue stall cleared"
 	body := "The watchdog no longer sees waiting work with free capacity and no recent start."
 	severity, phase := "info", "recovered"
@@ -109,7 +120,7 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 	}
 	details, _ := json.Marshal(map[string]string{"runtime_stall": "queue/" + phase, "agent_id": util.UUIDToString(change.AgentID)})
 	_, _, err := inbox.Deliver(ctx, q, pending, inbox.Notification{Params: db.CreateInboxItemParams{
-		ID: dbid.NewV7(), WorkspaceID: change.WorkspaceID, RecipientType: "member", RecipientID: change.UserID,
+		ID: dbid.NewV7(), WorkspaceID: change.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: recipient,
 		Type: inbox.TypeRuntimeQueueNotice, Severity: severity, Title: title, Details: details,
 		Body: pgtype.Text{String: body, Valid: true}, ActorType: pgtype.Text{String: "system", Valid: true},
 	}})

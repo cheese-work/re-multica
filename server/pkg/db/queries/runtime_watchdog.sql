@@ -141,7 +141,6 @@ WITH workspaces AS MATERIALIZED (
     UNION ALL
     SELECT workspace_id, agent_id, false AS opened FROM cleared
 )
-SELECT c.workspace_id, a.name AS agent_name, c.agent_id, c.opened::bool AS opened, m.user_id
+SELECT c.workspace_id, a.name AS agent_name, c.agent_id, c.opened::bool AS opened
 FROM changes c
-JOIN agent a ON a.id = c.agent_id AND a.workspace_id = c.workspace_id
-JOIN member m ON m.workspace_id = c.workspace_id AND m.role = 'owner';
+JOIN agent a ON a.id = c.agent_id AND a.workspace_id = c.workspace_id;
