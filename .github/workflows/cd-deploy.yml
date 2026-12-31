@@ -68,6 +68,11 @@ jobs:
     if: ${{ inputs.metrics_region == '' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pull-requests: read
     outputs:
       sha: ${{ steps.gate.outputs.sha }}
       deploy: ${{ steps.gate.outputs.deploy }}
@@ -164,6 +169,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       state: ${{ steps.cutover.outputs.state }}
+      cutover_step: ${{ steps.cutover.outcome }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
       QUALIFY_RUN: ${{ needs.authorize.outputs.run || github.run_id }}
@@ -246,7 +252,7 @@ jobs:
   # very end, where no step can see it. Also reads E5 back after a failed or rolled back cutover.
   verify:
     needs: [authorize, deploy]
-    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run && (github.event_name == 'workflow_dispatch' || (needs.deploy.outputs.state != 'pull-failed' && needs.deploy.outputs.state != 'registry-failed')) }}
+    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run && (github.event_name == 'workflow_dispatch' || (needs.deploy.outputs.cutover_step != 'skipped' && needs.deploy.outputs.state != 'pull-failed' && needs.deploy.outputs.state != 'registry-failed')) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
@@ -309,6 +315,8 @@ jobs:
         id: result
         env:
           PLAN_STATE: ${{ needs.plan.outputs.state }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CUTOVER_STEP: ${{ needs.deploy.outputs.cutover_step }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           VERIFY_RESULT: ${{ needs.verify.result }}
           VERIFIED_CUTOVER: ${{ needs.verify.outputs.cutover }}
@@ -320,6 +328,9 @@ jobs:
       - name: Safe to retry
         if: ${{ steps.result.outputs.state == 'retry' }}
         run: echo "Cutover did not start."
+      - name: Approval required
+        if: ${{ steps.result.outputs.state == 'approval' }}
+        run: echo "The candidate needs approval before cutover."
       - name: Slot shipped
         if: ${{ steps.result.outputs.state == 'shipped' }}
         run: echo "Cutover verified."

@@ -134,9 +134,18 @@ const slotApi = (created_at, ci, earlier = [], jobs = {}) => async (url) => {
   if (url.endsWith("actions/runs/77/attempts/1/jobs?per_page=100")) return api({ "actions/runs/77/attempts/1/jobs?per_page=100": { jobs: [] } })(url);
   const historical = url.match(/actions\/runs\/(\d+)\/jobs\?per_page=100$/);
   if (historical) return { ok: true, json: async () => ({ jobs: jobs[historical[1]] ?? [] }) };
-  const since = url.match(/cd-deploy\.yml\/runs\?branch=main&per_page=100&created=%3E%3D(.+)$/)?.[1];
-  if (since) return { ok: true, json: async () => ({ workflow_runs: earlier.filter((r) => Date.parse(r.created_at) >= Date.parse(since)) }) };
-  return api({ "actions/runs/77": { created_at }, [MAIN_CI]: { workflow_runs: ci } })(url);
+  const path = new URL(url);
+  if (path.pathname.endsWith("/cd-deploy.yml/runs")) {
+    const query = path.searchParams;
+    const start = Date.parse(query.get("created")?.replace(/^>=/, ""));
+    const status = query.get("status");
+    const all = earlier.filter((r) => Date.parse(r.created_at) >= start && (!status || r.conclusion === status));
+    const size = Number(query.get("per_page"));
+    const offset = (Number(query.get("page") ?? 1) - 1) * size;
+    return { ok: true, json: async () => ({ total_count: all.length, workflow_runs: all.slice(offset, offset + size) }) };
+  }
+  return api({ "actions/runs/77": { created_at }, [MAIN_CI]: { workflow_runs: ci },
+    "deployments?environment=e5-production&per_page=4": [] })(url);
 };
 test("a retry takes the newest main commit green when it starts", async () => {
   const run = { id: 50, event: "workflow_run", conclusion: "failure", created_at: "2026-12-24T07:18:00Z" };
@@ -153,6 +162,50 @@ test("a retry takes the newest main commit green when it starts", async () => {
 const slotReport = (sha, step) => ({
   name: `slot ${sha}`, conclusion: step === "Slot satisfied" ? "success" : "failure",
   steps: step ? [{ name: step, conclusion: "success" }] : [],
+});
+
+test("three approval stops leave room for a newer green SHA to ship", async () => {
+  // Build the history with the same classifier that writes the workflow's outcome.
+  const state = slotResult({ plan: "approval", deploy: "skipped" }).state;
+  const marker = state === "approval" ? "Approval required" : "Safe to retry";
+  const earlier = [50, 51, 52].map((id) => ({
+    id, event: "workflow_run", conclusion: "failure", created_at: "2026-12-24T07:20:00Z",
+  }));
+  const jobs = Object.fromEntries(earlier.map(({ id }) => [id, [slotReport(SHA, marker)]]));
+  const green = { id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" };
+  const newer = { ...green, id: 2, run_number: 2, head_sha: "4".repeat(40), updated_at: "2026-12-24T07:24:00Z" };
+  const env = { ...ghEnv, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1" };
+  const take = (ci) => candidate(env, slotApi("2026-12-24T07:40:00Z", ci, earlier, jobs));
+  assert.deepEqual(await take([newer, green]), { sha: newer.head_sha, tried: false });
+  assert.equal((await take([green])).notice.includes("still needs approval"), true);
+});
+
+test("more than 1000 old no-op runs stay green with bounded API reads", async () => {
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-20T07:10:00Z" }];
+  const earlier = Array.from({ length: 1053 }, (_, i) => ({
+    id: 100 + i, event: "workflow_run", conclusion: "success", created_at: "2026-12-23T07:20:00Z",
+  }));
+  // These ticks skipped authorization because there was nothing new to deploy.
+  const request = slotApi("2026-12-24T07:40:00Z", ci, earlier);
+  let calls = 0;
+  const take = async (deployments = [], state = "success") => {
+    calls = 0;
+    return candidate({ ...ghEnv, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1" }, (url) => {
+      assert.ok(++calls <= 15, `quiet main used ${calls} API reads`);
+      if (url.endsWith("deployments?environment=e5-production&per_page=4")) {
+        return { ok: true, json: async () => deployments };
+      }
+      if (url.endsWith("deployments/1/statuses?per_page=1")) {
+        return { ok: true, json: async () => [{ state }] };
+      }
+      return request(url);
+    });
+  };
+  assert.deepEqual(await take(), { sha: SHA, tried: false });
+  assert.equal(slotResult({ plan: "unchanged" }).state, "satisfied");
+  const inSlot = [{ id: 1, created_at: "2026-12-24T07:30:00Z" }];
+  assert.deepEqual(await take(inSlot), { sha: SHA, tried: true });
+  assert.deepEqual(await take(inSlot, "failure"), { sha: SHA, tried: false });
 });
 
 test("a newer successful push with skipped gates is not green for deployment", async () => {
@@ -205,11 +258,14 @@ test("slot summary is red for pre-cutover stops and failed verification, green w
   const outcome = (details) => slotResult(details).state;
   assert.equal(outcome({ plan: "unchanged" }), "satisfied");
   assert.equal(outcome({ plan: "current" }), "satisfied");
-  assert.equal(outcome({ plan: "approval", deploy: "skipped" }), "retry");
+  assert.equal(outcome({ plan: "approval", deploy: "skipped" }), "approval");
   assert.equal(outcome({ build: "failure", deploy: "skipped" }), "retry");
   assert.equal(outcome({ deploy: "failure", state: "pull-failed" }), "retry");
   assert.equal(outcome({ deploy: "failure", state: "registry-failed" }), "retry");
-  assert.equal(outcome({ deploy: "failure", verify: "failure" }), "closed");
+  assert.equal(outcome({ planResult: "failure", deploy: "skipped" }), "retry");
+  assert.equal(outcome({ plan: "blocked", planResult: "failure", deploy: "skipped" }), "closed");
+  assert.equal(outcome({ deploy: "failure", cutoverStep: "skipped" }), "retry");
+  assert.equal(outcome({ deploy: "failure", cutoverStep: "failure", verify: "failure" }), "closed");
   assert.equal(outcome({ state: "deployed", verify: "failure" }), "closed");
   assert.equal(outcome({ state: "deployed", verify: "success", cutover: "true" }), "shipped");
 });
@@ -1037,6 +1093,13 @@ test("a live but unready E5 (database or migrations) is not a healthy deployment
   await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /readback found \/readyz: HTTP 503.*rolled back to/);
   assert.equal(read().state, "suspended");
   const late = e5();
+  const unhealthy = e5({ unready: [dg("a")] });
+  let blocked = false;
+  await assert.rejects(unhealthy.go({ sha: unhealthy.h.plain, dryRun: true, plan: true }, {
+    baselineBlocked: () => { blocked = true; },
+  }), /E5 differs.*readyz/);
+  assert.equal(blocked, true);
+  assert.deepEqual(mutations(unhealthy.host), []);
   const flaky = e5({ unready: [dg("a")], marker: null });
   await assert.rejects(flaky.go({ sha: flaky.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), /cannot adopt/);
   assert.equal(await late.go({ sha: late.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
@@ -1110,7 +1173,7 @@ test("SQL compatibility allows only known additive statements, without lexical b
 test("workflow wires the merger variable and unsafe plan cannot reach the build", () => {
   assert.match(workflow(), /DEPLOY_MERGERS: \$\{\{ vars.CD_DEPLOY_MERGERS \}\}/);
   assert.match(job("build"), /needs\.plan\.outputs\.state == 'planned'/);
-  assert.match(readFileSync(repoFile("scripts/cd-deploy.mjs"), "utf8"), /plan: async.*\.\.\.slotOptions/);
+  assert.match(readFileSync(repoFile("scripts/cd-deploy.mjs"), "utf8"), /plan: async \(\) => output\(\{\s*state: await cutover\(\s*\{ \.\.\.slotOptions/);
 });
 
 test("manual dispatch still blocks rollback for additive migrations", async () => {
