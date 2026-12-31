@@ -197,7 +197,9 @@ async function until(what, check, seconds = 180) {
 
 async function main() {
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
-  const sh = (cmd, args, e = env) => execFileSync(cmd, args, { encoding: "utf8", env: e, stdio: ["ignore", "pipe", "inherit"], timeout: 600_000 }).trim();
+  const sh = (cmd, args, e = env, options = {}) => execFileSync(cmd, args, {
+    encoding: "utf8", env: e, stdio: ["ignore", "pipe", "inherit"], timeout: 600_000, ...options,
+  }).trim();
   for (const [tool, want] of Object.entries(PINS)) {
     const got = sh(tool, ["--version"]);
     assert(got.split(/\s+/).includes(want), `${tool} is not ${want}, the version this rehearsal stands for: ${got}`);
@@ -306,9 +308,18 @@ async function main() {
     // container. Its last 60 lines usually consist only of load requests.
     if (outcome !== "deployed" || failures.length) {
       try {
-        const startedAt = sh("podman", ["inspect", CONTAINERS[0], "--format", "{{.State.StartedAt}}"]);
-        const logs = sh("sh", ["-c", 'exec podman logs --timestamps "$1" 2>&1', "sh", CONTAINERS[0]]);
-        console.log(JSON.stringify({ round, loadStartedAt, backendStartedAt: startedAt, startup: startupTimeline(logs) }));
+        const [backendStartedAt, backendRevision] = sh("podman", ["inspect", CONTAINERS[0], "--format",
+          '{{.State.StartedAt}}|{{index .Config.Labels "org.opencontainers.image.revision"}}',
+        ]).split("|");
+        const logs = sh("sh", ["-c", 'exec podman logs --timestamps "$1" 2>&1', "sh", CONTAINERS[0]],
+          env, { maxBuffer: 64 * 1024 * 1024 });
+        // After an unsuccessful attempt the observed backend may be the rollback release.
+        const backendObserved = outcome === "deployed" ? "after cutover" : "after unsuccessful cutover";
+        console.log(JSON.stringify({
+          round, loadStartedAt, backendObserved, backendStartedAt,
+          backendRevision: /^[a-f0-9]{40}$/.test(backendRevision) ? backendRevision : null,
+          startup: startupTimeline(logs),
+        }));
       } catch {
         console.log(`cutover ${round}: backend startup diagnostics unavailable`);
       }
