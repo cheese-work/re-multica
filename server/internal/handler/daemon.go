@@ -1935,6 +1935,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 
 	if len(authorizedIDs) > 0 {
 		h.Metrics.RecordDaemonResources(runtimes[authorizedIDs[0]].DaemonID.String, req.Resources)
+		h.storeHostMetrics(ctx, authorizedIDs, req.Resources)
 	}
 
 	redisStart := time.Now()
@@ -2014,24 +2015,44 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	if !identity.AllowsWorkspace(workspaceID) {
 		return nil, fmt.Errorf("runtime not in connection workspace")
 	}
-	// Ownership is fixed for the connection's life; membership is not. Member
-	// removal invalidates the runtime on the hub right away, and this re-check
-	// bounds how long a missed invalidation keeps the runtime alive.
-	if now := time.Now(); !lease.MembershipVerifiedWithin(now, daemonWSMembershipRecheckInterval) {
-		member, err := h.daemonConnectionPrincipalIsMember(ctx, identity, workspaceID)
-		if err != nil {
-			return nil, err
+	now := time.Now()
+	member, err := h.verifyDaemonWSMembership(ctx, identity, lease, workspaceID, now)
+	if err != nil {
+		return nil, err
+	}
+	if !member {
+		if h.DaemonRuntimeGone != nil {
+			h.NotifyRuntimeGone(runtimeID)
+			return nil, nil
 		}
-		if !member {
-			if h.DaemonRuntimeGone != nil {
-				h.NotifyRuntimeGone(runtimeID)
-				return nil, nil
-			}
-			return runtimeGoneHeartbeatAck(runtimeID), nil
-		}
-		lease.MarkMembershipVerified(now)
+		return runtimeGoneHeartbeatAck(runtimeID), nil
 	}
 	h.Metrics.RecordDaemonResources(lease.DaemonID, req.Resources)
+	if len(req.Resources) > 0 {
+		runtimeIDs := []string{runtimeID}
+		for _, id := range identity.RuntimeIDs {
+			if id == runtimeID {
+				continue
+			}
+			peer := identity.RuntimeLeases[id]
+			if peer == nil || peer.DaemonID != lease.DaemonID {
+				continue
+			}
+			peerWorkspace := peer.Snapshot().WorkspaceID
+			if !identity.AllowsWorkspace(peerWorkspace) {
+				continue
+			}
+			allowed, err := h.verifyDaemonWSMembership(ctx, identity, peer, peerWorkspace, now)
+			if err != nil {
+				slog.WarnContext(ctx, "could not verify host sample workspace membership", "runtime_id", id, "error", err)
+				continue
+			}
+			if allowed {
+				runtimeIDs = append(runtimeIDs, id)
+			}
+		}
+		h.storeHostMetrics(ctx, runtimeIDs, req.Resources)
+	}
 	// One pipelined Redis round trip covers the liveness write and every
 	// pending-work probe. It runs only after the membership check above so a
 	// revoked principal's runtime is never refreshed.
@@ -2062,6 +2083,19 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 // daemonWSMembershipRecheckInterval is how often a WebSocket heartbeat
 // re-confirms that the connection's principal is still a workspace member.
 const daemonWSMembershipRecheckInterval = time.Minute
+
+// Membership can change after upgrade. Hub invalidation removes the runtime
+// immediately, and the recheck bounds the lifetime of a missed invalidation.
+func (h *Handler) verifyDaemonWSMembership(ctx context.Context, identity daemonws.ClientIdentity, lease *daemonws.RuntimeLease, workspaceID string, now time.Time) (bool, error) {
+	if lease.MembershipVerifiedWithin(now, daemonWSMembershipRecheckInterval) {
+		return true, nil
+	}
+	member, err := h.daemonConnectionPrincipalIsMember(ctx, identity, workspaceID)
+	if member && err == nil {
+		lease.MarkMembershipVerified(now)
+	}
+	return member, err
+}
 
 // daemonConnectionPrincipalIsMember reports whether the human a daemon
 // connection acts for is still a non-guest member of workspaceID: the user

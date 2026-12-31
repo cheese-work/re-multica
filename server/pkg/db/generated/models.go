@@ -2567,6 +2567,15 @@ type RollupUsageBucket struct {
 	TaskCount                int64              `json:"task_count"`
 }
 
+type RuntimeHostSample struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Machine     string             `json:"machine"`
+	Coarse      bool               `json:"coarse"`
+	Bucket      pgtype.Timestamptz `json:"bucket"`
+	SampledAt   pgtype.Timestamptz `json:"sampled_at"`
+	Gauges      []byte             `json:"gauges"`
+}
+
 type RuntimeProfile struct {
 	ID             pgtype.UUID        `json:"id"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
