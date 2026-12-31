@@ -6,25 +6,25 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-type InstanceEmail struct {
+type instanceEmail struct {
 	h         *Handler
 	workspace pgtype.UUID
 }
 
-func (h *Handler) InstanceEmail(workspace string) *InstanceEmail {
+func (h *Handler) InstanceEmail(workspace string) *instanceEmail {
 	id, err := util.ParseUUID(workspace)
-	e := &InstanceEmail{h: h, workspace: id}
+	e := &instanceEmail{h: h, workspace: id}
 	if err == nil && id.Valid {
 		h.EmailService.SetEmailSettings(func(ctx context.Context) (service.SavedEmailSettings, error) {
 			return readInstanceEmail(ctx, h.DB)
@@ -44,23 +44,25 @@ func readInstanceEmail(ctx context.Context, q dbExecutor) (v service.SavedEmailS
 	return
 }
 
-func (e *InstanceEmail) owner(w http.ResponseWriter, r *http.Request) (db.Member, bool) {
+func (e *instanceEmail) owner(w http.ResponseWriter, r *http.Request) (db.Member, bool) {
 	ctx := r.Context()
 	uid, ok := requireTwoFactorSession(w, r)
 	if !ok {
 		return db.Member{}, false
 	}
-	if e.workspace.Valid && middleware.IsPrimaryLoginSession(ctx) {
-		member, err := e.h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: parseUUID(uid), WorkspaceID: e.workspace})
-		if err == nil && member.Role == "owner" {
-			return member, true
-		}
+	if !e.workspace.Valid || !middleware.IsPrimaryLoginSession(ctx) {
+		writeError(w, 403, "only an operator workspace owner can manage email")
+		return db.Member{}, false
 	}
-	writeError(w, http.StatusForbidden, "only an operator workspace owner can manage email")
-	return db.Member{}, false
+	member, err := e.h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: parseUUID(uid), WorkspaceID: e.workspace})
+	if err != nil || !canManageInstanceEmail(member) {
+		writeError(w, 403, "only an operator workspace owner can manage email")
+		return db.Member{}, false
+	}
+	return member, true
 }
 
-func (e *InstanceEmail) Get(w http.ResponseWriter, r *http.Request) {
+func (e *instanceEmail) Get(w http.ResponseWriter, r *http.Request) {
 	member, ok := e.owner(w, r)
 	if !ok {
 		return
@@ -76,20 +78,10 @@ func (e *InstanceEmail) Get(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not load passkeys")
 		return
 	}
-	type entry struct {
-		Settings service.EmailSettings `json:"settings"`
-		Actor    string                `json:"actor"`
-		At       time.Time             `json:"at"`
-	}
-	rows, err := e.h.DB.Query(ctx, `SELECT settings,actor_email,changed_at FROM instance_email_revision ORDER BY version DESC LIMIT 20`)
-	if err != nil {
-		writeError(w, 500, "could not load email history")
-		return
-	}
-	history, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (x entry, err error) {
-		err = row.Scan(&x.Settings, &x.Actor, &x.At)
-		return
-	})
+	var history json.RawMessage
+	err = e.h.DB.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(revision) ORDER BY revision.at DESC), '[]')
+   FROM (SELECT settings, actor_email AS actor, changed_at AS at
+      FROM instance_email_revision ORDER BY version DESC LIMIT 20) revision`).Scan(&history)
 	if err != nil {
 		writeError(w, 500, "could not load email history")
 		return
@@ -104,11 +96,11 @@ type emailSettingsRequest struct {
 	Proof    *SecondFactorRequest  `json:"proof"`
 }
 
-func (e *InstanceEmail) Preview(w http.ResponseWriter, r *http.Request) { e.action(w, r, "preview") }
-func (e *InstanceEmail) Test(w http.ResponseWriter, r *http.Request)    { e.action(w, r, "test") }
-func (e *InstanceEmail) Confirm(w http.ResponseWriter, r *http.Request) { e.action(w, r, "confirm") }
+func (e *instanceEmail) Preview(w http.ResponseWriter, r *http.Request) { e.action(w, r, "preview") }
+func (e *instanceEmail) Test(w http.ResponseWriter, r *http.Request)    { e.action(w, r, "test") }
+func (e *instanceEmail) Confirm(w http.ResponseWriter, r *http.Request) { e.action(w, r, "confirm") }
 
-func (e *InstanceEmail) action(w http.ResponseWriter, r *http.Request, action string) {
+func (e *instanceEmail) action(w http.ResponseWriter, r *http.Request, action string) {
 	member, ok := e.owner(w, r)
 	if !ok {
 		return
@@ -135,17 +127,8 @@ func (e *InstanceEmail) action(w http.ResponseWriter, r *http.Request, action st
 		return
 	}
 	if action == "test" {
-		current, err := readInstanceEmail(ctx, e.h.DB)
-		if err != nil {
-			writeError(w, 500, "could not load email settings")
-			return
-		}
-		if current.Version != req.Version {
-			writeError(w, 409, "email settings changed")
-			return
-		}
 		var attempt pgtype.UUID
-		err = e.h.DB.QueryRow(ctx, `INSERT INTO instance_email_test (actor_id,sender,version,attempt)
+		err := e.h.DB.QueryRow(ctx, `INSERT INTO instance_email_test (actor_id,sender,version,attempt)
             VALUES ($1,$2,$3,gen_random_uuid()) ON CONFLICT (actor_id) DO UPDATE
             SET sender=EXCLUDED.sender,version=EXCLUDED.version,attempt=EXCLUDED.attempt,accepted_at=NULL
             RETURNING attempt`, member.UserID, svc.SettingsSender(req.Settings), req.Version).Scan(&attempt)
@@ -172,7 +155,7 @@ func (e *InstanceEmail) action(w http.ResponseWriter, r *http.Request, action st
 	e.save(w, r, member, user, req)
 }
 
-func (e *InstanceEmail) save(w http.ResponseWriter, r *http.Request, member db.Member, user db.User, req emailSettingsRequest) {
+func (e *instanceEmail) save(w http.ResponseWriter, r *http.Request, member db.Member, user db.User, req emailSettingsRequest) {
 	h, ctx := e.h, r.Context()
 	if !h.requirePasskeysAvailable(w) {
 		return
@@ -216,7 +199,7 @@ func (e *InstanceEmail) save(w http.ResponseWriter, r *http.Request, member db.M
 		return
 	}
 	member, err = q.GetMemberForUpdate(ctx, member.ID)
-	if err != nil || member.Role != "owner" {
+	if err != nil || !canManageInstanceEmail(member) {
 		writeError(w, 403, "operator workspace ownership required")
 		return
 	}
@@ -254,19 +237,21 @@ func (e *InstanceEmail) save(w http.ResponseWriter, r *http.Request, member db.M
 		writeError(w, 500, "could not verify passkey")
 		return
 	}
-	if !accepted {
-		if tx.Commit(ctx) != nil {
-			writeError(w, 500, "could not record passkey attempt")
-			return
-		}
-		writeError(w, 403, "passkey assertion was rejected")
-		return
+	if accepted {
+		_, err = tx.Exec(ctx, `INSERT INTO instance_email_revision(settings,actor_id,actor_email,fallback) VALUES ($1,$2,$3,$4)`,
+			settings, user.ID, user.Email, current.Fallback && custom && !tested)
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO instance_email_revision(settings,actor_id,actor_email,fallback) VALUES ($1,$2,$3,$4)`,
-		settings, user.ID, user.Email, current.Fallback && custom && !tested)
 	if err != nil || tx.Commit(ctx) != nil {
 		writeError(w, 500, "could not save email settings")
 		return
 	}
+	if !accepted {
+		writeError(w, 403, "passkey assertion was rejected")
+		return
+	}
 	w.WriteHeader(204)
+}
+
+func canManageInstanceEmail(member db.Member) bool {
+	return capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true})
 }

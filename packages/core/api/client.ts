@@ -4975,12 +4975,12 @@ export class ApiClient {
     });
   }
 
-  async instanceEmail(): Promise<InstanceEmailState> {
-    return InstanceEmailStateSchema.parse(await this.fetch<unknown>("/api/instance/email"));
+  async instanceEmail(): Promise<InstanceEmailState | null> {
+    return parseWithFallback<InstanceEmailState | null>(await this.fetch<unknown>("/api/instance/email"), InstanceEmailStateSchema, null, { endpoint: "GET /api/instance/email" });
   }
 
   async previewInstanceEmail(body: string, signal: AbortSignal) {
-    return InstanceEmailPreviewSchema.parse(await this.fetch<unknown>("/api/instance/email/preview", { method: "POST", body, signal }));
+    return parseWithFallback<z.infer<typeof InstanceEmailPreviewSchema> | null>(await this.fetch<unknown>("/api/instance/email/preview", { method: "POST", body, signal }), InstanceEmailPreviewSchema, null, { endpoint: "POST /api/instance/email/preview" });
   }
 
   async beginInstanceEmailSave(body: string): Promise<PasskeyCeremony> {

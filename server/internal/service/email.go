@@ -320,12 +320,8 @@ func NewEmailService() *EmailService {
 // Supports unauthenticated relay (SMTP_USERNAME empty) and authenticated SMTP.
 // Upgrades to STARTTLS when advertised by the server.
 // Set SMTP_TLS_INSECURE=true for self-signed or private CA certificates.
-func (s *EmailService) sendSMTP(to, subject, htmlBody string, sender ...string) error {
-	raw := s.fromEmail
-	if len(sender) > 0 {
-		raw = sender[0]
-	}
-	from, err := emailSender(raw, true)
+func (s *EmailService) sendSMTP(to, subject, htmlBody, rawFrom string) error {
+	from, err := emailSender(rawFrom, true)
 	if err != nil {
 		return err
 	}
