@@ -84,7 +84,7 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 		return report, err
 	}
 	sizes := make(map[string]int64)
-	fileSizes := make(map[string]int64)
+	fileSizes := make(map[string]map[string]int64)
 	linked := make(map[inodeKey]*finishedRunHardlinks)
 	disqualified := make(map[string]bool)
 	unknownBytes := int64(0)
@@ -121,7 +121,10 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 		}
 		report.logical += info.Size()
 		if top != ".." && strings.ContainsRune(child, filepath.Separator) {
-			fileSizes[rel] = info.Size()
+			if fileSizes[top] == nil {
+				fileSizes[top] = make(map[string]int64)
+			}
+			fileSizes[top][child] = info.Size()
 		}
 		meta := readFilePhysicalMeta(info, path)
 		switch {
@@ -146,6 +149,7 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 	}
 
 	reasons := make(map[string]string)
+	var ignoredCandidates []string
 	report.kept = make(map[string]int64)
 	report.ignoredFolders = make(map[string]int64)
 	for _, entry := range entries {
@@ -160,7 +164,7 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 		reason := finishedCheckoutRetentionReason(ctx, checkout, disqualified[name], origins)
 		reasons[name] = reason
 		if reason == "ignored" || reason == "linked_path" || reason == "linked_checkout" {
-			report.countIgnoredFiles(ctx, checkout, name, fileSizes)
+			ignoredCandidates = append(ignoredCandidates, name)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -187,24 +191,50 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 		}
 		report.add(reason, rec.size)
 	}
+	// Keep the core estimate if the optional breakdown runs out of time.
+	for _, name := range ignoredCandidates {
+		if ctx.Err() != nil {
+			report.ignoredScanFailures++
+			continue
+		}
+		report.countIgnoredFiles(ctx, filepath.Join(workdir, name), fileSizes[name])
+	}
 	return report, nil
 }
 
 // Enumerate ignored files without directory collapsing. Use the sizes
 // recorded by the no-follow walk, so a symlink has no target bytes and a
 // tracked sibling never contributes to its ignored directory total.
-func (r *finishedRunFootprint) countIgnoredFiles(ctx context.Context, checkout, name string, fileSizes map[string]int64) {
+func (r *finishedRunFootprint) countIgnoredFiles(ctx context.Context, checkout string, fileSizes map[string]int64) {
 	paths, err := runGitGCReadOnlyCommandContext(ctx, checkout, "ls-files",
 		"--others", "--ignored", "--exclude-standard", "-z")
 	if err != nil {
 		r.ignoredScanFailures++
 		return
 	}
+	ignoredDirs := make(map[string]struct{})
 	for _, path := range strings.Split(paths, "\x00") {
-		folder, _, nested := strings.Cut(path, "/")
-		rel := filepath.FromSlash(path)
-		if nested && filepath.IsLocal(rel) {
-			r.ignoredFolders[folder] += fileSizes[filepath.Join(name, rel)]
+		rel := filepath.FromSlash(strings.TrimSuffix(path, "/"))
+		if !filepath.IsLocal(rel) || rel == "." {
+			continue
+		}
+		if strings.HasSuffix(path, "/") {
+			// Git emits an ignored embedded repository as a single directory.
+			ignoredDirs[rel] = struct{}{}
+		} else if folder, _, nested := strings.Cut(path, "/"); nested {
+			r.ignoredFolders[folder] += fileSizes[rel]
+		}
+	}
+	if len(ignoredDirs) == 0 {
+		return
+	}
+	for path, size := range fileSizes {
+		for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
+			if _, ignored := ignoredDirs[dir]; ignored {
+				folder, _, _ := strings.Cut(path, string(filepath.Separator))
+				r.ignoredFolders[folder] += size
+				break
+			}
 		}
 	}
 }
