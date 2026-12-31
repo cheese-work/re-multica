@@ -766,6 +766,11 @@ type ChannelTaskDelivery struct {
 	Config           []byte             `json:"config"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	ChannelSenderID  pgtype.Text        `json:"channel_sender_id"`
+	ReviewID         pgtype.UUID        `json:"review_id"`
+	ReviewDigest     []byte             `json:"review_digest"`
+	ReviewReason     pgtype.Text        `json:"review_reason"`
+	ApprovedBy       pgtype.UUID        `json:"approved_by"`
+	ApprovedAt       pgtype.Timestamptz `json:"approved_at"`
 }
 
 type ChannelTypingReaction struct {
@@ -1014,6 +1019,17 @@ type Comment struct {
 	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
 	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
 	ReplyActions            []byte             `json:"reply_actions"`
+}
+
+type CommentCodeVerification struct {
+	CommentID pgtype.UUID `json:"comment_id"`
+	Sha256    string      `json:"sha256"`
+	Language  string      `json:"language"`
+	Host      string      `json:"host"`
+	RunUser   string      `json:"run_user"`
+	AuthorLab string      `json:"author_lab"`
+	TaskID    pgtype.UUID `json:"task_id"`
+	Verdict   []byte      `json:"verdict"`
 }
 
 type CommentDeliveryObligation struct {
@@ -2505,6 +2521,7 @@ type RemoteAppConnection struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	LastReadAt    pgtype.Timestamptz `json:"last_read_at"`
 }
 
 type RemoteAppOauthClient struct {

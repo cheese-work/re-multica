@@ -150,6 +150,7 @@ FROM names n
 JOIN agent_task_queue t ON t.agent_id = n.id
     AND t.issue_id IN (SELECT id FROM author_issues)
     -- Git records whole seconds. A start later within the same second may match.
+    AND t.started_at IS NOT NULL
     AND t.started_at < n.committed_at + interval '1 second'
     AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id

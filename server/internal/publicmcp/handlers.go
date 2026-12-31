@@ -946,7 +946,7 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 		"due_date":        true,
 		"start_date":      true,
 	}
-	for _, field := range []string{"title", "status", "priority", "project_id", "parent_issue_id", "assignee_type", "assignee_id", "due_date", "start_date", "description"} {
+	for _, field := range []string{"title", "status", "cancel_runs", "priority", "project_id", "parent_issue_id", "assignee_type", "assignee_id", "due_date", "start_date", "description"} {
 		if val, exists := args[field]; exists {
 			if nullableFields[field] {
 				if s, ok := val.(string); ok && strings.TrimSpace(s) == "" {

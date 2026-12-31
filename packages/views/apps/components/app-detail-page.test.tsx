@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { AppsOverview, MemberRole } from "@multica/core/types";
@@ -8,6 +9,7 @@ import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AppDetailPage } from "./app-detail-page";
 
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@multica/core/api", () => ({ ApiError: class ApiError extends Error {}, api: {
   getAppsOverview: vi.fn(), listAppCatalog: vi.fn(), listAgents: vi.fn(), updateAgentApps: vi.fn(),
   listAppActivity: vi.fn(), getIssue: vi.fn(), requestTeamApp: vi.fn(), dismissTeamAppRequests: vi.fn(),
@@ -85,10 +87,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderPage(slug = "notion") {
+function renderPage(slug = "notion", searchParams = new URLSearchParams()) {
   const adapter: NavigationAdapter = {
     push: vi.fn(), replace: vi.fn(), back: vi.fn(), pathname: `/acme/apps/${slug}`,
-    searchParams: new URLSearchParams(), hash: "", getShareableUrl: (p) => p,
+    searchParams, hash: "", getShareableUrl: (p) => p,
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
@@ -103,6 +105,44 @@ function renderPage(slug = "notion") {
 const agentSwitch = (agent: string) => screen.getByRole("switch", { name: `Let ${agent} use Notion` });
 
 describe("AppDetailPage", () => {
+  it("shows the last connector read and a read-only Connect dialog without server-key copy", async () => {
+    const user = userEvent.setup();
+    const lastRead = "2026-12-29T04:01:00Z";
+    viewer.role = "admin";
+    overview.can_manage = true;
+    overview.team = [{
+      id: "t-sub2api", toolkit_slug: "sub2api", status: "active", connected_at: "", last_used_at: null,
+      last_successful_read_at: lastRead,
+    }];
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "sub2api", name: "Sub2API", curated: true, team_only: true, server_configured: true },
+    ] });
+    const page = renderPage("sub2api");
+    const serverKeyCopy = /key is configured on the server/i;
+
+    const lastReadLabel = await screen.findByText(/last successful read/i);
+    expect(lastReadLabel.querySelector("time")).toHaveAttribute("datetime", lastRead);
+    expect(screen.queryByText(serverKeyCopy)).not.toBeInTheDocument();
+
+    overview.team = [];
+    page.unmount();
+    renderPage("sub2api");
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("Search, list and fetch", { exact: false })).toBeVisible();
+    expect(dialog.queryByText("Create and update content", { exact: false })).not.toBeInTheDocument();
+    expect(dialog.queryByText(serverKeyCopy)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["connector_key_rejected", "The service rejected the key."],
+    ["connector_read_failed", "The app could not complete a read. Try connecting again."],
+  ])("shows the safe message for connector callback %s", async (reason, message) => {
+    renderPage("sub2api", new URLSearchParams({ app_connect_error: "sub2api", app_connect_error_reason: reason }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
   it("offers only the team account on the Apify page", async () => {
     viewer.role = "admin";
     overview.can_manage = true;

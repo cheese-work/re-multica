@@ -135,6 +135,7 @@ func (h *Handler) commentResponseWithExtras(r *http.Request, c db.Comment) Comme
 	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
 	resp := commentToResponse(c, reactions[cid], attachments[cid])
+	resp.CodeBlockVerifications = h.commentCodeVerifications(r.Context(), []db.Comment{c})[c.ID]
 	h.decorateCommentReplyAction(r, uuidToString(c.WorkspaceID), &resp)
 	return resp
 }

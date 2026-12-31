@@ -15,6 +15,7 @@ import (
 )
 
 var issueMoveFields = map[string]struct{}{
+	"cancel_runs":                {},
 	"status":                     {},
 	"assignee_type":              {},
 	"assignee_id":                {},
