@@ -18,7 +18,7 @@ import (
 func TestDocCommandsExposeOnlyAgentReadWrite(t *testing.T) {
 	expected := map[string]bool{
 		"list": true, "search": true, "get": true, "create": true,
-		"edit": true, "update": true, "move": true, "history": true,
+		"edit": true, "update": true, "move": true, "reorder": true, "history": true,
 		"restore": true, "comment": true, "folder": true, "delete": true,
 	}
 	for _, command := range docCmd.Commands() {
@@ -902,6 +902,80 @@ func TestDocProjectFlagsReachAPI(t *testing.T) {
 		u, err := url.Parse(request)
 		if err != nil || u.Query().Get("project_id") != project {
 			t.Fatalf("project filter lost: %s", request)
+		}
+	}
+}
+
+func TestDocReorder(t *testing.T) {
+	posts := 0
+	setDocTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/docs" && r.URL.Query().Get("scope") == "all" {
+			w.Write([]byte(`{"folders":[{"id":"x","visibility":"private","parent_id":"p"}],"docs":[
+ {"id":"a","visibility":"project","project_id":"one"},{"id":"b","visibility":"project","project_id":"one"},
+ {"id":"c","visibility":"project","project_id":"two"},{"id":"d","visibility":"project","project_id":"one","folder_id":"f"},
+ {"id":"e","visibility":"workspace"}]}`))
+			return
+		}
+		var body map[string]any
+		if r.Method != "POST" || r.URL.Path != "/api/docs/reorder" || json.NewDecoder(r.Body).Decode(&body) != nil || body["siblings_only"] != true {
+			t.Errorf("unexpected request %v %v", r.URL, body)
+			w.WriteHeader(400)
+			return
+		}
+		posts++
+		ids, _ := json.Marshal(body["ordered_ids"])
+		if posts <= 2 {
+			if string(ids) != `["b","a"]` || body["kind"] != "doc" || body["project_id"] != "one" || body["visibility"] != "project" || body["parent_id"] != nil {
+				t.Errorf("project docs: %v", body)
+			}
+		} else if string(ids) != `["x"]` || body["kind"] != "folder" || body["visibility"] != "private" || body["parent_id"] != "p" {
+			t.Errorf("private folder: %v", body)
+		}
+		if posts == 1 {
+			w.WriteHeader(409)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	for _, id := range []string{"a", "c", "d", "e", "hidden"} {
+		if err := runDocReorder(docReorderCmd, []string{"a", id}); err == nil {
+			t.Fatalf("accepted %s", id)
+		}
+	}
+	ids := []string{"b", "a"}
+	if err := runDocReorder(docReorderCmd, ids); err == nil {
+		t.Fatal("ignored failure")
+	}
+	if err := runDocReorder(docReorderCmd, ids); err != nil {
+		t.Fatal(err)
+	}
+	setDocFlag(t, docReorderCmd, "folders", "true")
+	if err := runDocReorder(docReorderCmd, []string{"x"}); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 3 {
+		t.Fatalf("posts = %d", posts)
+	}
+}
+
+func TestRunDocListGroupsSiblingsInServerOrder(t *testing.T) {
+	setDocTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"folders":[{"id":"c","parent_id":"z","title":"Child"},{"id":"z","title":"Zulu"},{"id":"a","title":"Alpha"}],
+ "docs":[{"id":"1","folder_id":"z","title":"Yak"},{"id":"2","folder_id":"a","title":"Bee"},{"id":"3","folder_id":"z","title":"Apple"},{"id":"4","folder_id":"a","title":"Ant"}]}`))
+	})
+	setDocFlag(t, docListCmd, "output", "table")
+	out, err := captureStdout(t, func() error { return runDocList(docListCmd, nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	want := []string{"Zulu/", "Zulu/Child/", "Zulu/Yak", "Zulu/Apple", "Alpha/", "Alpha/Bee", "Alpha/Ant"}
+	if len(lines) != len(want)+1 {
+		t.Fatal(out)
+	}
+	for i, path := range want {
+		if strings.Fields(lines[i+1])[3] != path {
+			t.Fatalf("row %d should show %s:\n%s", i+1, path, out)
 		}
 	}
 }

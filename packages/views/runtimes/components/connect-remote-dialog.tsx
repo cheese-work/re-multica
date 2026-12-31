@@ -296,7 +296,7 @@ function CommandStep({
 
 function InstructionsStep({ onClose, machineKind, onMachineKindChange }: { onClose: () => void; machineKind: string; onMachineKindChange: (value: string) => void }) {
   const { t } = useT("runtimes");
-  const commands = useDaemonSetupCommands();
+  const commands = useDaemonSetupCommands(useWorkspaceId());
   return (
     <>
       <DialogHeader className="px-6 pt-6 pb-2">
