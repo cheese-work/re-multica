@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Multica v2 PostHog collector every 30 seconds
+
+[Timer]
+OnBootSec=20s
+OnCalendar=*-*-* *:*:00,30
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target
