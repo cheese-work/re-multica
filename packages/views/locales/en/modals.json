@@ -132,6 +132,9 @@
     "toast_member_add_failed": "Failed to add {{name}}: {{error}}"
   },
   "create_project": {
+    "lookup_failed": "Could not check linked projects. Check your connection and workspace access.",
+    "name_taken": "Name taken. Open an existing project or change the name.",
+    "unfiled": "Folders unavailable. Find this project under Projects.",
     "title": "New project",
     "title_breadcrumb": "New project",
     "icon_tooltip": "Choose icon",
