@@ -193,7 +193,7 @@ func (h *Handler) reconcileDelivery(ctx context.Context, ws db.Workspace, issue 
 	if err != nil {
 		return err
 	}
-	resp := issueToResponse(updated, h.getIssuePrefix(ctx, ws.ID))
+	resp := h.issueWithDeadline(ctx, updated, h.getIssuePrefix(ctx, ws.ID))
 	h.fillStatusCategory(ctx, ws.ID, projectaccess.Hidden{}, &resp)
 	h.publish(protocol.EventIssueUpdated, uuidToString(ws.ID), "system", "", map[string]any{
 		"issue": resp, "assignee_changed": hold.AssigneeID.Valid,

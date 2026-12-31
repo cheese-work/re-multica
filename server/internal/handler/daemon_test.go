@@ -5226,34 +5226,33 @@ func TestIssueGCChecksReportWireStatusNotRawCustomStatus(t *testing.T) {
 		t.Skip("database not available")
 	}
 
-	// A custom status whose category is terminal, and one whose category is not.
-	gateApproved := createTestCustomStatus(t, "gc_gate_approved", issuestatus.Done)
-	humanReview := createTestCustomStatus(t, "gc_human_review", issuestatus.InReview)
-
-	doneID := dbfx.Issue(t, "gc-check-custom-done", testutil.Cols{
-		"status": gateApproved.Key, "priority": "medium", "number": 92501,
-	})
-	openID := dbfx.Issue(t, "gc-check-custom-open", testutil.Cols{
-		"status": humanReview.Key, "priority": "medium", "number": 92502,
-	})
-
-	// An installed daemon rejects anything outside the 7 built-in keys, so a
-	// status it cannot recognize disables full cleanup however correct it looks.
-	wantLegacyEnum := func(t *testing.T, status string) {
-		t.Helper()
-		for _, key := range issuestatus.Canonical() {
-			if status == key {
-				return
-			}
-		}
-		t.Errorf("status %q is outside the legacy seven-value enum — isKnownIssueStatus rejects it, silently disabling the GCCompletedTaskTTL full-cleanup path", status)
-	}
-
 	type wire struct{ status, category string }
+	cases := []struct {
+		key      string
+		category string // Empty for built-in statuses.
+		want     wire
+	}{
+		{"gc_gate_approved", issuestatus.CategoryDone, wire{issuestatus.Done, issuestatus.CategoryDone}},
+		{"merged", issuestatus.CategoryStarted, wire{issuestatus.Done, issuestatus.CategoryDone}},
+		{"gc_human_review", issuestatus.CategoryStarted, wire{issuestatus.InProgress, issuestatus.CategoryStarted}},
+		{"pilot_accept", issuestatus.CategoryStarted, wire{issuestatus.InProgress, issuestatus.CategoryStarted}},
+		{issuestatus.InProgress, "", wire{issuestatus.InProgress, issuestatus.CategoryStarted}},
+		{issuestatus.InReview, "", wire{issuestatus.InReview, issuestatus.CategoryStarted}},
+		{issuestatus.Blocked, "", wire{issuestatus.Blocked, issuestatus.CategoryStarted}},
+	}
+	var ids []string
+	for i, tc := range cases {
+		if tc.category != "" {
+			createTestCustomStatus(t, tc.key, tc.category)
+		}
+		ids = append(ids, dbfx.Issue(t, "gc-check-"+tc.key, testutil.Cols{
+			"status": tc.key, "priority": "medium", "number": 92501 + i,
+		}))
+	}
 
 	t.Run("batch endpoint", func(t *testing.T) {
 		req := newOwnerDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/issues/gc-check",
-			map[string]any{"issue_ids": []string{doneID, openID}})
+			map[string]any{"issue_ids": ids})
 		req = withURLParam(req, "workspaceId", testWorkspaceID)
 
 		var resp struct {
@@ -5271,31 +5270,23 @@ func TestIssueGCChecksReportWireStatusNotRawCustomStatus(t *testing.T) {
 			if !issue.Found {
 				t.Fatalf("issue %s not found", issue.ID)
 			}
-			wantLegacyEnum(t, issue.Status)
 			byID[issue.ID] = wire{issue.Status, issue.Category}
 		}
-		if got, want := byID[doneID], (wire{issuestatus.Done, issuestatus.CategoryDone}); got != want {
-			t.Errorf("done-category custom status reported as %+v, want %+v — the daemon would keep this workdir forever", got, want)
-		}
-		if got, want := byID[openID], (wire{issuestatus.InProgress, issuestatus.CategoryStarted}); got != want {
-			t.Errorf("nonterminal custom status reported as %+v, want %+v", got, want)
+		for i, tc := range cases {
+			if got := byID[ids[i]]; got != tc.want {
+				t.Errorf("%s status/category = %+v, want %+v", tc.key, got, tc.want)
+			}
 		}
 	})
 
 	// The per-issue endpoint is the fallback older daemons still call, so it
 	// carries the same obligation.
 	t.Run("legacy per-issue endpoint", func(t *testing.T) {
-		for _, tc := range []struct {
-			name    string
-			issueID string
-			want    wire
-		}{
-			{"terminal custom status", doneID, wire{issuestatus.Done, issuestatus.CategoryDone}},
-			{"nonterminal custom status", openID, wire{issuestatus.InProgress, issuestatus.CategoryStarted}},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				req := newOwnerDaemonRequest("GET", "/api/daemon/issues/"+tc.issueID+"/gc-check", nil)
-				req = withURLParam(req, "issueId", tc.issueID)
+		for i, tc := range cases {
+			t.Run(tc.key, func(t *testing.T) {
+				id := ids[i]
+				req := newOwnerDaemonRequest("GET", "/api/daemon/issues/"+id+"/gc-check", nil)
+				req = withURLParam(req, "issueId", id)
 
 				var resp struct {
 					Status   string `json:"status"`
@@ -5303,7 +5294,6 @@ func TestIssueGCChecksReportWireStatusNotRawCustomStatus(t *testing.T) {
 				}
 				testutil.Call(t, testHandler.GetIssueGCCheck, req).Want(http.StatusOK).JSON(&resp)
 
-				wantLegacyEnum(t, resp.Status)
 				if got := (wire{resp.Status, resp.Category}); got != tc.want {
 					t.Errorf("status/category = %+v, want %+v", got, tc.want)
 				}

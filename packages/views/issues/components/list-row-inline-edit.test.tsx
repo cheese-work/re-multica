@@ -233,6 +233,16 @@ describe("ListRow fixed slots and inline quick editing", () => {
     expect(container.querySelector('[data-slot="issue-row-start-date"]')).toBeNull();
   });
 
+  it("shows the local deadline time in the due-date slot", () => {
+    const dueDate = new Date(2099, 0, 10, 13, 5).toISOString();
+    const { container } = renderRow({
+      issue: { ...emptyIssue, due_date: dueDate },
+      actions: makeActions(),
+    });
+    expect(container.querySelector('[data-slot="issue-row-due-date"]'))
+      .toHaveTextContent(/Jan 10.*01:05 PM/);
+  });
+
   it("omits the project slot when hideProjectSlot is set (inside a project page)", () => {
     const actions = makeActions();
     const { container } = renderRow({ actions, hideProjectSlot: true });
