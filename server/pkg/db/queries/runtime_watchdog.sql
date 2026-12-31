@@ -85,7 +85,22 @@ WITH waiting AS (
     ) last_start ON true
     WHERE NOT EXISTS (SELECT 1 FROM cancelled c WHERE c.agent_id = w.agent_id)
     UNION ALL
-    -- The stopped-issue check owns in_progress and cheese_decision.
+    SELECT i.workspace_id, i.assignee_id, i.id, NULL::uuid, 'issue_cancelled', latest.id::text
+    FROM issue i
+    JOIN LATERAL (
+        SELECT t.id, t.status, t.completed_at FROM agent_task_queue t
+        WHERE t.issue_id = i.id
+        ORDER BY t.created_at DESC, t.id DESC LIMIT 1
+    ) latest ON latest.status = 'cancelled'
+    WHERE i.status = 'in_progress' AND i.assignee_type = 'agent' AND i.assignee_id IS NOT NULL
+      AND i.triage_state IS NULL
+      AND latest.completed_at <= sqlc.arg('as_of')::timestamptz
+      AND NOT issue_has_open_blockers(i.workspace_id, i.id)
+      AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+          AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+      AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.workspace_id = i.workspace_id
+          AND c.deleted_at IS NULL AND c.question IS NOT NULL AND c.question_answered_at IS NULL)
+    UNION ALL
     -- One notice per visit to agent_review, even if a retry ends there.
     SELECT i.workspace_id, i.assignee_id, i.id, NULL::uuid, 'review',
            i.id::text || '/' || extract(epoch from i.status_changed_at)::text

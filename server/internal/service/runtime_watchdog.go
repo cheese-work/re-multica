@@ -17,11 +17,11 @@ func (s *TaskService) noticeRuntimeStalls(ctx context.Context, now time.Time, sc
 	if err != nil {
 		return err
 	}
-	reviews := make(map[pgtype.UUID][]pgtype.UUID)
+	issueWaits := make(map[pgtype.UUID][]pgtype.UUID)
 	var errs []error
 	for _, row := range rows {
-		if row.Cause == "review" {
-			reviews[row.WorkspaceID] = append(reviews[row.WorkspaceID], row.IssueID)
+		if checksIssueWait(row.Cause) {
+			issueWaits[row.WorkspaceID] = append(issueWaits[row.WorkspaceID], row.IssueID)
 			continue
 		}
 		if err := s.sendStall(ctx, row); err != nil {
@@ -29,14 +29,14 @@ func (s *TaskService) noticeRuntimeStalls(ctx context.Context, now time.Time, sc
 		}
 	}
 	wakeups := IssueWakeupService{Tasks: s}
-	for ws, ids := range reviews {
-		stranded, err := wakeups.strandedReviews(ctx, ws, ids)
+	for ws, ids := range issueWaits {
+		stranded, err := wakeups.strandedIssues(ctx, ws, ids)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		for _, row := range rows {
-			if row.WorkspaceID != ws || row.Cause != "review" {
+			if row.WorkspaceID != ws || !checksIssueWait(row.Cause) {
 				continue
 			}
 			if _, ok := stranded[row.IssueID]; ok {
@@ -49,7 +49,11 @@ func (s *TaskService) noticeRuntimeStalls(ctx context.Context, now time.Time, sc
 	return errors.Join(errs...)
 }
 
-func (s *IssueWakeupService) strandedReviews(ctx context.Context, ws pgtype.UUID, ids []pgtype.UUID) (map[pgtype.UUID][]string, error) {
+func checksIssueWait(cause string) bool {
+	return cause == "review" || cause == "issue_cancelled"
+}
+
+func (s *IssueWakeupService) strandedIssues(ctx context.Context, ws pgtype.UUID, ids []pgtype.UUID) (map[pgtype.UUID][]string, error) {
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -71,6 +75,9 @@ func (s *TaskService) sendStall(ctx context.Context, row db.ListRuntimeStallsRow
 	case "cancel":
 		title = row.AgentName + " has repeated cancellations"
 		body = "At least three runs were cancelled in 30 minutes with no completion since the first cancellation. Check the agent's run history and stop the source of cancellations before retrying."
+	case "issue_cancelled":
+		title = row.IssueKey + " is stalled after a cancelled run"
+		body = "The issue is in progress and its latest run was cancelled. Check the run history and decide whether to retry or move the issue."
 	case "review":
 		title = row.IssueKey + " is waiting for review"
 		body = "No review run is queued or active after 10 minutes. Check the workflow reviewer assignment and retry the handoff."
