@@ -22,6 +22,9 @@ test("checks committed text and paths against the selected base", (t) => {
   const homeRoot = ["", "home", "sample-user"].join("/");
   const macHomeRoot = ["", "Users", "sample-user"].join("/");
   const home = `${homeRoot}/workspace`;
+  const wslHome = ["", "mnt", "c", macHomeRoot.slice(1)].join("/");
+  const fileHome = `file://${home}`;
+  const localFileHome = `FILE://localhost${macHomeRoot}`;
   const sharedIP = [100, 127, 32, 10].join(".");
 
   const tailnetIPv6 = ["FD7A", "115c", "A1E0", "", "10"].join(":");
@@ -33,7 +36,15 @@ test("checks committed text and paths against the selected base", (t) => {
 
   writeFileSync(join(cwd, "docs", "old.md"), `Existing sample ${tailnet}\nSafe edit\n`);
   writeFileSync(join(cwd, "docs", "safe.md"), "https://host.example.test\n100.128.32.10\n");
-  writeFileSync(join(cwd, "docs", "routes.md"), "GET /api/users/me\nhttps://example.test/home/settings\nGET /users/me\n");
+  writeFileSync(join(cwd, "docs", "routes.md"), [
+    "GET /api/users/me",
+    "https://example.test/home/settings",
+    "GET /users/me",
+    "GET /api/home/settings",
+    `https://example.test${wslHome}`,
+    `GET /api${wslHome}`,
+    "file:///etc/hosts",
+  ].join("\n"));
   const clean = commit();
   assert.equal(check(base, clean).status, 0, check(base, clean).stderr);
 
@@ -46,6 +57,9 @@ test("checks committed text and paths against the selected base", (t) => {
     `cd ${homeRoot} && ls`,
     `HOME=${macHomeRoot}'`,
     `${homeRoot}: denied`,
+    `open ${fileHome}`,
+    `src="${localFileHome}"`,
+    `cd ${wslHome}/workspace`,
   ].join("\n"));
   mkdirSync(join(cwd, homeRoot.slice(1)), { recursive: true });
   writeFileSync(join(cwd, homeRoot.slice(1), "example.md"), "safe content\n");
@@ -54,9 +68,10 @@ test("checks committed text and paths against the selected base", (t) => {
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /docs\/old\.md.*:2: tailnet host/);
   assert.match(result.stderr, /"docs\/new\\nfixture\.json":1: local home path/);
-  for (const line of [1, 2, 3, 4]) {
-    assert.ok(result.stderr.includes(`"docs/home.md":${line}: local home path`), result.stderr);
-  }
+  assert.deepEqual(
+    result.stderr.split("\n").filter((line) => line.startsWith('"docs/home.md":')),
+    [1, 2, 3, 4, 5, 6, 7].map((line) => `"docs/home.md":${line}: local home path`),
+  );
   assert.match(result.stderr, /Added filename \[redacted\]: local home path/);
   assert.match(result.stderr, /shared IPv4 address/);
   assert.match(result.stderr, /tailnet IPv6 address/);
