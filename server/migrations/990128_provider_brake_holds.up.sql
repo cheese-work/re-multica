@@ -1,3 +1,4 @@
+-- old-version-safe: Keeps the existing function signature and admission behavior for policies without the new hold_agents field.
 CREATE OR REPLACE FUNCTION provider_wait_reason(t record, r record)
 RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE
