@@ -105,6 +105,8 @@
   },
   "types": {
     "account_security": "帳號安全",
+    "stuck_work_digest": "每日停滯工作",
+    "scheduled_autopilot_failed": "排程自動執行連續兩次失敗",
     "read_volume_alert": "讀取量異常",
     "issue_assigned": "已分配",
     "issue_subscribed": "已訂閱",

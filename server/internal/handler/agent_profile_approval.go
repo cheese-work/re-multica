@@ -126,6 +126,19 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	response := map[string]any{"id": uuidToString(p.ID), "status": status}
 	if canPreviewConfigApproval(r, member) {
+		if p.Operation.String == agentProfileOperation {
+			target, targetErr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: p.TargetAgentID, WorkspaceID: p.WorkspaceID})
+			profile, profileErr := readAgentProfile(target)
+			if status == "pending" && (targetErr != nil || profileErr != nil || agentProfileRevision(target, profile) != p.BeforeHash) {
+				status = "stale"
+				response["status"] = status
+			}
+			response["target_name"] = target.Name
+			response["expires_at"] = p.ExpiresAt.Time
+			if p.AppliedAt.Valid {
+				response["applied_at"] = p.AppliedAt.Time
+			}
+		}
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = json.RawMessage(p.Changes)

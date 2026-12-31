@@ -2556,10 +2556,6 @@
     "442f99fd65f9fd578059e5ea754eac1f1204301e0eabbb22f7368db921a2713d": 1,
     "564195ff0779928103ed379aaf578ffbf9e889cb6816efda7620c04418f4956d": 2
   },
-  "server/internal/handler/skill_refresh.go": {
-    "6fa20d0135521281a247cf6ff1b7d80a5657f567994f9deabd683fe48c01ecc8": 1,
-    "a334dc0648b66ed4c912840c53aa140bd85cb9c7de1a3176383cb98b6e3b2266": 1
-  },
   "server/internal/handler/slack.go": {
     "22385872f597a902cf60cedc950ab1d38fcf67edcb66f08a6a9f27564f5516ce": 1
   },

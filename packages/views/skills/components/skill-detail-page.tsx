@@ -43,7 +43,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import {
   agentListOptions,
   memberListOptions,
@@ -457,6 +457,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     agents,
     currentUserId,
     isAdmin: myRole === "owner" || myRole === "admin",
+    canImportHosted: useCurrentWorkspace()?.action_access?.import_hosted_skill === true,
   };
 
   const [name, setName] = useState("");
@@ -934,7 +935,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
       : null,
   ].filter((part): part is string => part !== null);
 
-  const canRefresh = canEdit && !!origin && isRefreshableOrigin(origin);
+  const canRefresh = actionsCtx.canImportHosted && canEdit && !!origin && isRefreshableOrigin(origin);
   const displayName = name.trim() || skill.name;
   const supportingPaths = filePaths.filter((p) => p !== SKILL_MD);
 
@@ -1357,7 +1358,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         skill={skill}
         origin={origin}
         wsId={wsId}
-        open={confirmRefresh}
+        open={canRefresh && confirmRefresh}
         onOpenChange={setConfirmRefresh}
         onReceipt={leaveUnreadableSkill}
         // Adopt explicitly: the user just confirmed the overwrite, so a dirty
