@@ -1088,12 +1088,27 @@ type WorkspaceScope = string | { workspaceId: string };
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
-const ModelConnectionSchema = z.object({
+const ModelCheckStatus = z.enum([
+  "", "passed", "server_unconfigured", "key_missing", "key_unreadable", "key_rejected",
+  "model_unavailable", "quota_exhausted", "rate_limited", "gateway_unreachable",
+]).catch("");
+const ModelChecksSchema = z.object({
+  sonnet_check: ModelCheckStatus,
+  opus_check: ModelCheckStatus,
+  tested_at: z.string().catch(""),
+});
+const ModelConnectionSchema = ModelChecksSchema.extend({
   can_manage: z.boolean().catch(false),
   available: z.boolean().catch(false),
   configured: z.boolean().catch(false),
   enabled: z.boolean().catch(false),
   runtime_id: z.string().catch(""),
+  revision: z.number().int().catch(0),
+  key_saved_at: z.string().catch(""),
+  key_saved_by: z.string().catch(""),
+  enabled_at: z.string().catch(""),
+  active_runs: z.number().int().nonnegative().catch(0),
+  eligible_runtime_ids: z.array(z.string()).catch([]),
 });
 
 function workspaceHeader(
@@ -1198,14 +1213,24 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
 const configApprovalStatus = z.object({ status: z.string() });
 const profileStarter = z.object({ label: z.string(), prompt: z.string() });
 const configApprovalProfile = z.object({ description: z.string(), conversation_starters: z.array(profileStarter) });
-const configApprovalOwner = configApprovalStatus.extend({
-  operation: z.literal("agent.profile.update.v1"),
+const configApprovalOwnerFields = configApprovalStatus.extend({
   can_decide: z.boolean(),
   target_name: z.string().optional(),
   expires_at: z.string().optional(),
   applied_at: z.string().optional(),
-  changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
 });
+const configApprovalOwner = z.discriminatedUnion("operation", [
+  configApprovalOwnerFields.extend({
+    operation: z.literal("agent.profile.update.v1"),
+    changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
+  }),
+  configApprovalOwnerFields.extend({
+    operation: z.literal("workspace.repo.add.v1"),
+    changes: z.tuple([z.object({
+      url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional(),
+    })]),
+  }),
+]);
 const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
 function configApprovalPath(workspaceId: string, proposalId: string) {
   return `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations/${encodeURIComponent(proposalId)}`;
@@ -4093,6 +4118,18 @@ export class ApiClient {
     );
   }
 
+  async getRuntimeHostMetrics(machine?: string, range?: string) {
+    const endpoint = "/api/runtimes/host-metrics";
+    const query = machine && range ? "?" + new URLSearchParams({ machine, range }) : "";
+    const raw = await this.fetch<unknown>(endpoint + query);
+    const schema = z.array(z.object({
+      machine: z.string(),
+      at: z.iso.datetime({ offset: true }),
+      gauges: z.record(z.string(), z.number()),
+    }));
+    return parseWithFallback<z.infer<typeof schema>>(raw, schema, [], { endpoint });
+  }
+
   async getRuntimeUsage(
     runtimeId: string,
     params?: { days?: number; tz?: string },
@@ -4517,6 +4554,7 @@ export class ApiClient {
     enabled: boolean;
     runtime_id?: string;
     credential?: string;
+    revision?: number;
   }) {
     return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
       method: "PUT",
@@ -4524,9 +4562,9 @@ export class ApiClient {
     }));
   }
 
-  async testModelConnection(workspaceId: string): Promise<boolean> {
+  async testModelConnection(workspaceId: string) {
     const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
-    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+    return ModelChecksSchema.parse(raw);
   }
 
   async getTaskModelSource(taskId: string): Promise<string> {

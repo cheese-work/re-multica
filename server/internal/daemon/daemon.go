@@ -569,6 +569,8 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	checkoutBusy           sync.Map // runtime ID -> in-flight probe
+	checkoutReady          sync.Map // runtime ID -> *checkoutObservation
 	controlToken           string
 	cfg                    Config
 	client                 *Client
@@ -924,6 +926,8 @@ type Daemon struct {
 	diskSpaceProbe func(path string) (free, total int64, err error)
 	claimPressure  atomic.Pointer[claimPressure]
 	diskClaimPause atomic.Pointer[string]
+
+	claimUpdateHold atomic.Pointer[claimPressure]
 
 	// Memory claim gate, see memory_gate.go.
 	memoryProbe func() (available, total int64, ok bool)
@@ -5548,6 +5552,11 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 		return
 	}
 	d.updateGate.serverAnswered(runtimeID)
+	if resp.CheckoutProbe != nil {
+		if _, busy := d.checkoutBusy.LoadOrStore(runtimeID, true); !busy {
+			go d.verifyCheckout(runtimeID, *resp.CheckoutProbe)
+		}
+	}
 	if resp.PendingRestart != nil || resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
 		d.logger.Debug("heartbeat: pending actions",
 			"runtime_id", runtimeID,
@@ -7111,13 +7120,18 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	if resolveRootErr != nil {
 		taskLog.Error("resolve stable task env root", "error", resolveRootErr)
 	}
+	var finishedCheckoutRoot string
+	defer func() {
+		if finishedCheckoutRoot != "" {
+			d.logFinishedCheckoutEstimate(ctx, finishedCheckoutRoot, task.Repos, taskLog)
+		}
+	}()
 	if resolvedEnvRoot != "" {
 		defer d.markActiveEnvRoot(resolvedEnvRoot)()
 	}
-	if task.PriorWorkDir != "" {
-		if priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
-			defer d.markActiveEnvRoot(priorRoot)()
-		}
+	priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir)
+	if priorRoot != "" && priorRoot != resolvedEnvRoot {
+		defer d.markActiveEnvRoot(priorRoot)()
 	}
 	if releasePendingEnvMark != nil {
 		releasePendingEnvMark()
@@ -7320,6 +7334,12 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			}
 			if err := execenv.WriteGCMeta(result.EnvRoot, meta, taskLog); err != nil {
 				taskLog.Warn("write gc meta failed (non-fatal)", "error", err)
+			} else if assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID); err == nil && assignment == nil {
+				if result.Status == "completed" && !result.ProcessCleanupCheck &&
+					(result.EnvRoot == resolvedEnvRoot || result.EnvRoot == priorRoot) &&
+					result.WorkDir == filepath.Join(result.EnvRoot, "workdir") {
+					finishedCheckoutRoot = result.EnvRoot
+				}
 			}
 			if meta.Kind == execenv.GCKindIssue && !meta.LocalDirectory {
 				d.environments.reportDeclared(ctx, task.ID, result.EnvRoot)

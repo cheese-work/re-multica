@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 from collections import defaultdict
@@ -260,7 +261,7 @@ def collect(args):
     issues, offset = [], 0
     while True:
         page, _ = live.mj("issue", "list", "--include-closed", "--limit", "100", "--offset", str(offset),
-                          "--fields", "id,identifier,status,status_category,parent_issue_id,project_id,created_at,metadata")
+                          "--fields", "id,identifier,status,status_category,parent_issue_id,project_id,created_at,metadata,assignee_type,due_date")
         batch = page.get("issues", []) if isinstance(page, dict) else page
         for i in batch:
             # Keep only the PR URL from metadata.submission_pr; every other metadata value is free text.
@@ -318,6 +319,10 @@ def collect(args):
             member_touches = sorted(e["created_at"] for e in tl if e.get("actor_type") == "member")
             issue_extra[iid] = {
                 "status_changes": sorted(status_changes, key=lambda x: x["at"]),
+                "deadline_slips": [
+                    {"at": e["created_at"], "seconds": (e.get("details") or {}).get("slip_seconds")}
+                    for e in tl if e.get("type") == "activity" and e.get("action") == "deadline_slipped"
+                ],
                 "member_touches": member_touches,
                 "prs": [{"key": f'{p["repo_owner"]}/{p["repo_name"]}#{p["number"]}', "state": p.get("state"),
                          "merged_at": p.get("merged_at"), "author": p.get("author_login"),
@@ -768,6 +773,22 @@ def baseline_cohort(model):
     return rows, dict(status), st_ok, list(allruns.values())
 
 
+def deadline_metrics(model, start, end, snapshot_current):
+    issues = [i for i in model.issues.values() if i.get("assignee_type") == "agent"
+              and i.get("status") not in {"backlog", "todo", "done", "cancelled"}
+              and i.get("status_category") not in {"unstarted", "done", "closed", "cancelled"}]
+    current = None
+    if issues and snapshot_current:
+        deadlines = [i["due_date"] for i in issues if i.get("due_date")]
+        instants = [parse_ts(v) if len(v) > 10 else
+                    dt.datetime.fromisoformat(v).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+                    for v in deadlines]
+        current = sum(v > end for v in instants) / len(issues)
+    slips = [v["seconds"] / 3600 for i in model.issues.values()
+             for v in i.get("deadline_slips", []) if v.get("seconds") is not None and start <= parse_ts(v["at"]) < end]
+    return current, statistics.median(slips) if slips else None
+
+
 def render_markdown(model, cfg):
     snap, prov = model.snap, model.pricing.provenance
     cur_s, cur_e = model.window(0)
@@ -797,6 +818,10 @@ def render_markdown(model, cfg):
         L.append(f"| {name} | {usd_cov(a, ca)} | {usd_cov(b, cb)} | {delta(a, b, usd)} |")
     urow("Matched USD (terminal runs)", cur["usd"], prv["usd"], cc, pc)
     row("Token price coverage", cc["token_coverage"], pc["token_coverage"], pct)
+    current_deadline, slip = deadline_metrics(model, cur_s, cur_e, model.asof == parse_ts(snap["captured_at"]))
+    _, last_slip = deadline_metrics(model, prv_s, prv_e, False)
+    row("Agent-owned active issues with a current deadline", current_deadline, None, pct)
+    row("Median deadline slip (hours)", slip, last_slip, lambda x: num(x, 2))
     row("**Deliveries** (GitHub-confirmed merge into default branch)", len(cur["merged"]), len(prv["merged"]), num)
     row("… excluded: merged into a non-default branch", len(cur["merged_nondefault"]), len(prv["merged_nondefault"]), num)
     row("… excluded: merge not readable on GitHub (Multica time only)", len(cur["merged_fallback"]), len(prv["merged_fallback"]), num)

@@ -1,7 +1,5 @@
 # Member access
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=n6dPeAyPHT)
-
 ## Purpose
 
 Let the workspace owner grant and remove the exact team app right for one member.

@@ -489,6 +489,9 @@ deleted_agent_config_proposals AS (
 deleted_agent_review_passes AS (
     DELETE FROM agent_review_pass WHERE workspace_id = $1
 ),
+deleted_host_samples AS (
+    DELETE FROM runtime_host_sample WHERE workspace_id = $1
+),
 deleted_metric_points AS (
     DELETE FROM metric_point WHERE workspace_id = $1
 ),
@@ -829,6 +832,8 @@ deleted_late_runs AS (
 ),
 deleted_late_triggers AS (
     DELETE FROM autopilot_trigger WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
+), deleted_autopilot_alerts AS (
+    DELETE FROM scheduled_autopilot_alert WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
 )
 DELETE FROM autopilot WHERE autopilot.workspace_id = $1;
 
@@ -971,7 +976,13 @@ deleted_secret_scan_settings AS (
 DELETE FROM project WHERE project.workspace_id = $1;
 
 -- name: DeleteWorkspaceAdministration :exec
-WITH
+WITH deleted_stuck_work AS (DELETE FROM stuck_work_digest WHERE workspace_id = $1),
+deleted_job_role_holders AS (
+    DELETE FROM job_role_holder WHERE role_id IN (SELECT id FROM job_role WHERE workspace_id = $1)
+),
+deleted_job_roles AS (
+    DELETE FROM job_role WHERE workspace_id = $1
+),
 deleted_members AS (
     DELETE FROM member WHERE member.workspace_id = $1
 ),

@@ -189,7 +189,7 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		return err
 	}
 
-	resp := issueToResponse(updated, h.getIssuePrefix(ctx, issue.WorkspaceID))
+	resp := h.issueWithDeadline(ctx, updated, h.getIssuePrefix(ctx, issue.WorkspaceID))
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	h.publish(protocol.EventIssueUpdated, uuidToString(issue.WorkspaceID), "system", "", map[string]any{
 		"issue": resp, "status_changed": true, "prev_status": issue.Status, "source": "ci_review_handoff",
@@ -274,7 +274,12 @@ func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequ
 		}) {
 		return false, nil
 	}
-	if !ready {
+	// A repository without required checks can have an empty snapshot
+	// while CI is still starting. Automatic handoff needs a CI result.
+	hasCI := slices.ContainsFunc(live.Contexts, func(check ghsnapshot.CheckContext) bool {
+		return isReviewInput(check.Name)
+	})
+	if !ready || !hasCI {
 		if live.Mergeable != "UNKNOWN" {
 			return false, errReviewCIWaiting
 		}

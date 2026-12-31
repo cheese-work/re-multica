@@ -55,6 +55,8 @@ const (
 	WorkspaceRead         Capability = "workspace.read"
 	WorkspaceUpdate       Capability = "workspace.update"
 	WorkspaceDelete       Capability = "workspace.delete"
+	GitHubReadGrantManage Capability = "github.read_grant.manage"
+	StuckWorkNotice       Capability = "stuck_work.notice"
 	MemberRead            Capability = "member.read"
 	MemberInvite          Capability = "member.invite"
 	MemberManage          Capability = "member.manage"
@@ -102,6 +104,8 @@ const (
 	AuditRead             Capability = "audit.read"
 )
 
+const RuntimeHostMetricsRead Capability = "runtime.host_metrics.read"
+
 type definition struct {
 	roles  string
 	listed bool
@@ -115,6 +119,8 @@ type definition struct {
 type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	RuntimeHostMetricsRead: {"OA", false},
+
 	WorkspaceConfigApprove: {"O", false},
 
 	WorkspaceReadFull:    {"OAM", true},
@@ -162,6 +168,8 @@ var definitions = map[Capability]definition{
 	WorkspaceRead:         {"OAMG", false},
 	WorkspaceUpdate:       {"OA", false},
 	WorkspaceDelete:       {"O", false},
+	GitHubReadGrantManage: {"O", false},
+	StuckWorkNotice:       {"O", false},
 	MemberRead:            {"OAMG", false},
 	MemberInvite:          {"OA", false},
 	MemberManage:          {"OA", false},
