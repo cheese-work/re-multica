@@ -3,8 +3,12 @@ package outboundguard
 
 import (
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/ciguard"
 )
 
 type Reason string
@@ -70,6 +74,9 @@ func (g Gate) Dispatch(ctx context.Context, draft Draft, deliver func(context.Co
 	}
 	if deliver == nil || ctx.Err() != nil {
 		return Unavailable, nil
+	}
+	if notice := ciguard.CauseNotice(strings.Join(draft.Messages, "")); notice != "" {
+		slog.WarnContext(ctx, notice, "guard", "cause_evidence")
 	}
 	return "", deliver(ctx, CheckedDelivery{draft})
 }
