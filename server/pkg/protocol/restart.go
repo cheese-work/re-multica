@@ -1,8 +1,19 @@
 package protocol
 
+type ClaimPause string
+
+const (
+	LowDisk    ClaimPause = "low_disk"
+	LowMemory  ClaimPause = "low_memory"
+	UpdateHold ClaimPause = "update_hold"
+)
+
 // RestartInstance is advertised only by standalone CLI processes. ID is
 // generated once per boot and stays the same across network reconnects.
 type RestartInstance struct {
+	Reason        ClaimPause `json:"claims_paused_reason,omitempty"`
+	PausedSeconds int64      `json:"claims_paused_seconds,omitempty"`
+
 	ID          string `json:"id"`
 	Profile     string `json:"profile"`
 	PID         int    `json:"pid"`

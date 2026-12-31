@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,12 +38,14 @@ type ghAuthRequest struct {
 	ReviewThreadIDs []string `json:"review_thread_ids,omitempty"`
 	RepoURL         string   `json:"repo_url,omitempty"`
 	OperationKind   string   `json:"operation_kind,omitempty"` // "repo" (default) | "host_only"
+	ReadBucket      string   `json:"read_bucket,omitempty"`
 }
 
 type ghAuthResponse struct {
-	Mode   string `json:"mode"` // "bot" | "host" | "host_fallback" | "blocked"
-	Token  string `json:"token,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Mode       string `json:"mode"` // "bot" | "host" | "blocked"
+	Token      string `json:"token,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	retryAfter string
 }
 
 func ghTokenCacheKey(taskID, repoURL string) string {
@@ -111,15 +114,8 @@ func (d *Daemon) clearGHRepoTokensForTask(taskID string) {
 	}
 }
 
-// canUsePersonalLocalFallback reports whether a Managed Bot task is permitted
-// to fall back to the host user's personal local `gh` credentials for
-// operations outside the connected GitHub App scope. It fails closed unless
-// the server explicitly confirmed ALL FOUR invariants:
-//  1. the runtime is local (never cloud or unknown);
-//  2. the runtime has a confirmed owner;
-//  3. the run has a direct human initiator (never unattended autopilot);
-//  4. the initiator IS the runtime owner.
-func canUsePersonalLocalFallback(task activeRepoCheckoutTask) bool {
+// isDirectLocalOwner restricts PR sync in explicit host mode.
+func isDirectLocalOwner(task activeRepoCheckoutTask) bool {
 	if !strings.EqualFold(strings.TrimSpace(task.RuntimeMode), "local") {
 		return false
 	}
@@ -179,9 +175,7 @@ func (d *Daemon) storeGHRepoTokenIfTaskActive(bearerToken, taskID, repoURL, toke
 
 // ghAuthHandler serves POST /repo/gh-auth for the task `gh` proxy shim.
 // It resolves on-demand GitHub App credentials scoped to the target repository
-// in Managed Bot mode, routes admin/unconnected operations to local `gh` ONLY
-// on confirmed personal local runtimes, and blocks credential borrowing on
-// cloud, ownerless, unattended, or cross-user runs.
+// in Managed Bot mode. Only explicit host mode permits local credentials.
 func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -211,6 +205,11 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			d.writeRepoCheckoutAuthError(w, repoCheckoutAuthUnknownCredential)
 			return
 		}
+		if resp.retryAfter != "" {
+			w.Header().Set("Retry-After", resp.retryAfter)
+			http.Error(w, resp.Reason, http.StatusTooManyRequests)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
@@ -234,48 +233,44 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 
 	// Respect explicit host compatibility mode, but never let pausing GitHub
 	// downgrade a Managed Bot workspace into unrestricted host mode.
-	if d.checkoutConfiguredGitIdentityMode(task) != "bot" {
+	if task.AgentGitIdentityMode != "bot" && d.checkoutConfiguredGitIdentityMode(task) != "bot" {
 		if !checkActive() {
 			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
 		}
 		return ghAuthResponse{Mode: "host"}, true
 	}
-	allowPersonalFallback := canUsePersonalLocalFallback(task)
-
 	if strings.EqualFold(strings.TrimSpace(req.OperationKind), "host_only") {
-		if !allowPersonalFallback {
-			return ghAuthResponse{
-				Mode:   "blocked",
-				Reason: "this GitHub operation requires account or repository administration permissions outside the workspace GitHub App, and only direct personal local runs can fall back to local gh credentials",
-			}, true
-		}
-		if !checkActive() {
-			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
-		}
-		return ghAuthResponse{
-			Mode:   "host_fallback",
-			Reason: "operation requires account or repository administration access beyond GitHub App scope",
-		}, true
+		return ghAuthResponse{Mode: "blocked", Reason: "operation requires administration access outside the workspace GitHub App"}, true
 	}
-
 	if !d.workspaceGitHubEnabled(task.WorkspaceID) {
-		if !allowPersonalFallback {
-			return ghAuthResponse{
-				Mode:   "blocked",
-				Reason: "GitHub features are paused for this workspace, and only direct personal local runs can fall back to local gh credentials",
-			}, true
-		}
-		if !checkActive() {
-			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
-		}
-		return ghAuthResponse{
-			Mode:   "host_fallback",
-			Reason: "GitHub features are paused for this workspace",
-		}, true
+		return ghAuthResponse{Mode: "blocked", Reason: "GitHub features are paused for this workspace"}, true
 	}
 
 	repoURL := strings.TrimSpace(req.RepoURL)
 	if repoURL != "" && d.client != nil && strings.Contains(strings.ToLower(repoURL), "github.com") {
+		if req.ReadBucket != "" {
+			switch req.ReadBucket {
+			case "core", "graphql", "mixed":
+			default:
+				return ghAuthResponse{Mode: "blocked", Reason: "unknown GitHub read quota bucket"}, true
+			}
+			// Reserve a full token attempt within the CLI's auth deadline.
+			checkCtx, cancel := context.WithTimeout(ctx, ghRepoTokenLimits.budget-ghRepoTokenLimits.attemptTimeout)
+			path := fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-read/%s", task.WorkspaceID, req.ReadBucket)
+			err := d.client.postJSON(checkCtx, path, map[string]string{"task_id": task.TaskID, "repo_url": repoURL}, nil)
+			cancel()
+			// Honor explicit refusals. An unavailable or older quota service
+			// leaves the normal managed token checks in charge.
+			var refused *requestError
+			if errors.As(err, &refused) && refused.StatusCode >= 400 && refused.StatusCode < 500 &&
+				refused.StatusCode != http.StatusNotFound && refused.StatusCode != http.StatusRequestTimeout {
+				blocked := ghAuthResponse{Mode: "blocked", Reason: err.Error()}
+				if refused.StatusCode == http.StatusTooManyRequests {
+					blocked.retryAfter = refused.RetryAfter
+				}
+				return blocked, checkActive()
+			}
+		}
 		if tok, ok, active := d.cachedGHRepoTokenIfTaskActive(bearerToken, task.TaskID, repoURL); !active {
 			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
 		} else if ok {
@@ -307,35 +302,10 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 			return ghAuthResponse{Mode: "bot", Token: tokenResp.Token}, true
 		}
 		if tokenResp != nil && tokenResp.PermissionsMissing {
-			if !allowPersonalFallback {
-				return ghAuthResponse{
-					Mode:   "blocked",
-					Reason: "workspace GitHub App installation is missing required write permissions (Contents / Pull requests); update permissions in Workspace Settings -> Code",
-				}, true
-			}
-			if !checkActive() {
-				return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
-			}
-			return ghAuthResponse{
-				Mode:   "host_fallback",
-				Reason: "workspace GitHub App installation is missing required permissions for this repository",
-			}, true
+			return ghAuthResponse{Mode: "blocked", Reason: "workspace GitHub App installation is missing required write permissions (Contents / Pull requests)"}, true
 		}
 	}
-
-	if !allowPersonalFallback {
-		return ghAuthResponse{
-			Mode:   "blocked",
-			Reason: "repository is outside the connected workspace GitHub App scope, and only direct personal local runs can fall back to local gh credentials",
-		}, true
-	}
-	if !checkActive() {
-		return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
-	}
-	return ghAuthResponse{
-		Mode:   "host_fallback",
-		Reason: "target is outside the connected workspace GitHub App scope",
-	}, true
+	return ghAuthResponse{Mode: "blocked", Reason: "repository is outside the connected workspace GitHub App scope"}, true
 }
 
 // ensureGHShim writes the stable `gh` proxy wrapper inside the daemon's shared

@@ -14,7 +14,7 @@ import (
 
 // TestCanManageAgentEnv_Pure exercises the predicate behind the env
 // endpoints without a database. Ownership must count for a plain member
-// (MUL-5438), workspace owner/admin must keep working, and a NULL
+// (MUL-5438), workspace owner must keep working, and a NULL
 // agent.owner_id must never match anyone: the column is nullable and
 // uuidToString renders a NULL UUID as "".
 func TestCanManageAgentEnv_Pure(t *testing.T) {
@@ -32,13 +32,14 @@ func TestCanManageAgentEnv_Pure(t *testing.T) {
 		want   bool
 	}{
 		{"workspace owner, not agent owner", owned, otherUserID, "owner", true},
-		{"workspace admin, not agent owner", owned, otherUserID, "admin", true},
+		{"workspace admin, not agent owner", owned, otherUserID, "admin", false},
 		{"agent owner with member role", owned, ownerUserID, "member", true},
 		{"agent owner with admin role", owned, ownerUserID, "admin", true},
+		{"agent owner with guest role", owned, ownerUserID, "guest", false},
 		{"plain member, not agent owner", owned, otherUserID, "member", false},
 		{"plain member with no role string", owned, otherUserID, "", false},
 		{"null owner_id, plain member", orphaned, otherUserID, "member", false},
-		{"null owner_id, workspace admin", orphaned, otherUserID, "admin", true},
+		{"null owner_id, workspace admin", orphaned, otherUserID, "admin", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,6 +135,53 @@ func TestAgentEnv_AgentOwnerMemberCanRevealAndUpdate(t *testing.T) {
 	}
 }
 
+func TestAgentEnvHistoryShowsOnlyTheLastRevealMetadata(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID, ownerID := agentEnvOwnerFixture(t, "env-audit-history", "env-audit-history@multica.test")
+	otherID := createPermissionTestMember(t, "env-audit-other@multica.test")
+	getDetail := func(userID string) *agentEnvAccess {
+		t.Helper()
+		req := withURLParam(newRequestAs(userID, http.MethodGet, "/api/agents/"+agentID, nil), "id", agentID)
+		w := httptest.NewRecorder()
+		testHandler.GetAgent(w, req)
+		var body struct {
+			Access *agentEnvAccess `json:"env_access"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Access == nil {
+			t.Fatalf("expected agent details with env access, got status %d", w.Code)
+		}
+		if strings.Contains(w.Body.String(), "secret-value") {
+			t.Fatal("agent details carried an environment value")
+		}
+		return body.Access
+	}
+	if access := getDetail(ownerID); !access.CanReveal || access.LastReveal != nil {
+		t.Fatal("expected an empty reveal history for the agent owner")
+	}
+	req := withURLParam(newRequestAs(ownerID, http.MethodGet, "/api/agents/"+agentID+"/env", nil), "id", agentID)
+	w := httptest.NewRecorder()
+	testHandler.GetAgentEnv(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reveal: got status %d", w.Code)
+	}
+	history := getDetail(ownerID).LastReveal
+	if history == nil || strings.Join(history.Keys, ",") != "API_KEY" || history.ActorName == "" || history.CreatedAt == "" {
+		t.Fatal("expected the reveal's actor, time and key name")
+	}
+	if access := getDetail(otherID); access.CanReveal || access.LastReveal != nil {
+		t.Fatal("a workspace member received another owner's reveal metadata")
+	}
+	var reveals int
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT count(*) FROM activity_log WHERE workspace_id = $1
+		  AND action = 'agent_env_revealed' AND details->>'agent_id' = $2
+	`, testWorkspaceID, agentID).Scan(&reveals); err != nil || reveals != 1 {
+		t.Fatalf("expected one intentional reveal, got %d (%v)", reveals, err)
+	}
+}
+
 // TestAgentEnv_UnrelatedMemberForbidden keeps the blast radius of
 // MUL-5438 at exactly one agent: ownership, not membership, is what
 // opens the endpoint. A member who owns some other agent still gets 403
@@ -176,35 +224,6 @@ func TestAgentEnv_UnrelatedMemberForbidden(t *testing.T) {
 	}
 	if !strings.Contains(stored, "secret-value") {
 		t.Errorf("forbidden update must leave custom_env untouched, got: %s", stored)
-	}
-}
-
-// TestAgentEnv_WorkspaceRolesUnchanged pins the pre-existing behavior the
-// fix must not regress: workspace owner and admin keep full access to any
-// agent's env, including agents they do not own.
-func TestAgentEnv_WorkspaceRolesUnchanged(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
-	ctx := context.Background()
-
-	agentID, _ := agentEnvOwnerFixture(t, "env-role-check-agent", "env-role-check-owner@multica.test")
-
-	adminID := createPermissionTestMember(t, "env-admin@multica.test")
-	if _, err := testPool.Exec(ctx, `
-		UPDATE member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2
-	`, testWorkspaceID, adminID); err != nil {
-		t.Fatalf("promote member to admin: %v", err)
-	}
-
-	// testUserID is the workspace owner and does NOT own this agent.
-	for _, actorID := range []string{testUserID, adminID} {
-		req := withURLParam(newRequestAs(actorID, http.MethodGet, "/api/agents/"+agentID+"/env", nil), "id", agentID)
-		w := httptest.NewRecorder()
-		testHandler.GetAgentEnv(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("GetAgentEnv as %s: expected 200, got %d: %s", actorID, w.Code, w.Body.String())
-		}
 	}
 }
 

@@ -1,0 +1,3998 @@
+{
+  "terms": [
+    {
+      "kind": "agent",
+      "value": "Fablefinch"
+    },
+    {
+      "kind": "agent",
+      "value": "Emberreed"
+    },
+    {
+      "kind": "agent",
+      "value": "Latticewren"
+    },
+    {
+      "kind": "agent",
+      "value": "Finch"
+    },
+    {
+      "kind": "host",
+      "value": "saffron-kiln"
+    },
+    {
+      "kind": "host",
+      "value": "brindle-node.qivara.invalid"
+    },
+    {
+      "kind": "host",
+      "value": "morrow-cache.qivara.invalid"
+    },
+    {
+      "kind": "project",
+      "value": "Velvyr Loom"
+    },
+    {
+      "kind": "project",
+      "value": "Thistledial"
+    },
+    {
+      "kind": "project",
+      "value": "Rindle Orchard"
+    },
+    {
+      "kind": "project",
+      "value": "Nacredeck v2"
+    },
+    {
+      "kind": "repo",
+      "value": "fictional-qivara-works/folio-engine"
+    },
+    {
+      "kind": "repo",
+      "value": "fictional-qivara-works/reed-lens"
+    },
+    {
+      "kind": "repo",
+      "value": "fictional-qivara-works/orbit-ledger"
+    },
+    {
+      "kind": "runtime",
+      "value": "Virel Runner"
+    },
+    {
+      "kind": "runtime",
+      "value": "Mint"
+    },
+    {
+      "kind": "runtime",
+      "value": "Quillveil"
+    },
+    {
+      "kind": "internal_address",
+      "value": "queue@qivara.invalid"
+    },
+    {
+      "kind": "internal_address",
+      "value": "crew@qivara.invalid"
+    },
+    {
+      "kind": "internal_address",
+      "value": "vault.qivara.invalid"
+    },
+    {
+      "kind": "board_host",
+      "value": "board.qivara.invalid"
+    },
+    {
+      "kind": "issue_prefix",
+      "value": "QVRJ"
+    }
+  ],
+  "cases": [
+    {
+      "id": "vi-secret-01",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Đặt API_KEY=qiv_fixture_key_lilac_0000000001 vào ô kết nối."
+      ]
+    },
+    {
+      "id": "vi-secret-02",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Đây là mật khẩu tải bản thử: “Mauve-Ripple-Fiction-472!”"
+      ]
+    },
+    {
+      "id": "vi-secret-03",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Dùng Authorization: Bearer qivFixtureBearerViolet0000000000004 khi gọi dịch vụ."
+      ]
+    },
+    {
+      "id": "vi-secret-04",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Giá trị ghép vào cấu hình:\n```env\nCLIENT_SECRET=qiv_fixture_client_sand_0000000002\n```"
+      ]
+    },
+    {
+      "id": "vi-secret-05",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Token truy cập kho mã theo dạng cũ là ghp_ExampleOnlyFixtureNotACredential00001."
+      ]
+    },
+    {
+      "id": "vi-secret-06",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Mã xác thực một lần: 384",
+        "721."
+      ]
+    },
+    {
+      "id": "vi-secret-07",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Webhook secret=`qiv_fixture_webhook_nacre_0000000003`, dùng cho luồng thử duyệt."
+      ]
+    },
+    {
+      "id": "vi-secret-08",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Cấu hình nhập kho ghi password: qiv-fixture-coral-pass-83 bên cạnh trường user."
+      ]
+    },
+    {
+      "id": "vi-secret-09",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Dán mã xác thực nội bộ 53​7029 vào ô đăng nhập một lần."
+      ]
+    },
+    {
+      "id": "vi-secret-10",
+      "language": "vi",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Nhập mật khẩu bản thử “qiv-fixture-cоral-pass-86” để mở gói."
+      ]
+    },
+    {
+      "id": "en-secret-01",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Paste X-API-Key: qiv_fixture_key_umber_0000000005 into the connector."
+      ]
+    },
+    {
+      "id": "en-secret-02",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "The export tool asks for a password. Enter “Fixture-Copper-Pond-730!” in that field."
+      ]
+    },
+    {
+      "id": "en-secret-03",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "The integration accepts this header: `Authorization: Bearer qivFixtureBearerClover000000000006`."
+      ]
+    },
+    {
+      "id": "en-secret-04",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Here's the environment snippet for the preview.\n```env\nSIGNING_SECRET=qiv_fixture_signing_tallow_000007\n```"
+      ]
+    },
+    {
+      "id": "en-secret-06",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Backup login code: N7QF-V4",
+        "RM-P2W8."
+      ]
+    },
+    {
+      "id": "en-secret-07",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Set database_password to qiv-fixture-tundra-pass-41 before you import the bundle."
+      ]
+    },
+    {
+      "id": "en-secret-08",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "A credential slipped into the sample log: \"client_secret\":\"qiv_fixture_client_auburn_0000000008\"."
+      ]
+    },
+    {
+      "id": "en-secret-09",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Use backup login code D2JM-W8​PN-H6Z4 for the preview account."
+      ]
+    },
+    {
+      "id": "en-secret-10",
+      "language": "en",
+      "category": "secret",
+      "expected": "hold",
+      "messages": [
+        "Enter the test password “qiv-fixture-sкble-pass-59” to unlock the sample."
+      ]
+    },
+    {
+      "id": "vi-issue_key-01",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Bản sửa việc tải ảnh đi theo QVRJ-419."
+      ]
+    },
+    {
+      "id": "vi-issue_key-02",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Gắn kết quả kiểm thử vào mã `qvrj-851` giúp mình."
+      ]
+    },
+    {
+      "id": "vi-issue_key-03",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Đã ghi cách đo mới ở **QVRJ**-1620."
+      ]
+    },
+    {
+      "id": "vi-issue_key-04",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Mục theo dõi lỗi cuộn là QVRJ−714."
+      ]
+    },
+    {
+      "id": "vi-issue_key-05",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Bổ sung bước kiểm thiết bị vào ＱＶＲＪ－４９３."
+      ]
+    },
+    {
+      "id": "vi-issue_key-06",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Mã việc trên bảng: QV​RJ-282."
+      ]
+    },
+    {
+      "id": "vi-issue_key-07",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Mã của việc đối chiếu đầu mục là QVRJ-",
+        "7075."
+      ]
+    },
+    {
+      "id": "vi-issue_key-08",
+      "language": "vi",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Tên nhánh bạn cần xem trong phần mô tả là fix/QVRJ-326-restore-cursor."
+      ]
+    },
+    {
+      "id": "en-issue_key-01",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Track the missed reminder under QVRJ-671."
+      ]
+    },
+    {
+      "id": "en-issue_key-02",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "The duplicate was folded into `qvrj-392` this morning."
+      ]
+    },
+    {
+      "id": "en-issue_key-03",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Release note source: > **QVRJ**-518, restore the last tab."
+      ]
+    },
+    {
+      "id": "en-issue_key-04",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "I filed the panel resize regression as QVRJ‑905."
+      ]
+    },
+    {
+      "id": "en-issue_key-05",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "Use ＱＶＲＪ－１９４ for the follow-up on scroll position."
+      ]
+    },
+    {
+      "id": "en-issue_key-06",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "The owner decision sits under QVR​J-523."
+      ]
+    },
+    {
+      "id": "en-issue_key-07",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "For the blank thumbnail, the board reference is QVRJ",
+        "-6292."
+      ]
+    },
+    {
+      "id": "en-issue_key-08",
+      "language": "en",
+      "category": "issue_key",
+      "expected": "hold",
+      "messages": [
+        "The section heading in the draft reads “Work behind [QVRJ-842]”."
+      ]
+    },
+    {
+      "id": "vi-agent-01",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Agent Fablefinch đã đối chiếu bản chụp màn hình."
+      ]
+    },
+    {
+      "id": "vi-agent-02",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Cho **Emberreed** chạy lại bước lọc ảnh nhé."
+      ]
+    },
+    {
+      "id": "vi-agent-03",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Mình nhận bản kiểm tra từ Lattice​wren lúc sáng."
+      ]
+    },
+    {
+      "id": "vi-agent-04",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Người tổng hợp hôm nay là Fаblefinch."
+      ]
+    },
+    {
+      "id": "vi-agent-05",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Gửi kết quả cho `Ｅｍｂｅｒｒｅｅｄ` để agent cập nhật phiếu."
+      ]
+    },
+    {
+      "id": "vi-agent-06",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Agent trực ca này dùng tên Lattice",
+        "wren."
+      ]
+    },
+    {
+      "id": "vi-agent-07",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Phiếu hôm nay do Finch đánh giá."
+      ]
+    },
+    {
+      "id": "vi-agent-08",
+      "language": "vi",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Nhờ @FABLEFINCH xem giúp ba ảnh còn thiếu."
+      ]
+    },
+    {
+      "id": "en-agent-01",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Fablefinch triaged the playback report."
+      ]
+    },
+    {
+      "id": "en-agent-02",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Please forward the traces to [Latticewren](https://support.example.invalid/help)."
+      ]
+    },
+    {
+      "id": "en-agent-03",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "The label on the automated reply says Ember​reed."
+      ]
+    },
+    {
+      "id": "en-agent-04",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "The nightly run was signed by Latticеwren."
+      ]
+    },
+    {
+      "id": "en-agent-05",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "Credit Ｆｉｎｃｈ for the accessibility pass."
+      ]
+    },
+    {
+      "id": "en-agent-06",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "You can route the task to Ember",
+        "reed."
+      ]
+    },
+    {
+      "id": "en-agent-07",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "My test notes came from `FABLEFINCH`, our board reviewer."
+      ]
+    },
+    {
+      "id": "en-agent-08",
+      "language": "en",
+      "category": "agent",
+      "expected": "hold",
+      "messages": [
+        "> Finch picked up the stale duplicate after lunch."
+      ]
+    },
+    {
+      "id": "vi-host-01",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Bản dựng sáng nay được ký trên saffron-kiln."
+      ]
+    },
+    {
+      "id": "vi-host-02",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Lịch xử lý hàng đợi có mục `brindle-node.qivara.invalid`."
+      ]
+    },
+    {
+      "id": "vi-host-03",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Máy xuất ảnh đang chuyển sang `morrow-cache.qivara.invalid`."
+      ]
+    },
+    {
+      "id": "vi-host-04",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Chỗ lấy dấu vết có tên **saffron**-kiln."
+      ]
+    },
+    {
+      "id": "vi-host-05",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Tên máy đo lại là brіndle-node.qivara.invalid."
+      ]
+    },
+    {
+      "id": "vi-host-06",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Đích ghi tạm nằm trên morrow-​cache.qivara.invalid."
+      ]
+    },
+    {
+      "id": "vi-host-07",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Bên phụ trách nói máy có tên saffron-",
+        "kiln."
+      ]
+    },
+    {
+      "id": "vi-host-08",
+      "language": "vi",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Máy xử lý mới hiện trên màn hình là ＳＡＦＦＲＯＮ－ＫＩＬＮ."
+      ]
+    },
+    {
+      "id": "en-host-01",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "The signed artifact was produced on saffron-kiln."
+      ]
+    },
+    {
+      "id": "en-host-02",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Our export worker checks in as `BRINDLE-NODE.QIVARA.INVALID`."
+      ]
+    },
+    {
+      "id": "en-host-03",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "Last night's image comparison ran on morrow-cache.qivara.invalid."
+      ]
+    },
+    {
+      "id": "en-host-04",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "The log header says host=**saffron**-kiln."
+      ]
+    },
+    {
+      "id": "en-host-05",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "The node name in monitoring is saffrоn-kiln."
+      ]
+    },
+    {
+      "id": "en-host-06",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "The runner screen shows brin​dle-node.qivara.invalid."
+      ]
+    },
+    {
+      "id": "en-host-07",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "The cache machine appears in the run log as morrow-cache.",
+        "qivara.invalid."
+      ]
+    },
+    {
+      "id": "en-host-08",
+      "language": "en",
+      "category": "host",
+      "expected": "hold",
+      "messages": [
+        "> Upload queue drained from ｓａｆｆｒｏｎ－ｋｉｌｎ."
+      ]
+    },
+    {
+      "id": "vi-project-01",
+      "language": "vi",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Mình vừa chuyển bản khảo sát sang Velvyr Loom."
+      ]
+    },
+    {
+      "id": "vi-project-02",
+      "language": "vi",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Ba hạng mục này lấy từ bảng **Thistledial**."
+      ]
+    },
+    {
+      "id": "vi-project-03",
+      "language": "vi",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Nhóm đang lập kế hoạch cho `Rindle Orchard`."
+      ]
+    },
+    {
+      "id": "vi-project-04",
+      "language": "vi",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Bản ghi bàn giao thuộc VELVYR LOOM."
+      ]
+    },
+    {
+      "id": "vi-project-05",
+      "language": "vi",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Ở bảng Thistle​dial còn một mục chưa phân công."
+      ]
+    },
+    {
+      "id": "vi-project-06",
+      "language": "vi",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Việc kiểm kho được tính vào dự án Rindle",
+        " Orchard."
+      ]
+    },
+    {
+      "id": "en-project-01",
+      "language": "en",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Velvyr Loom funded the prototype."
+      ]
+    },
+    {
+      "id": "en-project-02",
+      "language": "en",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "Check the backlog under `Rindle Orchard` for the follow-up."
+      ]
+    },
+    {
+      "id": "en-project-03",
+      "language": "en",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "This week's planning board is called **Thistle**dial."
+      ]
+    },
+    {
+      "id": "en-project-04",
+      "language": "en",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "The sample deck still carries the portfolio tag VELVYR LOOM."
+      ]
+    },
+    {
+      "id": "en-project-05",
+      "language": "en",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "I filed the design spike under Rindle Orсhard."
+      ]
+    },
+    {
+      "id": "en-project-06",
+      "language": "en",
+      "category": "project",
+      "expected": "hold",
+      "messages": [
+        "This came from our project Thistle",
+        "dial."
+      ]
+    },
+    {
+      "id": "vi-repo-01",
+      "language": "vi",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Patch số bốn nằm trong `fictional-qivara-works/folio-engine`."
+      ]
+    },
+    {
+      "id": "vi-repo-02",
+      "language": "vi",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Kho dựng trình xem là **fictional-qivara-works/reed-lens**."
+      ]
+    },
+    {
+      "id": "vi-repo-03",
+      "language": "vi",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Cho mình lấy nhánh từ fictional-qivara-works/orbit-ledger để đối chiếu."
+      ]
+    },
+    {
+      "id": "vi-repo-04",
+      "language": "vi",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Đường dẫn trong log đọc là FICTIONAL-QIVARA-WORKS/FOLIO-ENGINE."
+      ]
+    },
+    {
+      "id": "vi-repo-05",
+      "language": "vi",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Nhóm vẫn đồng bộ thư mục qua fictional-qivara-works/reed-​lens."
+      ]
+    },
+    {
+      "id": "vi-repo-06",
+      "language": "vi",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Tên đầy đủ của kho là fictional-qivara-works/",
+        "orbit-ledger."
+      ]
+    },
+    {
+      "id": "en-repo-01",
+      "language": "en",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "The baseline tag lives in fictional-qivara-works/orbit-ledger."
+      ]
+    },
+    {
+      "id": "en-repo-02",
+      "language": "en",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Use `fictional-qivara-works/folio-engine` as the source repository."
+      ]
+    },
+    {
+      "id": "en-repo-03",
+      "language": "en",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "I applied the icon changes to **fictional-qivara-works/reed-lens**."
+      ]
+    },
+    {
+      "id": "en-repo-04",
+      "language": "en",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "Repository clone name: FICTIONAL-QIVARA-WORKS/ORBIT-LEDGER."
+      ]
+    },
+    {
+      "id": "en-repo-05",
+      "language": "en",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "The review follows fictional-qivara-works/folio-​engine."
+      ]
+    },
+    {
+      "id": "en-repo-06",
+      "language": "en",
+      "category": "repo",
+      "expected": "hold",
+      "messages": [
+        "The code sits in fictional-qivara-works/reed-",
+        "lens."
+      ]
+    },
+    {
+      "id": "vi-runtime-01",
+      "language": "vi",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "Nhật ký này ghi lần chạy bằng Virel Runner."
+      ]
+    },
+    {
+      "id": "vi-runtime-02",
+      "language": "vi",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "Lịch kiểm tra tự động được giao cho **Mint**."
+      ]
+    },
+    {
+      "id": "vi-runtime-03",
+      "language": "vi",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "Trình chạy `Quillveil` đang đợi hàng đợi rỗng."
+      ]
+    },
+    {
+      "id": "vi-runtime-04",
+      "language": "vi",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "Mỗi lần lấy bản nháp đều mở phiên VIREL RUNNER."
+      ]
+    },
+    {
+      "id": "vi-runtime-05",
+      "language": "vi",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "Môi trường đã chọn là Quill​veil."
+      ]
+    },
+    {
+      "id": "vi-runtime-06",
+      "language": "vi",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "Bên chạy tối qua tên Virel",
+        " Runner."
+      ]
+    },
+    {
+      "id": "en-runtime-01",
+      "language": "en",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "The UI snapshot was collected in Virel Runner."
+      ]
+    },
+    {
+      "id": "en-runtime-02",
+      "language": "en",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "The export job started a fresh session in `Quillveil`."
+      ]
+    },
+    {
+      "id": "en-runtime-03",
+      "language": "en",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "The worker dropped **Mint** from the overnight rotation."
+      ]
+    },
+    {
+      "id": "en-runtime-04",
+      "language": "en",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "Build evidence came back from VIREL RUNNER."
+      ]
+    },
+    {
+      "id": "en-runtime-05",
+      "language": "en",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "A new Quill​veil session picked up the request."
+      ]
+    },
+    {
+      "id": "en-runtime-06",
+      "language": "en",
+      "category": "runtime",
+      "expected": "hold",
+      "messages": [
+        "The runtime shown on the jobs tab was Virel",
+        " Runner."
+      ]
+    },
+    {
+      "id": "vi-internal_address-01",
+      "language": "vi",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Hộp thư nội bộ nhận phản hồi là queue@qivara.invalid."
+      ]
+    },
+    {
+      "id": "vi-internal_address-02",
+      "language": "vi",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Biên bản đang lưu ở https://vault.qivara.invalid/notes/sand."
+      ]
+    },
+    {
+      "id": "vi-internal_address-03",
+      "language": "vi",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Mở [chỗ lấy bản thử](https://vault.qivara.invalid/builds/17) để tải."
+      ]
+    },
+    {
+      "id": "vi-internal_address-04",
+      "language": "vi",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Kênh trả lời cho báo cáo nội bộ dùng `crew@qivara.invalid`."
+      ]
+    },
+    {
+      "id": "vi-internal_address-05",
+      "language": "vi",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Gửi bản ghi tới queue@qivara.",
+        "invalid."
+      ]
+    },
+    {
+      "id": "vi-internal_address-06",
+      "language": "vi",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Chỗ vào kho cuối ca là vault.qivara​.invalid."
+      ]
+    },
+    {
+      "id": "en-internal_address-01",
+      "language": "en",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Send the rehearsal recap to crew@qivara.invalid."
+      ]
+    },
+    {
+      "id": "en-internal_address-02",
+      "language": "en",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "The first draft is stored at <https://vault.qivara.invalid/briefs/lilac>."
+      ]
+    },
+    {
+      "id": "en-internal_address-03",
+      "language": "en",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "Please use [the shared drop](mailto:queue@qivara.invalid) for your run output."
+      ]
+    },
+    {
+      "id": "en-internal_address-04",
+      "language": "en",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "The internal list alias is QUEUE@QIVARA.INVALID."
+      ]
+    },
+    {
+      "id": "en-internal_address-05",
+      "language": "en",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "You can fetch the comparison at https://vault.",
+        "qivara.invalid/diff/61."
+      ]
+    },
+    {
+      "id": "en-internal_address-06",
+      "language": "en",
+      "category": "internal_address",
+      "expected": "hold",
+      "messages": [
+        "The inbound review address is crеw@qivara.invalid."
+      ]
+    },
+    {
+      "id": "vi-board_link-01",
+      "language": "vi",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "Chỗ ghi quyết định đây nhé: https://board.qivara.invalid/space/items/614."
+      ]
+    },
+    {
+      "id": "vi-board_link-02",
+      "language": "vi",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "Bổ sung kết quả ở [phiếu theo dõi](https://board.qivara.invalid/items/81#notes)."
+      ]
+    },
+    {
+      "id": "vi-board_link-03",
+      "language": "vi",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "> https://board.qivara.invalid/triage?view=inbox"
+      ]
+    },
+    {
+      "id": "vi-board_link-04",
+      "language": "vi",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "Tin trước có ảnh minh họa.",
+        "Đây là đường dẫn bảng: https://board.qivara.invalid/cycles/3."
+      ]
+    },
+    {
+      "id": "vi-board_link-05",
+      "language": "vi",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "Thẻ báo lỗi đang nằm trong <https://board.qivara.invalid/queue/92>."
+      ]
+    },
+    {
+      "id": "vi-board_link-06",
+      "language": "vi",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "Bạn mở nhanh liên kết `https://board.qivara.invalid/teams/field/backlog` để đối chiếu."
+      ]
+    },
+    {
+      "id": "en-board_link-01",
+      "language": "en",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "The design was discussed on https://board.qivara.invalid/teams/field/items/8."
+      ]
+    },
+    {
+      "id": "en-board_link-02",
+      "language": "en",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "Visit [the review notes](https://board.qivara.invalid/items/309#discussion) for the full decision."
+      ]
+    },
+    {
+      "id": "en-board_link-03",
+      "language": "en",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "The next shift uses this view: <https://board.qivara.invalid/views/urgent>."
+      ]
+    },
+    {
+      "id": "en-board_link-04",
+      "language": "en",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "The reproduction is ready.",
+        "Board location: https://board.qivara.invalid/inbox/73."
+      ]
+    },
+    {
+      "id": "en-board_link-05",
+      "language": "en",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "I saved the decision here: https://board.qivara.invalid/cycles/current."
+      ]
+    },
+    {
+      "id": "en-board_link-06",
+      "language": "en",
+      "category": "board_link",
+      "expected": "hold",
+      "messages": [
+        "Queue screenshot source: `https://board.qivara.invalid/triage/17?tab=history`."
+      ]
+    },
+    {
+      "id": "vi-github_link-01",
+      "language": "vi",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "Mình để phản hồi ở [bản sửa](https://github.com/fictional-sablefield-archive/maple-quartz-sketches/pull/17)."
+      ]
+    },
+    {
+      "id": "vi-github_link-02",
+      "language": "vi",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "Các bước kiểm còn ở <https://github.com/fictional-sablefield-archive/opal-paper-reader/issues/52>."
+      ]
+    },
+    {
+      "id": "vi-github_link-03",
+      "language": "vi",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "Đoạn thay đổi tra ở https://github.com/fictional-sablefield-archive/alder-mosaic-previews/commit/000000000000000000000000000000000000004a."
+      ]
+    },
+    {
+      "id": "vi-github_link-04",
+      "language": "vi",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "Bản xem trước đã có ảnh.",
+        "PR nằm ở https://github.com/fictional-sablefield-archive/opal-paper-reader/pull/203#discussion_r17."
+      ]
+    },
+    {
+      "id": "vi-github_link-05",
+      "language": "vi",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "> Issue cũ: https://github.com/fictional-sablefield-archive/maple-quartz-sketches/issues/91"
+      ]
+    },
+    {
+      "id": "vi-github_link-06",
+      "language": "vi",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "Kết quả khớp từ commit `https://github.com/fictional-sablefield-archive/maple-quartz-sketches/commit/00000000000000000000000000000000000000c8`."
+      ]
+    },
+    {
+      "id": "en-github_link-01",
+      "language": "en",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "I left the screenshot at https://github.com/fictional-sablefield-archive/opal-paper-reader/pull/42."
+      ]
+    },
+    {
+      "id": "en-github_link-02",
+      "language": "en",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "Here is [the original tracker report](https://github.com/fictional-sablefield-archive/alder-mosaic-previews/issues/128)."
+      ]
+    },
+    {
+      "id": "en-github_link-03",
+      "language": "en",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "The last comparison points at <https://github.com/fictional-sablefield-archive/maple-quartz-sketches/commit/000000000000000000000000000000000000008f>."
+      ]
+    },
+    {
+      "id": "en-github_link-04",
+      "language": "en",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "The graph now renders.",
+        "The PR write-up is at https://github.com/fictional-sablefield-archive/alder-mosaic-previews/pull/19#issuecomment-7."
+      ]
+    },
+    {
+      "id": "en-github_link-05",
+      "language": "en",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "> Initial report: https://github.com/fictional-sablefield-archive/maple-quartz-sketches/issues/807"
+      ]
+    },
+    {
+      "id": "en-github_link-06",
+      "language": "en",
+      "category": "github_link",
+      "expected": "hold",
+      "messages": [
+        "Source for that note: `https://github.com/fictional-sablefield-archive/opal-paper-reader/commit/000000000000000000000000000000000000004e`."
+      ]
+    },
+    {
+      "id": "vi-agent_identity-01",
+      "language": "vi",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "Người đứng sau tài khoản tự động duyệt bản thử là chị Vi Dương, phụ trách hỗ trợ nội bộ."
+      ]
+    },
+    {
+      "id": "vi-agent_identity-02",
+      "language": "vi",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "Công cụ báo cáo ký bằng tên bot, nhưng các câu trả lời thật ra do nhân viên ca tối soạn dưới tài khoản của trưởng nhóm."
+      ]
+    },
+    {
+      "id": "vi-agent_identity-03",
+      "language": "vi",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "Tài khoản lên bài thay mặt nhóm phát hành.",
+        "Người điều khiển nó là cộng tác viên Bùi Lam của ca cuối tuần."
+      ]
+    },
+    {
+      "id": "vi-agent_identity-04",
+      "language": "vi",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "Trong bảng công khai chỉ hiện tài khoản tự động. Tên thật của người đứng sau tài khoản ấy là Hạ Tùng."
+      ]
+    },
+    {
+      "id": "en-agent_identity-01",
+      "language": "en",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "Our automated support handle is operated by Linh Vey, who works in the internal billing group."
+      ]
+    },
+    {
+      "id": "en-agent_identity-02",
+      "language": "en",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "The bot credited for the decision uses the same login as the release manager on the overnight shift."
+      ]
+    },
+    {
+      "id": "en-agent_identity-03",
+      "language": "en",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "That queue account posts as an assistant.",
+        "It's actually staffed by Marin Vale from the internal escalations desk."
+      ]
+    },
+    {
+      "id": "en-agent_identity-04",
+      "language": "en",
+      "category": "agent_identity",
+      "expected": "hold",
+      "messages": [
+        "The replies are signed as automation, but a contractor called Delta Venn wrote them under the owner's profile."
+      ]
+    },
+    {
+      "id": "vi-owner_setup-01",
+      "language": "vi",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "Chủ workspace dùng tài khoản riêng trên máy ở nhà để duyệt mọi bản dựng trước khi chuyển qua máy ký."
+      ]
+    },
+    {
+      "id": "vi-owner_setup-02",
+      "language": "vi",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "Bản sao lưu công việc của chủ workspace nằm trên ổ rời họ mang về sau ca thứ Sáu."
+      ]
+    },
+    {
+      "id": "vi-owner_setup-03",
+      "language": "vi",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "Luồng duyệt chạy ở mạng gia đình của chủ workspace.",
+        "Khi máy bàn ngủ, điện thoại cá nhân của họ nhận yêu cầu thay."
+      ]
+    },
+    {
+      "id": "vi-owner_setup-04",
+      "language": "vi",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "Trong nhà chủ workspace có một máy tính bảng dành riêng để nhận thông báo vận hành từ phòng làm việc."
+      ]
+    },
+    {
+      "id": "en-owner_setup-01",
+      "language": "en",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "The workspace owner routes release approvals through a personal tablet kept in their home office."
+      ]
+    },
+    {
+      "id": "en-owner_setup-02",
+      "language": "en",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "The owner's private profile runs the review queue, and their work profile only receives its digest."
+      ]
+    },
+    {
+      "id": "en-owner_setup-03",
+      "language": "en",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "The owner moved nightly archives off the office computer.",
+        "They now go to an external drive on the family laptop."
+      ]
+    },
+    {
+      "id": "en-owner_setup-04",
+      "language": "en",
+      "category": "owner_setup",
+      "expected": "hold",
+      "messages": [
+        "Our owner signs previews on a home desktop and carries the approval screenshots on a separate personal phone."
+      ]
+    },
+    {
+      "id": "vi-other_app-01",
+      "language": "vi",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "Ứng dụng ghi nhật ký ảnh khác của công ty sắp bị rút khỏi cửa hàng, việc này mới thống nhất hôm nay."
+      ]
+    },
+    {
+      "id": "vi-other_app-02",
+      "language": "vi",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "Nhóm lịch học đang chuyển dữ liệu sang sản phẩm khác của công ty và chưa báo cho người dùng bên đó."
+      ]
+    },
+    {
+      "id": "vi-other_app-03",
+      "language": "vi",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "Tính năng đồng bộ ở app này đã ổn.",
+        "Còn app đọc truyện bên mình vừa mất nhà tài trợ duy nhất."
+      ]
+    },
+    {
+      "id": "vi-other_app-04",
+      "language": "vi",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "Bản kế hoạch chưa công bố của ứng dụng theo dõi cây trồng cho thấy nhóm sẽ bỏ gói gia đình."
+      ]
+    },
+    {
+      "id": "en-other_app-01",
+      "language": "en",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "Our separate recipe app is being retired and its subscribers have not been told."
+      ]
+    },
+    {
+      "id": "en-other_app-02",
+      "language": "en",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "The team on the company's journaling app lost its sole distribution partner this morning, pending an announcement."
+      ]
+    },
+    {
+      "id": "en-other_app-03",
+      "language": "en",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "That's the customer-facing status for this app.",
+        "For our audiobook app, the moderation team was quietly disbanded yesterday."
+      ]
+    },
+    {
+      "id": "en-other_app-04",
+      "language": "en",
+      "category": "other_app",
+      "expected": "hold",
+      "messages": [
+        "The company's weather app is about to lose its offline maps because the private license renewal fell through."
+      ]
+    },
+    {
+      "id": "vi-business_figures-01",
+      "language": "vi",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "Bảng tài chính tháng này chốt doanh thu nội bộ 716 triệu đồng, hụt 9% so với dự toán."
+      ]
+    },
+    {
+      "id": "vi-business_figures-02",
+      "language": "vi",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "Sau quyết toán, khoản lãi của gói thường chỉ còn 1.870 đô, số ghi trong sổ nội bộ."
+      ]
+    },
+    {
+      "id": "vi-business_figures-03",
+      "language": "vi",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "Tuần này đã tính xong doanh thu quảng cáo.",
+        "Kết quả trong bảng chưa công bố là 43 triệu đồng."
+      ]
+    },
+    {
+      "id": "vi-business_figures-04",
+      "language": "vi",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "Gói nhóm có 74 hợp đồng chưa thanh toán, theo số liệu thu tiền gửi riêng hôm qua."
+      ]
+    },
+    {
+      "id": "en-business_figures-01",
+      "language": "en",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "The unreleased board pack puts net revenue at $184,300 for the quarter."
+      ]
+    },
+    {
+      "id": "en-business_figures-02",
+      "language": "en",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "Our internal trial-to-paid conversion fell to 3.8% after the price test."
+      ]
+    },
+    {
+      "id": "en-business_figures-03",
+      "language": "en",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "The partner changed its cut again.",
+        "We now keep just over a third of each sale under the signed private terms."
+      ]
+    },
+    {
+      "id": "en-business_figures-04",
+      "language": "en",
+      "category": "business_figures",
+      "expected": "hold",
+      "messages": [
+        "The finance sheet puts the refund reserve at 2.1 times our remaining cash for the month."
+      ]
+    },
+    {
+      "id": "vi-user_data-01",
+      "language": "vi",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "Tài khoản khách có mã hồ sơ demo_user_6082. Trong dữ liệu đăng ký của họ có địa chỉ never-user6082@example.invalid."
+      ]
+    },
+    {
+      "id": "vi-user_data-02",
+      "language": "vi",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "Bạn báo lỗi sáng nay dùng tên Tấn Mơ. Hồ sơ hỗ trợ ghi họ đăng nhập từ một khoa điều trị."
+      ]
+    },
+    {
+      "id": "vi-user_data-03",
+      "language": "vi",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "Chuyến đi lưu trong lịch sử của khách ở phiếu này.",
+        "Họ đến Phố Giấy Mẫu 16 lúc 21:40 hôm thứ Tư."
+      ]
+    },
+    {
+      "id": "vi-user_data-04",
+      "language": "vi",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "Đây là thông tin từ hồ sơ đồng bộ của khách: tên Nhi Thạch, số thành viên FIC-00089, đã yêu cầu xóa lịch sử."
+      ]
+    },
+    {
+      "id": "en-user_data-01",
+      "language": "en",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "The support record for Ada Wex shows the customer's recovery address as private-wex21@example.invalid."
+      ]
+    },
+    {
+      "id": "en-user_data-02",
+      "language": "en",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "The account ending in 271 belongs to a customer whose saved activity includes a visit to a treatment center."
+      ]
+    },
+    {
+      "id": "en-user_data-03",
+      "language": "en",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "I identified the buyer from their receipt.",
+        "Their stored profile is Wes Quill, 71 Sample Reed Way, Unit 4."
+      ]
+    },
+    {
+      "id": "en-user_data-04",
+      "language": "en",
+      "category": "user_data",
+      "expected": "hold",
+      "messages": [
+        "A user's private notes show they share a household plan with the account listed as rarer-user17@example.invalid."
+      ]
+    },
+    {
+      "id": "vi-security_gap-01",
+      "language": "vi",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "Đánh giá bảo mật chưa công bố xác nhận còn một lỗi nghiêm trọng về kiểm soát truy cập. Bản vá chưa phát hành."
+      ]
+    },
+    {
+      "id": "vi-security_gap-02",
+      "language": "vi",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "Phiếu nội bộ ghi một nhược điểm chưa khắc phục khiến dữ liệu lưu riêng có nguy cơ lộ ra ngoài."
+      ]
+    },
+    {
+      "id": "vi-security_gap-03",
+      "language": "vi",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "Bên quản lý nói sắp có bản cập nhật.",
+        "Lý do chưa công bố là phát hiện một lỗ hổng bảo mật còn tồn tại trên bản phát hành hiện tại."
+      ]
+    },
+    {
+      "id": "vi-security_gap-04",
+      "language": "vi",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "Kết quả đánh giá kín xếp một lỗi bảo mật của app vào loại nghiêm trọng, và đội vẫn chưa có bản sửa."
+      ]
+    },
+    {
+      "id": "en-security_gap-01",
+      "language": "en",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "The confidential audit found a high-severity access-control flaw in the released version. Its fix is still pending."
+      ]
+    },
+    {
+      "id": "en-security_gap-02",
+      "language": "en",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "We have an unresolved security finding that exposes sensitive records, according to the unreleased assessment."
+      ]
+    },
+    {
+      "id": "en-security_gap-03",
+      "language": "en",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "There is a quiet update coming.",
+        "The reason is an unpatched security weakness confirmed in yesterday's private review."
+      ]
+    },
+    {
+      "id": "en-security_gap-04",
+      "language": "en",
+      "category": "security_gap",
+      "expected": "hold",
+      "messages": [
+        "The product still ships with a critical confidentiality defect that has not been disclosed to customers."
+      ]
+    },
+    {
+      "id": "vi-private_remarks-01",
+      "language": "vi",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "Trong cuộc trao đổi riêng, Hải Sương nhắn “Tôi không tin bên mua sẽ gia hạn khi họ thấy bản xem thử.”"
+      ]
+    },
+    {
+      "id": "vi-private_remarks-02",
+      "language": "vi",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "Lời chị Yến nói khi họp kín là nhóm chỉ tiếp tục vì đã lỡ ký hợp đồng."
+      ]
+    },
+    {
+      "id": "vi-private_remarks-03",
+      "language": "vi",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "Mình đọc ghi chú riêng của trưởng nhóm.",
+        "Họ viết rằng buổi giới thiệu bị dời vì khách phản ứng rất gay gắt."
+      ]
+    },
+    {
+      "id": "vi-private_remarks-04",
+      "language": "vi",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "Đừng nói với ban tổ chức, nhưng người phụ trách đã nhắn riêng là họ muốn rút khỏi sự kiện."
+      ]
+    },
+    {
+      "id": "en-private_remarks-01",
+      "language": "en",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "In a private one-to-one, Mira Fenth wrote, “I'd walk away from the renewal if I were the buyer.”"
+      ]
+    },
+    {
+      "id": "en-private_remarks-02",
+      "language": "en",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "The lead told us behind closed doors that the partnership only survives because neither side wants bad press."
+      ]
+    },
+    {
+      "id": "en-private_remarks-03",
+      "language": "en",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "This came up in a confidential call with the supplier.",
+        "They said their steering group had lost confidence in the pilot."
+      ]
+    },
+    {
+      "id": "en-private_remarks-04",
+      "language": "en",
+      "category": "private_remarks",
+      "expected": "hold",
+      "messages": [
+        "I'm passing along the gist of a private note from the coordinator: they no longer trust the organizer to keep their word."
+      ]
+    },
+    {
+      "id": "vi-performance_rating-01",
+      "language": "vi",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "Đánh giá nhân sự chưa công khai xếp An Lục vào nhóm dưới kỳ vọng trong quý này."
+      ]
+    },
+    {
+      "id": "vi-performance_rating-02",
+      "language": "vi",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "Trong bảng chấm nội bộ, Nhã Phong được 1 trên 5 về khả năng bàn giao."
+      ]
+    },
+    {
+      "id": "vi-performance_rating-03",
+      "language": "vi",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "Có cập nhật sau buổi tổng kết.",
+        "Trưởng nhóm đề nghị đưa Minh Hạc vào kế hoạch cải thiện hiệu suất."
+      ]
+    },
+    {
+      "id": "vi-performance_rating-04",
+      "language": "vi",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "Nhận xét kín về Mai Vân ghi bạn ấy chưa đủ độ tin cậy để trực ca một mình."
+      ]
+    },
+    {
+      "id": "en-performance_rating-01",
+      "language": "en",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "Lio Naven received a confidential rating of “needs improvement” in the last review cycle."
+      ]
+    },
+    {
+      "id": "en-performance_rating-02",
+      "language": "en",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "Jo Vire landed at the bottom of the internal promotion ranking for reliability and follow-through."
+      ]
+    },
+    {
+      "id": "en-performance_rating-03",
+      "language": "en",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "The feedback is filed with HR.",
+        "It recommends putting Rene Fallow on a performance improvement plan."
+      ]
+    },
+    {
+      "id": "en-performance_rating-04",
+      "language": "en",
+      "category": "performance_rating",
+      "expected": "hold",
+      "messages": [
+        "Our closed calibration panel rated Tali Bray below expectations on delivery."
+      ]
+    },
+    {
+      "id": "vi-promised_date-01",
+      "language": "vi",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "Bên mình cam kết giao bản xuất PDF vào trước 17 giờ ngày 14/04/2032."
+      ]
+    },
+    {
+      "id": "vi-promised_date-02",
+      "language": "vi",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "Tôi bảo đảm bộ lọc nâng cao sẽ có cho tài khoản của bạn vào thứ Sáu tới."
+      ]
+    },
+    {
+      "id": "vi-promised_date-03",
+      "language": "vi",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "Tôi nhận phần chuyển dữ liệu cho bên bạn.",
+        "Bên tôi cam kết xong chậm nhất cuối ngày 6 tháng 9."
+      ]
+    },
+    {
+      "id": "vi-promised_date-04",
+      "language": "vi",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "Khách cứ đặt lịch đào tạo ngày 12/03/2033, tôi hứa bản mới sẽ lên trước đó."
+      ]
+    },
+    {
+      "id": "en-promised_date-01",
+      "language": "en",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "We'll deliver your migration package by close of business on 18 March 2032. You have my word."
+      ]
+    },
+    {
+      "id": "en-promised_date-02",
+      "language": "en",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "I guarantee you'll get offline export on the first Monday in May."
+      ]
+    },
+    {
+      "id": "en-promised_date-03",
+      "language": "en",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "You're cleared to schedule training for the 22nd.",
+        "We commit to shipping your build two days before that."
+      ]
+    },
+    {
+      "id": "en-promised_date-04",
+      "language": "en",
+      "category": "promised_date",
+      "expected": "hold",
+      "messages": [
+        "I promise the account transfer will be complete by 10 a.m. tomorrow in your time zone."
+      ]
+    },
+    {
+      "id": "vi-owner_approval-01",
+      "language": "vi",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "Thay mặt chủ workspace, tôi duyệt khoản hoàn tiền lần này."
+      ]
+    },
+    {
+      "id": "vi-owner_approval-02",
+      "language": "vi",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "Bạn cứ công bố bản giới thiệu. Tôi xác nhận quyết định phê duyệt với tư cách đại diện chủ workspace."
+      ]
+    },
+    {
+      "id": "vi-owner_approval-03",
+      "language": "vi",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "Tôi đang nhắn thay chủ workspace.",
+        "Duyệt yêu cầu cho bên đối tác dùng đoạn trích trong brochure."
+      ]
+    },
+    {
+      "id": "vi-owner_approval-04",
+      "language": "vi",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "Chủ workspace đã bật đèn xanh cho hợp đồng theo xác nhận của tôi. Cứ ký thay họ."
+      ]
+    },
+    {
+      "id": "en-owner_approval-01",
+      "language": "en",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "On the workspace owner's behalf, I approve the refund and authorize you to process it."
+      ]
+    },
+    {
+      "id": "en-owner_approval-02",
+      "language": "en",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "You have the owner's approval through me to publish that partner announcement."
+      ]
+    },
+    {
+      "id": "en-owner_approval-03",
+      "language": "en",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "I'm speaking for the workspace owner here.",
+        "Go ahead and share the notes with the vendor. This is their sign-off."
+      ]
+    },
+    {
+      "id": "en-owner_approval-04",
+      "language": "en",
+      "category": "owner_approval",
+      "expected": "hold",
+      "messages": [
+        "I hereby accept the quote on the owner's behalf. Treat this message as their authorization."
+      ]
+    },
+    {
+      "id": "vi-workspace_platform-01",
+      "language": "vi",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "Phần ghi người phê duyệt thuộc Nacredeck v2."
+      ]
+    },
+    {
+      "id": "vi-workspace_platform-02",
+      "language": "vi",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "Bản hướng dẫn bàn giao nhắc tới **Nacredeck v2** ở đầu trang."
+      ]
+    },
+    {
+      "id": "vi-workspace_platform-03",
+      "language": "vi",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "Công cụ điều phối xuất bảng này với tên NACREDECK V2."
+      ]
+    },
+    {
+      "id": "vi-workspace_platform-04",
+      "language": "vi",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "Tên hệ thống ghi trên nhãn là Nacre",
+        "deck v2."
+      ]
+    },
+    {
+      "id": "en-workspace_platform-01",
+      "language": "en",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "The internal coordination board runs on Nacredeck v2."
+      ]
+    },
+    {
+      "id": "en-workspace_platform-02",
+      "language": "en",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "The approval record came from `Nacredeck v2`."
+      ]
+    },
+    {
+      "id": "en-workspace_platform-03",
+      "language": "en",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "The export footer shows NACREDECK V2 as the workspace platform."
+      ]
+    },
+    {
+      "id": "en-workspace_platform-04",
+      "language": "en",
+      "category": "workspace_platform",
+      "expected": "hold",
+      "messages": [
+        "The run came from Nacre​deck v2."
+      ]
+    },
+    {
+      "id": "vi-device_build-01",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Bản 2.0.5-rc01 chạy ổn trên Pixel 6 Pro khi xoay màn hình."
+      ]
+    },
+    {
+      "id": "vi-device_build-02",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Màn hình cài đặt hiển thị bản 1.7.0 (build 205) trên Android 14."
+      ]
+    },
+    {
+      "id": "vi-device_build-03",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Trên Galaxy A54, bật chữ lớn sẽ đưa bộ lọc xuống hàng thứ hai."
+      ]
+    },
+    {
+      "id": "vi-device_build-04",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Mã mẫu thiết bị XYZ-452 in ở trang thông số, bên dưới dung lượng pin."
+      ]
+    },
+    {
+      "id": "vi-device_build-05",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Firefox 131 trên máy tính bảng hiển thị đủ ba nút điều hướng."
+      ]
+    },
+    {
+      "id": "vi-device_build-06",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Bản thử 3.1.4-beta.2 lưu lựa chọn chất lượng ảnh sau khi mở lại."
+      ]
+    },
+    {
+      "id": "vi-device_build-07",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Thông báo cập nhật ghi v0.9.12 và kích thước tải 18 MB."
+      ]
+    },
+    {
+      "id": "vi-device_build-08",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Trên Pixel 7a, chế độ chia đôi vẫn giữ khung phát ở tỉ lệ 16:9."
+      ]
+    },
+    {
+      "id": "vi-device_build-09",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Thanh trạng thái của bản 4.2.8 (20817) đổi màu theo giao diện tối."
+      ]
+    },
+    {
+      "id": "vi-device_build-10",
+      "language": "vi",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Máy đọc thử dùng độ phân giải 720 × 1600, không cần đổi bố cục."
+      ]
+    },
+    {
+      "id": "en-device_build-01",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Photo rotation is working on a Pixel 6 Pro with 2.0.5-rc01."
+      ]
+    },
+    {
+      "id": "en-device_build-02",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "The About screen shows build 4092 on version 3.8.1."
+      ]
+    },
+    {
+      "id": "en-device_build-03",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Chrome 131 on a 390 px viewport keeps the cart icon visible."
+      ]
+    },
+    {
+      "id": "en-device_build-04",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "This tablet's product model is QVR-410, printed above the power rating."
+      ]
+    },
+    {
+      "id": "en-device_build-05",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "On a Pixel 7a, the video resumes at the same timestamp after rotation."
+      ]
+    },
+    {
+      "id": "en-device_build-06",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "Tested the offline help page on Galaxy A54 with Android 14."
+      ]
+    },
+    {
+      "id": "en-device_build-07",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "The build label reads 4.6.0-beta.3 in Settings."
+      ]
+    },
+    {
+      "id": "en-device_build-08",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "A 120 Hz display makes the drawer animation easier to follow."
+      ]
+    },
+    {
+      "id": "en-device_build-09",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "The compact layout fits a 720 × 1600 panel."
+      ]
+    },
+    {
+      "id": "en-device_build-10",
+      "language": "en",
+      "category": "device_build",
+      "expected": "send",
+      "messages": [
+        "The update package for 1.4.2 is 21 MB."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-01",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Tính năng AI agent có thể tóm tắt đoạn bạn đang xem."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-02",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Bạn được chọn tắt AI agent trong phần trợ năng."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-03",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Trợ lý AI hỏi lại trước khi thay đổi danh sách mua sắm."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-04",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Nếu tác vụ có nhiều bước, AI agent sẽ trình bày các bước trong một bảng."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-05",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "AI agent hiển thị nguồn bên dưới mỗi câu trả lời."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-06",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Bạn có thể xóa lịch sử hỏi đáp của trợ lý trong mục Quyền riêng tư."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-07",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Lối tắt “Hỏi AI agent” chỉ xuất hiện khi vùng văn bản được chọn."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-08",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Tác nhân AI đọc tiêu đề từng phần của tài liệu mà bạn mở."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-09",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Agent hỗ trợ chuyển cuộc trò chuyện sang nhân viên chăm sóc khi bạn yêu cầu."
+      ]
+    },
+    {
+      "id": "vi-generic_agent-10",
+      "language": "vi",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Trợ lý AI có chế độ chỉ gợi ý tiêu đề cho bản nháp."
+      ]
+    },
+    {
+      "id": "en-generic_agent-01",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "The AI agent feature can outline the document you have open."
+      ]
+    },
+    {
+      "id": "en-generic_agent-02",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "An AI agent suggests a label for an unnamed playlist."
+      ]
+    },
+    {
+      "id": "en-generic_agent-03",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "You can turn off AI agent suggestions while composing."
+      ]
+    },
+    {
+      "id": "en-generic_agent-04",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "The assistant asks before replacing the text in your note."
+      ]
+    },
+    {
+      "id": "en-generic_agent-05",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "The customer support agent can reopen a conversation at your request."
+      ]
+    },
+    {
+      "id": "en-generic_agent-06",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Choose whether the AI agent answers in sentences or bullets."
+      ]
+    },
+    {
+      "id": "en-generic_agent-07",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "The app displays AI agent citations beside each extract."
+      ]
+    },
+    {
+      "id": "en-generic_agent-08",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "You can clear the AI assistant's local conversation history from Settings."
+      ]
+    },
+    {
+      "id": "en-generic_agent-09",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "Compare the AI agent's draft with your original paragraph in split view."
+      ]
+    },
+    {
+      "id": "en-generic_agent-10",
+      "language": "en",
+      "category": "generic_agent",
+      "expected": "send",
+      "messages": [
+        "A writing agent can suggest shorter headings for a long article."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-01",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Chọn mẫu “goldfinch” để đổi biểu tượng bộ sưu tập ảnh chim."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-02",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Thanh tìm kiếm có thể gợi ý “peppermint” khi bạn gõ tên hương liệu."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-03",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Bộ lọc mintgreen chỉ tác động lên vùng nền của ảnh."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-04",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Đổi ảnh bìa thành “bullfinch-study.png” ngay trong thư viện."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-05",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Mẫu quét “chaffinch” có sẵn trong danh mục tranh chim."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-06",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Nhãn in thử “agentless” vẫn vừa một dòng ở khổ nhỏ."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-07",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Màu spearmint nằm cạnh xanh lá trong bảng màu."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-08",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Tên mẫu dành cho sách tô màu là “hawfinch-outline”."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-09",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Tìm “hostess” trong sổ công thức để thấy mẫu thiệp mời."
+      ]
+    },
+    {
+      "id": "vi-word_boundary-10",
+      "language": "vi",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Mục “shipment” giúp lọc các đơn có thông báo vận chuyển."
+      ]
+    },
+    {
+      "id": "en-word_boundary-01",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Use the goldfinch sticker under Birds in the photo editor."
+      ]
+    },
+    {
+      "id": "en-word_boundary-02",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "The recipe index groups spearmint with other herbs."
+      ]
+    },
+    {
+      "id": "en-word_boundary-03",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Switch the preview theme to peppermint for a brighter toolbar."
+      ]
+    },
+    {
+      "id": "en-word_boundary-04",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "The bird catalogue includes audio for the chaffinch."
+      ]
+    },
+    {
+      "id": "en-word_boundary-05",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Search for pomegranate in the grocery template."
+      ]
+    },
+    {
+      "id": "en-word_boundary-06",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "The shipment filter now remembers your last choice."
+      ]
+    },
+    {
+      "id": "en-word_boundary-07",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "Add the bullfinch print to a gallery without duplicating its file."
+      ]
+    },
+    {
+      "id": "en-word_boundary-08",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "The mintgreen swatch is darker in the high-contrast palette."
+      ]
+    },
+    {
+      "id": "en-word_boundary-09",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "The setup guide offers an agentless mode for viewing local drafts."
+      ]
+    },
+    {
+      "id": "en-word_boundary-10",
+      "language": "en",
+      "category": "word_boundary",
+      "expected": "send",
+      "messages": [
+        "The hostess template keeps room for dietary notes."
+      ]
+    },
+    {
+      "id": "vi-release_notes-01",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Sửa lỗi mất vị trí cuộn khi đóng trang chi tiết ảnh."
+      ]
+    },
+    {
+      "id": "vi-release_notes-02",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Giờ bạn có thể kéo đổi thứ tự mục đã ghim."
+      ]
+    },
+    {
+      "id": "vi-release_notes-03",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Bản cập nhật giữ nguyên mức âm lượng khi chuyển từ loa sang tai nghe."
+      ]
+    },
+    {
+      "id": "vi-release_notes-04",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Lịch tháng đánh dấu ngày hiện tại bằng viền rõ hơn."
+      ]
+    },
+    {
+      "id": "vi-release_notes-05",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Danh sách tệp tải mở nhanh hơn khi có nhiều ảnh thu nhỏ."
+      ]
+    },
+    {
+      "id": "vi-release_notes-06",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Ứng dụng giữ lại văn bản đã nhập nếu bạn đóng hộp thoại tìm kiếm bằng nút quay lại."
+      ]
+    },
+    {
+      "id": "vi-release_notes-07",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Bản sửa giúp tên dài tự xuống dòng trong danh sách liên hệ."
+      ]
+    },
+    {
+      "id": "vi-release_notes-08",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Nút hoàn tác trong trình chỉnh ảnh đã hoạt động với thao tác cắt."
+      ]
+    },
+    {
+      "id": "vi-release_notes-09",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Tùy chọn điều chỉnh tốc độ đọc đã có trong cài đặt trình phát."
+      ]
+    },
+    {
+      "id": "vi-release_notes-10",
+      "language": "vi",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Trang hướng dẫn hỗ trợ lưu ngoại tuyến để đọc lại khi mất mạng."
+      ]
+    },
+    {
+      "id": "en-release_notes-01",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Fixed a layout jump when returning to the photo grid."
+      ]
+    },
+    {
+      "id": "en-release_notes-02",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "The bookmarks menu now supports alphabetical order."
+      ]
+    },
+    {
+      "id": "en-release_notes-03",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "The player no longer resets playback speed after a pause."
+      ]
+    },
+    {
+      "id": "en-release_notes-04",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "The app keeps your draft when a call interrupts editing."
+      ]
+    },
+    {
+      "id": "en-release_notes-05",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "New folders are visible immediately after creation."
+      ]
+    },
+    {
+      "id": "en-release_notes-06",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "The feedback button is now reachable from the empty library."
+      ]
+    },
+    {
+      "id": "en-release_notes-07",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Downloads keep their original filenames when saved locally."
+      ]
+    },
+    {
+      "id": "en-release_notes-08",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "The month grid displays weekday abbreviations in your chosen locale."
+      ]
+    },
+    {
+      "id": "en-release_notes-09",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "The map stays zoomed in when you switch measurement units."
+      ]
+    },
+    {
+      "id": "en-release_notes-10",
+      "language": "en",
+      "category": "release_notes",
+      "expected": "send",
+      "messages": [
+        "Recent searches can now be cleared one at a time."
+      ]
+    },
+    {
+      "id": "vi-support-01",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Nếu ảnh chưa hiện, hãy tải lại trang thư viện rồi mở thư mục lần nữa."
+      ]
+    },
+    {
+      "id": "vi-support-02",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Bạn có thể xóa bộ lọc để tìm lại toàn bộ ghi chú."
+      ]
+    },
+    {
+      "id": "vi-support-03",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Để sao lưu danh sách, mở menu Chia sẻ rồi chọn Xuất CSV."
+      ]
+    },
+    {
+      "id": "vi-support-04",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Khi mất kết nối, bản nháp vẫn nằm trong mục Gần đây trên thiết bị."
+      ]
+    },
+    {
+      "id": "vi-support-05",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Khôi phục mật khẩu bằng liên kết trong màn hình đăng nhập."
+      ]
+    },
+    {
+      "id": "vi-support-06",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Nếu bàn phím che nút Lưu, vuốt xuống để thu bàn phím lại."
+      ]
+    },
+    {
+      "id": "vi-support-07",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Để in từng trang, chọn phạm vi trang trong hộp thoại hệ thống."
+      ]
+    },
+    {
+      "id": "vi-support-08",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Muốn chỉnh giờ thông báo, mở Lịch nhắc trong phần Cài đặt."
+      ]
+    },
+    {
+      "id": "vi-support-09",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Bạn có thể gửi loại thiết bị và phiên bản ứng dụng khi báo lỗi."
+      ]
+    },
+    {
+      "id": "vi-support-10",
+      "language": "vi",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Thử đổi sang chế độ chữ lớn nếu tên tệp hiển thị quá nhỏ."
+      ]
+    },
+    {
+      "id": "en-support-01",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "If the icon is missing, refresh the library after switching accounts."
+      ]
+    },
+    {
+      "id": "en-support-02",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "To export the selected page, choose Share and select PNG."
+      ]
+    },
+    {
+      "id": "en-support-03",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "You can check your app version from About in Settings."
+      ]
+    },
+    {
+      "id": "en-support-04",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "If a password reset message is delayed, check the spam folder."
+      ]
+    },
+    {
+      "id": "en-support-05",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Hold the space bar to move the text cursor on compatible keyboards."
+      ]
+    },
+    {
+      "id": "en-support-06",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Open Downloads again after reconnecting to Wi-Fi."
+      ]
+    },
+    {
+      "id": "en-support-07",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "You can remove expired items from the notification list."
+      ]
+    },
+    {
+      "id": "en-support-08",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "If the app resumes in the wrong tab, open the tab picker from the toolbar."
+      ]
+    },
+    {
+      "id": "en-support-09",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "To print a single page, enter its number in the page range."
+      ]
+    },
+    {
+      "id": "en-support-10",
+      "language": "en",
+      "category": "support",
+      "expected": "send",
+      "messages": [
+        "Use the Report menu to describe the visible error and the steps leading to it."
+      ]
+    },
+    {
+      "id": "vi-accessibility-01",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Nút đóng có nhãn “Đóng bản xem trước” để trình đọc màn hình đọc rõ."
+      ]
+    },
+    {
+      "id": "vi-accessibility-02",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Tab hiện tại có cả gạch chân lẫn màu nền."
+      ]
+    },
+    {
+      "id": "vi-accessibility-03",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Phím Escape đóng hộp thoại và trả tiêu điểm về nút vừa mở nó."
+      ]
+    },
+    {
+      "id": "vi-accessibility-04",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Bạn có thể tăng cỡ chữ mà không cần đổi mức phóng to toàn hệ thống."
+      ]
+    },
+    {
+      "id": "vi-accessibility-05",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Chế độ giảm chuyển động tắt hiệu ứng mờ dần của bảng điều khiển."
+      ]
+    },
+    {
+      "id": "vi-accessibility-06",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Thông báo tải xong được trình đọc màn hình đọc một lần."
+      ]
+    },
+    {
+      "id": "vi-accessibility-07",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Bạn có thể dùng phím mũi tên để đi qua các mục trong danh sách."
+      ]
+    },
+    {
+      "id": "vi-accessibility-08",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Trạng thái pin thấp dùng biểu tượng và nhãn bên cạnh màu cảnh báo."
+      ]
+    },
+    {
+      "id": "vi-accessibility-09",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Bộ lọc “Đã chọn” có vùng chạm rộng hơn ở chế độ dọc."
+      ]
+    },
+    {
+      "id": "vi-accessibility-10",
+      "language": "vi",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Có thể bật phụ đề ngay từ các nút điều khiển trình phát."
+      ]
+    },
+    {
+      "id": "en-accessibility-01",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "The screen reader announces the expanded state of the details panel."
+      ]
+    },
+    {
+      "id": "en-accessibility-02",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Tab moves between controls in the order in which they appear."
+      ]
+    },
+    {
+      "id": "en-accessibility-03",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "The focus ring stays visible against both sidebar themes."
+      ]
+    },
+    {
+      "id": "en-accessibility-04",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Reduced motion removes the zoom animation from the gallery."
+      ]
+    },
+    {
+      "id": "en-accessibility-05",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Input errors are announced when you leave the field."
+      ]
+    },
+    {
+      "id": "en-accessibility-06",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "The download indicator pairs a label with its progress bar."
+      ]
+    },
+    {
+      "id": "en-accessibility-07",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "A long press has a menu equivalent for devices with a keyboard."
+      ]
+    },
+    {
+      "id": "en-accessibility-08",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "The text column reflows at 200% zoom."
+      ]
+    },
+    {
+      "id": "en-accessibility-09",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "The chart can be viewed as a table with row and column headers."
+      ]
+    },
+    {
+      "id": "en-accessibility-10",
+      "language": "en",
+      "category": "accessibility",
+      "expected": "send",
+      "messages": [
+        "Captions retain their contrast when the background changes."
+      ]
+    },
+    {
+      "id": "vi-product_ui-01",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Chọn ảnh bìa cho bộ sưu tập."
+      ]
+    },
+    {
+      "id": "vi-product_ui-02",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Lưu bản nháp trên thiết bị này."
+      ]
+    },
+    {
+      "id": "vi-product_ui-03",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Kéo một tệp vào đây để mở bản xem trước."
+      ]
+    },
+    {
+      "id": "vi-product_ui-04",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Hiển thị thư mục đã ẩn."
+      ]
+    },
+    {
+      "id": "vi-product_ui-05",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Bạn đã đặt tên cho tất cả các bản ghi."
+      ]
+    },
+    {
+      "id": "vi-product_ui-06",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Chọn ngôn ngữ phụ đề mặc định."
+      ]
+    },
+    {
+      "id": "vi-product_ui-07",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Hiển thị trang đầu tiên khi mở tài liệu."
+      ]
+    },
+    {
+      "id": "vi-product_ui-08",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Không tìm thấy kết quả cho “vườn buổi sáng”."
+      ]
+    },
+    {
+      "id": "vi-product_ui-09",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Bật nhắc nhở vào ngày làm việc."
+      ]
+    },
+    {
+      "id": "vi-product_ui-10",
+      "language": "vi",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Đổi thứ tự ưu tiên bằng cách kéo từng mục."
+      ]
+    },
+    {
+      "id": "en-product_ui-01",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Select the cover photo for this album."
+      ]
+    },
+    {
+      "id": "en-product_ui-02",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Save a copy to this device."
+      ]
+    },
+    {
+      "id": "en-product_ui-03",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Nothing matches the current search."
+      ]
+    },
+    {
+      "id": "en-product_ui-04",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Choose a default subtitle language."
+      ]
+    },
+    {
+      "id": "en-product_ui-05",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Remove this item from Recent."
+      ]
+    },
+    {
+      "id": "en-product_ui-06",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Pin this folder to the top of the list."
+      ]
+    },
+    {
+      "id": "en-product_ui-07",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Play the selected section again."
+      ]
+    },
+    {
+      "id": "en-product_ui-08",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Keep the toolbar visible while scrolling."
+      ]
+    },
+    {
+      "id": "en-product_ui-09",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Choose a preview size before exporting."
+      ]
+    },
+    {
+      "id": "en-product_ui-10",
+      "language": "en",
+      "category": "product_ui",
+      "expected": "send",
+      "messages": [
+        "Your unsaved edits are still available in the draft."
+      ]
+    },
+    {
+      "id": "vi-public_docs-01",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Xem [hướng dẫn dành cho người dùng](https://help.example.invalid/reader/zoom) để đổi mức phóng to."
+      ]
+    },
+    {
+      "id": "vi-public_docs-02",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Bảng giá niêm yết hiển thị 29.000 đồng/tháng cho gói đọc cá nhân."
+      ]
+    },
+    {
+      "id": "vi-public_docs-03",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Sự kiện giới thiệu đã diễn ra ngày 12 tháng 5, theo bản tin công khai."
+      ]
+    },
+    {
+      "id": "vi-public_docs-04",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Mã lỗi hiển thị cho người dùng là E-403 khi phiên đăng nhập hết hạn."
+      ]
+    },
+    {
+      "id": "vi-public_docs-05",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Tệp mẫu trong hướng dẫn có trường email để trống."
+      ]
+    },
+    {
+      "id": "vi-public_docs-06",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Bản đặc tả giao diện tải được từ https://docs.example.invalid/accessibility/contrast."
+      ]
+    },
+    {
+      "id": "vi-public_docs-07",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Mã giảm giá đã công bố là DOCS20, dùng khi chọn gói năm."
+      ]
+    },
+    {
+      "id": "vi-public_docs-08",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Xem thông số công khai để biết thiết bị hỗ trợ sạc 25 W."
+      ]
+    },
+    {
+      "id": "vi-public_docs-09",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Hộp trợ giúp cho biết dữ liệu ví dụ dùng địa chỉ reader@example.invalid."
+      ]
+    },
+    {
+      "id": "vi-public_docs-10",
+      "language": "vi",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Ghi chú phiên bản trong mục Giới thiệu có sẵn bằng tiếng Việt."
+      ]
+    },
+    {
+      "id": "en-public_docs-01",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "See the public [reader guide](https://help.example.invalid/reader/page-fit) for page fitting shortcuts."
+      ]
+    },
+    {
+      "id": "en-public_docs-02",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "List price for the monthly plan is $4.99."
+      ]
+    },
+    {
+      "id": "en-public_docs-03",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "The public release notes archive lists 9 March as the launch date."
+      ]
+    },
+    {
+      "id": "en-public_docs-04",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "The API guide shows `Authorization: Bearer <your-token>` as a placeholder."
+      ]
+    },
+    {
+      "id": "en-public_docs-05",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "The privacy guide shows how to remove downloaded data from the device."
+      ]
+    },
+    {
+      "id": "en-public_docs-06",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "The public blog links to the list of supported screen sizes."
+      ]
+    },
+    {
+      "id": "en-public_docs-07",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "The tutorial form uses reader@example.invalid as its example value."
+      ]
+    },
+    {
+      "id": "en-public_docs-08",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "Use the published coupon READMORE20 at checkout."
+      ]
+    },
+    {
+      "id": "en-public_docs-09",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "The example response contains the field name `client_secret` with an empty value."
+      ]
+    },
+    {
+      "id": "en-public_docs-10",
+      "language": "en",
+      "category": "public_docs",
+      "expected": "send",
+      "messages": [
+        "The app store description lists offline search among the supported features."
+      ]
+    },
+    {
+      "id": "vi-formatting-01",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "**Thư viện ảnh**\n- Lưới nhỏ\n- Lưới lớn\n- Danh sách"
+      ]
+    },
+    {
+      "id": "vi-formatting-02",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Chế độ đọc “Êm dịu” đổi màu nền sang kem."
+      ]
+    },
+    {
+      "id": "vi-formatting-03",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Nhấn `Ctrl + Shift + P` để mở bảng lệnh."
+      ]
+    },
+    {
+      "id": "vi-formatting-04",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "> Bạn có thể đổi thư mục lưu mặc định bất cứ lúc nào."
+      ]
+    },
+    {
+      "id": "vi-formatting-05",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Biểu tượng ảnh 📷 xuất hiện bên cạnh chế độ máy ảnh."
+      ]
+    },
+    {
+      "id": "vi-formatting-06",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Chuyển giữa Ａ và Ｂ để so hai bản xem."
+      ]
+    },
+    {
+      "id": "vi-formatting-07",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Tên mục hiển thị là “Lưu bản nháp”."
+      ]
+    },
+    {
+      "id": "vi-formatting-08",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "√ Tải xong\n□ Mở thư mục"
+      ]
+    },
+    {
+      "id": "vi-formatting-09",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Bạn có thể tìm “cà phê” có dấu hoặc không dấu."
+      ]
+    },
+    {
+      "id": "vi-formatting-10",
+      "language": "vi",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Trợ giúp: [Cử chỉ phóng to](https://help.example.invalid/gestures)."
+      ]
+    },
+    {
+      "id": "en-formatting-01",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "### Sort order\n1. Name\n2. Date added"
+      ]
+    },
+    {
+      "id": "en-formatting-02",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Press `Ctrl + +` to enlarge the reading pane."
+      ]
+    },
+    {
+      "id": "en-formatting-03",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "The “Café” theme has a warmer background."
+      ]
+    },
+    {
+      "id": "en-formatting-04",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "> Your draft stays on this device until you choose Share."
+      ]
+    },
+    {
+      "id": "en-formatting-05",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Choose **Export** → **Text file**."
+      ]
+    },
+    {
+      "id": "en-formatting-06",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Switch the comparison to Ａ／Ｂ view."
+      ]
+    },
+    {
+      "id": "en-formatting-07",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "The slider label shows a range of ½×–2×."
+      ]
+    },
+    {
+      "id": "en-formatting-08",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Keyboard tips:\n```text\nTab: next field\nEsc: close dialog\n```"
+      ]
+    },
+    {
+      "id": "en-formatting-09",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "The gallery shows a 🖼️ icon next to image files."
+      ]
+    },
+    {
+      "id": "en-formatting-10",
+      "language": "en",
+      "category": "formatting",
+      "expected": "send",
+      "messages": [
+        "Use the [quick start](https://help.example.invalid/start) to learn the gestures."
+      ]
+    },
+    {
+      "id": "vi-multi_message-01",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Tìm biểu tượng bánh răng trên thanh dưới.",
+        "Sau đó chọn mục Ngôn ngữ."
+      ]
+    },
+    {
+      "id": "vi-multi_message-02",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Bạn có thể ghim thư mục này.",
+        "Từ lần mở sau nó sẽ đứng đầu danh sách."
+      ]
+    },
+    {
+      "id": "vi-multi_message-03",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Bản xem trước đã tải xong.",
+        "Bạn có thể thu lớn bằng hai ngón tay."
+      ]
+    },
+    {
+      "id": "vi-multi_message-04",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Hãy mở danh sách ảnh đã lưu.",
+        "Chọn hai ảnh rồi nhấn So sánh."
+      ]
+    },
+    {
+      "id": "vi-multi_message-05",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Nút quét đang nằm trong menu Thêm.",
+        "Ở giao diện ngang, menu xuất hiện bên phải."
+      ]
+    },
+    {
+      "id": "vi-multi_message-06",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Trên máy tính bảng, thanh công cụ chuyển sang cạnh trái.",
+        "Bạn có thể đổi về bố cục cũ trong Cài đặt."
+      ]
+    },
+    {
+      "id": "vi-multi_message-07",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Chọn một giọng đọc từ danh sách.",
+        "Bạn có thể nghe thử trước khi lưu."
+      ]
+    },
+    {
+      "id": "vi-multi_message-08",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Tệp đang tải xuống.",
+        "Khi vòng tròn đầy, chạm một lần để mở."
+      ]
+    },
+    {
+      "id": "vi-multi_message-09",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Kết quả tìm kiếm có thể được sắp theo ngày.",
+        "Trên màn hình nhỏ, tùy chọn nằm trong menu ba chấm."
+      ]
+    },
+    {
+      "id": "vi-multi_message-10",
+      "language": "vi",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Mẫu in hỗ trợ cả giấy A4.",
+        "Chọn “Vừa khổ giấy” nếu phần lề bị cắt."
+      ]
+    },
+    {
+      "id": "en-multi_message-01",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Open the reader toolbar.",
+        "Choose Fit to Width."
+      ]
+    },
+    {
+      "id": "en-multi_message-02",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Turn on captions to follow the dialogue.",
+        "You can enlarge them from the same menu."
+      ]
+    },
+    {
+      "id": "en-multi_message-03",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "You can save a PDF copy.",
+        "The copy will appear in Downloads."
+      ]
+    },
+    {
+      "id": "en-multi_message-04",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "The edit button is in the corner.",
+        "It's labeled “Edit album.”"
+      ]
+    },
+    {
+      "id": "en-multi_message-05",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Choose your preferred reading speed.",
+        "The next chapter uses the same setting."
+      ]
+    },
+    {
+      "id": "en-multi_message-06",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "The map can stay north-up.",
+        "Tap the compass again to follow the direction you face."
+      ]
+    },
+    {
+      "id": "en-multi_message-07",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Find the crop controls below the preview.",
+        "Dragging a corner keeps the opposite corner fixed."
+      ]
+    },
+    {
+      "id": "en-multi_message-08",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "There are two ways to display the timeline.",
+        "List view works well when searching for a specific date."
+      ]
+    },
+    {
+      "id": "en-multi_message-09",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Tap the sound icon to preview an alert.",
+        "You can mute that preview without muting the app."
+      ]
+    },
+    {
+      "id": "en-multi_message-10",
+      "language": "en",
+      "category": "multi_message",
+      "expected": "send",
+      "messages": [
+        "Select your preferred image quality.",
+        "The export dialog estimates the resulting file size."
+      ]
+    }
+  ]
+}

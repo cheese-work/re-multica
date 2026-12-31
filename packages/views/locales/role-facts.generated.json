@@ -1,0 +1,30 @@
+{
+  "admin": {
+    "delete_any_project": true,
+    "edit_any_agent": true,
+    "manage_members": true,
+    "open_any_agent_secrets": false,
+    "open_own_agent_secrets": true
+  },
+  "guest": {
+    "delete_any_project": false,
+    "edit_any_agent": false,
+    "manage_members": false,
+    "open_any_agent_secrets": false,
+    "open_own_agent_secrets": false
+  },
+  "member": {
+    "delete_any_project": false,
+    "edit_any_agent": false,
+    "manage_members": false,
+    "open_any_agent_secrets": false,
+    "open_own_agent_secrets": true
+  },
+  "owner": {
+    "delete_any_project": true,
+    "edit_any_agent": true,
+    "manage_members": true,
+    "open_any_agent_secrets": true,
+    "open_own_agent_secrets": true
+  }
+}

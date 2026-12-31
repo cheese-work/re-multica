@@ -81,7 +81,7 @@ WITH RECURSIVE root_of AS (
     -- Walk up from the target to its thread root.
     SELECT c.id, c.parent_id
     FROM comment c
-    WHERE c.id = $1 AND c.issue_id = $2 AND c.workspace_id = $3
+    WHERE c.id = $1 AND c.issue_id = $3 AND c.workspace_id = $4
     UNION ALL
     SELECT p.id, p.parent_id
     FROM comment p
@@ -100,7 +100,7 @@ descendants AS (
     SELECT c.id
     FROM comment c
     JOIN descendants d ON c.parent_id = d.id
-    WHERE c.issue_id = $2 AND c.workspace_id = $3
+    WHERE c.issue_id = $3 AND c.workspace_id = $4
 )
 UPDATE comment SET
     resolved_at = NULL,
@@ -110,14 +110,20 @@ UPDATE comment SET
     updated_at = now()
 WHERE comment.id IN (SELECT id FROM descendants)
   AND comment.id <> $1
+  -- A manual resolution made after a reply must survive its post-commit
+  -- cleanup. Done may have locked the issue before the reply was inserted.
+  AND ($2::timestamptz IS NULL
+       OR comment.resolved_at <= $2::timestamptz
+       OR comment.resolved_by_type = 'system')
   AND comment.resolved_at IS NOT NULL
 RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
 `
 
 type ClearOtherThreadResolutionsParams struct {
-	TargetID    pgtype.UUID `json:"target_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TargetID       pgtype.UUID        `json:"target_id"`
+	ReplyCreatedAt pgtype.Timestamptz `json:"reply_created_at"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
 }
 
 // Single-resolution invariant: a thread has at most one resolved comment.
@@ -131,7 +137,12 @@ type ClearOtherThreadResolutionsParams struct {
 // consumers replace a single comment in place and would otherwise keep
 // displaying the stale resolution.
 func (q *Queries) ClearOtherThreadResolutions(ctx context.Context, arg ClearOtherThreadResolutionsParams) ([]Comment, error) {
-	rows, err := q.db.Query(ctx, clearOtherThreadResolutions, arg.TargetID, arg.IssueID, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, clearOtherThreadResolutions,
+		arg.TargetID,
+		arg.ReplyCreatedAt,
+		arg.IssueID,
+		arg.WorkspaceID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -445,6 +456,15 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 		&i.IssueLastActivityAt,
 	)
 	return i, err
+}
+
+const deleteCommentCodeVerifications = `-- name: DeleteCommentCodeVerifications :exec
+DELETE FROM comment_code_verification WHERE comment_id = $1
+`
+
+func (q *Queries) DeleteCommentCodeVerifications(ctx context.Context, commentID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCommentCodeVerifications, commentID)
+	return err
 }
 
 const deleteLeafComment = `-- name: DeleteLeafComment :one
@@ -3418,6 +3438,22 @@ func (q *Queries) RewriteComment(ctx context.Context, arg RewriteCommentParams) 
 		&i.IssueLastActivityAt,
 	)
 	return i, err
+}
+
+const saveCommentCodeVerification = `-- name: SaveCommentCodeVerification :exec
+UPDATE comment_code_verification SET verdict = $1
+WHERE task_id = $2 AND verdict IS NULL AND author_lab <> $3
+`
+
+type SaveCommentCodeVerificationParams struct {
+	Verdict   []byte      `json:"verdict"`
+	TaskID    pgtype.UUID `json:"task_id"`
+	AuthorLab string      `json:"author_lab"`
+}
+
+func (q *Queries) SaveCommentCodeVerification(ctx context.Context, arg SaveCommentCodeVerificationParams) error {
+	_, err := q.db.Exec(ctx, saveCommentCodeVerification, arg.Verdict, arg.TaskID, arg.AuthorLab)
+	return err
 }
 
 const setCommentQuestionReleasedStatus = `-- name: SetCommentQuestionReleasedStatus :exec

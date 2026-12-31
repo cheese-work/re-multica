@@ -14,6 +14,7 @@
     "not_measured": "未測量"
   },
   "sandbox": {
+    "blocked": "需要沙箱 · 已封鎖執行",
     "daemon_sandbox": "沙箱",
     "daemon_maintenance": "沙箱外 · SysAdminus",
     "unknown_recovery": "沒有近期報告。請檢查背景程序版本和沙箱設定。",

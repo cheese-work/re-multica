@@ -14,6 +14,7 @@
     "not_measured": "Sin medición"
   },
   "sandbox": {
+    "blocked": "Se requiere aislamiento · Ejecuciones bloqueadas",
     "daemon_sandbox": "Entorno aislado",
     "daemon_maintenance": "Fuera del entorno aislado · SysAdminus",
     "unknown_recovery": "No hay un informe reciente. Comprueba la versión del daemon y la configuración del entorno aislado.",

@@ -14,6 +14,7 @@
     "not_measured": "Не измерено"
   },
   "sandbox": {
+    "blocked": "Требуется песочница · Запуски заблокированы",
     "daemon_sandbox": "Песочница",
     "daemon_maintenance": "Вне песочницы · SysAdminus",
     "unknown_recovery": "Нет свежего отчёта. Проверьте версию демона и настройку песочницы.",

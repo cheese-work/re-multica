@@ -105,11 +105,13 @@ func normalizeIssuePrefix(raw string) (string, bool) {
 const issuePrefixFormatError = "issue prefix must be 1-10 uppercase letters or digits"
 
 type WorkspaceActionAccess struct {
-	CreateAgent bool `json:"create_agent"`
-	CreateSquad bool `json:"create_squad"`
-	BulkExport  bool `json:"bulk_export"`
-	ConnectApp  bool `json:"connect_app"`
-	CreateToken bool `json:"create_token"`
+	CreateAgent       bool `json:"create_agent"`
+	CreateSquad       bool `json:"create_squad"`
+	BulkExport        bool `json:"bulk_export"`
+	ConnectApp        bool `json:"connect_app"`
+	CreateToken       bool `json:"create_token"`
+	ImportHostedSkill bool `json:"import_hosted_skill"`
+	Approve           bool `json:"approve_config"`
 }
 
 type WorkspaceResponse struct {
@@ -185,11 +187,13 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 	resp := h.workspaceToResponse(w)
 	visible := capability.Resource{Visible: true, Listed: true}
 	resp.ActionAccess = &WorkspaceActionAccess{
-		CreateAgent: capability.Can(role, capability.AgentCreate, visible),
-		CreateSquad: capability.Can(role, capability.SquadCreate, visible),
-		BulkExport:  capability.Can(role, capability.BulkExport, visible),
-		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
-		CreateToken: capability.Can(role, capability.TokenCreate, visible),
+		CreateAgent:       capability.Can(role, capability.AgentCreate, visible),
+		CreateSquad:       capability.Can(role, capability.SquadCreate, visible),
+		BulkExport:        capability.Can(role, capability.BulkExport, visible),
+		ConnectApp:        capability.Can(role, capability.AppConnectionManage, visible),
+		CreateToken:       capability.Can(role, capability.TokenCreate, visible),
+		ImportHostedSkill: capability.Can(role, capability.SkillImportHosted, visible),
+		Approve:           capability.Can(role, capability.WorkspaceConfigApprove, visible),
 	}
 	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
@@ -497,6 +501,7 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 type UpdateWorkspaceRequest struct {
 	TransitionEvidenceGate      *transitiongate.Switch `json:"transition_evidence_gate"`
+	RuntimeCapacitySpillEnabled *bool                  `json:"runtime_capacity_spill_enabled"`
 	RuntimeCapacitySpillObserve *bool                  `json:"runtime_capacity_spill_observe"`
 	Name                        *string                `json:"name"`
 	Description                 *string                `json:"description"`
@@ -579,6 +584,9 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.TransitionEvidenceGate, _ = json.Marshal(gate)
+	}
+	if req.RuntimeCapacitySpillEnabled != nil {
+		params.RuntimeCapacitySpillEnabled = pgtype.Bool{Bool: *req.RuntimeCapacitySpillEnabled, Valid: true}
 	}
 	if req.RuntimeCapacitySpillObserve != nil {
 		params.RuntimeCapacitySpillObserve = pgtype.Bool{Bool: *req.RuntimeCapacitySpillObserve, Valid: true}

@@ -142,6 +142,7 @@ describe("AuthInitializer recovery", () => {
     renderInitializer({ api: makeApiWithConfigResponse({
       daemon_server_url: " https://api.example.com/// ",
       daemon_app_url: "https://app.example.com/",
+      support_email: "help@example.test",
     }) });
 
     await waitFor(() => {
@@ -149,7 +150,8 @@ describe("AuthInitializer recovery", () => {
     });
     const config = configStore.getState();
     expect(config.daemonSetupTarget).toBe("self_host");
-    const commands = daemonCommands({
+    expect(config.supportEmail).toBe("help@example.test");
+    const commands = daemonCommands("11111111-1111-4111-8111-111111111111", {
       status: config.daemonConfigStatus,
       target: config.daemonSetupTarget,
       serverUrl: config.daemonServerUrl,
@@ -157,7 +159,7 @@ describe("AuthInitializer recovery", () => {
     });
     expect(commands).toMatchObject({
       status: "ready",
-      setupCmd: "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com",
+      setupCmd: "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id 11111111-1111-4111-8111-111111111111",
     });
     if (commands.status !== "ready") throw new Error("expected self-host commands");
     expect(commands.tokenCmd).toContain("server_url https://api.example.com");
@@ -208,7 +210,7 @@ describe("AuthInitializer recovery", () => {
     });
     const config = configStore.getState();
     expect(config.daemonSetupTarget).toBe("unknown");
-    expect(daemonCommands({
+    expect(daemonCommands("11111111-1111-4111-8111-111111111111", {
       status: config.daemonConfigStatus,
       target: config.daemonSetupTarget,
       serverUrl: config.daemonServerUrl,

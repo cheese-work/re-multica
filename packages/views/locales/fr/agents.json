@@ -550,6 +550,12 @@
       "not_revealed_title_other": "{{count}} variables configurées",
       "not_revealed_empty": "Aucune variable d'environnement configurée.",
       "not_revealed_hint": "Les valeurs restent masquées jusqu'à ce que vous les affichiez. Chaque affichage et chaque modification sont consignés dans le journal d'audit de l'espace de travail.",
+      "reveal_rule_admins": "Les propriétaires et administrateurs de l’espace de travail ainsi que le propriétaire de cet agent peuvent afficher les valeurs.",
+      "reveal_rule_owners": "Les propriétaires de l’espace de travail et de cet agent peuvent afficher les valeurs.",
+      "reveal_history_unavailable": "L’historique des consultations est indisponible.",
+      "last_reveal": "Dernière consultation par {{name}} le {{date}}",
+      "unknown_revealer": "Membre inconnu",
+      "no_reveals": "Aucune consultation enregistrée.",
       "reveal_action": "Afficher et modifier",
       "revealing": "Affichage…",
       "reveal_failed_toast": "Échec du chargement des valeurs d'environnement",
@@ -1231,6 +1237,9 @@
     "unrecorded_other": "{{count}} sans utilisation enregistrée"
   },
   "run_timeline": {
+    "spill_disk": "{{from}} manquait d’espace disque. L’exécution a été transférée vers {{to}}.",
+    "spill_memory": "{{from}} manquait de mémoire. L’exécution a été transférée vers {{to}}.",
+    "capacity_spill": "{{from}} était saturé. L’exécution a été transférée vers {{to}}.",
     "link": "Voir la chronologie",
     "open_issue": "Ouvrir {{issue}}",
     "this_run": "Cette exécution",
@@ -1307,6 +1316,8 @@
     "ready": "Prêt",
     "blocked": {
       "cache_held": "Suspendu pour perte de cache",
+      "provider_saver": "Fournisseur en mode économie",
+      "provider_stop": "Fournisseur arrêté",
       "provider_held": "Fournisseur suspendu",
       "offline": "Hors ligne",
       "paused": "En pause",
@@ -1323,6 +1334,8 @@
     "last_move_logged": "Serait passé de {{from}} à {{to}}.",
     "reason": {
       "cache_held": "{{from}} a perdu son cache de prompts.",
+      "provider_saver": "{{from}} · Fournisseur en mode économie",
+      "provider_stop": "{{from}} · Fournisseur arrêté",
       "provider_held": "Le daemon de {{from}} a suspendu le fournisseur.",
       "offline": "{{from}} était hors ligne.",
       "paused": "{{from}} était en pause.",

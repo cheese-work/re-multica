@@ -207,10 +207,6 @@ const (
 	// early, so a long interval cannot grow one row or one request without
 	// bound.
 	taskMessageFrameMaxBytes = 32 << 10
-	// taskMessageReportAttempts is how many flushes in a row may fail with a
-	// retryable error before their messages are dropped. Each flush carries
-	// everything the failed ones did, under the same idempotency keys.
-	taskMessageReportAttempts = 3
 )
 
 // clampTaskMessageFlushInterval bounds a server-set interval; a server that
@@ -573,6 +569,7 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	controlToken           string
 	cfg                    Config
 	client                 *Client
 	repoCache              repoCacheBackend
@@ -925,6 +922,7 @@ type Daemon struct {
 	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
 	// for lack of disk space, nil while it is not.
 	diskSpaceProbe func(path string) (free, total int64, err error)
+	claimPressure  atomic.Pointer[claimPressure]
 	diskClaimPause atomic.Pointer[string]
 
 	// Memory claim gate, see memory_gate.go.
@@ -2386,6 +2384,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 	}
 	defer healthLn.Close()
+	if err := d.prepareControl(healthLn); err != nil {
+		return err
+	}
 	defer func() {
 		if d.warmPool != nil && !d.warmPool.Close() {
 			d.cleanupUnconfirmed.Store(true)
@@ -6520,7 +6521,10 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		// A nearly full disk fails whatever starts next and can cost the tasks
 		// already running their work, so nothing is claimed until space is back.
 		// Low memory is the same: see memory_gate.go.
-		if d.claimsPausedForDisk() != "" || d.claimsPausedForMemory() {
+		d.claimsPausedForMemory()
+		reason := d.resourcePause()
+		d.trackPressure(reason, time.Now())
+		if reason != "" {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
 			}
@@ -7022,8 +7026,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// zero-value Runtime carries an empty provider and the task dies several
 	// hundred lines later as `no agent configured for provider ""`, which reads
 	// like a misconfigured host and is not retried.
-	if !tracked {
-		d.logger.Warn("claimed task targets a runtime this daemon no longer hosts; failing it back for retry",
+	if !tracked || (sandboxRequired() && d.runtimeSandboxReport(task.RuntimeID).ClaimBlocked) {
+		d.logger.Warn("claimed runtime no longer available for this task; failing it back for retry",
 			"task", task.ID, "runtime_id", task.RuntimeID)
 		if err := d.reportTerminalTask(ctx, terminalTaskReport{
 			kind:          terminalTaskReportFail,
@@ -9778,6 +9782,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
 	}
 
+	// Self-healing may have selected a different executable after the claim.
+	if sandboxRequired() && (usesCustomProfileCommand || sandboxObservation(readSandboxState(entry.Path, provider)).ClaimBlocked) {
+		return TaskResult{}, fmt.Errorf("sandbox required for %s", provider)
+	}
+
 	// Multica's own MCP servers (Connected Apps, plugin hooks) go only to a
 	// runtime that can load them; see managed_mcp.go. Decided here, before the
 	// brief is written, with the launch facts the backend itself decides on.
@@ -9826,6 +9835,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// execution-time context (instructions, skills, workspace/project context,
 	// repos, connected apps) so filing stays fast and faithful (MUL-11485).
 	taskCtx := execenv.TaskContextForEnv{
+		CodeVerification:    task.CodeVerification,
 		IssueID:             task.IssueID,
 		TriggerCommentID:    task.TriggerCommentID,
 		TriggerThreadID:     task.TriggerThreadID,
@@ -9943,6 +9953,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// handleTask already validated + locked the path for worker tasks; leader
 	// tasks intentionally skip the assignment.
 	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	taskCtx.ScratchEnabled = !task.CodeVerification && !slices.ContainsFunc(task.ProjectResources, func(resource ProjectResourceData) bool {
+		return resource.ResourceType == localDirectoryResourceType
+	})
 
 	// Claim the env root HERE, in the daemon parent, and hold it for the whole
 	// task run, for the same lifetime as the active guard above.
@@ -10788,6 +10801,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}()
 	}
+	var taskScratchDir string
+	if taskCtx.ScratchEnabled {
+		if scratch, err := prepareTaskScratch(env.WorkDir); err != nil {
+			taskLog.Warn("scratch directory unavailable", "error", err)
+		} else {
+			taskScratchDir = scratch
+		}
+	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
 	if err != nil {
 		// Same phase as execenv.Prepare: the agent process was never launched,
@@ -11057,6 +11078,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskLog.Error("task auth token invalid; refusing to start agent", "error", err)
 		return TaskResult{}, err
 	}
+	if task.CodeVerification {
+		agentToken = ""
+	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
 	for _, skill := range taskCtx.AgentSkills {
 		if dir := env.SkillDirectories[skill.ID]; skill.Name == "i-have-adhd" && dir != "" {
@@ -11111,13 +11135,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_ISSUE_IDENTIFIER"] = task.IssueIdentifier
 	}
 	var daemonManagedEnvKeys []string
-	configuredBotMode := d.taskConfiguredGitIdentityMode(task) == "bot"
+	configuredBotMode := task.AgentGitIdentityMode == "bot" || d.taskConfiguredGitIdentityMode(task) == "bot"
 	githubEnabled := d.workspaceGitHubEnabled(task.WorkspaceID)
-	personalLocalFallback := canUsePersonalLocalFallback(activeRepoCheckoutTask{
-		RuntimeMode:    task.RuntimeMode,
-		RuntimeOwnerID: task.RuntimeOwnerID,
-		InitiatorID:    task.InitiatorID,
-	})
 	var agentCustomEnv map[string]string
 	if task.Agent != nil {
 		agentCustomEnv = task.Agent.CustomEnv
@@ -11213,19 +11232,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			agentEnv[k] = v
 		}
 	}
+	if taskScratchDir != "" {
+		agentEnv[taskScratchEnv] = taskScratchDir
+		if value, ok := agentCustomEnv[taskScratchEnv]; ok {
+			agentEnv[taskScratchEnv] = value
+		}
+	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
 	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
 	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
-
-	isolateConstantGHConfig := func() {
-		if emptyGHConfig := d.ensureEmptyGHConfigDir(taskTempDir); emptyGHConfig != "" {
-			if origHostGHConfig := strings.TrimSpace(os.Getenv("GH_CONFIG_DIR")); origHostGHConfig != "" && origHostGHConfig != emptyGHConfig {
-				agentEnv["MULTICA_HOST_GH_CONFIG_DIR"] = origHostGHConfig
-			}
-			agentEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = emptyGHConfig
-			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
-		}
-	}
 
 	switch {
 	case ghShimReady:
@@ -11249,13 +11264,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			agentEnv["PATH"] = ghShimDir
 		}
 		if configuredBotMode {
-			// In Managed Bot mode (even when GitHub features are paused),
-			// strip all inherited host GitHub tokens and pin GH_CONFIG_DIR to
-			// a constant read-only empty directory. Personal local fallback
-			// explicitly unsets this isolated dir inside `multica repo gh-proxy`.
 			agentEnv[agent.IsolateHostGHEnv] = "1"
-			isolateConstantGHConfig()
-			if !githubEnabled && !personalLocalFallback {
+			if !githubEnabled {
 				gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 			} else {
 				gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedProxy
@@ -11267,9 +11277,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// ambient host GitHub credentials and isolate ~/.config/gh unless
 		// custom_env explicitly configured GH_CONFIG_DIR.
 		agentEnv[agent.IsolateHostGHEnv] = "1"
-		if !customSetsGHConfigDir {
-			isolateConstantGHConfig()
-		}
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthCustomEnv
 	case managedGHActive:
 		// Static-token Managed Bot relay fallback (when daemon health server is
@@ -11278,16 +11285,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedRelay
-	case (botMode || configuredBotMode) && !personalLocalFallback:
-		// Decouple host GitHub credential isolation from whether the dynamic
-		// proxy is active or Bot token minting succeeded: any Managed Bot run
-		// that is NOT a confirmed direct personal local run (cross-user,
-		// unattended/autopilot, ownerless runtime, cloud runtime, or unknown
-		// runtime mode — whether GitHub is enabled or paused) MUST strip
-		// inherited host tokens, isolate GH_CONFIG_DIR, and reject `gh`
-		// fail-closed.
+	case botMode || configuredBotMode:
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
+	}
+	// Keep host config out of every managed path, including failed shim or token setup.
+	if agentEnv[agent.IsolateHostGHEnv] == "1" && !(gitHubCLIAuthMode == execenv.GitHubCLIAuthCustomEnv && customSetsGHConfigDir) {
+		dir := d.ensureEmptyGHConfigDir(taskTempDir)
+		if dir == "" {
+			return TaskResult{}, fmt.Errorf("cannot isolate GitHub CLI configuration")
+		}
+		agentEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = dir
+		agentEnv["GH_CONFIG_DIR"] = dir
 	}
 	// In the user's repository, keep the runtime brief's rule files, the
 	// steering hooks file and a local worktree's other runtime files out of the
@@ -11361,8 +11370,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			codexShellEnv[agent.ManagedGHRealBinEnv] = "1"
 			codexShellEnv[agent.ManagedGHProxyEnv] = "1"
 			codexShellEnv["MULTICA_REAL_GH_PATH"] = "1"
-			codexShellEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = "1"
-			codexShellEnv["MULTICA_HOST_GH_CONFIG_DIR"] = "1"
 		}
 	}
 	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger, daemonManagedEnvKeys...); err != nil {
@@ -12867,9 +12874,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		return backend
 	}
 
-	// drainFinished closes after the drain goroutine has flushed the last
-	// message batch, so the result hand-off below can wait for the transcript
-	// tail to be persisted.
+	// Cancellation stops collecting output but must still allow the tail to
+	// reach the server. Stop any remaining requests when this execution returns.
+	reportCtx, stopReporting := context.WithCancel(context.Background())
+	defer stopReporting()
 	drainFinished := make(chan struct{})
 	go func() {
 		defer close(drainFinished)
@@ -12950,7 +12958,6 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// them until done, and the final one waits for it to exit. So these
 		// need no lock.
 		flushInterval := taskMessageFlushInterval
-		failedFlushes := 0
 		flush := func() {
 			mu.Lock()
 			sealPendingLocked()
@@ -12961,33 +12968,15 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				return
 			}
 			for i := range toSend {
-				if toSend[i].IdempotencyKey == "" {
-					// UUIDv7, so the server's ids for these rows stay time
-					// ordered.
-					toSend[i].IdempotencyKey = uuid.Must(uuid.NewV7()).String()
-				}
+				// Generate time-ordered keys once, before the first attempt.
+				toSend[i].IdempotencyKey = uuid.Must(uuid.NewV7()).String()
 			}
 
-			sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			next, err := d.client.ReportTaskMessages(sendCtx, taskID, toSend, flushInterval)
-			cancel()
+			next, err := d.client.reportTranscriptBatch(reportCtx, taskID, toSend, flushInterval)
 			if err != nil {
-				failedFlushes++
-				if isTransientError(err) && failedFlushes < taskMessageReportAttempts {
-					// Put them back ahead of anything sealed since: their seqs
-					// are lower, and their keys keep a batch the server did
-					// commit from being stored twice.
-					mu.Lock()
-					batch = append(toSend, batch...)
-					mu.Unlock()
-					taskLog.Debug("failed to report task messages; retrying with the next flush", "error", err, "count", len(toSend))
-					return
-				}
-				failedFlushes = 0
 				taskLog.Warn("dropped task messages the server did not accept", "error", err, "count", len(toSend))
 				return
 			}
-			failedFlushes = 0
 			flushInterval = clampTaskMessageFlushInterval(next, flushInterval)
 			taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
 		}
@@ -13199,34 +13188,36 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// signalled that the transcript tail was persisted.
 		<-tickerDone
 		flush()
-		mu.Lock()
-		if len(batch) > 0 {
-			// The last flush failed with a retryable error and nothing
-			// follows it.
-			taskLog.Warn("dropped task messages the server did not accept before the run ended", "count", len(batch))
-		}
-		mu.Unlock()
 	}()
 
-	// waitForDrain blocks until the drain goroutine has flushed the transcript
-	// tail, so every terminal return below hands control back only after the
-	// task's reported messages are persisted — a consumer reading them at the
-	// terminal transition would otherwise see a transcript that is non-empty
-	// but truncated, indistinguishable from a complete one. Bounded so a
-	// backend that never closes its message channel cannot stall the terminal
-	// transition: after 10s the drain loop is cancelled and given a window
-	// wide enough for its worst-case exit — an in-flight tick flush plus the
-	// final one, each capped by the 5s ReportTaskMessages timeout and neither
-	// interruptible by the cancel (they post on context.Background()).
+	// Normally allow 10s for the backend to close, then bound the remaining
+	// retries and final flush. Shutdown can interrupt either wait. Reserve
+	// most of the daemon's 30s cleanup window for terminal reporting, while
+	// still giving the transcript one request timeout to reach the server.
 	waitForDrain := func() {
-		select {
-		case <-drainFinished:
-		case <-time.After(10 * time.Second):
-			drainCancel()
+		shutdown := d.daemonLifecycleCtx().Done()
+		collect := time.After(10 * time.Second)
+		var deadline <-chan time.Time
+		for {
 			select {
 			case <-drainFinished:
-			case <-time.After(12 * time.Second):
+				return
+			case <-collect:
+				drainCancel()
+				collect = nil
+				deadline = time.After(transcriptRetryBudget + transcriptAttemptTimeout)
+			case <-shutdown:
+				drainCancel()
+				select {
+				case <-drainFinished:
+				case <-time.After(transcriptAttemptTimeout):
+					stopReporting()
+					taskLog.Warn("transcript drain timed out during daemon shutdown")
+				}
+				return
+			case <-deadline:
 				taskLog.Warn("transcript drain did not stop after cancel; completing anyway")
+				return
 			}
 		}
 	}
@@ -14195,6 +14186,10 @@ func annotateCodexRetiredCompaction(errMsg, provider string) string {
 
 func layerCustomEnvAndHermesHome(agentEnv, customEnv map[string]string, overlayHome string, logger *slog.Logger) {
 	for k, v := range customEnv {
+		// Scratch is configurable only when the run has a managed workdir.
+		if k == taskScratchEnv {
+			continue
+		}
 		if isBlockedEnvKey(k) {
 			if logger != nil {
 				logger.Warn("custom_env: blocked key skipped", "key", k)

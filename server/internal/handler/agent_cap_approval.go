@@ -93,6 +93,15 @@ func (h *Handler) writeApprovedAgentSettings(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "failed to verify the agent settings update")
 		return target, false
 	}
+	if p.Operation.String == agentProfileOperation {
+		var saved agentProfileChange
+		actual, readErr := readAgentProfile(updated)
+		if json.Unmarshal(p.Changes, &saved) != nil || readErr != nil ||
+			actual.Description != saved.After.Description || !slices.Equal(actual.ConversationStarters, saved.After.ConversationStarters) {
+			writeError(w, http.StatusInternalServerError, "failed to verify the agent profile update")
+			return target, false
+		}
+	}
 	if settings.args != nil {
 		if args, err := h.agentCustomArgs(updated); err != nil || !slices.Equal(args, *settings.args) {
 			writeError(w, http.StatusInternalServerError, "failed to verify the agent argument update")
@@ -144,8 +153,11 @@ func writeAgentSettingsReceipt(w http.ResponseWriter, p db.AgentConfigProposal, 
 	w.Header().Set("Cache-Control", "no-store")
 	receipt := map[string]any{
 		"id": uuidToString(p.ID), "status": p.Status, "operation": p.Operation.String,
-		"target_agent_id": uuidToString(p.TargetAgentID), "changes": json.RawMessage(p.Changes),
+		"changes":    json.RawMessage(p.Changes),
 		"applied_by": uuidToString(p.AppliedBy), "applied_at": p.AppliedAt.Time,
+	}
+	if p.TargetAgentID.Valid {
+		receipt["target_agent_id"] = uuidToString(p.TargetAgentID)
 	}
 	if continuation != nil {
 		receipt["continuation"] = continuation

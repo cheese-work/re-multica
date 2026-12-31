@@ -14,6 +14,7 @@
     "not_measured": "Non mesuré"
   },
   "sandbox": {
+    "blocked": "Bac à sable requis · Exécutions bloquées",
     "daemon_sandbox": "Bac à sable",
     "daemon_maintenance": "Hors du bac à sable · SysAdminus",
     "unknown_recovery": "Aucun rapport récent. Vérifiez la version du daemon et la configuration du bac à sable.",

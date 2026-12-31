@@ -508,6 +508,10 @@ func (h *Handler) writeProjectWriteError(w http.ResponseWriter, r *http.Request,
 }
 
 func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
+	h.createProject(w, r, false)
+}
+
+func (h *Handler) createProject(w http.ResponseWriter, r *http.Request, fromRepo bool) {
 	var req CreateProjectRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -736,6 +740,9 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	if fromRepo && !h.allowRepositoryCreate(w, r, tx, wsUUID, req) {
+		return
+	}
 	project, err := qtx.CreateProject(r.Context(), createParams)
 	if err != nil {
 		h.writeProjectWriteError(w, r, err, "create")
@@ -835,6 +842,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to commit project create")
 		return
 	}
+	h.observeRunRoom(r, workspaceID, project.ID)
 	if appended {
 		h.publishPreference(wsUUID, uuidToString(project.CreatorID), sidebarProjects, project.CreatorID)
 	}

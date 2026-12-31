@@ -90,20 +90,61 @@ function reviewedSQL(sql) {
   return !/\b(?:drop\s+(?:table|column)|truncate|rename)\b|\balter\s+(?:column\s+)?\w+\s+(?:set\s+data\s+)?type\b|\balter\s+table\b[^;]*\bdrop\s+(?!(?:constraint|default|not null)\b)/i.test(clean);
 }
 
+// String literals have already been masked. Consume complete expressions so an
+// identifier followed by "(" cannot smuggle a call into an otherwise safe list.
+function simplePredicate(text) {
+  const tokens = text.match(/[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|<>|!=|<=|>=|\S/g) ?? [];
+  let pos = 0;
+  const take = token => {
+    if (tokens[pos] !== token) return false;
+    pos++;
+    return true;
+  };
+  function value() {
+    const sign = take("+") || take("-");
+    const token = tokens[pos++];
+    if (!token) return false;
+    if (/^\d/.test(token)) return true;
+    if (sign || !/^[a-z_]/.test(token)) return false;
+    return !/^(and|or|not|is|in|select|exists|case|current_date|current_time|current_timestamp|current_user|current_role|current_catalog|current_schema|localtime|localtimestamp|session_user|user|default)$/.test(token);
+  }
+  function term(depth) {
+    while (take("not")) {} // Unary NOT
+    if (take("(")) return depth < 64 && expression(depth + 1) && take(")");
+    if (!value()) return false;
+    if (take("is")) {
+      take("not");
+      return take("null");
+    }
+    if (["=", "<>", "!=", "<", ">", "<=", ">="].some(take)) return value();
+    const negated = take("not");
+    if (!take("in")) return !negated;
+    if (!take("(") || !value()) return false;
+    while (take(",")) if (!value()) return false;
+    return take(")");
+  }
+  function expression(depth) {
+    if (!term(depth)) return false;
+    while (take("and") || take("or")) if (!term(depth)) return false;
+    return true;
+  }
+  return expression(0) && pos === tokens.length;
+}
+
 // Small fail-closed SQL allowlist. Unsupported syntax requires an allowed actor.
 export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Set()) {
   if (reviewedSQL(sql)) return true;
   const tokens = sql.match(/--[^\r\n]*(?:[\r\n]|$)|\/\*[^]*?\*\/|'(?:''|[^'\\])*'|"(?:""|[^"\\])*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+|[^]/gi) ?? [];
   let clean = "";
   for (const t of tokens) {
-    if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; continue; }
-    if (t.startsWith("--")) continue;
+    if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; clean += " "; continue; }
+    if (t.startsWith("--")) { clean += " "; continue; }
     if (t.startsWith("'")) {
       if (t.length < 2 || !t.endsWith("'")) return false;
       clean += " literal ";
     }
     else if (t.startsWith('"')) return false; // quoted names require manual review
-    else if (/^(?:[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+)$/i.test(t)) clean += t.toLowerCase();
+    else if (/^(?:[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+<>=!-]|\s+)$/i.test(t)) clean += t.toLowerCase();
     else return false;
   }
   const id = "[a-z_][a-z_0-9]*";
@@ -133,7 +174,8 @@ export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Se
       if (!table[1]) createdTables.add(table[2]);
       return true;
     }
-    const index = s.match(new RegExp("^create( unique)? index(?: concurrently)?(?: if not exists)? " + id + " on (" + name + ")\\s*\\(\\s*" + id + "(?: (?:asc|desc))?(?:\\s*,\\s*" + id + "(?: (?:asc|desc))?)*\\s*\\)$"));
+    const index = s.match(new RegExp("^create( unique)? index(?: concurrently)?(?: if not exists)? " + id + " on (" + name + ")\\s*\\(\\s*" + id + "(?: (?:asc|desc))?(?:\\s*,\\s*" + id + "(?: (?:asc|desc))?)*\\s*\\)(?:\\s*where\\b(.*))?$"));
+    if (index && index[3] !== undefined) return !index[1] && simplePredicate(index[3]);
     if (index) return !index[1] || createdTables.has(index[2]);
     if (matches(s, "drop index(?: concurrently)?(?: if exists)? " + name + "(?: restrict)?")) return true;
     const alter = s.match(new RegExp("^alter table(?: if exists)? " + name + " (.*)$"));
@@ -317,7 +359,10 @@ export async function cutover(o, deps = {}) {
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
   const exec = (cmd, args, trim = true) => {
     const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, env });
-    if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
+    if (r.error || r.status !== 0) {
+      const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").pop();
+      throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${detail}`, { cause: r.error });
+    }
     return trim ? (r.stdout ?? "").trim() : (r.stdout ?? "");
   };
   if (!o.verify) checkHoldHealth(cfg, run, podman, env);
@@ -490,7 +535,21 @@ export async function cutover(o, deps = {}) {
   if (o.dryRun) return "planned";
 
   // Pull before arming: a registry failure must neither suspend deployments nor start an outage.
-  for (const image of [target.backend, target.web]) exec(podman, ["pull", image]);
+  const authFailure = /unauthorized|forbidden|denied|authentication required|invalid credentials|\b(?:401|403)\b/i;
+  const transient = /blob unknown|connection (?:reset|refused|aborted)|timed? out|timeout|unexpected EOF|network is unreachable|no route to host|temporary failure in name resolution|context deadline exceeded|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i;
+  for (const image of [target.backend, target.web]) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        exec(podman, ["pull", image]);
+        break;
+      } catch (err) {
+        // Only retry Podman diagnostics. A local timeout already consumed 900 s of the job.
+        if (!(err instanceof GateError) || err.cause || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) throw err;
+        log(`Retrying candidate pull after attempt ${attempt}`);
+        await sleep(attempt * 5000);
+      }
+    }
+  }
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
   const apply = async (t) => {
@@ -555,7 +614,13 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         return r.stdout;
       };
       const { unsafe } = migrationPlan(git, arg, "HEAD");
-      if (unsafe.length) console.log("::notice::Scheduled deploy needs approval for migrations: " + unsafe.join(", "));
+      if (unsafe.length) {
+        const message = "Scheduled deploy needs approval for migrations: " + unsafe.join(", ");
+        if (process.argv[4] === "--strict") {
+          throw new GateError(message + ". Use additive SQL or split out the migration for separate deployment approval.");
+        }
+        console.log("::notice::" + message);
+      }
       return "migration notice checked";
     },
     // Runs again in the deploy job, so a job-only rerun cannot skip the actor check.

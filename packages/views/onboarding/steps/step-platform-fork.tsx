@@ -165,6 +165,7 @@ export function StepPlatformFork({
       </StepFooter>
 
     <CliInstallDialog
+      wsId={wsId}
       workspaceSlug={wsSlug}
       open={dialog === "cli"}
       onClose={() => setDialog(null)}
@@ -282,6 +283,7 @@ function ForkAlt({
  * closes the dialog and fires the parent's `onConnect`.
  */
 function CliInstallDialog({
+  wsId,
   workspaceSlug,
   open,
   onClose,
@@ -295,6 +297,7 @@ function CliInstallDialog({
   connecting,
   cliInstructions,
 }: {
+  wsId: string;
   workspaceSlug?: string;
   open: boolean;
   onClose: () => void;
@@ -341,7 +344,7 @@ function CliInstallDialog({
                 />
               </>
             ) : (
-              <CliWaitingStatus dialogOpen={open} />
+              <CliWaitingStatus wsId={wsId} dialogOpen={open} />
             )}
           </AnimatedHeight>
         </div>
@@ -405,9 +408,9 @@ function formatElapsed(seconds: number) {
  * Elapsed-time counter only ticks while the dialog is open so reopen
  * after closing resets the staging.
  */
-function CliWaitingStatus({ dialogOpen }: { dialogOpen: boolean }) {
+function CliWaitingStatus({ wsId, dialogOpen }: { wsId: string; dialogOpen: boolean }) {
   const { t } = useT("onboarding");
-  const commands = useDaemonSetupCommands();
+  const commands = useDaemonSetupCommands(wsId);
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {

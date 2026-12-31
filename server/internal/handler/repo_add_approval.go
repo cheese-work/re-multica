@@ -11,7 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -31,10 +30,10 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	proposal, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
 	if err != nil {
-		writeError(w, http.StatusNotFound, "repository proposal not found")
+		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return
 	}
-	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "repository proposal not found")
+	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "configuration proposal not found")
 	if !ok {
 		return
 	}
@@ -58,7 +57,11 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "workspace not found")
 			return
 		}
-		if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
+		if proposal.Operation.String == workspaceSettingsOperation {
+			if _, ok := h.checkWorkspaceConfigApproval(w, r, h.Queries, nil, proposal, workspace, generation); !ok {
+				return
+			}
+		} else if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
 			writeError(w, http.StatusConflict, "repository proposal is no longer current")
 			return
 		}
@@ -78,8 +81,12 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 	h.beginPasskeyAssertion(w, r, user, configApprovalScope(proposal, sessionID, period))
 }
 
+func configApprovalGeneration() string {
+	return strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
+}
+
 func (h *Handler) authorizeConfigApproval(w http.ResponseWriter, r *http.Request) (db.Member, string, string, bool) {
-	generation := strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
+	generation := configApprovalGeneration()
 	if generation == "" {
 		http.NotFound(w, r)
 		return db.Member{}, "", "", false
@@ -99,7 +106,7 @@ func (h *Handler) configApprovalOwner(w http.ResponseWriter, r *http.Request) (d
 	if !ok {
 		return db.Member{}, "", false
 	}
-	if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
+	if !canPreviewConfigApproval(r, member) {
 		writeError(w, http.StatusForbidden, "only a workspace owner can approve this change")
 		return db.Member{}, "", false
 	}
@@ -136,11 +143,11 @@ func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Qu
 	if lockAccess {
 		if _, err := conn.Exec(ctx, `SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $2 FOR SHARE NOWAIT`,
 			p.WorkspaceID, task.OriginatorUserID); err != nil {
-			writeError(w, http.StatusConflict, "repository proposal source changed; try again")
+			writeError(w, http.StatusConflict, "configuration proposal source changed; try again")
 			return db.AgentTaskQueue{}, false
 		}
 	}
-	if p.Operation.String == workspaceRepoAddOperation && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
 		writeError(w, http.StatusNotFound, notFound)
 		return db.AgentTaskQueue{}, false
 	}
@@ -169,7 +176,7 @@ func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Qu
 				p.WorkspaceID, member.UserID, projects)
 		}
 		if err != nil {
-			writeError(w, http.StatusConflict, "repository proposal source changed; try again")
+			writeError(w, http.StatusConflict, "configuration proposal source changed; try again")
 			return db.AgentTaskQueue{}, false
 		}
 		hidden, err = projectaccess.ForMember(ctx, q, member)
@@ -190,7 +197,10 @@ func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Qu
 		}
 	case "chat_message":
 		var id pgtype.UUID
-		if task.OriginatorUserID == member.UserID &&
+		// An owner can decide a profile proposal from another person's chat.
+		// The review endpoint never returns the chat's content or locator.
+		if (task.OriginatorUserID == member.UserID ||
+			p.Operation.String == agentProfileOperation && canPreviewConfigApproval(r, member)) &&
 			conn.QueryRow(ctx, chatProposalSource, p.TaskID, p.WorkspaceID, p.SourceID).Scan(&id) == nil && id == p.SourceID {
 			return task, true
 		}

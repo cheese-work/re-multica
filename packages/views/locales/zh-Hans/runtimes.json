@@ -14,6 +14,7 @@
     "not_measured": "未测量"
   },
   "sandbox": {
+    "blocked": "需要沙箱 · 已阻止运行",
     "daemon_sandbox": "沙箱",
     "daemon_maintenance": "沙箱外 · SysAdminus",
     "unknown_recovery": "没有近期报告。请检查守护进程版本和沙箱配置。",

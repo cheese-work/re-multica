@@ -11,8 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -21,6 +24,8 @@ import (
 // outboundQueries is the slice of generated queries the Discord outbound
 // subscriber needs. *db.Queries satisfies it.
 type outboundQueries interface {
+	GetChannelUserBindingByUserID(context.Context, db.GetChannelUserBindingByUserIDParams) (db.ChannelUserBinding, error)
+	GetMemberByUserAndWorkspace(context.Context, db.GetMemberByUserAndWorkspaceParams) (db.Member, error)
 	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
 	TaskHasChannelIngestedMessages(ctx context.Context, taskID pgtype.UUID) (bool, error)
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
@@ -39,6 +44,8 @@ type outboundQueries interface {
 // protocol, and one send on completion is the whole UX the other BYO adapters
 // need. Add throttled edits if a live "typing answer" is requested.
 type Outbound struct {
+	Reviews *outboundguard.Reviews
+	guard   outboundguard.Gate
 	q       outboundQueries
 	decrypt Decrypter
 	logger  *slog.Logger
@@ -46,11 +53,11 @@ type Outbound struct {
 }
 
 // NewOutbound builds the Discord outbound subscriber.
-func NewOutbound(q outboundQueries, decrypt Decrypter, apiBase string, logger *slog.Logger) *Outbound {
+func NewOutbound(q outboundQueries, guard outboundguard.Gate, decrypt Decrypter, apiBase string, logger *slog.Logger) *Outbound {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Outbound{q: q, decrypt: decrypt, logger: logger, apiBase: apiBase}
+	return &Outbound{q: q, guard: guard, decrypt: decrypt, logger: logger, apiBase: apiBase}
 }
 
 // Register subscribes to the chat-done event on the bus.
@@ -97,6 +104,9 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	if err != nil {
 		return fmt.Errorf("load agent task: %w", err)
 	}
+	if task.ChatSessionID != sessionID {
+		return nil
+	}
 	// A web/mobile chat task can reuse a session that originated in Discord;
 	// its reply belongs only in Multica. Fail closed when the origin cannot be
 	// established.
@@ -122,17 +132,58 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		return fmt.Errorf("decode discord credentials: %w", err)
 	}
 	chatID := outboundChatID(delivery)
-	result, err := sendText(ctx, newAPIClient(o.apiBase, creds.BotToken, nil), chatID, content, delivery.ChannelMessageID.String)
-	if err != nil {
-		return fmt.Errorf("post discord reply: %w", err)
+	api := newAPIClient(o.apiBase, creds.BotToken, nil)
+	if delivery.ApprovedAt.Valid {
+		return nil
 	}
-	messageIDs := result.MessageIDs
-	if len(messageIDs) == 0 && result.MessageID != "" {
-		messageIDs = []string{result.MessageID}
+	draft := replyDraft(inst, delivery, content)
+	draft.PrivateOwner = o.privateOwner(ctx, api, inst, delivery, task.OriginatorUserID, chatID)
+	// Replaying a completion cannot clear a pending decision.
+	if delivery.ReviewID.Valid {
+		if o.Reviews == nil || o.guard.Terms == nil || o.guard.Meaning == nil || outboundguard.SameReview(delivery, draft) {
+			return nil
+		}
+		o.logger.InfoContext(ctx, "outbound held", "channel", draft.Target.Channel, "task_id", taskID, "reason", "revised")
+		return o.Reviews.Request(ctx, task, draft, outboundguard.Revised)
 	}
-	if len(messageIDs) == 0 {
-		return errors.New("post discord reply: provider returned no message id")
+	reason, err := o.guard.Dispatch(ctx, draft, func(ctx context.Context, checked outboundguard.CheckedDelivery) error {
+		return o.post(ctx, api, delivery, checked)
+	})
+	if reason != "" {
+		o.logger.InfoContext(ctx, "outbound held", "channel", draft.Target.Channel, "task_id", taskID, "reason", reason)
+		if o.Reviews != nil && o.guard.Terms != nil && o.guard.Meaning != nil {
+			return o.Reviews.Request(ctx, task, draft, reason)
+		}
 	}
+	return err
+}
+
+func replyDraft(inst db.ChannelInstallation, delivery db.ChannelTaskDelivery, content string) outboundguard.Draft {
+	return outboundguard.Draft{
+		Target: outboundguard.Target{
+			Workspace: util.UUIDToString(inst.WorkspaceID), Channel: string(TypeDiscord),
+			Installation: util.UUIDToString(inst.ID), Conversation: outboundChatID(delivery),
+			ReplyTo: delivery.ChannelMessageID.String, Thread: delivery.ChannelThreadID.String,
+		},
+		Messages: chunkMessage(content, maxMessageRunes),
+	}
+}
+
+func (o *Outbound) post(ctx context.Context, api *apiClient, delivery db.ChannelTaskDelivery, checked outboundguard.CheckedDelivery) error {
+	taskID := delivery.TaskID
+	var messageIDs []string
+	target := checked.Target()
+	replyTo := target.ReplyTo
+	for _, chunk := range checked.Messages() {
+		id, err := api.sendMessage(ctx, target.Conversation, chunk, replyTo, true)
+		if err != nil {
+			return err
+		}
+		messageIDs = append(messageIDs, id)
+		replyTo = ""
+	}
+	chatID := target.Conversation
+	o.logger.InfoContext(ctx, "outbound sent", "channel", target.Channel, "task_id", taskID)
 	rows, err := o.q.SetChatMessageChannelOutboundProvenanceByTask(ctx, db.SetChatMessageChannelOutboundProvenanceByTaskParams{
 		ChannelType:    pgtype.Text{String: string(TypeDiscord), Valid: true},
 		InstallationID: delivery.InstallationID,
@@ -160,6 +211,34 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		}
 	}
 	return nil
+}
+
+// A private-owner exception requires the linked originator to still own the
+// workspace and the actual send destination to be a Discord DM.
+func (o *Outbound) privateOwner(ctx context.Context, api *apiClient, inst db.ChannelInstallation, delivery db.ChannelTaskDelivery, originator pgtype.UUID, chatID string) bool {
+	if delivery.ChatType != string(channel.ChatTypeP2P) || chatID != delivery.ChannelChatID || !originator.Valid {
+		return false
+	}
+	// DM generations may omit the trigger sender. Always verify the current
+	// recipient against the initiating user, even when a sender was recorded.
+	info, err := api.getChannel(ctx, chatID)
+	if err != nil || info.Type != discordDM || len(info.Recipients) != 1 {
+		return false
+	}
+	recipient := info.Recipients[0].ID
+	if recipient == "" || (delivery.ChannelSenderID.Valid && delivery.ChannelSenderID.String != recipient) {
+		return false
+	}
+	binding, err := o.q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
+		InstallationID: inst.ID, ChannelUserID: recipient,
+	})
+	if err != nil || binding.WorkspaceID != inst.WorkspaceID || binding.MulticaUserID != originator {
+		return false
+	}
+	member, err := o.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		WorkspaceID: inst.WorkspaceID, UserID: originator,
+	})
+	return err == nil && capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true})
 }
 
 // outboundChatID recovers the real send target from the chat binding. The
@@ -202,4 +281,45 @@ func chatDoneContent(payload any) string {
 		}
 	}
 	return ""
+}
+
+// Review reconstructs the exact destination and reply from the server.
+func (o *Outbound) Review(ctx context.Context, ws, taskID, id pgtype.UUID, send bool) (outboundguard.Card, error) {
+	var empty outboundguard.Card
+	if o == nil || o.Reviews == nil || o.guard.Terms == nil || o.guard.Meaning == nil {
+		return empty, outboundguard.ErrReview
+	}
+	q := db.New(o.Reviews.Pool)
+	row, err := q.GetChannelTaskDelivery(ctx, taskID)
+	if err != nil || row.ChannelType != string(TypeDiscord) || row.ReviewID != id {
+		return empty, outboundguard.ErrReview
+	}
+	inst, err := q.GetChannelInstallationInWorkspace(ctx, db.GetChannelInstallationInWorkspaceParams{ID: row.InstallationID, WorkspaceID: ws, ChannelType: row.ChannelType})
+	if err != nil || inst.Status != "active" {
+		return empty, outboundguard.ErrReview
+	}
+	task, err := q.GetAgentTask(ctx, taskID)
+	if err != nil {
+		return empty, outboundguard.ErrReview
+	}
+	msg, err := q.GetChatMessageByTaskAssistant(ctx, taskID)
+	if err != nil || len(msg.ChannelOutboundMessageIds) > 0 {
+		return empty, outboundguard.ErrReview
+	}
+	draft := replyDraft(inst, row, msg.Content)
+	var post func(outboundguard.CheckedDelivery) error
+	if send {
+		post = func(checked outboundguard.CheckedDelivery) error {
+			o.logger.InfoContext(ctx, "outbound approved", "channel", row.ChannelType, "task_id", taskID)
+			creds, err := decodeCredentials(inst.Config, o.decrypt)
+			if err != nil {
+				return err
+			}
+			// The claim has committed. A disconnect must not interrupt delivery.
+			sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			return o.post(sendCtx, newAPIClient(o.apiBase, creds.BotToken, nil), row, checked)
+		}
+	}
+	return o.Reviews.Decide(ctx, task, row, id, msg, draft, post)
 }

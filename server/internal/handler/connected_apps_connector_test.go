@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -25,9 +27,14 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	linked := dbfx.Project(t, "connector project")
 	otherProject := dbfx.Project(t, "other project")
 	var down atomic.Bool
+	var rejected atomic.Bool
 	var reads atomic.Int32
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads.Add(1)
+		if rejected.Load() {
+			http.Error(w, "fixture rejection body test-read-key", http.StatusUnauthorized)
+			return
+		}
 		if down.Load() || r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -86,16 +93,41 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 		t.Fatal("a connector has no personal account")
 	}
 
-	w := httptest.NewRecorder()
-	f.h.ConnectTeamApp(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/team/connect", map[string]string{"toolkit_slug": "sub2api"}))
-	var init ComposioConnectInitResponse
-	json.Unmarshal(w.Body.Bytes(), &init)
-	redirect, err := url.Parse(init.RedirectURL)
-	if w.Code != http.StatusOK || err != nil || redirect.Path != connectedapps.RemoteCallbackPath {
-		t.Fatalf("connect: %d %s", w.Code, w.Body.String())
+	connect := func(previous string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		f.h.ConnectTeamApp(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/team/connect", map[string]string{
+			"toolkit_slug": "sub2api", "return_to": "/fixture/apps/sub2api" + previous,
+		}))
+		var init ComposioConnectInitResponse
+		json.Unmarshal(w.Body.Bytes(), &init)
+		redirect, err := url.Parse(init.RedirectURL)
+		if w.Code != http.StatusOK || err != nil || redirect.Path != connectedapps.RemoteCallbackPath {
+			t.Fatalf("connect: %d %s", w.Code, w.Body.String())
+		}
+		return f.callback(t, redirect.RawQuery)
 	}
-	if loc := f.callback(t, redirect.RawQuery); !strings.Contains(loc, "connected=sub2api") {
+	activeAccount := func() (db.RemoteAppConnection, error) {
+		return f.h.Queries.GetActiveRemoteAppConnection(ctx, db.GetActiveRemoteAppConnectionParams{
+			AppSlug: "sub2api", Scope: connectedapps.ScopeTeam, OwnerID: workspace, WorkspaceID: workspace,
+		})
+	}
+	rejected.Store(true)
+	if loc := connect("?app_connected=sub2api"); !strings.Contains(loc, "app_connect_error_reason=connector_key_rejected") ||
+		strings.Contains(loc, "app_connected=") ||
+		strings.Contains(loc, "test-read-key") || strings.Contains(loc, "fixture+rejection") {
+		t.Fatalf("rejected callback redirect = %q", loc)
+	}
+	if _, err := activeAccount(); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("rejected connect persisted an active account: %v", err)
+	}
+	rejected.Store(false)
+	if loc := connect("?app_connect_error=sub2api&app_connect_error_reason=connector_key_rejected"); !strings.Contains(loc, "app_connected=sub2api") || strings.Contains(loc, "app_connect_error") {
 		t.Fatalf("callback redirect = %q", loc)
+	}
+	row, err := activeAccount()
+	if err != nil || !row.LastReadAt.Valid {
+		t.Fatalf("successful connect did not persist the read timestamp: %v", err)
 	}
 
 	if w := f.putAgentApps(t, testUserID, []map[string]string{
@@ -167,7 +199,7 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	token = otherRun.token(t)
 	assertUnavailable("sub2api")
 	token = f.token(t)
-	w = call("sub2api", "tools/call", callArgs)
+	w := call("sub2api", "tools/call", callArgs)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"key_name":"fixture-row","requests":36789`) {
 		t.Fatalf("call from linked project: %d %s", w.Code, w.Body.String())
 	}
@@ -193,8 +225,20 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 		t.Fatalf("stored = %s, want %s", got, want)
 	}
 	// A failed read is "no data", not yesterday's number and not zero.
+	beforeFailure, err := activeAccount()
+	if err != nil || !beforeFailure.LastReadAt.Time.After(row.LastReadAt.Time) {
+		t.Fatalf("later reads did not advance the timestamp: %v", err)
+	}
 	down.Store(true)
+	if loc := connect(""); !strings.Contains(loc, "app_connect_error_reason=connector_read_failed") {
+		t.Fatalf("failed callback redirect = %q", loc)
+	}
 	f.h.ConnectedApps.CollectConnectorMetrics(ctx)
+	afterFailure, err := activeAccount()
+	if err != nil || !afterFailure.LastReadAt.Time.Equal(beforeFailure.LastReadAt.Time) ||
+		!afterFailure.ConnectedAt.Time.Equal(beforeFailure.ConnectedAt.Time) {
+		t.Fatalf("failed read changed the existing account: %v", err)
+	}
 	want = "sub2api_key_requests:9=null,sub2api_key_tokens:9=null,sub2api_quota_used_percent_7d:4=null"
 	if got := stored(); got != want {
 		t.Fatalf("after failure stored = %s, want %s", got, want)

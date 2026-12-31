@@ -20,7 +20,7 @@ import type {
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import {
   agentListOptions,
   memberListOptions,
@@ -314,11 +314,14 @@ export default function SkillsPage() {
     null;
   const isAdmin = myRole === "owner" || myRole === "admin";
 
+  const canImportHosted = useCurrentWorkspace()?.action_access?.import_hosted_skill === true;
+
   const actionsCtx: SkillActionsContext = {
     wsId,
     agents,
     currentUserId,
     isAdmin,
+    canImportHosted,
   };
 
   const allRows = useMemo<SkillRow[]>(() => {
@@ -507,13 +510,13 @@ export default function SkillsPage() {
             onToggleColumn={(key) => toggleColumn(key as SkillColumnKey)}
             sort={sort}
           />
-          <SkillCreateMenu onCreate={setCreateMethod} />
+          <SkillCreateMenu onCreate={setCreateMethod} canImportHosted={canImportHosted} />
         </>
       }
     />
   );
 
-  const createDialog = createMethod && (
+  const createDialog = createMethod && (createMethod !== "url" || canImportHosted) && (
     <CreateSkillDialog
       method={createMethod}
       onClose={() => setCreateMethod(null)}
@@ -573,7 +576,7 @@ export default function SkillsPage() {
       )}
 
       {showEmpty ? (
-        <SkillsIntro onCreate={setCreateMethod} />
+        <SkillsIntro onCreate={setCreateMethod} canImportHosted={canImportHosted} />
       ) : (
         <CollectionList
           label={scopeLabels[scope]}

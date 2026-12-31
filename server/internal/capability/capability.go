@@ -80,6 +80,7 @@ const (
 	AgentInstructionsRead Capability = "agent.instructions.read"
 	AgentSecretsReadOwn   Capability = "agent.secrets.read.own"
 	AgentSecretsReadAny   Capability = "agent.secrets.read.any"
+	SkillImportHosted     Capability = "skill.import.hosted"
 	SkillRead             Capability = "skill.read"
 	SkillManageAny        Capability = "skill.manage.any"
 	SquadCreate           Capability = "squad.create"
@@ -189,7 +190,8 @@ var definitions = map[Capability]definition{
 	AgentManageAny:        {"OA", true},
 	AgentInstructionsRead: {"OAM", true},
 	AgentSecretsReadOwn:   {"OAM", true},
-	AgentSecretsReadAny:   {"OA", true},
+	AgentSecretsReadAny:   {"O", true},
+	SkillImportHosted:     {"O", false},
 	SkillRead:             {"OAM", true},
 	SkillManageAny:        {"OA", true},
 	SquadCreate:           {"OA", false},

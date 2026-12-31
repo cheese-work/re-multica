@@ -14,6 +14,7 @@
     "not_measured": "Not measured"
   },
   "sandbox": {
+    "blocked": "Sandbox required · Runs blocked",
     "daemon_sandbox": "Sandbox",
     "daemon_maintenance": "Ngoài sandbox · SysAdminus",
     "unknown_recovery": "No current sandbox report. Check the daemon version and sandbox setup.",

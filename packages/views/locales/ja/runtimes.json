@@ -14,6 +14,7 @@
     "not_measured": "未計測"
   },
   "sandbox": {
+    "blocked": "サンドボックスが必要なため実行をブロック中",
     "daemon_sandbox": "サンドボックス",
     "daemon_maintenance": "サンドボックス外 · SysAdminus",
     "unknown_recovery": "最新の報告がありません。デーモンのバージョンとサンドボックスの設定を確認してください。",

@@ -74,7 +74,7 @@ func TestMeasureFoldersLeavesOutUnfinishedFolders(t *testing.T) {
 func TestSampleResources(t *testing.T) {
 	d := resourceTestDaemon(t, t.TempDir())
 	d.folderSizes.Store(&protocol.Resources{"folder_trash_bytes": 7})
-	s := d.sampleResources()
+	s, _ := d.sampleResources()
 	for name, v := range s {
 		if protocol.ResourceGauges[name] == "" || v < 0 {
 			t.Errorf("sample holds %q = %v", name, v)
@@ -104,7 +104,9 @@ func TestParseProc(t *testing.T) {
 		"loadavg": "1.50 1.0 0.5 2/99 7\n",
 		"meminfo": "MemTotal:       100 kB\nMemAvailable:    40 kB\nSwapTotal: 8 kB\nSwapFree: 1 kB\nHugePages_Total: 0\n",
 	}
-	parseProc(s, func(name string) string { return files[name] })
+	if total := parseProc(s, func(name string) string { return files[name] }); total != 16 {
+		t.Errorf("total CPU seconds = %v, want 16", total)
+	}
 	for name, want := range map[string]float64{
 		"host_cpu_busy_seconds_total": 7, // without idle, iowait and guest
 		"host_load1":                  1.5,
@@ -166,5 +168,18 @@ func BenchmarkSampleResources(b *testing.B) {
 	d := resourceTestDaemon(b, b.TempDir())
 	for b.Loop() {
 		d.sampleResources()
+	}
+}
+
+func TestDarwinCPUUsage(t *testing.T) {
+	first := "CPU usage: 1.5% user, 3.0% sys, 95.5% idle\n"
+	second := "CPU usage: 20.0% user, 12.0% sys, 68.0% idle\n"
+	if usage, ok := darwinCPUUsage(first + second); !ok || usage != 32 {
+		t.Fatalf("usage = %v, measured = %v", usage, ok)
+	}
+	for _, output := range []string{first, first + "CPU usage: unavailable\n"} {
+		if usage, ok := darwinCPUUsage(output); ok {
+			t.Fatalf("incomplete or invalid input reported %v", usage)
+		}
 	}
 }
