@@ -86,11 +86,12 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
-		Delayed    bool   `json:"review_ci_delayed"`
-		Notified   bool   `json:"review_ci_timeout_notified"`
-		CheckedPR  string `json:"review_ci_checked_pr"`
-		PRVersion  int64  `json:"review_ci_pr_version"`
-		ValidUntil int64  `json:"review_ci_valid_until"`
+		Delayed       bool   `json:"review_ci_delayed"`
+		Notified      bool   `json:"review_ci_timeout_notified"`
+		LoggedRedHead string `json:"review_ci_logged_red_head"`
+		CheckedPR     string `json:"review_ci_checked_pr"`
+		PRVersion     int64  `json:"review_ci_pr_version"`
+		ValidUntil    int64  `json:"review_ci_valid_until"`
 	}
 	_ = json.Unmarshal(task.Context, &input)
 	explicit := task.TriggerEvidenceKind.String == "rerun"
@@ -165,11 +166,20 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	} else if input.Notified {
 		delay = 10 * time.Minute
 	}
-	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, map[string]any{
+	fields := map[string]any{
 		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": unavailable,
-	})
+	}
+	logRed := result.requiredCIFailed && input.LoggedRedHead != pr.HeadSha
+	if logRed {
+		fields["review_ci_logged_red_head"] = pr.HeadSha
+	}
+	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, fields)
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
+	}
+	if requeued && logRed {
+		slog.Info("review CI hand-back candidate", "issue_id", uuidToString(issue.ID),
+			"task_id", uuidToString(task.ID), "pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha)
 	}
 	if requeued && pending {
 		h.wakeWhenReviewCIKnown(reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}, task.ID)
@@ -186,10 +196,11 @@ type reviewClaimLookupKey struct {
 }
 
 type reviewClaimResult struct {
-	prUpdatedAt time.Time
-	expiresAt   time.Time
-	ready       bool
-	err         error
+	prUpdatedAt      time.Time
+	expiresAt        time.Time
+	ready            bool
+	requiredCIFailed bool
+	err              error
 }
 
 type reviewClaimLookups struct {
@@ -252,10 +263,10 @@ func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewC
 
 func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr db.ListPullRequestsByIssueRow) reviewClaimResult {
 	started := time.Now()
-	_, ready, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+	_, ready, requiredCIFailed, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
 	elapsed := time.Since(started)
 	if err == nil && ctx.Err() != nil {
-		ready, err = false, ctx.Err()
+		ready, requiredCIFailed, err = false, false, ctx.Err()
 	}
 	if err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged) {
 		slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "error", err)
@@ -266,7 +277,7 @@ func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr
 	if ready {
 		ttl = reviewClaimReadyTTL
 	}
-	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl), ready: ready, err: err}
+	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl), ready: ready, requiredCIFailed: requiredCIFailed, err: err}
 }
 
 // Register only after the requeue committed, so a fast lookup cannot wake the

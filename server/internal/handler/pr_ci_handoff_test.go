@@ -346,6 +346,11 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		if got := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed")); got != before+1 {
 			t.Fatalf("delayed count changed by %v, want 1", got-before)
 		}
+		var loggedHead string
+		dbfx.QueryRow(t, "SELECT COALESCE(context->>'review_ci_logged_red_head','') FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer).Scan(&loggedHead)
+		if loggedHead != newHead {
+			t.Fatalf("red CI diagnostic recorded head %q, want %q", loggedHead, newHead)
+		}
 		var authorNotified bool
 		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE 'Review is waiting%')", issue, worker).Scan(&authorNotified)
 		if !authorNotified {
