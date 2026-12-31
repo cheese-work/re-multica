@@ -24,10 +24,12 @@ func TestClaimJobRoleDirectoryRefreshesOnResume(t *testing.T) {
 	secondUser := dbfx.User(t, "Directory Second", "directory-second@example.test")
 	first := dbfx.Member(t, testWorkspaceID, firstUser, "member")
 	second := dbfx.Member(t, testWorkspaceID, secondUser, "member")
+	backupUser := dbfx.User(t, "Directory Backup", "directory-backup@example.test")
+	backup := dbfx.Member(t, testWorkspaceID, backupUser, "member")
 
-	save := func(holder string) {
+	save := func(holders ...string) {
 		t.Helper()
-		req := newRequest(http.MethodPut, "/roles/release", map[string]any{"name": "Release QA", "holder_ids": []string{holder}})
+		req := newRequest(http.MethodPut, "/roles/release", map[string]any{"name": "Release QA", "holder_ids": holders, "backup_id": backup})
 		req = withURLParam(req, "roleKey", "release")
 		req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{WorkspaceID: workspaceID}))
 		testutil.Call(t, testHandler.PutJobRole, req).Want(http.StatusOK)
@@ -53,14 +55,17 @@ func TestClaimJobRoleDirectoryRefreshesOnResume(t *testing.T) {
 			started_at = now() - interval '1 second', completed_at = now() WHERE id = $1`, id, session)
 	}
 
-	save(first)
+	save(first, second)
 	provider.Set(featureflags.JobRoleDirectory, featureflag.Rule{Default: true})
 	firstTask := createDispatchedClaimFixtureTask(t, ctx, agentID, runtimeID, issueID, "120 seconds", false)
 	initial := claim(firstTask)
-	if !strings.Contains(initial.WorkspaceContext, `"Release QA" (release)`) ||
-		!strings.Contains(initial.WorkspaceContext, `"Directory First"`) ||
+	const expected = `- "Release QA" (release)
+  - "Directory First"
+  - "Directory Second"
+  - "Directory Backup" (backup)`
+	if !strings.Contains(initial.WorkspaceContext, expected) ||
 		strings.Contains(initial.WorkspaceContext, "directory-first@example.test") ||
-		strings.Contains(initial.WorkspaceContext, first) {
+		strings.Contains(initial.WorkspaceContext, first) || strings.Contains(initial.WorkspaceContext, backup) {
 		t.Fatalf("unexpected initial role context: %q", initial.WorkspaceContext)
 	}
 	const session = "job-role-directory-prior-session"
@@ -69,7 +74,7 @@ func TestClaimJobRoleDirectoryRefreshesOnResume(t *testing.T) {
 
 	resumeTask, _ := createCommentTriggeredClaimTask(t, ctx, agentID, runtimeID, issueID, nil)
 	resumed := claim(resumeTask)
-	if resumed.PriorSessionID != session || !strings.Contains(resumed.WorkspaceContext, `"Directory Second"`) ||
+	if resumed.PriorSessionID != session || !strings.Contains(resumed.WorkspaceContext, "\n  - \"Directory Second\"\n  - \"Directory Backup\" (backup)") ||
 		strings.Contains(resumed.WorkspaceContext, "Directory First") {
 		t.Fatalf("resume = %q with role context %q", resumed.PriorSessionID, resumed.WorkspaceContext)
 	}

@@ -79,6 +79,9 @@ func TestJobRoleDirectoryThroughRouter(t *testing.T) {
 	}
 	wantJobRoleStatus(t, memberWrite, http.StatusForbidden)
 	for _, invalid := range []map[string]any{
+		{"name": "Missing holders"},
+		{"name": "Misspelled holders", "holders_ids": []string{first}},
+		{"name": "Null holders", "holder_ids": nil},
 		{"name": "Invalid guest", "holder_ids": []string{guest}},
 		{"name": "Invalid non-member", "holder_ids": []string{agentID}},
 		{"name": "Invalid duplicate", "holder_ids": []string{first}, "backup_id": first},
@@ -122,6 +125,7 @@ func TestJobRoleDirectoryThroughRouter(t *testing.T) {
 	for _, action := range []string{"ask", "notify", "handover"} {
 		expectResolution(action, "owner", testUserID)
 	}
+	wantJobRoleStatus(t, authRequest(t, http.MethodPut, rolePath, map[string]any{"name": "Release approver", "holder_ids": []string{}}), http.StatusOK)
 	wantJobRoleStatus(t, authRequest(t, http.MethodGet, rolePath+"?action=approve", nil), http.StatusConflict)
 	wantJobRoleStatus(t, authRequest(t, http.MethodGet, listPath+"/unknown?action=ask", nil), http.StatusNotFound)
 }

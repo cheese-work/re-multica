@@ -90,6 +90,10 @@ func (h *Handler) PutJobRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a valid job role key and name are required")
 		return
 	}
+	if req.HolderIDs == nil {
+		writeError(w, http.StatusBadRequest, "holder_ids must be an array")
+		return
+	}
 	if req.BackupID.Valid {
 		req.HolderIDs = append(req.HolderIDs, req.BackupID)
 	}
@@ -145,8 +149,16 @@ func (h *Handler) jobRoleContext(ctx context.Context, workspaceID pgtype.UUID) s
 		fmt.Fprintf(&directory, "\n- %q (%s)", role.Name, role.Key)
 		var holders []jobRoleHolder
 		if json.Unmarshal(role.Holders, &holders) == nil {
-			for _, holder := range holders {
+			backupIndex := -1
+			for i, holder := range holders {
+				if holder.Backup {
+					backupIndex = i
+					continue
+				}
 				fmt.Fprintf(&directory, "\n  - %q", holder.Name)
+			}
+			if backupIndex >= 0 {
+				fmt.Fprintf(&directory, "\n  - %q (backup)", holders[backupIndex].Name)
 			}
 		}
 	}
