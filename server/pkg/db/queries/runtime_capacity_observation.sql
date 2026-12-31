@@ -59,7 +59,8 @@ SELECT id FROM agent_task_queue WHERE id = $1 AND status = 'queued' FOR NO KEY U
 -- name: MoveCapacitySpillTask :one
 UPDATE agent_task_queue
 SET runtime_id = @target_runtime_id, capacity_spill_from_runtime_id = runtime_id,
-    capacity_spilled_at = statement_timestamp()
+    capacity_spilled_at = statement_timestamp(),
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('capacity_spill_reason', @spill_reason::text)
 WHERE id = @task_id AND status = 'queued' AND runtime_id = @source_runtime_id
   AND capacity_spilled_at IS NULL
   AND lock_task_owner_rows(agent_id, issue_id, @target_runtime_id)

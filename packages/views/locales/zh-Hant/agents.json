@@ -1191,6 +1191,8 @@
     "unrecorded_other": "無使用紀錄 {{count}} 項"
   },
   "run_timeline": {
+    "spill_disk": "{{from}} 磁碟空間不足，執行已移至 {{to}}。",
+    "spill_memory": "{{from}} 記憶體不足，執行已移至 {{to}}。",
     "capacity_spill": "{{from}} 已滿，執行已移至 {{to}}。",
     "link": "檢視時間軸",
     "open_issue": "開啟 {{issue}}",
