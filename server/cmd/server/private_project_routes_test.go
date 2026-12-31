@@ -199,6 +199,16 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 		return fmt.Sprintf(`{"label_id":%q}`, f.shared.labelID)
 	}},
 	"PUT /api/issues/{id}/metadata/{key}": {body: func(*privateRouteFixture, string) string { return `{"value":"probe"}` }},
+	"POST /api/comments/{commentId}/code-block-verifications": {
+		body: func(*privateRouteFixture, string) string { return `{"block_index":0}` },
+		params: map[string]privateRouteResolver{
+			"comments/{commentId}": func(f *privateRouteFixture, _ string) string {
+				return f.once("shellComment", func() string {
+					return f.fx.Comment(f.t, f.issue(), "```bash\npwd\n```")
+				})
+			},
+		},
+	},
 	"POST /api/comments/{commentId}/sub-issues": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"mode":"manual","capture_token":%q,"issue":{"title":"Probe sub-issue"}}`, f.captureToken())
 	}},
@@ -611,6 +621,10 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
 	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set("comment_code_verification", featureflag.Rule{
+		AllowBy: "workspace_id",
+		Allow:   []string{fx.WorkspaceID},
+	})
 	flagProvider.Set(featureflags.MulticaV1, featureflag.Rule{
 		Default: false,
 		AllowBy: "workspace_id",
