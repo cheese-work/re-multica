@@ -742,7 +742,8 @@ func TestUpdateAgent_RuntimeBindingMatchesAgentOwner(t *testing.T) {
 		{"admin private runtime on foreign agent", "admin", false, "private", http.StatusForbidden},
 		{"workspace owner private runtime on foreign agent", "owner", false, "private", http.StatusForbidden},
 		{"agent owner private runtime", "member", true, "private", http.StatusOK},
-		{"admin public runtime on foreign agent", "admin", false, "public", http.StatusOK},
+		{"admin public runtime on foreign agent", "admin", false, "public", http.StatusForbidden},
+		{"workspace owner public runtime on foreign agent", "owner", false, "public", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agentOwnerID := dbfx.User(t, "Agent binding owner", "binding-owner@multica.test")

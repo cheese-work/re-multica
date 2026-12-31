@@ -2009,7 +2009,7 @@
       "open_any": "可查看任何智慧體的密鑰",
       "open_own": "只能查看自己擁有的智慧體的密鑰",
       "open_none": "無法查看智慧體的密鑰",
-      "edit_any": "可編輯任何智慧體",
+      "edit_any": "可管理任何智慧體的資料與生命週期",
       "edit_restricted": "無法編輯他人的智慧體",
       "manage_members": "可管理成員",
       "no_manage_members": "無法管理成員",

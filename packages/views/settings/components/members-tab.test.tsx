@@ -270,7 +270,7 @@ describe("MembersTab", () => {
     expect(admin).toHaveTextContent(adminSecrets);
     const member = within(dialog).getByRole("radio", { name: /^Member/ }).closest("label");
     expect(member).toHaveTextContent("Can open secrets only on their own agents");
-    expect(admin).toHaveTextContent("Can edit any agent");
+    expect(admin).toHaveTextContent("Can manage any agent’s profile and lifecycle");
     expect(admin).toHaveTextContent("Can manage members");
     expect(admin).toHaveTextContent("Can delete any project");
   });
