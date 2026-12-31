@@ -1,3 +1,4 @@
+-- old-version-safe: adds isolated notice state tables and a read-only function unused by previous servers.
 CREATE TABLE stuck_work_digest (
     workspace_id uuid NOT NULL REFERENCES workspace(id) ON DELETE CASCADE,
     recipient_id uuid NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
