@@ -1,7 +1,6 @@
-"""Summarize retained question cards in the authenticated recipient's inbox."""
+"""Summarize session answers on issues discoverable in the authenticated owner's inbox."""
 
 import argparse
-from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -19,26 +18,26 @@ def cli(*args):
 
 
 def summarize(member, since, zone):
-    by_issue = defaultdict(set)
+    issues = set()
+    # Archived inbox rows represent whole issues, and an active row can
+    # hide an issue from the archive. Use both views only to find issues.
     for flags in ([], ["--archived"]):
-        for item in cli("inbox", "list", "--type", "agent_question",
-                        "--since", since.isoformat(), *flags):
-            if item.get("comment_id"):
-                by_issue[item["issue_id"]].add(item["comment_id"])
+        for item in cli("inbox", "list", "--since", since.isoformat(), *flags):
+            if item.get("issue_id"):
+                issues.add(item["issue_id"])
 
     measured = []
-    cards = sum(map(len, by_issue.values()))
+    cards = 0
     missing = 0
-    for issue, ids in by_issue.items():
+    for issue in sorted(issues):
         comments = {
             c["id"]: c for c in cli("issue", "comment", "list", issue,
                                     "--since", since.isoformat())
         }
-        for card_id in ids:
-            card = comments.get(card_id)
-            if not card:
-                missing += 1
+        for card in comments.values():
+            if not card.get("question"):
                 continue
+            cards += 1
             answer_id = card.get("question_answer_comment_id")
             if not answer_id:
                 continue
@@ -57,8 +56,9 @@ def summarize(member, since, zone):
 
     delays = [(answered - asked).total_seconds() for asked, answered, *_ in measured]
     return {
-        "inbox_cards": cards,
-        "missing_comment_or_answer": missing,
+        "inbox_issues": len(issues),
+        "question_comments": cards,
+        "missing_answer_comments": missing,
         "sample_size": len(measured),
         "distinct_ask_days": len({asked.date() for asked, *_ in measured}),
         "median_answer_seconds": statistics.median(delays) if delays else None,
