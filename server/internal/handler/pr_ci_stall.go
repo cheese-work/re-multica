@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 
@@ -34,12 +35,14 @@ const draftCIStallSource = `
 			AND (w.max_fires IS NULL OR w.fire_count < w.max_fires)
 			AND w.condition @> '{"type":"pull_request","event":"checks_finished"}')
 		AND NOT EXISTS (SELECT 1 FROM agent_task_queue marked WHERE marked.issue_id=i.id
-			AND marked.context->'draft_ci_stall_heads' ? $3)
+			AND (marked.handoff_note=$5 OR (NOT $4::boolean AND marked.context->'draft_ci_stall_heads' ? $3)))
 	ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1`
 
 func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, pr db.GithubPullRequest) error {
+	active := os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
+	note := reviewCITimeoutNote(pr.PrNumber, pr.HeadSha)
 	var source pgtype.UUID
-	err := h.DB.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha).Scan(&source)
+	err := h.DB.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha, active, note).Scan(&source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -50,6 +53,24 @@ func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, 
 	if err != nil || !red || live.Lifecycle.State != "draft" || live.Labels == nil ||
 		slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool { return strings.EqualFold(label.Name, "hold") }) {
 		return err
+	}
+	if active {
+		issue, err := h.Queries.GetIssue(ctx, issueID)
+		if err != nil {
+			return err
+		}
+		author, err := h.Queries.GetAgentTask(ctx, source)
+		if err != nil {
+			return err
+		}
+		return h.queuePRStallFollowup(ctx, issue, pr, author.AgentID, note, func(conn dbExecutor) (bool, error) {
+			var currentSource pgtype.UUID
+			err := conn.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha, true, note).Scan(&currentSource)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, nil
+			}
+			return currentSource == source, err
+		})
 	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
@@ -62,7 +83,7 @@ func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, 
 	tag, err := tx.Exec(ctx, `UPDATE agent_task_queue
 		SET context=COALESCE(context, '{}'::jsonb) || jsonb_build_object('draft_ci_stall_heads',
 			COALESCE(context->'draft_ci_stall_heads','{}'::jsonb) || jsonb_build_object($3::text,true))
-		WHERE id=(`+draftCIStallSource+`)`, issueID, pr.ID, pr.HeadSha)
+		WHERE id=(`+draftCIStallSource+`)`, issueID, pr.ID, pr.HeadSha, false, note)
 	if err != nil {
 		return err
 	}

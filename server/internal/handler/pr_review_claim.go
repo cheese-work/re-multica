@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -143,8 +145,16 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	ready, err := result.ready, result.err
 	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
-	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
-		input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
+	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified {
+		if result.requiredCIFailed && result.earlyHandbackAllowed && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled" {
+			var handbackErr error
+			input.Notified, handbackErr = h.returnRedReviewToAuthor(ctx, issue, pr, *task)
+			if handbackErr != nil {
+				return h.rejectClaimSourceLoad(ctx, task, handbackErr, "red CI hand-back", uuidToString(issue.ID))
+			}
+		} else if time.Since(task.CreatedAt.Time) >= reviewCIWait {
+			input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
+		}
 	}
 	if ready {
 		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task, time.Now().Add(reviewClaimResultTTL))
@@ -196,11 +206,12 @@ type reviewClaimLookupKey struct {
 }
 
 type reviewClaimResult struct {
-	prUpdatedAt      time.Time
-	expiresAt        time.Time
-	ready            bool
-	requiredCIFailed bool
-	err              error
+	prUpdatedAt          time.Time
+	expiresAt            time.Time
+	ready                bool
+	requiredCIFailed     bool
+	earlyHandbackAllowed bool
+	err                  error
 }
 
 type reviewClaimLookups struct {
@@ -263,7 +274,7 @@ func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewC
 
 func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr db.ListPullRequestsByIssueRow) reviewClaimResult {
 	started := time.Now()
-	_, ready, requiredCIFailed, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+	live, ready, requiredCIFailed, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
 	elapsed := time.Since(started)
 	if err == nil && ctx.Err() != nil {
 		ready, requiredCIFailed, err = false, false, ctx.Err()
@@ -277,7 +288,11 @@ func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr
 	if ready {
 		ttl = reviewClaimReadyTTL
 	}
-	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl), ready: ready, requiredCIFailed: requiredCIFailed, err: err}
+	allowed := live != nil && live.Labels != nil && !slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
+		return strings.EqualFold(label.Name, "hold")
+	})
+	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl),
+		ready: ready, requiredCIFailed: requiredCIFailed, earlyHandbackAllowed: allowed, err: err}
 }
 
 // Register only after the requeue committed, so a fast lookup cannot wake the

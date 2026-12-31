@@ -336,8 +336,15 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		state.Store(red)
 		refresh(newHead)
 		updateIssueForTest(t, issue, map[string]any{"status": review}).Want(http.StatusOK)
-		dbfx.Task(t, worker, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "workflow_step": "in_progress", "started_at": time.Now()})
-		dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		const authorBranch = "agent/rc-1469"
+		dbfx.Task(t, worker, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed",
+			"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": authorBranch})
+		if terminal == "fresh" {
+			t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+			dbfx.Exec(t, "UPDATE github_pull_request SET branch=$2 WHERE id=$1", pr.ID, authorBranch)
+		} else {
+			dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		}
 		waitForClaimCI(t, issue)
 		before := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed"))
 		if task, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); task != "" {
@@ -354,7 +361,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		var authorNotified bool
 		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE 'Review is waiting%')", issue, worker).Scan(&authorNotified)
 		if !authorNotified {
-			t.Fatal("the build agent did not get the CI timeout")
+			t.Fatal("the author agent did not get the CI hand-back")
 		}
 		state.Store(clean)
 		refresh(newHead)

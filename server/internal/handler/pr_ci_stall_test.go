@@ -42,7 +42,7 @@ func TestDraftCIStallSource(t *testing.T) {
 	check := func(want bool) {
 		t.Helper()
 		var got pgtype.UUID
-		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head).Scan(&got)
+		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head, false, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&got)
 		if want && (err != nil || got != task) {
 			t.Fatalf("source = %v, %v, want %v", got, err, task)
 		}
@@ -89,5 +89,17 @@ func TestDraftCIStallSource(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(false)
+	}
+	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+	for range 2 {
+		if err := testHandler.observeDraftCIStall(ctx, parseUUID(issue), pr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dispatches int
+	dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note=$3",
+		issue, worker, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&dispatches)
+	if dispatches != 1 {
+		t.Fatalf("red draft started %d follow-ups, want 1", dispatches)
 	}
 }

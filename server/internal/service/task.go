@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -4976,9 +4977,15 @@ func (s *TaskService) RequeueUnstartedClaim(ctx context.Context, task db.AgentTa
 	var diagnostic struct {
 		Counts map[string]int `json:"claim_requeue_counts"`
 	}
-	if json.Unmarshal(requeued.Context, &diagnostic) == nil && diagnostic.Counts[reason] == 11 {
-		slog.Warn("claim requeue Inbox candidate", "task_id", util.UUIDToString(requeued.ID),
-			"issue_id", util.UUIDToString(requeued.IssueID), "reason", reason, "requeues", 11)
+	if json.Unmarshal(requeued.Context, &diagnostic) == nil {
+		count := diagnostic.Counts[reason]
+		if count == 11 {
+			slog.Warn("claim requeue Inbox candidate", "task_id", util.UUIDToString(requeued.ID),
+				"issue_id", util.UUIDToString(requeued.IssueID), "reason", reason, "requeues", count)
+		}
+		if count >= 11 && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled" {
+			s.noticeRepeatedClaimRequeue(ctx, requeued, reason)
+		}
 	}
 	slog.Info("task returned to the queue", "reason", reason,
 		"task_id", util.UUIDToString(requeued.ID),

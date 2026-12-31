@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -71,4 +72,21 @@ func (s *TaskService) noticeRuntimeManagers(ctx context.Context, workspaceID, is
 		pending.Flush(s.Bus)
 	}
 	return err
+}
+
+// Keep the notification workspace-scoped. The claim may belong to a private
+// issue, so do not attach it or expose the task identifier in its visible text.
+func (s *TaskService) noticeRepeatedClaimRequeue(ctx context.Context, task db.AgentTaskQueue, reason string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	agent, err := s.Queries.GetAgent(ctx, task.AgentID)
+	if err == nil {
+		err = s.noticeRuntimeManagers(ctx, agent.WorkspaceID, pgtype.UUID{}, "task_failed",
+			"claim_requeue", util.UUIDToString(task.ID)+"/"+reason,
+			"An agent run keeps returning to the queue",
+			fmt.Sprintf("A run was requeued more than ten times for %s. Check the agent queue and runtime logs.", reason))
+	}
+	if err != nil {
+		slog.Warn("claim requeue Inbox notice failed", "task_id", util.UUIDToString(task.ID), "err", err)
+	}
 }

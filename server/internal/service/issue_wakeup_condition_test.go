@@ -1105,3 +1105,34 @@ func TestWakeupConditionVCSChecksKeyedByPullRequest(t *testing.T) {
 		}
 	})
 }
+
+func TestWakeupConditionProviderRoute(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ctx := t.Context()
+	t.Setenv("MULTICA_FLOW_RECOVERY", "")
+	target, err := f.q.GetAgent(ctx, parseTestUUID(t, agent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Exec(t, "UPDATE agent_runtime SET provider='claude-code', status='online' WHERE id=$1", target.RuntimeID)
+	f.Exec(t, `UPDATE workspace SET settings=jsonb_build_object('provider_limits', jsonb_build_object(
+		'enabled',true,'claude-code',jsonb_build_object('mode','stop','until',now()+interval '1 day','reason','provider pause')))
+		WHERE id=$1`, f.WorkspaceID)
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Resume when the route opens",
+		Condition: condition(t, map[string]any{"type": "provider_route"})})
+	if got := wakeTick(t, f, s, w.ID); got.ConditionState != "" {
+		t.Fatalf("stopped route matched: %q", got.ConditionState)
+	}
+	// The earlier pause is still active. The target now has a different route.
+	alternate := f.Runtime(t, "codex route", testutil.Cols{"owner_id": f.UserID, "provider": "codex", "status": "online"})
+	f.Exec(t, "UPDATE agent SET runtime_id=$2 WHERE id=$1", target.ID, alternate)
+	if got := wakeTick(t, f, s, w.ID); !strings.HasPrefix(got.ConditionState, "observed:provider-route:") || wakeRuns(t, f, w.ID) != 0 {
+		t.Fatalf("default rollout must only record the open route: %q", got.ConditionState)
+	}
+	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+	wakeTick(t, f, s, w.ID)
+	wakeTick(t, f, s, w.ID)
+	if n := wakeRuns(t, f, w.ID); n != 1 {
+		t.Fatalf("open route started %d runs, want one", n)
+	}
+}
