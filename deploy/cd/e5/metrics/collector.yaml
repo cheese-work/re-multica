@@ -78,7 +78,13 @@ service:
     logs:
       level: error
     metrics:
-      level: none
+      level: basic
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: 18888
   pipelines:
     metrics:
       receivers: [prometheus]
