@@ -765,6 +765,7 @@ func init() {
 	issueCreateCmd.Flags().StringArray("property", nil, `Set a custom property atomically with creation as "Name=Value" (repeatable, one distinct property per flag). Multi-value properties use comma-separated values; multi_text/multi_url also accept JSON arrays (required for commas in entries or values starting with "["). Property and option/member names are case-insensitive; UUIDs are accepted. Filter-only __none__, >=, <=, and != forms are rejected.`)
 
 	// issue update
+	issueUpdateCmd.Flags().String("cancel-runs", "", "When cancelling an issue with active runs: stop or keep")
 	issueUpdateCmd.Flags().String("title", "", "New title")
 	issueUpdateCmd.Flags().String("description", "", "New description (preserves literal text. Use --description-stdin or --description-file for multi-line input)")
 	issueUpdateCmd.Flags().Bool("description-stdin", false, "Read new description from stdin (preserves multi-line content verbatim)")
@@ -799,6 +800,7 @@ func init() {
 	issueEditDescriptionCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue status
+	issueStatusCmd.Flags().String("cancel-runs", "", "When cancelling an issue with active runs: stop or keep")
 	issueStatusCmd.Flags().Bool("no-start", false, "Change status without starting an agent run")
 	issueStatusCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID); the status must be cancelled")
 	issueStatusCmd.Flags().String("decision-kind", "", "Kind of a move into a decision status: gate1_design, gate2_preview or risk (required there when the workspace transition evidence gate is on)")
@@ -2256,6 +2258,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{}
+	if action, _ := cmd.Flags().GetString("cancel-runs"); action != "" {
+		body["cancel_runs"] = action
+	}
 	if cmd.Flags().Changed("title") {
 		v, _ := cmd.Flags().GetString("title")
 		body["title"] = v
@@ -2646,6 +2651,9 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{"status": status}
+	if action, _ := cmd.Flags().GetString("cancel-runs"); action != "" {
+		body["cancel_runs"] = action
+	}
 	if duplicateOf != "" {
 		original, err := resolveIssueRef(ctx, client, duplicateOf)
 		if err != nil {

@@ -14,6 +14,7 @@ import (
 type Reason string
 
 const (
+	Revised            Reason = "revised"
 	InvalidDraft       Reason = "invalid_draft"
 	UnsupportedPayload Reason = "unsupported_payload"
 	Unavailable        Reason = "check_unavailable"
