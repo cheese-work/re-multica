@@ -1267,6 +1267,8 @@
     "ready": "就緒",
     "blocked": {
       "cache_held": "因提示快取失效而暫停",
+      "provider_saver": "供應商處於節省模式",
+      "provider_stop": "供應商已停用",
       "provider_held": "提供者已暫停",
       "offline": "離線",
       "paused": "已暫停",
@@ -1283,6 +1285,8 @@
     "last_move_logged": "本應從 {{from}} 移到 {{to}}。",
     "reason": {
       "cache_held": "{{from}} 的提示快取已失效。",
+      "provider_saver": "{{from}} · 供應商處於節省模式",
+      "provider_stop": "{{from}} · 供應商已停用",
       "provider_held": "{{from}} 的守護程序已暫停該提供者。",
       "offline": "{{from}} 當時離線。",
       "paused": "{{from}} 當時已暫停。",
