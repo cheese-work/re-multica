@@ -27,6 +27,10 @@ on:
         description: Full commit SHA on main that cd-qualification.yml qualified.
         required: true
         type: string
+      metrics_region:
+        description: Store the PostHog project token only (us or eu). Use dry_run=false.
+        type: string
+        required: false
       dry_run:
         description: Check gates, record and E5 state and print the plan without changing E5.
         type: boolean
@@ -60,8 +64,42 @@ env:
   SCHEDULE: ${{ vars.CD_SCHEDULE }}
 
 jobs:
+  provision-metrics-secret:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && inputs.metrics_region != '' && !inputs.dry_run && !inputs.adopt }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    environment:
+      name: e5-production
+      deployment: false
+    permissions:
+      contents: read
+    timeout-minutes: 3
+    steps:
+      - name: Require an E5 owner and the exact dispatch revision
+        env:
+          APPROVED_REVISION: ${{ inputs.workflow_sha }}
+          REGION: ${{ inputs.metrics_region }}
+        run: |
+          set -euo pipefail
+          [[ $APPROVED_REVISION == "$GITHUB_SHA" && $APPROVED_REVISION =~ ^[a-f0-9]{40}$ ]]
+          [[ $REGION == us || $REGION == eu ]]
+          owners=",${DEPLOY_OWNERS//[[:space:]]/},"
+          [[ $owners == *",$GITHUB_ACTOR,"* && $owners == *",$GITHUB_TRIGGERING_ACTOR,"* ]]
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - name: Send the E5 project token to Podman over stdin
+        env:
+          POSTHOG_TOKEN: ${{ secrets.E5_POSTHOG_PROJECT_TOKEN }}
+          REGION: ${{ inputs.metrics_region }}
+        run: |
+          set +x
+          set -euo pipefail
+          token=$POSTHOG_TOKEN
+          unset POSTHOG_TOKEN
+          printf '%s' "$token" | bash deploy/cd/e5/metrics/provision.sh "$REGION"
+
   authorize:
-    if: ${{ vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
+    if: ${{ inputs.metrics_region == '' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

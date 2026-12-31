@@ -1,0 +1,9 @@
+[Unit]
+Description=Reattach the Multica v2 PostHog collector and report export freshness
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash %h/.local/share/multica-v2-posthog-metrics/reconcile.sh
+StateDirectory=multica-v2-posthog-metrics
+StateDirectoryMode=0700
+TimeoutStartSec=25s
