@@ -547,6 +547,9 @@ cleared_wakeups AS (
 target_comments AS MATERIALIZED (
     SELECT comment.id FROM comment WHERE comment.issue_id IN (SELECT target.id FROM target)
 ),
+deleted_comment_verifications AS (
+    DELETE FROM comment_code_verification WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+),
 deleted_comment_reactions AS (
     DELETE FROM comment_reaction WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
 ),

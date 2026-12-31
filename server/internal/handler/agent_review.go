@@ -69,7 +69,7 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "body requires head_sha, base_sha and labels; optional same_lab_clean_session_reason")
 		return
 	}
-	if req.CleanSessionReason != "" && (!h.agentReviewSessionIsFresh(ctx, task, uuidToString(issue.WorkspaceID)) || !task.StartedAt.Valid || strings.TrimSpace(req.CleanSessionReason) == "" || len(req.CleanSessionReason) > 500) {
+	if req.CleanSessionReason != "" && (!agentReviewSessionIsFresh(ctx, h.Queries, task, uuidToString(issue.WorkspaceID)) || !task.StartedAt.Valid || strings.TrimSpace(req.CleanSessionReason) == "" || len(req.CleanSessionReason) > 500) {
 		writeError(w, http.StatusBadRequest, "same-lab review requires a started fresh-session run and a reason no other lab is available")
 		return
 	}
@@ -91,8 +91,8 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 
 // The daemon receipt describes the actual provider launch, including a cold retry
 // after failed resume. ForceFreshSession is only an enqueue compatibility flag.
-func (h *Handler) agentReviewSessionIsFresh(ctx context.Context, task db.AgentTaskQueue, workspaceID string) bool {
-	row, err := h.Queries.GetTaskContextReceipt(ctx, task.ID)
+func agentReviewSessionIsFresh(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, workspaceID string) bool {
+	row, err := q.GetTaskContextReceipt(ctx, task.ID)
 	if err != nil || uuidToString(row.WorkspaceID) != workspaceID {
 		return false
 	}

@@ -311,6 +311,7 @@ WITH failed AS (
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
+       COALESCE(active_provider_limit(w.settings->'provider_limits', rt.provider, $1::timestamptz)->>'mode','')::text AS limit_mode,
        p.healthy, p.health_changed_at, p.authorized_by, p.approval_id, p.updated_at,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
@@ -349,6 +350,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	Position           int32              `json:"position"`
 	Model              pgtype.Text        `json:"model"`
 	ExclusiveTags      []string           `json:"exclusive_tags"`
+	LimitMode          string             `json:"limit_mode"`
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
@@ -399,6 +401,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Position,
 			&i.Model,
 			&i.ExclusiveTags,
+			&i.LimitMode,
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,

@@ -2237,6 +2237,7 @@ WHERE id = (
                 )
             ))
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -7929,6 +7930,7 @@ JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
     LIMIT 1
 ) queued ON TRUE
@@ -7939,6 +7941,7 @@ LEFT JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND r.status = 'online'
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
@@ -8663,6 +8666,37 @@ func (q *Queries) ListPendingTasksByRuntime(ctx context.Context, runtimeID pgtyp
 			&i.CapacitySpillFromRuntimeID,
 			&i.CapacitySpilledAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProviderWaitReasons = `-- name: ListProviderWaitReasons :many
+SELECT t.id, COALESCE(provider_wait_reason(t,r),'')::text AS reason
+FROM agent_task_queue t JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE t.id = ANY($1::uuid[]) AND t.started_at IS NULL
+`
+
+type ListProviderWaitReasonsRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Reason string      `json:"reason"`
+}
+
+func (q *Queries) ListProviderWaitReasons(ctx context.Context, ids []pgtype.UUID) ([]ListProviderWaitReasonsRow, error) {
+	rows, err := q.db.Query(ctx, listProviderWaitReasons, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProviderWaitReasonsRow{}
+	for rows.Next() {
+		var i ListProviderWaitReasonsRow
+		if err := rows.Scan(&i.ID, &i.Reason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -9791,6 +9825,17 @@ func (q *Queries) LockAgentTaskStartClaim(ctx context.Context, arg LockAgentTask
 		&i.CapacitySpilledAt,
 	)
 	return i, err
+}
+
+const lockProviderPolicy = `-- name: LockProviderPolicy :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended(r.workspace_id::text || ':provider_limits', 0))
+FROM agent_runtime r WHERE r.id = $1
+`
+
+// Serialize with approved policy changes, independently of issue numbering.
+func (q *Queries) LockProviderPolicy(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockProviderPolicy, id)
+	return err
 }
 
 const lockQueuedIssueTaskForReassign = `-- name: LockQueuedIssueTaskForReassign :one
@@ -11560,6 +11605,7 @@ WITH candidates AS MATERIALIZED (
           WHERE a.id = atq.agent_id
             AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR atq.capacity_spill_from_runtime_id IS NOT NULL)
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
