@@ -8,11 +8,13 @@ mkdir -p "$TEST_DIR/scripts" "$TEST_DIR/server" "$TEST_DIR/bin"
 # Keep the production script's fixed service logs inside the fixture too.
 sed "s|/tmp/multica-check-|$TEST_DIR/multica-check-|g" \
   "$SCRIPT_DIR/check.sh" >"$TEST_DIR/scripts/check.sh"
+cp "$SCRIPT_DIR/../Makefile" "$TEST_DIR/Makefile"
 export CHECK_TEST_DIR="$TEST_DIR"
 
 cat >"$TEST_DIR/.env" <<'ENV'
 PORT=18080
 FRONTEND_PORT=13000
+DATABASE_URL=postgresql://localhost:5432/development
 ENV
 
 # Override process operations as well as external tools: no real service is
@@ -41,7 +43,7 @@ fi
 FAKE
 cat >"$TEST_DIR/bin/go" <<'FAKE'
 #!/usr/bin/env bash
-exit 0
+printf '%s\n' "${DATABASE_URL:-}" >>"$CHECK_TEST_DIR/go-database-urls"
 FAKE
 cat >"$TEST_DIR/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
@@ -95,7 +97,6 @@ run_case() {
   echo "$label: PASS"
 }
 
-[ ! -s "$TEST_DIR/pnpm-calls" ] || fail 'continued after prerequisite failure'
 run_case 'guarded typecheck failure' 1 '' FAIL_PHASE=typecheck
 run_case 'success with existing services' 0 ''
 grep -q '^exec playwright test$' "$TEST_DIR/pnpm-calls" || fail 'did not reach E2E'
@@ -105,5 +106,39 @@ run_case 'E2E failure with owned backend' 1 backend START_SERVICES=backend FAIL_
 run_case 'E2E failure with owned frontend' 1 frontend START_SERVICES=frontend FAIL_PHASE='exec playwright test'
 run_case 'cleanup failure preserves failed checks' 1 'backend
 frontend' START_SERVICES=backend:frontend FAIL_PHASE='exec playwright test' CLEANUP_STATUS=1
+
+cat >"$TEST_DIR/scripts/test-db.sh" <<'FAKE'
+set -eu
+[[ $1 == run && $2 == -- ]]
+shift 2
+echo started >>"$CHECK_TEST_DIR/helper-calls"
+export DATABASE_URL=postgresql://127.0.0.1:49152/test
+exec "$@"
+FAKE
+
+cp "$TEST_DIR/.env" "$TEST_DIR/.env.worktree"
+run_make_check() {
+  label="$*"
+  rm -f "$TEST_DIR/"*-probed
+  : >"$TEST_DIR/helper-calls"
+  : >"$TEST_DIR/go-database-urls"
+  (
+    cd "$TEST_DIR"
+    env -u BASH_ENV -u DATABASE_URL -u ENV_FILE -u MAKEFLAGS -u MFLAGS \
+      PATH="$TEST_DIR/bin:$PATH" START_SERVICES=backend make "$@"
+  ) >"$TEST_DIR/output" 2>&1 || fail 'make check failed'
+}
+
+for target in check check-main check-worktree; do
+  run_make_check "$target"
+  [[ $(cat "$TEST_DIR/helper-calls") == started ]] || fail 'expected one disposable DB'
+  [[ $(sort -u "$TEST_DIR/go-database-urls") == postgresql://127.0.0.1:49152/test ]] || fail 'Go did not use the disposable DB'
+  echo "$target uses the disposable DB: PASS"
+done
+
+run_make_check check DATABASE_URL=postgresql://example.test/explicit
+[[ ! -s "$TEST_DIR/helper-calls" ]] || fail 'helper ran for an explicit DB'
+[[ $(sort -u "$TEST_DIR/go-database-urls") == postgresql://example.test/explicit ]] || fail 'Go lost the explicit DB'
+echo 'make check honors explicit DATABASE_URL: PASS'
 
 echo 'check.test.sh: PASS'

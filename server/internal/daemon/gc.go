@@ -53,11 +53,18 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 		"managed_artifact_subpaths", execenv.ManagedReclaimableArtifactSubpaths(),
 	)
 
+	runCycle := func() {
+		d.runGC(ctx)
+		// Podman shares a store across workspaces. Its commands can block
+		// independently of workspace cleanup, including under disk pressure.
+		d.cleanFinishedPodmanTestDBs(ctx)
+	}
+
 	// Run once at startup after a short delay (let the daemon finish initializing).
 	if err := sleepWithContext(ctx, 30*time.Second); err != nil {
 		return
 	}
-	d.runGC(ctx)
+	runCycle()
 
 	ticker := time.NewTicker(d.cfg.GCInterval)
 	defer ticker.Stop()
@@ -67,7 +74,7 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.runGC(ctx)
+			runCycle()
 		}
 	}
 }
@@ -125,7 +132,6 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 			extraBytes = rc.diskShortfall
 		}
 		d.pruneTaskGoCache(ctx, extraBytes, stats)
-		d.cleanFinishedPodmanTestDBs(ctx)
 	}
 
 	root := d.cfg.WorkspacesRoot

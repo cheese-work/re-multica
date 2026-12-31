@@ -136,6 +136,9 @@ func PodmanStoreSize(parent context.Context) *int64 {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
+	if parent == nil {
+		parent = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	podman, err := exec.LookPath("podman")
