@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -88,9 +90,18 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	clean := githubState{head: head, labels: "[]", verdict: "[]", conclusion: "success", required: "build", mergeable: true, updated: time.Now().UTC().Format(time.RFC3339)}
 	var state atomic.Value
 	var reviewReads atomic.Int64
-	var slowRules atomic.Bool
+	var githubDelay atomic.Int64
 	state.Store(clean)
 	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if delay := time.Duration(githubDelay.Load()); delay > 0 {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		current := state.Load().(githubState)
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == fmt.Sprintf("/app/installations/%d/access_tokens", inst):
@@ -104,8 +115,6 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			fmt.Fprintf(w, `{"total_count":2,"check_runs":[{"id":1,"head_sha":%q,"name":"build","status":"completed","conclusion":%q},{"id":2,"head_sha":%q,"name":"no-hold","status":"completed","conclusion":"failure"}]}`, current.head, current.conclusion, current.head)
-		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && slowRules.Load():
-			<-r.Context().Done()
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && current.rulesForbidden:
 			w.WriteHeader(http.StatusForbidden)
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && current.required == "":
@@ -282,6 +291,24 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			t.Fatalf("green head did not hand off after timeout: status=%s", got)
 		}
 	})
+	waitForClaimCI := func(t *testing.T, issueID string) {
+		t.Helper()
+		// The fixture switches responses even when the stored snapshot is
+		// unchanged or a refresh is coalesced with the previous fixture.
+		dbfx.Exec(t, "UPDATE github_pull_request SET updated_at=clock_timestamp() WHERE id=$1", pr.ID)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			prs, err := testHandler.Queries.ListPullRequestsByIssue(ctx, parseUUID(issueID))
+			if err != nil || len(prs) != 1 {
+				t.Fatalf("expected one linked PR, got %d: %v", len(prs), err)
+			}
+			if _, pending := testHandler.lookupClaimReviewCI(prs[0]); !pending {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("claim CI lookup did not finish")
+	}
 	t.Run("manual transition waits", func(t *testing.T) {
 		red := clean
 		red.conclusion = "failure"
@@ -290,6 +317,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		updateIssueForTest(t, issue, map[string]any{"status": review}).Want(http.StatusOK)
 		dbfx.Task(t, worker, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "workflow_step": "in_progress", "started_at": time.Now()})
 		dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		waitForClaimCI(t, issue)
 		before := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed"))
 		if task, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); task != "" {
 			t.Fatal("manual transition dispatched a reviewer on red CI")
@@ -305,6 +333,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		state.Store(clean)
 		refresh(newHead)
 		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		waitForClaimCI(t, issue)
 		task, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
 		if task == "" {
 			t.Fatalf("green head did not release review: %s", raw)
@@ -316,10 +345,12 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		}
 		state.Store(red)
 		refresh(newHead)
+		waitForClaimCI(t, issue)
 		startReview(task, http.StatusConflict)
 		state.Store(clean)
 		refresh(newHead)
 		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE id=$1", task)
+		waitForClaimCI(t, issue)
 		reclaimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
 		if reclaimed != task {
 			t.Fatalf("expected the same review to resume: %s", raw)
@@ -353,8 +384,15 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			current := clean
 			current.head = newHead
 			state.Store(current)
-			slowRules.Store(true)
-			defer slowRules.Store(false)
+			dbfx.Exec(t, "UPDATE github_pull_request SET updated_at=clock_timestamp() WHERE id=$1", pr.ID)
+			var queuedEvents atomic.Int32
+			testHandler.Bus.Subscribe(protocol.EventTaskQueued, func(e events.Event) {
+				if e.TaskID == first {
+					queuedEvents.Add(1)
+				}
+			})
+			githubDelay.Store(int64(450 * time.Millisecond))
+			defer githubDelay.Store(0)
 			poll := func() []AgentTaskResponse {
 				t.Helper()
 				body := map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{reviewRuntime}, "max_tasks": 1, "held_task_ids": []string{}}
@@ -375,6 +413,11 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			if status != "queued" || !delayed {
 				t.Errorf("slow review status=%s delayed=%t, want queued with a future not_before", status, delayed)
 			}
+			var agentStatus string
+			dbfx.QueryRow(t, "SELECT status FROM agent WHERE id=$1", reviewer).Scan(&agentStatus)
+			if got := queuedEvents.Load(); got != 1 || agentStatus != "idle" {
+				t.Errorf("after requeue, queued events=%d agent status=%s, want one event and idle", got, agentStatus)
+			}
 			if got := poll(); len(got) != 1 || got[0].ID != next {
 				t.Fatalf("next poll did not deliver the unrelated run: %+v", got)
 			}
@@ -383,6 +426,21 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			if reply := completeTaskViaHandler(t, next, "Finished."); reply.Code != http.StatusOK {
 				t.Fatalf("complete unrelated run: HTTP %d %s", reply.Code, reply.Body)
 			}
+			deadline := time.Now().Add(16 * time.Second)
+			for time.Now().Before(deadline) {
+				if got := poll(); len(got) == 1 && got[0].ID == first {
+					req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+first+"/start", nil), "taskId", first)
+					otherBackend := *testHandler
+					otherBackend.reviewClaimLookups = &reviewClaimLookups{}
+					testutil.Call(t, otherBackend.StartTask, req).Want(http.StatusOK)
+					if reply := completeTaskViaHandler(t, first, "Reviewed."); reply.Code != http.StatusOK {
+						t.Fatalf("complete slow review: HTTP %d %s", reply.Code, reply.Body)
+					}
+					return
+				}
+				time.Sleep(250 * time.Millisecond)
+			}
+			t.Fatal("review with healthy but slow GitHub never started")
 		})
 	}
 	for _, mode := range []string{
@@ -513,11 +571,18 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", id, reviewer)
 			}
 			makeDue()
+			waitForClaimCI(t, id)
 			claimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
 			switch mode {
 			case "human mention", "human rerun", "plain OpsReview mention on red", "member comment on red",
 				"completed head then OpsReview mention", "completed head then hand-back", "completed head then reviewer wakeup",
 				"no CI", "protection forbidden", "timeout retry", "follow-up":
+				deadline := time.Now().Add(5 * time.Second)
+				for claimed == "" && time.Now().Before(deadline) {
+					time.Sleep(25 * time.Millisecond)
+					makeDue()
+					claimed, _, _, raw = claimAgentInstructionsForTest(t, reviewRuntime)
+				}
 				if claimed == "" {
 					t.Fatalf("eligible request did not start: %s", raw)
 				}
@@ -543,18 +608,34 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			}
 			state.Store(clean)
 			refresh(newHead)
-			makeDue()
-			claimed, _, _, raw = claimAgentInstructionsForTest(t, reviewRuntime)
-			if claimed == "" {
-				t.Fatalf("green head did not release review: %s", raw)
+			waitForClaimCI(t, id)
+			// A refresh can change the PR after claim and before StartTask.
+			// Replay the daemon's retry in that case.
+			deadline := time.Now().Add(5 * time.Second)
+			started := false
+			for time.Now().Before(deadline) {
+				makeDue()
+				claimed, _, _, raw = claimAgentInstructionsForTest(t, reviewRuntime)
+				if claimed != "" {
+					start := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+claimed+"/start", nil), "taskId", claimed)
+					reply := testutil.Call(t, testHandler.StartTask, start)
+					if reply.Code == http.StatusOK {
+						started = true
+						break
+					}
+					reply.Want(http.StatusConflict)
+					raw = reply.Body.String()
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if !started {
+				t.Fatalf("green head did not start review: %s", raw)
 			}
 			var admitted int
 			dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'review_ci_admitted'=$3", id, reviewer, newHead).Scan(&admitted)
 			if admitted != 1 {
 				t.Fatalf("got %d admitted reviews, want one", admitted)
 			}
-			start := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+claimed+"/start", nil), "taskId", claimed)
-			testutil.Call(t, testHandler.StartTask, start).Want(http.StatusOK)
 			if done := completeTaskViaHandler(t, claimed, "Reviewed."); done.Code != http.StatusOK {
 				t.Fatalf("complete review: HTTP %d %s", done.Code, done.Body)
 			}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,7 +22,10 @@ import (
 
 const (
 	reviewCIWait             = 30 * time.Minute
-	reviewClaimLookupTimeout = 2500 * time.Millisecond
+	reviewClaimLookupTimeout = 20 * time.Second
+	reviewClaimLookupRetry   = 5 * time.Second
+	reviewClaimResultTTL     = 30 * time.Second
+	reviewClaimLookupLimit   = 32
 )
 
 var opsReviewRequest = regexp.MustCompile(`(?i)\bOpsReview\b`)
@@ -54,7 +58,7 @@ func (h *Handler) checkPRReviewClaim(ctx context.Context, issue db.Issue, task *
 	}
 	for _, pr := range prs {
 		if pr.HeadSha == head && (pr.State == "open" || pr.State == "draft") {
-			return h.checkGitHubReviewClaim(ctx, issue, pr, task)
+			return h.checkGitHubReviewClaim(ctx, issue, pr, task, expectedHead != "")
 		}
 	}
 	return nil
@@ -77,10 +81,13 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 	return kind == "agent" && id == task.AgentID, nil
 }
 
-func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue) *claimBuildFailure {
+func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
-		Delayed  bool `json:"review_ci_delayed"`
-		Notified bool `json:"review_ci_timeout_notified"`
+		Delayed    bool   `json:"review_ci_delayed"`
+		Notified   bool   `json:"review_ci_timeout_notified"`
+		CheckedPR  string `json:"review_ci_checked_pr"`
+		PRVersion  int64  `json:"review_ci_pr_version"`
+		ValidUntil int64  `json:"review_ci_valid_until"`
 	}
 	_ = json.Unmarshal(task.Context, &input)
 	explicit := task.TriggerEvidenceKind.String == "rerun"
@@ -114,17 +121,23 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		return nil
 	}
 
-	started := time.Now()
-	ready, err := h.lookupClaimReviewCI(ctx, pr)
-	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
-	if unavailable {
-		slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "lookup_elapsed", time.Since(started), "error", err)
+	var result reviewClaimResult
+	var pending bool
+	validUntil := time.UnixMicro(input.ValidUntil)
+	if starting && input.CheckedPR == uuidToString(pr.ID) &&
+		input.PRVersion == pr.UpdatedAt.Time.UnixMicro() && time.Now().Before(validUntil) {
+		// Start may be routed to a different backend replica than claim.
+		result = reviewClaimResult{ready: true, expiresAt: validUntil}
+	} else {
+		result, pending = h.lookupClaimReviewCI(pr)
 	}
-	if !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
+	ready, err := result.ready, result.err
+	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
+	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
 		input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
 	}
 	if ready {
-		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task)
+		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task, result.expiresAt)
 		if claimErr != nil {
 			return h.rejectClaimSourceLoad(ctx, task, claimErr, "review reservation", uuidToString(issue.ID))
 		}
@@ -138,7 +151,9 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		// or releases its reservation.
 	}
 	delay := time.Minute
-	if input.Notified {
+	if pending {
+		delay = reviewClaimLookupRetry
+	} else if input.Notified {
 		delay = 10 * time.Minute
 	}
 	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, map[string]any{
@@ -153,39 +168,81 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
 }
 
-func (h *Handler) lookupClaimReviewCI(ctx context.Context, pr db.ListPullRequestsByIssueRow) (bool, error) {
-	budget := reviewClaimLookupTimeout
-	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline)
-		// Leave time to settle this claim and continue building the batch.
-		budget = min(budget, remaining-min(time.Second, remaining/2))
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	type result struct {
-		ready bool
-		err   error
-	}
-	done := make(chan result, 1)
-	refresh := h.PRRefresh
-	// The GitHub client can join a token refresh started by another caller.
-	// Keep the claim deadline even while that shared refresh finishes.
-	go func() {
-		_, ready, err := fetchLiveReviewCI(lookupCtx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
-		done <- result{ready: ready, err: err}
-	}()
-	select {
-	case res := <-done:
-		if res.err == nil && lookupCtx.Err() != nil {
-			return false, lookupCtx.Err()
-		}
-		return res.ready, res.err
-	case <-lookupCtx.Done():
-		return false, lookupCtx.Err()
-	}
+type reviewClaimLookupKey struct {
+	prID pgtype.UUID
+	head string
 }
 
-func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue) (bool, bool, error) {
+type reviewClaimResult struct {
+	prUpdatedAt time.Time
+	expiresAt   time.Time
+	ready       bool
+	err         error
+}
+
+type reviewClaimLookups struct {
+	mu      sync.Mutex
+	results map[reviewClaimLookupKey]reviewClaimResult
+	active  int
+}
+
+// A changed PR snapshot invalidates the last live result for this head so an
+// observed CI change cannot reuse a previous green result.
+func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewClaimResult, bool) {
+	lookups := h.reviewClaimLookups
+	if lookups == nil {
+		return reviewClaimResult{err: errors.New("review CI lookup is not configured")}, false
+	}
+	lookups.mu.Lock()
+	defer lookups.mu.Unlock()
+
+	now := time.Now()
+	for key, result := range lookups.results {
+		if !result.expiresAt.IsZero() && !now.Before(result.expiresAt) {
+			delete(lookups.results, key)
+		}
+	}
+	key := reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}
+	if result, ok := lookups.results[key]; ok {
+		if result.expiresAt.IsZero() {
+			return reviewClaimResult{}, true
+		}
+		if result.prUpdatedAt.Equal(pr.UpdatedAt.Time) {
+			return result, false
+		}
+	}
+	if lookups.active >= reviewClaimLookupLimit {
+		return reviewClaimResult{}, true
+	}
+	if lookups.results == nil {
+		lookups.results = make(map[reviewClaimLookupKey]reviewClaimResult)
+	}
+	lookups.results[key] = reviewClaimResult{}
+	lookups.active++
+	refresh := h.PRRefresh
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), reviewClaimLookupTimeout)
+		defer cancel()
+		started := time.Now()
+		_, ready, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+		elapsed := time.Since(started)
+		if err == nil && ctx.Err() != nil {
+			ready, err = false, ctx.Err()
+		}
+		if err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged) {
+			slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "error", err)
+		} else {
+			slog.Debug("review CI lookup finished", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "ready", ready)
+		}
+		lookups.mu.Lock()
+		lookups.active--
+		lookups.results[key] = reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(reviewClaimResultTTL), ready: ready, err: err}
+		lookups.mu.Unlock()
+	}()
+	return reviewClaimResult{}, true
+}
+
+func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, expiresAt time.Time) (bool, bool, error) {
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		return false, false, err
@@ -224,10 +281,14 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 		return false, false, nil
 	}
 	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
-		SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('head_sha',$4::text,'review_ci_admitted',$4::text)
+		SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object(
+			'head_sha',$4::text,'review_ci_admitted',$4::text,'review_ci_checked_pr',$5::uuid,
+			'review_ci_pr_version',$7::bigint,'review_ci_valid_until',$8::bigint)
 		WHERE id=$1 AND runtime_id=$2 AND dispatched_at=$3 AND status IN ('dispatched','waiting_local_directory') AND started_at IS NULL
-		AND EXISTS (SELECT 1 FROM github_pull_request WHERE id=$5 AND head_sha=$4 AND state IN ('open','draft'))
-		RETURNING context`, task.ID, task.RuntimeID, task.DispatchedAt, pr.HeadSha, pr.ID).Scan(&task.Context)
+		AND EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 < $8::bigint
+		AND EXISTS (SELECT 1 FROM github_pull_request WHERE id=$5 AND head_sha=$4 AND updated_at=$6 AND state IN ('open','draft'))
+		RETURNING context`, task.ID, task.RuntimeID, task.DispatchedAt, pr.HeadSha, pr.ID,
+		pr.UpdatedAt, pr.UpdatedAt.Time.UnixMicro(), expiresAt.UnixMicro()).Scan(&task.Context)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, nil
 	}

@@ -3361,14 +3361,18 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 		}
 		fields["claim_source_failures"] = attempt
 	}
-	_, err = tx.Exec(ctx, `UPDATE agent_task_queue
+	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
 		SET not_before=GREATEST(not_before, now()+make_interval(secs => $2::double precision)),
 		    context=COALESCE(context, '{}'::jsonb) || $3::jsonb
-		WHERE id=$1`, task.ID, delay.Seconds(), fields)
+		WHERE id=$1 RETURNING not_before, context`, task.ID, delay.Seconds(), fields).Scan(&requeued.NotBefore, &requeued.Context)
 	if err != nil {
 		return false, err
 	}
-	return true, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	h.TaskService.PublishRequeuedClaim(ctx, requeued)
+	return true, nil
 }
 
 // A transient squad read already waits for stale reclaim. Keep the original
