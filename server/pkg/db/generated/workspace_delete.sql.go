@@ -155,6 +155,7 @@ func (q *Queries) DeleteWorkspaceAdministration(ctx context.Context, workspaceID
 }
 
 const deleteWorkspaceAgents = `-- name: DeleteWorkspaceAgents :exec
+WITH deleted_queue_stalls AS (DELETE FROM agent_queue_stall WHERE workspace_id = $1)
 DELETE FROM agent WHERE agent.workspace_id = $1
 `
 

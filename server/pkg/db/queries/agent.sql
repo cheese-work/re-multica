@@ -153,7 +153,7 @@ WHERE a.id = ANY(@agent_ids::uuid[]);
 -- the index that leads with agent_id. The kind guard keeps a user agent and its
 -- rows out of this statement whatever the caller passes.
 WITH doomed AS MATERIALIZED (
-    SELECT id FROM agent WHERE id = ANY(@agent_ids::uuid[]) AND kind = 'system'
+    SELECT id, workspace_id FROM agent WHERE id = ANY(@agent_ids::uuid[]) AND kind = 'system'
 ),
 deleted_agent_skills AS (
     DELETE FROM agent_skill WHERE agent_id IN (SELECT id FROM doomed)
@@ -163,6 +163,9 @@ deleted_daemon_connections AS (
 ),
 deleted_task_tokens AS (
     DELETE FROM task_token WHERE agent_id IN (SELECT id FROM doomed)
+), deleted_queue_stalls AS (
+    DELETE FROM agent_queue_stall stall USING doomed
+    WHERE stall.workspace_id = doomed.workspace_id AND stall.agent_id = doomed.id
 )
 DELETE FROM agent WHERE id IN (SELECT id FROM doomed);
 
