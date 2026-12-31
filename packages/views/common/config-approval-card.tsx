@@ -57,7 +57,27 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
   </div>;
 }
 
+function MachinePausePreview({ data }: { data: Extract<Preview, { operation: "machine.pause.update.v1" }> }) {
+  const { t } = useT("common");
+  const { changes, reason } = data;
+  return <dl className="mt-3 space-y-2 break-words">
+    {changes.paused && <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.pause_reason)}</dt>
+      <dd className="whitespace-pre-wrap">{changes.pause_reason}</dd>
+    </div>}
+    <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.request_reason)}</dt>
+      <dd className="whitespace-pre-wrap">{reason}</dd>
+    </div>
+    <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.active_runs)}</dt>
+      <dd>{changes.active_runs}</dd>
+    </div>
+  </dl>;
+}
+
 const renderers = {
+  "machine.pause.update.v1": (data) => data.operation === "machine.pause.update.v1" && <MachinePausePreview data={data} />,
   "agent.profile.update.v1": (data) => data.operation === "agent.profile.update.v1" && <ProfilePreview data={data} />,
   "workspace.repo.add.v1": (data) => data.operation === "workspace.repo.add.v1" && <RepositoryPreview data={data} />,
 } satisfies Record<Preview["operation"], (data: Preview) => React.ReactNode>;
@@ -116,10 +136,22 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
   const pending = status === "pending" && !stale;
   const time = result?.applied_at ?? data.applied_at;
+  let title;
+  switch (data.operation) {
+    case "machine.pause.update.v1": {
+      const values = { machine: data.changes.machine_name };
+      title = data.changes.paused ? t(($) => $.config_approval.pause_machine, values) : t(($) => $.config_approval.resume_machine, values);
+      break;
+    }
+    case "workspace.repo.add.v1":
+      title = t(($) => $.config_approval.add_repo);
+      break;
+    case "agent.profile.update.v1":
+      title = t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) });
+      break;
+  }
   return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
-    <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
-      ? t(($) => $.config_approval.add_repo)
-      : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
+    <h3 className="break-words font-semibold">{title}</h3>
     {pending && renderers[data.operation](data)}
     <div className="mt-3" aria-live="polite">
       {status === "applied" && <p className="font-medium">{t(($) => $.config_approval.verified)}{time && <> · <time dateTime={time}>{new Date(time).toLocaleString()}</time></>}</p>}

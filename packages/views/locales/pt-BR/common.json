@@ -181,6 +181,11 @@
     "close": "Fechar"
   },
   "config_approval": {
+    "pause_machine": "Pausar {{machine}}",
+    "resume_machine": "Retomar {{machine}}",
+    "pause_reason": "Motivo da pausa",
+    "request_reason": "Motivo da solicitação",
+    "active_runs": "Execuções ativas",
     "sparse_paths": "Caminhos de download parcial",
     "add_repo": "Adicionar um repositório a este espaço de trabalho",
     "update_profile": "Atualizar o perfil de {{agent}}",

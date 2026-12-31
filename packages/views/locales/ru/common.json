@@ -181,6 +181,11 @@
     "close": "Закрыть"
   },
   "config_approval": {
+    "pause_machine": "Приостановить {{machine}}",
+    "resume_machine": "Возобновить работу {{machine}}",
+    "pause_reason": "Причина приостановки",
+    "request_reason": "Причина запроса",
+    "active_runs": "Активные запуски",
     "sparse_paths": "Пути для частичного получения",
     "add_repo": "Добавить репозиторий в это рабочее пространство",
     "update_profile": "Обновить профиль: {{agent}}",

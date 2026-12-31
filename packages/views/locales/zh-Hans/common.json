@@ -181,6 +181,11 @@
     "close": "关闭"
   },
   "config_approval": {
+    "pause_machine": "暂停 {{machine}}",
+    "resume_machine": "恢复 {{machine}}",
+    "pause_reason": "暂停原因",
+    "request_reason": "请求原因",
+    "active_runs": "正在运行的任务数",
     "sparse_paths": "稀疏检出路径",
     "add_repo": "向此工作区添加仓库",
     "update_profile": "更新 {{agent}} 的资料",

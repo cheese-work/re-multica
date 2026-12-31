@@ -131,17 +131,27 @@ func (h *Handler) prepareMachinePause(ctx context.Context, workspace pgtype.UUID
 	return machinePauseChange{input, name, rt.DaemonID.String, state.Running}, revision, err
 }
 
-func (h *Handler) machinePausePreviewCurrent(ctx context.Context, p db.AgentConfigProposal, task db.AgentTaskQueue) bool {
+func (h *Handler) currentMachinePausePreview(ctx context.Context, p db.AgentConfigProposal, task db.AgentTaskQueue) (*machinePauseChange, error) {
 	var change machinePauseChange
 	if json.Unmarshal(p.Changes, &change) != nil || !change.valid() {
-		return false
+		return nil, nil
 	}
 	rt, err := machinePauseTarget(ctx, h.Queries, p.WorkspaceID, task.OriginatorUserID, change.RuntimeID)
 	if err != nil || rt.DaemonID.String != change.DaemonID {
-		return false
+		return nil, nil
 	}
 	_, revision, err := machinePauseRevision(ctx, h.DB, rt, false)
-	return err == nil && revision == p.BeforeHash
+	if err != nil || revision != p.BeforeHash {
+		return nil, nil
+	}
+	state, err := h.Queries.GetMachineShutdownState(ctx, db.GetMachineShutdownStateParams{
+		WorkspaceID: rt.WorkspaceID, DaemonID: rt.DaemonID.String,
+	})
+	if err != nil {
+		return nil, err
+	}
+	change.ActiveRuns = state.Running
+	return &change, nil
 }
 
 func checkMachinePauseApproval(w http.ResponseWriter, ctx context.Context, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, task db.AgentTaskQueue, generation string, lock bool) (db.SetAgentRuntimesPausedParams, int, bool) {

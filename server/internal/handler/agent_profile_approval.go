@@ -127,6 +127,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	response := map[string]any{"id": uuidToString(p.ID), "status": status}
 	if canPreviewConfigApproval(r, member) {
+		var changes any = json.RawMessage(p.Changes)
 		if p.Operation.String == agentProfileOperation {
 			target, targetErr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: p.TargetAgentID, WorkspaceID: p.WorkspaceID})
 			profile, profileErr := readAgentProfile(target)
@@ -136,9 +137,18 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 			}
 			response["target_name"] = target.Name
 		} else if p.Operation.String == machinePauseOperation {
-			if status == "pending" && !h.machinePausePreviewCurrent(r.Context(), p, task) {
-				status = "stale"
-				response["status"] = status
+			if status == "pending" {
+				preview, err := h.currentMachinePausePreview(r.Context(), p, task)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to read the machine's active runs")
+					return
+				}
+				if preview == nil {
+					status = "stale"
+					response["status"] = status
+				} else {
+					changes = preview
+				}
 			}
 		} else if status == "pending" {
 			workspace, err := h.Queries.GetWorkspace(r.Context(), member.WorkspaceID)
@@ -157,7 +167,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
-		response["changes"] = json.RawMessage(p.Changes)
+		response["changes"] = changes
 		if p.Operation.String == machinePauseOperation {
 			response["reason"] = p.Reason
 		}

@@ -85,7 +85,12 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 		t.Fatalf("unexpected machine preview: %v", changes)
 	}
 	stale, _ := proposalChanges(t, propose("stale", true, "Stale reason", http.StatusCreated))
+	otherRun := dbfx.Task(t, f.targetID, testutil.Cols{"runtime_id": f.claudeRuntime, "status": "running"})
 	card := ownerCall(testHandler.GetConfigApproval, view.ID, nil).Want(http.StatusOK).Map()
+	if card["changes"].(map[string]any)["active_runs"] != float64(2) {
+		t.Fatalf("card should count runs started after filing: %v", card)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", otherRun)
 	if card["status"] != "pending" || card["can_decide"] != true {
 		t.Fatalf("unexpected current card: %v", card)
 	}

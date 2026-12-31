@@ -181,6 +181,11 @@
     "close": "Fermer"
   },
   "config_approval": {
+    "pause_machine": "Mettre {{machine}} en pause",
+    "resume_machine": "Réactiver {{machine}}",
+    "pause_reason": "Motif de la pause",
+    "request_reason": "Motif de la demande",
+    "active_runs": "Exécutions actives",
     "sparse_paths": "Chemins de téléchargement partiel",
     "add_repo": "Ajouter un dépôt à cet espace de travail",
     "update_profile": "Modifier le profil de {{agent}}",

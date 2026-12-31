@@ -166,3 +166,29 @@ it("shows the exact SSH clone address and links it to the GitHub repository", as
   open();
   expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", "https://github.com/example/repository");
 });
+
+it.each([true, false])("reviews and applies the machine request with paused=%s", async (paused) => {
+  const pauseReason = "  Maintenance window\nKeep this exact  ";
+  get.mockResolvedValue({
+    status: "pending", operation: "machine.pause.update.v1", can_decide: true,
+    reason: "Prepare for an update",
+    changes: { machine_name: "Test machine", active_runs: 2, paused, pause_reason: paused ? pauseReason : undefined },
+  });
+  begin.mockResolvedValue({ ceremony: "ticket", options: { challenge: "challenge" } });
+  passkey.mockResolvedValue({ id: "assertion" });
+  decide.mockResolvedValue({ status: "applied" });
+
+  open();
+  expect(await screen.findByRole("heading", { name: paused ? "Pause Test machine" : "Resume Test machine" })).toBeVisible();
+  expect(screen.getByText("Prepare for an update")).toBeVisible();
+  expect(screen.getByText("Active runs").nextElementSibling).toHaveTextContent(/^2$/);
+  if (paused) {
+    expect(screen.getByText("Pause reason").nextElementSibling?.textContent).toBe(pauseReason);
+  } else {
+    expect(screen.queryByText("Pause reason")).not.toBeInTheDocument();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByText("Applied and verified")).toBeVisible();
+  expect(passkey).toHaveBeenCalledOnce();
+  expect(decide).toHaveBeenCalledWith("workspace", "proposal", "apply", { ceremony: "ticket", credential: { id: "assertion" } });
+});

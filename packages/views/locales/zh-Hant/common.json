@@ -181,6 +181,11 @@
     "close": "關閉"
   },
   "config_approval": {
+    "pause_machine": "暫停 {{machine}}",
+    "resume_machine": "恢復 {{machine}}",
+    "pause_reason": "暫停原因",
+    "request_reason": "請求原因",
+    "active_runs": "正在執行的任務數",
     "sparse_paths": "稀疏簽出路徑",
     "add_repo": "將儲存庫新增至此工作區",
     "update_profile": "更新 {{agent}} 的個人資料",

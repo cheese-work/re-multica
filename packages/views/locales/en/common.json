@@ -181,6 +181,11 @@
     "close": "Close"
   },
   "config_approval": {
+    "pause_machine": "Pause {{machine}}",
+    "resume_machine": "Resume {{machine}}",
+    "pause_reason": "Pause reason",
+    "request_reason": "Request reason",
+    "active_runs": "Active runs",
     "sparse_paths": "Sparse paths",
     "add_repo": "Add a repository to this workspace",
     "update_profile": "Update {{agent}}’s profile",

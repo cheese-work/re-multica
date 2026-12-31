@@ -181,6 +181,11 @@
     "close": "닫기"
   },
   "config_approval": {
+    "pause_machine": "{{machine}} 일시 중지",
+    "resume_machine": "{{machine}} 재개",
+    "pause_reason": "일시 중지 이유",
+    "request_reason": "요청 이유",
+    "active_runs": "실행 중인 작업 수",
     "sparse_paths": "부분 체크아웃 경로",
     "add_repo": "이 워크스페이스에 리포지토리 추가",
     "update_profile": "{{agent}} 프로필 수정",

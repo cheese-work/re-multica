@@ -181,6 +181,11 @@
     "close": "閉じる"
   },
   "config_approval": {
+    "pause_machine": "{{machine}} を一時停止",
+    "resume_machine": "{{machine}} を再開",
+    "pause_reason": "一時停止の理由",
+    "request_reason": "リクエストの理由",
+    "active_runs": "実行中のタスク数",
     "sparse_paths": "部分チェックアウトのパス",
     "add_repo": "このワークスペースにリポジトリを追加",
     "update_profile": "{{agent}}のプロフィールを更新",
