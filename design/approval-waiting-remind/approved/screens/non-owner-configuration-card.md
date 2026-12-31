@@ -1,7 +1,5 @@
 # RC-333 · Non-owner configuration card · doc
 
-[Doop source](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=oBNEUKok-w)
-
 ## Purpose
 
 In a shared issue, tell members who can approve and let them send a reminder while the request is pending.

@@ -2,12 +2,9 @@
 
 Cheese approved Doop snapshot `UGq7ARuYjj` on 31 December 2026.
 
-- [Approved Doop prototype](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=oBNEUKok-w)
-- [Cheese's Gate 2 approval](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-333#comment-01a2ca0b-0d55-7871-9802-7b6210989522)
-- [Exact UX PASS by SysAdminus (Anthropic Sonnet)](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-333#comment-01a2c62a-1281-7ed3-90cb-f28cb437dad2)
-- [Producto's implementation handoff](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-333#comment-01a2ca0e-02f3-73ee-bcfb-f6a084f48ab0)
+RC-333 records the Gate 2 approval, exact UX review and implementation handoff.
 
-Doop reported 78 unchanged frames and zero additions, removals or changes before and after export. The manifest records 23 selected frames, their native sizes and checksums. The HTML retains Doop component references and prototype actions. Use Doop for prototype playback. The UX reviewer recorded 60 of 60 exported replay steps passed and zero scoped prototype problems across 126 interactions. Signed-in player replay was pending.
+Doop reported 78 unchanged frames and zero additions, removals or changes before and after export. The manifest records 23 selected frames, their native sizes and checksums. The HTML retains Doop component references and prototype actions. Use Doop for prototype playback. The repository exports use their CSS fallback fonts. The UX reviewer recorded 60 of 60 exported replay steps passed and zero scoped prototype problems across 126 interactions. Signed-in player replay was pending.
 
 ## Build requirements
 

@@ -10,7 +10,7 @@
       "width": 1280,
       "height": 760,
       "file": "frames/profile-waiting-desktop.html",
-      "sha256": "b4c9395affa26e8963c16af9897d6c2bd1a550cca100fdf0707e27abcfb79b5a"
+      "sha256": "a110b612cd678640a4084400d848ff21ff5aff69b87988863f1fe0873dbf06d6"
     },
     {
       "id": "19ekjd59t-",
@@ -19,7 +19,7 @@
       "width": 390,
       "height": 820,
       "file": "frames/profile-waiting-pwa.html",
-      "sha256": "4c1ef489d1101f8a8372408e998ffa58da3b08ef68a7d554e1c40035326d5eb5"
+      "sha256": "44e329bf4782f7cbcb89168424f2a441354710c8625fd6fc679bcf8fd48c9dfa"
     },
     {
       "id": "6r-2Uq2NI3",
@@ -28,7 +28,7 @@
       "width": 1280,
       "height": 680,
       "file": "frames/repository-waiting-desktop.html",
-      "sha256": "b8229f5095e438e0b7f8b8b203e955ccecfa3061a910f018e81f2ec442742fb3"
+      "sha256": "673b42734542b60ab4750ddd4cfd9beece3c05b4a07bf227c4683963f72266b2"
     },
     {
       "id": "va48uYWm2b",
@@ -37,7 +37,7 @@
       "width": 390,
       "height": 720,
       "file": "frames/repository-waiting-pwa.html",
-      "sha256": "62a6d8526931d94c73502a70605bc2457548eee7b1f0d21185a5e84092e3307b"
+      "sha256": "85dac93bf95994cd6a7518414081e19cd6ea48a0b70e3ff635307f6b53ae8ca3"
     },
     {
       "id": "zSXXG85cGM",
@@ -46,7 +46,7 @@
       "width": 1280,
       "height": 760,
       "file": "frames/profile-sent-desktop.html",
-      "sha256": "d8c15819b6596ab77e60bdac088751b2b6e0b55857a3e607d52c902f6b9eeca6"
+      "sha256": "e705b18b515d8def05113fe4a7c0097f0cf28c4d56852d52466af1ff68b9e967"
     },
     {
       "id": "rxCepQY4nM",
@@ -55,7 +55,7 @@
       "width": 390,
       "height": 820,
       "file": "frames/profile-sent-pwa.html",
-      "sha256": "e20edbd77afaacc184a004555068b5bc575cde5db4d0869016b7cbacb0fafd3d"
+      "sha256": "1c2fab787c2f11809f789ff2639bb3fddbe0e17f57f9ef0ada9f48addb7c5f20"
     },
     {
       "id": "zodOK4pyAI",
@@ -64,7 +64,7 @@
       "width": 1280,
       "height": 680,
       "file": "frames/repository-sent-desktop.html",
-      "sha256": "35ad38d6b21be63ae107d328dd6d51558f680cb446bc892de44b5a781da44329"
+      "sha256": "eb6b9262ee6a8dd9f7c483bea9ac116786494e4a60c0a38a65544d9ed6f1ca1a"
     },
     {
       "id": "SxdFpI05g2",
@@ -73,7 +73,7 @@
       "width": 390,
       "height": 720,
       "file": "frames/repository-sent-pwa.html",
-      "sha256": "316dd4965a1f9174ac4d6705451d80bd1a21c9fef1719a85e6a0138018f05e5a"
+      "sha256": "bcaf14bf2050b838718d34ae9ce02800ffb24b2fed182e92c58de5f12ba2291f"
     },
     {
       "id": "US4lQReREx",
@@ -82,7 +82,7 @@
       "width": 620,
       "height": 630,
       "file": "frames/shared-issue-routing.html",
-      "sha256": "656656f45b7ae5abc1da936c39e38e5e734dd5763660f2c6fdc47b415517a7d8"
+      "sha256": "16a9fe0e39f7f7fb4db89269d40dd1ae21894602ef53b5c5d2ca09afecb54649"
     },
     {
       "id": "K1sCe1H3Xd",
@@ -91,7 +91,7 @@
       "width": 1280,
       "height": 680,
       "file": "frames/repository-private-chat-desktop.html",
-      "sha256": "32840ddcfe3a89d14c1fa9c4864fa0122e92ff17a7535fa294b5e07a67389196"
+      "sha256": "bf6a6a46d5d8a1383a2c9e5ef8cd2822419cef2fc046f5336acc2421b78196fc"
     },
     {
       "id": "gCHyJ3g98V",
@@ -100,7 +100,7 @@
       "width": 390,
       "height": 720,
       "file": "frames/repository-private-chat-pwa.html",
-      "sha256": "32840ddcfe3a89d14c1fa9c4864fa0122e92ff17a7535fa294b5e07a67389196"
+      "sha256": "bf6a6a46d5d8a1383a2c9e5ef8cd2822419cef2fc046f5336acc2421b78196fc"
     },
     {
       "id": "N976132pMz",
@@ -109,7 +109,7 @@
       "width": 1280,
       "height": 760,
       "file": "frames/owner-inbox-desktop.html",
-      "sha256": "9a8024f007485918dae22f36b0416b889ae235b622bb74a2c8989d54269dfcc3"
+      "sha256": "132d4150f48ce469687b8e2a00a7e515ad9a280674aca0bf129e7622b71d3701"
     },
     {
       "id": "Lf9QR94AMn",
@@ -118,7 +118,7 @@
       "width": 390,
       "height": 820,
       "file": "frames/owner-inbox-pwa.html",
-      "sha256": "60513b16e4a99ca559a2f5a2f5a12ac426bd4da00c4a3b9b7ff94b1669b3ad7e"
+      "sha256": "8bae47ecca29ea523a4e66a5ca29411b514efb6739fbe48bcb8f112e2e80a730"
     },
     {
       "id": "oBNEUKok-w",
@@ -127,7 +127,7 @@
       "width": 760,
       "height": 780,
       "file": "frames/non-owner-configuration-card.html",
-      "sha256": "10a25e64df7b64179fafdea02e500ef1b91249e2e4a9fc1f016bf8aeff745f0c"
+      "sha256": "2274d803d042a31bd87a836029c12f066199e52d46137df15bfe67069ff489e4"
     },
     {
       "id": "VpPUVqzBPR",
@@ -136,7 +136,7 @@
       "width": 760,
       "height": 395,
       "file": "frames/motion.html",
-      "sha256": "9884e7973154887518eb9428aa33e9be08365c55058438752c616e7916e71764"
+      "sha256": "d80735d2c458ef37b29383facedd2b4c2d75804688561e2b72b0d875edfacc57"
     },
     {
       "id": "B3qF2a1wF8",
@@ -145,7 +145,7 @@
       "width": 620,
       "height": 395,
       "file": "frames/tokens.html",
-      "sha256": "67965a7ea0ac59752a1aa5c8af45affc7a6871a77a7cd76b1b9d3f428fbdb2c0"
+      "sha256": "ac1c3205ee13db8429b1b9790963e3d90845c726cd901fc7ba63a1ae930b66bf"
     },
     {
       "id": "6M-7IYnK88",
@@ -154,7 +154,7 @@
       "width": 390,
       "height": 820,
       "file": "frames/owner-review-from-inbox-pwa.html",
-      "sha256": "b1077f4d21a6c30ed91119b0932518b958f755318b5724570d28ce82189494db"
+      "sha256": "893b7c66138917bc22777984becea5a0834cf7c4b6044f41c8d2c2972776a268"
     },
     {
       "id": "mVXaeQtmlf",
@@ -163,7 +163,7 @@
       "width": 390,
       "height": 820,
       "file": "frames/profile-applied-receipt-pwa.html",
-      "sha256": "0742d2359c747f7cd811c67cedd2ff8358d8249bee36ad20aee7e76376e95a91"
+      "sha256": "4eb85573f19cee4794f3a6cde63742165b83ec10b7b9dc67f030053fd5e2c6cf"
     },
     {
       "id": "Fp9Gq2g5mQ",
@@ -172,7 +172,7 @@
       "width": 390,
       "height": 820,
       "file": "frames/profile-declined-receipt-pwa.html",
-      "sha256": "417fb41e8adaeda3e7f556eb5ae787722d1bbf2ec98ce3106d804793a54c3d29"
+      "sha256": "cc902d252a269c719838da5baaa4eb68b576bfd676e0407c2642fad622e39348"
     },
     {
       "id": "XrSIzdsgtr",
@@ -181,7 +181,7 @@
       "width": 1280,
       "height": 760,
       "file": "frames/profile-outcome-desktop.html",
-      "sha256": "93d7e434a0e02e1df973181ccdad8228cadc716eed84263c4dee8df059986ba8"
+      "sha256": "b61806767b56fefb5fdbbddaa4a9d4d6efee3e15e58c51b16f57e981fab51e7c"
     },
     {
       "id": "6ZMjyOQrnY",
@@ -190,7 +190,7 @@
       "width": 390,
       "height": 820,
       "file": "frames/profile-outcome-pwa.html",
-      "sha256": "8d137e124488762f7e7a3e327d17b9f87c35344ac3f95aa74d6415ccdd9fdbd9"
+      "sha256": "304ad02a3d41eb8d724776c213068d8b56e6e363d950aab859895b9085513ffd"
     },
     {
       "id": "vga_uFcB1w",
@@ -199,7 +199,7 @@
       "width": 1280,
       "height": 680,
       "file": "frames/owner-review-from-inbox-desktop.html",
-      "sha256": "19c74398691b2318e8678e96c199ccd429ddfa22a526a2dc63f0bd3d576ec98b"
+      "sha256": "f22cd958fb32ee6cdf524549d6f3381c26acb3c370b8a00358eaee45c4deb401"
     },
     {
       "id": "ASLEpXVXL-",
@@ -208,7 +208,7 @@
       "width": 390,
       "height": 720,
       "file": "frames/repository-declined-receipt-pwa.html",
-      "sha256": "971821b3c114068b7ed186cb55217e12ecc03374c67ccd20e470228cce5e25db"
+      "sha256": "2265542a6911ce2e30b7df55bd2b5b089c61bf4d55a72fcb055f100f9643b58b"
     }
   ]
 }

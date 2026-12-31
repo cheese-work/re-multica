@@ -1,7 +1,5 @@
 # Shared issue routing · doc
 
-[Doop source](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=US4lQReREx)
-
 ## Purpose
 
 Direct a member from a private chat to an issue the workspace owner can open.
