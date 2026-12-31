@@ -1,6 +1,6 @@
 # Numbers report
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=8EVsG1e6gH)
+Source screen doc
 
 ## Purpose
 

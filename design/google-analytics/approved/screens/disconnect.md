@@ -1,6 +1,6 @@
 # Disconnect
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=KStd-PmMQN)
+Source screen doc
 
 ## Purpose
 

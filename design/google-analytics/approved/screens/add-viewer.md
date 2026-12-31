@@ -1,6 +1,6 @@
 # Add Viewer
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=MPW9UYjPm_)
+Source screen doc
 
 ## Purpose
 

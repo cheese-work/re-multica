@@ -70,7 +70,7 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 	t.Parallel()
 
 	const (
-		managedMcp = `{"mcpServers":{"doop_congvc_dev":{"type":"http","url":"https://doop.example.test/mcp"}}}`
+		managedMcp = `{"mcpServers":{"sample_editor":{"type":"http","url":"https://doop.example.test/mcp"}}}`
 		loopDown   = `2026-12-21 10:40:38,201 [WARNING] gateway.session_local_mcp: Editor MCP drift check of scope failed\n` +
 			`Traceback (most recent call last):\n` +
 			`  File "gateway/session_local_mcp.py", line 390, in _live_tools_changed\n` +
@@ -79,17 +79,17 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 		gatewayLoopDown = `2026-12-21 10:40:38,201 WARNING gateway.session_local_mcp: Editor MCP drift check of scope failed\n` +
 			`Traceback (most recent call last):\n` +
 			`RuntimeError: MCP event loop is not running\n`
-		connectFailed = `2026-12-21 10:41:07,004 [WARNING] tools.mcp.manager: Failed to connect to MCP server 'doop_congvc_dev': ` +
+		connectFailed = `2026-12-21 10:41:07,004 [WARNING] tools.mcp.manager: Failed to connect to MCP server 'sample_editor': ` +
 			`https://doop.example.test/mcp?token=SECRET123 returned text/html\n`
 		otherFailed   = `2026-12-21 10:41:07,004 [WARNING] tools.mcp.manager: Failed to connect to MCP server 'user_profile_server': connection refused\n`
 		otherLoopDown = `2026-12-21 10:41:07,004 [WARNING] tools.mcp.manager: Failed to connect to MCP server 'other': MCP event loop is not running\n`
-		connectedOK   = `2026-12-21 10:41:07,004 [WARNING] gateway.session_local_mcp: Editor MCP server 'doop_congvc_dev' connected successfully\n`
+		connectedOK   = `2026-12-21 10:41:07,004 [WARNING] gateway.session_local_mcp: Editor MCP server 'sample_editor' connected successfully\n`
 		echoed        = `2026-12-21 10:41:09,000 [INFO] root: tool output: raise RuntimeError("MCP event loop is not running")\n`
 		echoedRecord  = `2026-12-21 10:41:09,000 [INFO] root: tool output:\n` +
-			`    2026-12-21 10:41:07,004 [WARNING] tools.mcp.manager: Failed to connect to MCP server 'doop_congvc_dev': refused\n`
+			`    2026-12-21 10:41:07,004 [WARNING] tools.mcp.manager: Failed to connect to MCP server 'sample_editor': refused\n`
 		stdoutLoopDown = `RuntimeError: MCP event loop is not running\n`
-		namedLoopDown  = `2026-12-21 10:41:07,004 [WARNING] gateway.session_local_mcp: Editor MCP server 'doop_congvc_dev' drift check failed: MCP event loop is not running\n`
-		namedLoopLog   = `2026-12-21 10:41:07,004 WARNING gateway.session_local_mcp: Editor MCP server 'doop_congvc_dev' drift check failed: MCP event loop is not running\n`
+		namedLoopDown  = `2026-12-21 10:41:07,004 [WARNING] gateway.session_local_mcp: Editor MCP server 'sample_editor' drift check failed: MCP event loop is not running\n`
+		namedLoopLog   = `2026-12-21 10:41:07,004 WARNING gateway.session_local_mcp: Editor MCP server 'sample_editor' drift check failed: MCP event loop is not running\n`
 	)
 
 	cases := []struct {
@@ -204,7 +204,7 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(result.Error, "doop_congvc_dev") || !strings.Contains(result.Error, "MCP") {
+			if !strings.Contains(result.Error, "sample_editor") || !strings.Contains(result.Error, "MCP") {
 				t.Fatalf("error=%q, want it to name the managed MCP server", result.Error)
 			}
 			if strings.Contains(result.Error, "SECRET123") || strings.Contains(result.Error, "https://") {

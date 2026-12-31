@@ -1,6 +1,6 @@
 # Member access
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=n6dPeAyPHT)
+Source screen doc
 
 ## Purpose
 

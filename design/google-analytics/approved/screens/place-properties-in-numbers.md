@@ -1,6 +1,6 @@
 # Place properties in Numbers
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=Ezw5AwuxkO)
+Source screen doc
 
 ## Purpose
 

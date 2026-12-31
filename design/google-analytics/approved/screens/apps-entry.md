@@ -1,6 +1,6 @@
 # Apps entry
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=DF9LoADfta)
+Source screen doc
 
 ## Purpose
 

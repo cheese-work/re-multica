@@ -1,6 +1,6 @@
 # Access recovery
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=M0-KQPuLbe)
+Source screen doc
 
 ## Purpose
 
