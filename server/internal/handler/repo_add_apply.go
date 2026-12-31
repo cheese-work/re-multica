@@ -258,7 +258,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	if proposal.Operation.String == machinePauseOperation {
 		h.notifyRuntimeResume(pause.Paused, pausedRuntimes)
-		h.publish(protocol.EventDaemonRegister, uuidToString(proposal.WorkspaceID), "member", uuidToString(member.UserID), map[string]any{"action": "update"})
+		h.publish(protocol.EventDaemonRegister, uuidToString(proposal.WorkspaceID), string(publicapiv1.ActorMember), uuidToString(member.UserID), map[string]any{"action": "update"})
 		writeAgentSettingsReceipt(w, receipt, &next)
 		return
 	}
