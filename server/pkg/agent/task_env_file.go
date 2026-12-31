@@ -232,11 +232,15 @@ func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, 
 		_ = os.RemoveAll(sessionDir)
 		return "", "", nil, err
 	}
+	// Reserve the PID record before launch so a daemon crash during Start
+	// still protects the directory from cleanup while the worker may live.
+	if err := os.WriteFile(filepath.Join(sessionDir, warmWorkerPIDFile), nil, 0o600); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, fmt.Errorf("reserve warm %s worker PID record: %w", provider, err)
+	}
 	return sessionDir, taskEnvFile, childEnv, nil
 }
 
-// Record the worker after Start. A missing or incomplete record makes the
-// sweep keep this directory, including if the daemon died during launch.
 const warmWorkerPIDFile = "worker.pid"
 
 func recordWarmWorkerPID(dir string, pid int, logger *slog.Logger) {

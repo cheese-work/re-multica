@@ -80,7 +80,7 @@ func TestSweepRunTempRemovesOnlyOldLeftoversOfDeadDaemons(t *testing.T) {
 	want := []string{}
 	for _, format := range []string{
 		"multica-mcp-p%d-1", "multica-pi-mcp-p%d-1", "multica-omp-skills-p%d-1", "multica-copilot-usage-p%d-1",
-		"multica-probe-p%d-1", "multica-lark-ca-p%d-1",
+		"multica-probe-p%d-1", "multica-claude-w-p%d-1", "multica-codex-w-p%d-1", "multica-lark-ca-p%d-1",
 		"multica-reasonix-discovery-p%d-1", "multica-reasonix-discovery-state-p%d-1",
 		"multica-repair-check-p%d-1", "multica-repair-index-p%d-1",
 		"multica-daemon-lark-ca-p%d-1", "multica-agy-log-p%d-1.log", "multica-droid-system-p%d-1.md",
@@ -321,11 +321,14 @@ func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
 	if _, err := writeMcpConfigToTemp(mcp); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := prepareWarmSessionDir("claude", map[string]string{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := prepareWarmSessionDir("codex", map[string]string{}); err != nil {
-		t.Fatal(err)
+	for _, provider := range []string{"claude", "codex"} {
+		dir, _, _, err := prepareWarmSessionDir(provider, map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, warmWorkerPIDFile)); err != nil || len(data) != 0 {
+			t.Errorf("%s pre-launch worker PID record = %q, %v, want empty", provider, data, err)
+		}
 	}
 	if _, _, err := (Command{Path: os.Args[0]}).withProbeDirectory(); err != nil {
 		t.Fatal(err)
@@ -389,7 +392,11 @@ func TestSweepRunTempChecksWarmWorkerAfterDaemonExit(t *testing.T) {
 	recent := makeSession(fmt.Sprintf("multica-claude-w-p%d-1", daemon), deadPID(t), time.Minute)
 	live := makeSession(fmt.Sprintf("multica-codex-w-p%d-2", daemon), worker.Process.Pid, 25*time.Hour)
 	current := makeSession(fmt.Sprintf("multica-codex-w-p%d-3", os.Getpid()), deadPID(t), 0)
-	unknown := tempEntry(t, base, fmt.Sprintf("multica-codex-w-p%d-4", daemon), 25*time.Hour)
+	pending := tempEntry(t, base, fmt.Sprintf("multica-codex-w-p%d-4", daemon), 25*time.Hour)
+	if err := os.WriteFile(filepath.Join(pending, warmWorkerPIDFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ageTree(t, pending, 25*time.Hour)
 
 	got, _ := SweepRunTemp(RunTempSweep{Startup: true})
 	if len(got) != 1 || got[0].Path != recent {
@@ -409,7 +416,7 @@ func TestSweepRunTempChecksWarmWorkerAfterDaemonExit(t *testing.T) {
 	if len(got) != 1 || got[0].Path != live {
 		t.Fatalf("after worker exit, swept %v, want only %s", sweptNames(got), filepath.Base(live))
 	}
-	for _, path := range []string{current, unknown} {
+	for _, path := range []string{current, pending} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("sweep removed %s: %v", path, err)
 		}

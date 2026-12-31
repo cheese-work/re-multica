@@ -114,13 +114,17 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 			raw, _ := os.ReadFile(filepath.Join(path, runTempOwnerFile))
 			owner = strings.TrimSpace(string(raw))
 		}
-		warm := runTempWarmWorker.MatchString(entry.Name())
-		if warm && !warmWorkerGone(path) {
-			continue
+		var workerRecorded bool
+		if runTempWarmWorker.MatchString(entry.Name()) {
+			var workerGone bool
+			workerRecorded, workerGone = warmWorkerSweepStatus(path)
+			if workerRecorded && !workerGone {
+				continue
+			}
 		}
 		size, newest, err := measureRunTemp(path)
 		age, minAge := time.Since(newest), runTempMinAge
-		if warm || (owner != "" && runTempCredentials.MatchString(entry.Name())) {
+		if workerRecorded || (owner != "" && runTempCredentials.MatchString(entry.Name())) {
 			minAge = 0
 			if owner == strconv.Itoa(os.Getpid()) {
 				minAge = time.Since(runTempProcessStart) // never what this process made
@@ -141,18 +145,22 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 	return leftovers, legacyKept
 }
 
-// A daemon can die before its worker. Require a complete PID record and
-// absence of both the worker and its process group. PID reuse delays removal.
-func warmWorkerGone(dir string) bool {
+// A daemon can die before its worker. A present record protects the directory
+// until both the worker and its process group are absent. An unreadable or
+// incomplete record also protects it. Older directories can lack the record.
+func warmWorkerSweepStatus(dir string) (recorded, gone bool) {
 	path := filepath.Join(dir, warmWorkerPIDFile)
 	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, false
+	}
 	if err != nil || !info.Mode().IsRegular() || !ownedByThisUser(info) || info.Size() > 20 {
-		return false
+		return true, false
 	}
 	raw, err := os.ReadFile(path)
 	value, complete := strings.CutSuffix(string(raw), "\n")
 	pid, parseErr := strconv.ParseInt(value, 10, 32)
-	return err == nil && complete && parseErr == nil && pid > 0 &&
+	return true, err == nil && complete && parseErr == nil && pid > 0 &&
 		!runTempOwnerAlive(value, false) && warmWorkerGroupGone(int(pid))
 }
 
