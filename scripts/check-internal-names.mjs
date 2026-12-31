@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 
 const rules = [
-  ["tailnet host", "([a-z0-9_-]+[.])+ts[.]net([^a-z0-9_-]|$)"],
-  ["local home path", "(^|/)(home|Users)/[a-z0-9_][a-z0-9_.-]*(/|$)"],
+  ["tailnet host", "([a-zA-Z0-9_-]+[.])+[tT][sS][.][nN][eE][tT]([^a-zA-Z0-9_-]|$)"],
+  ["local home path", "(^|[^a-zA-Z0-9_./%+-])/(home|Users)/[a-zA-Z0-9_][a-zA-Z0-9_.-]*"],
   ["shared IPv4 address", "(^|[^0-9.])100[.](6[4-9]|[789][0-9]|1[01][0-9]|12[0-7])[.](25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.](25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])([^0-9.]|[.]([^0-9]|$)|$)"],
-  ["tailnet IPv6 address", "(^|[^a-f0-9:])fd7a[:]115c[:]a1e0:"],
-].map(([label, pattern]) => ({ label, pattern, regex: new RegExp(pattern, "i") }));
+  ["tailnet IPv6 address", "(^|[^a-fA-F0-9:])[fF][dD]7[aA][:]115[cC][:][aA]1[eE]0:"],
+].map(([label, pattern]) => ({ label, pattern, regex: new RegExp(pattern) }));
 
 function git(args, operation, allowNoMatches = false) {
   const result = spawnSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
@@ -20,7 +20,7 @@ function commit(ref) {
 
 function matchingLines(tree) {
   const output = git([
-    "grep", "--no-color", "-n", "-z", "-I", "-i", "-E",
+    "grep", "--no-color", "-n", "-z", "-I", "-E",
     ...rules.flatMap(({ pattern }) => ["-e", pattern]),
     tree, "--",
   ], "scan tracked text", true);
@@ -43,7 +43,7 @@ function check(base, head) {
   ).split("\0");
   for (const path of additions) {
     for (const rule of rules) {
-      if (rule.regex.test(path)) report(`Added filename [redacted]: ${rule.label}`);
+      if (rule.regex.test(`/${path}`)) report(`Added filename [redacted]: ${rule.label}`);
     }
   }
 
@@ -62,7 +62,7 @@ function check(base, head) {
       baseline.set(key, remaining - 1);
       continue;
     }
-    const location = rules.some(({ regex }) => regex.test(row.path)) ? "[redacted filename]" : JSON.stringify(row.path);
+    const location = rules.some(({ regex }) => regex.test(`/${row.path}`)) ? "[redacted filename]" : JSON.stringify(row.path);
     for (const rule of rules) {
       if (rule.regex.test(row.content)) report(`${location}:${row.line}: ${rule.label}`);
     }
