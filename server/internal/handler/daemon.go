@@ -5463,6 +5463,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if ws.Context.Valid {
 				resp.WorkspaceContext = ws.Context.String
 			}
+			if h.FeatureFlags.IsEnabled(r.Context(), featureflags.JobRoleDirectory, false) {
+				resp.WorkspaceContext += h.jobRoleContext(r.Context(), ws.ID)
+			}
 			resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
 			if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
 				// Use the non-blocking cache/env fast path during task claim so a
