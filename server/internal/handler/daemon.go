@@ -3310,17 +3310,22 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 			message: fmt.Sprintf("task is missing its %s", source),
 		}
 	}
-	slog.Error("task claim: source load failed; preserving task for redelivery",
-		"task_id", uuidToString(task.ID), "source", source, "source_id", sourceID, "error", err)
+	failure := claimSourceLoadFailure(task, err, source, sourceID)
 	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, nil)
 	if retryErr != nil {
 		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
 	}
+	failure.settled = retryErr == nil
+	return failure
+}
+
+func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID string) *claimBuildFailure {
+	slog.Error("task claim: source load failed; preserving task for redelivery",
+		"task_id", uuidToString(task.ID), "source", source, "source_id", sourceID, "error", err)
 	return &claimBuildFailure{
 		outcome: "error_source_load",
 		status:  http.StatusInternalServerError,
 		message: fmt.Sprintf("failed to load task %s", source),
-		settled: retryErr == nil,
 	}
 }
 
@@ -3366,11 +3371,13 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	return true, tx.Commit(ctx)
 }
 
-// rejectClaimSquadLoad preserves a claim whose squad or roster could not be
-// read. If the delayed requeue fails, leave it for stale reclaim to avoid
-// waking the daemon immediately on a persistent squad read failure.
+// A transient squad read already waits for stale reclaim. Keep the original
+// first dispatch so repeated failures cannot extend the roster delivery window.
 func (h *Handler) rejectClaimSquadLoad(ctx context.Context, task *db.AgentTaskQueue, err error, squadID string) *claimBuildFailure {
-	failure := h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	}
+	failure := claimSourceLoadFailure(task, err, "squad", squadID)
 	failure.awaitStaleReclaim = true
 	return failure
 }
