@@ -7,11 +7,33 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
+
+func TestGCCheckoutHistoryReachabilityStdin(t *testing.T) {
+	required := strings.Repeat("a", 40)
+	firstRetained := strings.Repeat("b", 40)
+	secondRetained := strings.Repeat("c", 40)
+	run := func(input string, _ ...string) (string, error) {
+		for _, line := range strings.Split(input, "\n") {
+			if strings.HasPrefix(line, "--") {
+				t.Fatalf("older Git rejects rev-list stdin option %q", line)
+			}
+		}
+		want := required + "\n^" + firstRetained + "\n^" + secondRetained + "\n"
+		if input != want {
+			t.Fatalf("rev-list stdin = %q, want %q", input, want)
+		}
+		return "0", nil
+	}
+	if got := checkoutHistoryReachability(run, []string{required}, []string{firstRetained, secondRetained}); got != checkoutStatePushedUnmerged {
+		t.Fatalf("reachability = %v, want %v", got, checkoutStatePushedUnmerged)
+	}
+}
 
 func useLiveGCOrigin(t *testing.T, checkout string) {
 	t.Helper()

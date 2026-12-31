@@ -673,8 +673,18 @@ func peelCheckoutRefs(run func(string, ...string) (string, error), refs []string
 }
 
 func checkoutHistoryReachability(run func(string, ...string) (string, error), required, retained []string) checkoutGitState {
-	input := strings.Join(required, "\n") + "\n--not\n" + strings.Join(retained, "\n") + "\n"
-	out, err := run(input, "--no-replace-objects", "rev-list", "--count", "--max-count=1", "--stdin")
+	var input strings.Builder
+	for _, oid := range required {
+		input.WriteString(oid)
+		input.WriteByte('\n')
+	}
+	// Older Git accepts excluded revisions on stdin, but rejects --not there.
+	for _, oid := range retained {
+		input.WriteByte('^')
+		input.WriteString(oid)
+		input.WriteByte('\n')
+	}
+	out, err := run(input.String(), "--no-replace-objects", "rev-list", "--count", "--max-count=1", "--stdin")
 	switch {
 	case err != nil:
 		return checkoutStateUnknown
