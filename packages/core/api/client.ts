@@ -6208,6 +6208,15 @@ export class ApiClient {
   }
 
   // Projects
+  async repositoryCheckout(project: string, resource: string, workspace: WorkspaceScope) {
+    const endpoint = `/api/projects/${project}/resources/${resource}/checkout`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeader(workspace) });
+    const schema = z.enum(["workspace", "pending", "github", "readable"]);
+    const status = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!status) throw new Error("Unverified checkout");
+    return status;
+  }
+
   async listProjects(params?: { status?: string; include_archived?: boolean }): Promise<ListProjectsResponse> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);

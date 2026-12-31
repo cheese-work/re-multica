@@ -25,6 +25,7 @@ import {
   useUpdateProjectResource,
 } from "@multica/core/projects";
 import { splitGithubUrlRef } from "@multica/core/github";
+import { RepoStatus } from "./repo-status";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type {
@@ -183,6 +184,7 @@ export function ProjectResourcesSection({
   );
 
   const repos = resources.filter(isGithubRef);
+  const github = repos.filter(r => /^(?:https?:\/\/|ssh:\/\/git@|git@)github\.com[:/]/i.test(r.resource_ref.url));
   const folders = resources.filter(isLocalDirectoryRef);
   const others = resources.filter(
     (r) => !isGithubRef(r) && !isLocalDirectoryRef(r),
@@ -230,6 +232,8 @@ export function ProjectResourcesSection({
   const hasCurrentFolder = orderedFolders.some(isCurrent);
 
   return (
+    <>
+    {!readOnly && !desktopMode && github.length > 0 && <RepoStatus projectId={projectId} repos={github} />}
     <ObjectSection
       collapsible
       defaultOpen={defaultOpen}
@@ -290,6 +294,7 @@ export function ProjectResourcesSection({
         </ObjectSectionCard>
       )}
     </ObjectSection>
+    </>
   );
 }
 
