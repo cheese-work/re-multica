@@ -419,7 +419,7 @@ function history(largeHistory = false, appliedSQL = "create table y (id int); AL
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], pullErrors = [] } = {}) {
+function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], pullErrors = [], database = {} } = {}) {
   const h = history(largeHistory, appliedSQL);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
@@ -443,8 +443,27 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     if (args[0] === "images") return { status: 0, stdout: JSON.stringify(host.images) };
     if (args[0] === "rmi") return { status: args[1] === "held" ? 2 : 0, stdout: "" };
     if (args[0] === "rm") {
-      host.running[args.at(-1)] = "";
+      if (database.cleanupTimeout && args.at(-1).startsWith("cd-health-")) {
+        return { status: null, error: new Error("spawnSync podman ETIMEDOUT") };
+      }
+      if (Object.hasOwn(host.running, args.at(-1))) host.running[args.at(-1)] = "";
       return { status: 0, stdout: "" };
+    }
+    if (args[0] === "ps") return { status: 0, stdout: "123456789abc\n" };
+    if (args[0] === "inspect" && args[1] === "123456789abc") return { status: 0, stdout: "db-image-id\n" };
+    if (args[0] === "inspect" && args.at(-1).includes("io.podman.compose.project")) return { status: 0, stdout: "test-project\n" };
+    if (args[0] === "inspect" && args[1].startsWith("cd-health-")) {
+      return { status: 0, stdout: database.scheduler === false ? "starting|0\n" : "healthy|1\n" };
+    }
+    if (args[0] === "healthcheck") {
+      database.checks = (database.checks ?? 0) + 1;
+      const unhealthy = database.checks <= (database.failChecks ?? 0);
+      return { status: unhealthy ? 1 : 0, stdout: unhealthy ? "pg_isready: no response\n" : "" };
+    }
+    if (args[0] === "start" && args[1] !== "123456789abc") {
+      if (database.scheduler === false && !database.checks) throw new Error("Postgres is still starting");
+      const c = args[1];
+      if (host.running[c] !== host.pending[c]) { host.running[c] = host.pending[c]; if (!host.stuck) host.dead.delete(c); }
     }
     if (cmd === "/opt/e5/podman" && args[0] === "inspect") {
       const r = host.running[args[1]];
@@ -459,9 +478,10 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     }
     if (cmd === "/opt/e5/compose") {
       const y = readFileSync(args[1], "utf8");
-      const want = { be: y.match(/backend:\n\s+image: (\S+)/)[1], fe: y.match(/frontend:\n\s+image: (\S+)/)[1] };
-      // Like podman-compose: an unchanged container stays, with its dead port forwarder.
-      for (const c of ["be", "fe"]) if (host.running[c] !== want[c]) { host.running[c] = want[c]; if (!host.stuck) host.dead.delete(c); }
+      if (!args.includes("--no-start") && database.scheduler === false) {
+        return { status: null, error: new Error("waiting for postgres: starting with empty health log") };
+      }
+      host.pending = { be: y.match(/backend:\n\s+image: (\S+)/)[1], fe: y.match(/frontend:\n\s+image: (\S+)/)[1] };
     }
     return { status: 0, stdout: "", stderr: "" };
   };
@@ -475,7 +495,8 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
   const logs = [];
-  const deps = { run, fetchImpl, sleep: async (ms) => host.onSleep(ms), log: s => logs.push(s) };
+  const summaries = [];
+  const deps = { run, fetchImpl, summary: (line) => summaries.push(line), sleep: async (ms) => host.onSleep(ms), log: s => logs.push(s) };
   const served = [];
   const rollbacks = [];
   const go = (o, hooks) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, {
@@ -487,11 +508,11 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     },
   });
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
-  return { h, host, go, read, state, served, rollbacks, logs };
+  return { h, host, go, read, state, served, rollbacks, logs, summaries };
 }
 
 // Every host command that is not a read.
-const mutations = (host) => host.calls.filter((c) => !/ (inspect|port) /.test(c));
+const mutations = (host) => host.calls.filter((c) => !/ (inspect|port|ps) /.test(c));
 
 test("an eligible candidate reaches E5 by pinned digest only and becomes the new baseline", async () => {
   const { h, host, go, read } = e5();
@@ -500,13 +521,51 @@ test("an eligible candidate reaches E5 by pinned digest only and becomes the new
   assert.ok(host.calls.includes(`/opt/e5/podman pull ${ref("web", "1")}`));
   const up = host.calls.filter((c) => c.startsWith("/opt/e5/compose"));
   assert.equal(up.length, 1);
-  assert.match(up[0], /-f \S+images\.yml up -d --no-build backend frontend$/);
+  assert.match(up[0], /-f \S+images\.yml up --no-start --no-build backend frontend$/);
   assert.ok(!host.calls.some((c) => /\bbuild\b/.test(c.replace("--no-build", ""))), "never builds on E5");
   assert.match(readFileSync(up[0].match(/-f (\S+images\.yml)/)[1], "utf8"), /frontend:\n {4}image: \S+\n {4}stop_grace_period: 2s\n$/, "a web container that will not stop cannot keep the backend down");
   const m = read();
   assert.deepEqual([m.state, m.sha, m.backend, m.web], ["clear", h.plain, ref("backend", "1"), ref("web", "1")]);
   assert.deepEqual(m.job, { run: "200", attempt: "1", runner: "e5-1" });
   assert.equal(m.previous.sha, h.live, "keeps the rollback marker to the predecessor");
+});
+
+test("cutover actively checks Postgres when the scheduler leaves it starting with an empty log", async () => {
+  const database = { scheduler: false, failChecks: 1 };
+  const { h, host, go, summaries } = e5({ database });
+  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
+  assert.equal(database.checks, 2);
+  assert.match(summaries[0], /scheduler.*starting.*0/i);
+  const calls = host.calls;
+  const cleanup = calls.findIndex(c => c.includes("rm -f --time 0 --ignore cd-health-"));
+  assert.ok(cleanup >= 0 && cleanup < calls.findIndex(c => c.includes("--no-start")));
+  assert.ok(calls.findLastIndex(c => c.includes("healthcheck run")) < calls.indexOf("/opt/e5/podman start be"));
+});
+
+test("the scheduler probe waits for a check and warns if cleanup times out", async () => {
+  const database = { scheduler: false, cleanupTimeout: true };
+  const { h, host, go, logs, summaries } = e5({ database, observeSeconds: 0 });
+  const waits = [];
+  host.onSleep = (ms) => {
+    waits.push(ms);
+    database.scheduler = true;
+  };
+  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
+  assert.deepEqual(waits, [2000]);
+  assert.ok(summaries.some(line => line.includes("automatic check passed")));
+  for (const output of [logs, summaries]) {
+    assert.ok(output.some(line => /WARNING:.*probe cleanup failed.*ETIMEDOUT/.test(line)));
+  }
+});
+
+test("failed database checks are bounded and rollback checks its database too", async () => {
+  const database = { scheduler: false, failChecks: 20 };
+  const { h, host, go, read } = e5({ database });
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }),
+    /Postgres.*pg_isready: no response.*rolled back/);
+  assert.equal(database.checks, 21);
+  assert.equal(host.calls.filter(c => c.includes("start 123456789abc")).length, 2);
+  assert.equal(read().sha, h.live);
 });
 
 test("one bad final observation sample deploys after the next sample passes", async () => {
@@ -856,7 +915,12 @@ test("verify recreates containers that died with the deploy job once, from the p
     dead.forEach((c) => host.dead.add(c));
     host.calls.length = 0;
     await assert.rejects(go({ sha: h.plain, verify: true, deployState }), /does not serve its baseline.*recreated once.*serves again/s);
-    assert.deepEqual(mutations(host).map((c) => c.replace(/-f \S+images\.yml /, "")), [...removed.map((c) => `/opt/e5/podman rm -f --ignore ${c}`), "/opt/e5/compose up -d --no-build backend frontend"]);
+    assert.deepEqual(mutations(host).map((c) => c.replace(/-f \S+images\.yml /, "")), [
+      ...removed.map((c) => `/opt/e5/podman rm -f --ignore ${c}`),
+      "/opt/e5/compose up --no-start --no-build backend frontend",
+      "/opt/e5/podman start 123456789abc", "/opt/e5/podman healthcheck run 123456789abc",
+      "/opt/e5/podman start be", "/opt/e5/podman start fe",
+    ]);
     assert.deepEqual(host.running, { be: ref("backend", "1"), fe: ref("web", "1") });
     assert.equal(await go({ sha: h.plain, verify: true, deployState }), "verified", "the marker stays usable");
     assert.equal(read().state, "clear");
