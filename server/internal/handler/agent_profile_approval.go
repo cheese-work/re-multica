@@ -112,11 +112,12 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.Queries.GetConfigApproval(r.Context(), db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
-	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation) {
+	if err != nil || !configApprovalHasCard(p) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
-	if _, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, p, member, false, missing); !ok {
+	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, p, member, false, missing)
+	if !ok {
 		return
 	}
 	generation := configApprovalGeneration()
@@ -153,6 +154,15 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = json.RawMessage(p.Changes)
 		response["can_decide"] = generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
+	} else if status == "pending" && middleware.IsPrimaryLoginSession(r.Context()) {
+		waiting, err := h.approvalWaiting(r.Context(), p, task)
+		if err != nil && !isNotFound(err) {
+			writeError(w, http.StatusInternalServerError, "failed to read approval waiting state")
+			return
+		}
+		if waiting != nil {
+			response["waiting"] = waiting
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -175,7 +185,13 @@ func deliverConfigApproval(ctx context.Context, q *db.Queries, notices *inbox.De
 	if err != nil {
 		return err
 	}
-	details, _ := json.Marshal(map[string]string{"proposal_id": uuidToString(p.ID)})
+	links := map[string]string{"proposal_id": uuidToString(p.ID)}
+	var issueID pgtype.UUID
+	if p.SourceKind == "comment" {
+		issueID = task.IssueID
+		links["comment_id"] = uuidToString(p.SourceID)
+	}
+	details, _ := json.Marshal(links)
 	title := "Review an agent profile change"
 	if p.Operation.String == workspaceRepoAddOperation {
 		title = "Review a repository addition"
@@ -196,7 +212,7 @@ func deliverConfigApproval(ctx context.Context, q *db.Queries, notices *inbox.De
 		}
 		if _, _, err := inbox.Deliver(ctx, q, notices, inbox.Notification{Params: db.CreateInboxItemParams{
 			WorkspaceID: p.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: member.UserID,
-			Type: inbox.TypeConfigApprovalRequested, Severity: "attention", Title: title,
+			IssueID: issueID, Type: inbox.TypeConfigApprovalRequested, Severity: "attention", Title: title,
 			ActorType: pgtype.Text{String: "system", Valid: true}, Details: details,
 		}}); err != nil {
 			return err

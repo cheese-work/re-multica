@@ -2269,6 +2269,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineWorkspaceConfigApproval)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/confirmations/{proposalId}/remind", h.RemindConfigApproval)
 					r.Get("/confirmations", h.ListConfigApprovals)
 					r.Get("/confirmations/{proposalId}", h.GetConfigApproval)
 					r.With(handler.RequireHumanActor).Get("/outbound-reviews/{taskID}/{reviewID}", h.ReviewOutbound)

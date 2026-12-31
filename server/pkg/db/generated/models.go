@@ -1077,6 +1077,11 @@ type CommentSearchBody struct {
 	FoldedContent string      `json:"folded_content"`
 }
 
+type ConfigApprovalReminder struct {
+	ProposalID pgtype.UUID        `json:"proposal_id"`
+	NextAt     pgtype.Timestamptz `json:"next_at"`
+}
+
 type ConfirmedAnswer struct {
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
 	ScopeRepo       string             `json:"scope_repo"`

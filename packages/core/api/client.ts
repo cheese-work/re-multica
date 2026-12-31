@@ -1210,7 +1210,16 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   }
 }
 
-const configApprovalStatus = z.object({ status: z.string() });
+const configApprovalStatus = z.object({
+  status: z.string(),
+  waiting: z.object({
+    owner_name: z.string(),
+    can_remind: z.boolean(),
+    ask_in_issue: z.boolean(),
+    next_at: z.string().optional(),
+  }).optional(),
+});
+const configApprovalReminder = z.object({ sent: z.boolean(), next_at: z.string() });
 const profileStarter = z.object({ label: z.string(), prompt: z.string() });
 const configApprovalProfile = z.object({ description: z.string(), conversation_starters: z.array(profileStarter) });
 const configApprovalOwnerFields = configApprovalStatus.extend({
@@ -2270,6 +2279,10 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(configApprovalPath(workspaceId, proposalId));
     const owner = configApprovalOwner.safeParse(raw);
     return owner.success ? owner.data : { ...configApprovalStatus.parse(raw), operation: undefined };
+  }
+
+  async remindConfigApproval(workspaceId: string, proposalId: string) {
+    return configApprovalReminder.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/remind`, { method: "POST" }));
   }
 
   async beginConfigApproval(workspaceId: string, proposalId: string) {

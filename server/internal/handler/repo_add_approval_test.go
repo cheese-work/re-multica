@@ -85,8 +85,8 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 	if len(locators) != 1 || locators[0].ID != id || locators[0].SourceID != comment {
 		t.Fatalf("owner repository locators = %+v", locators)
 	}
-	locate(admin).Want(http.StatusForbidden)
-	if preview := call(testHandler.GetConfigApproval, admin, "admin-browser", true, nil).Want(http.StatusOK).Map(); len(preview) != 2 || preview["status"] != "pending" || preview["id"] != id {
+	locate(admin).Want(http.StatusOK)
+	if preview := call(testHandler.GetConfigApproval, admin, "admin-browser", true, nil).Want(http.StatusOK).Map(); len(preview) != 3 || preview["changes"] != nil || preview["can_decide"] != nil || preview["status"] != "pending" || preview["id"] != id {
 		t.Fatalf("admin preview should only expose id and status: %+v", preview)
 	}
 	preview := func() map[string]any {

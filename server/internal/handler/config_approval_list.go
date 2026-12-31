@@ -3,6 +3,8 @@ package handler
 import (
 	"net/http"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -12,11 +14,15 @@ type configApprovalLocator struct {
 	SourceID string `json:"source_id"`
 }
 
-// ListConfigApprovals locates cards in a conversation the owner can already open.
+// ListConfigApprovals locates cards in a conversation the signed-in viewer can already open.
 func (h *Handler) ListConfigApprovals(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	member, _, ok := h.configApprovalOwner(w, r)
+	member, ok := h.requireWorkspaceMember(w, r, workspaceIDFromURL(r, "id"), "workspace not found")
 	if !ok {
+		return
+	}
+	if !middleware.IsPrimaryLoginSession(r.Context()) {
+		writeError(w, http.StatusForbidden, "a primary login session is required")
 		return
 	}
 	query := r.URL.Query()

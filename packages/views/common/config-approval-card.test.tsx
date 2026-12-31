@@ -1,16 +1,16 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
 import { ConfigApprovalCard } from "./config-approval-card";
 import { SourceApprovalCards } from "./source-approval-cards";
 
-const { get, decide, begin, passkey, receipt, copy, list, viewer } = vi.hoisted(() => ({
-  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), viewer: { canApprove: true as boolean | undefined },
+const { get, decide, begin, passkey, receipt, copy, list, remind } = vi.hoisted(() => ({
+  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), remind: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({
-  api: { configApprovals: list, configApproval: get, configApprovalDecision: decide, beginConfigApproval: begin, configApprovalReceipt: receipt },
+  api: { configApprovals: list, configApproval: get, remindConfigApproval: remind, configApprovalDecision: decide, beginConfigApproval: begin, configApprovalReceipt: receipt },
   ApiError: class extends Error { constructor(readonly status: number) { super("failure"); } },
   errorCode: () => undefined,
 }));
@@ -18,7 +18,7 @@ vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: "owner" } }),
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "workspace", action_access: { approve_config: viewer.canApprove } }),
+  useCurrentWorkspace: () => ({ id: "workspace" }),
   useWorkspacePaths: () => ({ settings: () => "/settings" }),
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copy }));
@@ -49,16 +49,33 @@ function open(card = <ConfigApprovalCard workspaceId="workspace" proposalId="pro
 
 beforeEach(() => {
   vi.resetAllMocks();
-  viewer.canApprove = true;
 });
 
-it.each([false, undefined])("does not request approval locations when access is %s", async (access) => {
-  viewer.canApprove = access;
+it("shows safe waiting details and retries a reminder from a shared issue", async () => {
   list.mockResolvedValue([{ id: "proposal", source_id: "comment" }]);
+  get.mockResolvedValue({
+    status: "pending",
+    waiting: { owner_name: "Mai Trần", can_remind: true, ask_in_issue: false },
+  });
+  remind.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+    sent: true, next_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  });
   open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="comment" />);
-  await act(async () => {});
-  expect(list).not.toHaveBeenCalled();
-  expect(get).not.toHaveBeenCalled();
+  expect(await screen.findByText("Mai Trần · Workspace owner")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remind" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByText(/^Reminder sent/)).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+});
+
+it("routes a private repository request to a shared issue and shows its outcome", async () => {
+  get.mockResolvedValueOnce({ status: "pending", waiting: { owner_name: "Mai Trần", can_remind: false, ask_in_issue: true } })
+    .mockResolvedValueOnce({ status: "declined" });
+  open();
+  expect(await screen.findByText("Ask in a shared issue")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Remind" })).not.toBeInTheDocument();
+  open(<ConfigApprovalCard workspaceId="workspace" proposalId="outcome" />);
+  expect(await screen.findByText("Declined")).toBeInTheDocument();
 });
 
 it("opens the card located at the owner's source comment", async () => {
