@@ -159,8 +159,9 @@ DELETE FROM workspace_custom_role WHERE workspace_id = $1`,
 	// pass it into taskRunAccessForRole, whose decisions use capability.Can.
 	"server/pkg/db/queries/task_message.sql": `SELECT jsonb_object_agg(m.user_id::text, m.role)
 ) END)::jsonb AS transcript_member_roles`,
-	"server/internal/handler/daemon.go":        `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
-	"server/internal/handler/agent.go":         `taskRunAccessForRole(member.Role).projectRuns(resp)`,
+	"server/internal/handler/daemon.go": `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
+	"server/internal/handler/agent.go": `taskRunAccessForRole(member.Role).projectRuns(resp)
+if actsAsAgent(r, actorType) || alwaysRedact || !canViewAgentSecrets(agent, userID, member.Role) {`,
 	"server/internal/handler/plugin_action.go": `access = taskRunAccessForRole(actor.Member.Role)`,
 	"server/internal/handler/task_run_projection.go": `func taskRunAccessForRole(role string) taskRunAccess {
 return taskRunAccessForRole(member.Role)
@@ -208,7 +209,8 @@ canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?
 <RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
 <RolePermissions facts={roleFacts[role]} />
 <RolePermissions facts={roleFacts[shareLinkRole]} />`,
-	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),`,
+	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),
+return canViewAgentSecrets(agent, uuidToString(member.UserID), member.Role)`,
 }
 
 // Anthropic's message field is input to protocol validation, independent of workspace authorization.

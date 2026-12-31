@@ -550,6 +550,13 @@ describe("McpTab", () => {
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith("srv-1"));
   });
 
+  it("allows admins to add servers but keeps existing entries read-only", () => {
+    data.role = "admin";
+    render(<McpTab />, { wrapper: Wrapper });
+    expect(screen.getByRole("button", { name: /Add server/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Rename server|Replace configuration|Remove server/ })).toBeNull();
+  });
+
   it("hides every write affordance from a plain member", () => {
     data.role = "member";
     render(<McpTab />, { wrapper: Wrapper });

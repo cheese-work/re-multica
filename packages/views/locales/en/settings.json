@@ -2036,7 +2036,7 @@
       "open_any": "Can open secrets on any agent",
       "open_own": "Can open secrets only on their own agents",
       "open_none": "Cannot open agent secrets",
-      "edit_any": "Can edit any agent",
+      "edit_any": "Can manage any agent’s profile and lifecycle",
       "edit_restricted": "Cannot edit other people’s agents",
       "manage_members": "Can manage members",
       "no_manage_members": "Cannot manage members",

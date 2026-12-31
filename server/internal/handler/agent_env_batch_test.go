@@ -227,9 +227,9 @@ func TestBatchUpdateAgentEnv_MergesOwnedAndSkipsOthers(t *testing.T) {
 	}
 }
 
-// TestBatchUpdateAgentEnv_WorkspaceAdminReachesAnyAgent keeps the
-// single-agent rule: workspace owner/admin can edit agents they do not own.
-func TestBatchUpdateAgentEnv_WorkspaceAdminReachesAnyAgent(t *testing.T) {
+// TestBatchUpdateAgentEnv_WorkspaceOwnerReachesAnyAgent keeps the
+// single-agent rule: the workspace owner can edit agents they do not own.
+func TestBatchUpdateAgentEnv_WorkspaceOwnerReachesAnyAgent(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}

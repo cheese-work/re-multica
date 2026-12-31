@@ -2039,7 +2039,7 @@
       "open_any": "Peut ouvrir les secrets de tous les agents",
       "open_own": "Peut uniquement ouvrir les secrets de ses propres agents",
       "open_none": "Ne peut pas ouvrir les secrets des agents",
-      "edit_any": "Peut modifier tous les agents",
+      "edit_any": "Peut gérer le profil et le cycle de vie de tous les agents",
       "edit_restricted": "Ne peut pas modifier les agents des autres",
       "manage_members": "Peut gérer les membres",
       "no_manage_members": "Ne peut pas gérer les membres",

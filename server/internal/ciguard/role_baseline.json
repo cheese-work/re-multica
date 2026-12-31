@@ -2037,7 +2037,6 @@
     "b6d62a4a250b13eb44406a51e270025cb9c05ca690a30190fab65688972f4509": 1,
     "e515905f1bde77ca6b0a5d27e39f90b4a66d959d49a9782e8b660fce9911ae9e": 1,
     "e7323606c2f5993fb7c0aedfd529e157a6f55429e636ee6d39be37451fd90f7a": 4,
-    "e8e27bf734733c4608bd757b6ca4804db6fec63c2aad8f237953f5786be457f6": 1,
     "fd977fefd3deb87009915bcdf840b5fea3fa1feab60e97b5a95d45ba1c1dd298": 1,
     "fe12c9a97de3652cc991526919fdec6aaedc09550e139d8b2f2d4f190ec57971": 1
   },
@@ -2706,8 +2705,7 @@
     "fb41dde81a6ecb519f56e3da00a5169ffb12154805ab9317eec69e7f836f24dd": 1
   },
   "server/internal/handler/workspace_mcp_api.go": {
-    "003bb050b31a513c47c2654560ea45ac5dc3675d56d10b3fcc89bdde07976000": 1,
-    "8895241730b72dbcdc71b7f8a9ecf0fababa1114cdfa1b3aa570f9a03e3d8bd0": 1
+    "003bb050b31a513c47c2654560ea45ac5dc3675d56d10b3fcc89bdde07976000": 1
   },
   "server/internal/handler/workspace_revoke.go": {
     "0a40e3b3306a5164fb13addac5ad33327da001cf5d87473ae37c419bfd520628": 1,
@@ -2968,7 +2966,6 @@
     "fe2cfea8a32bde2bffd33d17167f643e09f53a8ae0e094870c5166da0f25f9b7": 1
   },
   "server/internal/service/member_departure.go": {
-    "b53b08390387daaa0204be4e9c0c166c869036e32fc6aee953fb33420be158a3": 1,
     "b77a92a862f5c0e22732b335f07267cb905f3e5ec129c12f664c7497cb390a67": 1
   },
   "server/internal/service/plugin_action.go": {

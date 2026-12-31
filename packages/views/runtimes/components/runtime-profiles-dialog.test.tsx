@@ -10,6 +10,7 @@ import enCommon from "../../locales/en/common.json";
 import enRuntimes from "../../locales/en/runtimes.json";
 
 const queryState = vi.hoisted(() => ({
+  role: "owner",
   profiles: [] as RuntimeProfile[],
   runtimes: [] as AgentRuntime[],
   isLoading: false,
@@ -31,6 +32,10 @@ vi.mock("@tanstack/react-query", async () => {
     })),
   };
 });
+
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ role: queryState.role }),
+}));
 
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn() },
@@ -113,6 +118,7 @@ function renderDialog({
 
 describe("RuntimeProfilesDialog", () => {
   beforeEach(() => {
+    queryState.role = "owner";
     queryState.profiles = [];
     queryState.runtimes = [];
     queryState.isLoading = false;
@@ -124,6 +130,18 @@ describe("RuntimeProfilesDialog", () => {
       }),
     );
     mutationState.updateProfile.mockResolvedValue(profile());
+  });
+
+  it("sends only metadata when an admin renames a profile", async () => {
+    queryState.role = "admin";
+    renderDialog({ intent: "edit", initialProfile: profile({ daemon_id: null }) });
+    expect(screen.queryByLabelText("Machine (optional)")).toBeNull();
+    expect(screen.getByLabelText("Command")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "New name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mutationState.updateProfile).toHaveBeenCalledWith({
+      profileId: "prof-1", patch: { display_name: "New name", description: null },
+    }));
   });
 
   it.each([false, true])("binds an existing profile and surfaces usage conflicts (%s)", async (conflict) => {
@@ -196,6 +214,15 @@ describe("RuntimeProfilesDialog", () => {
     expect(
       screen.getAllByRole("button", { name: "New custom runtime" }),
     ).toHaveLength(1);
+  });
+
+  it.each(["owner", "admin"])("gates profile deletion for %s", (role) => {
+    queryState.role = role;
+    queryState.profiles = [profile()];
+    renderDialog();
+    fireEvent.click(screen.getByText("Team Codex"));
+    expect(screen.getByRole("button", { name: /Edit/ })).toBeEnabled();
+    expect(!!screen.queryByRole("button", { name: /Delete/ })).toBe(role === "owner");
   });
 
   it("renders custom profiles before the collapsed built-in reference section", () => {
