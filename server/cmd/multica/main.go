@@ -106,6 +106,7 @@ func init() {
 	rootCmd.AddCommand(ghCmd)
 	rootCmd.AddCommand(autopilotCmd)
 	rootCmd.AddCommand(workspaceCmd)
+	rootCmd.AddCommand(newRoleCommand())
 	rootCmd.AddCommand(repoCmd)
 	rootCmd.AddCommand(environmentCmd)
 	rootCmd.AddCommand(skillCmd)

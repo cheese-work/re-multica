@@ -1891,6 +1891,20 @@ type IssueWorkflow struct {
 	OwnerID          pgtype.UUID        `json:"owner_id"`
 }
 
+type JobRole struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Key         string      `json:"key"`
+	Name        string      `json:"name"`
+}
+
+type JobRoleHolder struct {
+	RoleID   pgtype.UUID `json:"role_id"`
+	MemberID pgtype.UUID `json:"member_id"`
+	Position int32       `json:"position"`
+	Source   string      `json:"source"`
+}
+
 type LarkAppConnection struct {
 	ID               pgtype.UUID        `json:"id"`
 	AppSlug          string             `json:"app_slug"`
@@ -2565,6 +2579,15 @@ type RollupUsageBucket struct {
 	UncostedCacheReadTokens  pgtype.Int8        `json:"uncosted_cache_read_tokens"`
 	UncostedCacheWriteTokens pgtype.Int8        `json:"uncosted_cache_write_tokens"`
 	TaskCount                int64              `json:"task_count"`
+}
+
+type RuntimeHostSample struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Machine     string             `json:"machine"`
+	Coarse      bool               `json:"coarse"`
+	Bucket      pgtype.Timestamptz `json:"bucket"`
+	SampledAt   pgtype.Timestamptz `json:"sampled_at"`
+	Gauges      []byte             `json:"gauges"`
 }
 
 type RuntimeProfile struct {

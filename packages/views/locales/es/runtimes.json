@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "Métricas del equipo",
+    "history": "Historial del equipo",
+    "no_sample": "Sin muestra del equipo",
+    "empty": "Sin muestras en este intervalo",
+    "loading": "Cargando muestras...",
+    "usage": "Uso de {{name}}",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "Sin conexión",
+    "stale": "Desactualizado",
+    "live": "En directo",
+    "not_measured": "Sin medición"
+  },
   "claim_pause": {
     "since": "Desde {{since}}",
     "since_unknown": "Hora de inicio sin informar",

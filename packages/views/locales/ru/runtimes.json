@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "Метрики машины",
+    "history": "История машины",
+    "no_sample": "Нет замеров машины",
+    "empty": "Нет замеров за этот период",
+    "loading": "Загрузка замеров...",
+    "usage": "Использование {{name}}",
+    "capacity": "{{used}} / {{total}} ГиБ",
+    "temperature": "{{value}} °C",
+    "offline": "Не в сети",
+    "stale": "Устаревшие данные",
+    "live": "В реальном времени",
+    "not_measured": "Не измерено"
+  },
   "claim_pause": {
     "since": "С {{since}}",
     "since_unknown": "Время начала не сообщено",
