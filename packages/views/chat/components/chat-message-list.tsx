@@ -1,5 +1,6 @@
 "use client";
 
+import { SourceApprovalCards } from "../../common/source-approval-cards";
 import {
   memo,
   use,
@@ -163,6 +164,7 @@ interface ChatMessageListProps {
   onLoadOlderMessages?: () => void;
   /** Transform assistant task text for embedded chat protocols before render/copy. */
   transformContent?: (content: string) => string;
+  showConfigApprovals?: boolean;
   /** Send the full hidden prompt behind an assistant follow-up chip. */
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
   /** Put a follow-up chip's full prompt into the composer instead of sending it. */
@@ -279,6 +281,7 @@ export function ChatMessageList({
   isFetchingOlderMessages = false,
   onLoadOlderMessages,
   transformContent,
+  showConfigApprovals = false,
   onQuickAction,
   onEditQuickAction,
   quickActionsDisabled = false,
@@ -833,6 +836,9 @@ export function ChatMessageList({
                   onRetryProjectCheckin={onRetryProjectCheckin}
                   retryTarget={retryTarget}
                 />
+                {showConfigApprovals && revealKey && item.kind === "message" && isUserRow && (
+                  <SourceApprovalCards conversation="chat_session_id" conversationId={revealKey} sourceId={item.message.id} />
+                )}
               </IssuePeekAnchorScope>
             </div>
           );

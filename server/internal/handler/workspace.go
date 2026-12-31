@@ -111,6 +111,7 @@ type WorkspaceActionAccess struct {
 	ConnectApp        bool `json:"connect_app"`
 	CreateToken       bool `json:"create_token"`
 	ImportHostedSkill bool `json:"import_hosted_skill"`
+	Approve           bool `json:"approve_config"`
 }
 
 type WorkspaceResponse struct {
@@ -192,6 +193,7 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 		ConnectApp:        capability.Can(role, capability.AppConnectionManage, visible),
 		CreateToken:       capability.Can(role, capability.TokenCreate, visible),
 		ImportHostedSkill: capability.Can(role, capability.SkillImportHosted, visible),
+		Approve:           capability.Can(role, capability.WorkspaceConfigApprove, visible),
 	}
 	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
