@@ -262,18 +262,95 @@ async function api(env, path, fetchImpl) {
 // The start of the 8-hour slot a time falls in: 06:17, 14:17 or 22:17 ICT (07:17 UTC and every 8 h).
 export const slot = (ms, period = 8 * 3600e3, start = (7 * 60 + 17) * 60e3) => Math.floor((ms - start) / period) * period + start;
 
-// The newest main commit whose CI was green when this run's slot started. GitHub starts timers hours
-// late, so many runs may serve one slot; this makes all of them, and their reruns, choose one commit.
-// `tried` says that an earlier run already chose it: a slot repeats neither a failure nor a skip.
+const SLOT_LENGTH = 8 * 3600e3;
+const SLOT_LIMIT = 3;
+const SLOT_REPORT = /^slot ([0-9a-f]{40})$/;
+
+function slotRecord(jobs) {
+  const report = jobs.find((job) => SLOT_REPORT.test(job.name) && job.conclusion !== "skipped");
+  if (report?.conclusion && report.conclusion !== "cancelled") {
+    const passed = (name) => report.steps?.some((step) => step.name === name && step.conclusion === "success");
+    return {
+      sha: report.name.slice(5),
+      state: passed("Safe to retry") ? "retry" : passed("Slot shipped") ? "shipped" : passed("Slot satisfied") ? "satisfied" : "closed",
+    };
+  }
+  // Legacy runs and interrupted runs may only have the deploy job. Once that
+  // job started, treat a missing outcome as unsafe to retry.
+  const deploy = jobs.find((job) => /^deploy [0-9a-f]{40}$/.test(job.name) && job.conclusion !== "skipped");
+  if (deploy) {
+    const verified = jobs.some((job) => job.name === "verify" && job.conclusion === "success");
+    return { sha: deploy.name.slice(7), state: deploy.conclusion === "success" && verified ? "shipped" : "closed" };
+  }
+}
+
+// Automatic triggers share the slot concurrency group. Only explicit pre-cutover
+// stops can spend another attempt, even when a newer commit has become green.
 export async function candidate(env, fetchImpl = fetch) {
-  const start = slot(Date.parse((await api(env, `actions/runs/${env.GITHUB_RUN_ID}`, fetchImpl)).created_at));
-  const best = await latestGreenMain((path) => api(env, path, fetchImpl), start);
-  if (!best) throw new GateError(`no main commit had green CI at ${new Date(start).toISOString()}`);
-  const first = slot(Date.parse(best.updated_at) - 1) + 8 * 3600e3; // the first slot that could choose it
-  const { workflow_runs: runs } = await api(env, `actions/workflows/cd-deploy.yml/runs?branch=main&per_page=100&created=%3E%3D${new Date(first).toISOString().slice(0, 19)}Z`, fetchImpl);
-  // Skipped: the schedule was off. Cancelled: a waiting run that a newer one replaced.
-  const tried = runs.some((r) => SLOT_EVENTS.includes(r.event) && r.id < Number(env.GITHUB_RUN_ID) && !["skipped", "cancelled"].includes(r.conclusion));
-  return { sha: best.head_sha, tried };
+  const request = (path) => api(env, path, fetchImpl);
+  const id = Number(env.GITHUB_RUN_ID);
+  const run = await request(`actions/runs/${id}`);
+  const start = slot(Date.parse(run.created_at));
+  if (env.GITHUB_RUN_ATTEMPT === "1" && Date.parse(run.run_started_at) >= start + SLOT_LENGTH) {
+    return { tried: true, stop: "the queued attempt started after its slot ended" };
+  }
+  if (env.GITHUB_RUN_ATTEMPT > 1) {
+    // An authorized rerun approves the originally selected SHA, not a later green commit.
+    const { jobs } = await request(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
+    const original = slotRecord(jobs);
+    if (original) {
+      fail(original.state === "closed" ? [`the original attempt for ${original.sha} is closed after a deploy or unknown failure`] : []);
+      return { sha: original.sha, tried: false };
+    }
+  }
+  // The cutoff for legacy manual reruns is unchanged. New attempts re-resolve main.
+  const best = await latestGreenMain(request, env.GITHUB_RUN_ATTEMPT > 1 ? start : start + SLOT_LENGTH - 1);
+  if (!best) throw new GateError("no main commit had green CI for this slot");
+  if (env.GITHUB_RUN_ATTEMPT > 1) return { sha: best.head_sha, tried: false };
+
+  const sha = best.head_sha;
+  const since = new Date(Math.min(start, Date.parse(best.created_at ?? best.updated_at))).toISOString().slice(0, 19);
+  const path = `actions/workflows/cd-deploy.yml/runs?branch=main&per_page=100&created=%3E%3D${since}Z`;
+  let attempts = 0;
+  for (let page = 1; page <= 10; page++) {
+    const { workflow_runs: runs } = await request(page === 1 ? path : `${path}&page=${page}`);
+    const earlier = runs.filter((r) => SLOT_EVENTS.includes(r.event) && r.id !== id &&
+      Date.parse(r.created_at) < start + SLOT_LENGTH && r.conclusion && r.conclusion !== "skipped");
+    for (let i = 0; i < earlier.length; i += 10) {
+      const records = await Promise.all(earlier.slice(i, i + 10).map(async (r) => ({
+        record: slotRecord((await request(`actions/runs/${r.id}/jobs?per_page=100`)).jobs),
+        sameSlot: Date.parse(r.created_at) >= start,
+      })));
+      for (const { record, sameSlot } of records) {
+        if (!record) continue;
+        if (record.state === "closed" && (sameSlot || record.sha === sha)) {
+          return { sha, tried: true, stop: `deployment of ${record.sha} failed after cutover began or its outcome is unknown` };
+        }
+        if ((record.state === "shipped" && sameSlot) || (record.sha === sha && ["satisfied", "shipped"].includes(record.state))) return { sha, tried: true };
+        if (sameSlot && record.state === "retry") attempts++;
+      }
+    }
+    if (runs.length < 100) {
+      return attempts >= SLOT_LIMIT
+        ? { sha, tried: true, stop: `the slot reached its ${SLOT_LIMIT}-attempt limit` }
+        : { sha, tried: false };
+    }
+  }
+  throw new GateError("deploy history exceeded the lookup limit; cannot safely retry");
+}
+
+export function slotResult({ plan, deploy, verify, cutover, authorize, build, state, notice }) {
+  if (verify === "success" && cutover === "true") return { state: "shipped", reason: "Cutover verified." };
+  if (["current", "unchanged"].includes(plan) || verify === "success") return { state: "satisfied", reason: "The candidate is verified or no image needs deploying." };
+  if (notice) return { state: "retry", reason: notice };
+  if (plan === "approval") return { state: "retry", reason: "Migration approval required. See the plan job for the migration list and authorized rerun." };
+  if (deploy === "skipped" && (build === "failure" || authorize === "failure")) {
+    return { state: "retry", reason: "Qualification lookup or image build failed before deploy." };
+  }
+  if (["pull-failed", "registry-failed"].includes(state)) {
+    return { state: "retry", reason: "Registry login or image pull failed before cutover." };
+  }
+  return { state: "closed", reason: "Deploy or verification failed without a confirmed pre-cutover stop. See the plan, deploy and verify job logs." };
 }
 
 // A run that may hold a qualification record. A slot builds inside its own cd-deploy.yml run, where
@@ -350,7 +427,7 @@ function checkHoldHealth(cfg, run, podman, env) {
 // a later job checks that E5 still serves that baseline and recreates dead containers at most once.
 // `plan` (with dryRun) says before any build whether the candidate is worth one.
 export async function cutover(o, deps = {}) {
-  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, served = () => {} } = deps;
+  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, served = () => {}, pullFailed = () => {} } = deps;
   const cfg = Object.fromEntries(readFileSync(o.config, "utf8").split("\n").map((l) => l.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
   fail(HOST_KEYS.filter((k) => !cfg[k]).map((k) => `host config lacks ${k}`));
   const podman = cfg.PODMAN || "podman";
@@ -544,7 +621,11 @@ export async function cutover(o, deps = {}) {
         break;
       } catch (err) {
         // Only retry Podman diagnostics. A local timeout already consumed 900 s of the job.
-        if (!(err instanceof GateError) || err.cause || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) throw err;
+        if (!(err instanceof GateError)) throw err;
+        if (err.cause || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) {
+          pullFailed();
+          throw err;
+        }
         log(`Retrying candidate pull after attempt ${attempt}`);
         await sleep(attempt * 5000);
       }
@@ -627,6 +708,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     authorize: async () => {
       const isSlot = SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME);
       const c = !isSlot ? {} : env.CANDIDATE_SHA ? { sha: env.CANDIDATE_SHA } : await candidate(env);
+      if (c.stop) {
+        if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `### Not deployed${c.sha ? `: ${c.sha}` : ""}\n\n${c.stop}\n`);
+        throw new GateError(c.stop);
+      }
       const r = authorize({ ...env, SLOT_SHA: c.sha }, isSlot ? await merger(env, c.sha) : "");
       if (c.tried && env.GITHUB_RUN_ATTEMPT === "1") return output({ sha: c.sha, deploy: "false", notice: "" });
       if (env.CANDIDATE_SHA) fail(r.deploy === "true" && r.sha === env.CANDIDATE_SHA ? [] : [`attempt ${env.GITHUB_RUN_ATTEMPT} may not deploy ${env.CANDIDATE_SHA}`]);
@@ -651,16 +736,20 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         dryRun: env.DRY_RUN === "true",
         attempt: env.GITHUB_RUN_ATTEMPT,
         runner: env.RUNNER_NAME,
-      });
+      }, { pullFailed: () => output({ state: "pull-failed" }) });
       return output({ state });
     },
+    "slot-result": () => output(slotResult({
+      plan: env.PLAN_STATE, deploy: env.DEPLOY_RESULT, verify: env.VERIFY_RESULT, cutover: env.VERIFIED_CUTOVER,
+      authorize: env.AUTHORIZE_RESULT, build: env.BUILD_RESULT, state: env.DEPLOY_STATE, notice: env.APPROVAL_NOTICE,
+    })),
     verify: () => cutover(
       { config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true, run: env.GITHUB_RUN_ID, deployState: env.DEPLOY_STATE },
       { served: (sha, rolledBack) => output({ served: sha, rolled_back: rolledBack }) },
     ),
   };
   try {
-    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs migrations <base>|authorize|plan|find|admit <record>|cutover|verify");
+    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs migrations <base>|authorize|plan|find|admit <record>|cutover|verify|slot-result");
     console.log(await commands[cmd]());
   } catch (err) {
     if (!(err instanceof GateError)) throw err;
