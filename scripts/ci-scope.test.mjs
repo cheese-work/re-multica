@@ -5,7 +5,7 @@ import { dirname, join, matchesGlob, posix, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkGate, decideScopes, filters, prepareMain } from "./ci-scope.mjs";
+import { checkGate, decideScopes, filters, latestGreenMain, prepareMain } from "./ci-scope.mjs";
 
 // The filters use only literal paths, * and **; Node's matcher exercises those
 // against realistic changes, including files removed or renamed by a PR.
@@ -637,4 +637,22 @@ test("the Go test scan follows relative paths, constants and repo-root helpers",
   const missing = uncoveredReads(root, reads, [".env.example", "examples/plugins/**", "scripts/*.sh"]);
   assert.equal(missingFilterMessage(missing).split("\n").at(-1),
     '  ".multica/environments.toml"  (read by server/pkg/a/a_test.go)');
+});
+
+test("latest green main searches beyond a full page of deferred runs", async () => {
+  const head = "a".repeat(40);
+  const updated = "2026-12-31T06:40:00Z";
+  const runs = Array.from({ length: 100 }, (_, index) => ({
+    id: 200 - index, run_number: 200 - index, run_attempt: 1, head_sha: head, updated_at: updated,
+  }));
+  const green = { ...runs[0], id: 100, run_number: 100 };
+  const request = async (path) => {
+    if (path.includes("/workflows/")) {
+      return { workflow_runs: path.endsWith("&page=2") ? [green] : runs };
+    }
+    const conclusion = path.includes("/runs/100/") ? "success" : "skipped";
+    return { jobs: ["backend", "frontend"].map((name) => ({ name, head_sha: head, conclusion })) };
+  };
+
+  assert.equal(await latestGreenMain(request, Date.parse(updated)), green);
 });
