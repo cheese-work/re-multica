@@ -533,7 +533,8 @@ type Handler struct {
 	// trigger is a no-op) when GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY are unset,
 	// so the feature degrades cleanly on deployments without a private key.
 	// Wired in cmd/server/router.go after New.
-	PRRefresh *ghsnapshot.Manager
+	PRRefresh          *ghsnapshot.Manager
+	reviewClaimLookups *reviewClaimLookups
 	// DeployAncestry checks whether a deployed commit contains a merged pull
 	// request (RC-308). Nil without the GitHub App client.
 	DeployAncestry  deploymentAncestry
@@ -676,6 +677,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		slog.Warn("github: PR snapshot pipeline disabled (invalid App private key)", "err", err)
 	}
 	h.PRRefresh = h.newPRRefresh(ghClient)
+	h.reviewClaimLookups = &reviewClaimLookups{}
 	if ghClient.Enabled() {
 		h.DeployAncestry = ghClient
 	}
