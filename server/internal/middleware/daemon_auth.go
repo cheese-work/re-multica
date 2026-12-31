@@ -22,6 +22,7 @@ const (
 	ctxKeyDaemonAuthPath
 	ctxKeyDaemonTokenHash
 	ctxKeyDaemonTokenOwnerID
+	ctxPilot
 )
 
 // Daemon auth path labels exposed via context for slow-log attribution.
@@ -97,6 +98,15 @@ func WithDaemonContext(ctx context.Context, workspaceID, daemonID string) contex
 	return ctx
 }
 
+func Pilot(ctx context.Context) *db.LockPilotAccessParams {
+	p, _ := ctx.Value(ctxPilot).(*db.LockPilotAccessParams)
+	return p
+}
+
+func WithPilot(ctx context.Context, p *db.LockPilotAccessParams) context.Context {
+	return context.WithValue(ctx, ctxPilot, p)
+}
+
 // standardCredentialPurpose is the database default for existing issuers.
 const standardCredentialPurpose = "standard"
 
@@ -112,7 +122,7 @@ const standardCredentialPurpose = "standard"
 //     and a daemon converges on one DB round-trip per AuthCacheTTL window.
 //
 // Cache misses fall back to the original DB-backed behavior.
-func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.DaemonTokenCache) func(http.Handler) http.Handler {
+func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.DaemonTokenCache, pilot ...http.Handler) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// X-Actor-Source is server-set only — strip any
@@ -182,8 +192,18 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 					return
 				}
 
-				// Deny every pilot operation, including the WebSocket upgrade,
-				// before caching the identity or attaching a daemon principal.
+				// A pilot never enters the standard router or token cache.
+				if dt.Purpose == "pilot" && len(pilot) == 1 {
+					owner := uuidToString(dt.OwnerID)
+					if rejectDeniedDaemonTokenOwner(w, r, owner) {
+						return
+					}
+					ctx := WithDaemonContext(r.Context(), uuidToString(dt.WorkspaceID), dt.DaemonID)
+					ctx = WithDaemonTokenOwnerID(WithDaemonTokenHash(ctx, hash), owner)
+					scope := &db.LockPilotAccessParams{RuntimeID: dt.PilotRuntimeID, Generation: dt.PilotGeneration, TokenHash: hash}
+					pilot[0].ServeHTTP(w, r.WithContext(WithPilot(ctx, scope)))
+					return
+				}
 				if dt.Purpose != standardCredentialPurpose {
 					writeError(w, http.StatusForbidden, "credential purpose does not allow this operation")
 					return

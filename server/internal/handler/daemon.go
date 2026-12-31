@@ -2000,6 +2000,9 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 // path never reads agent_runtime. HTTP heartbeat remains the stateless lookup
 // fallback for a daemon that stops receiving WebSocket acknowledgements.
 func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws.ClientIdentity, runtimeID string, req protocol.DaemonHeartbeatRequestPayload) (*protocol.DaemonHeartbeatAckPayload, error) {
+	if p := identity.Pilot; p != nil {
+		return h.pilotBeat(ctx, *p, runtimeID)
+	}
 	lease := identity.RuntimeLeases[runtimeID]
 	if lease == nil {
 		return nil, fmt.Errorf("runtime not in connection lease")
@@ -2639,6 +2642,13 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// An explicit force list also opts in for clients that predate the header.
+	if p := middleware.Pilot(r.Context()); p != nil {
+		if len(req.RuntimeIDs) != 1 || req.RuntimeIDs[0] != uuidToString(p.RuntimeID) {
+			denyPilot(w, r)
+			return
+		}
+		req.MaxTasks = min(req.MaxTasks, 1)
+	}
 	wantAck := len(req.ForceRecheckRuntimeIDs) > 0 || requestHasClientCapability(r, protocol.DaemonCapabilityForceRecheckV1)
 	respondEmpty := func() {
 		response := map[string]any{"tasks": []AgentTaskResponse{}}
@@ -2818,7 +2828,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		tokenStr, terr := auth.GenerateAgentTaskToken()
+		tokenStr, terr := claimTaskToken(&task)
 		if terr != nil {
 			slog.Error("batch claim: generate task token failed; requeueing claim",
 				"task_id", uuidToString(task.ID), "error", terr)
@@ -2872,6 +2882,13 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			"total_ms", time.Since(start).Milliseconds())
 	}
 	response := map[string]any{"tasks": out}
+	if middleware.Pilot(r.Context()) != nil {
+		claims := make([]any, len(out))
+		for i, c := range out {
+			claims[i] = pilotClaimWire(c)
+		}
+		response["tasks"] = claims
+	}
 	if wantAck {
 		// An explicit empty list keeps outstanding hints pending. Absence
 		// tells the client to fall back to legacy polling.
@@ -2887,7 +2904,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	// omit the support bit so the daemon conservatively retains its ordinary
 	// PollInterval. Omitted claims also retain that short poll in case recovery
 	// failed or the task_available wakeup raced with this response.
-	if len(out) == len(claimed) && len(out) < maxTasks && requestHasClientCapability(r, protocol.DaemonCapabilityClaimPollHintsV1) {
+	if middleware.Pilot(r.Context()) == nil && len(out) == len(claimed) && len(out) < maxTasks && requestHasClientCapability(r, protocol.DaemonCapabilityClaimPollHintsV1) {
 		nextDeferred, nextErr := h.Queries.NextDeferredTaskFireAtForRuntimes(r.Context(), authorized)
 		if nextErr != nil {
 			slog.Warn("batch claim: next deferred task lookup failed; retaining short client poll",
@@ -3129,6 +3146,9 @@ func (h *Handler) finalizeClaimDelivery(
 		}
 		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
 			return err
+		}
+		if task.PilotRuntimeID.Valid {
+			return nil
 		}
 		if response != nil && response.stepPreset != nil {
 			if err := qtx.RecordWorkflowStepPresetAttempt(ctx, *response.stepPreset); err != nil {
@@ -3736,6 +3756,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		generation := task.DispatchedAt.Time.UTC().Format(time.RFC3339Nano)
 		resp.DispatchedAt = &generation
 		resp.StartClaimSupported = true
+	}
+	if task.PilotRuntimeID.Valid || middleware.Pilot(r.Context()) != nil {
+		claim := daemonTaskResponse(*task, runtimeWorkspaceID)
+		agent := &TaskAgentData{ID: claim.AgentID, Model: task.PilotModel.String}
+		err := h.DB.QueryRow(r.Context(), `SELECT a.name,a.instructions,COALESCE(a.thinking_level,''),COALESCE(a.service_tier,''),
+            i.title,COALESCE(i.project_id::text,''),w.slug FROM agent a JOIN workspace w ON w.id=a.workspace_id
+            JOIN issue i ON i.workspace_id=w.id WHERE a.id=$1 AND i.id=$2 AND w.id=$3 AND a.archived_at IS NULL`,
+			task.AgentID, task.IssueID, runtime.WorkspaceID).Scan(&agent.Name, &agent.Instructions, &agent.ThinkingLevel, &agent.ServiceTier,
+			&claim.IssueTitle, &claim.ProjectID, &claim.WorkspaceSlug)
+		if err != nil || !task.PilotRuntimeID.Valid || task.PilotRuntimeID != runtime.ID {
+			return AgentTaskResponse{}, nil, nil, 0, 0, &claimBuildFailure{status: http.StatusForbidden, message: "pilot claim unavailable"}
+		}
+		claim.Agent, claim.DispatchedAt, claim.StartClaimSupported = agent, resp.DispatchedAt, true
+		return claim, nil, nil, 0, 0, nil
 	}
 	var issueNumber, parentIssueNumber int32
 	// Claim-only capability: this server resolves the squad-leader role on the
@@ -5657,7 +5691,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "runtime owner required to mint task token")
 		return
 	}
-	tokenStr, terr := auth.GenerateAgentTaskToken()
+	tokenStr, terr := claimTaskToken(task)
 	if terr != nil {
 		outcome = "error_token"
 		slog.Error("task claim: failed to generate agent task token",
@@ -5725,7 +5759,11 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 			skillPayloadBytes = len(skillPayload)
 		}
 	}
-	payloadBytes, _ = writeMeasuredJSON(w, http.StatusOK, map[string]any{"task": resp})
+	var wire any = resp
+	if task.PilotRuntimeID.Valid {
+		wire = pilotClaimWire(resp)
+	}
+	payloadBytes, _ = writeMeasuredJSON(w, http.StatusOK, map[string]any{"task": wire})
 }
 
 type resolveSkillBundlesRequest struct {
@@ -5891,9 +5929,11 @@ func (h *Handler) ListPendingTasksByRuntime(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	resp := make([]AgentTaskResponse, len(tasks))
-	for i, t := range tasks {
-		resp[i] = taskToResponse(t, workspaceID)
+	resp := make([]AgentTaskResponse, 0, len(tasks))
+	for _, t := range tasks {
+		if h.pilotAllowsTask(r.Context(), t.ID) {
+			resp = append(resp, daemonTaskResponse(t, workspaceID))
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -5926,7 +5966,7 @@ func (h *Handler) ExtendTaskPrepareLease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, taskToResponse(*updated, taskWorkspaceID))
+	writeJSON(w, http.StatusOK, daemonTaskResponse(*updated, taskWorkspaceID))
 }
 
 // StartTask marks a dispatched task as running.
@@ -5951,6 +5991,10 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	legacy := req.RuntimeID == "" && req.DispatchedAt == ""
+	if legacy && startTask.PilotRuntimeID.Valid {
+		denyPilot(w, r)
+		return
+	}
 	var claim db.LockAgentTaskStartClaimParams
 	if !legacy {
 		runtimeID, ok := parseUUIDOrBadRequest(w, req.RuntimeID, "runtime_id")
@@ -6078,7 +6122,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slog.Info("task started", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
-	resp := taskToResponse(*task, workspaceID)
+	resp := daemonTaskResponse(*task, workspaceID)
 	// Also true for a replayed start: the first one published it.
 	resp.StartProgressPublished = true
 	resp.ModelConnection = selected
@@ -6330,7 +6374,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !transitioned {
-		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+		writeJSON(w, http.StatusOK, daemonTaskResponse(*task, workspaceID))
 		return
 	}
 
@@ -6363,7 +6407,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("task completed", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
-	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+	writeJSON(w, http.StatusOK, daemonTaskResponse(*task, workspaceID))
 }
 
 // emitIssueExecutedOnFirstCompletion atomically flips issue.first_executed_at
@@ -6473,6 +6517,9 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 	scheduled := 0
 	for i := range comments {
 		c := comments[i]
+		if task.PilotRuntimeID.Valid && slices.Contains(plannedCommentIDs, c.ID) {
+			continue // Pilot claims omit receipts. Replaying planned inputs would loop forever.
+		}
 		if _, ok := delivered[uuidToString(c.ID)]; ok {
 			// Already delivered to this run (trigger or pre-claim coalesced).
 			continue
@@ -7094,7 +7141,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		return
 	}
 	if !transitioned {
-		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+		writeJSON(w, http.StatusOK, daemonTaskResponse(*task, workspaceID))
 		return
 	}
 
@@ -7107,7 +7154,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 	}
 
 	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", task.Error.String, "failure_reason", req.FailureReason)
-	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+	writeJSON(w, http.StatusOK, daemonTaskResponse(*task, workspaceID))
 }
 
 // Task Messages (live agent output)
@@ -8353,6 +8400,10 @@ func (h *Handler) BatchIssueGCCheck(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid issue_id")
 			return
 		}
+		if !h.pilotAllowsIssue(r.Context(), parsedID) {
+			denyPilot(w, r)
+			return
+		}
 		parsedIDs = append(parsedIDs, parsedID)
 		canonicalIDs = append(canonicalIDs, uuidToString(parsedID))
 	}
@@ -8430,6 +8481,10 @@ func (h *Handler) GetIssueGCCheck(w http.ResponseWriter, r *http.Request) {
 	issueID := chi.URLParam(r, "issueId")
 	issueUUID, ok := parseUUIDOrBadRequest(w, issueID, "issue_id")
 	if !ok {
+		return
+	}
+	if !h.pilotAllowsIssue(r.Context(), issueUUID) {
+		denyPilot(w, r)
 		return
 	}
 	issue, err := h.Queries.GetIssueGCStatus(r.Context(), issueUUID)
@@ -8603,6 +8658,12 @@ func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ctx := r.Context()
+	if middleware.Pilot(ctx) != nil {
+		if len(sessionIDs)+len(runIDs) > 0 || slices.ContainsFunc(taskIDs, func(id pgtype.UUID) bool { return !h.pilotAllowsTask(ctx, id) }) {
+			denyPilot(w, r)
+			return
+		}
+	}
 	sessions := make(map[string]batchGCCheckItem, len(sessionIDs))
 	if len(sessionIDs) > 0 {
 		rows, err := h.Queries.ListChatSessionGCStatuses(ctx, db.ListChatSessionGCStatusesParams{

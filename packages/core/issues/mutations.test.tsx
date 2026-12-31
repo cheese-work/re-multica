@@ -38,6 +38,7 @@ import {
 } from "../agents/queries";
 import { onIssueReactionAdded, onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
 import { stableCommentKey, usePendingCommentsStore } from "./stores";
+import { useModalStore } from "../modals";
 import { useStarPromptStore } from "../star-prompt";
 import { inboxKeys, inboxListOptions, inboxUnreadSummaryOptions } from "../inbox/queries";
 import {
@@ -2780,5 +2781,81 @@ describe("post-dispatch agent run refresh (MUL-11183)", () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+  });
+});
+
+describe("issue cancellation with active runs", () => {
+  const response = { code: "cancel_runs_choice_required", run_ids: ["run-1", "run-2"] };
+
+  async function choose(action: "stop" | "keep") {
+    await waitFor(() => expect(useModalStore.getState().modal).toBe("issue-cancel-runs"));
+    const { data, close } = useModalStore.getState();
+    expect(data?.count).toBe(2);
+    await act(async () => {
+      (data?.choose as (action: string) => void)(action);
+      close();
+    });
+  }
+
+  it("waits for the user's choice before retrying a single cancellation", async () => {
+    const issue = makeIssue(1, { status: "todo" });
+    const updateIssue = vi.fn()
+      .mockRejectedValueOnce(new ApiError("Choose stop or keep", 409, "Conflict", response))
+      .mockResolvedValueOnce({ ...issue, status: "cancelled" });
+    setApiInstance({ updateIssue } as unknown as ApiClient);
+    const client = createQueryClient();
+    client.setQueryData(issueKeys.detail(WS_ID, issue.id), issue);
+    const { result } = renderHook(() => useUpdateIssue(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    act(() => result.current.mutate({ id: issue.id, status: "cancelled" }));
+    expect(client.getQueryData(issueKeys.detail(WS_ID, issue.id))).toEqual(issue);
+    await choose("keep");
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(updateIssue.mock.calls).toEqual([
+      [issue.id, { status: "cancelled" }],
+      [issue.id, { status: "cancelled", cancel_runs: "keep" }],
+    ]);
+  });
+
+  it.each(["stop", "keep"] as const)("retries the same board move with %s", async (action) => {
+    const issue = makeIssue(1, { status: "todo" });
+    const moveIssue = vi.fn()
+      .mockRejectedValueOnce(new ApiError("Choose stop or keep", 409, "Conflict", response))
+      .mockResolvedValueOnce({ ...issue, status: "cancelled" });
+    setApiInstance({ moveIssue } as unknown as ApiClient);
+    const client = createQueryClient();
+    const { result } = renderHook(() => useUpdateIssue(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    const anchors = { before_id: null, after_id: "issue-2" };
+    act(() => result.current.mutate({ id: issue.id, status: "cancelled", position: 12, move_intent: anchors }));
+    await choose(action);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(moveIssue.mock.calls).toEqual([
+      [issue.id, { status: "cancelled", ...anchors }],
+      [issue.id, { status: "cancelled", ...anchors, cancel_runs: action }],
+    ]);
+  });
+
+  it("retries only batch items that still need a choice", async () => {
+    const batchUpdateIssues = vi.fn()
+      .mockResolvedValueOnce({
+        updated: 1,
+        results: [{ issue_id: "i1", outcome: "updated" }, { issue_id: "i2", outcome: "skipped", ...response }],
+      })
+      .mockResolvedValueOnce({ updated: 1, results: [{ issue_id: "i2", outcome: "updated" }] });
+    setApiInstance({ batchUpdateIssues } as unknown as ApiClient);
+    const client = createQueryClient();
+    const { result } = renderHook(() => useBatchUpdateIssues(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    act(() => result.current.mutate({ ids: ["i1", "i2"], updates: { status: "cancelled" } }));
+    await choose("stop");
+    await waitFor(() => expect(result.current.data?.updated).toBe(2));
+    expect(batchUpdateIssues.mock.calls).toEqual([
+      [["i1", "i2"], { status: "cancelled" }],
+      [["i2"], { status: "cancelled", cancel_runs: "stop" }],
+    ]);
   });
 });

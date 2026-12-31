@@ -165,7 +165,7 @@ interface OnboardingFlowProps {
    *  except signing out, but someone creating a second workspace must be able
    *  to change their mind and return to where they were. */
   onCancel?: () => void;
-  runtimeInstructions?: React.ReactNode;
+  runtimeInstructions?: React.ComponentType<{ wsId: string }>;
   /** Desktop wires this to restart the bundled daemon so a freshly
    *  installed agent CLI gets picked up on the runtime step. Web omits
    *  it — its CLI install flow already runs on the user's machine and
@@ -181,7 +181,7 @@ export function OnboardingFlow({
   onComplete,
   mode = "first_run",
   onCancel,
-  runtimeInstructions,
+  runtimeInstructions: RuntimeInstructions,
   onRuntimeRefresh,
   runtimesPending,
 }: OnboardingFlowProps) {
@@ -232,7 +232,7 @@ export function OnboardingFlow({
   // (desktop bundles a daemon, so a CLI install card would be noise
   // there). We reuse its presence as the web signal rather than
   // introducing a redundant prop.
-  const isWeb = !!runtimeInstructions;
+  const isWeb = !!RuntimeInstructions;
 
   // Derive "what comes after `from`" from ONBOARDING_STEP_ORDER so
   // inserting/reordering a persisted step only requires editing the
@@ -479,7 +479,7 @@ export function OnboardingFlow({
               the live probe, and Cloud is a soft exit via the waitlist. */}
       {step === "runtime" &&
         workspace &&
-        (!runtimeInstructions ? (
+        (!RuntimeInstructions ? (
           <StepRuntimeConnect
             wsId={workspace.id}
             wsSlug={workspace.slug}
@@ -492,7 +492,7 @@ export function OnboardingFlow({
             wsId={workspace.id}
             wsSlug={workspace.slug}
             onNext={handleRuntimeNext}
-            cliInstructions={runtimeInstructions}
+            cliInstructions={<RuntimeInstructions wsId={workspace.id} />}
           />
         ))}
     </StepShell>

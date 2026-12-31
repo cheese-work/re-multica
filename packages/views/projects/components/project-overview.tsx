@@ -242,7 +242,7 @@ export function ProjectOverviewBody({
         </ObjectSection>
 
         <OneApp project={project} />
-        <ProjectResourcesSection projectId={project.id} />
+        <ProjectResourcesSection projectId={project.id} readOnly={!!project.archived_at} />
       </div>
     </div>
   );
