@@ -40,7 +40,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import { DaemonMirrorSummarySchema, type DaemonMirrorSummary } from "../runtimes/mirror";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, SystemWakeupInput, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
@@ -317,6 +317,10 @@ import type {
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
+  DiscordInstallation,
+  ListDiscordInstallationsResponse,
+  RegisterDiscordRequest,
+  RedeemDiscordBindingTokenResponse,
   Squad,
   SquadExportPreview,
   ExportSquadRequest,
@@ -585,6 +589,12 @@ import {
   TelegramInstallationSchema,
   ListTelegramInstallationsResponseSchema,
   RedeemTelegramBindingTokenResponseSchema,
+  DiscordInstallationSchema,
+  ListDiscordInstallationsResponseSchema,
+  RedeemDiscordBindingTokenResponseSchema,
+  EMPTY_DISCORD_INSTALLATION,
+  EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE,
+  EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE,
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
@@ -677,6 +687,8 @@ import {
   IssueEnvironmentCommandSchema,
   EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
   IssuePullRequestSummariesResponseSchema,
+  WorkspacePullRequestsSchema,
+  type WorkspacePullRequest,
   ResourceLabelsResponseSchema,
   EMPTY_LABEL,
   EMPTY_LIST_LABELS_RESPONSE,
@@ -690,8 +702,11 @@ import {
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
+  RuntimeLocalSkillImportRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
+  SkillWriteReceiptSchema,
+  type SkillWriteReceipt,
   EMPTY_SKILL,
   SkillSummaryListSchema,
   EMPTY_SKILL_SUMMARY_LIST,
@@ -732,6 +747,8 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  WorkspaceStopSchema,
+  type WorkspaceStopStatus,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
@@ -981,7 +998,7 @@ function remapSkillImportError(err: unknown): unknown {
   return new ApiError(message, err.status, err.statusText, err.body);
 }
 
-function skillFromImportResult(raw: unknown, endpoint: string): Skill {
+function skillFromImportResult(raw: unknown, endpoint: string): Skill | SkillWriteReceipt {
   const result = parseWithFallback(
     raw,
     SkillImportResultSchema,
@@ -990,12 +1007,9 @@ function skillFromImportResult(raw: unknown, endpoint: string): Skill {
   );
   if (
     (result.status === "created" || result.status === "updated") &&
-    result.skill
+    result.skill?.id
   ) {
-    const skill = parseWithFallback(result.skill, SkillSchema, EMPTY_SKILL, {
-      endpoint,
-    });
-    if (skill.id) return skill;
+    return result.skill;
   }
   throw new Error(result.reason || "Import failed");
 }
@@ -1008,6 +1022,13 @@ function requireSkill(raw: unknown, endpoint: string): Skill {
   const skill = parseWithFallback<Skill | null>(raw, SkillSchema, null, { endpoint });
   if (!skill) throw new Error(`${endpoint} returned a malformed skill`);
   return skill;
+}
+
+function parseSkillWrite(raw: unknown, endpoint: string, fallback?: Skill): Skill | SkillWriteReceipt {
+  const receipt = SkillWriteReceiptSchema.safeParse(raw);
+  if (receipt.success) return receipt.data;
+  if (fallback) return parseWithFallback(raw, SkillSchema, fallback, { endpoint });
+  return requireSkill(raw, endpoint);
 }
 
 /**
@@ -1066,6 +1087,14 @@ type WorkspaceScope = string | { workspaceId: string };
  * is for a save that others wait behind; see `answerOrTimeout`.
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
+
+const ModelConnectionSchema = z.object({
+  can_manage: z.boolean().catch(false),
+  available: z.boolean().catch(false),
+  configured: z.boolean().catch(false),
+  enabled: z.boolean().catch(false),
+  runtime_id: z.string().catch(""),
+});
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1165,6 +1194,23 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
     clearTimeout(timer);
   }
 }
+
+const configApprovalStatus = z.object({ status: z.string() });
+const profileStarter = z.object({ label: z.string(), prompt: z.string() });
+const configApprovalProfile = z.object({ description: z.string(), conversation_starters: z.array(profileStarter) });
+const configApprovalOwner = configApprovalStatus.extend({
+  operation: z.literal("agent.profile.update.v1"),
+  can_decide: z.boolean(),
+  target_name: z.string().optional(),
+  expires_at: z.string().optional(),
+  applied_at: z.string().optional(),
+  changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
+});
+const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
+function configApprovalPath(workspaceId: string, proposalId: string) {
+  return `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations/${encodeURIComponent(proposalId)}`;
+}
+type WorkspaceStopIntent = { stopped: boolean; revision: number };
 
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
@@ -1578,7 +1624,7 @@ export class ApiClient {
       requestId: rid,
       method,
       path,
-      body: typeof init?.body === "string" ? init.body : null,
+      body: path !== "/api/me/browser-push" && typeof init?.body === "string" ? init.body : null,
     });
 
     const { readOnly: _readOnly, failUnanswered, ...requestInit } = init ?? {};
@@ -1759,6 +1805,21 @@ export class ApiClient {
 
   async issueCliToken(): Promise<{ token: string }> {
     return this.fetch("/api/cli-token", { method: "POST" });
+  }
+
+  async inspectEnrollment(workspaceId: string, request_id: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/cli-login-code/enrollment/inspect`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id }),
+    });
+    return z.object({ host_label: z.string().trim().min(1), match_code: z.string().regex(/^[A-Z2-7]{8}$/) }).parse(raw);
+  }
+
+  async decideEnrollment(workspaceId: string, request_id: string, match_code: string, decision: "approved" | "denied") {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/cli-login-code/enrollment/decide`, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id, match_code, decision }),
+    });
+    return z.object({ status: z.literal(decision) }).parse(raw).status;
   }
 
   /**
@@ -2173,6 +2234,32 @@ export class ApiClient {
     return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_TURNED_OFF, {
       endpoint: "POST /api/me/two-factor/disable",
     });
+  }
+
+  async configApprovals(workspaceId: string, source: "issue_id" | "chat_session_id", sourceId: string) {
+    const path = `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations?${new URLSearchParams([[source, sourceId]])}`;
+    return z.array(z.object({ id: z.uuid(), source_id: z.uuid() })).parse((await this.fetch(path)) ?? []);
+  }
+
+  async configApproval(workspaceId: string, proposalId: string) {
+    const raw = await this.fetch<unknown>(configApprovalPath(workspaceId, proposalId));
+    const owner = configApprovalOwner.safeParse(raw);
+    return owner.success ? owner.data : { ...configApprovalStatus.parse(raw), operation: undefined };
+  }
+
+  async beginConfigApproval(workspaceId: string, proposalId: string) {
+    return this.parsePasskeyCeremony(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/passkey-begin`, { method: "POST" }));
+  }
+
+  async configApprovalDecision(workspaceId: string, proposalId: string, action: "apply" | "decline",
+    proof?: { ceremony: string; credential: PasskeyCredentialJSON }) {
+    return configApprovalResult.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/${action}`, {
+      method: "POST", body: proof && JSON.stringify(proof),
+    }));
+  }
+
+  async configApprovalReceipt(workspaceId: string, proposalId: string) {
+    return configApprovalResult.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/receipt`));
   }
 
   // A ceremony that cannot be read is an error: there is nothing to hand to
@@ -4290,7 +4377,7 @@ export class ApiClient {
     runtimeId: string,
     data: CreateRuntimeLocalSkillImportRequest,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import`, {
+    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import?supports_receipt=true`, {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -4300,7 +4387,23 @@ export class ApiClient {
     runtimeId: string,
     requestId: string,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import/${requestId}`);
+    const raw: unknown = await this.fetch(
+      `/api/runtimes/${runtimeId}/local-skills/import/${requestId}?supports_receipt=true`,
+    );
+    return parseWithFallback<RuntimeLocalSkillImportRequest>(
+      raw,
+      RuntimeLocalSkillImportRequestSchema,
+      {
+        id: requestId,
+        runtime_id: runtimeId,
+        skill_key: "",
+        status: "failed",
+        error: "Malformed runtime local skill import response",
+        created_at: "",
+        updated_at: "",
+      },
+      { endpoint: "GET /api/runtimes/{id}/local-skills/import/{requestId}" },
+    );
   }
 
   async listAgentTasksPage(
@@ -4404,6 +4507,31 @@ export class ApiClient {
       { receipt: null },
       { endpoint: "GET /api/tasks/:id/context-receipt" },
     );
+  }
+
+  async getModelConnection(workspaceId: string) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`));
+  }
+
+  async saveModelConnection(workspaceId: string, input: {
+    enabled: boolean;
+    runtime_id?: string;
+    credential?: string;
+  }) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }));
+  }
+
+  async testModelConnection(workspaceId: string): Promise<boolean> {
+    const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
+    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+  }
+
+  async getTaskModelSource(taskId: string): Promise<string> {
+    const raw = await this.fetch(`/api/tasks/${taskId}/model-source`);
+    return z.object({ source: z.string().catch("") }).parse(raw).source;
   }
 
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
@@ -4693,6 +4821,24 @@ export class ApiClient {
     return this.fetch("/api/inbox/archive-completed", { method: "POST" });
   }
 
+  async browserPush(request: {
+    action: "check" | "subscribe" | "unsubscribe" | "focus" | "blur";
+    user_id: string;
+    subscription?: PushSubscriptionJSON;
+    application_key?: string;
+    tab?: string;
+    classic?: boolean;
+  }) {
+    const raw = await this.fetch<unknown>("/api/me/browser-push", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+    return parseWithFallback(
+      raw, z.object({ public_key: z.string(), active: z.boolean() }),
+      { public_key: "", active: false }, { endpoint: "POST /api/me/browser-push" },
+    );
+  }
+
   // Notification preferences
   //
   // `workspaceSlug` overrides the default `X-Workspace-Slug` header (which
@@ -4814,6 +4960,32 @@ export class ApiClient {
     return this.fetch(`/api/workspaces/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
+    });
+  }
+
+  async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop`, { signal });
+    return parseWithFallback<WorkspaceStopStatus | null>(raw, WorkspaceStopSchema, null, {
+      endpoint: "GET /api/workspaces/{id}/stop",
+    });
+  }
+
+  async beginWorkspaceStop(id: string, intent: WorkspaceStopIntent): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify(intent),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  async confirmWorkspaceStop(
+    id: string,
+    intent: WorkspaceStopIntent,
+    proof: Extract<TwoFactorVerification, { method: "passkey" }>,
+  ): Promise<WorkspaceStopIntent> {
+    return this.fetch(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ ...intent, proof }),
     });
   }
 
@@ -5273,30 +5445,32 @@ export class ApiClient {
     return requireSkill(raw, "GET /api/skills/:id");
   }
 
-  async createSkill(data: CreateSkillRequest): Promise<Skill> {
-    return this.fetch("/api/skills", {
+  async createSkill(data: CreateSkillRequest): Promise<Skill | SkillWriteReceipt> {
+    const raw = await this.fetch<unknown>("/api/skills", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseSkillWrite(raw, "POST /api/skills");
   }
 
-  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill> {
+  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
-    return requireSkill(raw, "PUT /api/skills/:id");
+    return parseSkillWrite(raw, "PUT /api/skills/:id");
   }
 
   async deleteSkill(id: string): Promise<void> {
     await this.fetch(`/api/skills/${id}`, { method: "DELETE" });
   }
 
-  async importSkill(data: { url: string }): Promise<Skill> {
-    return this.fetch("/api/skills/import", {
+  async importSkill(data: { url: string }): Promise<Skill | SkillWriteReceipt> {
+    const raw = await this.fetch<unknown>("/api/skills/import", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseSkillWrite(raw, "POST /api/skills/import");
   }
 
   /**
@@ -5304,14 +5478,14 @@ export class ApiClient {
    * `this.fetch`: the browser has to set the multipart boundary itself.
    *
    * The archive path always returns a structured `{ status, skill, reason }`
-   * body. Created/updated responses yield the skill; anything else throws
-   * with the server's reason (or `error`) so the dialog can show it.
+   * body. Created/updated responses yield the skill or a write receipt.
+   * Other statuses throw with the server's reason (or `error`).
    */
   async importSkillArchive(
     file: File,
     onConflict?: "fail" | "overwrite" | "rename" | "skip",
     options?: { workspaceSlug: string },
-  ): Promise<Skill> {
+  ): Promise<Skill | SkillWriteReceipt> {
     const formData = new FormData();
     formData.append("file", file, file.name || "skill.zip");
     if (onConflict) formData.append("on_conflict", onConflict);
@@ -5335,13 +5509,11 @@ export class ApiClient {
   // Re-downloads the skill from its stored config.origin source, replacing
   // name/description/content/files in place while preserving the skill id and
   // its agent bindings.
-  async refreshSkill(id: string): Promise<Skill> {
+  async refreshSkill(id: string): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}/refresh`, {
       method: "POST",
     });
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/refresh",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/refresh", EMPTY_SKILL);
   }
 
   // Content history, newest first. Metadata only; fetch one version for its
@@ -5367,14 +5539,12 @@ export class ApiClient {
 
   // Writes the version's snapshot back to the skill. The server records the
   // result as a new latest version.
-  async restoreSkillVersion(skillId: string, version: number): Promise<Skill> {
+  async restoreSkillVersion(skillId: string, version: number): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(
       `/api/skills/${skillId}/versions/${version}/restore`,
       { method: "POST" },
     );
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/versions/:version/restore",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/versions/:version/restore", EMPTY_SKILL);
   }
 
   async setAgentSkills(agentId: string, data: SetAgentSkillsRequest): Promise<void> {
@@ -5426,6 +5596,13 @@ export class ApiClient {
     return this.fetch("/api/tokens", {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  }
+
+  async changePersonalAccessTokenWorkspaceLimit(workspaceId: string, tokenIds: string[], undo: boolean): Promise<void> {
+    await this.fetch("/api/tokens/workspace-limit", {
+      method: "POST",
+      body: JSON.stringify({ workspace_id: workspaceId, token_ids: tokenIds, undo }),
     });
   }
 
@@ -6072,6 +6249,15 @@ export class ApiClient {
   }
 
   // Projects
+  async repositoryCheckout(project: string, resource: string, workspace: WorkspaceScope) {
+    const endpoint = `/api/projects/${project}/resources/${resource}/checkout`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeader(workspace) });
+    const schema = z.enum(["workspace", "pending", "github", "readable"]);
+    const status = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!status) throw new Error("Unverified checkout");
+    return status;
+  }
+
   async listProjects(params?: { status?: string; include_archived?: boolean }): Promise<ListProjectsResponse> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);
@@ -6121,8 +6307,17 @@ export class ApiClient {
     });
   }
 
-  async createProject(data: CreateProjectRequest): Promise<Project> {
-    const raw = await this.fetch<unknown>("/api/projects", {
+  async repositoryProjects(url: string, workspace: WorkspaceScope) {
+    const endpoint = "/api/projects/from-repo";
+    const schema = z.array(z.object({ id: z.string(), title: z.string(), repo: z.string(), linked: z.boolean() }));
+    const raw = await this.fetch<unknown>(endpoint + "?repo=" + encodeURIComponent(url), { headers: workspaceHeader(workspace) });
+    const rows = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!rows) throw new Error("Cannot resolve repository projects");
+    return rows;
+  }
+
+  async createProject({ from_repository, ...data }: CreateProjectRequest): Promise<Project> {
+    const raw = await this.fetch<unknown>(from_repository ? "/api/projects/from-repo" : "/api/projects", {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -6145,8 +6340,9 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/description/edits" });
   }
 
-  async deleteProject(id: string): Promise<void> {
-    await this.fetch(`/api/projects/${id}`, { method: "DELETE" });
+  async deleteProject(id: string, releaseArchivedAutopilots = false): Promise<void> {
+    const query = releaseArchivedAutopilots ? "?release_archived_autopilots=true" : "";
+    await this.fetch(`/api/projects/${id}${query}`, { method: "DELETE" });
   }
 
   async archiveProject(id: string): Promise<ArchiveProjectResponse> {
@@ -6159,6 +6355,20 @@ export class ApiClient {
   async restoreProject(id: string): Promise<Project> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/restore`, { method: "POST" });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/restore" });
+  }
+
+  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map`, { headers: workspaceHeader(wsId), signal });
+    const base = z.object({ id: z.string().min(1), project_id: z.literal(id), workspace_id: z.literal(wsId), label: z.string().nullish() });
+    const schema = z.object({
+      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: z.null(), name: z.string(),
+      people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["person", "agent"]).default("person") })),
+      sources: z.array(z.discriminatedUnion("resource_type", [
+        base.extend({ resource_type: z.literal("github_repo"), resource_ref: z.object({ url: z.string().min(1) }) }),
+        base.extend({ resource_type: z.literal("local_directory"), resource_ref: z.object({ local_path: z.string().min(1), label: z.string().optional() }) }),
+      ])),
+    });
+    return parseWithFallback<z.infer<typeof schema> | null>(raw, schema.nullable().catch(null), null, { endpoint: "GET /api/projects/:id/access-map" });
   }
 
   async getProjectMembers(id: string): Promise<ListProjectMembersResponse> {
@@ -6292,8 +6502,11 @@ export class ApiClient {
 
   // Workspace workflows (MUL-7420). Any workspace member may read and create
   // workflows; only the workflow owner and workspace admins may edit or delete.
-  async listIssueWorkflows(): Promise<ListIssueWorkflowsResponse> {
-    const raw = await this.fetch<unknown>(`/api/issue-workflows`);
+  async listIssueWorkflows(options: { workspaceId: string; signal?: AbortSignal }): Promise<ListIssueWorkflowsResponse> {
+    const raw = await this.fetch<unknown>(`/api/issue-workflows`, {
+      headers: workspaceHeader({ workspaceId: options.workspaceId }),
+      signal: options.signal,
+    });
     return parseWithFallback(raw, ListIssueWorkflowsResponseSchema, EMPTY_LIST_ISSUE_WORKFLOWS_RESPONSE, {
       endpoint: "GET /api/issue-workflows",
     });
@@ -7242,6 +7455,12 @@ export class ApiClient {
     );
   }
 
+  async listWorkspacePullRequests(workspaceId: string, signal?: AbortSignal) {
+    const path = "/api/issues/pull-requests?details=true";
+    const raw = await this.fetch<unknown>(path, { headers: workspaceHeader({ workspaceId }), signal });
+    return parseWithFallback<{ pull_requests: WorkspacePullRequest[] }>(raw, WorkspacePullRequestsSchema, { pull_requests: [] }, { endpoint: "GET " + path });
+  }
+
   /** Link a PR the workspace already mirrors, by pasted URL or by id (undo). */
   async linkIssuePullRequest(
     issueId: string,
@@ -7976,6 +8195,55 @@ export class ApiClient {
       RedeemTelegramBindingTokenResponseSchema,
       EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
       { endpoint: "POST /api/telegram/binding/redeem" },
+    );
+  }
+
+  async listDiscordInstallations(
+    workspaceId: string,
+  ): Promise<ListDiscordInstallationsResponse> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/discord/installations`);
+    return parseWithFallback(
+      raw,
+      ListDiscordInstallationsResponseSchema,
+      EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE,
+      { endpoint: "GET /api/workspaces/:id/discord/installations" },
+    );
+  }
+
+  async registerDiscordBot(
+    workspaceId: string,
+    agentId: string,
+    body: RegisterDiscordRequest,
+  ): Promise<DiscordInstallation> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/discord/install?${search.toString()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+    return parseWithFallback(raw, DiscordInstallationSchema, EMPTY_DISCORD_INSTALLATION, {
+      endpoint: "POST /api/workspaces/:id/discord/install",
+    });
+  }
+
+  async deleteDiscordInstallation(workspaceId: string, installationId: string): Promise<void> {
+    await this.fetch(`/api/workspaces/${workspaceId}/discord/installations/${installationId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async redeemDiscordBindingToken(token: string): Promise<RedeemDiscordBindingTokenResponse> {
+    const raw = await this.fetch<unknown>(`/api/discord/binding/redeem`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    return parseWithFallback(
+      raw,
+      RedeemDiscordBindingTokenResponseSchema,
+      EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE,
+      { endpoint: "POST /api/discord/binding/redeem" },
     );
   }
 }

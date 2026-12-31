@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -460,7 +461,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), payload)
 	h.notifyTaskSupplementAvailable(r.Context(), task)
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID), comment.CreatedAt)
+	h.archiveActorInboxOnAgentComment(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), comment.AuthorType, uuidToString(authorID), comment.CreatedAt)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -682,7 +683,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
 			WorkspaceID: workspaceID,
 		})
-		if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
+		if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
 			return
@@ -746,6 +747,10 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
+	if middleware.Pilot(r.Context()) != nil {
+		writeJSON(w, http.StatusOK, map[string]string{"comment_id": uuidToString(row.CommentID), "author_type": row.AuthorType, "author_name": row.AuthorName, "content": row.Content})
+		return
+	}
 	content := row.Content
 	atts, attsOK := h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
 	if attsOK {

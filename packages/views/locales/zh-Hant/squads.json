@@ -135,6 +135,7 @@
     "more_members_other": "還有 {{count}} 人"
   },
   "instructions_tab": {
+    "redacted": "你沒有權限閱讀這些指示。",
     "description": "隊長和每位智能體成員處理分配給此小隊的任務時，都會讀取這些指引。",
     "unsaved_changes": "有未儲存的修改",
     "save_button": "儲存",
@@ -199,6 +200,7 @@
     "toast_failed": "匯出小隊失敗"
   },
   "import_dialog": {
+    "manager_creation_required": "AI 代理執行期間無法匯入小隊。請工作區擁有者或管理員根據歸檔檔案建立小隊。",
     "title": "匯入小隊",
     "description": "將 .squad 套件、資料夾或 GitHub 連結交給 AI 代理，在目前工作區按需重建並客製化小隊。",
     "source_label": "小隊來源",

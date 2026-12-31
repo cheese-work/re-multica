@@ -436,6 +436,7 @@
     "runtime_search_placeholder": "搜索机器...",
     "runtime_no_results": "没有匹配的机器",
     "runtime_group_online": "{{online}}/{{total}} 在线",
+    "host_runtime_group_online": "{{online}}/{{total}} 个运行时在线",
     "duplicate_copy_suffix": "（副本）",
     "squad_join_failed_toast": "智能体\"{{name}}\"已创建，但加入小队失败：{{error}}。你可以在\"成员\"标签页中手动添加。",
     "instructions": {
@@ -526,6 +527,12 @@
       "not_revealed_title_other": "已配置 {{count}} 个变量",
       "not_revealed_empty": "尚未配置环境变量。",
       "not_revealed_hint": "在解锁前所有值保持隐藏。每次解锁与编辑都会写入工作区审计日志。",
+      "reveal_rule_admins": "工作区所有者、管理员及此智能体的所有者可以查看变量值。",
+      "reveal_rule_owners": "工作区所有者和此智能体的所有者可以查看变量值。",
+      "reveal_history_unavailable": "无法显示查看记录。",
+      "last_reveal": "上次查看：{{name}}，{{date}}",
+      "unknown_revealer": "未知成员",
+      "no_reveals": "暂无查看记录。",
       "reveal_action": "解锁并编辑",
       "revealing": "正在解锁...",
       "reveal_failed_toast": "加载环境变量值失败",
@@ -550,14 +557,14 @@
       "save_failed_toast": "保存自定义参数失败"
     },
     "mcp_config": {
-      "managed_title": "由 Multica 管理",
-      "managed_empty": "暂无由 Multica 管理的 MCP 服务器。",
+      "managed_title": "旧版 MCP 服务器",
+      "legacy_hint": "要在运行中使用这些服务器，请将它们添加到工作区库并分配给智能体。",
       "add_action": "添加 MCP 服务器",
       "agent_disabled_badge": "已对该智能体关闭",
       "runtime_disabled_badge": "已在运行时中关闭",
       "runtime_overridden_badge": "已由 Multica 覆盖",
       "runtime_conflict_badge": "名称冲突",
-      "runtime_always_loaded_hint": "Antigravity 每次运行都会加载这些服务器，无法在此关闭。如果 Multica 中有同名服务器，运行会失败。",
+      "runtime_always_loaded_hint": "Antigravity 每次运行都会加载这些服务器，无法在此关闭。如果你在 Multica 中添加了同名服务器，运行会使用这里列出的服务器。",
       "workspace_title": "工作区 MCP 服务器",
       "workspace_action_failed": "无法更新该智能体的 MCP 服务器",
       "workspace_removed_toast": "已从该智能体移除 MCP 服务器",
@@ -1184,6 +1191,9 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "run_timeline": {
+    "spill_disk": "{{from}} 磁盘空间不足，运行已移至 {{to}}。",
+    "spill_memory": "{{from}} 内存不足，运行已移至 {{to}}。",
+    "capacity_spill": "{{from}} 已满，运行已移至 {{to}}。",
     "link": "查看时间线",
     "open_issue": "打开 {{issue}}",
     "this_run": "本次运行",
@@ -1196,7 +1206,7 @@
     "now": "现在",
     "handoff": "{{time}} 交接",
     "no_note": "{{name}} 没有留下交接说明。",
-    "empty": "本次运行没有使用 Skill、工具或插件。",
+    "empty": "没有可显示的 Skill、工具或插件使用记录。",
     "not_started": "本次运行尚未开始",
     "not_found": "找不到这次运行",
     "not_found_hint": "它可能已不存在，或者你无权访问它的任务。",
@@ -1205,6 +1215,8 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "runtime_order": {
+    "move_up": "上移 {{name}}",
+    "move_down": "下移 {{name}}",
     "place": {
       "moved": "已从 {{from}} 移到这里。",
       "next": "下一个备用：{{name}}",
@@ -1255,6 +1267,8 @@
     "ready": "就绪",
     "blocked": {
       "cache_held": "因提示缓存失效而暂停",
+      "provider_saver": "提供商处于节省模式",
+      "provider_stop": "提供商已停用",
       "provider_held": "提供商已暂停",
       "offline": "离线",
       "paused": "已暂停",
@@ -1271,6 +1285,8 @@
     "last_move_logged": "本应从 {{from}} 移到 {{to}}。",
     "reason": {
       "cache_held": "{{from}} 的提示缓存已失效。",
+      "provider_saver": "{{from}} · 提供商处于节省模式",
+      "provider_stop": "{{from}} · 提供商已停用",
       "provider_held": "{{from}} 的守护进程已暂停该提供商。",
       "offline": "{{from}} 当时离线。",
       "paused": "{{from}} 当时已暂停。",

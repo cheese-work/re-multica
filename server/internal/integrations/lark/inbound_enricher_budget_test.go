@@ -69,7 +69,7 @@ func TestEnrichSlowRecentDoesNotStarveAttachedContext(t *testing.T) {
 			if kind == "quote_and_forward" {
 				want = 2
 			}
-			e := NewInboundEnricher(client, InboundEnricherConfig{RecentContextSize: 10, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+			e := NewInboundEnricher(client, InboundEnricherConfig{RecentContextSize: 10, RecentContextMembers: allowRecentTestAuthors, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 			out := e.Enrich(ctx, msg, InstallationCredentials{})
 			if len(out.ContextMedia) != want || int(getCalls.Load()) != want || listCalls.Load() != 1 {
 				t.Fatalf("media=%+v gets=%d lists=%d; want %d attached images and no recent retry", out.ContextMedia, getCalls.Load(), listCalls.Load(), want)
@@ -108,7 +108,7 @@ func TestEnrichSlowQuoteRetainsRecentPlaceholder(t *testing.T) {
 		}
 		return []LarkMessage{budgetImage("recent")}, ctx.Err()
 	}
-	out := NewInboundEnricher(client, InboundEnricherConfig{RecentContextSize: 10}).Enrich(ctx, InboundMessage{MessageID: "trigger", ParentID: "parent", Body: "inspect", ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true}, InstallationCredentials{})
+	out := NewInboundEnricher(client, groupCfg()).Enrich(ctx, InboundMessage{MessageID: "trigger", ParentID: "parent", Body: "inspect", ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true}, InstallationCredentials{})
 	if len(out.ContextMedia) != 0 || !strings.Contains(out.Body, "[Image]") || !strings.Contains(out.Body, "quoted_message") || !strings.Contains(out.Body, "unable to fetch") {
 		t.Fatalf("recent placeholder lost, downloaded, or quote failure hidden: %+v", out)
 	}
@@ -131,7 +131,7 @@ func TestEnrichCancellationJoinsAllFetches(t *testing.T) {
 	client.list = func(ctx context.Context, _ ListMessagesParams) ([]LarkMessage, error) { return block(ctx) }
 	done := make(chan InboundMessage, 1)
 	go func() {
-		done <- NewInboundEnricher(client, InboundEnricherConfig{RecentContextSize: 10}).Enrich(ctx, InboundMessage{MessageID: "trigger", ParentID: "parent", MessageType: larkMsgTypeMergeForward, ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true}, InstallationCredentials{})
+		done <- NewInboundEnricher(client, groupCfg()).Enrich(ctx, InboundMessage{MessageID: "trigger", ParentID: "parent", MessageType: larkMsgTypeMergeForward, ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true}, InstallationCredentials{})
 	}()
 	for i := 0; i < 3; i++ {
 		select {

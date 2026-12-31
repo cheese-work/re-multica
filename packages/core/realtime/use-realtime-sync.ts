@@ -51,13 +51,14 @@ import {
   agentTasksKeys,
   taskUsageKeys,
 } from "../agents/queries";
-import { githubKeys } from "../github/queries";
+import { githubKeys, workspacePullRequestsOptions } from "../github/queries";
 import { useGitHubConnectionStore } from "../github/connection-store";
 import { larkKeys } from "../lark/queries";
 import { slackKeys } from "../slack/queries";
 import { dingtalkKeys } from "../dingtalk/queries";
 import { wecomKeys } from "../wecom/queries";
 import { telegramKeys } from "../telegram/queries";
+import { discordKeys } from "../discord/queries";
 import {
   onIssueCreated,
   onIssueUpdated,
@@ -608,9 +609,12 @@ export function applyWorkspaceUpdatedToCache(
       invalidateAutopilotSchedules(qc, next.id);
     }
     if (cached && list) {
+      // The broadcast is shared by all viewers. Action access is per viewer.
       qc.setQueryData<Workspace[]>(
         workspaceKeys.list(),
-        list.map((workspace) => (workspace.id === next.id ? next : workspace)),
+        list.map((workspace) => workspace.id === next.id
+          ? { ...next, action_access: workspace.action_access }
+          : workspace),
       );
       return;
     }
@@ -677,6 +681,9 @@ export async function handleInboxNew(
 ): Promise<void> {
   const sourceWsId = item.workspace_id;
   if (sourceWsId) void onInboxNew(qc, sourceWsId, item);
+  if (sourceWsId && item.type === "config_approval_requested") {
+    void qc.invalidateQueries({ queryKey: ["configApprovals", sourceWsId] });
+  }
   // A new item in ANY workspace can light the workspace-switcher dot, so
   // refresh the cross-workspace summary regardless of the active workspace.
   void onInboxSummaryInvalidate(qc);
@@ -1248,6 +1255,10 @@ export function useRealtimeSync(
         const wsId = getCurrentWsId();
         if (wsId) qc.invalidateQueries({ queryKey: telegramKeys.installations(wsId) });
       },
+      discord_installation: () => {
+        const wsId = getCurrentWsId();
+        if (wsId) qc.invalidateQueries({ queryKey: discordKeys.installations(wsId) });
+      },
       // Task aggregates follow lifecycle changes. Activity membership,
       // including the presence snapshot, uses the bounded refresh below so it
       // cancels a pre-event first load without repeatedly cancelling its own
@@ -1685,7 +1696,14 @@ export function useRealtimeSync(
     const unsubProjectAccessRevoked = ws.on("project:access_revoked", (payload) => {
       const wsId = getCurrentWsId();
       const projectId = (payload as { project_id?: unknown } | null)?.project_id;
-      if (wsId && typeof projectId === "string" && projectId) dropRevokedProject(qc, wsId, projectId);
+      if (wsId && typeof projectId === "string" && projectId) {
+        dropRevokedProject(qc, wsId, projectId);
+        const pullRequests = workspacePullRequestsOptions(wsId);
+        void qc.cancelQueries(pullRequests).then(() => {
+          qc.setQueryData(pullRequests.queryKey, (rows) => rows?.filter((pr) => pr.project_id !== projectId));
+          return qc.invalidateQueries(pullRequests);
+        });
+      }
       invalidateWorkspaceScopedQueries(qc);
     });
 

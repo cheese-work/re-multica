@@ -36,6 +36,26 @@ const manual = (over = {}) => sched({ GITHUB_EVENT_NAME: "workflow_dispatch", DI
 
 // ---- authorize: who may deploy which commit ----
 
+test("a manual run can pin the workflow commit independently of the candidate", () => {
+  const env = manual({ WORKFLOW_SHA: sched().GITHUB_SHA, ADOPT: "true" });
+  assert.deepEqual(authorize(env), { sha: SHA, deploy: "true", notice: "" });
+  assert.throws(() => authorize({ ...env, GITHUB_SHA: SHA }), /workflow_sha .* does not match GITHUB_SHA/);
+  assert.throws(() => authorize({ ...env, WORKFLOW_SHA: env.WORKFLOW_SHA.slice(0, 7), ADOPT: "false" }), /workflow_sha must be a full lowercase commit SHA/);
+});
+
+test("manual adoption requires a workflow commit", () => {
+  for (const WORKFLOW_SHA of [undefined, ""]) {
+    assert.throws(() => authorize(manual({ ADOPT: "true", WORKFLOW_SHA })), /workflow_sha is required with adopt/);
+  }
+  assert.equal(authorize(manual({ ADOPT: "false", WORKFLOW_SHA: "" })).deploy, "true");
+});
+
+test("automated slots ignore manual workflow inputs", () => {
+  for (const GITHUB_EVENT_NAME of ["schedule", "workflow_run"]) {
+    assert.equal(authorize(sched({ GITHUB_EVENT_NAME, WORKFLOW_SHA: "short", ADOPT: "true" }), "owner").deploy, "true");
+  }
+});
+
 test("a scheduled run deploys the main commit an owner merged", () => {
   assert.deepEqual(authorize(sched(), "owner"), { sha: SHA, deploy: "true", notice: "" });
 });
@@ -102,12 +122,21 @@ test("a slot starts at 06:17, 14:17 and 22:17 ICT, however late the run is", () 
 const MAIN_CI = "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100";
 // Serves cd-deploy.yml runs by their `created` filter, like GitHub.
 const slotApi = (created_at, ci, earlier = []) => async (url) => {
+  const attempt = url.match(/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?per_page=100$/);
+  const run = ci.find((entry) => entry.id === Number(attempt?.[1]));
+  if (run) {
+    const names = run.gatesByAttempt?.[attempt[2]] ?? ["backend", "frontend"];
+    const jobs = names.map((name) => ({
+      name, head_sha: run.head_sha, conclusion: run.light ? "skipped" : "success",
+    }));
+    return { ok: true, json: async () => ({ jobs }) };
+  }
   const since = url.match(/cd-deploy\.yml\/runs\?branch=main&per_page=100&created=%3E%3D(.+)$/)?.[1];
   if (since) return { ok: true, json: async () => ({ workflow_runs: earlier.filter((r) => Date.parse(r.created_at) >= Date.parse(since)) }) };
   return api({ "actions/runs/77": { created_at }, [MAIN_CI]: { workflow_runs: ci } })(url);
 };
 test("every run of one slot takes the same commit: the newest one green when the slot started", async () => {
-  const ci = (n, updated_at) => ({ run_number: n, head_sha: String(n).repeat(40), updated_at });
+  const ci = (n, updated_at) => ({ id: n, run_attempt: 1, run_number: n, head_sha: String(n).repeat(40), updated_at });
   const runs = [ci(4, "2026-12-24T07:18:00Z"), ci(2, "2026-12-24T07:16:00Z"), ci(3, "2026-12-24T07:10:00Z"), ci(1, "2026-12-24T01:00:00Z")];
   const take = async (created_at, workflow_runs = runs) => (await candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi(created_at, workflow_runs))).sha;
   assert.equal(await take("2026-12-24T07:17:30Z"), "3".repeat(40), "the newest commit, not the last CI run to finish");
@@ -116,8 +145,30 @@ test("every run of one slot takes the same commit: the newest one green when the
   await assert.rejects(take("2026-12-24T07:17:30Z", [runs[0]]), /no main commit had green CI/);
 });
 
+test("a newer successful push with skipped gates is not green for deployment", async () => {
+  const updated_at = "2026-12-24T07:10:00Z";
+  const runs = [
+    { id: 2, run_attempt: 1, run_number: 2, head_sha: "2".repeat(40), updated_at, light: true },
+    { id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at },
+  ];
+  const take = (ci) => candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi("2026-12-24T07:20:00Z", ci));
+  assert.equal((await take(runs)).sha, SHA);
+  await assert.rejects(take(runs.slice(0, 1)), /no main commit had green CI/);
+});
+
+test("a failed-job rerun reuses validation from the same push and SHA", async () => {
+  const ci = [{
+    id: 1, run_attempt: 2, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z",
+    gatesByAttempt: { 1: ["frontend"], 2: ["backend"] },
+  }];
+  const take = () => candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi("2026-12-24T07:20:00Z", ci));
+  assert.equal((await take()).sha, SHA);
+  ci[0].gatesByAttempt[1] = [];
+  await assert.rejects(take(), /no main commit had green CI/);
+});
+
 test("a commit is tried once: any earlier run that could choose it counts, unless it never ran", async () => {
-  const ci = [{ run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
   const tried = async (...earlier) => (await candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi("2026-12-24T16:00:00Z", ci, earlier))).tried;
   const run = { id: 50, event: "workflow_run", conclusion: "failure", created_at: "2026-12-24T07:20:00Z" };
   assert.equal(await tried(), false);
@@ -128,7 +179,7 @@ test("a commit is tried once: any earlier run that could choose it counts, unles
 
 test("the authorize command serves a slot once, asks for approval once, and rechecks a later job's candidate", async (t) => {
   let earlier = [];
-  const ci = [{ run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
   const pulls = { [`commits/${SHA}/pulls`]: [{ number: 8, merged_at: "x", base: { ref: "main" }, merge_commit_sha: SHA }], "pulls/8": { merged_by: { login: "agent" } } };
   const server = createServer(async (req, res) => {
     const url = `https://api.test${req.url}`;
@@ -237,7 +288,7 @@ test("admit refuses tampered, mismatched and untrusted records", () => {
 // ---- cutover against a simulated E5 (fake podman, compose and health at the process and HTTP boundary) ----
 
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-function history(largeHistory = false) {
+function history(largeHistory = false, appliedSQL = "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);") {
   const dir = mkdtempSync(join(tmpdir(), "cd-deploy-git-"));
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@t");
@@ -250,7 +301,7 @@ function history(largeHistory = false) {
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "large history");
   }
-  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);");
+  const live = commit("server/migrations/990050_y.up.sql", appliedSQL);
   const plain = commit("b.txt", "plain");
   const migrating = commit("server/migrations/990100_x.up.sql", "migration");
   git(dir, "checkout", "-q", "-b", "side", base);
@@ -275,12 +326,12 @@ function history(largeHistory = false) {
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
-  const h = history(largeHistory);
+function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+  const h = history(largeHistory, appliedSQL);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
-    "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
+    "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", `READY_SECONDS=${readySeconds}`, `OBSERVE_SECONDS=${observeSeconds}`, ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
   const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed, [dg("7")]: h.additive, [dg("8")]: h.destructive, [dg("9")]: h.marked };
   const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], images: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
@@ -319,17 +370,26 @@ function e5({ largeHistory = false, marker = "clear", backup = true, broken = []
   };
   const fetchImpl = async (url) => {
     if (host.dead.has(url.startsWith("http://127.0.0.1:3000/") ? "fe" : "be")) throw new TypeError("fetch failed");
+    const response = host.onFetch?.(url);
+    if (response) return response;
     if (url.startsWith("http://127.0.0.1:3000/")) return { ok: !(url.endsWith("/api/config") && host.dead.has("be")) };
     const d = host.running.be.split("@")[1];
-    if (url.endsWith("/readyz")) return unready.includes(d) ? { ok: false, status: 503 } : { ok: true, json: async () => ({ status: "ok" }) };
+    if (url.endsWith("/readyz")) return unready.includes(d) ? badReadiness() : { ok: true, json: async () => ({ status: "ok" }) };
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
   const logs = [];
   const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: s => logs.push(s) };
   const served = [];
-  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, { ...deps, served: (sha) => served.push(sha) });
+  const rollbacks = [];
+  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, {
+    ...deps,
+    served: (sha, rolledBack) => {
+      served.push(sha);
+      if (rolledBack) rollbacks.push(sha);
+    },
+  });
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
-  return { h, host, go, read, state, served, logs };
+  return { h, host, go, read, state, served, rollbacks, logs };
 }
 
 // Every host command that is not a read.
@@ -349,6 +409,73 @@ test("an eligible candidate reaches E5 by pinned digest only and becomes the new
   assert.deepEqual([m.state, m.sha, m.backend, m.web], ["clear", h.plain, ref("backend", "1"), ref("web", "1")]);
   assert.deepEqual(m.job, { run: "200", attempt: "1", runner: "e5-1" });
   assert.equal(m.previous.sha, h.live, "keeps the rollback marker to the predecessor");
+});
+
+test("one bad final observation sample deploys after the next sample passes", async () => {
+  const e = e5();
+  let samples = 0;
+  e.host.onSleep = () => { samples++; };
+  e.host.onFetch = (url) => {
+    if (samples === 2 && url.endsWith("/api/config")) throw new DOMException("timed out", "TimeoutError");
+  };
+  assert.equal(await e.go(release(e, e.h.plain)), "deployed");
+  assert.equal(samples, 3);
+  assert.match(e.logs.join("\n"), /observation.*\/api\/config: client timeout \(10 s\)/);
+  assert.equal(e.read().sha, e.h.plain);
+});
+
+const badReadiness = () => ({
+  ok: false,
+  status: 503,
+  json: async () => ({ status: "not_ready", checks: { db: "error", migrations: "ok" } }),
+});
+
+test("three consecutive bad observation samples name the probe and restore the predecessor", async () => {
+  const e = e5({ observeSeconds: 40 });
+  let samples = 0;
+  e.host.onSleep = () => { if (e.host.running.be === ref("backend", "1")) samples++; };
+  e.host.onFetch = (url) => {
+    if (e.host.running.be === ref("backend", "1") && url.endsWith("/readyz") && [1, 2, 4, 5, 6].includes(samples)) return badReadiness();
+  };
+  await assert.rejects(e.go(release(e, e.h.plain)), /observation.*\/readyz: HTTP 503.*3 consecutive bad samples.*rolled back to/);
+  const failed = e.logs.filter((line) => line.includes("observation window sample failed"));
+  assert.equal(samples, 6, "the healthy third sample resets the first streak");
+  assert.equal(failed.length, 5);
+  for (const line of failed) assert.match(line, /\/readyz: HTTP 503, checks=\{"db":"error","migrations":"ok"\}/);
+  assert.deepEqual([e.read().state, e.read().sha, e.read().rolledBackFrom], ["suspended", e.h.live, e.h.plain]);
+});
+
+test("observation rolls back on the first changed digest or commit even when readiness fails", async () => {
+  for (const changed of ["web", "commit"]) {
+    const e = e5();
+    let samples = 0;
+    e.host.onSleep = () => {
+      if (e.host.running.be !== ref("backend", "1")) return;
+      samples++;
+      if (changed === "web") e.host.running.fe = ref("web", "9");
+    };
+    e.host.onFetch = (url) => {
+      if (!samples || e.host.running.be !== ref("backend", "1")) return;
+      if (url.endsWith("/readyz")) return badReadiness();
+      if (changed === "commit" && url.endsWith("/health")) {
+        return { ok: true, status: 200, json: async () => ({ status: "ok", commit: e.h.live }) };
+      }
+    };
+    await assert.rejects(e.go(release(e, e.h.plain)), new RegExp(`observation.*${changed} changed.*rolled back to`));
+    assert.equal(samples, 1);
+    assert.equal(e.read().sha, e.h.live);
+  }
+});
+
+test("readback logs a bad readiness sample while waiting for startup", async () => {
+  const e = e5({ readySeconds: 5 });
+  let failures = 0;
+  e.host.onFetch = (url) => {
+    if (e.host.running.be === ref("backend", "1") && url.endsWith("/readyz") && failures++ === 0) return badReadiness();
+  };
+  assert.equal(await e.go(release(e, e.h.plain)), "deployed");
+  assert.equal(e.logs.filter((line) => line.startsWith("E5 readback failed")).length, 1);
+  assert.match(e.logs.join("\n"), /readback failed: \/readyz: HTTP 503, checks=\{"db":"error","migrations":"ok"\}/);
 });
 
 test("a deployment removes older images of the two packages and keeps the live and previous release", async () => {
@@ -498,14 +625,51 @@ test("stale candidates and unfinished or missing baselines are refused", async (
   assert.equal(await same.go({ sha: same.h.live, backend: ref("backend", "a"), web: ref("web", "a") }), "current");
 });
 
-test("adopt records the healthy running stack as the baseline, then deploys", async () => {
-  const { h, go, read, state } = e5({ marker: null });
-  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), "deployed");
+test("adopting the already-serving candidate returns current without changing containers", async () => {
+  const { h, go, host, read } = e5({ marker: "suspended" });
+  assert.equal(await go({ sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true }), "current");
+  assert.equal(read().adopted, true);
+  assert.deepEqual(mutations(host), []);
+});
+
+test("adopt sets a missing baseline and a later run can deploy", async () => {
+  const { h, go, host, read } = e5({ marker: null });
+  assert.equal(await go({ sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true }), "current");
+  assert.deepEqual([read().state, read().sha, read().backend, read().web], ["clear", h.live, ref("backend", "a"), ref("web", "a")]);
+  assert.deepEqual(mutations(host), []);
+  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1"), run: "201" }), "deployed");
   assert.equal(read().previous.sha, h.live);
-  assert.equal(read().previous.backend, ref("backend", "a"));
-  assert.ok(existsSync(join(state, "cd/marker.json")));
-  const sick = e5({ marker: "suspended", broken: [dg("a")] });
-  await assert.rejects(sick.go({ sha: sick.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), /cannot adopt/);
+});
+
+test("adopt refuses a wrong commit or either wrong digest without writing the suspended marker", async () => {
+  const { h, go, host, state } = e5({ marker: "suspended" });
+  const marker = join(state, "cd/marker.json");
+  const before = readFileSync(marker);
+  const requested = { sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true };
+  for (const [override, reason] of [
+    [{ sha: h.plain }, /cannot adopt: commit changed/],
+    [{ backend: ref("backend", "1") }, /cannot adopt: backend changed/],
+    [{ web: ref("web", "1") }, /cannot adopt: web changed/],
+  ]) {
+    await assert.rejects(go({ ...requested, ...override }), reason);
+    assert.deepEqual(readFileSync(marker), before);
+    assert.deepEqual(mutations(host), []);
+  }
+});
+
+test("verify after an adopt-only run reports failed readback without changing containers", async () => {
+  const { h, go, host, read, served } = e5({ marker: "suspended" });
+  const deployState = await go({ sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true });
+  assert.equal(deployState, "current");
+  assert.equal(await go({ sha: h.live, verify: true, deployState }), "verified");
+  const before = read();
+  host.dead.add("fe");
+  for (const state of [deployState, ""]) {
+    await assert.rejects(go({ sha: h.live, verify: true, deployState: state }), /baseline.*\/login: request failed.*not recreated/s);
+    assert.deepEqual(mutations(host), []);
+    assert.deepEqual(read(), before);
+    assert.deepEqual(served, [h.live], "only the healthy readback reports the baseline");
+  }
 });
 
 // ---- what happens to the containers when the deploy job ends ----
@@ -526,7 +690,7 @@ test("nothing the cutover or its rollback starts carries the runner's tracking i
 test("a web container that is Up but whose port does not answer is not healthy", async () => {
   const { h, host, go, read } = e5();
   host.dead.add("fe");
-  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: web unreadable/);
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: \/login: request failed/);
   assert.equal(read().state, "suspended");
   const late = e5();
   late.host.onSleep = () => { late.host.onSleep = () => {}; late.host.dead.add("fe"); };
@@ -545,21 +709,22 @@ test("verify passes only when the containers still serve the candidate, and chan
 test("verify recreates containers that died with the deploy job once, from the pinned digests, and still fails", async () => {
   for (const [dead, removed] of [[["be", "fe"], ["fe", "be"]], [["fe"], ["fe"]]]) {
     const { h, host, go, read } = e5();
-    await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+    const deployState = await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+    assert.equal(deployState, "deployed");
     dead.forEach((c) => host.dead.add(c));
     host.calls.length = 0;
-    await assert.rejects(go({ sha: h.plain, verify: true }), /does not serve its baseline.*recreated once.*serves again/s);
+    await assert.rejects(go({ sha: h.plain, verify: true, deployState }), /does not serve its baseline.*recreated once.*serves again/s);
     assert.deepEqual(mutations(host).map((c) => c.replace(/-f \S+images\.yml /, "")), [...removed.map((c) => `/opt/e5/podman rm -f --ignore ${c}`), "/opt/e5/compose up -d --no-build backend frontend"]);
     assert.deepEqual(host.running, { be: ref("backend", "1"), fe: ref("web", "1") });
-    assert.equal(await go({ sha: h.plain, verify: true }), "verified", "the marker stays usable");
+    assert.equal(await go({ sha: h.plain, verify: true, deployState }), "verified", "the marker stays usable");
     assert.equal(read().state, "clear");
   }
   const stuck = e5();
-  await stuck.go({ sha: stuck.h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+  const deployState = await stuck.go({ sha: stuck.h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
   stuck.host.stuck = true;
   stuck.host.dead.add("be");
   stuck.host.calls.length = 0;
-  await assert.rejects(stuck.go({ sha: stuck.h.plain, verify: true }), /recreated once.*still not serving/s);
+  await assert.rejects(stuck.go({ sha: stuck.h.plain, verify: true, deployState }), /recreated once.*still not serving/s);
   assert.equal(stuck.host.calls.filter((c) => c.startsWith("/opt/e5/compose")).length, 1);
 });
 
@@ -598,8 +763,9 @@ test("verify reports the candidate as served only when it passes", async () => {
   await ok.go({ sha: ok.h.plain, verify: true });
   assert.deepEqual(ok.served, [ok.h.plain]);
   const dead = e5();
+  const deployState = await dead.go(release(dead, dead.h.plain));
   dead.host.dead.add("fe");
-  await assert.rejects(dead.go({ sha: dead.h.live, verify: true }), /recreated once/);
+  await assert.rejects(dead.go({ sha: dead.h.plain, verify: true, deployState }), /recreated once/);
   const unfinished = e5({ marker: "armed" });
   await assert.rejects(unfinished.go({ sha: unfinished.h.live, verify: true }), /deployments are armed/);
   const untouched = e5();
@@ -612,6 +778,9 @@ test("after a successful rollback verify reports the commit now served, and noth
   await assert.rejects(back.go(release(back, back.h.plain)), /rolled back to/);
   await assert.rejects(back.go({ sha: back.h.plain, verify: true }), /suspended/);
   assert.deepEqual(back.served, [back.h.live]);
+  assert.deepEqual(back.rollbacks, [back.h.live]);
+  await assert.rejects(back.go({ sha: back.h.plain, verify: true, run: "300" }), /suspended/);
+  assert.deepEqual(back.rollbacks, [back.h.live], "a later run did not perform the old rollback");
   const lost = e5({ broken: [dg("1")] });
   lost.host.onCall = (args) => { if (args[0] === "pull" && args[1].endsWith(dg("a"))) lost.host.dead.add("fe"); };
   lost.host.stuck = true;
@@ -650,10 +819,21 @@ test("a second job verifies E5 after the deploy job ended, even when that job fa
   assert.match(verify, /^ {4}if: \$\{\{ always\(\) && needs\.authorize\.outputs\.deploy == 'true' && needs\.deploy\.result != 'skipped' && !inputs\.dry_run \}\}$/m);
   const runner = /^ {4}runs-on: \[self-hosted.*$/m;
   assert.equal(verify.match(runner)[0], deploy.match(runner)[0]);
+  assert.match(verify, /DEPLOY_STATE: \$\{\{ needs\.deploy\.outputs\.state \}\}/);
   assert.match(verify, /node scripts\/cd-deploy\.mjs authorize[\s\S]*cd-qualify\.mjs host[\s\S]*node scripts\/cd-deploy\.mjs verify/);
 });
 
 const job = (name) => workflow().split(`\n  ${name}:\n`)[1]?.split(/\n {2}(?=[a-z]+:\n)/)[0] ?? "";
+
+test("the workflow passes the workflow commit and adopt to each authorization step", { skip: workflowSkip }, () => {
+  assert.match(workflow(), /^ {6}workflow_sha:\n {8}description: .+\n {8}required: false\n {8}type: string$/m);
+  for (const name of ["authorize", "plan", "deploy", "verify"]) {
+    const step = job(name).split(/^ {6}- /m).find((step) => step.includes("run: node scripts/cd-deploy.mjs authorize"));
+    assert.ok(step, `${name} authorization step`);
+    assert.match(step, /^ {10}WORKFLOW_SHA: \$\{\{ inputs\.workflow_sha \}\}$/m, name);
+    assert.match(step, /^ {10}ADOPT: \$\{\{ inputs\.adopt \}\}$/m, name);
+  }
+});
 
 test("slots are off without the schedule variable, and planned before one build", { skip: workflowSkip }, () => {
   const wf = workflow();
@@ -705,39 +885,45 @@ test("only the record job may write deployments, and it runs no repository code"
   assert.equal((wf.match(/deployments: write/g) ?? []).length, 1);
   const record = job("record").replace(/^ *#.*$/gm, "");
   assert.match(record, /^ {4}permissions:\n {6}deployments: write\n {4}steps:$/m);
-  assert.match(record, /^ {4}needs: verify$/m);
   assert.match(record, /^ {4}runs-on: ubuntu-24\.04$/m);
   assert.doesNotMatch(record, /uses:|checkout|node |scripts\//);
   assert.match(job("verify"), /^ {4}outputs:\n {6}served: \$\{\{ steps\.verify\.outputs\.served \}\}$/m);
   assert.match(job("verify"), /id: verify\n[\s\S]*cd-deploy\.mjs verify/);
   assert.match(job("verify"), /!inputs\.dry_run/);
-  const runs = (served) => new Function("needs", "always", `return ${record.match(/^ {4}if: \$\{\{ (.*) \}\}$/m)[1]}`)({ verify: { outputs: { served } } }, () => true);
-  assert.equal(runs(SHA), true);
-  assert.equal(runs(""), false, "a failed verify or a dry run reports nothing");
 });
 
-test("the record job creates a successful live deployment of the served commit", { skip: workflowSkip }, () => {
+test("the record job writes the served SHA to live and to E5 history for a forward cutover", { skip: workflowSkip }, () => {
   const script = job("record").split("        run: |\n")[1].replace(/^ {10}/gm, "");
   const dir = mkdtempSync(join(tmpdir(), "cd-record-"));
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncase "$*" in *--input*) cat > "${dir}/body"; echo 42;; esac\nexit \${GH_EXIT:-0}\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncase "$*" in *--input*) jq -c . >> "${dir}/bodies"; echo 42;; esac\nexit \${GH_EXIT:-0}\n`, { mode: 0o755 });
   const env = { PATH: `${dir}:${process.env.PATH}`, SERVED_SHA: SHA, GITHUB_REPOSITORY: "acme/fork", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "77" };
-  execFileSync("bash", ["-c", script], { env });
-  const body = JSON.parse(readFileSync(join(dir, "body"), "utf8"));
-  assert.deepEqual([body.ref, body.environment, body.auto_merge, body.required_contexts], [SHA, "live", false, []]);
-  const [create, status] = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
-  assert.match(create, /^api repos\/acme\/fork\/deployments /);
-  assert.match(status, /^api repos\/acme\/fork\/deployments\/42\/statuses .*state=success/);
-  assert.notEqual(spawnSync("bash", ["-c", script], { env: { ...env, GH_EXIT: "1" } }).status, 0, "an API failure turns the run red");
+  for (const [verified, environments] of [["true", ["live", "e5-production"]], ["false", ["live"]]]) {
+    writeFileSync(join(dir, "calls"), "");
+    writeFileSync(join(dir, "bodies"), "");
+    execFileSync("bash", ["-c", script], { env: { ...env, VERIFIED_CUTOVER: verified } });
+    const bodies = readFileSync(join(dir, "bodies"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(bodies, environments.map(environment => ({
+      ref: SHA, environment, auto_merge: false, required_contexts: [], production_environment: true,
+    })));
+    const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+    assert.equal(calls.length, environments.length * 2);
+    for (let i = 0; i < calls.length; i += 2) {
+      assert.match(calls[i], /^api repos\/acme\/fork\/deployments /);
+      assert.match(calls[i + 1], /^api repos\/acme\/fork\/deployments\/42\/statuses .*state=success/);
+      assert.ok(calls[i + 1].includes("log_url=https://github.test/acme/fork/actions/runs/77 "));
+    }
+  }
+  assert.notEqual(spawnSync("bash", ["-c", script], { env: { ...env, VERIFIED_CUTOVER: "true", GH_EXIT: "1" } }).status, 0, "an API failure turns the run red");
 });
 
 // ---- review findings on the first head: each case fails without its guard; the healthy control is the deploy test above ----
 
 test("a stopped container is not a healthy deployment, even though its image digest still reads back", async () => {
   const { h, go, read } = e5({ exited: [dg("2")] });
-  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "2") }), /web none.*rolled back to/s);
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "2") }), /web container fe: state exited.*rolled back to/s);
   assert.equal(read().state, "suspended");
   const drift = e5({ exited: [dg("a")] });
-  await assert.rejects(drift.go({ sha: drift.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: .*backend unreadable/);
+  await assert.rejects(drift.go({ sha: drift.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: .*backend container be: state exited/);
 });
 
 test("a container that stops during the observation window fails the cutover and restores the predecessor", async () => {
@@ -762,7 +948,7 @@ test("a renumbered migration still counts as a new migration: backup first, no r
 
 test("a live but unready E5 (database or migrations) is not a healthy deployment", async () => {
   const { h, go, read } = e5({ unready: [dg("1")] });
-  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /commit none \(unhealthy\).*rolled back to/s);
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /readback found \/readyz: HTTP 503.*rolled back to/);
   assert.equal(read().state, "suspended");
   const late = e5();
   const flaky = e5({ unready: [dg("a")], marker: null });
@@ -922,6 +1108,75 @@ test("reviewed trigger plans, deploys and rolls back on slots through the real g
   assert.equal(bad.read().state, "suspended");
 });
 
+test("scheduled deploy plans the CLI enrollment migrations only with a reviewed marker", async () => {
+  const e = e5();
+  const table = "server/migrations/990070_cli_enrollment.up.sql";
+  const index = "server/migrations/990071_cli_enrollment_expiry_idx.up.sql";
+  const sql = readFileSync(repoFile(table), "utf8");
+  const commit = (content, msg) => {
+    writeFileSync(join(e.h.dir, table), content);
+    writeFileSync(join(e.h.dir, index), readFileSync(repoFile(index)));
+    git(e.h.dir, "add", table, index);
+    git(e.h.dir, "commit", "-qm", msg);
+    return git(e.h.dir, "rev-parse", "HEAD");
+  };
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  const plan = sha => e.go({ sha, slot: true, automatic: true, plan: true, dryRun: true });
+
+  assert.equal(await plan(commit(sql.replace(/^-- old-version-safe:[^\n]*\n/, ""), "unmarked enrollment")), "approval");
+  assert.match(e.logs.at(-1), /destructive or unknown migrations: server\/migrations\/990070_cli_enrollment\.up\.sql\./);
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  assert.equal(await plan(commit(sql, "reviewed enrollment")), "planned");
+  const result = JSON.parse(e.logs.at(-1));
+  assert.deepEqual(result.migrations, [table, index]);
+  assert.equal(result.rollback, "by digest");
+});
+
+test("partial index in migration 990114 is additive", () => {
+  const path = "server/migrations/990114_runtime_capacity_spill_pending_index.up.sql";
+  assert.equal(mod.additiveSQL(readFileSync(repoFile(path), "utf8")), true);
+});
+
+test("partial indexes require simple predicates and non-unique keys", () => {
+  const index = "CREATE INDEX idx ON jobs(status) WHERE ";
+  for (const predicate of [
+    "NOT (ready OR value >= -2.5) AND status IN ('a', 'b''s')",
+    "a IS NULL OR (b IS NOT NULL AND c <> d)",
+    "x=1 AND y!=2 AND z<3 AND w<=4 AND t>0",
+    "status NOT IN ('done', 'failed')",
+  ]) assert.equal(mod.additiveSQL(index + predicate), true, predicate);
+  for (const predicate of [
+    "lower(status) = 'queued'", "x IN (f(y))", "x = now()", "x::text = 'a'",
+    "x IN (SELECT id FROM jobs)", "ready AND", "(ready", "x IN ()",
+    "x + 1 > 0", "x LIKE 'a'", "x = 1; DROP TABLE jobs", "CURRENT_DATE > created",
+    "status IS/**/NOTNULL", "x IN (1,)", "ready OR unknown_fn ()",
+  ]) assert.equal(mod.additiveSQL(index + predicate), false, predicate);
+  assert.equal(mod.additiveSQL("CREATE UNIQUE INDEX idx ON jobs(status) WHERE ready"), false);
+});
+
+test("PR migration check fails visibly for an unknown trigger and passes after review", () => {
+  const h = history();
+  const check = () => spawnSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain, "--strict"], { cwd: h.dir, encoding: "utf8" });
+  git(h.dir, "checkout", "-q", h.trigger);
+  const result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /::error::Scheduled deploy.*990600_trigger.up.sql/);
+  git(h.dir, "checkout", "-q", h.marked);
+  assert.equal(check().status, 0);
+  assert.match(result.stderr, /split out.*approval/i);
+});
+
+test("migration approval failure is isolated from required CI jobs", () => {
+  const ci = readFileSync(repoFile(".github/workflows/ci.yml"), "utf8");
+  const jobs = ci.split(/^  (?=[\w-]+:\s*$)/m);
+  const strict = jobs.filter(job => job.includes("cd-deploy.mjs migrations"));
+  assert.deepEqual(strict.map(job => job.split(":")[0]), ["migration-compatibility"]);
+  assert.match(strict[0], /^    if: github\.event_name == 'pull_request'$/m);
+  assert.match(strict[0], /fetch-depth: 2[\s\S]*node scripts\/cd-deploy\.mjs migrations HEAD\^1 --strict/);
+  // No direct or transitive dependency from changes, backend, frontend or their tests.
+  assert.equal(ci.match(/\bmigration-compatibility\b/g)?.length, 1);
+});
+
 test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {
   const h = history();
   const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
@@ -959,4 +1214,64 @@ test("review P2: migration notice uses the same known foreign keys as slot plann
   git(h.dir, "add", ".");
   git(h.dir, "commit", "-qm", "unknown constraint drop");
   assert.match(notice(), /::notice::.*990501_unknown_fk.up.sql/);
+});
+
+test("comment-only migration modifications pass the slot and CI notice", async () => {
+  const e = e5();
+  const path = "server/migrations/990050_y.up.sql";
+  // Use the already-applied migration as the baseline, as in PR #387.
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  const sql = readFileSync(join(e.h.dir, path), "utf8");
+  writeFileSync(join(e.h.dir, path), "-- old-version-safe: comment only\n" + sql + " -- trailing note\n");
+  git(e.h.dir, "commit", "-qam", "annotate applied migration");
+  assert.equal(await e.go({ sha: git(e.h.dir, "rev-parse", "HEAD"), automatic: true, slot: true, plan: true, dryRun: true }), "planned");
+  assert.deepEqual(JSON.parse(e.logs.at(-1)).migrations, []);
+  const output = execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", e.h.live], { cwd: e.h.dir, encoding: "utf8" });
+  assert.doesNotMatch(output, /::notice::/);
+});
+
+test("slot and CI notice block SQL changes in applied migrations", async () => {
+  const path = "server/migrations/990050_y.up.sql";
+  const notice = e => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", e.h.live], { cwd: e.h.dir, encoding: "utf8" });
+  const check = async (e, expected) => {
+    e.logs.length = 0;
+    const sha = git(e.h.dir, "rev-parse", "HEAD");
+    assert.equal(await e.go({ sha, automatic: true, slot: true, plan: true, dryRun: true }), expected);
+    if (expected === "approval") {
+      assert.ok(e.logs.at(-1).includes(path));
+      assert.match(notice(e), /::notice::.*990050_y\.up\.sql/);
+    } else {
+      assert.doesNotMatch(notice(e), /::notice::/);
+    }
+  };
+
+  const cases = [
+    ["SELECT 'it''s -- keep';", "SELECT 'it''s -- changed';"],
+    ["SELECT \"column--keep\";", "SELECT \"column--changed\";"],
+    ["SELECT $$-- keep\n42$$;", "SELECT $$-- changed\n42$$;"],
+    ["SELECT $Body$-- $body$ keep\n42$Body$;", "SELECT $Body$-- $body$ changed\n42$Body$;"],
+    ["SELECT 1 - /* nested /* note */ comment */ -2;", "SELECT 1 --2;"],
+    ["SELECT 'a'\n'b';", "SELECT 'a' /* note */\n'b';"],
+  ];
+  for (const [before, after] of cases) {
+    const e = e5({ appliedSQL: before + "\n" });
+    git(e.h.dir, "checkout", "-q", e.h.live);
+    const sqlPath = join(e.h.dir, path);
+    writeFileSync(sqlPath, "-- migration note\n" + before + "\n/* outer /* nested */ comment */\n");
+    git(e.h.dir, "commit", "-qam", "annotate SQL");
+    await check(e, "planned");
+    writeFileSync(sqlPath, "-- old-version-safe: SQL changed\n" + after + "\n");
+    git(e.h.dir, "commit", "-qam", "change SQL");
+    await check(e, "approval");
+  }
+
+  const e = e5();
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  git(e.h.dir, "rm", path);
+  git(e.h.dir, "commit", "-qm", "delete migration");
+  await check(e, "approval");
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  git(e.h.dir, "mv", path, "server/migrations/990200_y.up.sql");
+  git(e.h.dir, "commit", "-qm", "rename migration");
+  await check(e, "approval");
 });

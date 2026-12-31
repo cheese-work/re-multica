@@ -131,7 +131,7 @@ The `agent_error.` prefix is omitted in this table.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
-| `provider_auth_or_access` | Model provider authentication failed or access denied (401/403) | Sign in again in that AI coding tool, or check the API key |
+| `provider_auth_or_access` | Model provider authentication failed or access was denied | Check the account's sign-in, API key, and access to the requested resource |
 | `provider_quota_limit` | Quota or balance exhausted | Top up or switch accounts |
 | `provider_capacity_or_rate_limit` | Rate limited or out of capacity | 429 and 529 retry automatically after 30s, 2m and 5m; otherwise retry later |
 | `provider_server_error` | Model provider server error (5xx) | 503 retries automatically after 30s, 2m and 5m; otherwise retry later |
@@ -146,6 +146,8 @@ The `agent_error.` prefix is omitted in this table.
 | `empty_or_unparseable_output` | The tool produced no output, or output that could not be parsed | Retry; check the tool installation if it recurs |
 | `agent_timeout` | The tool was terminated after going unresponsive for too long | Retry or narrow the issue scope |
 | `unknown` | Unclassified failure | Check the raw error in the run record |
+
+A terminal safety refusal from Codex or Claude holds new runs on that issue. Use `GET /api/issues/{id}/provider-safety-hold` to see the reason and run ID. A signed-in workspace owner or admin can clear that hold with `DELETE /api/issues/{id}/provider-safety-hold/{taskId}`. By default, three refusals in 24 hours notify the workspace owner once. Set `settings.dispatch.provider_refusal_alert_count` to change the alert count.
 
 </Tab>
 </Tabs>

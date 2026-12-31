@@ -5,23 +5,24 @@ import "testing"
 func TestBuiltInParity(t *testing.T) {
 	// These expected role sets are a frozen oracle, independent of grants.
 	expected := map[string]string{
-		"workspace.read.full":    "OAM",
-		"project.read.workspace": "OAM",
-		"mcp.log.write":          "OAM",
-		"agent.read.any":         "OA",
-		"storage.quota.read":     "OAM",
-		"repository.read":        "OAM",
-		"plugin.action.read":     "OAM",
-		"app.usage.read.any":     "OA",
-		"run.read.any":           "OA",
-		"attachment.delete.any":  "OA",
-		"workspace.setup.export": "O",
-		"view.manage.own":        "OAM",
-		"secret_scan.manage":     "OA",
-		"channel.use":            "OAM",
-		"project.chat.read":      "OAM",
-		"inbox.read":             "OAMG",
-		"agent.manage.own":       "OAM",
+		"workspace.read.full":        "OAM",
+		"project.read.workspace":     "OAM",
+		"mcp.log.write":              "OAM",
+		"agent.read.any":             "OA",
+		"storage.quota.read":         "OAM",
+		"repository.read":            "OAM",
+		"plugin.action.use":          "OAM",
+		"app.usage.read.any":         "OA",
+		"run.read.any":               "OA",
+		"attachment.delete.any":      "OA",
+		"workspace.setup.export":     "O",
+		"view.manage.own":            "OAM",
+		"secret_scan.manage":         "OA",
+		"channel.use":                "OAM",
+		"project.chat.read":          "OAM",
+		"inbox.read":                 "OAMG",
+		"inbox.read.security_alerts": "O",
+		"agent.manage.own":           "OAM",
 
 		"workflow.read":         "OAM",
 		"workflow.summary.read": "OAMG",
@@ -29,7 +30,7 @@ func TestBuiltInParity(t *testing.T) {
 		"run.read":              "OAM",
 		"run.transcript.read":   "OAM",
 		"run.tool_output.read":  "OAM",
-		"export.bulk":           "OAM",
+		"export.bulk":           "OA",
 
 		"status.manage":         "OA",
 		"property.manage":       "OA",
@@ -37,6 +38,7 @@ func TestBuiltInParity(t *testing.T) {
 		"deployment.record":     "OA",
 		"task.transcript.purge": "OA",
 		"channel.manage":        "OA",
+		"vault.connect":         "OA",
 		"plugin.manage":         "OA",
 		"project.delete.any":    "OA",
 		"realtime.connect":      "OAM",
@@ -45,15 +47,16 @@ func TestBuiltInParity(t *testing.T) {
 		"delivery.reconcile":    "OA",
 		"run_preset.manage.any": "OA",
 
-		"workspace.read": "OAMG", "workspace.update": "OA", "workspace.delete": "O",
+		"workspace.config.approve": "O",
+		"workspace.read":           "OAMG", "workspace.update": "OA", "workspace.delete": "O",
 		"member.read": "OAMG", "member.invite": "OA", "member.manage": "OA", "role.manage": "O",
 		"project.read": "OAMG", "project.create": "OAM", "project.access.manage": "OA", "project.recover": "O",
 		"issue.read": "OAMG", "issue.create": "OAM", "issue.update": "OAM", "issue.delete.any": "OA",
 		"comment.create": "OAMG", "comment.moderate": "OA",
 		"doc.read": "OAM", "doc.create": "OAM", "doc.access.manage": "OA", "doc.delete.any": "OA",
-		"agent.read": "OAMG", "agent.run": "OAM", "agent.create": "OAM", "agent.manage.any": "OA",
-		"agent.instructions.read": "OAM", "agent.secrets.read.own": "OAM", "agent.secrets.read.any": "OA",
-		"skill.read": "OAM", "skill.manage.any": "OA", "squad.create": "OAM", "squad.manage.any": "OA", "autopilot.manage.any": "OA",
+		"agent.read": "OAMG", "agent.run": "OAM", "agent.create": "OA", "agent.manage.any": "OA",
+		"agent.instructions.read": "OAM", "agent.secrets.read.own": "OAM", "agent.secrets.read.any": "O",
+		"skill.read": "OAM", "skill.manage.any": "OA", "squad.create": "OA", "squad.manage.any": "OA", "autopilot.manage.any": "OA",
 		"runtime.read": "OAM", "runtime.manage.any": "OA", "runtime.tools.manage": "OA",
 		"app.request.manage": "OA", "app.connection.manage": "OA", "mcp.configure": "OA", "mcp.log.read.any": "OA",
 		"token.create": "OAM", "workflow.manage": "OA", "view.manage.shared": "OA", "wakeup.manage.any": "OA",
@@ -120,8 +123,11 @@ func TestSeparateSetupReadAndSecretScopes(t *testing.T) {
 	if Can("member", AgentSecretsReadAny, resource) {
 		t.Fatal("member admitted to any secrets")
 	}
-	if !Can("admin", AgentSecretsReadAny, resource) {
-		t.Fatal("legacy manager refused")
+	if Can("admin", AgentSecretsReadAny, resource) {
+		t.Fatal("workspace admin admitted to another agent's secrets")
+	}
+	if !Can("owner", AgentSecretsReadAny, resource) || !Can("admin", AgentManageAny, resource) {
+		t.Fatal("workspace owner secret access or admin agent management refused")
 	}
 	resource.Owned = true
 	if !Can("member", AgentSecretsReadOwn, resource) {

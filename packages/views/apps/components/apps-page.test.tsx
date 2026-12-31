@@ -30,8 +30,8 @@ vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "me" } };
   return { useAuthStore: (selector: (s: typeof state) => unknown) => selector(state) };
 });
-const composio = vi.hoisted(() => ({ available: true }));
-vi.mock("../../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
+const apps = vi.hoisted(() => ({ available: true }));
+vi.mock("../../common/use-apps-available", () => ({ useAppsAvailable: () => apps.available }));
 
 let overview: AppsOverview;
 const nav = { search: "" };
@@ -45,7 +45,7 @@ const directoryNav = () => screen.getByRole("navigation", { name: "Apps" });
 const navLink = (name: RegExp) => within(directoryNav()).getByRole("link", { name });
 
 beforeEach(() => {
-  composio.available = true;
+  apps.available = true;
   nav.search = "";
   overview = {
     catalog_mode: "all", can_manage: false,
@@ -342,7 +342,7 @@ describe("AppsPage", () => {
   });
 
   it("says Apps are unavailable when the server has no Composio", () => {
-    composio.available = false;
+    apps.available = false;
     renderPage();
     expect(screen.getByText("Apps aren't available on this server.")).toBeInTheDocument();
     expect(api.getAppsOverview).not.toHaveBeenCalled();
@@ -401,6 +401,19 @@ describe("AppsPage › Accounts", () => {
     await waitFor(() => expect(row("personal", "linear")).toHaveTextContent("Name a1 needs it"));
     expect(within(row("personal", "linear")).getByRole("button", { name: "Connect" })).toBeInTheDocument();
     expect(within(yours).queryByText("Slack")).not.toBeInTheDocument();
+  });
+
+  it("uses overview scope restrictions for account requests missing from the catalog", async () => {
+    overview.team_only_toolkits = ["apify"];
+    vi.mocked(api.listAppRequests).mockResolvedValue({
+      requests: [connectRequest({ toolkit_slug: "apify" }), connectRequest({ id: "r2" })],
+      next_before: null,
+    });
+    renderPage();
+    const yours = await screen.findByRole("region", { name: "Your accounts" });
+    await within(yours).findByText("Linear");
+    expect(row("personal", "apify")).toBeNull();
+    expect(within(row("personal", "linear")).getByRole("button", { name: "Connect" })).toBeVisible();
   });
 
   it("names only agents that act through the viewer's account under Your accounts", async () => {

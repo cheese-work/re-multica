@@ -35,6 +35,8 @@ Adding or removing a method, regenerating recovery codes, and turning two-step v
 
 You can't remove your only method. To stop using it, open the **More actions** menu next to **Two-step verification** and choose **Turn off two-step verification**. This deletes your passkeys, authenticator app setup, and recovery codes from Multica.
 
+Account security alerts also appear in your private Inbox in one workspace. If the sign-in address changes, use another verification method and add a passkey on the address shown in security settings.
+
 ## If you lose access [#lost-access]
 
 Each recovery code works once. When you run low, click **Regenerate** to get a new set; the old codes stop working.
@@ -45,7 +47,7 @@ If you lose every method and every recovery code, you can't get back in on your 
 
 Each method is offered only when the server can use it. With neither available, **Two-step verification** doesn't appear in settings.
 
-- **Passkeys** need `MULTICA_APP_URL` to be an HTTPS address with a domain name; `http://localhost` also works. Passkeys are bound to that host. To share them across subdomains, set `MULTICA_PASSKEY_RP_ID` to the parent domain before anyone adds a passkey: changing it later makes every existing passkey unusable.
+- **Passkeys** work on HTTPS domain names and on `http://localhost`. They are bound to the host of `MULTICA_APP_URL` by default. You can set `MULTICA_PASSKEY_RP_ID` to the host or a parent domain of the app URL or a trusted origin in `CORS_ALLOWED_ORIGINS` (`FRONTEND_ORIGIN` when the list is unset). Passkeys work only on those origins covered by the relying party ID. Changing it makes existing passkeys unusable.
 - **Authenticator apps** need `MULTICA_TWO_FACTOR_SECRET_KEY`, a base64-encoded 32-byte key (`openssl rand -base64 32`). Use the same key on every replica and keep it: without it, nobody can sign in with their authenticator app. Passkeys and recovery codes still work.
 
 To turn two-step verification off for someone who lost access, first confirm that the request really comes from them, then run:

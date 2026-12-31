@@ -828,6 +828,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "變更內容",
+      "weak_point": "缺點",
+      "permission_need": "需要此權限的原因",
+      "permission_risk": "權限風險",
+      "without_permission": "無需此權限的做法",
       "holds_step": "僅此步驟等待：{{step}}",
       "multiple_hint": "可複選。",
       "other": "其他",
@@ -1220,6 +1225,13 @@
     "running_note": "進行中的執行可能需要幾秒才能完全停止。",
     "keep": "保留執行",
     "confirm": "停止執行"
+  },
+  "cancel_with_runs": {
+    "title": "仍有執行尚未結束，要取消任務嗎？",
+    "description_other": "有 {{count}} 次執行正在進行或排隊中。請選擇如何處理。",
+    "go_back": "返回",
+    "keep": "保留執行",
+    "stop_other": "停止 {{count}} 次執行"
   },
   "batch": {
     "delete_restricted": "你可以刪除本人或本人擁有的智慧體建立的任務。工作區 owner 和 admin 可以刪除任意任務。",
@@ -1944,6 +1956,8 @@
       "select_step": "選擇一列，設定任務進入時交給誰。",
       "unsaved": "有未儲存的修改",
       "not_found": "這個工作流已不存在。",
+      "back_to_list": "全部工作流",
+      "load_failed": "無法載入這個工作流。",
       "default_note": "Default 是所有未選擇工作流的專案、以及專案之外檢視使用的看板。",
       "new_badge": "新建",
       "columns": "列",

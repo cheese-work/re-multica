@@ -58,6 +58,10 @@
     "hours_ago": "{{count}}時間前",
     "days_ago": "{{count}}日前"
   },
+  "channel_bind": {
+    "confirm_button": "{{platform}} アカウントを連携",
+    "confirm_description": "この {{platform}} アカウントから、あなたの代わりに Multica のエージェントを実行できるようになります。ご自身でボットにこのリンクをリクエストした場合のみ、続行してください。"
+  },
   "lark_bind": {
     "page_title": "Feishu / Lark アカウントを連携",
     "redeeming": "アカウントを連携しています...",
@@ -103,6 +107,21 @@
     "error_not_member": "サインインしている Multica アカウントはこのワークスペースのメンバーではありません。",
     "error_unknown": "問題が発生しました。もう一度試し、それでも解決しない場合はワークスペース管理者にお問い合わせください。"
   },
+    "discord_bind": {
+      "page_title": "Discord アカウントをリンク",
+      "redeeming": "アカウントをリンクしています…",
+      "needs_auth_description": "サインインして Discord アカウントを Multica アカウントにリンクしてください。",
+      "sign_in": "サインイン",
+      "done_title": "アカウントをリンクしました",
+      "done_description": "Discord でボットに送る次のメッセージは、そのままエージェントに届きます。このタブは閉じて構いません。",
+      "error_title": "リンクを完了できませんでした",
+      "error_admin_hint": "問題が続く場合は、Discord でボットに再度メッセージを送り、新しいリンクを取得してください。",
+      "error_missing_token": "リンクにトークンがありません。Discord でボットに再度メッセージを送り、新しいリンクを取得してください。",
+      "error_expired": "このリンクは無効か期限切れです（有効期間は 15 分）。ボットに再度メッセージを送って新しいリンクを取得してください。",
+      "error_already_bound": "この Discord アカウントはすでに別の Multica アカウントにリンクされています。先に元のアカウントでリンクを解除してから、もう一度リンクしてください。",
+      "error_not_member": "サインイン中の Multica アカウントはこのワークスペースのメンバーではありません。",
+      "error_unknown": "問題が発生しました。再試行しても解決しない場合は、ワークスペース管理者にお問い合わせください。"
+    },
   "telegram_bind": {
     "page_title": "Telegram アカウントをリンク",
     "redeeming": "アカウントをリンクしています…",
@@ -160,5 +179,31 @@
     "disable_auto_open": "次回から自動で開かない",
     "try_again": "もう一度試す",
     "close": "閉じる"
+  },
+  "config_approval": {
+    "update_profile": "{{agent}}のプロフィールを更新",
+    "before": "変更前",
+    "after": "変更後",
+    "description": "説明",
+    "no_description": "説明なし",
+    "conversation_starters": "会話のきっかけ",
+    "no_starters": "会話のきっかけなし",
+    "show_prompt": "プロンプト全文を表示",
+    "unavailable": "この設定リクエストは利用できません。",
+    "verified": "適用・確認済み",
+    "declined": "却下済み",
+    "prompt": "パスキーの認証を完了してください。",
+    "applying": "承認済みの変更を適用中…",
+    "stale": "このリクエストは古くなりました。新しいリクエストを依頼してください。",
+    "failed": "変更を適用できませんでした。もう一度試すか、新しいリクエストを依頼してください。",
+    "setup": "パスキーに対応したブラウザーで次の設定を確認してください",
+    "settings": "プロフィール → 2 段階認証",
+    "expires": "有効期限 {{time}}",
+    "approve": "パスキーで承認",
+    "decline": "却下",
+    "agent": "エージェント",
+    "request_again": "新しいリクエストをコピー",
+    "request_copied": "リクエストをコピーしました。元の会話に貼り付けてください。",
+    "request_copy_failed": "コピーできませんでした。元の会話で新しいカードを依頼してください。"
   }
 }

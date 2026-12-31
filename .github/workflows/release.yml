@@ -1,6 +1,12 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      publish_fork_cli:
+        description: Publish the fork CLI publicly after the builds pass
+        type: boolean
+        default: false
   push:
     tags:
       # GitHub Actions uses glob patterns here, not regex. Match versioned
@@ -20,6 +26,7 @@ concurrency:
 
 jobs:
   verify:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -137,6 +144,102 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+
+  fork-cli-build:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'cheese-work/re-multica' && github.ref == 'refs/heads/main' && github.ref_protected
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - { os: darwin, arch: arm64, runner: macos-15 }
+          - { os: darwin, arch: amd64, runner: macos-15-intel }
+          - { os: linux, arch: amd64, runner: ubuntu-latest }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5.6.0
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache-dependency-path: server/go.sum
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 22
+      - name: Build and smoke test the fork CLI
+        shell: bash
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+        run: |
+          date="$(git show -s --format=%cI HEAD)"
+          version="$(COMMIT_DATE="$date" node scripts/cd-qualify.mjs stamp apps/web/package.json)"
+          short="$(git rev-parse --short=7 HEAD)"
+          mkdir -p out
+          (
+            cd server
+            go build -o ../out/multica -ldflags "-s -w -X main.version=$version -X main.commit=$short -X main.buildCommit=$GITHUB_SHA -X main.date=$date -X github.com/multica-ai/multica/server/internal/cli.releaseRepository=$GITHUB_REPOSITORY" ./cmd/multica
+          )
+          out/multica version | grep -F "multica $version (commit: $short,"
+          out/multica setup self-host --help >/dev/null
+          bash scripts/install.test.sh
+          tar -czf "out/multica-cli-$version-$GOOS-$GOARCH.tar.gz" LICENSE NOTICE -C out multica
+          printf '%s\n' "$version" >out/version.txt
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: fork-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            out/*.tar.gz
+            out/version.txt
+          if-no-files-found: error
+
+  fork-cli-publish:
+    needs: fork-cli-build
+    if: inputs.publish_fork_cli
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-fork-cli
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: fork-cli-*
+          path: out
+      - name: Verify the build set and publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir release
+          version="$(cat out/fork-cli-linux-amd64/version.txt)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}-[0-9]{4}$ ]]
+          for platform in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
+            dir="out/fork-cli-$platform"
+            test "$(cat "$dir/version.txt")" = "$version"
+            cp "$dir/multica-cli-$version-$platform.tar.gz" release/
+          done
+          cd release
+          sha256sum *.tar.gz >checksums.txt
+
+          tag="v$version"
+          # Publishing a complete draft keeps /latest and its downloads in sync.
+          if receipt="$(gh release view "$tag" --json isDraft,targetCommitish)"; then
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha' <<<"$receipt"
+            gh release upload "$tag" ./*.tar.gz checksums.txt --clobber
+          else
+            gh release create "$tag" ./*.tar.gz checksums.txt --target "$GITHUB_SHA" --title "Re-Multica CLI $version" --notes "Built on Multica (https://github.com/multica-ai/multica) from $GITHUB_SHA." --draft
+          fi
+          refs="$(git ls-remote "https://github.com/$GH_REPO.git" "refs/tags/$tag" "refs/tags/$tag^{}")"
+          if [ -n "$refs" ]; then
+            test "$(awk 'END { print $1 }' <<<"$refs")" = "$GITHUB_SHA"
+          fi
+          gh release edit "$tag" --draft=false --latest
 
   # Multi-arch images are built natively per platform on dedicated runners
   # (amd64 on ubuntu-latest, arm64 on ubuntu-24.04-arm) and merged into a
@@ -264,6 +367,7 @@ jobs:
   # Optional: the web image builds without it and /changelog then shows the fork
   # section as unavailable.
   fork-changelog:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     continue-on-error: true

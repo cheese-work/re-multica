@@ -29,6 +29,9 @@ export interface CreateIssueRequest {
   suppress_run?: boolean;
   /** Ask the server to derive a concise title from `description` when `title` is empty. */
   auto_title?: boolean;
+  /** Create even when an active issue with the same title exists, instead of
+   *  getting 409 active_duplicate_issue. */
+  allow_duplicate?: boolean;
 }
 
 export interface CreateCommentSubIssueManualRequest {
@@ -56,6 +59,8 @@ export type CreateCommentSubIssueRequest =
   | CreateCommentSubIssueAgentRequest;
 
 export interface UpdateIssueRequest {
+  cancel_runs?: "stop" | "keep";
+  confirm_audience_expansion?: boolean;
  blocked_by?: string[];
  remove_blocked_by?: string[];
   /** Legacy aggregate compare-and-swap token. New text editors use field
@@ -134,6 +139,7 @@ export interface BatchIssueResult {
   outcome: BatchIssueOutcome;
   code?: string;
   message?: string;
+  run_ids?: string[];
 }
 
 export interface BatchUpdateIssuesResponse {
@@ -167,6 +173,8 @@ export interface MoveIssueRequest
     | "assignee_id"
     | "parent_issue_id"
     | "project_id"
+    | "cancel_runs"
+    | "confirm_audience_expansion"
     | "stop_previous_assignee_runs"
   > {
   before_id: string | null;
@@ -696,6 +704,7 @@ export interface PersonalAccessToken {
   workspace_id?: string | null;
   workspace_slug?: string | null;
   workspace_name?: string | null;
+  workspace_limit_undoable?: boolean;
   expires_at: string | null;
   last_used_at: string | null;
   created_at: string;

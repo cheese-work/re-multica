@@ -5,7 +5,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Agent, AgentDetail, Squad, Workspace } from "../types";
+import type { Agent, AgentDetail, Skill, Squad, Workspace } from "../types";
 
 export const workspaceKeys = {
   all: (wsId: string) => ["workspaces", wsId] as const,
@@ -214,7 +214,8 @@ export function skillListOptions(wsId: string) {
 export function skillDetailOptions(wsId: string, skillId: string) {
   return queryOptions({
     queryKey: [...workspaceKeys.skills(wsId), skillId] as const,
-    queryFn: () => api.getSkill(skillId),
+    // An access mutation may write null when its receipt confirms lost read access.
+    queryFn: (): Promise<Skill | null> => api.getSkill(skillId),
     enabled: !!skillId,
   });
 }

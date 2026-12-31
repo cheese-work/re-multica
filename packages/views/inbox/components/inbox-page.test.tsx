@@ -137,6 +137,7 @@ vi.mock("@multica/core/paths", () => ({
   },
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
+    settings: () => "/acme/settings",
     issues: () => "/acme/issues",
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
@@ -242,6 +243,7 @@ const push = vi.fn();
 let searchParams = new URLSearchParams();
 
 vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children }: React.PropsWithChildren<{ href: string }>) => <a href={href}>{children}</a>,
   useNavigation: () => ({ searchParams, replace, push }),
   useOptionalNavigation: () => ({ searchParams, replace, push, getShareableUrl: (href: string) => href }),
   resolveClickIntent: () => "push",
@@ -273,8 +275,10 @@ vi.mock("./inbox-list", () => ({
     onSelect,
     emptyLabel,
     emptyAction,
+    openQuestions,
   }: {
     items: InboxItem[];
+    openQuestions?: ReadonlyMap<string, number>;
     view: string;
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
@@ -282,7 +286,7 @@ vi.mock("./inbox-list", () => ({
   }) => (
     <div data-testid="list" data-view={view}>
       {items.map((i) => (
-        <button key={i.id} data-testid="row" onClick={() => onSelect(i)}>
+        <button key={i.id} data-testid="row" data-open-questions={openQuestions?.get(i.id)} onClick={() => onSelect(i)}>
           {i.id}
         </button>
       ))}
@@ -492,6 +496,21 @@ describe("InboxPage", () => {
 
     expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-9");
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("offers account security settings from a private account notice", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=security");
+    listData.active = [item({
+      id: "security", issue_id: null, type: "account_security",
+      title: "Recovery code used", body: "Recovery codes remaining: 3.",
+    })];
+    render(<InboxPage />);
+    expect(screen.getByText("Recovery codes remaining: 3.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
+      "href", "/acme/settings?tab=profile&section=two-step-verification",
+    );
   });
 
   it("opens a notification the Work panel offered despite a type filter", () => {
@@ -2108,6 +2127,26 @@ describe("InboxPage", () => {
       listData.v1Prefs = undefined;
       listData.tasks = [];
     }
+  });
+
+  it("marks the reply with the question set aside, also when the filters leave the question out", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.active = [
+      item({ id: "reply", issue_id: "issue-a", type: "new_comment", read: false, created_at: "2026-12-28T05:30:00Z" }),
+      item({ id: "question", issue_id: "issue-a", type: "agent_question", severity: "action_required", read: true, created_at: "2026-12-28T05:10:00Z", settled_at: "2026-12-28T05:20:00Z" }),
+    ];
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    const shown = () => screen.getAllByTestId("row").map((row) => [row.textContent, row.dataset.openQuestions]);
+    expect(shown()).toEqual([["reply", "1"]]);
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+    expect(shown()).toEqual([["reply", "1"]]);
   });
 
   it("lists a mention in Needs me and a finished result below it while other agents run, and counts only the mention", () => {

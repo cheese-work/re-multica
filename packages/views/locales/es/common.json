@@ -51,6 +51,10 @@
     "hours_ago": "hace {{count}} h",
     "days_ago": "hace {{count}} d"
   },
+  "channel_bind": {
+    "confirm_button": "Vincular cuenta de {{platform}}",
+    "confirm_description": "Esta cuenta de {{platform}} podrá ejecutar agentes en Multica en tu nombre. Continúa solo si tú solicitaste este enlace al bot."
+  },
   "lark_bind": {
     "page_title": "Vincula tu cuenta de Feishu / Lark",
     "redeeming": "Vinculando tu cuenta...",
@@ -96,6 +100,21 @@
     "error_not_member": "Has iniciado sesión en una cuenta de Multica que no es miembro de este espacio de trabajo.",
     "error_unknown": "Algo ha ido mal. Inténtalo de nuevo y, si el problema persiste, contacta con el administrador del espacio de trabajo."
   },
+    "discord_bind": {
+      "page_title": "Vincula tu cuenta de Discord",
+      "redeeming": "Vinculando tu cuenta…",
+      "needs_auth_description": "Inicia sesión para conectar tu cuenta de Discord con tu cuenta de Multica.",
+      "sign_in": "Iniciar sesión",
+      "done_title": "Cuenta vinculada",
+      "done_description": "Tu próximo mensaje al bot en Discord irá directamente al agente. Puedes cerrar esta pestaña.",
+      "error_title": "No se ha podido completar la vinculación",
+      "error_admin_hint": "Si esto sigue ocurriendo, envía un mensaje de nuevo al bot en Discord para obtener un enlace nuevo.",
+      "error_missing_token": "Al enlace le falta el token. Envía un mensaje de nuevo al bot en Discord para obtener uno nuevo.",
+      "error_expired": "Este enlace no es válido o ha caducado (los enlaces son válidos durante 15 minutos). Envía un mensaje de nuevo para obtener uno nuevo.",
+      "error_already_bound": "Esta cuenta de Discord ya está vinculada a otra cuenta de Multica. Desvincúlala primero de esa cuenta antes de vincularla aquí.",
+      "error_not_member": "Has iniciado sesión en una cuenta de Multica que no es miembro de este espacio de trabajo.",
+      "error_unknown": "Algo ha ido mal. Inténtalo de nuevo y, si el problema persiste, contacta con el administrador del espacio de trabajo."
+    },
   "telegram_bind": {
     "page_title": "Vincula tu cuenta de Telegram",
     "redeeming": "Vinculando tu cuenta…",
@@ -160,5 +179,31 @@
     "disable_auto_open": "No abrir automáticamente",
     "try_again": "Reintentar",
     "close": "Cerrar"
+  },
+  "config_approval": {
+    "update_profile": "Actualizar el perfil de {{agent}}",
+    "before": "Antes",
+    "after": "Después",
+    "description": "Descripción",
+    "no_description": "Sin descripción",
+    "conversation_starters": "Inicios de conversación",
+    "no_starters": "Sin inicios de conversación",
+    "show_prompt": "Mostrar la instrucción completa",
+    "unavailable": "Esta solicitud de configuración no está disponible.",
+    "verified": "Aplicado y verificado",
+    "declined": "Rechazado",
+    "prompt": "Completa la verificación con tu llave de acceso.",
+    "applying": "Aplicando el cambio aprobado…",
+    "stale": "Esta solicitud quedó obsoleta. Pide una nueva.",
+    "failed": "No se pudo aplicar el cambio. Inténtalo de nuevo o pide una nueva solicitud.",
+    "setup": "En un navegador compatible con llaves de acceso, abre",
+    "settings": "Perfil → Verificación en dos pasos",
+    "expires": "Caduca {{time}}",
+    "approve": "Aprobar con llave de acceso",
+    "decline": "Rechazar",
+    "agent": "el agente",
+    "request_again": "Copiar una nueva solicitud",
+    "request_copied": "Solicitud copiada. Pégala en la conversación original.",
+    "request_copy_failed": "No se pudo copiar la solicitud. Pide una nueva tarjeta en la conversación original."
   }
 }

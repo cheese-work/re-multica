@@ -13,6 +13,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -178,6 +179,21 @@ func TestSlashHandle_EnqueuesQuickCreateAndAcks(t *testing.T) {
 	}
 	if tasks.squadID.Valid {
 		t.Errorf("slash-command quick-create must not carry a squad id")
+	}
+}
+
+func TestSlashHandle_ReportsQuickCreatePermissionDenied(t *testing.T) {
+	q := &fakeSlashQueries{
+		inst:    activeSlashInstallation(),
+		binding: db.ChannelUserBinding{MulticaUserID: slashTestUUID(9)},
+	}
+	tasks := &fakeQuickCreate{err: service.ErrQuickCreateInvokeNotAllowed}
+	p, captured, count := newTestSlashProcessor(q, tasks, &fakeBindingMinter{})
+
+	p.Handle(t.Context(), issueSlashCmd())
+
+	if *count != 1 || *captured != "You don't have permission to run this agent." {
+		t.Fatalf("expected one private permission notice, got %d replies and %q", *count, *captured)
 	}
 }
 

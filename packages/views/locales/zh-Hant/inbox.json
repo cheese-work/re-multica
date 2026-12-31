@@ -79,9 +79,11 @@
     "working_scope_all_badge": "全部",
     "working_workspace_others": "工作區其他",
     "working_collapse_aria": "收合分區",
-    "working_expand_aria": "展開分區"
+    "working_expand_aria": "展開分區",
+    "open_questions_other": "{{count}} 個提問待回答"
   },
   "detail": {
+    "open_security_settings": "開啟安全設定",
     "select_prompt": "選擇一條通知檢視詳情",
     "restore": "移回收件箱",
     "more_actions": "更多通知操作",
@@ -102,6 +104,8 @@
     "open_doc": "開啟文件"
   },
   "types": {
+    "account_security": "帳號安全",
+    "read_volume_alert": "讀取量異常",
     "issue_assigned": "已分配",
     "issue_subscribed": "已訂閱",
     "issue_created": "新任務",
@@ -128,6 +132,8 @@
     "autopilot_quota_exceeded": "自動化執行次數已用完",
     "app_tool_calls_quota_exceeded": "應用呼叫次數已用完",
     "agent_cache_alarm": "提示快取失效",
+    "config_approval_requested": "請求審批設定變更",
+    "managed_github_revocation_failed": "GitHub 憑證撤銷失敗",
     "app_action_requested": "等待你確認",
     "agent_question": "等你回答",
     "question_follow_up": "待跟進",

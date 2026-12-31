@@ -489,6 +489,9 @@ cleared_description_collab_state AS (
 ),
 cleared_description_revisions AS (
     DELETE FROM issue_description_revision WHERE issue_id IN (SELECT target.id FROM target)
+),
+cleared_provider_refusal AS (
+    DELETE FROM issue_provider_refusal WHERE issue_id IN (SELECT target.id FROM target)
 )
 DELETE FROM issue WHERE issue.id IN (SELECT target.id FROM target)
 `
@@ -543,6 +546,9 @@ cleared_wakeups AS (
 ),
 target_comments AS MATERIALIZED (
     SELECT comment.id FROM comment WHERE comment.issue_id IN (SELECT target.id FROM target)
+),
+deleted_comment_verifications AS (
+    DELETE FROM comment_code_verification WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
 ),
 deleted_comment_reactions AS (
     DELETE FROM comment_reaction WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
@@ -2044,20 +2050,6 @@ WHERE i.workspace_id = $1
   AND ($4::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
   AND NOT issue_has_open_blockers(i.workspace_id, i.id)
   AND NOT EXISTS (
-      SELECT 1 FROM issue_wakeup w
-      WHERE w.issue_id = i.id AND w.workspace_id = i.workspace_id
-        AND w.enabled AND w.paused_reason IS NULL
-        AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
-            SELECT 1 FROM issue c
-            WHERE c.workspace_id = i.workspace_id AND c.parent_issue_id = i.id
-              AND c.status NOT IN ('done', 'cancelled')
-              AND NOT EXISTS (
-                  SELECT 1 FROM issue_status s
-                  WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
-              )
-        )))
-  )
-  AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue t
       WHERE t.issue_id = i.id
         AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
@@ -2082,11 +2074,8 @@ type ListStrandedWaitIssuesRow struct {
 	IdleSince    pgtype.Timestamptz `json:"idle_since"`
 }
 
-// RC-312: issues parked in a wait status that nothing will wake. Each row has
-// no open typed blocker, no wakeup that can still fire, no pending run, and no
-// issue activity since idle_before. A system rule counts while it has a next
-// fire time (pending delivery); child_done also counts while a child is still
-// open. No row cap, so a backlog is never cut off. Read only.
+// RC-312: idle candidates with no open typed blocker or pending run.
+// The service evaluates their armed wakeups. No row cap. Read only.
 func (q *Queries) ListStrandedWaitIssues(ctx context.Context, arg ListStrandedWaitIssuesParams) ([]ListStrandedWaitIssuesRow, error) {
 	rows, err := q.db.Query(ctx, listStrandedWaitIssues,
 		arg.WorkspaceID,

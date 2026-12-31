@@ -923,11 +923,9 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 // This allows cookie-authenticated browser sessions to obtain a bearer token
 // that can be handed off to the CLI via the cli_callback redirect.
 //
-// Machine credentials (mat_ task tokens) are refused
-// here as well as at the router (MUL-8154), so a route refactor cannot turn
-// a scoped agent credential into a long-lived session.
+// The source must be a primary sign-in session, as for one-time CLI codes.
 func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireSessionMintingUser(w, r)
+	userID, ok := requirePrimarySessionMintingUser(w, r)
 	if !ok {
 		return
 	}
@@ -953,11 +951,7 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
-	// A failure never blocks logout: the client shows the login page whatever
-	// the answer, so a kept cookie would sign the person back in on reload.
-	if err := h.dropSessionPushSubscriptions(r); err != nil {
-		slog.Warn("Logout: could not remove push subscriptions", append(logger.RequestAttrs(r), "error", err)...)
-	}
+	h.revokeBrowserLogin(r)
 	auth.ClearAuthCookies(w)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
 }

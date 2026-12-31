@@ -58,6 +58,9 @@ vi.mock("@multica/core/api", async (original) => ({
       "listWecomInstallations",
       "listTelegramInstallations",
       "listWeixinInstallations",
+      "listDiscordInstallations",
+      "registerDiscordBot",
+      "deleteDiscordInstallation",
       "beginWeixinLogin",
       "pollWeixinLogin",
       "cancelWeixinLogin",
@@ -129,6 +132,7 @@ beforeEach(() => {
     "listWecomInstallations",
     "listTelegramInstallations",
     "listWeixinInstallations",
+    "listDiscordInstallations",
   ] as const) {
     vi.mocked(api[name]).mockResolvedValue(listing() as never);
   }
@@ -365,7 +369,7 @@ describe("agent messaging channels", () => {
     expect(screen.queryByText("Telegram")).toBeNull();
   });
 
-  it.each(["lark", "slack", "dingtalk", "wecom", "telegram", "weixin"] as const)(
+  it.each(["lark", "slack", "dingtalk", "wecom", "telegram", "weixin", "discord"] as const)(
     "confirms %s disconnect and preserves the connection on failure",
     async (channel) => {
       if (channel === "weixin" || channel === "slack") state.role = "member";
@@ -376,6 +380,7 @@ describe("agent messaging channels", () => {
         wecom: ["listWecomInstallations", "deleteWecomInstallation"],
         telegram: ["listTelegramInstallations", "deleteTelegramInstallation"],
         weixin: ["listWeixinInstallations", "deleteWeixinInstallation"],
+        discord: ["listDiscordInstallations", "deleteDiscordInstallation"],
       } as const;
       const [list, remove] = methods[channel];
       vi.mocked(api[list]).mockResolvedValue(listing([active]) as never);
@@ -414,9 +419,28 @@ const platformName = {
   dingtalk: "DingTalk",
   wecom: "WeCom",
   telegram: "Telegram",
+  discord: "Discord",
 } as const;
 
 describe("shared connection dialog", () => {
+  it("keeps Discord off when the server reports no key", async () => {
+    vi.mocked(api.listDiscordInstallations).mockResolvedValue({
+      configured: false,
+      install_supported: false,
+      installations: [],
+    });
+    show(
+      <ChannelConnectDialog
+        agents={[agent]}
+        initialAgent={agent}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("button", { name: "Telegram" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Discord/ })).not.toBeInTheDocument();
+  });
+
   it("hides pending and disabled WeCom from admins without hiding other unconfigured channels", async () => {
     const disabled = { configured: false, install_supported: false, installations: [] };
     vi.mocked(api.listWecomInstallations).mockResolvedValue(disabled);
@@ -582,6 +606,7 @@ describe("shared connection dialog", () => {
       { bot_id: "first", secret: "second", bot_name: undefined },
     ],
     ["telegram", "registerTelegramBot", ["Bot token"], { bot_token: "first" }],
+    ["discord", "registerDiscordBot", ["Bot token"], { bot_token: "first" }],
   ] as const)(
     "submits %s through the existing API and closes after success",
     async (channel, method, labels, payload) => {
@@ -681,7 +706,7 @@ describe("workspace overview", () => {
     });
     show(<ChannelsTab />);
     expect(screen.queryByText("WeCom")).toBeNull();
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6));
     expect(screen.queryByText("WeCom")).toBeNull();
   });
 
@@ -724,16 +749,16 @@ describe("workspace overview", () => {
     expect(state.replace).toHaveBeenCalledWith("/acme/settings?tab=channels");
     expect(screen.queryByText("Who can connect")).toBeNull();
     expect(screen.getAllByText("Agent owner or workspace admin")).toHaveLength(4);
-    expect(screen.getAllByText("Workspace admins only")).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6);
-    for (const channel of ["lark", "slack", "dingtalk", "wecom", "telegram", "weixin"]) {
+    expect(screen.getAllByText("Workspace admins only")).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(7);
+    for (const channel of ["lark", "slack", "dingtalk", "wecom", "telegram", "weixin", "discord"]) {
       expect(
         document.querySelector(`[data-settings-anchor="${channel}"]`),
       ).not.toBeNull();
     }
   });
 
-  it.each(["listTelegramInstallations", "listWecomInstallations"] as const)(
+  it.each(["listTelegramInstallations", "listWecomInstallations", "listDiscordInstallations"] as const)(
     "allows retry when %s fails",
     async (method) => {
       vi.mocked(api[method]).mockRejectedValueOnce(new Error("offline"));
@@ -743,7 +768,7 @@ describe("workspace overview", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
       await waitFor(() => expect(api[method]).toHaveBeenCalledTimes(2));
-      await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6));
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(7));
     },
   );
 });

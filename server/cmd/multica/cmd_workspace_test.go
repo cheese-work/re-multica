@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -536,13 +537,13 @@ func TestResolveWorkspaceByIDOrSlug(t *testing.T) {
 func resetWorkspaceUpdateFlags(t *testing.T) {
 	t.Helper()
 	flags := workspaceUpdateCmd.Flags()
-	for _, name := range []string{"name", "description", "context", "issue-prefix"} {
+	for _, name := range []string{"name", "description", "context", "issue-prefix", "transition-evidence-gate"} {
 		_ = flags.Set(name, "")
 		if f := flags.Lookup(name); f != nil {
 			f.Changed = false
 		}
 	}
-	for _, name := range []string{"description-stdin", "context-stdin", "runtime-capacity-spill-observe"} {
+	for _, name := range []string{"description-stdin", "context-stdin", "runtime-capacity-spill-observe", "runtime-capacity-spill-enabled"} {
 		_ = flags.Set(name, "false")
 		if f := flags.Lookup(name); f != nil {
 			f.Changed = false
@@ -569,6 +570,32 @@ func setBoolFlag(t *testing.T, name string, value bool) {
 }
 
 func TestBuildWorkspaceUpdateBody(t *testing.T) {
+	t.Run("transition evidence gate requires a repository or off", func(t *testing.T) {
+		t.Cleanup(func() { resetWorkspaceUpdateFlags(t) })
+		resetWorkspaceUpdateFlags(t)
+		for _, value := range []string{"Acme/work", "off", "on", "https://github.com/acme/work"} {
+			setStringFlag(t, "transition-evidence-gate", value)
+			body, err := buildWorkspaceUpdateBody(workspaceUpdateCmd)
+			switch value {
+			case "Acme/work":
+				want := `{"transition_evidence_gate":{"enabled":true,"repository":"acme/work"}}`
+				raw, _ := json.Marshal(body)
+				if err != nil || string(raw) != want {
+					t.Fatalf("body = %s, err = %v", raw, err)
+				}
+			case "off":
+				raw, _ := json.Marshal(body)
+				if err != nil || string(raw) != `{"transition_evidence_gate":{"enabled":false}}` {
+					t.Fatalf("body = %s, err = %v", raw, err)
+				}
+			default:
+				if err == nil {
+					t.Fatalf("accepted invalid value %q", value)
+				}
+			}
+		}
+	})
+
 	t.Run("only changed flags appear in body", func(t *testing.T) {
 		resetWorkspaceUpdateFlags(t)
 		setStringFlag(t, "name", "Acme Eng")
@@ -580,21 +607,26 @@ func TestBuildWorkspaceUpdateBody(t *testing.T) {
 		if got, _ := body["name"].(string); got != "Acme Eng" {
 			t.Errorf("name = %v, want Acme Eng", body["name"])
 		}
-		for _, key := range []string{"description", "context", "issue_prefix", "runtime_capacity_spill_observe"} {
+		for _, key := range []string{"description", "context", "issue_prefix", "runtime_capacity_spill_observe", "runtime_capacity_spill_enabled"} {
 			if _, present := body[key]; present {
 				t.Errorf("%s should not appear when its flag was not set, got %v", key, body)
 			}
 		}
 	})
 
-	t.Run("capacity observation sends both explicit values", func(t *testing.T) {
+	t.Run("each capacity switch sends both explicit values independently", func(t *testing.T) {
 		t.Cleanup(func() { resetWorkspaceUpdateFlags(t) })
-		for _, enabled := range []bool{true, false} {
-			resetWorkspaceUpdateFlags(t)
-			setBoolFlag(t, "runtime-capacity-spill-observe", enabled)
-			body, err := buildWorkspaceUpdateBody(workspaceUpdateCmd)
-			if err != nil || len(body) != 1 || body["runtime_capacity_spill_observe"] != enabled {
-				t.Fatalf("observation switch %t produced %v, err = %v", enabled, body, err)
+		for flag, setting := range map[string]string{
+			"runtime-capacity-spill-observe": "runtime_capacity_spill_observe",
+			"runtime-capacity-spill-enabled": "runtime_capacity_spill_enabled",
+		} {
+			for _, enabled := range []bool{true, false} {
+				resetWorkspaceUpdateFlags(t)
+				setBoolFlag(t, flag, enabled)
+				body, err := buildWorkspaceUpdateBody(workspaceUpdateCmd)
+				if err != nil || len(body) != 1 || body[setting] != enabled {
+					t.Fatalf("switch %s=%t produced %v, err = %v", flag, enabled, body, err)
+				}
 			}
 		}
 	})
@@ -688,6 +720,43 @@ func TestBuildWorkspaceUpdateBody(t *testing.T) {
 			t.Errorf("body = %v, want empty", body)
 		}
 	})
+}
+
+func TestWorkspaceEvidenceGateRequiresServerConfirmation(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
+	t.Cleanup(func() { resetWorkspaceUpdateFlags(t) })
+	for _, tc := range []struct {
+		name, flag, response string
+		wantError            bool
+	}{
+		{"enabled", "acme/work", `{"enabled":true,"repository":"acme/work"}`, false},
+		{"wrong repo", "acme/work", `{"enabled":true,"repository":"acme/other"}`, true},
+		{"disabled", "off", `{"enabled":false,"repository":"acme/work"}`, false},
+		{"old server", "off", `{}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPatch || r.URL.Path != "/api/workspaces/workspace-123" {
+					t.Errorf("unexpected workspace request %s %s", r.Method, r.URL.Path)
+				}
+				fmt.Fprintf(w, `{"settings":{"transition_evidence_gate":%s}}`, tc.response)
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			resetWorkspaceUpdateFlags(t)
+			setStringFlag(t, "transition-evidence-gate", tc.flag)
+			err := runWorkspaceUpdate(workspaceUpdateCmd, nil)
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "server did not confirm") {
+					t.Fatalf("want a read-back error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func newWorkspaceMemberInviteTestCmd() *cobra.Command {

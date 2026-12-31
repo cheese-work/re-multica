@@ -31,3 +31,17 @@ With `--base`, the check also fails a changed entry that stays `planned` when th
 commit that added it already carried its code. Set it to `delivered` and cite the
 PR. With `--upstream upstream/main`, a new production folder that upstream does
 not have fails unless an entry names its path.
+
+The `fork-size` CI job also requires a `feat` pull request that
+changes product code to add or edit a ledger entry. If an existing entry already
+explains the feature, add `Fork-Feature: <entry-id>` on its own line in the PR
+description. Use the filename without `.md` or a legacy row ID such as `S23`.
+
+When reusing an unchanged feature entry, also add this standalone line to the PR
+description so the author preflight can verify the upstream search:
+
+```text
+Upstream checked: <40-char upstream main sha> <YYYY-MM-DD>; nearest: <link | none (searched: terms)>; lacks: <remaining gap>
+```
+
+Replay the checks with `PR_TITLE` and `PR_BODY` set to the planned PR text.

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -149,7 +150,15 @@ func (c *hermesClient) acpTerminalCreate(params json.RawMessage) (map[string]any
 			command += "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "' "
 		}
 	}
-	if reason := ciguard.CheckSecrets(command, cwd); reason != "" {
+	taskEnv := func(key string) string {
+		for _, entry := range c.terminalEnv {
+			if value, ok := strings.CutPrefix(entry, key+"="); ok {
+				return value
+			}
+		}
+		return ""
+	}
+	if reason := cmp.Or(ciguard.CheckEnvDump(command), ciguard.CheckGitWrites(command, cwd, ciguard.TaskAppScope(taskEnv))); reason != "" {
 		return nil, fmt.Errorf("%s", reason)
 	}
 	env := append([]string(nil), c.terminalEnv...)

@@ -124,7 +124,7 @@ func (h *Handler) ListWorkspaceMcpServers(w http.ResponseWriter, r *http.Request
 // restricts these routes to owner/admin, but an agent actor running under an
 // owner's PAT would satisfy that gate: adding a shared MCP server has to stay a
 // human admin action.
-func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Request, workspaceID string) bool {
+func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Request, workspaceID string, sharedChange bool) bool {
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
 		return false
@@ -137,7 +137,7 @@ func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return false
 	}
-	return true
+	return !sharedChange || requireSharedAgentExecutionWriter(w, member)
 }
 
 // WorkspaceMcpServerRequest carries one server entry. `config` is the object
@@ -156,7 +156,7 @@ func (h *Handler) CreateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requireWorkspaceMcpWriter(w, r, workspaceID) {
+	if !h.requireWorkspaceMcpWriter(w, r, workspaceID, false) {
 		return
 	}
 
@@ -231,7 +231,7 @@ func (h *Handler) UpdateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requireWorkspaceMcpWriter(w, r, workspaceID) {
+	if !h.requireWorkspaceMcpWriter(w, r, workspaceID, true) {
 		return
 	}
 	serverUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "serverId"), "server id")
@@ -289,7 +289,7 @@ func (h *Handler) DeleteWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requireWorkspaceMcpWriter(w, r, workspaceID) {
+	if !h.requireWorkspaceMcpWriter(w, r, workspaceID, true) {
 		return
 	}
 	serverUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "serverId"), "server id")
@@ -374,8 +374,8 @@ func (h *Handler) ListAgentMcpServers(w http.ResponseWriter, r *http.Request) {
 }
 
 // requireAgentMcpWriter resolves the agent and enforces who may change its
-// bindings. Same rule as the agent's own mcp_config: the agent owner or a
-// workspace owner/admin, never an agent actor.
+// bindings. The agent owner or workspace owner can assign existing
+// library entries. Agent actors cannot modify assignments.
 func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) (db.Agent, bool) {
 	agent, ok := h.loadAgentForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -390,8 +390,8 @@ func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return db.Agent{}, false
 	}
-	if !canViewAgentSecrets(agent, requestUserID(r), member.Role) {
-		writeError(w, http.StatusForbidden, "insufficient permissions")
+	if !canManageAgentEnv(agent, member) {
+		writeError(w, http.StatusForbidden, "only the agent owner or workspace owner can change MCP server assignments")
 		return db.Agent{}, false
 	}
 	return agent, true

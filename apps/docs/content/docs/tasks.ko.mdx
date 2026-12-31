@@ -131,7 +131,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 
 | 원인 | 의미 | 처리 방법 |
 | --- | --- | --- |
-| `provider_auth_or_access` | 모델 서비스 인증 실패 또는 접근 권한 없음(401/403) | 해당 AI 코딩 도구에 다시 로그인하거나 API key 확인 |
+| `provider_auth_or_access` | 모델 서비스 인증 실패 또는 접근 권한 없음 | 모델 계정의 로그인 상태, API 키, 요청한 리소스의 접근 권한 확인 |
 | `provider_quota_limit` | 사용량 또는 잔액 소진 | 충전하거나 계정 변경 |
 | `provider_capacity_or_rate_limit` | rate limit 또는 용량 부족 | 429와 529는 30초, 2분, 5분 뒤 자동 재시도, 그 외에는 나중에 재시도 |
 | `provider_server_error` | 모델 서비스 오류(5xx) | 503은 30초, 2분, 5분 뒤 자동 재시도, 그 외에는 나중에 재시도 |
@@ -146,6 +146,8 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `empty_or_unparseable_output` | 도구 출력이 없거나 해석할 수 없음 | 재시도하고 반복되면 도구 설치 확인 |
 | `agent_timeout` | 도구가 오랫동안 응답하지 않아 종료됨 | 재시도하거나 태스크 범위 축소 |
 | `unknown` | 분류하지 못한 실패 | 실행 로그의 원본 오류 확인 |
+
+Codex 또는 Claude가 안전상의 이유로 실행을 종료하면 해당 이슈의 새 실행이 보류됩니다. `GET /api/issues/{id}/provider-safety-hold`에서 사유와 실행 ID를 확인할 수 있습니다. 로그인한 워크스페이스 소유자나 관리자는 `DELETE /api/issues/{id}/provider-safety-hold/{taskId}`로 보류를 해제할 수 있습니다. 기본적으로 24시간 이내에 세 번 거부되면 소유자에게 한 번 알립니다. 횟수는 `settings.dispatch.provider_refusal_alert_count`에서 설정합니다.
 
 </Tab>
 </Tabs>

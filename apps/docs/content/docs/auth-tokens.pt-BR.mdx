@@ -17,7 +17,9 @@ Cookies de navegador não servem para ser copiados em scripts ou na CLI; use um 
 
 ## Tokens de acesso pessoal
 
-Um token de acesso pessoal (PAT) começa com `mul_` e representa a sua conta. Ele acessa todos os espaços de trabalho e APIs aos quais você tem acesso, portanto proteja-o como uma senha.
+Contas que participam de todos os seus espaços de trabalho apenas como convidadas não podem criar tokens de acesso pessoal.
+
+Um token de acesso pessoal (PAT) começa com `mul_` e representa a sua conta. Por padrão, ele acessa todos os espaços de trabalho e APIs aos quais você tem acesso, portanto proteja-o como uma senha.
 
 Ao criar um token em **Configurações → Acesso de desenvolvedor → Tokens de API**, você informa um nome e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois de recolhido, o Multica guarda apenas:
 
@@ -27,6 +29,8 @@ Ao criar um token em **Configurações → Acesso de desenvolvedor → Tokens de
 
 O valor completo não pode ser recuperado. Se você perdê-lo, revogue o token antigo e crie um novo.
 
+Em **Configurações → Acesso de desenvolvedor → Tokens de API**, você pode limitar um token existente ao espaço de trabalho atual ou limitar todos os tokens sem restrição de uma vez. O valor dos tokens continua o mesmo. Desfaça a limitação na mesma tela para restaurar o acesso anterior.
+
 Tokens estáticos `mul_` limitados exclusivamente ao [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, vinculados a um único espaço de trabalho) são criados e revogados em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** em vez de **Configurações → Acesso de desenvolvedor → Tokens de API**, e não podem acessar endpoints REST, daemon ou WebSocket gerais.
 
 <Callout type="warning">
@@ -34,6 +38,8 @@ Não coloque um PAT em repositórios, tarefas, comentários, capturas de tela ou
 </Callout>
 
 ## A CLI e os PATs
+
+O login pelo navegador com `multica login` ou `multica setup` (inclusive com `--remote`) cria um token para um único espaço de trabalho. Se você tiver vários, adicione `--workspace-id <UUID>`. Se ainda não tiver nenhum, crie um no navegador. `--token` mantém as permissões do token fornecido.
 
 Quando você executa `multica login`, a CLI abre o navegador em uma etapa explícita de autorização, redireciona para um callback de loopback (`localhost`, `127.0.0.1` ou `[::1]` por padrão; endereços IPv4 de LAN RFC 1918 só são aceitos quando um servidor self-hosted define `ALLOW_PRIVATE_CLI_CALLBACK=true`), cria um PAT válido por 90 dias e o salva no arquivo de configuração do perfil atual:
 

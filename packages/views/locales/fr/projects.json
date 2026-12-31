@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "Une application",
+    "description": "Découvrez qui peut accéder aux sources de {{name}} via Multica.",
+    "sources": "Sources",
+    "people": "Personnes et agents",
+    "room": "Espace de l’application",
+    "map": "Carte des accès",
+    "clear": "Effacer la sélection",
+    "last": "Dernière lecture indisponible",
+    "failed": "Impossible de charger les accès. Vérifiez votre connexion et réessayez.",
+    "person": "Personne",
+    "agent": "Agent",
+    "access": "Voir les accès",
+    "reach": "Voir la portée",
+    "agents": "Agents que vous pouvez appeler"
+  },
   "lead_reply": "Nouvelle réponse du responsable",
   "lead_failed": "Échec de l’exécution du responsable",
   "wakeup": {
@@ -202,6 +218,16 @@
     }
   },
   "resources": {
+    "verify": "Vérifier l’accès",
+    "checking": "Vérification…",
+    "unknown": "Vérification impossible. Réessayez.",
+    "pending": "L’import du dépôt attend une approbation.",
+    "import_repo": "Un administrateur doit ajouter le dépôt depuis GitHub et choisir Importer.",
+    "configure": "L’administrateur GitHub doit ajouter le dépôt aux accès de l’application installée.",
+    "verified": "Lecture GitHub vérifiée. Agent non testé.",
+    "unchecked": "Accès non vérifié.",
+    "admin": "Ouvrir les paramètres",
+    "unfiled": "Sans dossier. Voir Projets.",
     "section_header": "Ressources",
     "add": "Ajouter",
     "add_repo": "Dépôt GitHub",
@@ -347,6 +373,8 @@
     "failed": "Impossible d’enregistrer les accès.",
     "load_failed": "Impossible de charger les membres.",
     "publish_title": "Rendre ce projet visible à tout l’espace de travail ?",
+    "confirm_move": "Plus de personnes pourront voir ce contenu. Continuer ?",
+    "release_archived_autopilots": "Supprimer ce projet et rendre ses autopilotes archivés et leur historique visibles à tout l’espace de travail ?",
     "publish_description": "Tous les membres pourront voir ce projet, ses tâches, commentaires et pièces jointes.",
     "done": "Terminé",
     "retry": "Réessayer"

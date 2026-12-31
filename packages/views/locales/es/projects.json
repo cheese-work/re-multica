@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "Una aplicación",
+    "description": "Consulta quién puede acceder a las fuentes de {{name}} a través de Multica.",
+    "sources": "Fuentes",
+    "people": "Personas y agentes",
+    "room": "Sala de la aplicación",
+    "map": "Mapa de acceso",
+    "clear": "Quitar selección",
+    "last": "Última lectura no disponible",
+    "failed": "No se pudo cargar el acceso. Comprueba la conexión e inténtalo de nuevo.",
+    "person": "Persona",
+    "agent": "Agente",
+    "access": "Ver acceso",
+    "reach": "Ver alcance",
+    "agents": "Agentes que puedes invocar"
+  },
   "lead_reply": "Nueva respuesta del responsable",
   "lead_failed": "Falló la ejecución del responsable",
   "wakeup": {
@@ -202,6 +218,16 @@
     }
   },
   "resources": {
+    "verify": "Verificar acceso",
+    "checking": "Verificando…",
+    "unknown": "No se pudo verificar. Inténtalo de nuevo.",
+    "pending": "Importación del repositorio pendiente de aprobación.",
+    "import_repo": "Pide al administrador que añada el repositorio desde GitHub y elija Importar.",
+    "configure": "El administrador de GitHub debe incluir el repositorio en el acceso de la aplicación instalada.",
+    "verified": "Lectura de GitHub verificada. Agente sin probar.",
+    "unchecked": "Acceso sin verificar.",
+    "admin": "Abrir ajustes",
+    "unfiled": "Sin carpeta. Consulta Proyectos.",
     "section_header": "Recursos",
     "add": "Añadir",
     "add_repo": "Repositorio de GitHub",
@@ -347,6 +373,8 @@
     "failed": "No se pudieron guardar los permisos.",
     "load_failed": "No se pudieron cargar los miembros.",
     "publish_title": "¿Hacer visible el proyecto a todo el espacio de trabajo?",
+    "confirm_move": "Más personas podrán ver este contenido. ¿Quieres continuar?",
+    "release_archived_autopilots": "¿Eliminar este proyecto y permitir que todos los miembros del espacio de trabajo vean sus autopilotos archivados y su historial?",
     "publish_description": "Todos los miembros podrán ver este proyecto, sus tareas, comentarios y archivos adjuntos.",
     "done": "Listo",
     "retry": "Reintentar"

@@ -1,19 +1,50 @@
-### fork-size-budget · Bound net production growth per pull request
+### fork-size-budget · Report net production lines
 
 - **Status:** delivered
 - **Verdict:** public
 - **PR:** #281
-- **Gap:** Upstream has an image budget but no production-line budget for this fork.
-- **Reproduce:** A PR adding 301 production lines passes the upstream conflict check without an exemption.
-- **Scope:** `scripts/check-fork-size.mjs`, its Git-history tests and `.github/workflows/upstream-conflicts.yml`. Net production lines relative to upstream; fail above 300 unless the PR body supplies a classified fix or security reason for independent review. Print PR size, fork total and change against main. Missing refs and uncountable production content fail closed. Every PR runs main's script; title and body edits trigger the check again. Legacy heads use main's ceiling. Compare main's total plus the PR delta, so a stale branch does not restore already removed lines in the count. An unchanged stale constant uses main's ceiling; an edited constant cannot rise against its merge-base or main. The total ceiling starts at 32,640 (main at b9ba962f7) and cannot rise. A PR below it must lower the constant to its reached total. A net addition above it is exempt only with `Fork size exemption: fix - <what was broken>` or `Fork size exemption: security - <what was exposed>`. The fix class also requires a Conventional Commit title of type `fix` (optional scope and breaking-change marker). Features, refactors and owner-ordered features must remove as many net production lines as they add, in the same PR. Independent review must judge the class from the diff and require the smallest fix or guard: a script can validate metadata but cannot tell a feature disguised as a fix. Deletions and zero-growth PRs can recover an exempted total above the ceiling without another exemption; a reduction below the ceiling still lowers the constant. Current ceiling: 32,141 after removal of the unused reservation pipeline (#314), including the concurrent main change #318.
-- **Exemption debt:** Outstanding merged debt is `max(0, main total - main ceiling)`, printed separately from projected PR debt. Measured 27 Dec 2026 at `68c1691bb`: **1,228 lines** (33,369 - 32,141). Initial debt: 602 lines at `52e6ec7f1` (32,743 - 32,141), from #323 (+234), #325 (+312), #326 (+56). The initial receipt explicitly has no committed removal yet. Each further increase requires a new `fork-features/size-exemptions/<unique-name>.json` receipt: positive integer `lines` equal to the increase and a nonempty `repayment` naming the removal or upstream acceptance that will pay it back (or explicitly stating there is no committed removal yet). Existing receipts cannot be edited. Deletion is allowed only with at least the granted number of net production lines removed in the same PR, so a plain revert of an exempted PR passes. Otherwise grant records remain after repayment; actual production reductions lower outstanding debt automatically. The exemption reason in the PR body remains required and independently assessed. No shared counter needs editing.
-- **Weekly report:** The Upstream conflicts workflow runs Mondays at 02:00 UTC and on manual dispatch, measuring main and listing every receipt’s repayment commitment in the Actions summary. PR checks publish the same debt figures in their summary. Repayment is measured code removal or upstream acceptance, never merely a promise. The initial 602 lines have no committed repayment; the report must keep that gap visible.
-- **Retire when:** The fork has no production delta or upstream ships an equivalent size budget.
-- **Rollback:** Revert this change to remove the size step, script, tests and entry.
-- **Upstream checked:** cb0260f685941dfa5aade2f653b6179b91c0cef9 2026-12-27; nearest: none (searched: check-fork-size, fork size budget); lacks: a net production-line PR budget.
+- **Gap:** Upstream does not report this fork’s production delta.
+- **Reproduce:** Open the Upstream conflicts workflow summary for a PR to see its production-line size, net fork total and change against main.
+- **Scope:** The PR report measures from the PR merge base and keeps PR additions visible when upstream deletions reduce the net total. Each fork total is measured from its merge base with upstream. Local prepush reports the same counts when the upstream ref is available. The workflow also reports main’s size on Mondays at 02:00 UTC and on manual dispatch.
+- **Retire when:** The fork has no production delta or upstream ships an equivalent report.
+- **Rollback:** Revert the reporting change.
+- **Upstream checked:** 9441cea4ae8d4ffa205d467376eefe07adc604e9 2026-12-30; nearest: none (searched: check-fork-size, fork-size); lacks: a report for this fork’s production delta.
 
-- **One-time RC-762 grant:** owner answer `01a2b7d5-336a-74b1-aded-c572c7b22951` approves PR #333 only, with a maximum of 207 net production lines. The exact new receipt `fork-features/size-exemptions/rc-762-package-run-token.json` and approval ID are required; the grant cannot be reused after that receipt reaches main. Features otherwise remain subject to zero growth while above the ceiling. No production removal is committed; repay by upstream adoption/removal of this delta or equivalent production deletions. This does not change the ceiling or create a general owner-ordered exemption class. CI continues to run main's policy, so the new check must be present on main before the live PR budget check can accept this receipt.
+#### RC-1158 cumulative grant
 
-- **One-time server grant (RC-890):** Owner decision `01a2b805-4783-7cf5-a25b-1c595ea60603` permits one project-scoped Docs server PR of at most 500 net production lines, covering both the 300-line PR limit and the total ceiling. It requires the new immutable receipt `fork-features/size-exemptions/rc-890-project-docs-server.json` with that exact `approval`, the measured debt increase as `lines`, and a repayment statement. The grant must not exist in main, its history (including a reverted grant), or the PR merge-base. The UI PR is excluded; independent review must verify server-only scope. This policy-only PR consumes no grant and adds no debt receipt. All other feature growth remains blocked.
+Approval `01a2c5e6-8126-7305-a623-d7f5f1575f09` covers steps 2–4 of RC-1158
+into `main` in this repository. It applies to the child issues for all three
+steps, including RC-1199 for step 3. The shared allowance is 700 net
+production lines. Each PR may change up to 300 production lines, counting
+additions plus deletions. Any smaller step-specific cap still applies.
 
-- **One-time foundation grant (RC-774):** Owner answer "Cho một lần", approval comment `01a2b875-0fbb-78d7-95e5-5738b7c7eef2`, approves PR #316 only, at most 230 net production lines. The exact new immutable receipt `fork-features/size-exemptions/rc-774-capability-foundation.json` must carry that `approval`, the measured debt increase as `lines`, and a repayment statement. It must not exist in main, main history (including a reverted receipt), or the PR merge-base. Independent review verifies PR #316 scope and unchanged permission behavior. This prerequisite consumes no grant and creates no debt receipt; CI must receive this policy on main before accepting the implementation receipt. No other rule, ceiling or exemption class changes; step 2 is excluded. No committed removal yet: repay through upstream adoption/removal of the foundation delta or equivalent production deletions.
+For each implementation PR, add one immutable
+`fork-features/size-exemptions/rc-1158-pr-<number>.json` with `approval`, `pr`,
+`issue` (the child issue key), `step` (2, 3, or 4), and `netLines`. Measure
+`netLines` as production additions minus deletions since the PR merge base,
+using the production path filter in `scripts/check-fork-size.mjs`.
+Charge the positive part of that number to the allowance. Count each PR's
+first receipt in main's history once. Reverts do not restore allowance.
+
+The PR updates the shared marker to its own PR number and states the
+cumulative spend after that PR. Concurrent claims update the same line and
+must reconcile against current `main`. Independent review verifies the
+child issue, step, measured lines, receipt, and cumulative total before merge.
+The prerequisite consumes zero lines. Set the marker to `closed` when
+steps 2–4 are complete. The fork-size workflow remains reporting-only.
+
+- **Last RC-1158 grant PR:** #655 (252 of 700 net production lines used)
+
+#### RC-1214 one-time grant
+
+Approval `01a2c5e6-6399-70f7-83d5-6dff15416604` covers only PR #529 into
+`cheese-work/re-multica:main` for comment, attachment and run reference chips.
+It allows up to 300 net production lines. This policy change uses zero lines.
+
+PR #529 adds one immutable `fork-features/size-exemptions/rc-1214-pr-529.json`
+with that `approval`, `pr` (529), `issue` (RC-1214), `netLines` and `repayment`.
+Measure production additions minus deletions from the PR merge base using
+the path filter in `scripts/check-fork-size.mjs`. Independent review verifies
+the scope, receipt and limit. Repay through upstream adoption or equivalent
+production deletions. Unused lines expire on merge. A revert does not renew
+the grant. The fork-size workflow remains reporting-only.

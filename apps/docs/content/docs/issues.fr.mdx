@@ -216,8 +216,8 @@ Choisissez **Attendre une autre tâche** pour ajouter un prérequis qui doit se 
 
 - Ajouter un bloqueur ne modifie pas le statut de la tâche : utilisez le statut manuel `blocked` lorsque le travail est arrêté par une information manquante ou une condition externe.
 - Une exécution d'agent ne peut passer une tâche en `blocked` que si une attente suivie par la plateforme la retient : un bloqueur non terminé, un réveil `--until-*` activé sur la tâche, ou une question sans réponse. Sinon le changement est refusé avec une indication pour en ajouter une d'abord. Les membres peuvent toujours passer n'importe quelle tâche en `blocked`.
-- Tant qu'il reste un bloqueur non terminé, assigner un agent ou un squad (ou sortir la tâche d'un statut en attente) ne lance pas d'exécution. Les @mentions directes et les réponses dans les commentaires s'exécutent normalement.
-- Dès que tous les bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou un statut personnalisé `merged`, ou sont retirés, un agent ou un squad assigné démarre automatiquement et un membre assigné reçoit une notification **Les tâches attendues sont terminées** dans la boîte de réception. Si la tâche est dans un statut en attente, rien ne démarre tant qu'elle n'en sort pas.
+- Tant qu'il reste un bloqueur non terminé, assigner un agent ou un squad (ou sortir la tâche d'un statut en attente) ne lance pas d'exécution. Les commentaires, les réponses et les @mentions directes s'exécutent normalement.
+- Dès que tous les bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou sont retirés, un agent ou un squad assigné démarre automatiquement et un membre assigné reçoit une notification **Les tâches attendues sont terminées** dans la boîte de réception. Si la tâche est dans un statut en attente, rien ne démarre tant qu'elle n'en sort pas.
 - Dans les listes complètes, les grilles, les tableaux et les couloirs, la mention **En attente de tâches** apparaît si une tâche inachevée a des prérequis en cours et que son statut autorise le démarrage automatique. Survolez cette mention pour voir les prérequis et la suite prévue.
 - Utilisez le filtre **Relations → Bloqué** (ou `multica issue list --blocked`) pour trouver les tâches en attente ; les tâches déjà terminées en sont exclues. Les bloqueurs situés dans des projets privés ou invisibles pour un invité sont comptés comme prérequis à accès restreint sans révéler leur titre.
 
@@ -244,7 +244,7 @@ Qui peut supprimer une tâche :
 La règle dépend du créateur, pas du responsable actuel. Pour un agent partagé, son propriétaire actuel gère ses tâches, quelle que soit la personne qui l'a invoqué. Si l'agent créateur n'existe plus, un propriétaire ou administrateur peut supprimer la tâche. Si une sélection contient une tâche que vous ne pouvez pas supprimer, toute la suppression groupée est refusée et rien n'est supprimé.
 
 <Callout type="warning">
-La suppression est irréversible : la tâche, avec ses commentaires, ses pièces jointes et ses enregistrements liés, est définitivement supprimée, et les exécutions non terminées sont annulées. Si le travail n'est simplement plus poursuivi, passez plutôt le statut à `cancelled` — la discussion et les résultats restent disponibles.
+La suppression est irréversible : la tâche, avec ses commentaires, ses pièces jointes et ses enregistrements liés, est définitivement supprimée, et les exécutions non terminées sont annulées. Si le travail n'est simplement plus poursuivi, passez plutôt le statut à `cancelled` — la discussion et les résultats restent disponibles. Si des exécutions sont encore actives ou en attente, choisissez de les arrêter ou de les laisser continuer lors de l’annulation.
 </Callout>
 
 ## Étapes suivantes

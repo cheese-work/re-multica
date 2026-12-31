@@ -76,7 +76,7 @@ func (q *Queries) GetGitHubPRForRefresh(ctx context.Context, arg GetGitHubPRForR
 
 const getGitHubPRSnapshotForUpdate = `-- name: GetGitHubPRSnapshotForUpdate :one
 SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
-       api_mergeable, api_merge_state_status, checks_rollup_state,
+       api_mergeable, api_merge_state_status, checks_rollup_state, review_decision,
        state, pr_updated_at
 FROM github_pull_request
 WHERE id = $1
@@ -90,6 +90,7 @@ type GetGitHubPRSnapshotForUpdateRow struct {
 	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
 	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
 	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
+	ReviewDecision      pgtype.Text        `json:"review_decision"`
 	State               string             `json:"state"`
 	PrUpdatedAt         pgtype.Timestamptz `json:"pr_updated_at"`
 }
@@ -108,6 +109,7 @@ func (q *Queries) GetGitHubPRSnapshotForUpdate(ctx context.Context, id pgtype.UU
 		&i.ApiMergeable,
 		&i.ApiMergeStateStatus,
 		&i.ChecksRollupState,
+		&i.ReviewDecision,
 		&i.State,
 		&i.PrUpdatedAt,
 	)
@@ -115,7 +117,7 @@ func (q *Queries) GetGitHubPRSnapshotForUpdate(ctx context.Context, id pgtype.UU
 }
 
 const getGitHubPullRequestByID = `-- name: GetGitHubPullRequestByID :one
-SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at FROM github_pull_request WHERE id = $1
+SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision FROM github_pull_request WHERE id = $1
 `
 
 func (q *Queries) GetGitHubPullRequestByID(ctx context.Context, id pgtype.UUID) (GithubPullRequest, error) {
@@ -153,6 +155,9 @@ func (q *Queries) GetGitHubPullRequestByID(ctx context.Context, id pgtype.UUID) 
 		&i.Deployments,
 		&i.DeliveryClass,
 		&i.DeliveryClassAttemptedAt,
+		&i.QueueState,
+		&i.DequeueReason,
+		&i.ReviewDecision,
 	)
 	return i, err
 }
@@ -683,6 +688,16 @@ WITH candidates AS (
           OR pr.api_mergeable IS NULL
           OR pr.api_mergeable = 'UNKNOWN'
           OR pr.checks_rollup_state IN ('PENDING', 'EXPECTED')
+          OR (
+              now() >= pr.pr_updated_at + interval '30 minutes'
+              AND pr.snapshot_fetched_at < pr.pr_updated_at + interval '30 minutes'
+              AND (
+                  SELECT true FROM issue_pull_request link
+                  JOIN issue i ON i.id = link.issue_id
+                  WHERE link.pull_request_id = pr.id AND i.status = 'in_progress'
+                  LIMIT 1
+              )
+          )
           OR EXISTS (
               SELECT 1
               FROM github_pull_request_check_run AS cr
@@ -724,8 +739,8 @@ type ListStaleUndecidedGitHubPRsRow struct {
 
 // TTL / safety-net sweep source. Returns distinct addresses of issue-linked
 // open/draft PRs whose snapshot is missing for the current head (never
-// fetched or head_sha advanced past snapshot_head_sha) or both stale and
-// undecided. A decided snapshot for the current head leaves the periodic
+// fetched or head_sha advanced past snapshot_head_sha), stale and undecided,
+// or due for the first review timeout check. A decided snapshot for the current head leaves the periodic
 // refresh set; later webhook, watched-wakeup, or view activity can still
 // refresh it. Unlinked PRs watched by an active chat wakeup are swept by
 // ListStaleChecksWatchedGitHubPRs on its tighter TTL instead.
@@ -740,7 +755,7 @@ type ListStaleUndecidedGitHubPRsRow struct {
 // subquery with a LIMIT is never turned into a join: the probe cannot become
 // that read, and the query cannot be driven from the link side, the plan that
 // fetched every linked PR by primary key, most of them merged or closed
-// (MUL-11199).
+// (MUL-11199). The timeout branch uses a bounded scalar probe for the same reason.
 func (q *Queries) ListStaleUndecidedGitHubPRs(ctx context.Context, arg ListStaleUndecidedGitHubPRsParams) ([]ListStaleUndecidedGitHubPRsRow, error) {
 	rows, err := q.db.Query(ctx, listStaleUndecidedGitHubPRs,
 		arg.AfterInstallationID,
@@ -778,6 +793,8 @@ UPDATE github_pull_request
 SET state         = $1,
     merged_at     = $2,
     closed_at     = $3,
+    queue_state   = CASE WHEN $1 IN ('closed', 'merged') THEN NULL ELSE queue_state END,
+    dequeue_reason = CASE WHEN $1 IN ('closed', 'merged') THEN NULL ELSE dequeue_reason END,
     pr_updated_at = $4,
     updated_at    = now()
 WHERE id = $5
@@ -843,16 +860,18 @@ UPDATE github_pull_request
 SET api_mergeable          = $1,
     api_merge_state_status = $2,
     checks_rollup_state    = $3,
-    snapshot_head_sha      = $4,
-    snapshot_fetched_at    = $5,
+    review_decision        = $4,
+    snapshot_head_sha      = $5,
+    snapshot_fetched_at    = $6,
     updated_at             = now()
-WHERE id = $6 AND head_sha = $4
+WHERE id = $7 AND head_sha = $5
 `
 
 type UpdateGitHubPRSnapshotParams struct {
 	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
 	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
 	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
+	ReviewDecision      pgtype.Text        `json:"review_decision"`
 	HeadSha             string             `json:"head_sha"`
 	FetchedAt           pgtype.Timestamptz `json:"fetched_at"`
 	PrID                pgtype.UUID        `json:"pr_id"`
@@ -868,6 +887,7 @@ func (q *Queries) UpdateGitHubPRSnapshot(ctx context.Context, arg UpdateGitHubPR
 		arg.ApiMergeable,
 		arg.ApiMergeStateStatus,
 		arg.ChecksRollupState,
+		arg.ReviewDecision,
 		arg.HeadSha,
 		arg.FetchedAt,
 		arg.PrID,

@@ -137,6 +137,7 @@
     "more_members_other": "+{{count}} mais"
   },
   "instructions_tab": {
+    "redacted": "Você não tem permissão para ler estas instruções.",
     "description": "O líder e cada agente membro leem estas instruções sempre que trabalham em uma tarefa atribuída a este squad.",
     "unsaved_changes": "Alterações não salvas",
     "save_button": "Salvar",
@@ -201,6 +202,7 @@
     "toast_failed": "Falha ao exportar squad"
   },
   "import_dialog": {
+    "manager_creation_required": "Uma execução de agente não pode importar um squad. Peça a um proprietário ou administrador do espaço de trabalho que o crie a partir do arquivo.",
     "title": "Importar squad",
     "description": "Entregue um pacote .squad, pasta ou URL do GitHub a um agente para reconstruir e adaptar o squad neste espaço de trabalho.",
     "source_label": "Origem do squad",

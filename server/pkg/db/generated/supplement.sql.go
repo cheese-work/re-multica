@@ -218,6 +218,8 @@ WITH next AS MATERIALIZED (
     JOIN agent_task_queue t ON t.id = s.task_id
     JOIN task_supplement_capability cap ON cap.task_id = t.id
     WHERE s.task_id = $1
+      AND (t.pilot_runtime_id IS NULL OR EXISTS (
+          SELECT 1 FROM comment c WHERE c.id = s.comment_id AND c.issue_id = t.issue_id))
       AND s.status = 'pending'
       AND t.status = 'running'
       AND cap.capability = 'task-supplement-v1'
@@ -1048,6 +1050,9 @@ WITH candidate AS MATERIALIZED (
     JOIN agent_runtime r ON r.id = t.runtime_id
     WHERE t.id = $2
       AND t.status IN ('dispatched', 'waiting_local_directory')
+      AND pilot_route_allows(t, r, true)
+      AND NOT EXISTS (SELECT 1 FROM issue_provider_refusal h WHERE h.issue_id = t.issue_id
+                      AND (h.released_at IS NULL OR h.released_at >= t.created_at))
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
     FOR UPDATE OF t
 ), capability AS (
@@ -1080,7 +1085,7 @@ WHERE t.id = candidate.id
   -- Reference the data-modifying CTE explicitly: capability persistence and
   -- the returned running row are one indivisible statement.
   AND (SELECT count(*) FROM capability) >= 0
-RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at, t.not_before
+RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at, t.not_before, t.pilot_runtime_id, t.pilot_generation, t.pilot_model, t.claimed_project_id, t.issue_project_captured, t.run_project_id, t.first_human_id, t.run_project_resolved, t.capacity_spill_from_runtime_id, t.capacity_spilled_at
 `
 
 type StartAgentTaskWithSupplementParams struct {
@@ -1164,6 +1169,16 @@ func (q *Queries) StartAgentTaskWithSupplement(ctx context.Context, arg StartAge
 		&i.TranscriptPurgedBy,
 		&i.FirstDispatchedAt,
 		&i.NotBefore,
+		&i.PilotRuntimeID,
+		&i.PilotGeneration,
+		&i.PilotModel,
+		&i.ClaimedProjectID,
+		&i.IssueProjectCaptured,
+		&i.RunProjectID,
+		&i.FirstHumanID,
+		&i.RunProjectResolved,
+		&i.CapacitySpillFromRuntimeID,
+		&i.CapacitySpilledAt,
 	)
 	return i, err
 }

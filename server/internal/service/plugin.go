@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -445,7 +446,7 @@ func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID p
 		}
 		effective := decodeScopes(scopesJSON)
 		for _, scope := range retainedReadGrants(manifest.Scopes, decodeScopes(current.GrantedScopes)) {
-			if !hasScope(effective, scope) {
+			if !slices.Contains(effective, scope) {
 				effective = append(effective, scope)
 			}
 		}

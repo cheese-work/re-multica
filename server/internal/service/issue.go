@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
 
 	"github.com/jackc/pgx/v5"
@@ -623,7 +624,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		// deterministic: any observer that can discover the committed issue also
 		// sees the inert deferred task and must merge into it.
 		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
-		if err != nil {
+		if reason, _ := AdmissionReason(err); err != nil && reason != dispatch.ReasonWorkspaceStopped {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)
 		}
 	}
@@ -1086,10 +1087,13 @@ func (s *IssueService) shouldEnqueueSquadLeaderOnAssign(ctx context.Context, iss
 	if err != nil || blocked {
 		return false
 	}
-	return s.isSquadLeaderReady(ctx, issue)
+	return s.isSquadLeaderAssignable(ctx, issue)
 }
 
-func (s *IssueService) isSquadLeaderReady(ctx context.Context, issue db.Issue) bool {
+// isSquadLeaderAssignable reports whether work may be enqueued for the leader of
+// the issue's squad assignee. As in agentAssigneeVerdict, only a BLOCKED verdict
+// stops the enqueue: a run for a merely offline machine waits for it.
+func (s *IssueService) isSquadLeaderAssignable(ctx context.Context, issue db.Issue) bool {
 	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" || !issue.AssigneeID.Valid {
 		return false
 	}
@@ -1108,7 +1112,7 @@ func (s *IssueService) isSquadLeaderReady(ctx context.Context, issue db.Issue) b
 	if err != nil {
 		return false
 	}
-	return verdict.Ready()
+	return !verdict.Blocked()
 }
 
 func (s *IssueService) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, authorType, authorID string) pgtype.UUID {

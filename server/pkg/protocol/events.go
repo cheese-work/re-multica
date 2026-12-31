@@ -224,6 +224,11 @@ const (
 	// status: the daemon re-reads the task status over HTTP before it stops
 	// the run, so a lost, duplicated or stale hint is harmless.
 	EventDaemonTaskTerminal = "daemon:task_terminal"
+	// EventDaemonLocalPRsChanged tells a user's daemons that their local-prs
+	// list for one workspace may have gone from empty to non-empty. It carries
+	// no pull request: the daemon re-reads the list on its next poll tick, so a
+	// lost, duplicated or stale hint is harmless.
+	EventDaemonLocalPRsChanged = "daemon:local_prs_changed"
 	// Generic daemon→server request/response over the WebSocket control
 	// connection (MUL-4257). The daemon sends EventDaemonRPCRequest with a
 	// correlation id + method + body; the server replies EventDaemonRPCResponse
@@ -293,4 +298,9 @@ const (
 	EventWeixinInstallationRevoked   = "weixin_installation:revoked"
 	EventTelegramInstallationCreated = "telegram_installation:created"
 	EventTelegramInstallationRevoked = "telegram_installation:revoked"
+
+	// Discord installation lifecycle. Same contract as the Telegram pair:
+	// front-ends invalidate the Discord installations query on either.
+	EventDiscordInstallationCreated = "discord_installation:created"
+	EventDiscordInstallationRevoked = "discord_installation:revoked"
 )

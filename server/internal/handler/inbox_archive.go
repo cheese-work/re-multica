@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"net/http"
 	"slices"
 	"strconv"
@@ -64,6 +65,8 @@ func (h *Handler) parseArchivedInboxFilters(w http.ResponseWriter, r *http.Reque
 		return p, false
 	}
 	p.RecipientID = parseUUID(userID)
+	p.IncludeReadVolumeAlerts = canReadVolumeAlerts(r)
+	p.IncludeAccountSecurity = middleware.IsLoginSession(r.Context())
 	q := r.URL.Query()
 	lists := map[string]*[]string{
 		"statuses": &p.Statuses, "priorities": &p.Priorities, "actors": &p.Actors,
@@ -179,7 +182,9 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		Types: filters.Types, Negated: filters.Negated, Actors: filters.Actors, ReceivedAfter: filters.ReceivedAfter,
 		Statuses: filters.Statuses, Priorities: filters.Priorities, Projects: filters.Projects,
 		Assignees: filters.Assignees, Labels: filters.Labels, DueDates: filters.DueDates, Today: filters.Today,
-		UnreadOnly: filters.UnreadOnly,
+		UnreadOnly:              filters.UnreadOnly,
+		IncludeReadVolumeAlerts: filters.IncludeReadVolumeAlerts,
+		IncludeAccountSecurity:  filters.IncludeAccountSecurity,
 	}
 	p.NotificationTypes, ok = archivedInboxNotificationTypes(w, r)
 	if !ok {

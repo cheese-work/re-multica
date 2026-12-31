@@ -23,22 +23,25 @@ func shouldRunFuzzyFallback(query string, offset, results int) bool {
 	return results == 0 && offset == 0 && !hasNum && utf8.RuneCountInString(query) >= fuzzySearchMinRunes
 }
 
-// withTypoFallback adds near matches per source; a slow one keeps the earlier hits.
-func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, query string, offset, limit int, workspaceID pgtype.UUID, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) []searchResult {
+// withTypoFallback returns completed sources' hits alongside any error.
+func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, query string, offset, limit int, workspaceID pgtype.UUID, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) ([]searchResult, error) {
 	if !shouldRunFuzzyFallback(query, offset, len(found)) {
-		return found
+		return found, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, fuzzySearchTimeout)
 	defer cancel()
 	for _, source := range fuzzySources {
+		if len(found) >= limit {
+			break
+		}
 		sqlQuery, args := buildFuzzySearchQuery(source, query, workspaceID, limit, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
 		near, err := dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
-				return readIssueSearchResults(ctx, starter, fuzzySearchTimeout, sqlQuery, args)
+				return readIssueSearchResults(ctx, starter, fuzzySearchTimeout, sqlQuery, args, source.name == "comment")
 			})
 		if err != nil {
 			slog.Warn("typo-tolerant issue search failed", "error", err, "source", source.name, "workspace_id", uuidToString(workspaceID))
-			break
+			return found, err
 		}
 		for _, hit := range near {
 			if len(found) < limit && !slices.ContainsFunc(found, func(r searchResult) bool { return r.issue.ID == hit.issue.ID }) {
@@ -46,7 +49,7 @@ func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, qu
 			}
 		}
 	}
-	return found
+	return found, nil
 }
 
 func fuzzyScore(column string) string {
@@ -59,7 +62,7 @@ type fuzzySource struct{ name, column, commentID, from string }
 var fuzzySources = []fuzzySource{
 	{"title", "i.title", "NULL::uuid", "issue i WHERE"},
 	{"description", "i.description", "NULL::uuid", "issue i WHERE"},
-	{"comment", "c.content", "c.id", "comment c JOIN issue i ON i.id = c.issue_id WHERE c.workspace_id = $2 AND"},
+	{"comment", "f.folded_content", "f.comment_id", "comment_search_body f JOIN issue i ON i.id = f.issue_id WHERE f.workspace_id = $2 AND"},
 }
 
 // buildFuzzySearchQuery keeps the columns and scope of buildSearchQuery.
@@ -80,22 +83,22 @@ func buildFuzzySearchQuery(source fuzzySource, query string, workspaceID pgtype.
 		scope += " AND i.project_id = " + nextArg(projectID)
 	}
 
-	// The index operator prunes impossible comments at the same threshold as
-	// the numeric score. Materialize to score each surviving long body once.
-	best := fmt.Sprintf(`WITH best AS (
-		SELECT DISTINCT ON (i.id) i.id, %[1]s AS score, %[2]s AS comment_id
-		FROM %[3]s %[4]s AND %[1]s >= %[5]v ORDER BY i.id, score DESC, comment_id
-	)`, fuzzyScore(source.column), source.commentID, source.from, scope, fuzzySearchThreshold)
+	var best string
 	if source.name == "comment" {
-		body := indexedFoldSQL("LOWER(c.content)")
-		param := indexedFoldSQL("LOWER($1)")
+		// Score the already folded, scoped bodies in parallel. A full exact
+		// scan avoids the many false-positive trigram index rechecks.
 		best = fmt.Sprintf(`WITH scored AS MATERIALIZED (
-			SELECT i.id, word_similarity(%s, %s) AS score, c.id AS comment_id
-			FROM %s %s AND %s %%> %s
+			SELECT i.id, word_similarity(%s, f.folded_content) AS score, f.comment_id
+			FROM %s %s
 		), best AS (
 			SELECT DISTINCT ON (id) id, score, comment_id FROM scored
 			WHERE score >= %v ORDER BY id, score DESC, comment_id
-		)`, param, foldSQL("LOWER(c.content)"), source.from, scope, body, param, fuzzySearchThreshold)
+		)`, indexedFoldSQL("LOWER($1)"), source.from, scope, fuzzySearchThreshold)
+	} else {
+		best = fmt.Sprintf(`WITH best AS (
+			SELECT DISTINCT ON (i.id) i.id, %[1]s AS score, %[2]s AS comment_id
+			FROM %[3]s %[4]s AND %[1]s >= %[5]v ORDER BY i.id, score DESC, comment_id
+		)`, fuzzyScore(source.column), source.commentID, source.from, scope, fuzzySearchThreshold)
 	}
 	return fmt.Sprintf(`%[1]s
 	SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id,

@@ -455,6 +455,7 @@
     "runtime_search_placeholder": "Search machines...",
     "runtime_no_results": "No matching machines",
     "runtime_group_online": "{{online}}/{{total}} online",
+    "host_runtime_group_online": "{{online}}/{{total}} runtimes online",
     "duplicate_copy_suffix": " (Copy)",
     "squad_join_failed_toast": "Agent \"{{name}}\" was created but couldn't join the squad: {{error}}. You can add it manually from Members.",
     "instructions": {
@@ -549,6 +550,12 @@
       "not_revealed_title_other": "{{count}} variables configured",
       "not_revealed_empty": "No environment variables configured.",
       "not_revealed_hint": "Values stay masked until you reveal them. Every reveal and edit is recorded in the workspace audit log.",
+      "reveal_rule_admins": "Workspace owners and admins, and this agent’s owner, can open values.",
+      "reveal_rule_owners": "Workspace owners and this agent’s owner can open values.",
+      "reveal_history_unavailable": "Reveal history is unavailable.",
+      "last_reveal": "Last opened by {{name}} on {{date}}",
+      "unknown_revealer": "Unknown member",
+      "no_reveals": "No opens recorded.",
       "reveal_action": "Reveal & edit",
       "revealing": "Revealing...",
       "reveal_failed_toast": "Failed to load env values",
@@ -573,14 +580,14 @@
       "save_failed_toast": "Failed to save custom arguments"
     },
     "mcp_config": {
-      "managed_title": "Managed by Multica",
-      "managed_empty": "No MCP servers are managed by Multica yet.",
+      "managed_title": "Legacy MCP servers",
+      "legacy_hint": "To use these servers in runs, add them to the workspace library and assign them to the agent.",
       "add_action": "Add MCP",
       "agent_disabled_badge": "Off for agent",
       "runtime_disabled_badge": "Off in runtime",
       "runtime_overridden_badge": "Overridden by Multica",
       "runtime_conflict_badge": "Name conflict",
-      "runtime_always_loaded_hint": "Antigravity loads these servers on every run, and they can't be turned off here. A run fails if a Multica server has the same name as one of them.",
+      "runtime_always_loaded_hint": "Antigravity loads these servers on every run, and they can't be turned off here. If a server you added in Multica has the same name as one of them, runs use the one listed here.",
       "workspace_title": "From the workspace library",
       "workspace_action_failed": "Could not update this agent's MCP servers",
       "workspace_removed_toast": "MCP server removed from this agent",
@@ -1044,7 +1051,7 @@
       "environment_prepare_failed": "Couldn't prepare the execution environment",
       "runtime_access_denied": "This agent can't run on its private runtime, so it couldn't reply. Make the runtime public, or rebind/copy the agent to a runtime its owner can use.",
       "invalid_task_identity": "Run identity mismatch",
-      "agent_error_provider_auth_or_access": "Provider auth failed",
+      "agent_error_provider_auth_or_access": "Provider authentication or access failed",
       "agent_error_provider_quota_limit": "Provider quota exhausted",
       "agent_error_provider_capacity_or_rate_limit": "Rate limited by provider",
       "agent_error_provider_server_error": "Provider server error",
@@ -1230,6 +1237,9 @@
     "unrecorded_other": "{{count}} with no recorded use"
   },
   "run_timeline": {
+    "spill_disk": "{{from}} was low on disk space. Run moved to {{to}}.",
+    "spill_memory": "{{from}} was low on memory. Run moved to {{to}}.",
+    "capacity_spill": "{{from}} was full. Run moved to {{to}}.",
     "link": "View timeline",
     "open_issue": "Open {{issue}}",
     "this_run": "This run",
@@ -1242,7 +1252,7 @@
     "now": "Now",
     "handoff": "Handoff at {{time}}",
     "no_note": "{{name}} left no note.",
-    "empty": "This run used no skills, tools or plugins.",
+    "empty": "No skill, tool, or plugin usage to show.",
     "not_started": "This run has not started yet",
     "not_found": "Run not found",
     "not_found_hint": "It may be gone, or you may not have access to its issue.",
@@ -1253,6 +1263,9 @@
     "unrecorded_other": "{{count}} with no recorded use"
   },
   "runtime_order": {
+    "move_up": "Move {{name}} up",
+    "move_down": "Move {{name}} down",
+
     "place": {
       "moved": "Moved here from {{from}}.",
       "next": "Next backup: {{name}}",
@@ -1303,6 +1316,8 @@
     "ready": "Ready",
     "blocked": {
       "cache_held": "Prompt cache held",
+      "provider_saver": "Provider in saver mode",
+      "provider_stop": "Provider stopped",
       "provider_held": "Provider held",
       "offline": "Offline",
       "paused": "Paused",
@@ -1319,6 +1334,8 @@
     "last_move_logged": "Would have moved from {{from}} to {{to}}.",
     "reason": {
       "cache_held": "{{from}} lost its prompt cache.",
+      "provider_saver": "{{from}} · Provider in saver mode",
+      "provider_stop": "{{from}} · Provider stopped",
       "provider_held": "{{from}} was held by its daemon.",
       "offline": "{{from}} was offline.",
       "paused": "{{from}} was paused.",

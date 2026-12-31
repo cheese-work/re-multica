@@ -173,6 +173,8 @@ type codexProcess struct {
 
 func (p *codexProcess) Fingerprint() string { return p.fingerprint }
 
+func (p *codexProcess) streamDone() <-chan struct{} { return p.readerDone }
+
 func (p *codexProcess) Alive() bool {
 	if p.closed.Load() {
 		return false
@@ -400,6 +402,7 @@ func (b *codexBackend) spawnCodexProcess(
 	// Codex stderr can contain auth/provider diagnostics. Capture a bounded
 	// tail and emit it only through the sanitizer in the cleanup event.
 	stderrBuf := newStderrTail(io.Discard, codexStderrTailBytes)
+	stderrBuf.signal = codexModelCatalogRefreshFailureSignal
 	cmd.Stderr = stderrBuf
 
 	// Start and take ownership of the process tree in one step. On Windows the
@@ -414,6 +417,8 @@ func (b *codexBackend) spawnCodexProcess(
 		cleanupOnErr()
 		return nil, fmt.Errorf("start codex: %w", err)
 	}
+	recordWarmWorkerPID(sessionDir, cmd.Process.Pid, b.cfg.Logger)
+
 	activeLaunches := activeCodexLaunches.Add(1)
 	for {
 		maxSeen := maxActiveCodexLaunchesObserved.Load()
@@ -535,6 +540,8 @@ func (b *codexBackend) warmFingerprint(execPath string, runtimeCmd Command, code
 		ConfigFiles:   configFiles,
 		BriefHash:     opts.WarmPoolBriefHash,
 		Env:           b.cfg.Env,
+
+		PinToolOutputDir: b.cfg.PinWarmToolOutputDir,
 	})
 }
 

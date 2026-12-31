@@ -57,7 +57,7 @@ const INBOX_CATEGORIES = [
   { key: "direct", groups: ["assignments", "mentions", "reactions"] },
   { key: "issues", groups: ["status_changes", "comments", "updates"] },
   { key: "projects", groups: ["new_issues"] },
-  { key: "agents", groups: ["agent_activity"] },
+  { key: "agents", groups: ["agent_handoffs", "agent_activity"] },
 ] as const;
 
 // Rows whose label + parent category heading already state the full meaning.
@@ -413,8 +413,6 @@ export function NotificationsTab() {
           )}
         </SettingsCard>
 
-        {/* Web-only: the browser permission banners require. Renders nothing on
-            desktop (OS-native delivery) or where the Notification API is absent. */}
         <BrowserNotificationSetting />
       </SettingsSection>
     </SettingsTab>

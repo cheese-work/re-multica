@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "单个应用",
+    "description": "查看谁能通过 Multica 访问 {{name}} 的数据源。",
+    "sources": "数据源",
+    "people": "成员和智能体",
+    "room": "应用空间",
+    "map": "访问关系图",
+    "clear": "取消选择",
+    "last": "暂无上次读取时间",
+    "failed": "无法加载访问权限。请检查网络连接后重试。",
+    "person": "成员",
+    "agent": "智能体",
+    "access": "查看权限",
+    "reach": "查看范围",
+    "agents": "你可以调用的智能体"
+  },
   "lead_reply": "主管有新回复",
   "lead_failed": "主管执行失败",
   "wakeup": {
@@ -200,6 +216,16 @@
     }
   },
   "resources": {
+    "verify": "验证检出",
+    "checking": "正在验证...",
+    "unknown": "无法验证。请重试。",
+    "pending": "仓库导入正在等待批准。",
+    "import_repo": "请工作区管理员选择添加、从 GitHub 选择并导入此仓库。",
+    "configure": "请 GitHub 管理员在已安装应用的仓库访问设置中添加此仓库。",
+    "verified": "已验证 GitHub 读取权限。尚未测试智能体运行环境。",
+    "unchecked": "尚未验证检出。",
+    "admin": "打开设置",
+    "unfiled": "无文件夹。请在项目列表中查找。",
     "section_header": "资源",
     "add": "添加",
     "add_repo": "GitHub 仓库",
@@ -345,6 +371,8 @@
     "failed": "无法保存访问权限。",
     "load_failed": "无法加载项目成员。",
     "publish_title": "将项目设为整个工作区可见？",
+    "confirm_move": "将有更多人可以看到此内容。要继续吗？",
+    "release_archived_autopilots": "删除此项目，并让工作区所有成员都能查看其中已归档的自动化及其历史记录吗？",
     "publish_description": "工作区所有成员都将能查看这个项目及其中的任务、评论和附件。",
     "done": "完成",
     "retry": "重试"

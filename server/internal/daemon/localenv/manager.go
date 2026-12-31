@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -48,6 +49,8 @@ const (
 	stopGrace      = 10 * time.Second
 	stopCmdTimeout = time.Minute
 )
+
+var ErrSandboxed = errors.New("declared environments cannot start outside the run sandbox on this daemon")
 
 // ErrUnsupported is returned on platforms without process groups.
 var ErrUnsupported = errors.New("local environments are not supported on this platform yet")
@@ -133,6 +136,9 @@ type record struct {
 type entry struct {
 	rec      record
 	stopping bool
+	// restarting keeps the checkout in place while Restart has stopped this
+	// environment and not started its successor yet.
+	restarting bool
 	// leaderDone is closed once the start command's own process has exited.
 	// It is nil for an environment adopted after a daemon restart, whose
 	// liveness is checked on its process group instead.
@@ -148,18 +154,23 @@ type Manager struct {
 	now    func() time.Time
 	client *http.Client
 
-	mu          sync.Mutex
-	envs        map[string]*entry
+	restrictCommands atomic.Bool
+
+	mu   sync.Mutex
+	envs map[string]*entry
+	// removing holds the checkouts being removed; nothing may start in them.
+	removing    map[string]bool
 	lastLogSwep time.Time
 }
 
 func NewManager(dir string, logger *slog.Logger) *Manager {
 	return &Manager{
-		dir:    dir,
-		logger: logger,
-		now:    time.Now,
-		client: &http.Client{Timeout: 2 * time.Second},
-		envs:   make(map[string]*entry),
+		dir:      dir,
+		logger:   logger,
+		now:      time.Now,
+		client:   &http.Client{Timeout: 2 * time.Second},
+		envs:     make(map[string]*entry),
+		removing: make(map[string]bool),
 	}
 }
 
@@ -222,9 +233,26 @@ func reapInherited(pid int) {
 	}
 }
 
+// BlockCommands keeps repository shell commands disabled after a sandbox
+// launcher is discovered, including across subsequent availability changes.
+func (m *Manager) BlockCommands() {
+	m.restrictCommands.Store(true)
+}
+
+// CheckStart rejects declared launches before callers inspect a checkout.
+func (m *Manager) CheckStart() error {
+	if m.restrictCommands.Load() {
+		return ErrSandboxed
+	}
+	return nil
+}
+
 // Start starts the named environment from the repository config found at or
 // above dir. Starting one that is already running returns it unchanged.
 func (m *Manager) Start(task Task, dir, name, pathEnv string) (Environment, error) {
+	if err := m.CheckStart(); err != nil {
+		return Environment{}, err
+	}
 	if !supported {
 		return Environment{}, ErrUnsupported
 	}
@@ -251,6 +279,11 @@ func (m *Manager) Start(task Task, dir, name, pathEnv string) (Environment, erro
 	for _, e := range m.envs {
 		if e.live() && !e.stopping && sameOwner(e.rec, task) && e.rec.Name == name && e.rec.RepoRoot == cfg.RepoRoot {
 			return m.viewLocked(e), nil
+		}
+	}
+	for removing := range m.removing {
+		if within(cfg.RepoRoot, removing) {
+			return Environment{}, ErrGone
 		}
 	}
 	port, err := m.allocatePortLocked()
@@ -368,6 +401,31 @@ func (m *Manager) Snapshot() []Environment {
 	}
 	sortEnvironments(out)
 	return out
+}
+
+// ReserveRemoval asks to remove the checkout at dir. It reports false while an
+// environment runs from inside it or is being restarted there. Otherwise no
+// environment can start in it until release is called.
+func (m *Manager) ReserveRemoval(dir string) (release func(), ok bool) {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.removing[dir] {
+		return nil, false
+	}
+	for _, e := range m.envs {
+		if (e.live() || e.restarting) && within(e.rec.RepoRoot, dir) {
+			return nil, false
+		}
+	}
+	m.removing[dir] = true
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.removing, dir)
+	}, true
 }
 
 // HasActive never holds up a health probe behind a start or stop. While
@@ -535,7 +593,7 @@ func (m *Manager) stop(e *entry, detail string) {
 	rec := e.rec
 	m.mu.Unlock()
 
-	if rec.Stop != "" {
+	if rec.Stop != "" && !m.restrictCommands.Load() {
 		ctx, cancel := context.WithTimeout(context.Background(), stopCmdTimeout)
 		cmd := shellCommand(rec.Stop)
 		cmd.Dir = rec.RepoRoot

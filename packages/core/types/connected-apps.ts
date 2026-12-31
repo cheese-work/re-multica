@@ -34,6 +34,7 @@ export interface AppConnection {
   connected_by?: string | null;
   connected_at: string;
   last_used_at: string | null;
+  last_successful_read_at?: string;
   /** Saved account rules still block one or more action classes. */
   actions_blocked?: boolean;
   /** Non-secret metadata for CLI apps such as Feishu / Lark. */
@@ -41,6 +42,7 @@ export interface AppConnection {
 }
 
 export interface AgentApp {
+  team_only?: boolean;
   agent_id: string;
   toolkit_slug: string;
   account_scope: AppAccountScope;
@@ -62,6 +64,7 @@ export interface AppTeamRequest {
 
 export interface AppsOverview {
   catalog_mode: AppCatalogMode;
+  team_only_toolkits?: string[];
   /** The apps of a custom catalog. */
   allowed_toolkits?: string[];
   /** Whether the caller administers team accounts and catalog settings. */
@@ -86,6 +89,7 @@ export interface PersonalAppImpact {
 }
 
 export interface AppCatalogEntry {
+  server_configured?: boolean;
   slug: string;
   name: string;
   logo?: string;
@@ -93,6 +97,7 @@ export interface AppCatalogEntry {
   category_id?: string;
   curated: boolean;
   recommended_scope?: AppAccountScope;
+  team_only?: boolean;
   /** False only in the admin's full view for apps the catalog leaves out. */
   allowed?: boolean;
   /** "key" when connecting asks the member for an API key or token. */
@@ -228,6 +233,7 @@ export type AppRequestStatus =
 /** A call waiting for (or decided by) a person. Arguments and results are
  * present only for the approver; everyone else sees `redacted: true`. */
 export interface AppRequest {
+  team_only?: boolean;
   id: string;
   kind: "action" | "connect";
   status: AppRequestStatus | string;

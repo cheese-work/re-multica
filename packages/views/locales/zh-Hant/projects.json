@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "單一應用程式",
+    "description": "查看誰能透過 Multica 存取 {{name}} 的資料來源。",
+    "sources": "資料來源",
+    "people": "成員和 AI 代理",
+    "room": "應用程式空間",
+    "map": "存取關係圖",
+    "clear": "取消選取",
+    "last": "無法取得上次讀取時間",
+    "failed": "無法載入存取權限。請檢查網路連線後重試。",
+    "person": "成員",
+    "agent": "AI 代理",
+    "access": "查看權限",
+    "reach": "查看範圍",
+    "agents": "你可以呼叫的 AI 代理"
+  },
   "lead_reply": "主管有新回覆",
   "lead_failed": "主管執行失敗",
   "wakeup": {
@@ -200,6 +216,16 @@
     }
   },
   "resources": {
+    "verify": "驗證簽出",
+    "checking": "正在驗證…",
+    "unknown": "無法驗證。請重試。",
+    "pending": "儲存庫匯入正在等待批准。",
+    "import_repo": "請工作區管理員選擇新增、從 GitHub 選擇並匯入此儲存庫。",
+    "configure": "請 GitHub 管理員在已安裝應用程式的存取設定中加入此儲存庫。",
+    "verified": "已驗證 GitHub 讀取權限。尚未測試代理執行環境。",
+    "unchecked": "尚未驗證簽出。",
+    "admin": "開啟設定",
+    "unfiled": "無資料夾。請在專案清單中尋找。",
     "section_header": "資源",
     "add": "新增",
     "add_repo": "GitHub 倉庫",
@@ -345,6 +371,8 @@
     "failed": "無法儲存存取權限。",
     "load_failed": "無法載入專案成員。",
     "publish_title": "讓整個工作區都能看到專案？",
+    "confirm_move": "將有更多人可以看到這些內容。要繼續嗎？",
+    "release_archived_autopilots": "刪除此專案，並讓工作區所有成員都能查看其中已封存的自動化及其歷史記錄嗎？",
     "publish_description": "工作區所有成員都將能查看這個專案及其中的任務、評論和附件。",
     "done": "完成",
     "retry": "重試"

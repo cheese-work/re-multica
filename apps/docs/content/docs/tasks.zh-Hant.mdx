@@ -131,7 +131,7 @@ AI 代理自身返回的錯誤通常不會自動重試。鑑權失效、額度�
 
 | 原因 | 含義 | 處理 |
 | --- | --- | --- |
-| `provider_auth_or_access` | 模型服務認證失敗或無訪問權限（401/403） | 在該 AI 程式設計工具中重新登入，或檢查 API key |
+| `provider_auth_or_access` | 模型服務認證失敗或無存取權限 | 檢查模型帳號的登入狀態、API key 和所需資源的存取權限 |
 | `provider_quota_limit` | 配額或餘額用盡 | 充值或更換帳號 |
 | `provider_capacity_or_rate_limit` | 限流或容量不足 | 429 和 529 會在 30 秒、2 分鐘、5 分鐘後自動重試；其他情況稍後重試 |
 | `provider_server_error` | 模型服務端錯誤（5xx） | 503 會在 30 秒、2 分鐘、5 分鐘後自動重試；其他情況稍後重試 |
@@ -146,6 +146,8 @@ AI 代理自身返回的錯誤通常不會自動重試。鑑權失效、額度�
 | `empty_or_unparseable_output` | 工具無輸出或輸出無法解析 | 重試；反覆出現時檢查工具安裝 |
 | `agent_timeout` | 工具長時間無響應被終止 | 重試或縮小任務範圍 |
 | `unknown` | 未能歸類的失敗 | 檢視執行日誌中的原始報錯 |
+
+Codex 或 Claude 因安全原因終止執行時，該議題的新執行會暫停。`GET /api/issues/{id}/provider-safety-hold` 可查看原因與執行 ID。已登入的工作區擁有者或管理員可使用 `DELETE /api/issues/{id}/provider-safety-hold/{taskId}` 解除暫停。預設在 24 小時內出現三次拒絕時，會通知工作區擁有者一次。可透過 `settings.dispatch.provider_refusal_alert_count` 調整次數。
 
 </Tab>
 </Tabs>

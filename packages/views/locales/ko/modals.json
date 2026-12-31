@@ -132,6 +132,9 @@
     "toast_member_add_failed": "{{name}}을(를) 추가하지 못했습니다: {{error}}"
   },
   "create_project": {
+    "lookup_failed": "연결된 프로젝트를 확인할 수 없습니다. 연결과 권한을 확인하세요.",
+    "name_taken": "같은 이름의 프로젝트를 열거나 이름을 바꾸세요.",
+    "unfiled": "폴더를 사용할 수 없습니다. 프로젝트 목록에서 확인하세요.",
     "title": "새 프로젝트",
     "title_breadcrumb": "새 프로젝트",
     "icon_tooltip": "아이콘 선택",

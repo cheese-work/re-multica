@@ -36,6 +36,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composio "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
+	"github.com/multica-ai/multica/server/internal/integrations/discord"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -45,6 +46,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -199,6 +201,12 @@ type WorkspaceSetRefreshNotifier interface {
 	NotifyWorkspacesChanged(userID string)
 }
 
+// LocalPRsChangedNotifier tells a user's daemons that their local-prs list for
+// a workspace may have gone from empty to non-empty (MUL-12420).
+type LocalPRsChangedNotifier interface {
+	NotifyLocalPRsChanged(userID, workspaceID string)
+}
+
 // DaemonPendingWorkNotifier pushes a runtime-scoped "heartbeat now" hint to the
 // daemon so a queued heartbeat-carried request (model discovery, capability
 // discovery, or local-skill import) is picked up immediately instead of on the
@@ -230,16 +238,19 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
+	browserPush            *browserPushConfig
 	InboxReads             *inboxread.Guard
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
 	Queries                *db.Queries
 	ReadSelector           *dbreader.Selector
 	DB                     dbExecutor
+	ModelConnections       *modelconnection.Service
 	TxStarter              txStarter
 	Hub                    *realtime.Hub
 	DaemonHub              *daemonws.Hub
 	DaemonProfileRefresh   RuntimeProfileRefreshNotifier
 	DaemonWorkspaceRefresh WorkspaceSetRefreshNotifier
+	DaemonLocalPRs         LocalPRsChangedNotifier
 	DaemonRuntimeGone      RuntimeGoneNotifier
 	Bus                    *events.Bus
 	TaskService            *service.TaskService
@@ -358,6 +369,7 @@ type Handler struct {
 	// ConnectedApps serves agents' app calls through the MCP gateway (MUL-8516).
 	// Wired together with Composio; nil when Composio is.
 	ConnectedApps *connectedapps.Service
+	GA4           *connectedapps.GA4
 	// ChannelSupervisor owns the per-installation supervisor goroutines
 	// that hold the §4.4 WS lease and drive each channel.Channel
 	// (MUL-3620 generalized the Feishu-only Hub into this channel-agnostic
@@ -450,6 +462,15 @@ type Handler struct {
 
 	WeixinInstall  *weixin.InstallService
 	WeixinOutbound *weixin.Outbound
+
+	DiscordOutbound *discord.Outbound
+	// DiscordInstall owns the Discord bot install lifecycle (register a pasted
+	// bot token / list / revoke) and the at-rest encryption of the token. Nil
+	// unless MULTICA_DISCORD_SECRET_KEY is set.
+	DiscordInstall *discord.InstallService
+	// DiscordBindingTokens mints/redeems the user-binding tokens behind the
+	// "link your Discord account" prompt. Nil unless Discord is configured.
+	DiscordBindingTokens *discord.BindingTokenService
 
 	// channelFileDelivery names the channel types that can, IN THIS
 	// DEPLOYMENT, carry a file the agent produced the last hop into the
@@ -546,10 +567,12 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	var daemonProfileRefresh RuntimeProfileRefreshNotifier
 	var daemonWorkspaceRefresh WorkspaceSetRefreshNotifier
+	var daemonLocalPRs LocalPRsChangedNotifier
 	var daemonRuntimeGone RuntimeGoneNotifier
 	if daemonHub != nil {
 		daemonProfileRefresh = daemonHub
 		daemonWorkspaceRefresh = daemonHub
+		daemonLocalPRs = daemonHub
 		daemonRuntimeGone = daemonHub
 	}
 
@@ -599,6 +622,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		DaemonHub:                    daemonHub,
 		DaemonProfileRefresh:         daemonProfileRefresh,
 		DaemonWorkspaceRefresh:       daemonWorkspaceRefresh,
+		DaemonLocalPRs:               daemonLocalPRs,
 		DaemonRuntimeGone:            daemonRuntimeGone,
 		Bus:                          bus,
 		TaskService:                  taskSvc,
@@ -656,6 +680,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		h.DeployAncestry = ghClient
 	}
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
+	taskSvc.OnInterruptedIssueRun = func(ctx context.Context, issueID pgtype.UUID) { h.recheckCIReview(ctx, issueID, false) }
 
 	return h
 }
@@ -1172,7 +1197,7 @@ func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, notFoundMsg)
 		return db.Member{}, false
 	}
-	if projectaccess.IsGuestRole(member.Role) && !middleware.GuestMayRequest(r) {
+	if !capability.Can(member.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true}) && !middleware.GuestMayRequest(r) {
 		middleware.RefuseGuest(w, r)
 		return db.Member{}, false
 	}
@@ -1525,7 +1550,9 @@ func (h *Handler) loadInboxItemForUser(w http.ResponseWriter, r *http.Request, i
 		return db.InboxItem{}, false
 	}
 
-	if item.RecipientType != "member" || uuidToString(item.RecipientID) != userID {
+	personalSecurity := item.RecipientType == inbox.TypeAccountSecurity && middleware.IsLoginSession(r.Context())
+	if (item.RecipientType != "member" && !personalSecurity) || uuidToString(item.RecipientID) != userID ||
+		(item.Type == inbox.TypeReadVolumeAlert && !canReadVolumeAlerts(r)) {
 		writeError(w, http.StatusNotFound, "inbox item not found")
 		return db.InboxItem{}, false
 	}

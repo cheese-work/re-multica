@@ -135,6 +135,10 @@ func (h *Handler) GetTaskContextReceipt(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if !h.taskRunAccessForRequest(r, ctxWorkspaceID(r.Context())).detail {
+		writeError(w, http.StatusForbidden, "run detail access denied")
+		return
+	}
 	row, err := h.Queries.GetTaskContextReceipt(r.Context(), task.ID)
 	if err != nil {
 		if isNotFound(err) {

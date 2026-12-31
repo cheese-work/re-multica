@@ -188,6 +188,7 @@ export interface ArchiveProjectResponse extends Project {
 }
 
 export interface CreateProjectRequest {
+  from_repository?: boolean;
   title: string;
   visibility?: ProjectVisibility;
   member_ids?: string[];
@@ -214,6 +215,7 @@ export interface CreateProjectRequest {
 }
 
 export interface UpdateProjectRequest {
+  confirm_audience_expansion?: boolean;
   title?: string;
   visibility?: ProjectVisibility;
   member_ids?: string[];

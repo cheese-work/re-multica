@@ -953,8 +953,7 @@ func TestChatWakeupPRChecksFireWhenTheSuiteGrows(t *testing.T) {
 	}
 }
 
-// A check that joins a failed head is still running, not a new result.
-func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
+func TestChatWakeupPRChecksFinishOnAFailedHead(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	f.svc.Tasks.PRSnapshotsEnabled = true
 	pr := f.fx.Insert(t, "github_pull_request", testutil.Cols{
@@ -966,15 +965,31 @@ func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
 	})
 	f.fx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
 	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
-		VALUES($1,'head',0,'lint','completed','failure')`, pr)
+		VALUES($1,'head',0,'lint','completed','failure'),($1,'head',1,'build','in_progress',NULL)`, pr)
 	cond, _ := json.Marshal(map[string]any{"type": "pull_request", "repo": "fixture/failed-suite", "number": 13, "event": "checks_finished"})
 	w := f.create(t, ChatWakeupInput{Condition: cond})
 
 	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
-		VALUES($1,'head',1,'e2e','queued',NULL)`, pr)
+		VALUES($1,'head',2,'e2e','queued',NULL)`, pr)
 	f.dueNow(t, w.ID)
 	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
 		t.Fatalf("a check that joined a failed head fired before it finished: %+v", got)
+	}
+
+	f.fx.Exec(t, "UPDATE github_pull_request_check_run SET status='completed', conclusion='success' WHERE pr_id=$1 AND name='build'", pr)
+	f.dueNow(t, w.ID)
+	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
+		t.Fatalf("the wakeup fired while e2e was still queued: status=%s", got.Status)
+	}
+	f.fx.Exec(t, "UPDATE github_pull_request_check_run SET status='completed', conclusion='success' WHERE pr_id=$1 AND name='e2e'", pr)
+	f.dueNow(t, w.ID)
+	fired := f.process(t, w.ID)
+	if fired.Status != "fired" || fired.EndReason.String != ChatWakeupReasonCondition {
+		t.Fatalf("last check finished: status=%s reason=%s, want fired by condition", fired.Status, fired.EndReason.String)
+	}
+	f.turn(t, fired)
+	if again := f.process(t, w.ID); again.LastTaskID != fired.LastTaskID {
+		t.Fatal("reprocessing the finished checks started another turn")
 	}
 }
 
@@ -1158,5 +1173,54 @@ func TestChatWakeupTurnInput_FeatureFlagIsolation(t *testing.T) {
 	v1CheckPrompt := f.svc.turnInput(ctx, check, ChatWakeupReasonCheck, nil, false)
 	if !strings.Contains(v1CheckPrompt, "--silent") {
 		t.Fatalf("V1 check prompt missing silent hint:\n%s", v1CheckPrompt)
+	}
+}
+
+func TestChatWakeupCyberPolicyStopsRepeat(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	w, task := f.startCheck(t)
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', failure_reason = 'agent_error.unknown', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", task.ID)
+	for range 2 {
+		f.at(f.clock.Add(11 * time.Minute))
+		got := f.process(t, w.ID)
+		if got.Status != "failed" || got.LastTaskID != task.ID {
+			t.Fatalf("refused wakeup produced another turn or stayed active: status=%s last=%v", got.Status, got.LastTaskID)
+		}
+	}
+	unrelated, otherTask := f.startCheck(t)
+	if unrelated.Status != "active" || otherTask.ID == task.ID {
+		t.Fatalf("independent wakeup did not run: status=%s", unrelated.Status)
+	}
+}
+
+func TestChatWakeupCyberPolicyStopsBeforeFirstFire(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	w := f.create(t, ChatWakeupInput{AfterSeconds: 600})
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", f.source.ID)
+	f.at(f.clock.Add(11 * time.Minute))
+	got := f.process(t, w.ID)
+	if got.Status != "failed" || got.LastTaskID.Valid || got.EndReason.String != "provider_content_filter" {
+		t.Fatalf("wakeup from refused source: status=%s task=%v reason=%s", got.Status, got.LastTaskID, got.EndReason.String)
+	}
+}
+
+func TestChatWakeupCyberPolicyStopsQueuedTurn(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	_, task := f.startCheck(t)
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", f.source.ID)
+	if err := f.svc.CheckClaim(t.Context(), task); !errors.Is(err, ErrProviderPolicyReplay) {
+		t.Fatalf("queued wakeup claim error = %v, want provider policy refusal", err)
+	}
+}
+
+func TestChatWakeupCyberPolicyRejectsRetry(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	w, task := f.startCheck(t)
+	if _, err := f.svc.Finish(t.Context(), task, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", task.ID)
+	if _, err := f.svc.Retry(t.Context(), f.source.ChatSessionID, w.ID); err == nil || !strings.Contains(err.Error(), "provider policy") {
+		t.Fatalf("retry error = %v, want provider policy refusal", err)
 	}
 }

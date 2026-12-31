@@ -27,14 +27,22 @@ on:
         description: Full commit SHA on main that cd-qualification.yml qualified.
         required: true
         type: string
+      metrics_region:
+        description: Store the PostHog project token only (us or eu). Use dry_run=false.
+        type: string
+        required: false
       dry_run:
         description: Check gates, record and E5 state and print the plan without changing E5.
         type: boolean
         default: true
       adopt:
-        description: Take the healthy running E5 stack as the baseline (first run or after a suspension).
+        description: Adopt the already-running qualified commit and digests as the E5 baseline.
         type: boolean
         default: false
+      workflow_sha:
+        description: Full commit of main this run must execute. Required with adopt.
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -57,7 +65,7 @@ env:
 
 jobs:
   authorize:
-    if: ${{ vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
+    if: ${{ inputs.metrics_region == '' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -74,6 +82,8 @@ jobs:
       - name: Check who may deploy which commit
         id: gate
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Owner approval needed
@@ -111,6 +121,8 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
@@ -136,48 +148,81 @@ jobs:
       sha: ${{ needs.authorize.outputs.sha }}
 
   deploy:
-    # The changelog reads the deployed commit from this name: a deployment names the workflow's.
+    # Name the candidate in the workflow run.
     name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
-    if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
+    if: ${{ !cancelled() && ((needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result)) || (github.ref == 'refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && inputs.metrics_region != '' && !inputs.dry_run && !inputs.adopt)) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
-      # Keep environment secrets/variables, but only real deploys create deployment records.
-      deployment: ${{ !inputs.dry_run }}
+      # Keep environment access. The record job publishes the verified SHA.
+      deployment: false
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
     timeout-minutes: 30
+    outputs:
+      state: ${{ steps.cutover.outputs.state }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
       QUALIFY_RUN: ${{ needs.authorize.outputs.run || github.run_id }}
     steps:
+      - name: Require an E5 owner and the exact dispatch revision
+        if: ${{ inputs.metrics_region != '' }}
+        env:
+          APPROVED_REVISION: ${{ inputs.workflow_sha }}
+          REGION: ${{ inputs.metrics_region }}
+        run: |
+          set -euo pipefail
+          [[ $APPROVED_REVISION == "$GITHUB_SHA" && $APPROVED_REVISION =~ ^[a-f0-9]{40}$ ]]
+          [[ $REGION == us || $REGION == eu ]]
+          owners=",${DEPLOY_OWNERS//[[:space:]]/},"
+          [[ $owners == *",$GITHUB_ACTOR,"* && $owners == *",$GITHUB_TRIGGERING_ACTOR,"* ]]
       - uses: actions/checkout@v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Send the E5 project token to Podman over stdin
+        if: ${{ inputs.metrics_region != '' }}
+        env:
+          POSTHOG_TOKEN: ${{ secrets.E5_POSTHOG_PROJECT_TOKEN }}
+          REGION: ${{ inputs.metrics_region }}
+        run: |
+          set +x
+          set -euo pipefail
+          token=$POSTHOG_TOKEN
+          unset POSTHOG_TOKEN
+          printf '%s' "$token" | bash deploy/cd/e5/metrics/provision.sh "$REGION"
       - uses: actions/setup-node@v6.5.0
+        if: ${{ inputs.metrics_region == '' }}
         with:
           node-version: 22
       - name: Recheck the trigger on every attempt
+        if: ${{ inputs.metrics_region == '' }}
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
+        if: ${{ inputs.metrics_region == '' }}
         run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
       - uses: actions/download-artifact@v4.3.0
+        if: ${{ inputs.metrics_region == '' }}
         with:
           name: cd-qualification-${{ env.CANDIDATE_SHA }}
           run-id: ${{ env.QUALIFY_RUN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/record
       - name: Admit the qualification record
+        if: ${{ inputs.metrics_region == '' }}
         id: admit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs admit "$RUNNER_TEMP/record/cd-qualification.json"
       - name: Cut over, read back, observe and roll back on failure
+        if: ${{ inputs.metrics_region == '' }}
+        id: cutover
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
           BACKEND_REF: ${{ steps.admit.outputs.backend }}
@@ -201,14 +246,16 @@ jobs:
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
-      # Keep environment secrets/variables, but only real deploys create deployment records.
-      deployment: ${{ !inputs.dry_run }}
+      # Keep environment access. The record job publishes the verified SHA.
+      deployment: false
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
     timeout-minutes: 15
     outputs:
       served: ${{ steps.verify.outputs.served }}
+      cutover: ${{ steps.verify.outcome == 'success' && needs.deploy.outputs.state == 'deployed' }}
+      rolled_back: ${{ steps.verify.outputs.rolled_back }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
     steps:
@@ -220,14 +267,17 @@ jobs:
           node-version: 22
       - name: Recheck the trigger on every attempt
         env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
         run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
-      - name: Check E5 still serves the deployed digests, recreating dead containers once
+      - name: Check E5 serves the baseline, with recovery after a cutover
         id: verify
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+          DEPLOY_STATE: ${{ needs.deploy.outputs.state }}
         run: node scripts/cd-deploy.mjs verify
       - name: Publish the signed daemon policy for the served build
         # Rollback reports its served predecessor. Never publish a failed candidate.
@@ -259,27 +309,33 @@ jobs:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
         run: node scripts/daemon-release.mjs "$HOST_CONFIG" --renew
 
-  # Records what E5 serves now as a `live` GitHub deployment, which releases work waiting for a
-  # deployment: the candidate after a passed verify, or the commit a rollback restored. It checks
-  # nothing out, and only this job may write deployments.
+  # Only this job writes deployment records. Both environments track verified cutovers;
+  # live also tracks a verified rollback to the predecessor.
   record:
     needs: verify
-    if: ${{ always() && needs.verify.outputs.served != '' }}
+    if: ${{ always() && needs.verify.outputs.served != '' && (needs.verify.outputs.cutover == 'true' || needs.verify.outputs.rolled_back == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       deployments: write
     steps:
-      - name: Record the live deployment
+      - name: Record the verified deployment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SERVED_SHA: ${{ needs.verify.outputs.served }}
+          VERIFIED_CUTOVER: ${{ needs.verify.outputs.cutover }}
         # The default required_contexts would refuse a commit that has any check not green.
         run: |
           set -euo pipefail
-          id="$(jq -n --arg ref "$SERVED_SHA" '{ref: $ref, environment: "live", auto_merge: false, required_contexts: [], production_environment: true}' |
-            gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
-          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          environments=(live)
+          if [[ "$VERIFIED_CUTOVER" == true ]]; then
+            environments+=(e5-production)
+          fi
+          for environment in "${environments[@]}"; do
+            id="$(jq -n --arg ref "$SERVED_SHA" --arg environment "$environment" '{ref: $ref, environment: $environment, auto_merge: false, required_contexts: [], production_environment: true}' |
+              gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
+            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          done
 
   # Red here means the deploy is fine but the design canvas is behind: the run names the UI commits
   # that the Doop Baseline page does not show. See scripts/doop-baseline.mjs.

@@ -1,5 +1,7 @@
 "use client";
 
+import { useCurrentMember } from "@multica/core/permissions";
+import { canManageSharedExecution } from "@multica/core/permissions/rules";
 import { useMemo, useState } from "react";
 import { ArrowRight, Blocks, Loader2, Plug, Plus, Server } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
@@ -18,7 +20,6 @@ import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
-import { useCurrentMember } from "@multica/core/permissions";
 import { useFeatureEnabled } from "@multica/core/config";
 import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { cn } from "@multica/ui/lib/utils";
@@ -40,7 +41,7 @@ import {
   SettingsTab,
 } from "./settings-layout";
 import { AppLink, useOptionalNavigation } from "../../navigation";
-import { useComposioAvailable } from "../../common/use-composio-available";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { settingsHref } from "./settings-navigation";
 
 /**
@@ -63,7 +64,7 @@ export function McpTab() {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const currentMember = useCurrentMember(wsId);
-  const canManage =
+  const canCreate =
     currentMember.role === "owner" || currentMember.role === "admin";
 
   const serversQuery = useQuery(workspaceMcpServersOptions(wsId));
@@ -209,7 +210,7 @@ export function McpTab() {
       description={t(($) => $.mcp.description)}
       scope="workspace"
       actions={
-        canManage ? (
+        canCreate ? (
           <Button
             size="sm"
             disabled={renamePending}
@@ -225,7 +226,7 @@ export function McpTab() {
         ) : undefined
       }
     >
-      {!canManage && !currentMember.isLoading ? (
+      {!canCreate && !currentMember.isLoading ? (
         <SettingsReadOnlyNotice wsId={wsId} />
       ) : null}
       <ToolSourcesOverview />
@@ -248,7 +249,7 @@ export function McpTab() {
                     <Skeleton className={cn("h-3.5 rounded-full", idx === 0 ? "w-32" : "w-28")} />
                     <Skeleton className={cn("h-2.5 rounded-full", idx === 0 ? "w-44" : "w-36")} />
                   </div>
-                  {canManage ? (
+                  {canCreate ? (
                     <div className="flex shrink-0 items-center gap-1">
                       <Skeleton className="size-7 rounded-md" />
                       <Skeleton className="size-7 rounded-md" />
@@ -286,7 +287,7 @@ export function McpTab() {
                       </Badge>
                     ) : undefined
                   }
-                  canManage={canManage}
+                  canManage={canManageSharedExecution(currentMember).allowed}
                   actionsDisabled={renamePending}
                   rename={
                     renamingServer?.id === server.id
@@ -383,9 +384,10 @@ export function McpTab() {
 function ToolSourcesOverview() {
   const { t } = useT("settings");
   const { t: tl } = useT("layout");
-  const workspaceSlug = useCurrentWorkspace()?.slug;
+  const workspace = useCurrentWorkspace();
+  const workspaceSlug = workspace?.slug;
   const navigation = useOptionalNavigation();
-  const appsAvailable = useComposioAvailable();
+  const appsAvailable = useAppsAvailable(workspace?.id ?? "");
   const tabHref = (tab: string) =>
     navigation
       ? settingsHref(navigation.pathname, navigation.searchParams, tab)

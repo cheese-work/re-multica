@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"sort"
 	"strconv"
@@ -22,6 +24,9 @@ type Listener struct {
 	Port    int
 	Command string
 	Cwd     string
+	address netip.AddrPort
+	socket  string
+	started int64 // process generation, where socket IDs can be reused
 }
 
 // Detector finds servers running inside task directories that nobody
@@ -49,7 +54,7 @@ type Detector struct {
 	cdp         map[[2]int]bool
 	procChecks  map[int]*recheck
 	probeChecks map[[2]int]*recheck
-	owned       map[Owned]bool
+	owned       map[Owned][]Listener
 	web         map[[2]int]string
 	webChecks   map[[2]int]*recheck
 }
@@ -120,9 +125,16 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		task  Task
 		owner string
 	}
+	// Probes dial localhost by port, so a non-web listener can be reached
+	// through another candidate with the same port on a different address.
+	noProbePorts := make(map[int]bool)
 	var candidates []candidate
 	for _, l := range listeners {
-		if l.Cwd == "" || d.ignore[strings.ToLower(l.Command)] {
+		command := strings.ToLower(l.Command)
+		if command == "adb" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
+			noProbePorts[l.Port] = true
+		}
+		if l.Cwd == "" || d.ignore[command] {
 			continue
 		}
 		task, ok := resolve(l.Cwd)
@@ -138,7 +150,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	procs := d.processes(ctx, pids)
 	var servers [][2]int
 	for _, c := range candidates {
-		if c.owner == "" && !procs[c.PID].debugs(c.Port) {
+		if c.owner == "" && !noProbePorts[c.Port] && !procs[c.PID].debugs(c.Port) {
 			servers = append(servers, [2]int{c.PID, c.Port})
 		}
 	}
@@ -147,11 +159,14 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	now := d.now()
 	found := make(map[string]Environment)
 	debugPorts := make(map[string][]int)
-	owned := make(map[Owned]bool)
+	owned := make(map[Owned][]Listener)
 	for _, c := range candidates {
 		proc := procs[c.PID]
 		if c.owner != "" {
-			owned[Owned{c.owner, c.Port}] = true
+			if !proc.debugs(c.Port) {
+				key := Owned{c.owner, c.Port}
+				owned[key] = append(owned[key], c.Listener)
+			}
 			if _, dup := found[c.owner]; proc.App != "" && !dup {
 				found[c.owner] = Environment{
 					Key: c.owner, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceConfig, Kind: KindApp,
@@ -164,7 +179,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		// A process that may yet be an app is probed like one, so its debug
 		// port is not offered as a link while it starts.
 		debug := proc.debugs(c.Port) || web[[2]int{c.PID, c.Port}] == webDevTools ||
-			((proc.App != "" || proc.Unsettled) && d.speaksCDP(ctx, c.PID, c.Port))
+			(!noProbePorts[c.Port] && (proc.App != "" || proc.Unsettled) && d.speaksCDP(ctx, c.PID, c.Port))
 		if proc.App != "" {
 			key := detectedAppKey(c.task.RootDir, proc)
 			if _, dup := found[key]; !dup {
@@ -182,7 +197,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 			continue
 		}
 		key := detectedKey(c.task.RootDir, c.Port)
-		owned[Owned{key, c.Port}] = true
+		owned[Owned{key, c.Port}] = append(owned[Owned{key, c.Port}], c.Listener)
 		if _, dup := found[key]; dup {
 			continue
 		}
@@ -234,7 +249,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 }
 
 // OwnedPorts returns the ports environments listened on at the last scan; scans replace the map.
-func (d *Detector) OwnedPorts() map[Owned]bool {
+func (d *Detector) OwnedPorts() map[Owned][]Listener {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.owned
@@ -420,11 +435,9 @@ func parsePsArgs(out string) map[int]Process {
 	return procs
 }
 
-// parseLsofListeners reads `lsof -nP -iTCP -sTCP:LISTEN -Fpcn` output.
-func parseLsofListeners(out string) []Listener {
-	var listeners []Listener
-	pid, command := 0, ""
-	seen := make(map[[2]int]bool)
+// scanLsofSockets reads the PID, command, device identifier and endpoint fields.
+func scanLsofSockets(out string, visit func(pid int, command, socket, endpoint string)) {
+	pid, command, socket := 0, "", ""
 	scanner := bufio.NewScanner(strings.NewReader(out))
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -434,17 +447,29 @@ func parseLsofListeners(out string) []Listener {
 		switch line[0] {
 		case 'p':
 			pid, _ = strconv.Atoi(line[1:])
-			command = ""
+			command, socket = "", ""
 		case 'c':
 			command = line[1:]
-		case 'n':
-			port := portFromAddress(line[1:])
-			if pid > 0 && port > 0 && !seen[[2]int{pid, port}] {
-				seen[[2]int{pid, port}] = true
-				listeners = append(listeners, Listener{PID: pid, Port: port, Command: command})
+		case 'f':
+			socket = ""
+		case 'd':
+			if id, err := strconv.ParseUint(line[1:], 0, 64); err == nil && id != 0 {
+				socket = line[1:]
 			}
+		case 'n':
+			visit(pid, command, socket, line[1:])
 		}
 	}
+}
+
+func parseLsofListeners(out string) []Listener {
+	var listeners []Listener
+	scanLsofSockets(out, func(pid int, command, socket, endpoint string) {
+		if port := portFromAddress(endpoint); pid > 0 && port > 0 {
+			address, _ := netip.ParseAddrPort(endpoint)
+			listeners = append(listeners, Listener{PID: pid, Port: port, Command: command, address: address, socket: socket})
+		}
+	})
 	return listeners
 }
 
@@ -486,26 +511,36 @@ func portFromAddress(addr string) int {
 	return port
 }
 
-// parseProcNetTCP reads /proc/net/tcp{,6} into socket inode → listening port.
-func parseProcNetTCP(out string, into map[string]int) {
+func parseProcNetTCP(out string, into map[string]netip.AddrPort) {
+	scanProcTCP(out, func(fields []string) {
+		if fields[3] == "0A" {
+			if addr := procAddress(fields[1]); addr.IsValid() {
+				into[fields[9]] = addr
+			}
+		}
+	})
+}
+
+func scanProcTCP(out string, visit func([]string)) {
 	scanner := bufio.NewScanner(strings.NewReader(out))
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
-		// sl local_address rem_address st tx:rx tr:when retrnsmt uid timeout inode
-		if len(fields) < 10 || fields[3] != "0A" {
-			continue
-		}
-		local := fields[1]
-		i := strings.LastIndex(local, ":")
-		if i < 0 {
-			continue
-		}
-		port, err := strconv.ParseInt(local[i+1:], 16, 32)
-		if err != nil || port <= 0 {
-			continue
-		}
-		if fields[9] != "0" {
-			into[fields[9]] = int(port)
+		if len(fields) >= 10 && fields[9] != "0" {
+			visit(fields)
 		}
 	}
+}
+
+func procAddress(raw string) netip.AddrPort {
+	host, port, _ := strings.Cut(raw, ":")
+	ip, err := hex.DecodeString(host)
+	n, portErr := strconv.ParseUint(port, 16, 16)
+	if err != nil || portErr != nil || n == 0 || (len(ip) != 4 && len(ip) != 16) {
+		return netip.AddrPort{}
+	}
+	for i := 0; i < len(ip); i += 4 {
+		binary.BigEndian.PutUint32(ip[i:], binary.NativeEndian.Uint32(ip[i:]))
+	}
+	addr, _ := netip.AddrFromSlice(ip)
+	return netip.AddrPortFrom(addr.Unmap(), uint16(n))
 }

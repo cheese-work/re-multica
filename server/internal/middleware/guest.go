@@ -75,6 +75,7 @@ var guestRoutes = compileGuestRoutes([]string{
 	"GET /api/projects/*/progress",
 	"GET /api/projects/*/activity",
 	"GET /api/projects/*/resources",
+	"GET /api/projects/*/access-map",
 	"GET /api/projects/*/subscription",
 	"PUT /api/projects/*/subscription",
 	"DELETE /api/projects/*/subscription",
@@ -108,11 +109,6 @@ var guestRoutes = compileGuestRoutes([]string{
 	"DELETE /api/pins/*/*",
 	"GET /api/issue-view-preferences",
 	"PUT /api/issue-view-preferences",
-
-	// Local search over what the guest can see.
-	"GET /api/search-index/manifest",
-	"GET /api/search-index/snapshot",
-	"POST /api/search-index/changes",
 
 	// User-scoped routes that check membership in the handler.
 	"POST /api/upload-file",

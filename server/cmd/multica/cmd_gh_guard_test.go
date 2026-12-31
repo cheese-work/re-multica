@@ -42,12 +42,12 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		return code, err, string(got)
 	}
 
-	code, err, got := run("--", "pr", "create", "--title", "fix(x): y (RC-1) [squash]", "--body", "Closes RC-1")
-	if err != nil || code != 3 || got != "pr\ncreate\n--title\nfix(x): y (RC-1) [squash]\n--body\nCloses RC-1\n" {
+	code, err, got := run("--", "pr", "create", "--draft", "--title", "fix(x): y (RC-1) [squash]", "--body", "Closes RC-1")
+	if err != nil || code != 3 || got != "pr\ncreate\n--draft\n--title\nfix(x): y (RC-1) [squash]\n--body\nCloses RC-1\n" {
 		t.Fatalf("valid title: code=%d err=%v gh args=%q; want real gh run once with its exit code", code, err, got)
 	}
-	code, err, got = run("pr", "-R", "o/r", "create", "--title", "[merge] fix(x): y (RC-1)", "-b", "Closes RC-1")
-	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--title\n[merge] fix(x): y (RC-1)\n-b\nCloses RC-1\n" {
+	code, err, got = run("pr", "-R", "o/r", "create", "--draft", "--title", "[merge] fix(x): y (RC-1)", "-b", "Closes RC-1")
+	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--draft\n--title\n[merge] fix(x): y (RC-1)\n-b\nCloses RC-1\n" {
 		t.Fatalf("valid title after a repo flag: code=%d err=%v gh args=%q; want one gh run", code, err, got)
 	}
 	code, err, got = run("pr", "create", "--help")
@@ -161,7 +161,7 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 	git("update-ref", "refs/remotes/origin/body-base", "body-base")
 	branch("activate", "body-base", map[string]string{".github/workflows/hygiene.yml": strings.Replace(bodyGrep, "pull_request.body", "pull_request.title", 1)})
 
-	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "Closes RC-1"}
+	create := []string{"pr", "create", "--draft", "--title", "ci: add checks (RC-1) [squash]", "--body", "Closes RC-1"}
 	// The default branch already holds the leak for the gh-merge-base case;
 	// every other case names --base or branches from main.
 	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/leaky-base")
@@ -313,7 +313,7 @@ func TestGHGuardRequiresCloseIntent(t *testing.T) {
 	}
 	const keyed, plain = "fix(x): y (RC-315) [squash]", "fix(x): y [squash]"
 	create := func(title string, extra ...string) []string {
-		return append([]string{"pr", "create", "--title", title}, extra...)
+		return append([]string{"pr", "create", "--draft", "--title", title}, extra...)
 	}
 	for _, tc := range []struct {
 		name, issue string // issue is MULTICA_ISSUE_IDENTIFIER
@@ -394,7 +394,7 @@ func TestGHGuardRefusesPRsIntoAnUpstreamWithAnAgentFork(t *testing.T) {
 		"MULTICA_GH_GUARD_REPOS":  "https://github.com/acme/app-fork\nhttps://github.com/acme/tool",
 	}
 	const refusal = "refused: agent PRs go to acme/app-fork (base main); acme/app is updated only by the fork promotion workflow."
-	create := []string{"pr", "create", "--title", "fix(x): y (RC-1) [squash]", "--body", "Closes RC-1", "--base", "main"}
+	create := []string{"pr", "create", "--draft", "--title", "fix(x): y (RC-1) [squash]", "--body", "Closes RC-1", "--base", "main"}
 	with := func(pre []string, post ...string) []string {
 		return append(append(append([]string{}, pre...), create[2:]...), post...)
 	}
@@ -412,7 +412,7 @@ func TestGHGuardRefusesPRsIntoAnUpstreamWithAnAgentFork(t *testing.T) {
 		{"api --method=post", []string{"api", "--method=post", "https://api.github.com/repos/acme/app/pulls"}, true},
 		{"pr into the fork", with([]string{"pr", "create", "-R", "acme/app-fork"}), false},
 		{"same name on another host", with([]string{"pr", "create", "-R", "github.example.com/acme/app"}), false},
-		{"api --hostname on another host", []string{"api", "--hostname", "github.example.com", "-X", "POST", "repos/acme/app/pulls"}, false},
+
 		{"default remote is the fork", create, false},
 		{"repo without a fork sibling", with([]string{"pr", "--repo=acme/tool", "create"}), false},
 		{"pr view on upstream", []string{"pr", "view", "301", "-R", "acme/app"}, false},
@@ -474,7 +474,8 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 	}
 	enterprise := config("github.example.com:\n    user: u\n")
 	both := config("github.com:\n    user: u\ngithub.example.com:\n    user: u\n")
-	args := []string{"api", "-X", "POST", "repos/acme/app/pulls"}
+	newProductRepo(t, t.TempDir())
+	args := []string{"pr", "create", "--draft", "-R", "acme/app", "--title", "fix(guard): preserve host resolution (RC-1) [squash]", "--body", "Closes RC-1"}
 	env := func(dir string) map[string]string {
 		return map[string]string{"MULTICA_GH_GUARD_DIR": dir, "MULTICA_GH_GUARD_REPOS": "https://github.com/acme/app-fork", "GH_CONFIG_DIR": dir}
 	}
@@ -485,7 +486,7 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 		t.Fatal("two hosts: gh uses github.com; want the refusal")
 	}
 
-	// gh-proxy swaps the isolated config dir for the host one before running gh.
+	// The guard must ignore host configuration even with a legacy daemon.
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -493,15 +494,13 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 	writeGHFixture(t, gh, "#!/bin/sh\nexit 0\n")
 	isolated := t.TempDir()
 
-	// Plain gh is the guard, with the proxy next on PATH: it must not refuse
-	// what the proxy's host config allows.
 	plain := env(isolated)
 	plain["PATH"] = filepath.Dir(gh)
 	plain["MULTICA_GH_PROXY"] = "1"
 	plain["MULTICA_ISOLATED_GH_CONFIG_DIR"] = isolated
 	plain["MULTICA_HOST_GH_CONFIG_DIR"] = enterprise
-	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err != nil {
-		t.Fatalf("plain gh with an Enterprise-only host config: %v; want allowed", err)
+	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err == nil {
+		t.Fatal("plain gh used the host config")
 	}
 	plain["MULTICA_HOST_GH_CONFIG_DIR"] = both
 	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err == nil {
@@ -510,14 +509,14 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 	for k, v := range env(isolated) {
 		t.Setenv(k, v)
 	}
-	for _, k := range []string{"GH_HOST", "GH_REPO", "MULTICA_DAEMON_PORT", "MULTICA_TOKEN", "MULTICA_GH_PATH", "MULTICA_GH_PROXY"} {
+	for _, k := range []string{"GH_HOST", "GH_REPO", "MULTICA_DAEMON_PORT", "MULTICA_TOKEN", "MULTICA_GH_PATH", "MULTICA_GH_PROXY", "MULTICA_ISSUE_IDENTIFIER"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("MULTICA_REAL_GH_PATH", gh)
 	t.Setenv("MULTICA_ISOLATED_GH_CONFIG_DIR", isolated)
 	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", enterprise)
-	if err := runRepoGHProxy(nil, args); err != nil {
-		t.Fatalf("gh-proxy with an Enterprise-only host config: %v; want allowed", err)
+	if err := runRepoGHProxy(nil, args); err == nil {
+		t.Fatal("proxy used the host config")
 	}
 	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", both)
 	if err := runRepoGHProxy(nil, args); err == nil {
@@ -580,7 +579,7 @@ func TestGHGuardPartialIntentRealInvocation(t *testing.T) {
 	}
 	for _, flags := range [][]string{{"--body", "Summary"}, {"--body-file", bodyFile}} {
 		var out, note strings.Builder
-		code, err := ghGuard(append([]string{"pr", "create", "--title", "fix(x): y (RC-770) [squash]"}, flags...), mapEnv(map[string]string{"PATH": realDir + string(os.PathListSeparator) + os.Getenv("PATH"), "MULTICA_ISSUE_IDENTIFIER": "RC-770"}), nil, &out, &note)
+		code, err := ghGuard(append([]string{"pr", "create", "--draft", "--title", "fix(x): y (RC-770) [squash]"}, flags...), mapEnv(map[string]string{"PATH": realDir + string(os.PathListSeparator) + os.Getenv("PATH"), "MULTICA_ISSUE_IDENTIFIER": "RC-770"}), nil, &out, &note)
 		if err != nil || code != 0 || out.String() != "Summary\n\nPart of RC-770\n" {
 			t.Fatalf("code=%d err=%v body=%q", code, err, out.String())
 		}
@@ -604,5 +603,67 @@ func TestGHGuardAutofillIntentStillRefused(t *testing.T) {
 		if checkCloseIntent(c, mapEnv(map[string]string{"MULTICA_ISSUE_IDENTIFIER": "RC-770"})) == nil || note.Len() != 0 {
 			t.Fatalf("%s must preserve refusal", flag)
 		}
+	}
+}
+
+func TestGHGuardTevoBranchOnlyIntent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	root := t.TempDir()
+	git := newProductRepo(t, filepath.Join(root, "repo"))
+	const origin = "https://github.com/tevo-studio/widget.git"
+	git("remote", "add", "origin", origin)
+	git("checkout", "-qb", "fix/rc-315-login")
+	git("branch", "fix/rc-315-rc-316-login")
+	git("branch", "fix/rc-3150-login")
+	writeGHFixture(t, filepath.Join(root, "gh"), "#!/bin/sh\nprintf '%s\n' \"$@\"\n")
+	env := mapEnv(map[string]string{"PATH": root, "MULTICA_ISSUE_IDENTIFIER": "RC-315"})
+	const title = "fix(login): restore login [squash]"
+	const body = "The AI agent can retry."
+	for _, tc := range []struct {
+		name   string
+		edit   []string
+		want   string
+		origin string
+	}{
+		{"local branch", nil, "", ""},
+		{"explicit head", []string{"--head", "fix/rc-315-login"}, "", ""},
+		{"wrong branch", []string{"--head", "main"}, "head branch", ""},
+		{"different issue", []string{"--head", "fix/rc-3150-login"}, "head branch", ""},
+		{"ambiguous branch", []string{"--head", "fix/rc-315-rc-316-login"}, "head branch", ""},
+		{"internal title", []string{"--title", "fix(login): RC-315 login [squash]"}, "tracking key", ""},
+		{"internal body", []string{"--body", "Closes RC-315"}, "tracking key", ""},
+		{"different repo keeps default", []string{"--repo", "cheese-work/widget"}, "Part of RC-315", ""},
+		{"SSH alias", nil, "", "git@github.com-account:tevo-studio/widget.git"},
+		{"SSH on port 443", nil, "", "ssh://git@ssh.github.com:443/tevo-studio/widget.git"},
+		{"www host", nil, "", "https://www.github.com/tevo-studio/widget.git"},
+		{"mixed-case host", nil, "", "GitHub.com/tevo-studio/widget"},
+		{"unrelated host keeps default", nil, "Part of RC-315", "https://git.example.net/tevo-studio/widget.git"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.origin != "" {
+				git("remote", "set-url", "origin", tc.origin)
+				t.Cleanup(func() { git("remote", "set-url", "origin", origin) })
+			}
+			args := append([]string{"pr", "create", "--draft", "--title", title, "--body", body}, tc.edit...)
+			var stdout, stderr strings.Builder
+			code, err := ghGuard(args, env, nil, &stdout, &stderr)
+			if tc.want == "Part of RC-315" {
+				if err != nil || code != 0 || !strings.Contains(stderr.String(), tc.want) {
+					t.Fatalf("exit %d, err %v, stderr %q", code, err, stderr.String())
+				}
+				return
+			}
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || stdout.Len() != 0 {
+					t.Fatalf("stdout=%q, err=%v; want refusal with %s", stdout.String(), err, tc.want)
+				}
+				return
+			}
+			if err != nil || code != 0 || stdout.String() != strings.Join(args, "\n")+"\n" || stderr.Len() != 0 {
+				t.Fatalf("stdout=%q, stderr=%q, err=%v; want unchanged gh args", stdout.String(), stderr.String(), err)
+			}
+		})
 	}
 }

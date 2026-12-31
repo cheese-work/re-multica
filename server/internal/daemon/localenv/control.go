@@ -82,11 +82,16 @@ func (m *Manager) StopID(id string) (Environment, error) {
 // repository to the task that now owns its directory; the restarted
 // environment is reported under that task.
 func (m *Manager) Restart(id string, resolve func(dir string) (Task, bool)) (Environment, error) {
+	if err := m.CheckStart(); err != nil {
+		return Environment{}, err
+	}
 	rec, e, err := m.lookup(id)
 	if err != nil {
 		return Environment{}, err
 	}
 	if e != nil {
+		m.setRestarting(e, true)
+		defer m.setRestarting(e, false)
 		m.stop(e, "")
 	}
 	if _, err := os.Stat(filepath.Join(rec.RepoRoot, filepath.FromSlash(ConfigPath))); err != nil {
@@ -100,6 +105,12 @@ func (m *Manager) Restart(id string, resolve func(dir string) (Task, bool)) (Env
 		return Environment{}, errors.New("the environment's directory now belongs to another issue")
 	}
 	return m.Start(task, rec.RepoRoot, rec.Name, rec.Path)
+}
+
+func (m *Manager) setRestarting(e *entry, restarting bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.restarting = restarting
 }
 
 // LastPath returns the PATH the most recent environment with this name on

@@ -3,11 +3,14 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
 
 const managedArtifactPatternPrefix = "managed:"
+
+var standaloneCacheName = regexp.MustCompile(`^\.?rc-?[0-9]+(?:-[a-z0-9]+)*-(pnpm-store|pnpm-share-store|pnpm|go-build|go-mod|modcache|gradle|bun-cache)$`)
 
 // artifactMatcher combines operator-configured basename matches with exact
 // daemon-managed paths. Exact paths take precedence so a broad basename such
@@ -39,7 +42,22 @@ func newArtifactMatcher(patterns, managedSubpaths []string) artifactMatcher {
 func (m artifactMatcher) matchDirectory(absRoot, path string, entry os.DirEntry) (string, bool) {
 	_, exactCandidate := m.exactLeafNames[entry.Name()]
 	_, basenameMatch := m.basenames[entry.Name()]
-	if !exactCandidate && !basenameMatch {
+	customLabel := ""
+	if !basenameMatch && filepath.Dir(path) == filepath.Join(absRoot, "workdir") {
+		if parts := standaloneCacheName.FindStringSubmatch(entry.Name()); parts != nil {
+			pattern := ".cache"
+			switch parts[1] {
+			case "pnpm-store", "pnpm-share-store", "pnpm":
+				pattern = ".pnpm-store"
+			case "gradle":
+				pattern = ".gradle"
+			}
+			if _, enabled := m.basenames[pattern]; enabled {
+				customLabel = "standalone:" + parts[1]
+			}
+		}
+	}
+	if !exactCandidate && !basenameMatch && customLabel == "" {
 		return "", false
 	}
 
@@ -56,12 +74,18 @@ func (m artifactMatcher) matchDirectory(absRoot, path string, entry os.DirEntry)
 	if label, ok := m.exactPaths[rel]; ok {
 		return label, true
 	}
-	// Basename artifact patterns (node_modules, target, .cache, etc.) apply
-	// only beneath workdir/. Daemon-owned sibling subtrees such as output/,
-	// logs/, codex-home/, and hermes-home/ are cleaned exclusively through
-	// exact managed subpaths so deliverables and runtime state are never hit.
-	if basenameMatch && isBelowWorkdir(rel) {
+	// Basename patterns apply beneath workdir/ and to the per-run pnpm
+	// store at the task root. Sibling subtrees containing deliverables or
+	// runtime state can only match exact managed subpaths.
+	if basenameMatch && (isBelowWorkdir(rel) || rel == ".pnpm-store") {
 		return entry.Name(), true
+	}
+	if customLabel != "" {
+		// This rule has no meaning inside a checkout, even for ignored or
+		// untracked paths. Checkout roots carrying .git are also excluded.
+		if repoRoot, err := containingGitCheckout(absRoot, path); err == nil && repoRoot == "" {
+			return customLabel, true
+		}
 	}
 	return "", false
 }

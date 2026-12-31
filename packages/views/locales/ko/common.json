@@ -58,6 +58,10 @@
     "hours_ago": "{{count}}시간 전",
     "days_ago": "{{count}}일 전"
   },
+  "channel_bind": {
+    "confirm_button": "{{platform}} 계정 연결",
+    "confirm_description": "이 {{platform}} 계정으로 Multica에서 내 이름으로 에이전트를 실행할 수 있게 됩니다. 봇에 이 링크를 직접 요청한 경우에만 계속하세요."
+  },
   "lark_bind": {
     "page_title": "Feishu / Lark 계정 연결",
     "redeeming": "계정을 연결하는 중...",
@@ -103,6 +107,21 @@
     "error_not_member": "로그인한 Multica 계정이 이 워크스페이스의 멤버가 아니에요.",
     "error_unknown": "문제가 발생했어요. 다시 시도해 보고, 계속되면 워크스페이스 관리자에게 문의하세요."
   },
+    "discord_bind": {
+      "page_title": "Discord 계정 연결",
+      "redeeming": "계정을 연결하는 중…",
+      "needs_auth_description": "Discord 계정을 Multica 계정에 연결하려면 로그인하세요.",
+      "sign_in": "로그인",
+      "done_title": "계정 연결 완료",
+      "done_description": "Discord에서 봇에게 보내는 다음 메시지가 곧바로 에이전트에 전달됩니다. 이 탭을 닫아도 됩니다.",
+      "error_title": "연결을 완료할 수 없습니다",
+      "error_admin_hint": "문제가 계속되면 Discord에서 봇에게 다시 메시지를 보내 새 링크를 받으세요.",
+      "error_missing_token": "링크에 토큰이 없습니다. Discord에서 봇에게 다시 메시지를 보내 새 링크를 받으세요.",
+      "error_expired": "이 링크는 유효하지 않거나 만료되었습니다(유효 기간 15분). 봇에게 다시 메시지를 보내 새 링크를 받으세요.",
+      "error_already_bound": "이 Discord 계정은 이미 다른 Multica 계정에 연결되어 있습니다. 여기에 연결하려면 먼저 해당 계정에서 연결을 해제하세요.",
+      "error_not_member": "로그인한 Multica 계정이 이 워크스페이스의 멤버가 아닙니다.",
+      "error_unknown": "문제가 발생했습니다. 다시 시도하고, 계속되면 워크스페이스 관리자에게 문의하세요."
+    },
   "telegram_bind": {
     "page_title": "Telegram 계정 연결",
     "redeeming": "계정을 연결하는 중…",
@@ -160,5 +179,31 @@
     "disable_auto_open": "자동으로 열지 않기",
     "try_again": "다시 시도",
     "close": "닫기"
+  },
+  "config_approval": {
+    "update_profile": "{{agent}} 프로필 수정",
+    "before": "변경 전",
+    "after": "변경 후",
+    "description": "설명",
+    "no_description": "설명 없음",
+    "conversation_starters": "대화 시작 문구",
+    "no_starters": "대화 시작 문구 없음",
+    "show_prompt": "전체 프롬프트 보기",
+    "unavailable": "이 설정 요청을 열 수 없습니다.",
+    "verified": "적용 및 확인 완료",
+    "declined": "거절됨",
+    "prompt": "패스키 인증을 완료하세요.",
+    "applying": "승인된 변경 사항을 적용하는 중…",
+    "stale": "이 요청은 더 이상 유효하지 않습니다. 새 요청을 요청하세요.",
+    "failed": "변경 사항을 적용하지 못했습니다. 다시 시도하거나 새 요청을 요청하세요.",
+    "setup": "패스키를 지원하는 브라우저에서 다음 설정을 확인하세요",
+    "settings": "프로필 → 2단계 인증",
+    "expires": "만료 {{time}}",
+    "approve": "패스키로 승인",
+    "decline": "거절",
+    "agent": "에이전트",
+    "request_again": "새 요청 복사",
+    "request_copied": "요청을 복사했습니다. 원래 대화에 붙여넣으세요.",
+    "request_copy_failed": "요청을 복사할 수 없습니다. 원래 대화에서 새 카드를 요청하세요."
   }
 }

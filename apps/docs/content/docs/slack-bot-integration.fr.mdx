@@ -126,7 +126,7 @@ Les deux jetons sont stockés chiffrés sur le serveur Multica. Les jetons sont 
 
 ## Première utilisation
 
-La première fois qu'un membre envoie un message direct au bot ou le @mentionne, il reçoit un lien d'association de compte. Dans les canaux et discussions de groupe, ce lien est envoyé en privé sous forme de message éphémère visible uniquement par l'expéditeur (si Slack refuse le message éphémère, le bot publie un avis sans lien invitant à lui écrire en message direct). Connectez-vous avec le compte Multica de cet espace de travail, puis revenez dans Slack et renvoyez le message.
+La première fois qu'un membre envoie un message direct au bot ou le @mentionne, il reçoit un lien d'association de compte. Dans les canaux et discussions de groupe, ce lien est envoyé en privé sous forme de message éphémère visible uniquement par l'expéditeur (si Slack refuse le message éphémère, le bot publie un avis sans lien invitant à lui écrire en message direct). Connectez-vous avec le compte Multica de cet espace de travail et confirmez l’association, puis revenez dans Slack et renvoyez le message.
 
 Le lien est à usage unique et expire au bout de 15 minutes. Une fois qu'il a expiré, écrivez de nouveau au bot pour en obtenir un nouveau. Plusieurs bots d'un même espace de travail Multica peuvent généralement réutiliser une association existante s'ils proviennent du même espace de travail Slack.
 
@@ -142,7 +142,7 @@ Ouvrez le bot depuis **Apps** dans la barre latérale de Slack et écrivez-lui d
 
 Exécutez d'abord `/invite @your-bot` pour ajouter le bot au canal, puis envoyez `@your-bot your request`. Chaque fil forme sa propre session ; pour les relances, continuez à @mentionner le bot dans le fil d'origine.
 
-Le bot ne répond qu'aux messages de canal qui le @mentionnent explicitement. Lorsqu'il s'exécute, il lit le contexte récent du fil dans les limites des portées que ses permissions autorisent.
+Le bot ne répond qu'aux messages de canal qui le @mentionnent explicitement. L’agent peut demander l’historique du canal ou du fil dans la limite des autorisations Slack du bot. L’historique contient les messages des membres actuels de l’espace de travail qui ont associé leur compte et les réponses du bot connecté.
 
 ### Envoyer des fichiers
 
@@ -164,7 +164,7 @@ Dans un canal ou un message direct, saisissez :
 /issue Safari reste sur la page de connexion après une connexion réussie
 ```
 
-Cette commande ne nécessite aucune @mention. Multica transmet la description à l'agent qui se trouve derrière le bot actuel ; celui-ci rédige le titre et le corps, puis crée la tâche. Slack affiche d'abord un accusé de réception visible par vous seul ; une fois la tâche créée, vous recevez une notification dans votre Boîte de réception Multica.
+Cette commande ne nécessite aucune @mention. Vous devez avoir l’autorisation d’exécuter l’agent associé au bot. Multica transmet la description à l'agent qui se trouve derrière le bot actuel ; celui-ci rédige le titre et le corps, puis crée la tâche. Slack affiche d'abord un accusé de réception visible par vous seul ; une fois la tâche créée, vous recevez une notification dans votre Boîte de réception Multica.
 
 ### Démarrer une nouvelle discussion avec `/new`
 

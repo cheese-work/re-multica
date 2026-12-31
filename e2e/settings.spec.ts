@@ -48,6 +48,20 @@ test.describe("Settings", () => {
     await page.keyboard.press("Escape");
   });
 
+  async function enableApps(page: Page) {
+    await page.route(
+      (url) => url.pathname === "/api/config",
+      async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({
+          response,
+          json: { ...body, feature_flags: { ...body.feature_flags, composio_mcp_apps: true } },
+        });
+      },
+    );
+  }
+
   // Connected apps are mocked at the network boundary so the flow runs without
   // a configured COMPOSIO_API_KEY or a live Composio project. A connect started
   // without a return path comes back as `/settings?tab=apps&connected=<slug>`
@@ -96,17 +110,7 @@ test.describe("Settings", () => {
         });
       },
     );
-    await page.route(
-      (url) => url.pathname === "/api/config",
-      async (route) => {
-        const response = await route.fetch();
-        const body = await response.json();
-        await route.fulfill({
-          response,
-          json: { ...body, feature_flags: { ...body.feature_flags, composio_mcp_apps: true } },
-        });
-      },
-    );
+    await enableApps(page);
     await page.route(
       (url) => url.pathname === "/api/integrations/composio/toolkits",
       (route) => route.fulfill({ json: [{ slug: "notion", name: "Notion", connectable: true }] }),
@@ -167,12 +171,63 @@ test.describe("Settings", () => {
     await expect(page).not.toHaveURL(/connected=notion/);
   });
 
+  test("Settings opens Apify and starts a team connection without Composio", async ({ page }) => {
+    await enableApps(page);
+    await page.route(
+      (url) => url.pathname === "/api/integrations/composio/toolkits",
+      (route) => route.fulfill({
+        status: 403,
+        json: { code: "composio_not_configured", error: "Composio is not configured" },
+      }),
+    );
+    await page.route(
+      (url) => url.pathname === "/api/apps",
+      (route) => route.fulfill({
+        json: { catalog_mode: "all", can_manage: true, team: [], personal: [], agent_apps: [] },
+      }),
+    );
+    await page.route(
+      (url) => url.pathname === "/api/apps/catalog",
+      (route) => route.fulfill({
+        json: { catalog_mode: "all", apps: [{ slug: "apify", name: "Apify", curated: true, recommended_scope: "team", team_only: true }] },
+      }),
+    );
+
+    const workspaceSlug = await loginAsDefault(page);
+    const apifyPath = `/${workspaceSlug}/apps/apify`;
+    const redirectPath = `${apifyPath}?oauth=started`;
+    await page.route(
+      (url) => url.pathname === "/api/apps/team/connect",
+      (route) => route.fulfill({ json: { redirect_url: redirectPath } }),
+    );
+
+    await page.goto(`/${workspaceSlug}/settings?tab=mcp`, { waitUntil: "domcontentloaded" });
+    const sidebar = page.getByRole("navigation", { name: "Settings", exact: true });
+    await expect(sidebar.getByRole("link", { name: "Skills", exact: true })).toBeVisible();
+    await sidebar.getByRole("link", { name: "Apps", exact: true }).click();
+    await page.getByRole("link", { name: /^Featured/ }).click();
+    await page.getByRole("link", { name: "Apify", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${apifyPath}$`), { timeout: 15000 });
+    await expect(page.getByRole("heading", { name: "Apify" })).toBeVisible();
+
+    const teamConnect = page.locator('[data-account-row="team:apify"]').getByRole("button", { name: "Connect" });
+    await expect(teamConnect).toBeVisible();
+    await expect(page.locator('[data-account-row="personal:apify"]')).toHaveCount(0);
+    await teamConnect.click();
+    const startConnection = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === "/api/apps/team/connect" && request.method() === "POST",
+    );
+    await page.getByRole("dialog", { name: "Connect Apify" }).getByRole("button", { name: "Continue" }).click();
+    expect((await startConnection).postDataJSON()).toMatchObject({ toolkit_slug: "apify" });
+    await expect(page).toHaveURL(new RegExp(`${apifyPath}\\?oauth=started$`));
+  });
+
   test("the retired Apps settings tab opens the Apps page", async ({ page }) => {
     await mockConnectedApps(page);
     const workspaceSlug = await loginAsDefault(page);
 
     await page.goto(`/${workspaceSlug}/settings?tab=apps`, { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(new RegExp(`/${workspaceSlug}/apps$`), { timeout: 10000 });
-    await expect(page.getByRole("tab", { name: /All apps/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^All apps/ })).toBeVisible();
   });
 });

@@ -74,10 +74,11 @@ describe("WecomBindPage", () => {
     expect(mockRedeemToken).not.toHaveBeenCalled();
   });
 
-  it("redeems immediately when the user is already logged in, then shows success", async () => {
+  it("redeems after confirmation, then shows success", async () => {
     mockAuthState.user = { id: "u1", email: "u@example.com" };
     mockRedeemToken.mockResolvedValue({ workspace_id: "ws1", installation_id: "inst1", wecom_user_id: "T_x" });
     renderPage("tok123");
+    fireEvent.click(screen.getByRole("button", { name: "Link WeCom account" }));
     await waitFor(() => expect(mockRedeemToken).toHaveBeenCalledWith("tok123"));
     await waitFor(() => expect(screen.getByText(/account linked/i)).toBeInTheDocument());
   });
@@ -112,6 +113,7 @@ describe("WecomBindPage", () => {
     mockAuthState.user = { id: "u1", email: "u@example.com" };
     mockRedeemToken.mockRejectedValue(new Error(msg));
     renderPage("tok123");
+    fireEvent.click(screen.getByRole("button", { name: "Link WeCom account" }));
     await waitFor(() => expect(screen.getByText(expected)).toBeInTheDocument());
   });
 });

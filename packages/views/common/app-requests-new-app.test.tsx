@@ -112,6 +112,14 @@ function renderChat() {
   );
 }
 
+it("lets the recipient decline a stale personal ask for a team-only app", async () => {
+  request = { ...request, toolkit_slug: "apify", team_only: true };
+  renderCard();
+
+  expect(await screen.findByRole("button", { name: "Decline" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /connect|add/i })).not.toBeInTheDocument();
+});
+
 describe("Chat app requests", () => {
   it("renders nothing when no request is pending", async () => {
     request = { ...request, issue_id: null, chat_session_id: "chat-1", status: "approved" };

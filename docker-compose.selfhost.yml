@@ -83,10 +83,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a strong random value — generate one with 'openssl rand -hex 32'}
       MULTICA_VERIFICATION_CODE_SECRET: ${MULTICA_VERIFICATION_CODE_SECRET:-}
       MULTICA_DATA_KEY_KMS_KEY_ID: ${MULTICA_DATA_KEY_KMS_KEY_ID:-}
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_CONTACT: ${WEB_PUSH_CONTACT:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
-      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-noreply@multica.ai}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
+      MULTICA_SUPPORT_EMAIL: ${MULTICA_SUPPORT_EMAIL:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-25}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
@@ -102,6 +105,7 @@ services:
       S3_REGION: ${S3_REGION:-us-west-2}
       AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL:-}
       S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-}
+      S3_PRESERVE_LOCAL_URLS: ${S3_PRESERVE_LOCAL_URLS:-false}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       ATTACHMENT_DOWNLOAD_MODE: ${ATTACHMENT_DOWNLOAD_MODE:-auto}
@@ -151,6 +155,9 @@ services:
       # its newlines survive into the container.
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_API_HEADROOM_FLOOR: ${GITHUB_API_HEADROOM_FLOOR:-}
+      MULTICA_APP_SCOPE_ORG: ${MULTICA_APP_SCOPE_ORG:-}
+      MULTICA_APP_SCOPE_SOURCE: ${MULTICA_APP_SCOPE_SOURCE:-}
       # Public URL the API is reachable at from the open internet, no
       # trailing slash. Used to mint absolute webhook URLs for autopilot
       # webhook triggers. Leave unset behind a same-origin reverse proxy
@@ -180,7 +187,9 @@ services:
       MULTICA_TRUSTED_PROXIES: ${MULTICA_TRUSTED_PROXIES:-}
       # Deprecated alias of MULTICA_TRUSTED_PROXIES, still honored.
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-}
-      # Hourly API request limits, leaky bucket (needs REDIS_URL). Empty or 0
+      # Optional Redis connection for REST rate limits. Defaults to REDIS_URL.
+      RATE_LIMIT_API_REDIS_URL: ${RATE_LIMIT_API_REDIS_URL:-}
+      # Hourly API request limits, leaky bucket (needs Redis). Empty or 0
       # = unlimited; see .env.example for what each one counts.
       RATE_LIMIT_API_PAT_PER_HOUR: ${RATE_LIMIT_API_PAT_PER_HOUR:-}
       RATE_LIMIT_API_PAT_UNIT_BYTES: ${RATE_LIMIT_API_PAT_UNIT_BYTES:-}
@@ -272,6 +281,12 @@ services:
       # (bot_token_encrypted), so this single deployment-wide key is all
       # the operator needs to set here.
       MULTICA_TELEGRAM_SECRET_KEY: ${MULTICA_TELEGRAM_SECRET_KEY:-}
+
+      # Discord bot integration. MULTICA_DISCORD_SECRET_KEY is the opt-in:
+      # unset = integration disabled. It decrypts the per-installation bot
+      # token stored in channel_installation.config, so this single
+      # deployment-wide key is all the operator needs to set here.
+      MULTICA_DISCORD_SECRET_KEY: ${MULTICA_DISCORD_SECRET_KEY:-}
       MULTICA_WEIXIN_SECRET_KEY: ${MULTICA_WEIXIN_SECRET_KEY:-}
       # Tool steps shown in the streamed reply: auto (default; details in
       # private chats, kind of work in groups), off, summary or detail.
@@ -282,6 +297,7 @@ services:
       # FF_ISSUE_DESCRIPTION_LIVE=true; the others are kill switches for
       # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
+      FF_AGENT_REVIEW_STATUS:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
       FF_COMPOSIO_MCP_APPS:
@@ -290,6 +306,9 @@ services:
       MULTICA_SUB2API_URL: ${MULTICA_SUB2API_URL:-}
       MULTICA_SUB2API_READ_KEY: ${MULTICA_SUB2API_READ_KEY:-}
       MULTICA_SUB2API_WORKSPACE_ID: ${MULTICA_SUB2API_WORKSPACE_ID:-}
+      MULTICA_FIREBASE_WORKSPACE_ID: ${MULTICA_FIREBASE_WORKSPACE_ID:-}
+      MULTICA_FIREBASE_ANDROID_APP_ID: ${MULTICA_FIREBASE_ANDROID_APP_ID:-}
+      MULTICA_FIREBASE_SERVICE_ACCOUNT_JSON: ${MULTICA_FIREBASE_SERVICE_ACCOUNT_JSON:-}
       # Encrypts authenticator secrets for two-step verification at rest.
       MULTICA_TWO_FACTOR_SECRET_KEY: ${MULTICA_TWO_FACTOR_SECRET_KEY:-}
       # Optional parent domain to bind passkeys to; defaults to the app host.

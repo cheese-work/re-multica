@@ -815,6 +815,84 @@ func TestNotification_AssigneeChanged(t *testing.T) {
 	}
 }
 
+func TestNotification_AgentHandoffsPreference(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+
+	const email = "notif-agent-handoffs@multica.ai"
+	subscriberID := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	setNotificationPref(t, subscriberID, "agent_handoffs", "muted")
+
+	const agentID = "00000000-0000-0000-0000-aaaaaaaaaaaa"
+	const targetID = "00000000-0000-0000-0000-bbbbbbbbbbbb"
+	for _, tc := range []struct {
+		name, actorType, actorID, assigneeType, assigneeID, want string
+	}{
+		{"agent to agent", "agent", agentID, "agent", targetID, ""},
+		{"agent to squad", "agent", agentID, "squad", targetID, ""},
+		{"agent to member", "agent", agentID, "member", testUserID, "assignee_changed"},
+		{"member to agent", "member", testUserID, "agent", targetID, "assignee_changed"},
+		{"assigned to you", "agent", agentID, "member", subscriberID, "issue_assigned"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueID := createTestIssue(t, testWorkspaceID, testUserID)
+			t.Cleanup(func() {
+				cleanupInboxForIssue(t, issueID)
+				cleanupTestIssue(t, issueID)
+			})
+			addTestSubscriber(t, issueID, "member", subscriberID, "manual")
+
+			bus.Publish(events.Event{
+				Type:        protocol.EventIssueUpdated,
+				WorkspaceID: testWorkspaceID,
+				ActorType:   tc.actorType,
+				ActorID:     tc.actorID,
+				Payload: map[string]any{
+					"issue": handler.IssueResponse{
+						ID: issueID, Title: "Test handoff", WorkspaceID: testWorkspaceID, Status: "todo",
+						AssigneeType: &tc.assigneeType, AssigneeID: &tc.assigneeID,
+					},
+					"assignee_changed": true,
+				},
+			})
+
+			var got string
+			for _, item := range inboxItemsForRecipient(t, queries, subscriberID) {
+				if util.UUIDToString(item.IssueID) == issueID {
+					if got != "" {
+						t.Fatalf("extra inbox row %q after %q", item.Type, got)
+					}
+					got = item.Type
+				}
+			}
+			if got != tc.want {
+				t.Errorf("inbox row type = %q, want %q", got, tc.want)
+			}
+
+			if tc.name == "agent to agent" {
+				bus.Publish(events.Event{
+					Type:        protocol.EventTaskFailed,
+					WorkspaceID: testWorkspaceID,
+					ActorType:   "system",
+					Payload: map[string]any{
+						"task_id":  "00000000-0000-0000-0000-cccccccccccc",
+						"agent_id": targetID,
+						"issue_id": issueID,
+						"status":   "failed",
+					},
+				})
+				for _, item := range inboxItemsForRecipient(t, queries, subscriberID) {
+					if item.Type == "task_failed" && util.UUIDToString(item.IssueID) == issueID {
+						return
+					}
+				}
+				t.Error("subscriber did not receive task_failed")
+			}
+		})
+	}
+}
+
 // TestNotification_TaskCompleted verifies that task:completed events do NOT
 // create inbox notifications (completion is visible from the status change).
 func TestNotification_TaskCompleted(t *testing.T) {

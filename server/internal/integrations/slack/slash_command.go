@@ -13,6 +13,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -51,6 +52,7 @@ const helpSlashCommand = "/help"
 const (
 	slashUsageText            = "Tell me what to file, e.g. `/issue the login button does nothing on Safari`."
 	slashQueuedText           = "✅ On it — I'm turning that into an issue. You'll get a Multica notification when it's ready."
+	slashInvokeDeniedText     = "You don't have permission to run this agent."
 	slashNotMemberText        = "You're not a member of this Multica workspace, so I can't file an issue for you."
 	slashAccessNotAllowedText = "This account is not allowed to access this Multica instance."
 	slashAccountDisabledText  = "This Multica account is disabled."
@@ -299,6 +301,9 @@ func (p *SlashCommandProcessor) process(ctx context.Context, cmd slack.SlashComm
 		pgtype.UUID{}, // no parent issue
 		nil,           // no attachments
 	); err != nil {
+		if errors.Is(err, service.ErrQuickCreateInvokeNotAllowed) {
+			return slashInvokeDeniedText
+		}
 		p.logger.WarnContext(ctx, "slack slash command: enqueue quick-create failed",
 			"app_id", cmd.APIAppID, "error", err)
 		return slashInternalErrorText

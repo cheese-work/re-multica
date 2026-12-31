@@ -118,9 +118,6 @@ type botCallbackRepliedContent struct {
 	DownloadCode string          `json:"downloadCode"`
 	FileName     string          `json:"fileName"`
 	Recognition  string          `json:"recognition"`
-	// Title and Summary describe a quoted merged chat history.
-	Title   string `json:"title"`
-	Summary string `json:"summary"`
 }
 
 func (content *botCallbackRepliedContent) UnmarshalJSON(data []byte) error {
@@ -131,8 +128,6 @@ func (content *botCallbackRepliedContent) UnmarshalJSON(data []byte) error {
 		DownloadCode string          `json:"downloadCode"`
 		FileName     string          `json:"fileName"`
 		Recognition  string          `json:"recognition"`
-		Title        json.RawMessage `json:"title"`
-		Summary      json.RawMessage `json:"summary"`
 	}
 	var wire wireContent
 	if err := json.Unmarshal(data, &wire); err != nil {
@@ -156,9 +151,6 @@ func (content *botCallbackRepliedContent) UnmarshalJSON(data []byte) error {
 	content.DownloadCode = wire.DownloadCode
 	content.FileName = wire.FileName
 	content.Recognition = wire.Recognition
-	content.Title, content.Summary = "", ""
-	_ = json.Unmarshal(wire.Title, &content.Title)
-	_ = json.Unmarshal(wire.Summary, &content.Summary)
 	return nil
 }
 
@@ -318,7 +310,6 @@ const (
 )
 
 const (
-	dingtalkNotProvided       = "[Message not provided by DingTalk]"
 	dingtalkCardNotProvided   = "[Card content not provided by DingTalk]"
 	dingtalkRecordUnavailable = "[Forwarded chat history unavailable]"
 	dingtalkTranscriptPrefix  = "Voice transcript: "
@@ -440,10 +431,8 @@ func inboundFromCallbackWithBotName(data *botCallbackData, appID, botName string
 
 	case "chatRecord":
 		msg.Type = channel.MsgTypeText
-		msg.Text, rawEvent.Media = renderDingTalkChatRecord(data.Content)
-		if len(rawEvent.Media) > 0 {
-			msg.Type = channel.MsgTypeImage
-		}
+		// The record does not carry verifiable authorship for its entries.
+		msg.Text = dingtalkRecordUnavailable
 
 	case "interactiveCard":
 		msg.Type = channel.MsgTypeText
@@ -607,7 +596,7 @@ func renderDingTalkQuotedMessage(replied *botCallbackRepliedMessage) (string, []
 	case "video":
 		quotedBody, media = renderDingTalkVideo(content.DownloadCode)
 	case "chatRecord":
-		quotedBody = renderDingTalkQuotedChatRecord(content)
+		return formatDingTalkQuote("", dingtalkRecordUnavailable, nil), nil
 	default:
 		quotedBody = "[quoted content unavailable]"
 	}

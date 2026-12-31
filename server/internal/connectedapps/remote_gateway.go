@@ -23,7 +23,11 @@ func (s *Service) ServeRemoteApp(w http.ResponseWriter, r *http.Request, slug st
 		http.NotFound(w, r)
 		return
 	}
-	s.serveRPC(w, r, func(ctx context.Context, rn *run, req rpcRequest) (rpcResponse, bool) {
+	var connectorSlug string
+	if app.connector != nil {
+		connectorSlug = app.Slug
+	}
+	s.serveRPC(w, r, connectorSlug, func(ctx context.Context, rn *run, req rpcRequest) (rpcResponse, bool) {
 		return s.dispatchRemote(ctx, rn, app, req)
 	})
 }
@@ -194,6 +198,8 @@ func (s *Service) remoteRun(ctx context.Context, rn *run, app RemoteApp, name st
 	if outcome.IsError {
 		call.outcome, call.err = "error", "the tool returned an error"
 		logExecutionFailure(ctx, call, "tool_unsuccessful")
+	} else if app.connector != nil {
+		s.recordConnectorRead(ctx, acct)
 	}
 	s.recordCall(ctx, call)
 	return result

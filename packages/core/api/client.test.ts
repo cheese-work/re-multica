@@ -43,6 +43,19 @@ describe("ApiClient agent avatar suggestion", () => {
   });
 });
 
+describe("ApiClient workspace Stop", () => {
+  it("keeps a valid status and ending runs, and falls back to unknown when runs are missing", async () => {
+    const status = { stopped: true, revision: 5, runs: [{ id: "run", title: "Build", agent: "Ada" }] };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.json({ stopped: true, revision: 5 })));
+    const client = new ApiClient("https://api.example.test");
+
+    expect(await client.getWorkspaceStop("workspace")).toEqual(status);
+    expect(await client.getWorkspaceStop("workspace")).toBeNull();
+  });
+});
+
 describe("ApiClient agent task snapshot", () => {
   const snapshot = (body: unknown) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
@@ -2698,6 +2711,18 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
   });
 
+  // The cached list is kept per workspace, so a refetch after a switch must
+  // still ask for the workspace the list belongs to.
+  it("binds the workflow list to the given workspace id", async () => {
+    const fetchMock = stubOk({ workflows: [] });
+    const { signal } = new AbortController();
+    await new ApiClient("https://api.example.test").listIssueWorkflows({ workspaceId: "ws-source", signal });
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit & { headers: Record<string, string> };
+    expect(init.headers["X-Workspace-ID"]).toBe("ws-source");
+    expect(init.headers["X-Workspace-Slug"]).toBe("");
+    expect(init.signal).toBe(signal);
+  });
+
   // A chat send that started in one workspace must land there even if the
   // user switches workspaces while the request is in flight.
   it("binds chat session creation and sends to the given workspace id", async () => {
@@ -3122,6 +3147,77 @@ describe("ApiClient refreshSkill response schema", () => {
   });
 });
 
+describe("ApiClient skill mutation receipts", () => {
+  const receipt = { id: "skill-1", revision: 2 };
+
+  it.each([
+    ["create", (client: ApiClient) => client.createSkill({ name: "fixture" }), "POST", "/api/skills"],
+    ["update", (client: ApiClient) => client.updateSkill("skill-1", { name: "fixture" }), "PUT", "/api/skills/skill-1"],
+    ["refresh", (client: ApiClient) => client.refreshSkill("skill-1"), "POST", "/api/skills/skill-1/refresh"],
+    ["restore", (client: ApiClient) => client.restoreSkillVersion("skill-1", 1), "POST", "/api/skills/skill-1/versions/1/restore"],
+  ] as const)("%s returns the receipt without another request", async (_name, mutate, method, path) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(receipt)));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(mutate(new ApiClient("https://api.example.test"))).resolves.toEqual(receipt);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      `https://api.example.test${path}`,
+      expect.objectContaining({ method }),
+    );
+  });
+});
+
+describe("ApiClient runtime-local skill import polling", () => {
+  it("opts in to receipts on both the import request and its poll", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      id: "request-1",
+      runtime_id: "runtime-1",
+      skill_key: "sample",
+      status: "pending",
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = new ApiClient("https://api.example.test");
+    await api.initiateImportLocalSkill("runtime-1", { skill_key: "sample" });
+    await api.getImportLocalSkillResult("runtime-1", "request-1");
+
+    const base = "https://api.example.test/api/runtimes/runtime-1/local-skills/import";
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${base}?supports_receipt=true`,
+      `${base}/request-1?supports_receipt=true`,
+    ]);
+  });
+
+  it("preserves a completed import receipt", async () => {
+    const skill = { id: "skill-1", revision: 2 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "request-1",
+      runtime_id: "runtime-1",
+      skill_key: "sample",
+      action: "overwrite",
+      status: "completed",
+      skill,
+    }))));
+    const api = new ApiClient("https://api.example.test");
+    await expect(api.getImportLocalSkillResult("runtime-1", "request-1")).resolves.toMatchObject({
+      status: "completed", action: "overwrite", skill,
+    });
+  });
+
+  it("does not treat a malformed receipt as a completed import", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "request-1",
+      runtime_id: "runtime-1",
+      skill_key: "sample",
+      status: "completed",
+      skill: { id: "skill-1", revision: "2" },
+    }))));
+    const api = new ApiClient("https://api.example.test");
+    await expect(api.getImportLocalSkillResult("runtime-1", "request-1")).resolves.toMatchObject({
+      status: "failed",
+      error: expect.any(String),
+    });
+  });
+});
+
 describe("ApiClient skill version response schemas", () => {
   function stubJSON(body: unknown) {
     const fetchMock = vi.fn().mockResolvedValue(
@@ -3324,6 +3420,16 @@ describe("ApiClient workspace MCP servers", () => {
 });
 
 describe("importSkillArchive", () => {
+  it("keeps the receipt for a successful import without skill details", async () => {
+    const receipt = { id: "imported", revision: 2 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ status: "updated", skill: receipt }), { status: 200 }),
+    ));
+    await expect(new ApiClient("https://api.example.test").importSkillArchive(
+      new File(["zip"], "fixture.skill"),
+    )).resolves.toEqual(receipt);
+  });
+
   it("pins archive upload and CSRF retry headers to the original workspace", async () => {
     setCurrentWorkspace("workspace-a", "ws-1");
     const fetchMock = vi.fn()
@@ -3337,7 +3443,7 @@ describe("importSkillArchive", () => {
       const result = await new ApiClient("https://api.example.test").importSkillArchive(
         new File(["zip"], "alpha.skill"), "fail", { workspaceSlug: "workspace-a" },
       );
-      expect(result.workspace_id).toBe("ws-1");
+      expect(result).toMatchObject({ workspace_id: "ws-1" });
       expect(fetchMock.mock.calls.map((call) => call[1].headers["X-Workspace-Slug"])).toEqual(["workspace-a", "workspace-a"]);
     } finally {
       setCurrentWorkspace(null, null);
@@ -4171,4 +4277,19 @@ describe("listRecentDesktopClients schema validation", () => {
       expect(await client.listRecentDesktopClients()).toEqual({ clients: [] });
     }
   });
+});
+
+it("keeps browser subscription secrets out of the request observer and fails closed on schema drift", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ active: "yes" })));
+  const onStart = vi.fn();
+  setApiRequestObserver({ onStart, onEnd: vi.fn() });
+  try {
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.browserPush({ action: "subscribe", user_id: "member",
+      subscription: { endpoint: "https://example.org/private" } }))
+      .resolves.toEqual({ public_key: "", active: false });
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ body: null }));
+  } finally {
+    setApiRequestObserver(null);
+  }
 });

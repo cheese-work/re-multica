@@ -83,7 +83,12 @@ export function useUpdateAgentApps(agentId: string) {
         overview: qc.getQueryData<AppsOverview>(overviewKey)?.agent_apps.filter((a) => a.agent_id === agentId),
         apps: qc.getQueryData<AgentApp[]>(appsKey),
       };
-      const next = body.apps.map((a) => ({ agent_id: agentId, ...a }));
+      const teamOnlySlugs = new Set(
+        [...(prev.apps ?? []), ...(prev.overview ?? [])].filter((app) => app.team_only).map((app) => app.toolkit_slug),
+      );
+      const next = body.apps.map((a) => ({
+        agent_id: agentId, ...a, ...(teamOnlySlugs.has(a.toolkit_slug) && { team_only: true }),
+      }));
       showInOverview(next);
       if (prev.apps) qc.setQueryData(appsKey, next);
       return prev;

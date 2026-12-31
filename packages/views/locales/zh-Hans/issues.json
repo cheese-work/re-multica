@@ -828,6 +828,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "变更内容",
+      "weak_point": "缺点",
+      "permission_need": "需要此权限的原因",
+      "permission_risk": "权限风险",
+      "without_permission": "无需此权限的做法",
       "holds_step": "仅此步骤等待：{{step}}",
       "multiple_hint": "可多选。",
       "other": "其他",
@@ -1220,6 +1225,13 @@
     "running_note": "进行中的运行可能需要几秒才能完全停止。",
     "keep": "保留运行",
     "confirm": "停止运行"
+  },
+  "cancel_with_runs": {
+    "title": "有运行尚未结束，仍要取消任务吗？",
+    "description_other": "有 {{count}} 次运行正在进行或排队。请选择如何处理。",
+    "go_back": "返回",
+    "keep": "保留运行",
+    "stop_other": "停止 {{count}} 次运行"
   },
   "batch": {
     "delete_restricted": "你可以删除自己或自己智能体创建的任务。工作区所有者和管理员可以删除任意任务。",
@@ -1944,6 +1956,8 @@
       "select_step": "选择一列，设置任务进入时交给谁。",
       "unsaved": "有未保存的修改",
       "not_found": "这个工作流已不存在。",
+      "back_to_list": "全部工作流",
+      "load_failed": "无法加载这个工作流。",
       "default_note": "\"默认\"是所有未选择工作流的项目，以及项目外视图使用的看板。",
       "new_badge": "新建",
       "columns": "列",

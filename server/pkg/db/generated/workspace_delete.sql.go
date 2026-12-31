@@ -19,6 +19,12 @@ batch AS MATERIALIZED (
 deleted_task_usage AS (
     DELETE FROM task_usage WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_model_run_leases AS (
+    DELETE FROM model_run_lease WHERE task_id IN (SELECT id FROM batch)
+),
+deleted_model_run_budgets AS (
+    DELETE FROM model_run_budget WHERE run_id IN (SELECT id FROM batch)
+),
 deleted_task_messages AS (
     DELETE FROM task_message WHERE task_id IN (SELECT id FROM batch)
 ),
@@ -116,6 +122,9 @@ deleted_notification_preferences AS (
 ),
 deleted_pins AS (
     DELETE FROM pinned_item WHERE pinned_item.workspace_id = $1
+),
+deleted_custom_roles AS (
+    DELETE FROM workspace_custom_role WHERE workspace_id = $1
 ),
 deleted_daemon_tokens AS (
     DELETE FROM daemon_token WHERE daemon_token.workspace_id = $1
@@ -246,6 +255,9 @@ func (q *Queries) DeleteWorkspaceChatMessages(ctx context.Context, workspaceID p
 }
 
 const deleteWorkspaceComments = `-- name: DeleteWorkspaceComments :exec
+WITH deleted_verifications AS (
+    DELETE FROM comment_code_verification WHERE comment_id IN (SELECT id FROM comment WHERE workspace_id = $1)
+)
 DELETE FROM comment WHERE comment.workspace_id = $1
 `
 
@@ -402,6 +414,9 @@ deleted_description_collab_state AS (
 ),
 deleted_description_revisions AS (
  DELETE FROM issue_description_revision WHERE workspace_id=$1
+),
+deleted_provider_refusals AS (
+    DELETE FROM issue_provider_refusal WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)
 ),
 deleted_issues AS (
     DELETE FROM issue WHERE issue.workspace_id = $1
@@ -927,8 +942,14 @@ func (q *Queries) DeleteWorkspacePullRequests(ctx context.Context, workspaceID p
 
 const deleteWorkspaceRuntimesAndProjects = `-- name: DeleteWorkspaceRuntimesAndProjects :exec
 WITH
+deleted_pilot_pins AS (
+    DELETE FROM pilot_runtime_pin p WHERE p.workspace_id = $1
+),
 deleted_runtimes AS (
     DELETE FROM agent_runtime WHERE agent_runtime.workspace_id = $1
+),
+deleted_enrollments AS (
+    DELETE FROM cli_enrollment WHERE workspace_id = $1
 ),
 deleted_runtime_rate_limits AS (
     DELETE FROM runtime_rate_limit WHERE runtime_rate_limit.workspace_id = $1

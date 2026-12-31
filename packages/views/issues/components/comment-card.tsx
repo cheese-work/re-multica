@@ -102,6 +102,7 @@ import { RunLabel } from "./run-label";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentOriginBadge } from "./comment-origin-badge";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
+import { SourceApprovalCards } from "../../common/source-approval-cards";
 import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
@@ -1368,6 +1369,7 @@ function CommentRowImpl({
               <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
+          {currentUserId && <SourceApprovalCards conversation="issue_id" conversationId={issueId} sourceId={entry.id} className={REPLY_BODY_INSET} />}
           <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", REPLY_BODY_INSET)} />
           <CommentReplyActions
             issueId={issueId}
@@ -2230,6 +2232,7 @@ function CommentCardImpl({
                     <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
+                {currentUserId && <SourceApprovalCards conversation="issue_id" conversationId={issueId} sourceId={entry.id} className={ROOT_BODY_INDENT} />}
                 <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
                 <CommentReplyActions
                   issueId={issueId}

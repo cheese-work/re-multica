@@ -180,7 +180,7 @@ func TestContextMediaMixedPostDeduplicatesRepeatedSpans(t *testing.T) {
 			parent := LarkMessage{MessageID: "parent", MessageType: "post", CreateTime: "1000", Content: `{"` + paragraphs + `":[[{"tag":"text","text":"before"},{"tag":"file","file_key":"document","file_name":"notes.txt","mime_type":"text/plain"},{"tag":"text","text":"between"},{"tag":"media","file_key":"video","file_name":"clip.mp4"},{"tag":"img","image_key":"image"},{"tag":"file","file_key":"document"},{"tag":"file","file_key":"folder","is_folder":true}]],"files":[{"file_key":"document","file_name":"notes.txt"},{"file_key":"extra","file_name":"extra.pdf"},{"file_key":"ignored_folder","is_folder":true}]}`}
 			fake.byChat["group"] = []LarkMessage{parent}
 			fake.byID["parent"] = []LarkMessage{parent}
-			out := enrich(t, fake, InboundMessage{MessageID: "trigger", MessageType: "text", Body: "inspect", ParentID: "parent", ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true, CreateTime: "2000"}, InboundEnricherConfig{RecentContextSize: 5})
+			out := enrich(t, fake, InboundMessage{MessageID: "trigger", MessageType: "text", Body: "inspect", ParentID: "parent", ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true, CreateTime: "2000"}, groupCfg())
 			if len(out.ContextMedia) != 4 {
 				t.Fatalf("mixed post resources: %+v", out.ContextMedia)
 			}
@@ -234,7 +234,7 @@ func TestContextMediaResourceOwnership(t *testing.T) {
 		return LarkMessage{MessageID: id, MessageType: "file", CreateTime: "1000", Content: `{"file_key":"same_key"}`}
 	}
 	fake.byID["first"] = []LarkMessage{file("first")}
-	out := enrich(t, fake, InboundMessage{MessageID: "trigger", ParentID: "first", MessageType: "file", Content: `{"file_key":"same_key"}`, Body: "inspect", ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true, CreateTime: "2000"}, InboundEnricherConfig{RecentContextSize: 5})
+	out := enrich(t, fake, InboundMessage{MessageID: "trigger", ParentID: "first", MessageType: "file", Content: `{"file_key":"same_key"}`, Body: "inspect", ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true, CreateTime: "2000"}, groupCfg())
 	if len(out.ContextMedia) != 1 {
 		t.Fatalf("same key from different owners collapsed: %+v", out.ContextMedia)
 	}
@@ -271,7 +271,7 @@ func TestContextMediaOriginalTextCollision(t *testing.T) {
 					Content: `{"image_key":"image","file_key":"file","file_name":"source.bin"}`, CreateTime: "1500"}
 				in := InboundMessage{MessageID: "trigger", MessageType: "text", Body: "inspect " + literal, CommandBody: "inspect " + literal,
 					ChatID: "group", ChatType: ChatTypeGroup, AddressedToBot: true, CreateTime: "2000"}
-				cfg := InboundEnricherConfig{RecentContextSize: 5}
+				cfg := groupCfg()
 				if source == "forward" {
 					cfg.RecentContextSize = 0
 					in.MessageID, in.MessageType = "forward", "merge_forward"

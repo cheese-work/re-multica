@@ -828,6 +828,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "変更内容",
+      "weak_point": "弱点",
+      "permission_need": "権限が必要な理由",
+      "permission_risk": "権限に伴うリスク",
+      "without_permission": "権限なしで進める方法",
       "holds_step": "このステップだけが待機します: {{step}}",
       "multiple_hint": "複数選択できます。",
       "other": "その他",
@@ -1220,6 +1225,13 @@
     "running_note": " 実行中の処理が完全に停止するまで数秒かかる場合があります。",
     "keep": "実行を続ける",
     "confirm": "実行を停止"
+  },
+  "cancel_with_runs": {
+    "title": "実行中のままタスクをキャンセルしますか？",
+    "description_other": "実行中または待機中の処理が {{count}} 件あります。どうしますか？",
+    "go_back": "戻る",
+    "keep": "実行を続ける",
+    "stop_other": "{{count}} 件の実行を停止"
   },
   "batch": {
     "delete_restricted": "自分または所有するエージェントが作成したタスクを削除できます。ワークスペースの owner と admin はすべてのタスクを削除できます。",
@@ -1944,6 +1956,8 @@
       "select_step": "列を選択して、課題の引き継ぎ先を設定します。",
       "unsaved": "未保存の変更があります",
       "not_found": "このワークフローはもう存在しません。",
+      "back_to_list": "すべてのワークフロー",
+      "load_failed": "このワークフローを読み込めませんでした。",
       "default_note": "Default は、ワークフローを選んでいないプロジェクトと、プロジェクト外のビューで使うボードです。",
       "new_badge": "新規",
       "columns": "列",

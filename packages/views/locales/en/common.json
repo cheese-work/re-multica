@@ -58,6 +58,10 @@
     "hours_ago": "{{count}}h ago",
     "days_ago": "{{count}}d ago"
   },
+  "channel_bind": {
+    "confirm_button": "Link {{platform}} account",
+    "confirm_description": "This {{platform}} account will be able to run agents on your behalf in Multica. Continue only if you requested this link from the bot."
+  },
   "lark_bind": {
     "page_title": "Link your Feishu / Lark account",
     "redeeming": "Linking your account...",
@@ -103,6 +107,21 @@
     "error_not_member": "You're signed in to a Multica account that isn't a member of this workspace.",
     "error_unknown": "Something went wrong. Try again, and if the problem persists, contact the workspace admin."
   },
+    "discord_bind": {
+      "page_title": "Link your Discord account",
+      "redeeming": "Linking your account...",
+      "needs_auth_description": "Sign in to connect your Discord account to your Multica account.",
+      "sign_in": "Sign in",
+      "done_title": "Account linked",
+      "done_description": "Your next message to the bot in Discord will go straight to the agent. You can close this tab.",
+      "error_title": "Couldn't complete the link",
+      "error_admin_hint": "If this keeps happening, message the bot again in Discord to get a fresh link.",
+      "error_missing_token": "The link is missing its token. Message the bot again in Discord to get a new one.",
+      "error_expired": "This link is invalid or expired (links are valid for 15 minutes). Message the bot again to get a new one.",
+      "error_already_bound": "This Discord account is already linked to another Multica account. Unlink it from that account first before linking it here.",
+      "error_not_member": "You're signed in to a Multica account that isn't a member of this workspace.",
+      "error_unknown": "Something went wrong. Try again, and if the problem persists, contact the workspace admin."
+    },
   "telegram_bind": {
     "page_title": "Link your Telegram account",
     "redeeming": "Linking your account...",
@@ -160,5 +179,31 @@
     "disable_auto_open": "Don't open automatically",
     "try_again": "Try again",
     "close": "Close"
+  },
+  "config_approval": {
+    "update_profile": "Update {{agent}}’s profile",
+    "before": "Before",
+    "after": "After",
+    "description": "Description",
+    "no_description": "No description",
+    "conversation_starters": "Conversation starters",
+    "no_starters": "No conversation starters",
+    "show_prompt": "Show full prompt",
+    "unavailable": "This configuration request is unavailable.",
+    "verified": "Applied and verified",
+    "declined": "Declined",
+    "prompt": "Complete the passkey prompt.",
+    "applying": "Applying the approved change...",
+    "stale": "This request is out of date. Ask for a new request.",
+    "failed": "The change could not be completed. Try again or ask for a new request.",
+    "setup": "In a browser that supports passkeys, check",
+    "settings": "Profile → Two-step verification",
+    "expires": "Expires {{time}}",
+    "approve": "Approve with passkey",
+    "decline": "Decline",
+    "agent": "the agent",
+    "request_again": "Copy a new request",
+    "request_copied": "Request copied. Paste it into the original conversation.",
+    "request_copy_failed": "Could not copy the request. Ask for a new card in the original conversation."
   }
 }

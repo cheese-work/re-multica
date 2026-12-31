@@ -17,7 +17,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Only the REST endpoints covered by the App's existing permissions are served.
+// Only the endpoints covered by the App's existing permissions are served.
 // Fork PRs deliberately have a head repository outside the installation.
 func snapshotServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
@@ -36,7 +36,8 @@ func snapshotServerWithPermissions(t *testing.T, permissions map[string]string, 
 			})
 			return
 		}
-		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer ghs_secret" {
+		if (r.Method != http.MethodGet && !(r.Method == http.MethodPost && r.URL.Path == "/graphql")) ||
+			r.Header.Get("Authorization") != "Bearer ghs_secret" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -108,6 +109,61 @@ func TestFetchPRSnapshotRESTPagination(t *testing.T) {
 	}
 	if last := snap.Contexts[202]; last.Status != "in_progress" || !last.IsStatusContext {
 		t.Fatalf("legacy pending status = %+v", last)
+	}
+}
+
+func TestFetchPRSnapshotReviewDecisionForMatchingHead(t *testing.T) {
+	for _, head := range []string{"sha1", "sha2"} {
+		t.Run(head, func(t *testing.T) {
+			reset := time.Now().Add(time.Hour)
+			srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/o/r/pulls/5":
+					w.Header().Set("X-RateLimit-Remaining", "900")
+					w.Header().Set("X-RateLimit-Reset", fmt.Sprint(reset.Unix()))
+					fmt.Fprint(w, `{"head":{"sha":"sha1"},"mergeable":true,"mergeable_state":"clean","state":"open"}`)
+				case "/repos/o/r/commits/sha1/check-runs":
+					fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
+				case "/repos/o/r/commits/sha1/status":
+					fmt.Fprint(w, `{"total_count":0,"statuses":[]}`)
+				case "/graphql":
+					w.Header().Set("X-RateLimit-Remaining", "50")
+					w.Header().Set("X-RateLimit-Reset", fmt.Sprint(reset.Unix()))
+					if r.Method != http.MethodPost {
+						t.Errorf("GraphQL method = %s", r.Method)
+					}
+					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"headRefOid":%q,"reviewDecision":"CHANGES_REQUESTED"}}}}`, head)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			defer srv.Close()
+			client := newTestClient(t, srv.URL)
+			got, err := FetchPRSnapshot(t.Context(), client, 1, "o", "r", 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if remaining := client.rates[1].remaining; remaining != 900 {
+				t.Errorf("core quota remaining = %d, want 900", remaining)
+			}
+			wantCalls := map[string]int64{"GET pulls": 2, "GET check-runs": 1, "GET commits": 1, "POST graphql": 1}
+			for class, want := range wantCalls {
+				if row := client.callers[1][class]; row.Network != want {
+					t.Errorf("caller %s = %+v, want %d network exchanges", class, row, want)
+				}
+			}
+			if len(client.callers[1]) != len(wantCalls) {
+				t.Errorf("caller counters = %+v, want %v", client.callers[1], wantCalls)
+			}
+			if head == "sha1" {
+				if got.ReviewDecision == nil || *got.ReviewDecision != "CHANGES_REQUESTED" {
+					t.Errorf("review decision = %v, want CHANGES_REQUESTED", got.ReviewDecision)
+				}
+			} else if got.ReviewDecision != nil {
+				t.Errorf("review decision = %q, want unavailable for a different head", *got.ReviewDecision)
+			}
+		})
 	}
 }
 
@@ -488,6 +544,8 @@ func TestRESTSnapshotRefreshHealsMissedMergeWebhook(t *testing.T) {
 			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1,"head_sha":"sha1","name":"ci","status":"completed","conclusion":"success"}]}`))
 		case "/repos/o/" + repo + "/commits/sha1/status":
 			_, _ = w.Write([]byte(`{"total_count":0,"statuses":[]}`))
+		case "/graphql":
+			fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"headRefOid":"sha1","reviewDecision":null}}}}`)
 		default:
 			t.Errorf("unexpected request: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -518,9 +576,9 @@ func TestRESTSnapshotRefreshHealsMissedMergeWebhook(t *testing.T) {
 	if got.ChecksRollupState.String != "SUCCESS" {
 		t.Fatalf("checks rollup = %q, want SUCCESS", got.ChecksRollupState.String)
 	}
-	// PR, check runs, statuses, PR again: nothing beyond the snapshot.
-	if n := requests.Load(); n != 4 {
-		t.Fatalf("API requests = %d, want 4", n)
+	// PR, check runs, statuses, PR again, review decision.
+	if n := requests.Load(); n != 5 {
+		t.Fatalf("API requests = %d, want 5", n)
 	}
 	// The merge is acted on once (issue auto-complete), and a merged PR's
 	// unknown mergeability is not chased.
@@ -667,10 +725,12 @@ func TestApplySnapshotReconcilesLifecycleBehindWebhookGuards(t *testing.T) {
 // ready: a stored draft must stay draft with its pr_updated_at untouched. Only
 // an explicit draft=false marks it ready.
 func TestRESTSnapshotRefreshKeepsDraftOnIncompleteResponse(t *testing.T) {
-	for _, tc := range []struct{ name, draft, want string }{
-		{name: "draft missing", draft: ``, want: "draft"},
-		{name: "draft null", draft: `,"draft":null`, want: "draft"},
-		{name: "draft false", draft: `,"draft":false`, want: "open"},
+	for _, tc := range []struct {
+		name, draft, want, graphql, wantDecision string
+	}{
+		{name: "draft missing", want: "draft", graphql: `{"data":{"repository":{"pullRequest":{"headRefOid":"sha1","reviewDecision":"APPROVED"}}}}`, wantDecision: "APPROVED"},
+		{name: "draft null", draft: `,"draft":null`, want: "draft", graphql: `{"errors":[{"message":"unavailable"}]}`, wantDecision: "CHANGES_REQUESTED"},
+		{name: "draft false", draft: `,"draft":false`, want: "open", graphql: `{"data":{"repository":{"pullRequest":{"headRefOid":"sha1","reviewDecision":null}}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := testDBPool(t)
@@ -682,7 +742,7 @@ func TestRESTSnapshotRefreshKeepsDraftOnIncompleteResponse(t *testing.T) {
 				_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
 				_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
 			})
-			if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET state='draft' WHERE id=$1`, pr.ID); err != nil {
+			if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET state='draft', snapshot_head_sha=head_sha, review_decision='CHANGES_REQUESTED' WHERE id=$1`, pr.ID); err != nil {
 				t.Fatal(err)
 			}
 			updated := pr.PrUpdatedAt.Time.Add(time.Hour)
@@ -695,6 +755,8 @@ func TestRESTSnapshotRefreshKeepsDraftOnIncompleteResponse(t *testing.T) {
 					_, _ = w.Write([]byte(`{"total_count":0,"check_runs":[]}`))
 				case "/repos/o/" + repo + "/commits/sha1/status":
 					_, _ = w.Write([]byte(`{"total_count":0,"statuses":[]}`))
+				case "/graphql":
+					fmt.Fprint(w, tc.graphql)
 				default:
 					t.Errorf("unexpected request: %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -717,6 +779,9 @@ func TestRESTSnapshotRefreshKeepsDraftOnIncompleteResponse(t *testing.T) {
 			if got.State != tc.want || !got.PrUpdatedAt.Time.Equal(wantUpdated) || !got.SnapshotFetchedAt.Valid {
 				t.Fatalf("state=%q pr_updated_at=%v fetched=%v, want %q at %v with a stored snapshot",
 					got.State, got.PrUpdatedAt.Time, got.SnapshotFetchedAt.Valid, tc.want, wantUpdated)
+			}
+			if want := textOrNull(tc.wantDecision); got.ReviewDecision != want {
+				t.Fatalf("review decision = %v, want %v", got.ReviewDecision, want)
 			}
 		})
 	}

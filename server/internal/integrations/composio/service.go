@@ -155,7 +155,15 @@ type Service struct {
 	tools           toolCache
 	// teamConnectGate decides whether a completed team handshake may write
 	// its account; see SetTeamConnectGate.
-	teamConnectGate TeamConnectGate
+	teamConnectGate     TeamConnectGate
+	personalConnectGate PersonalConnectGate
+}
+
+// PersonalConnectGate checks the role of the person who authorized an account.
+type PersonalConnectGate func(ctx context.Context, userID, workspaceID pgtype.UUID) error
+
+func (s *Service) SetPersonalConnectGate(gate PersonalConnectGate) {
+	s.personalConnectGate = gate
 }
 
 // NewService validates its inputs and returns a ready Service. It errors when a
@@ -432,6 +440,11 @@ func (s *Service) CompleteCallback(ctx context.Context, state, status, connected
 			return result, fmt.Errorf("composio: state has invalid workspace id: %w", err)
 		}
 	}
+	if s.personalConnectGate != nil {
+		if err := s.personalConnectGate(ctx, userID, workspaceID); err != nil {
+			return result, err
+		}
+	}
 	if _, err := s.store.UpsertUserComposioConnection(ctx, db.UpsertUserComposioConnectionParams{
 		UserID:             userID,
 		WorkspaceID:        workspaceID,
@@ -607,6 +620,14 @@ func RedirectURL(frontendURL string, result CallbackResult, success bool, reason
 		q, err := url.ParseQuery(rawQuery)
 		if err != nil {
 			q = url.Values{}
+		}
+		// A retry can start before the page has removed the previous result.
+		for _, key := range []string{"app_connected", "app_connect_error", "app_connect_error_reason", "connected"} {
+			q.Del(key)
+		}
+		if q.Get("error") == "composio_connect_failed" {
+			q.Del("error")
+			q.Del("reason")
 		}
 		if success {
 			q.Set("app_connected", result.ToolkitSlug)

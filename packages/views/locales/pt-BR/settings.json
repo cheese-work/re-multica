@@ -1,4 +1,32 @@
 {
+  "model_connections": {
+    "key_saved": "Há uma chave salva.",
+    "key_replacement": "Substituir a chave interrompe o acesso ao modelo para as tarefas em andamento.",
+    "save_before_test": "Salve as alterações para testar.",
+    "saved": "Conexão salva.",
+    "runtime_changed_off": "Ambiente salvo. O Multica ficará desativado até que você reative a conexão.",
+    "disable_impact": "As tarefas em andamento perderão o acesso à conexão de modelos do Multica.",
+    "keep_enabled": "Manter ativa",
+    "confirm_disable": "Confirmar desativação",
+    "title": "Conexões de modelos",
+    "loading": "Carregando a conexão do modelo...",
+    "load_failed": "Não foi possível carregar as configurações da conexão do modelo.",
+    "enabled": "O Multica é a fonte padrão no ambiente de execução do Claude selecionado.",
+    "disabled": "O Claude usa as credenciais do ambiente de execução.",
+    "unavailable": "As conexões de modelos não estão disponíveis neste servidor.",
+    "runtime": "Ambiente do Claude",
+    "choose_runtime": "Escolha um ambiente registrado",
+    "key": "Chave do Sub2API",
+    "save": "Salvar",
+    "enable": "Usar como padrão",
+    "test": "Testar",
+    "disable": "Desativar",
+    "save_failed": "Não foi possível salvar. Verifique a chave e o registro do ambiente.",
+    "testing": "Testando a chave salva...",
+    "test_failed": "Não foi possível acessar o modelo do Claude configurado.",
+    "test_passed": "A conexão tem acesso ao modelo do Claude configurado.",
+    "run_source": "Fonte do modelo: Multica"
+  },
   "issue_statuses": {
     "title": "Status de tarefas",
     "loading": "Carregando status...",
@@ -180,7 +208,7 @@
       "title": "Ao responder a um agente em execução",
       "steer": "Adicionar à execução atual",
       "after_run": "Iniciar após esta execução",
-      "hint": "Define apenas o padrão. Você ainda pode alterar isso em qualquer mensagem antes de enviar."
+      "hint": "Você pode mudar essa opção para cada mensagem antes do envio."
     },
     "comment_images": {
       "title": "Imagens nos comentários",
@@ -826,6 +854,7 @@
       "secret_set": "Salvo — digite um novo valor para substituir"
     },
     "scopes": {
+      "metrics_read": "Ler métricas nomeadas do espaço de trabalho disponíveis para o usuário",
       "docs_read": "Ler Docs do espaço de trabalho",
       "private_doc_read": "Ler o Doc privado {{id}}",
       "private_project_read": "Ler tarefas do projeto privado {{id}}",
@@ -992,7 +1021,7 @@
     "click_avatar_hint": "Clique para enviar um avatar",
     "name_label": "Nome",
     "profile_description_label": "Sobre você",
-    "profile_description_hint": "Incluído em todas as execuções realizadas em seu nome.",
+    "profile_description_hint": "Compartilhado automaticamente com os agentes com quem você trabalha.",
     "profile_description_placeholder": "ex.: Engenheiro backend (Go + Postgres). Prefiro PRs concisos e testes junto com a alteração.",
     "profile_description_too_long": "O campo Sobre você está muito longo (máximo de {{max}} caracteres; atualmente {{count}}).",
     "save": "Atualizar perfil",
@@ -1015,10 +1044,11 @@
         "blocker": {
           "sole_owner": "Você é o único proprietário de {{workspace}}, que tem outros membros. Torne outro membro proprietário ou exclua o espaço de trabalho.",
           "billing_payer": "Você paga a assinatura de {{workspace}}, que ainda é renovada. Cancele-a primeiro.",
-          "billing_payer_unavailable": "Você paga a assinatura de um espaço de trabalho que não consegue mais abrir. Envie o ID dele para support@multica.ai para cancelar a assinatura.",
+          "workspace_owner": "o proprietário do seu espaço de trabalho",
+          "billing_payer_unavailable": "Você paga a assinatura de um espaço de trabalho que não consegue mais abrir. Entre em contato com {{contact}} e informe o ID do espaço de trabalho para cancelar a assinatura.",
           "workspace_id": "ID do espaço de trabalho",
           "subscription_active": "{{workspace}} seria excluído com sua conta, mas a assinatura dele ainda é renovada. Cancele a assinatura primeiro.",
-          "billing_check_failed": "Não foi possível verificar se alguma das suas assinaturas de espaço de trabalho ainda é renovada, e sua conta não pode ser excluída enquanto alguma for. Cancele as que ainda são renovadas em Configurações → Faturamento do espaço de trabalho (as que já têm o cancelamento agendado podem ficar como estão) e verifique novamente. Se a verificação continuar falhando, envie um e-mail para support@multica.ai.",
+          "billing_check_failed": "Não foi possível verificar se alguma das suas assinaturas de espaço de trabalho ainda é renovada, e sua conta não pode ser excluída enquanto alguma for. Cancele as que ainda são renovadas em Configurações → Faturamento do espaço de trabalho (as que já têm o cancelamento agendado podem ficar como estão) e verifique novamente. Se a verificação continuar falhando, entre em contato com {{contact}}.",
           "check_again": "Verificar novamente",
           "unknown": "Algo está impedindo a exclusão. Tente novamente mais tarde.",
           "open_members": "Membros",
@@ -1110,6 +1140,7 @@
         "prompt": "Siga as etapas do navegador para criar a chave de acesso.",
         "saving": "Salvando sua chave de acesso...",
         "dismissed": "A chave de acesso não foi criada. Tente novamente quando quiser.",
+        "address_not_configured": "As chaves de acesso não estão configuradas para este endereço ({{host}}).",
         "create_failed": "Não foi possível criar uma chave de acesso neste dispositivo.",
         "try_again": "Tentar novamente",
         "exists": "Esta chave de acesso já está na sua conta.",
@@ -1186,7 +1217,7 @@
   },
   "notifications": {
     "title": "Caixa de entrada",
-    "description": "Escolha quais eventos chegam à Caixa de entrada na barra lateral Trabalho. Um evento desativado não cria notificação, e reativá-lo não recupera o que você perdeu.",
+    "description": "Escolha quais eventos chegam à sua Caixa de entrada.",
     "categories": {
       "direct": "Sobre você",
       "issues": "Tarefas que você acompanha",
@@ -1268,6 +1299,10 @@
         "label": "Novas tarefas",
         "description": "Quando uma tarefa é criada em um projeto que você acompanha"
       },
+      "agent_handoffs": {
+        "label": "Repasses entre agentes",
+        "description": "Quando um agente atribui uma tarefa a outro agente ou a uma equipe"
+      },
       "agent_activity": {
         "label": "Atividade de agentes",
         "description": "Quando uma execução de agente falha, ou uma ação de aplicativo solicitada por um agente é bloqueada ou expira"
@@ -1282,17 +1317,25 @@
     },
     "browser": {
       "label": "Notificações do navegador",
-      "hint": "Permita que este navegador exiba banners para notificações da Caixa de entrada e respostas de chat.",
       "enable": "Ativar",
-      "granted": "Este navegador pode exibir banners de notificação.",
       "denied": "Bloqueado pelo seu navegador. Ative as notificações para este site nas configurações do navegador.",
-      "enabled_badge": "Ativado"
+      "insecure": "Abra este site por HTTPS para ativar as notificações.",
+      "install": "No menu de compartilhamento, escolha \"Adicionar à Tela de Início\" e abra o Multica por lá para ativar as notificações.",
+      "unsupported": "Tente outro navegador que aceite notificações.",
+      "permission": "Receba alertas enquanto a página estiver conectada.",
+      "online": "Só com a página conectada. Este site ou navegador não oferece notificações push.",
+      "available": "Receba alertas mesmo com a página fechada.",
+      "active": "Push ativado. Você pode fechar a página.",
+      "failed": "Não foi possível atualizar os ajustes. Verifique a conexão e tente novamente.",
+      "start": "Ativar push",
+      "stop": "Desativar push",
+      "retry": "Tentar de novo"
     }
   },
   "tokens": {
     "title": "Tokens de API",
     "description": "Os tokens de acesso pessoal permitem que a CLI e integrações externas se autentiquem na sua conta. Use um via multica login --token ou como token Bearer ao chamar a API.",
-    "security_note": "Um token concede acesso total à sua conta — trate-o como uma senha.",
+    "security_note": "Proteja os tokens de API como senhas.",
     "empty": "Nenhum token de API ainda.",
     "load_failed": "Não foi possível carregar seus tokens de API. Recarregue a página para tentar novamente.",
     "name_placeholder": "Nome do token (ex.: Minha CLI)",
@@ -1332,7 +1375,28 @@
       "done": "Concluído"
     },
     "purpose": "Autenticar a CLI e a API.",
-    "usage_help": "Uso"
+    "usage_help": "Uso",
+    "workspace_limit": {
+      "count_one": "{{count}} token sem limite de espaço de trabalho",
+      "count_other": "{{count}} tokens sem limite de espaço de trabalho",
+      "unlimited": "Sem limite de espaço de trabalho",
+      "single_workspace": "Limitado a um espaço de trabalho",
+      "limit": "Limitar",
+      "limit_named": "Limitar {{name}}",
+      "limit_all": "Limitar todos",
+      "undo": "Desfazer limite",
+      "undo_named": "Desfazer limite de {{name}}",
+      "undo_all": "Desfazer todos os limites",
+      "limit_title": "Limitar o acesso dos tokens?",
+      "undo_title": "Desfazer os limites de espaço de trabalho?",
+      "confirm_limit_one": "{{count}} token funcionará apenas em {{workspace}}.",
+      "confirm_limit_other": "{{count}} tokens funcionarão apenas em {{workspace}}.",
+      "confirm_undo_one": "{{count}} token limitado a {{workspace}} voltará a acessar todos os seus espaços de trabalho.",
+      "confirm_undo_other": "{{count}} tokens limitados a {{workspace}} voltarão a acessar todos os seus espaços de trabalho.",
+      "limited": "Acesso dos tokens limitado",
+      "undone": "Limites de espaço de trabalho removidos",
+      "failed": "Não foi possível atualizar o acesso dos tokens"
+    }
   },
   "workspace": {
     "section_general": "Detalhes do espaço de trabalho",
@@ -1342,12 +1406,12 @@
     "toast_logo_failed": "Falha ao enviar o logo do espaço de trabalho",
     "name_label": "Nome",
     "description_label": "Descrição",
-    "description_placeholder": "Qual é o foco deste espaço de trabalho?",
+    "description_placeholder": "Para que serve este espaço de trabalho",
     "context_label": "Contexto dos agentes",
     "context_placeholder": "Informações de contexto para agentes de IA que trabalham neste espaço de trabalho",
     "slug_label": "Slug",
     "issue_prefix_label": "Prefixo de tarefa",
-    "issue_prefix_hint": "Usado em números de tarefa como {{example}}.",
+    "issue_prefix_hint": "Ex.: {{example}}",
     "save": "Salvar",
     "saving": "Salvando...",
     "toast_save_failed": "Falha ao salvar as configurações do espaço de trabalho",
@@ -1369,8 +1433,8 @@
     "toast_delete_subscription_active": "Cancele a assinatura deste espaço de trabalho em Faturamento antes de excluí-lo",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Sair do espaço de trabalho",
-    "context_hint": "Fornecido a todos os agentes deste espaço de trabalho em cada execução.",
-    "slug_hint": "Parte de todas as URLs do espaço de trabalho. Não pode ser alterado.",
+    "context_hint": "Compartilhado automaticamente com todos os agentes deste espaço de trabalho.",
+    "slug_hint": "Usado nas URLs do espaço de trabalho e nos comandos da CLI.",
     "copy_slug": "Copiar slug",
     "copy_failed": "Não foi possível copiar para a área de transferência",
     "change_prefix": "Alterar prefixo...",
@@ -1404,7 +1468,7 @@
     "disconnect_confirm_description": "Desconectar {{login}} deste espaço de trabalho? As atualizações desta conta serão interrompidas. Registros e vínculos de PR existentes são mantidos; outras conexões não são afetadas.",
     "disconnect_confirm_cancel": "Cancelar",
     "disconnect_confirm_action": "Desconectar",
-    "not_configured": "A integração com o GitHub não está configurada para esta implantação. Os operadores devem definir",
+    "not_configured": "A integração com o GitHub não está configurada nesta implantação.",
     "not_configured_and": "e",
     "contact_admin_to_connect": "O GitHub não está conectado a este espaço de trabalho. Peça a um administrador ou proprietário para configurar o GitHub App.",
     "connected_by": "Conectado por {{name}}",
@@ -1659,6 +1723,11 @@
     "scan_error_rate_limited": "Muitas tentativas. Aguarde alguns minutos e tente novamente.",
     "byo_failed_toast": "Não foi possível conectar o bot do WeCom"
   },
+    "discord": {
+      "page_description": "Converse com agentes no Discord ou use /issue para criar uma tarefa.",
+      "section_title": "Discord",
+      "bot_token_label": "Token do bot"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Converse com agentes no Telegram ou use /issue para criar uma tarefa.",
@@ -1955,22 +2024,29 @@
     "change_role": "Alterar função",
     "remove_action": "Remover do espaço de trabalho",
     "cannot_demote_last_owner_title": "Promova outro membro a proprietário primeiro — um espaço de trabalho precisa manter pelo menos um proprietário.",
+    "role_facts": {
+      "open_any": "Pode abrir os segredos de qualquer agente",
+      "open_own": "Só pode abrir os segredos dos próprios agentes",
+      "open_none": "Não pode abrir segredos de agentes",
+      "edit_any": "Pode gerenciar o perfil e o ciclo de vida de qualquer agente",
+      "edit_restricted": "Não pode editar os agentes de outras pessoas",
+      "manage_members": "Pode gerenciar membros",
+      "no_manage_members": "Não pode gerenciar membros",
+      "delete_any": "Pode excluir qualquer projeto",
+      "delete_restricted": "Não pode excluir projetos criados por outras pessoas"
+    },
     "roles": {
       "owner": {
-        "label": "Proprietário",
-        "description": "Acesso total, gerencia todas as configurações"
+        "label": "Proprietário"
       },
       "admin": {
-        "label": "Administrador",
-        "description": "Gerencia membros e configurações"
+        "label": "Administrador"
       },
       "member": {
-        "label": "Membro",
-        "description": "Cria e trabalha em tarefas"
+        "label": "Membro"
       },
       "guest": {
-        "label": "Convidado",
-        "description": "Visualiza e comenta nos projetos compartilhados com ele. Não pode executar agentes."
+        "label": "Convidado"
       }
     },
     "share_links_create_title": "Criar link geral",
@@ -2110,7 +2186,7 @@
       "bot_label_named": "Identidade Bot gerenciada ({{bot}})",
       "bot_fallback_name": "o bot do GitHub App",
       "bot_badge": "Recomendado",
-      "bot_description": "Repositórios conectados usam {{bot}} para código, PRs e CI no local e na nuvem; na sua máquina local, criação de repositórios, configurações e repositórios externos usam automaticamente o gh local.",
+      "bot_description": "Os repositórios conectados usam {{bot}} para código, PRs e CI localmente e na nuvem. O Bot gerenciado bloqueia ações administrativas e o acesso a repositórios fora do escopo do GitHub App. Use um conector ou peça ajuda a alguém com acesso.",
       "host_label": "Identidade Git da máquina local",
       "host_badge": "Compatibilidade",
       "host_description": "Mantém o comportamento anterior usando a configuração e credenciais Git locais. Útil enquanto ajusta regras de CLA ou revisão.",
@@ -2202,6 +2278,10 @@
     "activity": "Atividade",
     "disconnect": "Desconectar",
     "toast_connected": "Conta conectada",
+    "connector_key_rejected": "O serviço rejeitou a chave.",
+    "connector_read_failed": "O aplicativo não conseguiu concluir uma leitura. Tente conectar novamente.",
+    "connector_last_read": "Última leitura bem-sucedida:",
+    "connector_no_read": "Nenhuma registrada",
     "toast_connect_failed": "Não foi possível concluir a conexão. Tente novamente.",
     "toast_disconnected": "Desconectado",
     "toast_failed": "Algo deu errado. Tente novamente.",
@@ -2607,7 +2687,7 @@
     "model_hint": "Os modelos rodam neste computador. Baixe um ou alterne entre os que você já tem.",
     "engine_unavailable": "A transcrição local no dispositivo não está disponível neste computador.",
     "enabled": {
-      "title": "Entrada de voz",
+      "title": "Ativar entrada de voz",
       "hint": "Mostrar o microfone no chat, nos comentários e nas respostas, e ativar o atalho de voz."
     },
     "input_title": "Entrada",
@@ -2862,6 +2942,29 @@
       "skill_labels": "Etiquetas de skills",
       "properties": "Propriedades"
     }
+  },
+  "workspace_stop": {
+    "title": "Bloquear novas execuções e leituras de conectores",
+    "off": "O bloqueio está desativado",
+    "on": "O bloqueio está ativado",
+    "blocked": "Novas execuções e leituras de conectores estão bloqueadas. As execuções já enviadas ao ambiente de execução podem terminar.",
+    "read_only": "Somente proprietários e administradores do espaço de trabalho podem alterar o bloqueio.",
+    "turn_on": "Ativar bloqueio",
+    "turn_off": "Desativar bloqueio",
+    "confirm_on": "Em {{workspace}}, novas execuções e leituras de conectores serão bloqueadas. As execuções já enviadas ao ambiente de execução podem terminar.",
+    "confirm_off": "Em {{workspace}}, novas execuções e leituras de conectores serão permitidas novamente. Os demais controles do espaço de trabalho continuam valendo.",
+    "passkey": "Confirmar com chave de acesso",
+    "verifying": "Aguardando confirmação pela chave de acesso...",
+    "loading": "Verificando o status do bloqueio...",
+    "offline": "Você está offline. Reconecte-se para atualizar o status do bloqueio.",
+    "load_failed": "Não foi possível atualizar o status do bloqueio.",
+    "save_failed": "Não foi possível confirmar a alteração. Atualize o status do bloqueio antes de tentar novamente.",
+    "passkey_required": "Adicione uma chave de acesso nas configurações da sua conta antes de alterar o bloqueio.",
+    "passkey_unavailable": "Use um navegador compatível com chaves de acesso para alterar o bloqueio.",
+    "retry": "Tentar novamente",
+    "refresh": "Atualizar status",
+    "ending": "Execuções aguardando conclusão",
+    "empty": "Nenhuma execução visível está aguardando conclusão."
   },
   "dispatch_pause": {
     "title": "Pausar execuções de agentes",

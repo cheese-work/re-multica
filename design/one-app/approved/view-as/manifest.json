@@ -1,0 +1,365 @@
+{
+  "canvasId": "mRAnnjvGod",
+  "pageId": "K4hdw38UrH",
+  "snapshotId": "_3CrTCYxV6",
+  "uxPassCommentId": "01a2c4f6-63aa-759e-90c2-0ca6ebfb82c6",
+  "gate2CommentId": "01a2c516-bbeb-7569-bc84-607d122f0771",
+  "frames": [
+    {
+      "file": "frames/app-room-viewer-1440.html",
+      "name": "App-room viewer · Desktop",
+      "id": "eXfzOVnBv_",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-30T01:41:55.519Z",
+      "snapshotHash": "0cfd2c784e29c6447397eb028c07dcc5a3293894cfa6bc45707ae0c3e640822c"
+    },
+    {
+      "file": "frames/app-room-viewer-390.html",
+      "name": "App-room viewer · PWA",
+      "id": "nJN7yvOMMs",
+      "width": 390,
+      "height": 940,
+      "updatedAt": "2026-12-30T01:41:57.393Z",
+      "snapshotHash": "1943982432d6d76e8d7666a5c815abf809edf300cb8943fe2f7e38e53e2f0cb9"
+    },
+    {
+      "file": "frames/app-room-viewer-repository-390.html",
+      "name": "App-room viewer · Repository · PWA",
+      "id": "pGRedy_GZ2",
+      "width": 390,
+      "height": 1080,
+      "updatedAt": "2026-12-30T01:41:57.859Z",
+      "snapshotHash": "85b4065d53afdf7eebaf377c89faf45393ecd379aff0b735c0118a99ce4f30ef"
+    },
+    {
+      "file": "frames/app-room-viewer-niko-ellis-390.html",
+      "name": "App-room viewer · Niko Ellis · PWA",
+      "id": "9YKMBbHhG9",
+      "width": 390,
+      "height": 1080,
+      "updatedAt": "2026-12-30T01:41:58.320Z",
+      "snapshotHash": "9ba8a1c750ff9f7d5f86c7befd7ba6423b2315b2816fc105742f7ca4c87ab417"
+    },
+    {
+      "file": "frames/app-room-viewer-patch-390.html",
+      "name": "App-room viewer · Patch · PWA",
+      "id": "8Qvuk0v9Ge",
+      "width": 390,
+      "height": 1080,
+      "updatedAt": "2026-12-30T01:41:58.736Z",
+      "snapshotHash": "eb7b6e2132b0d98b89e68f2f4d92d69d437193cd9b04d178405b770f5b147ae1"
+    },
+    {
+      "file": "frames/app-room-viewer-mira-chen-390.html",
+      "name": "App-room viewer · Mira Chen · PWA",
+      "id": "SdaMHVLYQ-",
+      "width": 390,
+      "height": 1160,
+      "updatedAt": "2026-12-30T01:41:46.998Z",
+      "snapshotHash": "b10cc8600d84ae9860c5a263bca773a57dd2ed40438c93c91567fe661833acf5"
+    },
+    {
+      "file": "frames/app-room-viewer-repository-1440.html",
+      "name": "App-room viewer · Repository · Desktop",
+      "id": "CMNiOuw2Gm",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-30T01:41:55.980Z",
+      "snapshotHash": "3461cb3da75f30d4229781f2970a279e43a61f3007d71894583d3d9303a644db"
+    },
+    {
+      "file": "frames/app-room-viewer-niko-ellis-1440.html",
+      "name": "App-room viewer · Niko Ellis · Desktop",
+      "id": "nbqKXR2pjo",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-30T01:41:56.486Z",
+      "snapshotHash": "3c9f0c191d11f751b27348401408b0a382cddbdcff5c433be0bd1f6024ecb6b3"
+    },
+    {
+      "file": "frames/app-room-viewer-patch-1440.html",
+      "name": "App-room viewer · Patch · Desktop",
+      "id": "l6Eguo09rI",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-30T01:41:56.949Z",
+      "snapshotHash": "241d159971ba5fa0ce724df6027063d5cb1626dee2c23ecb1ca923d8fe67ff38"
+    },
+    {
+      "file": "frames/app-room-viewer-mira-chen-1440.html",
+      "name": "App-room viewer · Mira Chen · Desktop",
+      "id": "QaFngvPBwY",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-30T01:41:40.412Z",
+      "snapshotHash": "c4204c4a7a0b0ebbe7b2b087eb8bb11fc3fa575a519b7173ab11f9e1e9db5dac"
+    },
+    {
+      "file": "frames/view-as-entry-1440.html",
+      "name": "A · View as entry · Desktop",
+      "id": "8AIaWJ9EDl",
+      "width": 1440,
+      "height": 820,
+      "updatedAt": "2026-12-30T01:41:40.916Z",
+      "snapshotHash": "7772dc7ac4a1a0e8bedbf5fc4f567eb13fae6f861439c68b985999613f6aa4ff"
+    },
+    {
+      "file": "frames/choose-a-person-1440.html",
+      "name": "A · Choose a person · Desktop",
+      "id": "cTQhxeFyr7",
+      "width": 1440,
+      "height": 660,
+      "updatedAt": "2026-12-30T01:41:41.384Z",
+      "snapshotHash": "9317e8f9b7fb57a170491e363c08e00ac011ed7ab0d0e4d3dfe54ddae04d0078"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-source-list-1440.html",
+      "name": "A · Viewing as Niko Ellis · Source list · Desktop",
+      "id": "eGgv9VXoN-",
+      "width": 1440,
+      "height": 870,
+      "updatedAt": "2026-12-30T01:41:44.838Z",
+      "snapshotHash": "2c8dfb548f54ee56e2ddb5eeb64144ea0d15f5315217f94e2b4c5061855a335a"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-repository-access-1440.html",
+      "name": "A · Viewing as Niko Ellis · Repository access · Desktop",
+      "id": "xnCehmgs_p",
+      "width": 1440,
+      "height": 870,
+      "updatedAt": "2026-12-30T01:41:45.924Z",
+      "snapshotHash": "1725f85e1cb02e0e6ca13c449f53c16fb5bb354894e77ba2beca1970537f0667"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-niko-ellis-reach-1440.html",
+      "name": "A · Viewing as Niko Ellis · Niko Ellis reach · Desktop",
+      "id": "_sQYnxp4pF",
+      "width": 1440,
+      "height": 870,
+      "updatedAt": "2026-12-30T01:41:45.402Z",
+      "snapshotHash": "fcebe510729728068d2f19d566d58b67087985248f42cef5f9749151c192d254"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-patch-reach-1440.html",
+      "name": "A · Viewing as Niko Ellis · Patch reach · Desktop",
+      "id": "g3NkGuvSQi",
+      "width": 1440,
+      "height": 870,
+      "updatedAt": "2026-12-30T01:41:46.438Z",
+      "snapshotHash": "82427bcc823346061e2f9531b0ac9ff985870dfb6b8bc88a3b2d6dcfaec57ac5"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-mira-chen-reach-1440.html",
+      "name": "A · Viewing as Niko Ellis · Mira Chen reach · Desktop",
+      "id": "Cp2B511wlf",
+      "width": 1440,
+      "height": 870,
+      "updatedAt": "2026-12-30T01:41:47.453Z",
+      "snapshotHash": "59dace2f8bc233d499bbf06fd5ee8e67f12facd3cc89b473aca4969bb739ca6e"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-source-list-1440.html",
+      "name": "A · Viewing as Mira Chen · Source list · Desktop",
+      "id": "gUkxKVUYxJ",
+      "width": 1440,
+      "height": 880,
+      "updatedAt": "2026-12-30T01:41:41.827Z",
+      "snapshotHash": "c254eafd0ba9cd0f11d8fd3149c0f2edfe52fbea20ec69d46e8d29ab05286571"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-repository-access-1440.html",
+      "name": "A · Viewing as Mira Chen · Repository access · Desktop",
+      "id": "7gQZ1qY-5_",
+      "width": 1440,
+      "height": 925,
+      "updatedAt": "2026-12-30T01:52:00.219Z",
+      "snapshotHash": "47907f700b7a32dd395d0a39eb1d1629ac5114128cc34e9119b87193a4f867cb"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-niko-ellis-reach-1440.html",
+      "name": "A · Viewing as Mira Chen · Niko Ellis reach · Desktop",
+      "id": "Thd0tqm9aA",
+      "width": 1440,
+      "height": 880,
+      "updatedAt": "2026-12-30T01:41:42.806Z",
+      "snapshotHash": "8a6c62043c001b4dd4b2917fe846e7333c6345db4091aabbc6e700552476064b"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-patch-reach-1440.html",
+      "name": "A · Viewing as Mira Chen · Patch reach · Desktop",
+      "id": "8Nq1ulH6sG",
+      "width": 1440,
+      "height": 880,
+      "updatedAt": "2026-12-30T01:41:43.324Z",
+      "snapshotHash": "5d965238eec093d3257fd26031c5f114169c24df469d2df542b7bbfad8be92f6"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-mira-chen-reach-1440.html",
+      "name": "A · Viewing as Mira Chen · Mira Chen reach · Desktop",
+      "id": "I_wQbsIcev",
+      "width": 1440,
+      "height": 880,
+      "updatedAt": "2026-12-30T01:41:43.816Z",
+      "snapshotHash": "2e5970e98631718795adb9c02869ee02b5bc1f1338ed293a05189ae1e933291f"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-ga4-access-1440.html",
+      "name": "A · Viewing as Mira Chen · GA4 access · Desktop",
+      "id": "TPbuAQhh1U",
+      "width": 1440,
+      "height": 935,
+      "updatedAt": "2026-12-30T01:51:59.907Z",
+      "snapshotHash": "43796f514dce6977409f0f86ba58340deb3e50661ecfe91ab61d11eeac56ac11"
+    },
+    {
+      "file": "frames/view-as-entry-390.html",
+      "name": "A · View as entry · PWA",
+      "id": "OMh_R_G5aF",
+      "width": 390,
+      "height": 1040,
+      "updatedAt": "2026-12-30T01:41:48.421Z",
+      "snapshotHash": "2c170e038e69ec5f635b0329c4ad71a8d909288c609de4e8f92b5732369ad4b2"
+    },
+    {
+      "file": "frames/choose-a-person-390.html",
+      "name": "A · Choose a person · PWA",
+      "id": "xzKF_amZxC",
+      "width": 390,
+      "height": 620,
+      "updatedAt": "2026-12-30T01:41:47.935Z",
+      "snapshotHash": "4633fb603dc812d80c55e12aa08a096caa70b3df497a29c3584a00b38a11dc4d"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-source-list-390.html",
+      "name": "A · Viewing as Niko Ellis · Source list · PWA",
+      "id": "Wylb_k0X0G",
+      "width": 390,
+      "height": 1175,
+      "updatedAt": "2026-12-30T01:43:37.003Z",
+      "snapshotHash": "3f28e85bc79515994432efb19e60a5eca94a6f74d2cd0dd2e2082e4c656dc669"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-repository-access-390.html",
+      "name": "A · Viewing as Niko Ellis · Repository access · PWA",
+      "id": "kSzr4z46rs",
+      "width": 390,
+      "height": 1235,
+      "updatedAt": "2026-12-30T01:51:59.226Z",
+      "snapshotHash": "2113fd837bc7bc3ea593db0ab98fceae49568805a0e198d83caa2c307e8523f4"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-niko-ellis-reach-390.html",
+      "name": "A · Viewing as Niko Ellis · Niko Ellis reach · PWA",
+      "id": "0RYt-Rnk2i",
+      "width": 390,
+      "height": 1175,
+      "updatedAt": "2026-12-30T01:43:38.162Z",
+      "snapshotHash": "df75b2100b396d32385ee2a7fc9bfedd111a8629bbb11afd19c995d602fb1ef9"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-patch-reach-390.html",
+      "name": "A · Viewing as Niko Ellis · Patch reach · PWA",
+      "id": "aaDv-wSuED",
+      "width": 390,
+      "height": 1175,
+      "updatedAt": "2026-12-30T01:43:37.767Z",
+      "snapshotHash": "8efbeb53d9ddf1ca045dc701efecc67224dbc54e6658fd79708ab4c3bd0c7b5a"
+    },
+    {
+      "file": "frames/viewing-as-niko-ellis-mira-chen-reach-390.html",
+      "name": "A · Viewing as Niko Ellis · Mira Chen reach · PWA",
+      "id": "qYjm8bVUqE",
+      "width": 390,
+      "height": 1175,
+      "updatedAt": "2026-12-30T01:43:38.876Z",
+      "snapshotHash": "20f33ab205caed5b8199484855b91b3cf30a6ba8274441d6271e6abbe47c3dcd"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-source-list-390.html",
+      "name": "A · Viewing as Mira Chen · Source list · PWA",
+      "id": "_oRY4GMhdU",
+      "width": 390,
+      "height": 1210,
+      "updatedAt": "2026-12-30T01:43:34.220Z",
+      "snapshotHash": "fa8ba39bf12c5ec74cdb6366cd81b685edffd5b0d1fb7faa62cb28e83d2c2dbb"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-repository-access-390.html",
+      "name": "A · Viewing as Mira Chen · Repository access · PWA",
+      "id": "59topKhWc1",
+      "width": 390,
+      "height": 1290,
+      "updatedAt": "2026-12-30T01:43:36.096Z",
+      "snapshotHash": "502c0c499d6aea5594ada7a9080873f62eca7c0302df46190b13113d24152869"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-niko-ellis-reach-390.html",
+      "name": "A · Viewing as Mira Chen · Niko Ellis reach · PWA",
+      "id": "gT9j3OBoG2",
+      "width": 390,
+      "height": 1260,
+      "updatedAt": "2026-12-30T01:43:34.965Z",
+      "snapshotHash": "349c48c8da9216023e95475822c10f123fb597ac953e8751e2d5e7aa07489f57"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-patch-reach-390.html",
+      "name": "A · Viewing as Mira Chen · Patch reach · PWA",
+      "id": "QUPryndj-N",
+      "width": 390,
+      "height": 1260,
+      "updatedAt": "2026-12-30T01:43:36.537Z",
+      "snapshotHash": "9712027591044f7b235fa0b5e5827af1e48c73a429a8de4c2ffaf09d2d5e5c31"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-mira-chen-reach-390.html",
+      "name": "A · Viewing as Mira Chen · Mira Chen reach · PWA",
+      "id": "s9ckEcHJGE",
+      "width": 390,
+      "height": 1270,
+      "updatedAt": "2026-12-30T01:43:35.704Z",
+      "snapshotHash": "1feee5eba8b942c62af93bc2efc1b5a9d7b992b8e620ca8088cb0550b08dbf08"
+    },
+    {
+      "file": "frames/viewing-as-mira-chen-ga4-access-390.html",
+      "name": "A · Viewing as Mira Chen · GA4 access · PWA",
+      "id": "p-xa7QagJ7",
+      "width": 390,
+      "height": 1305,
+      "updatedAt": "2026-12-30T01:43:33.766Z",
+      "snapshotHash": "208561cf66004f09e04f945c7d90510e3a03264469e5b2cd741b09d9963088f0"
+    },
+    {
+      "file": "frames/view-as-search-and-recovery-states.html",
+      "name": "A · View as · Search and recovery states",
+      "id": "w0GC1m4mr4",
+      "width": 620,
+      "height": 1340,
+      "updatedAt": "2026-12-30T01:44:27.895Z",
+      "snapshotHash": "a5e43cfd9a60d54ab41233cc5f6d4108b68e0dfe1e1b9321d2df8d53d619ad74"
+    },
+    {
+      "file": "frames/view-as-prototype-index.html",
+      "name": "RC-1053 r2.3 · View as prototype index",
+      "id": "ezJoe0wuJD",
+      "width": 790,
+      "height": 565,
+      "updatedAt": "2026-12-30T01:51:58.545Z",
+      "snapshotHash": "f6a8a02b251f03b44ea645225f3659c6eeb8d6cdc9962de59d0a98381972cf99"
+    }
+  ],
+  "screenDocs": [
+    {
+      "file": "screens/app-room-viewer-desktop.md",
+      "title": "App-room viewer · Desktop",
+      "id": "RDCqfuwB-Q",
+      "snapshotHash": "f2d0597f7af821a9772529119b5bdf5e145ae2dcf53fe5a323c42452395b100b"
+    },
+    {
+      "file": "screens/view-as-desktop-and-pwa.md",
+      "title": "View as · Desktop and PWA",
+      "id": "0-VCY4iC2c",
+      "snapshotHash": "1e45ca577768a233833528a694e5d372741d44939d4034b69f90e110c64dccba"
+    }
+  ]
+}

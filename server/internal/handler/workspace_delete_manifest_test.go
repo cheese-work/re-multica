@@ -27,9 +27,13 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_config_proposal":              workspaceDelete,
 	"agent_review_pass":                  workspaceDelete,
 	"metric_point":                       workspaceDelete,
+	"model_connection":                   workspaceDelete,
+	"model_run_budget":                   workspaceDelete,
+	"model_run_lease":                    workspaceDelete,
 	"burn_decision":                      workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
 	"agent_runtime_move":                 workspaceDelete,
+	"pilot_runtime_pin":                  workspaceDelete,
 	"agent_runtime_pool_member":          workspaceDelete,
 	"data_encryption_key":                workspaceDeleteKeep, // Global data keys, not workspace-owned.
 	"agent_skill":                        workspaceDelete,
@@ -46,6 +50,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"autopilot_run":                      workspaceDelete,
 	"autopilot_subscriber":               workspaceDelete,
 	"autopilot_trigger":                  workspaceDelete,
+	"browser_push":                       workspaceDeleteKeep, // A browser login receives alerts across workspaces. Account deletion removes it.
 	"channel_binding_token":              workspaceDelete,
 	"channel_chat_context_generation":    workspaceDelete,
 	"channel_chat_session_binding":       workspaceDelete,
@@ -66,14 +71,17 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"chat_session_agent_state":           workspaceDelete,
 	"chat_submission_receipt":            workspaceDelete,
 	"chat_wakeup":                        workspaceDelete,
+	"cli_enrollment":                     workspaceDelete,
 	"cli_login_code":                     workspaceDeleteKeep, // Account-scoped one-time login codes; account deletion removes them.
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
+	"comment_code_verification":          workspaceDelete, // DeleteWorkspaceComments.
 	"confirmed_answer":                   workspaceDelete,
 	"preview_proof":                      workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
 	"comment_delivery_obligation":        workspaceDelete,
 	"comment_reaction":                   workspaceDelete,
+	"comment_search_body":                workspaceDelete,
 	"contact_sales_inquiry":              workspaceDeleteKeep,
 	"daemon_connection":                  workspaceDelete,
 	"daemon_token":                       workspaceDelete,
@@ -112,6 +120,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_label":                        workspaceDelete,
 	"issue_notify_cursor":                workspaceDelete,
 	"issue_pending_report":               workspaceDelete,
+	"issue_provider_refusal":             workspaceDelete,
 	"issue_notify_sweep_state":           workspaceDeleteKeep, // Global sweeper scan cursor, not workspace-owned.
 	"issue_property":                     workspaceDelete,
 	"issue_pr_automation":                workspaceDelete,
@@ -134,6 +143,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"lark_outbound_card_message":         workspaceDelete,
 	"lark_user_binding":                  workspaceDelete,
 	"maintenance_job":                    workspaceDeleteKeep, // Global maintenance audit history, not workspace-owned.
+	// Teardown triggers queue grants for revocation or expiry.
+	"managed_github_grant":               workspaceDeleteSettle,
 	"member":                             workspaceDelete,
 	"member_search_access":               workspaceDelete,
 	"push_subscription":                  workspaceDeleteKeep, // A person's browser across all workspaces, not workspace-owned.
@@ -231,6 +242,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"workspace_app_setting":              workspaceDelete,
 	"app_tool_class_override":            workspaceDelete,
 	"workspace":                          workspaceDelete,
+	"workspace_custom_role":              workspaceDelete,
 	"workspace_invitation":               workspaceDelete,
 	"workspace_share_link":               workspaceDelete,
 }

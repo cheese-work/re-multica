@@ -857,6 +857,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "Ce qui change",
+      "weak_point": "Point faible",
+      "permission_need": "Pourquoi cette autorisation est nécessaire",
+      "permission_risk": "Risque lié à l’autorisation",
+      "without_permission": "Comment procéder sans cette autorisation",
       "holds_step": "Seule cette étape attend : {{step}}",
       "multiple_hint": "Plusieurs choix possibles.",
       "other": "Autre",
@@ -1282,6 +1287,15 @@
     "running_note": " Le travail en cours peut mettre quelques secondes à s'arrêter complètement.",
     "keep": "Laisser tourner",
     "confirm": "Arrêter l'exécution"
+  },
+  "cancel_with_runs": {
+    "title": "Annuler malgré les exécutions en cours ?",
+    "description_one": "{{count}} exécution est en cours ou en attente. Que faire lors de l’annulation ?",
+    "description_other": "{{count}} exécutions sont en cours ou en attente. Que faire lors de l’annulation ?",
+    "go_back": "Retour",
+    "keep": "Laisser continuer",
+    "stop_one": "Arrêter {{count}} exécution",
+    "stop_other": "Arrêter {{count}} exécutions"
   },
   "batch": {
     "delete_restricted": "Vous pouvez supprimer les tâches créées par vous ou par vos agents. Les propriétaires et administrateurs peuvent supprimer toute tâche.",
@@ -2034,6 +2048,8 @@
       "select_step": "Sélectionnez une colonne pour choisir à qui elle transmet les tickets.",
       "unsaved": "Modifications non enregistrées",
       "not_found": "Ce workflow n’existe plus.",
+      "back_to_list": "Tous les workflows",
+      "load_failed": "Impossible de charger ce workflow.",
       "default_note": "Default est le tableau de tout projet sans workflow choisi, et des vues hors projet.",
       "new_badge": "Nouveau",
       "columns": "Colonnes",

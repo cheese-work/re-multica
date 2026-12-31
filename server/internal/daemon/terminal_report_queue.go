@@ -96,17 +96,14 @@ type terminalReportStore struct {
 }
 
 func newTerminalReportStore(cfg Config) *terminalReportStore {
-	if strings.TrimSpace(cfg.WorkspacesRoot) == "" {
+	dir := daemonStateDir(cfg, ".pending-terminal-reports")
+	if dir == "" {
 		return nil
 	}
-	identity := strings.TrimRight(cfg.ServerBaseURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
-	sum := sha256.Sum256([]byte(identity))
-	namespace := hex.EncodeToString(sum[:16])
-	root := filepath.Join(cfg.WorkspacesRoot, ".pending-terminal-reports", "v1")
 	return &terminalReportStore{
-		root:      root,
-		namespace: namespace,
-		dir:       filepath.Join(root, namespace),
+		root:      filepath.Dir(dir),
+		namespace: filepath.Base(dir),
+		dir:       dir,
 	}
 }
 
@@ -299,89 +296,112 @@ func decodePersistedTerminalReport(body []byte) (persistedTerminalTaskReport, er
 	return record, nil
 }
 
+var errInvalidTerminalReport = errors.New("invalid terminal report")
+
+func isTerminalReportTempName(name string) bool {
+	return strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp")
+}
+
+func (s *terminalReportStore) readPendingReport(entry os.DirEntry) (terminalTaskReport, error) {
+	name := entry.Name()
+	if !entry.Type().IsRegular() {
+		return terminalTaskReport{}, fmt.Errorf("terminal report %s is not a regular file", name)
+	}
+	body, err := os.ReadFile(filepath.Join(s.dir, name))
+	if err != nil {
+		return terminalTaskReport{}, fmt.Errorf("read terminal report %s: %w", name, err)
+	}
+	record, err := decodePersistedTerminalReport(body)
+	if err == nil {
+		var report terminalTaskReport
+		report, err = record.terminalReport()
+		if err == nil {
+			target := terminalReportFileName(report.taskID)
+			if name == target || (isTerminalReportTempName(name) &&
+				strings.HasPrefix(name, "."+strings.TrimSuffix(target, ".json")+"-")) {
+				return report, nil
+			}
+			err = errors.New("does not match task id")
+		}
+	}
+
+	// A newer version may have changed field types as well as its version.
+	// Check just the header before classifying the record as corrupt.
+	var header struct {
+		Version int `json:"version"`
+	}
+	if json.Unmarshal(body, &header) == nil && header.Version > terminalReportRecordVersion {
+		return terminalTaskReport{}, fmt.Errorf("load terminal report %s: %w", name, err)
+	}
+	return terminalTaskReport{}, fmt.Errorf("%w %s: %v", errInvalidTerminalReport, name, err)
+}
+
 func (s *terminalReportStore) list() ([]pendingTerminalTaskReport, error) {
+	items, invalid, unavailable := s.scan()
+	return items, errors.Join(invalid, unavailable)
+}
+
+// scan distinguishes reported corruption from failures that can hide valid
+// reports. Claim recovery can proceed only when the latter are absent.
+func (s *terminalReportStore) scan() (items []pendingTerminalTaskReport, invalid, unavailable error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ensureDir(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
-		return nil, fmt.Errorf("read terminal report queue: %w", err)
+		return nil, nil, fmt.Errorf("read terminal report queue: %w", err)
 	}
-	recoveryErr := s.recoverTempFiles(entries)
+	tempInvalid, recoveryErr := s.recoverTempFiles(entries)
 	entries, err = os.ReadDir(s.dir)
 	if err != nil {
-		return nil, errors.Join(recoveryErr, fmt.Errorf("reread terminal report queue: %w", err))
+		return nil, tempInvalid, errors.Join(recoveryErr, fmt.Errorf("reread terminal report queue: %w", err))
 	}
-	items := make([]pendingTerminalTaskReport, 0, len(entries))
-	var errs []error
-	if recoveryErr != nil {
-		errs = append(errs, recoveryErr)
-	}
+	items = make([]pendingTerminalTaskReport, 0, len(entries))
+	invalidEntries := []error{tempInvalid}
+	unavailableEntries := []error{recoveryErr}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		body, readErr := os.ReadFile(filepath.Join(s.dir, entry.Name()))
-		if readErr != nil {
-			errs = append(errs, fmt.Errorf("read %s: %w", entry.Name(), readErr))
+		report, err := s.readPendingReport(entry)
+		if errors.Is(err, errInvalidTerminalReport) {
+			invalidEntries = append(invalidEntries, err)
 			continue
 		}
-		record, decodeErr := decodePersistedTerminalReport(body)
-		if decodeErr != nil {
-			errs = append(errs, fmt.Errorf("decode %s: %w", entry.Name(), decodeErr))
-			continue
-		}
-		report, decodeErr := record.terminalReport()
-		if decodeErr != nil {
-			errs = append(errs, fmt.Errorf("validate %s: %w", entry.Name(), decodeErr))
-			continue
-		}
-		if want := terminalReportFileName(report.taskID); entry.Name() != want {
-			errs = append(errs, fmt.Errorf("terminal report %s does not match task id", entry.Name()))
+		if err != nil {
+			unavailableEntries = append(unavailableEntries, err)
 			continue
 		}
 		items = append(items, pendingTerminalTaskReport{fileName: entry.Name(), report: report})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].fileName < items[j].fileName })
-	return items, errors.Join(errs...)
+	return items, errors.Join(invalidEntries...), errors.Join(unavailableEntries...)
 }
 
 // recoverTempFiles closes the atomic-write crash window after the temp file is
-// fully flushed but before its rename. A partial/corrupt temp file is retained
-// for forensic recovery and reported as an error; silently deleting it could
-// discard the only copy of a terminal payload.
-func (s *terminalReportStore) recoverTempFiles(entries []os.DirEntry) error {
-	var errs []error
+// fully flushed but before its rename. Leave partial writes in place: a
+// drain-only predecessor may still be writing to them.
+func (s *terminalReportStore) recoverTempFiles(entries []os.DirEntry) (invalid, unavailable error) {
+	var invalidEntries, errs []error
 	changed := false
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".tmp") {
+		if entry.IsDir() || !isTerminalReportTempName(name) {
+			continue
+		}
+		report, err := s.readPendingReport(entry)
+		if errors.Is(err, errInvalidTerminalReport) {
+			invalidEntries = append(invalidEntries, err)
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
 		tempPath := filepath.Join(s.dir, name)
-		body, err := os.ReadFile(tempPath)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("read interrupted terminal report %s: %w", name, err))
-			continue
-		}
-		record, err := decodePersistedTerminalReport(body)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("decode interrupted terminal report %s: %w", name, err))
-			continue
-		}
-		report, err := record.terminalReport()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("validate interrupted terminal report %s: %w", name, err))
-			continue
-		}
 		targetName := terminalReportFileName(report.taskID)
-		wantPrefix := "." + strings.TrimSuffix(targetName, ".json") + "-"
-		if !strings.HasPrefix(name, wantPrefix) {
-			errs = append(errs, fmt.Errorf("interrupted terminal report %s does not match task id", name))
-			continue
-		}
 		targetPath := filepath.Join(s.dir, targetName)
 		if existingBody, readErr := os.ReadFile(targetPath); readErr == nil {
 			existing, decodeErr := decodePersistedTerminalReport(existingBody)
@@ -419,7 +439,7 @@ func (s *terminalReportStore) recoverTempFiles(entries []os.DirEntry) error {
 			errs = append(errs, fmt.Errorf("sync terminal report queue after recovery: %w", err))
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(invalidEntries...), errors.Join(errs...)
 }
 
 func (s *terminalReportStore) acknowledge(item pendingTerminalTaskReport) error {
@@ -545,6 +565,29 @@ func wrapTerminalReportSyncError(message string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", message, err)
+}
+
+// settled uses a fresh read-only scan. Keep invalid records visible to replay
+// and health reporting while allowing updates after all usable reports settle.
+func (s *terminalReportStore) settled() bool {
+	if !s.mu.TryLock() {
+		return false
+	}
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || (!strings.HasSuffix(name, ".json") && !isTerminalReportTempName(name)) {
+			continue
+		}
+		if _, err := s.readPendingReport(entry); !errors.Is(err, errInvalidTerminalReport) {
+			return false
+		}
+	}
+	return true
 }
 
 func terminalReportDirectoryStats(dir string) (count int, bytes int64, err error) {
@@ -761,6 +804,7 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 				err := d.sendTerminalTaskReport(ctx, item.report, nil)
 				quarantined := false
 				if err == nil {
+					d.confirmTerminalReport(item.report.taskID)
 					err = d.terminalReports.acknowledge(item)
 				} else {
 					quarantined = d.handleTerminalReportDeliveryError(ctx, item, err)

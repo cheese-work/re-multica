@@ -128,35 +128,36 @@ vi.mock("./agent-skills-section", () => ({
     </button>
   ),
 }));
-vi.mock("./agent-advanced-settings", () => ({
-  isAdvancedSection: (value: unknown) =>
-    typeof value === "string" &&
-    [
-      "general",
-      "access",
-      "env",
-      "custom_args",
-      "runtime_config",
-      "skills",
-      "mcp_config",
-      "composio_mcp",
-    ].includes(value),
-  AgentAdvancedSettings: ({
-    section,
-    onSectionChange,
-  }: {
-    section: string | null;
-    onSectionChange: (section: string | null) => void;
-  }) =>
-    section === null ? null : (
-      <div data-testid="advanced-settings">
-        advanced:{section}
-        <button type="button" onClick={() => onSectionChange(null)}>
-          close advanced
-        </button>
-      </div>
-    ),
-}));
+vi.mock("./agent-advanced-settings", async (importOriginal) => {
+  const { AgentAdvancedSettings } = await importOriginal<typeof import("./agent-advanced-settings")>();
+  return {
+    isAdvancedSection: (value: unknown) =>
+      typeof value === "string" &&
+      [
+        "general",
+        "access",
+        "env",
+        "custom_args",
+        "runtime_config",
+        "skills",
+        "mcp_config",
+        "composio_mcp",
+      ].includes(value),
+    AgentAdvancedSettings: (props: Parameters<typeof AgentAdvancedSettings>[0]) => {
+      // The Env regression needs the real dialog and tab from the page.
+      if (props.section === "env") return <AgentAdvancedSettings {...props} />;
+      if (props.section === null) return null;
+      return (
+        <div data-testid="advanced-settings">
+          advanced:{props.section}
+          <button type="button" onClick={() => props.onSectionChange(null)}>
+            close advanced
+          </button>
+        </div>
+      );
+    },
+  };
+});
 vi.mock("./agent-run-timeline", () => ({
   AgentRunTimeline: ({ runId, issueRef }: { runId: string; issueRef: string }) => (
     <div>run:{runId} issue:{issueRef}</div>
@@ -196,6 +197,7 @@ const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
 const mockModalOpen = vi.hoisted(() => vi.fn());
 const mockGetAgent = vi.hoisted(() => vi.fn());
+const mockGetAgentEnv = vi.hoisted(() => vi.fn());
 const mockUpdateAgent = vi.hoisted(() => vi.fn());
 const mockArchiveAgent = vi.hoisted(() => vi.fn());
 const mockCancelAgentTasks = vi.hoisted(() => vi.fn());
@@ -254,7 +256,8 @@ vi.mock("@multica/core/workspace/queries", () => ({
     ],
   },
 }));
-vi.mock("@multica/core/runtimes", () => ({
+vi.mock("@multica/core/runtimes", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/runtimes")>(),
   runtimeListOptions: (wsId: string) => ({
     queryKey: ["runtimes", wsId],
     queryFn: () => Promise.resolve(runtimesRef.current),
@@ -296,6 +299,7 @@ vi.mock("@multica/core/api", () => {
   return {
     api: {
       getAgent: mockGetAgent,
+      getAgentEnv: mockGetAgentEnv,
       updateAgent: mockUpdateAgent,
       archiveAgent: mockArchiveAgent,
       restoreAgent: vi.fn(),
@@ -709,6 +713,29 @@ describe("AgentDetailPage layout", () => {
 });
 
 describe("AgentDetailPage deep links", () => {
+  it("shows Env history from the detail even with a list row and refreshes it after a reveal", async () => {
+    membersRef.current = [{ user_id: "user-1", role: "owner" }];
+    const lastReveal = { actor_name: "Previous Viewer", created_at: "2026-12-29T05:12:00Z", keys: ["BUILD_TOKEN"] };
+    const detail = { ...baseAgent, env_access: { workspace_roles: ["owner"], can_reveal: true, last_reveal: lastReveal } };
+    const refreshed = { ...detail, env_access: { ...detail.env_access, last_reveal: { ...lastReveal, actor_name: "Current Viewer" } } };
+    mockGetAgent.mockResolvedValue(detail);
+    mockGetAgentEnv.mockImplementation(async () => {
+      mockGetAgent.mockResolvedValue(refreshed);
+      return { custom_env: {} };
+    });
+
+    const { queryClient } = renderPage("view=env");
+
+    expect(await screen.findByText(/Last opened by Previous Viewer/)).toBeInTheDocument();
+    expect(screen.getByText("BUILD_TOKEN")).toBeInTheDocument();
+    expect(mockGetAgentEnv).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reveal & edit" }));
+
+    await waitFor(() => expect(queryClient.getQueryData(["agents", "ws-1", "detail", "agent-1"])).toEqual(refreshed));
+    expect(mockGetAgentEnv).toHaveBeenCalledExactlyOnceWith("agent-1");
+  });
+
   it("opens the timeline of the run named by ?run= and ?issue=", async () => {
     renderPage("run=run-1&issue=issue-1");
     expect(await screen.findByText("run:run-1 issue:issue-1")).toBeInTheDocument();
@@ -881,8 +908,8 @@ describe("AgentDetailPage DM button", () => {
 });
 
 describe("AgentDetailPage more actions", () => {
-  it("offers Archive for Mika and says the Mika prompt stops", async () => {
-    agentsRef.current = [{ ...baseAgent, system_key: "mika" }];
+  it("admin keeps Archive on another's agent and sees the Mika warning", async () => {
+    agentsRef.current = [{ ...baseAgent, owner_id: "user-2", system_key: "mika" }];
     membersRef.current = [{ user_id: "user-1", role: "admin" }];
     renderPage();
 

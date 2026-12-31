@@ -1,6 +1,7 @@
 package taskfailure
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 )
@@ -72,6 +73,34 @@ var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reas
 // new and old daemons land on the same reason.
 func isProviderContentFilter(lower string) bool {
 	return providerContentFilterRe.MatchString(lower)
+}
+
+// Keep the historical issue, chat, and doc session guards in sync with this pattern.
+var providerCyberPolicyCode = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))`)
+
+// ProviderCyberRefusal recognizes a terminal safety verdict inside a provider error.
+func ProviderCyberRefusal(raw string) bool {
+	lower := strings.ToLower(raw)
+	return strings.Contains(lower, "this content was flagged for possible cybersecurity risk") ||
+		providerCyberPolicyCode.MatchString(lower)
+}
+
+// Trae wraps both access denials and unrelated provider failures in the same
+// prompt error. Require an explicit denial in the RPC data's message.
+func isTraePromptResourceDenied(message string) bool {
+	const prefix = "traecli session/prompt failed: session/prompt: internal error (code=-32603, data="
+	if len(message) < len(prefix) || !strings.EqualFold(message[:len(prefix)], prefix) {
+		return false
+	}
+	data, ok := strings.CutSuffix(message[len(prefix):], ")")
+	if !ok {
+		return false
+	}
+	var payload struct {
+		Message string `json:"message"`
+	}
+	return json.Unmarshal([]byte(data), &payload) == nil &&
+		strings.Contains(strings.ToLower(payload.Message), "do not have permission to access this resource")
 }
 
 // quotaRejection403Witnesses name an exhausted quota or balance outright. Some
@@ -243,6 +272,9 @@ func hermesManagedMCPUnavailable(raw string) bool {
 // independently.
 
 func Classify(rawError string) Reason {
+	if ProviderCyberRefusal(rawError) {
+		return ReasonAgentProviderContentFilter
+	}
 	if hermesManagedMCPUnavailable(rawError) {
 		return ReasonManagedMCPUnavailable
 	}
@@ -253,6 +285,9 @@ func Classify(rawError string) Reason {
 		// callers should never hand us empty input — if they do, the
 		// safest landing is the catchall.
 		return ReasonAgentUnknown
+	}
+	if isTraePromptResourceDenied(trimmed) {
+		return ReasonAgentProviderAuthOrAccess
 	}
 	lower := strings.ToLower(trimmed)
 	if reason := classifyTraePromptStreamFailure(lower); reason != "" {
@@ -987,10 +1022,16 @@ var legacyTokenRateLimitReasons = map[string]bool{
 // can be deleted once no daemon old enough to produce its wire shape is still
 // reporting.
 func NormalizeDaemonReason(reason, rawError string) Reason {
+	if ProviderCyberRefusal(rawError) {
+		return ReasonAgentProviderContentFilter
+	}
 	if (reason == "" || reason == "agent_error" || reason == ReasonAgentUnknown.String()) && hermesManagedMCPUnavailable(rawError) {
 		return ReasonManagedMCPUnavailable
 	}
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
+	if reason == ReasonAgentProviderServerError.String() && isTraePromptResourceDenied(strings.TrimSpace(rawError)) {
+		return ReasonAgentProviderAuthOrAccess
+	}
 	// Older daemons treated the billing rejection as a rate limit because
 	// they only recognized the numeric status and the structured balance code.
 	if reason == ReasonAgentProviderCapacityOrRateLimit.String() &&

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -416,19 +417,36 @@ func (h *Handler) issueTableWorkingAgentIDs(
 		return nil, false
 	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-	agents, err := h.Queries.ListAgents(r.Context(), workspaceUUID)
+	rows, err := h.Queries.ListAgentAccessRows(r.Context(), workspaceUUID)
 	if err != nil {
 		writeIssueTableQueryFailure(w, r, "failed to resolve agent access")
 		return nil, false
 	}
-	targetsByAgent, ok := h.loadInvocationTargetsByAgent(r.Context(), agents)
-	if !ok {
-		writeIssueTableQueryFailure(w, r, "failed to resolve agent access")
-		return nil, false
+	agents := make([]agentAccessProjection, 0, len(rows))
+	for _, row := range rows {
+		if row.ArchivedAt.Valid {
+			continue
+		}
+		agents = append(agents, agentAccessProjection{
+			ID:             row.ID,
+			OwnerID:        row.OwnerID,
+			PermissionMode: row.PermissionMode,
+			Kind:           row.Kind,
+			ArchivedAt:     row.ArchivedAt,
+		})
+	}
+	var targetsByAgent map[string][]db.AgentInvocationTarget
+	canReadAll := capability.Can(member.Role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true})
+	if actorType == "member" {
+		var ok bool
+		if targetsByAgent, ok = h.loadVisibilityTargets(r.Context(), agents, actorID, canReadAll); !ok {
+			writeIssueTableQueryFailure(w, r, "failed to resolve agent access")
+			return nil, false
+		}
 	}
 	ids := make([]pgtype.UUID, 0, len(agents))
 	for _, agent := range agents {
-		if actorType == "member" && !memberAllowedToViewAgent(agent, targetsByAgent[uuidToString(agent.ID)], actorID, member.Role) {
+		if actorType == "member" && !memberAllowedToViewAgentAccess(agent, targetsByAgent[uuidToString(agent.ID)], actorID, canReadAll) {
 			continue
 		}
 		ids = append(ids, agent.ID)

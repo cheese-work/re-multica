@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -34,6 +36,10 @@ type HealthResponse struct {
 	UpdateAck *UpdateAck `json:"update_ack,omitempty"`
 	// UpdateReady tells the helper this daemon could acknowledge a release.
 	UpdateReady string `json:"update_ready,omitempty"`
+	// UpdateWorkSettled is the managed updater's work check. A false value
+	// is explicit, and an absent field means the daemon cannot confirm it.
+	UpdateWorkSettled *bool `json:"update_work_settled,omitempty"`
+	UpdateDrain       bool  `json:"update_drain,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -673,6 +679,11 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 		// Read before the task count: a claim becomes a task before it ends.
 		d.claimMu.Lock()
 		claims := d.claimsInFlight
+		var updateWorkSettled *bool
+		if d.updateGate != nil {
+			settled := d.workSettledLocked()
+			updateWorkSettled = &settled
+		}
 		d.claimMu.Unlock()
 
 		resp := HealthResponse{
@@ -704,6 +715,8 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			ClaimsPausedReason:  d.claimsPausedReason(),
 			UpdateAck:           d.updateGate.ack(d.allRuntimeIDs()),
 			UpdateReady:         d.updateGate.ready(d.allRuntimeIDs(), d.wsHeartbeatFreshness()),
+			UpdateWorkSettled:   updateWorkSettled,
+			UpdateDrain:         d.updateGate != nil,
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,
@@ -735,8 +748,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 // top-level context. Used by `multica daemon stop` so we don't depend on
 // OS-signal delivery, which is unreliable on Windows once the daemon is
 // spawned with DETACHED_PROCESS (no shared console with the stop caller).
-// The listener is bound to 127.0.0.1 only, so only local processes can hit
-// this endpoint.
+// The health mux checks the local control credential before dispatch.
 func (d *Daemon) shutdownHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -781,30 +793,82 @@ func (d *Daemon) gcHandler() http.HandlerFunc {
 	}
 }
 
-// serveHealth runs the health HTTP server on the given listener.
-// Blocks until ctx is cancelled.
-func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/health", d.healthHandler(startedAt))
-	mux.HandleFunc("/shutdown", d.shutdownHandler())
-	mux.HandleFunc("/drain", d.drainHandler())
-	mux.HandleFunc("/gc", d.gcHandler())
-	mux.HandleFunc("/config/max-concurrent-tasks", d.maxConcurrentTasksHandler())
-	mux.HandleFunc("/disk-usage", d.diskUsageHandler())
-	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
-	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
-	mux.HandleFunc("/repo/git-credential", d.gitCredentialHandler())
-	mux.HandleFunc("/repo/package-token", d.packageRunTokenHandler())
-	mux.HandleFunc("/repo/gh-auth", d.ghAuthHandler())
-	mux.HandleFunc("/repo/gh-sync-pr", d.ghSyncPRHandler())
-	mux.HandleFunc("/environments/start", d.environmentStartHandler())
-	mux.HandleFunc("/environments/stop", d.environmentStopHandler())
-	mux.HandleFunc("/environments/list", d.environmentListHandler())
-	mux.HandleFunc("/environments/focus", d.environmentFocusHandler())
-	mux.HandleFunc("/apps/cli/list", d.cliAppsListHandler())
-	mux.HandleFunc("/apps/cli/activate", d.cliAppsActivateHandler())
+type daemonRouteAccess uint8
 
-	srv := &http.Server{Handler: mux}
+const (
+	publicAccess daemonRouteAccess = iota + 1
+	taskAccess
+	controlAccess
+)
+
+type daemonRoute struct {
+	path    string
+	access  daemonRouteAccess
+	handler http.HandlerFunc
+}
+
+func (d *Daemon) healthRoutes(startedAt time.Time) []daemonRoute {
+	return []daemonRoute{
+		{"/health", publicAccess, d.healthHandler(startedAt)},
+		{"/shutdown", controlAccess, d.shutdownHandler()},
+		{"/drain", controlAccess, d.drainHandler()},
+		{"/update-drain", controlAccess, d.managedDrainHandler},
+		{"/gc", controlAccess, d.gcHandler()},
+		{"/config/max-concurrent-tasks", controlAccess, d.maxConcurrentTasksHandler()},
+		{"/disk-usage", controlAccess, d.diskUsageHandler()},
+		{"/storage/clean", controlAccess, d.storageCleanHandler()},
+		{"/repo/checkout", taskAccess, d.repoCheckoutHandler()},
+		{"/repo/git-credential", taskAccess, d.gitCredentialHandler()},
+		{"/repo/package-token", taskAccess, d.packageRunTokenHandler()},
+		{"/repo/gh-auth", taskAccess, d.ghAuthHandler()},
+		{"/repo/app-scope-policy", taskAccess, d.appScopePolicyHandler},
+		{"/repo/gh-sync-pr", taskAccess, d.ghSyncPRHandler()},
+		{"/environments/start", taskAccess, d.environmentStartHandler()},
+		{"/environments/stop", taskAccess, d.environmentStopHandler()},
+		{"/environments/list", taskAccess, d.environmentListHandler()},
+		{"/environments/focus", controlAccess, d.environmentFocusHandler()},
+		{"/apps/cli/list", taskAccess, d.cliAppsListHandler()},
+		{"/apps/cli/activate", taskAccess, d.cliAppsActivateHandler()},
+	}
+}
+
+func (d *Daemon) healthMux(startedAt time.Time, controlToken string) *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, route := range d.healthRoutes(startedAt) {
+		handler := route.handler
+		switch route.access {
+		case publicAccess:
+		case taskAccess:
+			// Each task handler checks the active credential and request scope.
+		case controlAccess:
+			handler = controlauth.Protect(controlToken, handler)
+		default:
+			panic("missing daemon access rule for " + route.path)
+		}
+		mux.HandleFunc(route.path, handler)
+	}
+	return mux
+}
+
+func (d *Daemon) prepareControl(ln net.Listener) error {
+	profileDir, err := cli.ProfileDir(d.cfg.Profile)
+	if err != nil {
+		return err
+	}
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return err
+	}
+	d.controlToken, err = controlauth.Write(profileDir, port)
+	if err != nil {
+		return fmt.Errorf("initialize daemon control credential: %w", err)
+	}
+	return nil
+}
+
+// serveHealth runs until the context is cancelled or the listener closes.
+func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time) {
+	srv := &http.Server{Handler: d.healthMux(startedAt, d.controlToken)}
 
 	go func() {
 		<-ctx.Done()
@@ -812,7 +876,9 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	}()
 
 	d.logger.Info("health server listening", "addr", ln.Addr().String())
-	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+	// net.ErrClosed is a shutdown too: when startup fails, run closes the
+	// listener on return, before the context is cancelled.
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		d.logger.Warn("health server error", "error", err)
 	}
 }
@@ -898,11 +964,11 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		// ensureRepoReady has refreshed the workspace settings: the clone asks
 		// for credentials from inside readiness, after that refresh, and the
 		// worktree below uses the same refreshed mode. The token is minted at
-		// most once per checkout and reused for the worktree's identity.
+		// once on success and reused for the worktree's identity.
 		var managedToken *managedRepoToken
 		checkoutCtx := r.Context()
 		if d.client != nil {
-			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID, taskID: activeTask.TaskID}
+			managedToken = &managedRepoToken{client: d.client, task: activeTask}
 			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, activeTask, req.URL))
 		}
 
@@ -965,7 +1031,13 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 
 		var gitIdentity *repocache.GitIdentityConfig
 		if effectiveGitMode == "bot" && managedToken != nil {
-			tokenResp, tokenErr := managedToken.get(r.Context(), req.URL)
+			// A cold checkout may already have exhausted the token retries
+			// during cache sync, even if Git could clone without the token.
+			var tokenResp *GitHubRepoTokenResponse
+			tokenErr := managedToken.failure()
+			if tokenErr == nil {
+				tokenResp, tokenErr = managedToken.get(r.Context(), req.URL)
+			}
 			if tokenErr != nil {
 				d.logger.Warn("repo checkout: failed to resolve managed GitHub App token",
 					"workspace_id", req.WorkspaceID,
@@ -1151,7 +1223,7 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			return
 		}
 		repoURL := "https://github.com/" + repoPath
-		tokenResp, err := d.client.IssueGitHubRepoToken(r.Context(), activeTask.WorkspaceID, activeTask.TaskID, repoURL)
+		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(r.Context(), activeTask, repoURL, gitCredentialRepoTokenLimits)
 		if err != nil {
 			d.logger.Warn("git credential helper: token fetch failed",
 				"workspace_id", activeTask.WorkspaceID,

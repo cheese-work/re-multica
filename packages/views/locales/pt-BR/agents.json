@@ -455,6 +455,7 @@
     "runtime_search_placeholder": "Buscar máquinas...",
     "runtime_no_results": "Nenhuma máquina encontrada",
     "runtime_group_online": "{{online}}/{{total}} online",
+    "host_runtime_group_online": "{{online}}/{{total}} runtimes online",
     "duplicate_copy_suffix": " (Cópia)",
     "squad_join_failed_toast": "O agente \"{{name}}\" foi criado, mas não conseguiu entrar no squad: {{error}}. Você pode adicioná-lo manualmente em Membros.",
     "instructions": {
@@ -549,6 +550,12 @@
       "not_revealed_title_other": "{{count}} variáveis configuradas",
       "not_revealed_empty": "Nenhuma variável de ambiente configurada.",
       "not_revealed_hint": "Os valores ficam ocultos até que você os revele. Cada revelação e edição é registrada no log de auditoria do espaço de trabalho.",
+      "reveal_rule_admins": "Proprietários e administradores do workspace e o proprietário deste agente podem abrir os valores.",
+      "reveal_rule_owners": "Os proprietários do workspace e deste agente podem abrir os valores.",
+      "reveal_history_unavailable": "O histórico de acesso está indisponível.",
+      "last_reveal": "Último acesso por {{name}} em {{date}}",
+      "unknown_revealer": "Membro desconhecido",
+      "no_reveals": "Nenhum acesso registrado.",
       "reveal_action": "Revelar e editar",
       "revealing": "Revelando...",
       "reveal_failed_toast": "Falha ao carregar os valores das variáveis",
@@ -573,14 +580,14 @@
       "save_failed_toast": "Falha ao salvar argumentos personalizados"
     },
     "mcp_config": {
-      "managed_title": "Gerenciado pelo Multica",
-      "managed_empty": "Nenhum servidor MCP é gerenciado pelo Multica ainda.",
+      "managed_title": "Servidores MCP antigos",
+      "legacy_hint": "Para usar esses servidores nas execuções, adicione-os à biblioteca do espaço de trabalho e atribua-os ao agente.",
       "add_action": "Adicionar MCP",
       "agent_disabled_badge": "Desativado no agente",
       "runtime_disabled_badge": "Desativado no runtime",
       "runtime_overridden_badge": "Substituído pelo Multica",
       "runtime_conflict_badge": "Conflito de nome",
-      "runtime_always_loaded_hint": "O Antigravity carrega esses servidores em todas as execuções, e eles não podem ser desativados aqui. Se um servidor do Multica tiver o mesmo nome de um deles, a execução falha.",
+      "runtime_always_loaded_hint": "O Antigravity carrega esses servidores em todas as execuções, e eles não podem ser desativados aqui. Se um servidor que você adicionou no Multica tiver o mesmo nome de um deles, as execuções usam o que está listado aqui.",
       "workspace_title": "Da biblioteca do espaço de trabalho",
       "workspace_action_failed": "Não foi possível atualizar os servidores MCP deste agente",
       "workspace_removed_toast": "Servidor MCP removido deste agente",
@@ -1044,7 +1051,7 @@
       "environment_prepare_failed": "Não foi possível preparar o ambiente de execução",
       "runtime_access_denied": "Este agente não pode executar no seu runtime privado e não pôde responder. Torne o runtime público ou vincule/copie o agente para um runtime que o proprietário possa usar.",
       "invalid_task_identity": "Incompatibilidade de identidade da execução",
-      "agent_error_provider_auth_or_access": "Falha na autenticação do provedor",
+      "agent_error_provider_auth_or_access": "Falha de autenticação ou de acesso ao provedor",
       "agent_error_provider_quota_limit": "Cota do provedor esgotada",
       "agent_error_provider_capacity_or_rate_limit": "Limite de taxa do provedor atingido",
       "agent_error_provider_server_error": "Erro no servidor do provedor",
@@ -1230,6 +1237,9 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "run_timeline": {
+    "spill_disk": "Faltava espaço em disco em {{from}}. A execução foi movida para {{to}}.",
+    "spill_memory": "Faltava memória em {{from}}. A execução foi movida para {{to}}.",
+    "capacity_spill": "{{from}} estava sem capacidade. A execução foi movida para {{to}}.",
     "link": "Ver linha do tempo",
     "open_issue": "Abrir {{issue}}",
     "this_run": "Esta execução",
@@ -1242,7 +1252,7 @@
     "now": "Agora",
     "handoff": "Passagem às {{time}}",
     "no_note": "{{name}} não deixou nenhuma nota.",
-    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "empty": "Não há uso de skills, ferramentas ou plugins para exibir.",
     "not_started": "Esta execução ainda não começou",
     "not_found": "Execução não encontrada",
     "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
@@ -1253,6 +1263,8 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "runtime_order": {
+    "move_up": "Mover {{name}} para cima",
+    "move_down": "Mover {{name}} para baixo",
     "place": {
       "moved": "Movido para cá a partir de {{from}}.",
       "next": "Próxima reserva: {{name}}",
@@ -1303,6 +1315,8 @@
     "ready": "Pronto",
     "blocked": {
       "cache_held": "Bloqueado por perda de cache",
+      "provider_saver": "Provedor em modo de economia",
+      "provider_stop": "Provedor parado",
       "provider_held": "Provedor suspenso",
       "offline": "Offline",
       "paused": "Pausado",
@@ -1319,6 +1333,8 @@
     "last_move_logged": "Teria mudado de {{from}} para {{to}}.",
     "reason": {
       "cache_held": "{{from}} perdeu o cache de prompts.",
+      "provider_saver": "{{from}} · Provedor em modo de economia",
+      "provider_stop": "{{from}} · Provedor parado",
       "provider_held": "O daemon de {{from}} suspendeu o provedor.",
       "offline": "{{from}} estava offline.",
       "paused": "{{from}} estava pausado.",

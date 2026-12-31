@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rena
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GateError, verify } from "./cd-qualify.mjs";
+import { latestGreenMain } from "./ci-scope.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const QUALIFY = ".github/workflows/cd-qualification.yml";
@@ -44,6 +45,10 @@ export function authorize(env, mergedBy = "") {
     if (attempt === "1" && ![...owners, ...list(env.DEPLOY_MERGERS)].includes(mergedBy)) notice = `${sha} was merged by ${mergedBy || "no pull request"}, not an owner. To deploy it, an allowed actor runs: gh run rerun ${env.GITHUB_RUN_ID} -R ${repo}`;
   } else if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
     sha = env.DISPATCH_SHA ?? "";
+    const workflowSha = env.WORKFLOW_SHA ?? "";
+    if (!workflowSha && env.ADOPT === "true") errors.push("workflow_sha is required with adopt");
+    if (workflowSha && !SHA.test(workflowSha)) errors.push("workflow_sha must be a full lowercase commit SHA");
+    else if (workflowSha && workflowSha !== env.GITHUB_SHA) errors.push(`workflow_sha ${workflowSha} does not match GITHUB_SHA ${env.GITHUB_SHA}`);
     for (const who of new Set([env.GITHUB_ACTOR, trigger])) if (!allowed.includes(who)) errors.push(`actor ${who} may not start or rerun a deployment`);
   } else {
     errors.push(`untrusted event ${env.GITHUB_EVENT_NAME}`);
@@ -85,20 +90,61 @@ function reviewedSQL(sql) {
   return !/\b(?:drop\s+(?:table|column)|truncate|rename)\b|\balter\s+(?:column\s+)?\w+\s+(?:set\s+data\s+)?type\b|\balter\s+table\b[^;]*\bdrop\s+(?!(?:constraint|default|not null)\b)/i.test(clean);
 }
 
+// String literals have already been masked. Consume complete expressions so an
+// identifier followed by "(" cannot smuggle a call into an otherwise safe list.
+function simplePredicate(text) {
+  const tokens = text.match(/[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|<>|!=|<=|>=|\S/g) ?? [];
+  let pos = 0;
+  const take = token => {
+    if (tokens[pos] !== token) return false;
+    pos++;
+    return true;
+  };
+  function value() {
+    const sign = take("+") || take("-");
+    const token = tokens[pos++];
+    if (!token) return false;
+    if (/^\d/.test(token)) return true;
+    if (sign || !/^[a-z_]/.test(token)) return false;
+    return !/^(and|or|not|is|in|select|exists|case|current_date|current_time|current_timestamp|current_user|current_role|current_catalog|current_schema|localtime|localtimestamp|session_user|user|default)$/.test(token);
+  }
+  function term(depth) {
+    while (take("not")) {} // Unary NOT
+    if (take("(")) return depth < 64 && expression(depth + 1) && take(")");
+    if (!value()) return false;
+    if (take("is")) {
+      take("not");
+      return take("null");
+    }
+    if (["=", "<>", "!=", "<", ">", "<=", ">="].some(take)) return value();
+    const negated = take("not");
+    if (!take("in")) return !negated;
+    if (!take("(") || !value()) return false;
+    while (take(",")) if (!value()) return false;
+    return take(")");
+  }
+  function expression(depth) {
+    if (!term(depth)) return false;
+    while (take("and") || take("or")) if (!term(depth)) return false;
+    return true;
+  }
+  return expression(0) && pos === tokens.length;
+}
+
 // Small fail-closed SQL allowlist. Unsupported syntax requires an allowed actor.
 export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Set()) {
   if (reviewedSQL(sql)) return true;
   const tokens = sql.match(/--[^\r\n]*(?:[\r\n]|$)|\/\*[^]*?\*\/|'(?:''|[^'\\])*'|"(?:""|[^"\\])*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+|[^]/gi) ?? [];
   let clean = "";
   for (const t of tokens) {
-    if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; continue; }
-    if (t.startsWith("--")) continue;
+    if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; clean += " "; continue; }
+    if (t.startsWith("--")) { clean += " "; continue; }
     if (t.startsWith("'")) {
       if (t.length < 2 || !t.endsWith("'")) return false;
       clean += " literal ";
     }
     else if (t.startsWith('"')) return false; // quoted names require manual review
-    else if (/^(?:[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+)$/i.test(t)) clean += t.toLowerCase();
+    else if (/^(?:[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+<>=!-]|\s+)$/i.test(t)) clean += t.toLowerCase();
     else return false;
   }
   const id = "[a-z_][a-z_0-9]*";
@@ -128,7 +174,8 @@ export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Se
       if (!table[1]) createdTables.add(table[2]);
       return true;
     }
-    const index = s.match(new RegExp("^create( unique)? index(?: concurrently)?(?: if not exists)? " + id + " on (" + name + ")\\s*\\(\\s*" + id + "(?: (?:asc|desc))?(?:\\s*,\\s*" + id + "(?: (?:asc|desc))?)*\\s*\\)$"));
+    const index = s.match(new RegExp("^create( unique)? index(?: concurrently)?(?: if not exists)? " + id + " on (" + name + ")\\s*\\(\\s*" + id + "(?: (?:asc|desc))?(?:\\s*,\\s*" + id + "(?: (?:asc|desc))?)*\\s*\\)(?:\\s*where\\b(.*))?$"));
+    if (index && index[3] !== undefined) return !index[1] && simplePredicate(index[3]);
     if (index) return !index[1] || createdTables.has(index[2]);
     if (matches(s, "drop index(?: concurrently)?(?: if exists)? " + name + "(?: restrict)?")) return true;
     const alter = s.match(new RegExp("^alter table(?: if exists)? " + name + " (.*)$"));
@@ -141,6 +188,69 @@ export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Se
     const drop = s.match(new RegExp("^alter table (" + name + ") drop constraint(?: if exists)? (" + id + ")(?: restrict)?$"));
     return !!drop && foreignKeys.has(drop[1] + "." + drop[2]);
   });
+}
+
+// Compare top-level SQL, keeping literal and identifier bytes (including dollar bodies).
+// Unknown quoting fails closed. Comment and whitespace gaps must never join SQL tokens.
+function uncommentedSQL(sql) {
+  if (sql.includes("\uFFFD") || sql.includes("\0")) return null;
+  const token = /--[^\r\n]*|\/\*|[eE]'(?:''|\\[^]|[^'\\])*'|'(?:''|[^'\\])*'|"(?:""|[^"])*"|(\$(?:[a-zA-Z_\u0080-\uFFFF][a-zA-Z_0-9\u0080-\uFFFF]*)?\$)|[a-zA-Z_\u0080-\uFFFF][a-zA-Z_0-9$\u0080-\uFFFF]*|[ \t\n\r\f\v]+|[^]/y;
+  const block = /\/\*|\*\//g;
+  let clean = "", gap = "", blockGap = false;
+  for (let m; (m = token.exec(sql));) {
+    let [part, delimiter] = m;
+    if (part === "/*") {
+      block.lastIndex = token.lastIndex;
+      let depth = 1;
+      while (depth) {
+        const end = block.exec(sql);
+        if (!end) return null;
+        depth += end[0] === "/*" ? 1 : -1;
+      }
+      token.lastIndex = block.lastIndex;
+      blockGap = true;
+      gap ||= " ";
+      continue;
+    }
+    if (part.startsWith("--") || /^[ \t\n\r\f\v]/.test(part)) {
+      gap = /[\r\n]/.test(part) ? "\n" : gap || " ";
+      continue;
+    }
+    if (delimiter) {
+      const end = sql.indexOf(delimiter, token.lastIndex);
+      if (end === -1) return null;
+      token.lastIndex = end + delimiter.length;
+      part = sql.slice(m.index, token.lastIndex);
+    } else if (part === "'" || part === '"') return null;
+    // A block comment interrupts PostgreSQL's newline-based string continuation.
+    if (clean.endsWith("'") && part.startsWith("'") && blockGap) clean += "/* */";
+    clean += (clean ? gap : "") + part;
+    gap = "";
+    blockGap = false;
+  }
+  return clean;
+}
+
+function migrationPlan(git, base, head) {
+  const changes = git("diff", "--name-status", "-z", "--no-renames", base, head, "--", "server/migrations").split("\0");
+  const migrations = [], unsafe = [];
+  for (let i = 0; i + 1 < changes.length; i += 2) {
+    const [status, path] = [changes[i], changes[i + 1]];
+    if (!path.endsWith(".up.sql")) continue;
+    if (status === "A") migrations.push(path);
+    else if (status === "M") {
+      const before = uncommentedSQL(git("show", base + ":" + path));
+      if (before === null || before !== uncommentedSQL(git("show", head + ":" + path))) unsafe.push(path);
+    } else unsafe.push(path);
+  }
+  const sql = migrations.map(path => git("show", head + ":" + path));
+  // Only an unambiguous FK declaration in the old SQL can authorize a drop.
+  const foreignKeys = sql.some(s => /\bdrop\s+constraint\b/i.test(s))
+    ? knownForeignKeys(git("grep", "-h", "-e", "", base, "--", ":(glob)server/migrations/*.up.sql"))
+    : new Set();
+  const created = new Set();
+  unsafe.push(...migrations.filter((_, i) => !additiveSQL(sql[i], foreignKeys, created)));
+  return { migrations, unsafe };
 }
 
 async function api(env, path, fetchImpl) {
@@ -157,8 +267,7 @@ export const slot = (ms, period = 8 * 3600e3, start = (7 * 60 + 17) * 60e3) => M
 // `tried` says that an earlier run already chose it: a slot repeats neither a failure nor a skip.
 export async function candidate(env, fetchImpl = fetch) {
   const start = slot(Date.parse((await api(env, `actions/runs/${env.GITHUB_RUN_ID}`, fetchImpl)).created_at));
-  const { workflow_runs: ci } = await api(env, "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100", fetchImpl);
-  const best = ci.filter((r) => Date.parse(r.updated_at) <= start).sort((a, b) => b.run_number - a.run_number)[0];
+  const best = await latestGreenMain((path) => api(env, path, fetchImpl), start);
   if (!best) throw new GateError(`no main commit had green CI at ${new Date(start).toISOString()}`);
   const first = slot(Date.parse(best.updated_at) - 1) + 8 * 3600e3; // the first slot that could choose it
   const { workflow_runs: runs } = await api(env, `actions/workflows/cd-deploy.yml/runs?branch=main&per_page=100&created=%3E%3D${new Date(first).toISOString().slice(0, 19)}Z`, fetchImpl);
@@ -262,33 +371,72 @@ export async function cutover(o, deps = {}) {
     renameSync(`${markerPath}.tmp`, markerPath);
   };
   const job = { run: o.run, attempt: o.attempt, runner: o.runner };
-  const running = (c) => {
-    const r = run(podman, ["inspect", c, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000, env });
-    const [name = "", digest = "", status = ""] = r.status === 0 ? r.stdout.trim().split("|") : [];
-    return name && digest && status === "running" ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
+  const inspect = (kind, container) => {
+    const r = run(podman, ["inspect", container, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000, env });
+    if (r.error || r.status !== 0) {
+      return { error: `${kind} container ${container}: inspect ${r.error?.code === "ETIMEDOUT" ? "timeout" : "failed"}` };
+    }
+    const [name, digest, status] = r.stdout.trim().split("|");
+    const image = name && digest ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
+    const error = status !== "running" ? `state ${status || "unknown"}` : !image ? "image digest unreadable" : "";
+    return { image, error: error && `${kind} container ${container}: ${error}` };
   };
-  const get = (url) => fetchImpl(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
-  // podman reports a container as running while its port forwarder is dead, so ask the published
-  // port for a page and for an API call that the web container passes on to the backend.
-  const webServes = async () => {
-    const base = publishedOrigin(run, podman, cfg.WEB_CONTAINER, env);
-    if (!base) return false;
-    return (await Promise.all([get(`${base}/login`), get(`${base}/api/config`)])).every((p) => p?.ok);
+  const probe = async (name, url) => {
+    const timeoutSeconds = 10;
+    const signal = AbortSignal.timeout(timeoutSeconds * 1000);
+    let status;
+    try {
+      const res = await fetchImpl(url, { signal });
+      status = `HTTP ${res.status}`;
+      if (res.ok && name === "/health") {
+        const body = await res.json();
+        const sha = typeof body?.commit === "string" && SHA.test(body.commit) ? body.commit : "";
+        return { sha, error: body?.status === "ok" && sha ? "" : `${name}: ${status}, missing healthy commit` };
+      }
+      if (res.ok) return {};
+      const checks = name === "/readyz" ? (await res.json())?.checks : undefined;
+      return { error: `${name}: ${status}${checks ? `, checks=${JSON.stringify(checks)}` : ""}` };
+    } catch (err) {
+      if (signal.aborted || err.name === "TimeoutError") {
+        return { error: `${name}: client timeout (${timeoutSeconds} s)${status ? ` reading ${status} response` : ""}` };
+      }
+      const reason = status ? "invalid JSON" : "request failed";
+      return { error: `${name}: ${status ? `${status}, ` : ""}${reason}` };
+    }
   };
   const live = async () => {
-    const [res, ready, web] = await Promise.all([get(cfg.HEALTH_URL), get(cfg.READY_URL), webServes()]);
-    const h = res?.ok && ready?.ok ? await res.json().catch(() => ({})) : {};
-    return { sha: h.status === "ok" ? (h.commit ?? "") : "", backend: running(cfg.BACKEND_CONTAINER), web: web ? running(cfg.WEB_CONTAINER) : "" };
+    // Ask the published port for both a page and an API call it proxies to the backend.
+    const base = publishedOrigin(run, podman, cfg.WEB_CONTAINER, env);
+    const [health, ready, login, config] = await Promise.all([
+      probe("/health", cfg.HEALTH_URL),
+      probe("/readyz", cfg.READY_URL),
+      base && probe("/login", `${base}/login`),
+      base && probe("/api/config", `${base}/api/config`),
+    ]);
+    // Read identity independently of health so a failed probe can't hide drift.
+    const backend = inspect("backend", cfg.BACKEND_CONTAINER);
+    const web = inspect("web", cfg.WEB_CONTAINER);
+    const errors = [health.error, ready.error, login?.error, config?.error,
+      !base && "web /login and /api/config: published port unavailable", backend.error, web.error].filter(Boolean);
+    return { sha: health.sha, backend: backend.image, web: web.image, errors, backendReady: !health.error && !ready.error && !backend.error };
   };
-  const same = (a, b) => a.sha === b.sha && a.backend === b.backend && a.web === b.web;
   const pick = ({ sha, backend, web }) => ({ sha, backend, web });
+  const changes = (s, t) => ["sha", "backend", "web"]
+    .filter((k) => s[k] && s[k] !== t[k])
+    .map((k) => `${k === "sha" ? "commit" : k} changed: ${s[k]} != ${t[k]}`);
+  const same = (s, t) => !s.errors.length && !changes(s, t).length;
+  const found = (s, t) => [...changes(s, t), ...s.errors].join("; ");
   const readySeconds = seconds(cfg.READY_SECONDS, 180);
   const settle = async (t, wait = readySeconds) => {
-    let s = await live();
-    for (const end = Date.now() + wait * 1000; !same(s, t) && Date.now() < end; s = await live()) await sleep(1000);
-    return s;
+    const end = Date.now() + wait * 1000;
+    for (;;) {
+      const s = await live();
+      if (same(s, t)) return s;
+      log(`E5 readback failed: ${found(s, t)}`);
+      if (changes(s, t).length || Date.now() >= end) return s;
+      await sleep(1000);
+    }
   };
-  const found = (s) => `commit ${s.sha || "none (unhealthy)"}, backend ${s.backend || "none"}, web ${s.web || "none (stopped or not answering)"}`;
   const override = join(cfg.STATE_DIR, "images.yml");
   const up = (t) => {
     // podman-compose starts neither container before both have stopped. The backend stops at once, but the
@@ -320,7 +468,7 @@ export async function cutover(o, deps = {}) {
   };
   const [hold, release] = [() => upstream("127.0.0.2"), () => upstream("127.0.0.1")];
 
-  let m = existsSync(markerPath) ? JSON.parse(readFileSync(markerPath, "utf8")) : null;
+  const m = existsSync(markerPath) ? JSON.parse(readFileSync(markerPath, "utf8")) : null;
   if (o.verify) {
     release(); // a deploy job that was killed may have left requests held
     if (!m) fail(["no runner baseline on E5"]);
@@ -329,57 +477,51 @@ export async function cutover(o, deps = {}) {
     if (m.state !== "clear") errors.push(`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}`);
     if (m.sha !== o.sha) errors.push(`the E5 baseline is ${m.sha}, not the candidate ${o.sha}`);
     for (const [kind, name] of [["backend", cfg.BACKEND_CONTAINER], ["web", cfg.WEB_CONTAINER]]) {
-      const image = running(name);
+      const observed = s[kind];
+      const image = observed && observed !== m[kind] ? observed : inspect(kind, name).image;
       if (image && image !== m[kind]) errors.push(`${kind} ${image} is not the pinned ${m[kind]}`);
     }
+    if (s.sha && s.sha !== m.sha) errors.push(`commit ${s.sha} is not the baseline ${m.sha}`);
     // `served` goes to the record job: this candidate after a passed check, or the commit its
     // rollback restored. That second case still fails, because deployments are suspended.
-    if (same(s, m) && (!errors.length || m.rolledBackFrom === o.sha)) served(m.sha);
+    const rolledBack = m.rolledBackFrom === o.sha;
+    if (same(s, m) && (!errors.length || rolledBack)) served(m.sha, rolledBack && m.job?.run === o.run);
     if (same(s, m)) return (fail(errors), "verified");
-    const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s)}`;
-    if (errors.length) fail([dead, ...errors, "not recreated: only a finished deployment of this candidate is"]);
+    const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s, m)}`;
+    if (o.deployState !== "deployed") errors.push(`deploy job reported ${o.deployState || "no cutover state"}`);
+    if (errors.length) fail([dead, ...errors, "not recreated: recovery requires a finished cutover of this candidate"]);
     // Safe with migrations: the deploy job saw these digests ready, so their migrations are applied and
     // the entrypoint's migrate step has nothing to do. `up` alone keeps a container that looks Up, and
     // one without conmon cannot be restarted. The job fails either way, because E5 was down.
-    const backendDead = s.sha !== m.sha || s.backend !== m.backend;
+    const backendDead = !s.backendReady || s.backend !== m.backend;
     for (const c of [cfg.WEB_CONTAINER, ...(backendDead ? [cfg.BACKEND_CONTAINER] : [])]) exec(podman, ["rm", "-f", "--ignore", c]);
     up(m);
     const after = await settle(m);
-    fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after)}`}`]);
+    fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after, m)}`}`]);
   }
   const now = await live();
+  const current = () => (log(`E5 already runs ${o.sha}; nothing to deploy`), "current");
   if (o.adopt) {
-    fail(SHA.test(now.sha) && now.backend && now.web ? [] : ["cannot adopt: E5 is not healthy or a running image digest is unreadable"]);
-    m = { state: "clear", ...now, adopted: true, job };
-    save(m);
+    fail(same(now, o) ? [] : [`cannot adopt: ${found(now, o)}`]);
+    save({ state: "clear", ...pick(now), adopted: true, job });
+    return current();
   }
   if (!m) fail(["no runner baseline on E5; an allowed actor must check E5 and dispatch with adopt"]);
   if (m.state !== "clear") fail([`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}; an allowed actor must check E5 and dispatch with adopt`]);
-  const drift = ["sha", "backend", "web"].filter((k) => now[k] !== m[k]).map((k) => `${k} ${now[k] || "unreadable"} != ${m[k]}`);
-  if (drift.length) {
-    const reason = `E5 differs from the last runner deployment: ${drift.join(", ")}`;
+  if (!same(now, m)) {
+    const reason = `E5 differs from the last runner deployment: ${found(now, m)}`;
     save({ ...m, state: "suspended", reason, job });
     fail([reason]);
   }
-  if (o.sha === m.sha) return (log(`E5 already runs ${o.sha}; nothing to deploy`), "current");
+  if (o.sha === m.sha) return current();
   const contains = (a, b) => run("git", ["merge-base", "--is-ancestor", b, a], { encoding: "utf8" }).status === 0;
   if (o.plan && contains(m.sha, o.sha)) return (log(`E5 already runs ${m.sha}, which contains ${o.sha}`), "current");
   if (!contains(o.sha, m.sha)) fail([`stale candidate: ${o.sha} does not descend from the live ${m.sha}`]);
   if (o.plan && !exec("git", ["diff", "--name-only", m.sha, o.sha, "--", ...IMAGE_INPUTS])) return (log(`nothing between ${m.sha} and ${o.sha} changes an image`), "unchanged");
-  const migrations = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=A", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter((f) => f.endsWith(".up.sql"));
-  const changed = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=MDT", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter(f => f.endsWith(".up.sql"));
-  const sql = migrations.map(f => exec("git", ["show", o.sha + ":" + f], false));
-  let foreignKeys = new Set();
-  // Only recognize an explicitly named FK whose single declaration in the old SQL is
-  // unambiguous. Implicit names, redeclarations and procedural SQL remain manual-only.
-  if (sql.some(s => /\bdrop\s+constraint\b/i.test(s))) {
-    const history = exec("git", ["grep", "-h", "-e", "", m.sha, "--", ":(glob)server/migrations/*.up.sql"]);
-    foreignKeys = knownForeignKeys(history);
-  }
-  const createdTables = new Set();
-  const compatible = !changed.length && sql.every(s => additiveSQL(s, foreignKeys, createdTables));
+  const { migrations, unsafe } = migrationPlan((...args) => exec("git", args, false), m.sha, o.sha);
+  const compatible = !unsafe.length;
   if (o.automatic && !compatible) {
-    log("::notice::" + o.sha + " has destructive or unknown migrations: " + [...changed, ...migrations].join(", ") + ". To deploy it, an allowed actor runs: gh run rerun " + o.run + " -R " + o.repository);
+    log("::notice::" + o.sha + " has destructive or unknown migrations: " + unsafe.join(", ") + ". To deploy it, an allowed actor runs: gh run rerun " + o.run + " -R " + o.repository);
     return "approval";
   }
   const rollback = !migrations.length || (o.slot && compatible);
@@ -407,10 +549,20 @@ export async function cutover(o, deps = {}) {
     } finally {
       release();
     }
-    if (!same(s, t)) return `readback found ${found(s)}`;
-    for (let left = seconds(cfg.OBSERVE_SECONDS, 120); left > 0; left -= 10) {
+    if (!same(s, t)) return `readback found ${found(s, t)}`;
+    // Extend observation past the deadline only to resolve an outstanding failure.
+    let bad = 0;
+    for (let left = seconds(cfg.OBSERVE_SECONDS, 120); left > 0 || bad > 0; left -= 10) {
       await sleep(10_000);
-      if (!same(await live(), t)) return "E5 became unhealthy or changed during the observation window";
+      const sample = await live();
+      if (same(sample, t)) {
+        bad = 0;
+        continue;
+      }
+      const reason = `E5 observation window sample failed: ${found(sample, t)}`;
+      log(reason);
+      if (changes(sample, t).length) return reason;
+      if (++bad === 3) return `${reason} (3 consecutive bad samples)`;
     }
     return "";
   };
@@ -444,12 +596,14 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         if (r.status !== 0) throw new GateError("migration notice could not read git history");
         return r.stdout;
       };
-      const files = git("diff", "--name-only", "--no-renames", "--diff-filter=A", arg, "HEAD", "--", "server/migrations").trim().split("\n").filter(f => f.endsWith(".up.sql"));
-      const sql = files.map(f => git("show", "HEAD:" + f));
-      const foreignKeys = sql.some(s => /\bdrop\s+constraint\b/i.test(s)) ? knownForeignKeys(git("grep", "-h", "-e", "", arg, "--", ":(glob)server/migrations/*.up.sql")) : new Set();
-      const created = new Set();
-      const unsafe = files.filter((f, i) => !additiveSQL(sql[i], foreignKeys, created));
-      if (unsafe.length) console.log("::notice::Scheduled deploy needs approval for migrations: " + unsafe.join(", "));
+      const { unsafe } = migrationPlan(git, arg, "HEAD");
+      if (unsafe.length) {
+        const message = "Scheduled deploy needs approval for migrations: " + unsafe.join(", ");
+        if (process.argv[4] === "--strict") {
+          throw new GateError(message + ". Use additive SQL or split out the migration for separate deployment approval.");
+        }
+        console.log("::notice::" + message);
+      }
       return "migration notice checked";
     },
     // Runs again in the deploy job, so a job-only rerun cannot skip the actor check.
@@ -469,8 +623,24 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       return output({ run: found?.id ?? "" });
     },
     admit: async () => output(admit(JSON.parse(readFileSync(arg, "utf8")), await buildRun(env, env.QUALIFY_RUN, fetch), { sha: env.CANDIDATE_SHA, repository: env.GITHUB_REPOSITORY })),
-    cutover: () => cutover({ ...slotOptions, config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, backend: env.BACKEND_REF, web: env.WEB_REF, adopt: env.ADOPT === "true", dryRun: env.DRY_RUN === "true", run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME }),
-    verify: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true }, { served: (sha) => output({ served: sha }) }),
+    cutover: async () => {
+      const state = await cutover({
+        ...slotOptions,
+        config: env.HOST_CONFIG,
+        sha: env.CANDIDATE_SHA,
+        backend: env.BACKEND_REF,
+        web: env.WEB_REF,
+        adopt: env.ADOPT === "true",
+        dryRun: env.DRY_RUN === "true",
+        attempt: env.GITHUB_RUN_ATTEMPT,
+        runner: env.RUNNER_NAME,
+      });
+      return output({ state });
+    },
+    verify: () => cutover(
+      { config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true, run: env.GITHUB_RUN_ID, deployState: env.DEPLOY_STATE },
+      { served: (sha, rolledBack) => output({ served: sha, rolled_back: rolledBack }) },
+    ),
   };
   try {
     if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs migrations <base>|authorize|plan|find|admit <record>|cutover|verify");

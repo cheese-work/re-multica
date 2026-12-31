@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -171,37 +171,27 @@ func RequireWorkspaceMember(queries *db.Queries) func(http.Handler) http.Handler
 	return buildMiddleware(queries, resolveWorkspaceUUID(queries), nil)
 }
 
-// RequireWorkspaceRole is like RequireWorkspaceMember but additionally checks
-// that the member has one of the specified roles.
-func RequireWorkspaceRole(queries *db.Queries, roles ...string) func(http.Handler) http.Handler {
-	return buildMiddleware(queries, resolveWorkspaceUUID(queries), roles)
+// RequireWorkspaceCapability resolves membership and checks the workspace action.
+func RequireWorkspaceCapability(queries *db.Queries, action capability.Capability) func(http.Handler) http.Handler {
+	return buildMiddleware(queries, resolveWorkspaceUUID(queries), &action)
 }
 
 // RequireWorkspaceMemberFromURL resolves the workspace ID from a chi URL
 // parameter, validates membership, and injects into context.
 func RequireWorkspaceMemberFromURL(queries *db.Queries, param string) func(http.Handler) http.Handler {
 	return buildMiddleware(queries, func(r *http.Request) (string, error) {
-		id := chi.URLParam(r, param)
-		if id == "" {
-			return "", nil
-		}
-		return id, nil
+		return chi.URLParam(r, param), nil
 	}, nil)
 }
 
-// RequireWorkspaceRoleFromURL is like RequireWorkspaceMemberFromURL but
-// additionally checks that the member has one of the specified roles.
-func RequireWorkspaceRoleFromURL(queries *db.Queries, param string, roles ...string) func(http.Handler) http.Handler {
+// RequireWorkspaceCapabilityFromURL checks a workspace action using the URL parameter.
+func RequireWorkspaceCapabilityFromURL(queries *db.Queries, param string, action capability.Capability) func(http.Handler) http.Handler {
 	return buildMiddleware(queries, func(r *http.Request) (string, error) {
-		id := chi.URLParam(r, param)
-		if id == "" {
-			return "", nil
-		}
-		return id, nil
-	}, roles)
+		return chi.URLParam(r, param), nil
+	}, &action)
 }
 
-func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []string) func(http.Handler) http.Handler {
+func buildMiddleware(queries *db.Queries, resolve workspaceResolver, action *capability.Capability) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			workspaceID, resolveErr := resolve(r)
@@ -266,29 +256,24 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 				writeError(w, http.StatusInternalServerError, "failed to resolve workspace role")
 				return
 			}
-			if member.Role == "guest" && !GuestMayRequest(r) {
+			access := capability.Resource{Visible: true, Listed: true}
+			if !capability.Can(member.Role, capability.WorkspaceReadFull, access) && !GuestMayRequest(r) {
 				RefuseGuest(w, r)
 				return
 			}
 
-			if len(roles) > 0 {
-				allowed := false
-				for _, role := range roles {
-					if member.Role == role {
-						allowed = true
-						break
-					}
+			if action != nil && !capability.Can(member.Role, *action, access) {
+				message := "insufficient permissions"
+				if capability.Can(ownRole, *action, access) {
+					message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))
 				}
-				if !allowed {
-					if slices.Contains(roles, ownRole) {
-						writeError(w, http.StatusForbidden, cappedRoleMessage(member.Role, roles))
-						return
-					}
-					writeError(w, http.StatusForbidden, "insufficient permissions")
-					return
-				}
+				writeError(w, http.StatusForbidden, message)
+				return
 			}
 
+			if scope, ok := r.Context().Value(readVolumeWorkspaceKey{}).(*string); ok {
+				*scope = util.UUIDToString(wsUUID)
+			}
 			ctx := SetMemberContext(r.Context(), workspaceID, member)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

@@ -14,7 +14,7 @@ import { useAgentApps } from "./use-agent-apps";
 export function AgentAppsProperty({ agent }: { agent: Agent }) {
   const { t } = useT("agents");
   const { rows, isLoading, isError } = useAgentApps(agent.id);
-  const missing = rows.filter((row) => needsViewerAccount(row.app.account_scope, row.status)).length;
+  const missing = rows.filter((row) => !row.invalidPersonal && needsViewerAccount(row.app.account_scope, row.status)).length;
 
   const value = isLoading || isError
     ? "—"

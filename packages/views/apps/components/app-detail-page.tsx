@@ -8,10 +8,12 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { appCatalogOptions, appsOverviewOptions } from "@multica/core/connected-apps";
 import { ComposioToolkitLogo } from "../../common/composio-toolkit-logo";
-import { useComposioAvailable } from "../../common/use-composio-available";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { CollectionPageState } from "../../layout/collection-page";
 import { OBJECT_PAGE_BODY, ObjectIdentity, ObjectPage } from "../../layout/object-page";
-import { useT } from "../../i18n";
+import { formatExactTime, formattableTimeZone } from "../../common/relative-time";
+import { useViewingTimezone } from "../../common/use-viewing-timezone";
+import { useLocale, useT } from "../../i18n";
 import { useAppCategoryLabel } from "../hooks/use-app-category-label";
 import { useAppConnectReturn } from "../hooks/use-app-connect-return";
 import { AppAccountsSection } from "./app-accounts-card";
@@ -25,11 +27,13 @@ const LAYOUT_ID = "multica_app_detail_layout";
 export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
   const { t } = useT("settings");
   const { t: tl } = useT("layout");
+  const locale = useLocale();
+  const timeZone = useViewingTimezone();
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const available = useComposioAvailable();
-  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: available });
-  const catalog = useQuery({ ...appCatalogOptions(wsId), enabled: available });
+  const available = useAppsAvailable(wsId);
+  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: available === true });
+  const catalog = useQuery({ ...appCatalogOptions(wsId), enabled: available === true });
   const categoryLabel = useAppCategoryLabel();
   useAppConnectReturn();
 
@@ -43,7 +47,12 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
   if (!available) {
     return (
       <ObjectPage type="app" layoutId={LAYOUT_ID} segments={[listSegment]} leaf={leaf}>
-        <CollectionPageState icon={Plug} title={t(($) => $.connected_apps.hub.unavailable)} />
+        <CollectionPageState
+          icon={Plug}
+          title={available === undefined
+            ? t(($) => $.connected_apps.loading)
+            : t(($) => $.connected_apps.hub.unavailable)}
+        />
       </ObjectPage>
     );
   }
@@ -67,6 +76,11 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
   }
 
   const data = overview.data;
+  const lastRead = data?.team.find((account) => account.toolkit_slug === toolkitSlug && account.status === "active")?.last_successful_read_at;
+  const teamOnly = entry?.team_only || data?.team_only_toolkits?.includes(toolkitSlug) ||
+    data?.agent_apps.some((app) => app.toolkit_slug === toolkitSlug && app.team_only);
+  const showPersonal = !teamOnly && (!!entry || (catalog.isError && !!data?.team_only_toolkits) ||
+    !!data?.personal.some((account) => account.toolkit_slug === toolkitSlug));
   return (
     <ObjectPage
       type="app"
@@ -74,7 +88,8 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
       segments={[listSegment]}
       leaf={leaf}
       panel={
-        data ? <AppCapabilitiesCard slug={toolkitSlug} /> : undefined
+        data && !catalog.isPending && !entry?.server_configured
+          ? <AppCapabilitiesCard slug={toolkitSlug} /> : undefined
       }
     >
       <div className={OBJECT_PAGE_BODY}>
@@ -90,10 +105,22 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
           title={name}
           description={categoryLabel.entry(entry)}
         />
+        {entry?.server_configured && (
+          <p className="text-body text-muted-foreground">
+            {t(($) => $.connected_apps.connector_last_read)}{" "}
+            {lastRead
+              ? <time dateTime={lastRead}>{formatExactTime(lastRead, locale, formattableTimeZone(timeZone))}</time>
+              : t(($) => $.connected_apps.connector_no_read)}
+          </p>
+        )}
         {data ? (
           <>
-            <AppAccountsSection slug={toolkitSlug} name={name} logo={entry?.logo} overview={data} />
-            <AppAgentsCard slug={toolkitSlug} name={name} entry={entry} overview={data} />
+            {!catalog.isPending && (
+              <>
+                <AppAccountsSection slug={toolkitSlug} name={name} logo={entry?.logo} overview={data} showPersonal={showPersonal} />
+                <AppAgentsCard slug={toolkitSlug} name={name} entry={entry} overview={data} />
+              </>
+            )}
             <AppActivityCard slug={toolkitSlug} name={name} canManage={data.can_manage} />
           </>
         ) : (

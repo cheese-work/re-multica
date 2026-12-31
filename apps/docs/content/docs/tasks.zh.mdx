@@ -131,7 +131,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 
 | 原因 | 含义 | 处理 |
 | --- | --- | --- |
-| `provider_auth_or_access` | 模型服务认证失败或无访问权限（401/403） | 在该 AI 编程工具中重新登录，或检查 API key |
+| `provider_auth_or_access` | 模型服务认证失败或无访问权限 | 检查模型账号的登录状态、API key 和所需资源的访问权限 |
 | `provider_quota_limit` | 配额或余额用尽 | 充值或更换账号 |
 | `provider_capacity_or_rate_limit` | 限流或容量不足 | 429 和 529 会在 30 秒、2 分钟、5 分钟后自动重试；其他情况稍后重试 |
 | `provider_server_error` | 模型服务端错误（5xx） | 503 会在 30 秒、2 分钟、5 分钟后自动重试；其他情况稍后重试 |
@@ -146,6 +146,8 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `empty_or_unparseable_output` | 工具无输出或输出无法解析 | 重试；反复出现时检查工具安装 |
 | `agent_timeout` | 工具长时间无响应被终止 | 重试或缩小任务范围 |
 | `unknown` | 未能归类的失败 | 查看执行日志中的原始报错 |
+
+Codex 或 Claude 因安全原因终止运行时，该任务的新运行会暂停。`GET /api/issues/{id}/provider-safety-hold` 可查看原因和运行 ID。已登录的工作区所有者或管理员可用 `DELETE /api/issues/{id}/provider-safety-hold/{taskId}` 解除暂停。默认在 24 小时内出现三次拒绝时，会通知工作区所有者一次。可通过 `settings.dispatch.provider_refusal_alert_count` 调整次数。
 
 </Tab>
 </Tabs>

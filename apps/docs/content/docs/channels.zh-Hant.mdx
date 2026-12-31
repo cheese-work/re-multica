@@ -14,16 +14,16 @@ Multica Cloud 暫未開放企業微信。自託管環境啟用後才會顯示企
 
 ## 選擇平臺
 
-| | 飛書 / Lark | Slack | 釘釘 | 企業微信 | Telegram | 微信 |
-|---|---|---|---|---|---|---|
-| 安裝方式 | 在 Multica 中生成二維碼，用飛書掃碼授權 | 在 Slack 建立 app，再把兩個 token 填入 Multica | 建立企業內部應用和 Stream 模式機器人，再把 AppKey 與 AppSecret 填入 Multica | 在企業微信管理後臺建立智慧機器人並開啟長連線，再把 Bot ID 與 Secret 填入 Multica | 用 @BotFather 建立 Bot，再把 token 填入 Multica | 用自己的微信帳號掃描 QR 碼 |
-| 私聊 AI 代理 | 支援 | 支援 | 支援 | 支援 | 支援 | 僅限掃碼連線的帳號 |
-| 群聊或頻道 | @ Bot 後觸發 | @ Bot 後觸發 | @ Bot 後觸發 | @ Bot 後觸發 | @ Bot 或回覆 Bot 後觸發 | 不支援 |
-| 建立任務 | `/issue` 訊息命令，按輸入直接建立 | `/issue` slash 命令，AI 代理整理描述後建立 | `/issue` 訊息命令，按輸入直接建立 | `/issue` 訊息命令，按輸入直接建立 | `/issue` 訊息命令，按輸入直接建立 | `/issue` 訊息命令，按輸入直接建立 |
-| 查看命令 | `/help` | `@Multica /help` | `/help` | `/help` | `/help` | `/help` |
-| 新建 Chat | `/new [訊息]` | 私聊：`/new [訊息]`；頻道/thread：`@Multica /new [訊息]` | `/new [訊息]` | `/new [訊息]` | `/new [訊息]` | `/new [訊息]` |
-| 清空當前 Chat 上下文 | `/clear [訊息]` | 私聊：`/clear [訊息]`；頻道/thread：`@Multica /clear [訊息]` | `/clear [訊息]` | `/clear [訊息]` | `/clear [訊息]` | `/clear [訊息]` |
-| 連線方式 | 平臺長連線 | Socket Mode | Stream 模式 | 平臺長連線 | `getUpdates` 長輪詢 | iLink 長輪詢 |
+| | 飛書 / Lark | Slack | 釘釘 | 企業微信 | Telegram | 微信 | Discord |
+|---|---|---|---|---|---|---|---|
+| 安裝方式 | 在 Multica 中生成二維碼，用飛書掃碼授權 | 在 Slack 建立 app，再把兩個 token 填入 Multica | 建立企業內部應用和 Stream 模式機器人，再把 AppKey 與 AppSecret 填入 Multica | 在企業微信管理後臺建立智慧機器人並開啟長連線，再把 Bot ID 與 Secret 填入 Multica | 用 @BotFather 建立 Bot，再把 token 填入 Multica | 用自己的微信帳號掃描 QR 碼 | 在 Discord 開發者入口網站建立機器人，再將權杖貼到 Multica |
+| 私聊 AI 代理 | 支援 | 支援 | 支援 | 支援 | 支援 | 僅限掃碼連線的帳號 | 支援 |
+| 群聊或頻道 | @ Bot 後觸發 | @ Bot 後觸發 | @ Bot 後觸發 | @ Bot 後觸發 | @ Bot 或回覆 Bot 後觸發 | 不支援 | @ 提及機器人 |
+| 建立任務 | `/issue` 訊息命令，按輸入直接建立 | `/issue` slash 命令，AI 代理整理描述後建立 | `/issue` 訊息命令，按輸入直接建立 | `/issue` 訊息命令，按輸入直接建立 | `/issue` 訊息命令，按輸入直接建立 | `/issue` 訊息命令，按輸入直接建立 | `/issue` 訊息命令，按輸入直接建立 |
+| 查看命令 | `/help` | `@Multica /help` | `/help` | `/help` | `/help` | `/help` | `/help` |
+| 新建 Chat | `/new [訊息]` | 私聊：`/new [訊息]`；頻道/thread：`@Multica /new [訊息]` | `/new [訊息]` | `/new [訊息]` | `/new [訊息]` | `/new [訊息]` | `/new [訊息]` |
+| 清空當前 Chat 上下文 | `/clear [訊息]` | 私聊：`/clear [訊息]`；頻道/thread：`@Multica /clear [訊息]` | `/clear [訊息]` | `/clear [訊息]` | `/clear [訊息]` | `/clear [訊息]` | `/clear [訊息]` |
+| 連線方式 | 平臺長連線 | Socket Mode | Stream 模式 | 平臺長連線 | `getUpdates` 長輪詢 | iLink 長輪詢 | Gateway WebSocket |
 
 新連線目前只開放中國大陸版飛書；已有的國際版 Lark 連線仍可繼續使用和管理。
 
@@ -41,6 +41,7 @@ Telegram 會把圖片、檔案、影片和音訊作為附件轉交給 AI 代理�
 - [Slack Bot 接入](/slack-bot-integration)
 - [釘釘 Bot 接入](/dingtalk-bot-integration)
 - [Telegram Bot 接入](/telegram-bot-integration)
+- [Discord 機器人整合](/discord-bot-integration)
 - [微信 Bot 接入](/weixin-bot-integration)
 
 ## 訊息的執行流程
@@ -82,7 +83,7 @@ Telegram 會把圖片、檔案、影片和音訊作為附件轉交給 AI 代理�
 
 微信在掃碼時將微信帳號繫結到發起連線的 Multica 使用者，訊息按該使用者的工作區權限執行。請用自己的帳號掃碼，不要分享 QR 碼；其他帳號和群聊訊息不會被接收。
 
-對於飛書/Lark、Slack、釘釘、企業微信和 Telegram，成員第一次向 Bot 發訊息時，會收到一個帳號繫結連結。登入 Multica 後，平臺帳號與當前工作區成員關聯。
+對於飛書/Lark、Slack、釘釘、企業微信和 Telegram，成員第一次向 Bot 發訊息時，會收到一個帳號繫結連結。登入 Multica 並確認綁定後，平台帳號會與目前的工作區成員身分關聯。
 
 繫結完成後，Multica 才會執行 AI 代理。每條訊息都會重新檢查帳號繫結和工作區成員身份；離開工作區後，不能繼續透過 Bot 使用它。
 
@@ -105,6 +106,7 @@ MULTICA_LARK_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 MULTICA_SLACK_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 MULTICA_DINGTALK_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 MULTICA_WECOM_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
+MULTICA_DISCORD_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_TELEGRAM_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 MULTICA_WEIXIN_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 ```

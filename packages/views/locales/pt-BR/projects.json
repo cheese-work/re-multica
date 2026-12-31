@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "Um aplicativo",
+    "description": "Veja quem pode acessar as fontes de {{name}} pelo Multica.",
+    "sources": "Fontes",
+    "people": "Pessoas e agentes",
+    "room": "Sala do aplicativo",
+    "map": "Mapa de acesso",
+    "clear": "Limpar seleção",
+    "last": "Última leitura indisponível",
+    "failed": "Não foi possível carregar os acessos. Confira sua conexão e tente de novo.",
+    "person": "Pessoa",
+    "agent": "Agente",
+    "access": "Ver acesso",
+    "reach": "Ver alcance",
+    "agents": "Agentes que você pode chamar"
+  },
   "lead_reply": "Nova resposta do líder",
   "lead_failed": "Falha na execução do líder",
   "wakeup": {
@@ -202,6 +218,16 @@
     }
   },
   "resources": {
+    "verify": "Verificar acesso",
+    "checking": "Verificando…",
+    "unknown": "Não foi possível verificar. Tente novamente.",
+    "pending": "A importação do repositório aguarda aprovação.",
+    "import_repo": "Peça ao administrador para adicionar o repositório pelo GitHub e escolher Importar.",
+    "configure": "O administrador do GitHub deve incluir o repositório no acesso do aplicativo instalado.",
+    "verified": "Leitura do GitHub verificada. Agente não testado.",
+    "unchecked": "Acesso não verificado.",
+    "admin": "Abrir configurações",
+    "unfiled": "Sem pasta. Consulte Projetos.",
     "section_header": "Recursos",
     "add": "Adicionar",
     "add_repo": "Repositório do GitHub",
@@ -347,6 +373,8 @@
     "failed": "Não foi possível salvar as alterações de acesso.",
     "load_failed": "Não foi possível carregar os membros do projeto.",
     "publish_title": "Tornar este projeto visível para todo o espaço de trabalho?",
+    "confirm_move": "Mais pessoas poderão ver este conteúdo. Quer continuar?",
+    "release_archived_autopilots": "Excluir este projeto e tornar seus autopilotos arquivados e o histórico deles visíveis para todo o espaço de trabalho?",
     "publish_description": "Todos os membros do espaço de trabalho poderão ver este projeto e suas tarefas, comentários e anexos.",
     "done": "Concluído",
     "retry": "Tentar novamente"

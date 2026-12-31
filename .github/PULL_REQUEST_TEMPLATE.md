@@ -28,5 +28,7 @@
      or "none". A PR with no line here is missing from the changelog. -->
 Changelog:
 
+<!-- If a product feature extends a ledger entry, add a standalone Fork-Feature: <entry-id> line and an Upstream checked receipt. See fork-features/README.md. -->
+
 <!-- Link the issue this PR resolves so it closes on merge. -->
 Closes #

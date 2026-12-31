@@ -55,6 +55,8 @@ type claudeProcess struct {
 
 func (p *claudeProcess) Fingerprint() string { return p.fingerprint }
 
+func (p *claudeProcess) streamDone() <-chan struct{} { return p.procDone }
+
 // Alive reports whether the process can take another turn. Stdin closes as
 // soon as stdout ends, before cmd.Wait returns, so a process with closed stdin
 // counts as dead even while procDone is still open: a warm hit writes its
@@ -314,6 +316,9 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 		cmd.Dir = opts.Cwd
 	}
 	cmd.Env = buildEnv(childEnv)
+	if opts.ManagedClaude != nil {
+		cmd.Env = opts.ManagedClaude.environment(childEnv)
+	}
 	if err := claudeRootSudoPreflight(args, cmd.Env); err != nil {
 		cleanupOnErr()
 		return nil, nil, err
@@ -353,6 +358,8 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 		return nil, nil, fmt.Errorf("start claude: %w", err)
 	}
 
+	recordWarmWorkerPID(sessionDir, cmd.Process.Pid, b.cfg.Logger)
+
 	b.cfg.Logger.Info("claude started", "warm_pool", pooled, "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
 
 	proc := &claudeProcess{
@@ -367,6 +374,9 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 		sessionDir:    sessionDir,
 		taskEnvFile:   taskEnvFile,
 		logger:        b.cfg.Logger,
+	}
+	if opts.ManagedClaude != nil && opts.ManagedClaude.KeepAlive != nil {
+		go opts.ManagedClaude.KeepAlive(ctx, proc.procDone)
 	}
 	return proc, usageSnapshot, nil
 }
@@ -430,6 +440,8 @@ func (b *claudeBackend) warmFingerprint(execPath string, opts ExecOptions) strin
 		BriefHash:     opts.WarmPoolBriefHash,
 		Env:           b.cfg.Env,
 		ExtraFlags:    []string{fmt.Sprintf("supplement=%t", opts.EnableTaskSupplement)},
+
+		PinToolOutputDir: b.cfg.PinWarmToolOutputDir,
 	})
 }
 

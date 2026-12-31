@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { PluginInstallation } from "@multica/core/types";
-import { collectModalSurfaces, pluginModalKey } from "./plugin-modal-surface";
+import { collectPluginSurfaces, pluginModalKey } from "./plugin-modal-surface";
 
 // Canonical matrix for which surfaces become modal menu entries. The component
 // suite covers rendering; it does not re-run these cases.
@@ -31,7 +31,9 @@ function surface(key: string, type: string) {
   return { key, type, name: key, entry: "ui/main.js" };
 }
 
-describe("collectModalSurfaces", () => {
+const collectModalSurfaces = (installations: readonly PluginInstallation[]) => collectPluginSurfaces(installations, "modal");
+
+describe("modal surface selection", () => {
   it("takes only modal surfaces, leaving panels to their own mount point", () => {
     const targets = collectModalSurfaces([
       installation({

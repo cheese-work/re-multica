@@ -50,6 +50,7 @@ doomed_tasks AS MATERIALIZED (
 doomed_lark_installations AS MATERIALIZED (
     SELECT id FROM lark_installation WHERE workspace_id IN (SELECT id FROM doomed)
 ),` + taskDependents + `,` + larkInstallationDependents + `,
+deleted_model_connection AS (DELETE FROM model_connection WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_workspace_setups AS (DELETE FROM workspace_setup WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_activity_log AS (DELETE FROM activity_log WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_agent AS (DELETE FROM agent WHERE workspace_id IN (SELECT id FROM doomed)),
@@ -104,6 +105,7 @@ deleted_lark_outbound_card_message AS (
 ),
 deleted_member AS (DELETE FROM member WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_notification_preference AS (DELETE FROM notification_preference WHERE workspace_id IN (SELECT id FROM doomed)),
+deleted_workspace_custom_role AS (DELETE FROM workspace_custom_role WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_pinned_item AS (DELETE FROM pinned_item WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_project AS (DELETE FROM project WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_project_resource AS (DELETE FROM project_resource WHERE workspace_id IN (SELECT id FROM doomed)),

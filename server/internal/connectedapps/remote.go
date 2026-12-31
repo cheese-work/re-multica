@@ -125,13 +125,14 @@ func (remotemcpUpstream) CallTool(ctx context.Context, endpoint, accessToken, na
 // remoteSupport is the Service state remote apps need. It is nil when the
 // deployment has no MCP apps secret key.
 type remoteSupport struct {
-	apps        map[string]RemoteApp
-	order       []string
-	box         Sealer
-	db          TxStarter
-	upstream    RemoteUpstream
-	redirectURI string
-	teamGate    composiointeg.TeamConnectGate
+	apps         map[string]RemoteApp
+	order        []string
+	box          Sealer
+	db           TxStarter
+	upstream     RemoteUpstream
+	redirectURI  string
+	personalGate composiointeg.PersonalConnectGate
+	teamGate     composiointeg.TeamConnectGate
 
 	mu    sync.Mutex
 	tools map[string]remoteToolCache
@@ -167,6 +168,7 @@ func newRemoteSupport(cfg Config, publicBase string) *remoteSupport {
 	// Connectors are remote apps whose server is this process.
 	connectors := map[string]*Connector{}
 	for _, c := range cfg.Connectors {
+		c.stopState = cfg.Queries.GetWorkspaceStop
 		endpoint := connectorEndpoint + c.Slug
 		connectors[endpoint] = &c
 		apps = append(apps[:len(apps):len(apps)], RemoteApp{Slug: c.Slug, Name: c.Name, Category: c.Category, Endpoint: endpoint, connector: &c})
@@ -207,11 +209,26 @@ func IsBuiltinRemoteApp(slug string) bool {
 
 // RemoteApp returns the remote app for slug when remote apps are enabled.
 func (s *Service) RemoteApp(slug string) (RemoteApp, bool) {
-	if s.remote == nil {
+	if s == nil || s.remote == nil {
 		return RemoteApp{}, false
 	}
 	app, ok := s.remote.apps[NormalizeSlug(slug)]
 	return app, ok
+}
+
+// TeamOnlyApp reports whether the app requires a workspace account, including
+// saved grants and requests for built-ins that are currently disabled.
+func (s *Service) TeamOnlyApp(slug string) bool {
+	if app, ok := s.RemoteApp(slug); ok {
+		return app.TeamOnly()
+	}
+	slug = NormalizeSlug(slug)
+	for _, app := range BuiltinRemoteApps {
+		if app.Slug == slug {
+			return app.TeamOnly()
+		}
+	}
+	return false
 }
 
 // RemoteApps lists the enabled remote apps in catalog order.
@@ -313,6 +330,12 @@ func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, wo
 	)
 }
 
+func (s *Service) SetPersonalConnectGate(gate composiointeg.PersonalConnectGate) {
+	if s.remote != nil {
+		s.remote.personalGate = gate
+	}
+}
+
 // CompleteRemoteConnect finishes the handshake the authorization server
 // redirected back with, storing the account's tokens. The result names the
 // app and owner whenever the state was valid, so a failure can still be shown
@@ -340,12 +363,20 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 		}
 	}
 	result := RemoteConnectResult{Slug: app.Slug, Scope: st.Scope, Owner: owner, Actor: actor, Workspace: workspace, ReturnTo: st.ReturnTo, Desktop: st.Desktop}
+	if !app.ServesWorkspace(util.UUIDToString(workspace)) {
+		return result, ErrRemoteState
+	}
 	if oauthError != "" || code == "" {
 		return result, fmt.Errorf("connectedapps: authorization not granted")
 	}
 	var tokens remotemcp.OAuthTokenResponse
 	if app.connector == nil {
 		if tokens, err = s.exchangeRemoteCode(ctx, app, clientID, code, st.Verifier); err != nil {
+			return result, err
+		}
+	}
+	if st.Scope == ScopePersonal && s.remote.personalGate != nil {
+		if err := s.remote.personalGate(ctx, owner, workspace); err != nil {
 			return result, err
 		}
 	}
@@ -356,6 +387,13 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 			return result, err
 		}
 		admitted = gateAdmitted
+	}
+	var lastSuccessfulRead pgtype.Timestamptz
+	if app.connector != nil {
+		if err := app.connector.verifyRead(ctx, s.now()); err != nil {
+			return result, err
+		}
+		lastSuccessfulRead = pgtype.Timestamptz{Time: s.now(), Valid: true}
 	}
 	access, err := s.seal(tokens.AccessToken)
 	if err != nil {
@@ -368,7 +406,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	row, err := s.q.UpsertRemoteAppConnection(ctx, db.UpsertRemoteAppConnectionParams{
 		AppSlug: app.Slug, Scope: st.Scope, OwnerID: owner, ConnectedBy: actor, OauthClientID: clientID,
 		AccessToken: access, RefreshToken: refresh, ExpiresAt: expiry(s.now(), tokens.ExpiresIn),
-		WorkspaceID: workspace,
+		WorkspaceID: workspace, LastReadAt: lastSuccessfulRead,
 	})
 	if err != nil {
 		return result, fmt.Errorf("connectedapps: save remote account: %w", err)
@@ -708,7 +746,7 @@ func (s *Service) resolveRemoteConnection(ctx context.Context, workspaceID, trig
 	if err != nil {
 		return account{}, db.RemoteAppConnection{}, err
 	}
-	acct := account{scope: scope, connectionID: row.ID, remote: true}
+	acct := account{scope: scope, connectionID: row.ID, connectedAt: row.ConnectedAt, remote: true}
 	if scope != ScopeTeam {
 		acct.owner = triggeredBy
 	}

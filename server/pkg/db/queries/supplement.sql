@@ -10,6 +10,9 @@ WITH candidate AS MATERIALIZED (
     JOIN agent_runtime r ON r.id = t.runtime_id
     WHERE t.id = @task_id
       AND t.status IN ('dispatched', 'waiting_local_directory')
+      AND pilot_route_allows(t, r, true)
+      AND NOT EXISTS (SELECT 1 FROM issue_provider_refusal h WHERE h.issue_id = t.issue_id
+                      AND (h.released_at IS NULL OR h.released_at >= t.created_at))
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
     FOR UPDATE OF t
 ), capability AS (
@@ -341,6 +344,8 @@ WITH next AS MATERIALIZED (
     JOIN agent_task_queue t ON t.id = s.task_id
     JOIN task_supplement_capability cap ON cap.task_id = t.id
     WHERE s.task_id = @task_id
+      AND (t.pilot_runtime_id IS NULL OR EXISTS (
+          SELECT 1 FROM comment c WHERE c.id = s.comment_id AND c.issue_id = t.issue_id))
       AND s.status = 'pending'
       AND t.status = 'running'
       AND cap.capability = 'task-supplement-v1'

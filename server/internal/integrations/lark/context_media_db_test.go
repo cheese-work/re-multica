@@ -75,7 +75,7 @@ func TestContextMediaCollisionPreservesBindingDB(t *testing.T) {
 					in.ParentID = "forward-owner"
 					fake.byID[in.ParentID] = []LarkMessage{{MessageID: in.ParentID, MessageType: "merge_forward", SenderID: "bob", SenderType: "user"}, media}
 				}
-				enricher := NewInboundEnricher(fake, InboundEnricherConfig{RecentContextSize: 5})
+				enricher := NewInboundEnricher(fake, groupCfg())
 				out := enricher.Enrich(t.Context(), in, InstallationCredentials{})
 				session := engine.NewChatSession(q, pool, channel.TypeFeishu, engine.SessionTitles{})
 				sender, workspaceID := util.MustParseUUID(fx.UserID), util.MustParseUUID(fx.WorkspaceID)

@@ -17,7 +17,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## 个人访问令牌
 
-个人访问令牌（PAT）以 `mul_` 开头，代表你的账号。它可以访问你有权访问的全部工作区和 API，需要像密码一样保管。
+如果账号在所属的所有工作区都是访客，则无法创建个人访问令牌。
+
+个人访问令牌（PAT）以 `mul_` 开头，代表你的账号。默认情况下，它可以访问你有权访问的全部工作区和 API，需要像密码一样保管。
 
 在 **设置 → 开发者接入 → API Token** 中创建令牌时，需要填写名称，并选择 30 天、90 天、1 年或永不过期，默认选中 90 天。完整令牌只显示一次；收起后，Multica 只保留：
 
@@ -27,13 +29,17 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 完整值无法找回，丢失时吊销旧令牌并创建新的。
 
-仅限 [Multica MCP](/multica-mcp) 使用的静态 `mul_` 令牌（权限限定为 `mcp:read` 或 `mcp:read` + `mcp:write`，并绑定到单个工作区）在 **设置 → 开发者接入 → 外部客户端 (MCP)** 中生成与吊销，不显示在 **设置 → 开发者接入 → API Token** 中，且无法调用常规 REST、守护进程或 WebSocket 接口。
+在 **设置 → 开发者接入 → API Token** 中，可以将单个现有令牌限制到当前工作区，也可以一次限制所有未设置工作区限制的令牌。令牌值保持不变。在同一页面撤销限制即可恢复原有的访问范围。
+
+仅限 [Multica MCP](/multica-mcp) 使用的静态 `mul_` 令牌（权限限定为 `mcp:read` 或 `mcp:read` + `mcp:write`，并绑定到单个工作区）在 **设置 → 开发者接入 → 外部客户端 (MCP)** 中生成与吊销，且无法调用常规 REST、守护进程或 WebSocket 接口。
 
 <Callout type="warning">
 不要把 PAT 写入仓库、任务、评论、截图或日志，也不要直接放进会被保存的 shell 命令中。
 </Callout>
 
 ## CLI 与 PAT
+
+通过浏览器运行 `multica login` 或 `multica setup`（包括使用 `--remote` 时）只会为一个工作区创建令牌。如果你加入了多个工作区，请添加 `--workspace-id <UUID>`。如果还没有工作区，请先在浏览器中创建一个。`--token` 保留所提供令牌的权限。
 
 运行 `multica login` 时，CLI 会打开浏览器进入明确的授权确认步骤，再跳转回本机回环回调地址（默认仅接受 `localhost`、`127.0.0.1` 或 `[::1]`；仅当自托管服务端设置了 `ALLOW_PRIVATE_CLI_CALLBACK=true` 时才允许 RFC 1918 局域网 IPv4 地址），随后创建一个有效期为 90 天的 PAT 并保存到当前 profile 的配置文件：
 

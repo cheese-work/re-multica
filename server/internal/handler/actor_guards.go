@@ -1,7 +1,16 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // humanActorOnlyMessage is what an agent relays to its user when it hits a
@@ -20,6 +29,17 @@ func RequireHumanActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isMachineCredentialActor(r) {
 			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireLoginSession refuses every credential but a signed-in session.
+func RequireLoginSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !middleware.IsLoginSession(r.Context()) {
+			writeError(w, http.StatusForbidden, "this needs a signed-in session")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -47,4 +67,49 @@ func isMachineCredentialActor(r *http.Request) bool {
 	default:
 		return false
 	}
+}
+
+const workspaceManagerOnlyMessage = "Only workspace owners and admins can do this."
+
+// RequireWorkspaceAction runs after workspace membership resolution.
+func RequireWorkspaceAction(action capability.Capability) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return RequireHumanActor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			member, ok := ctxMember(r.Context())
+			if !ok || !capability.Can(member.Role, action, capability.Resource{Visible: true, Listed: true}) {
+				writeError(w, http.StatusForbidden, workspaceManagerOnlyMessage)
+				return
+			}
+			next.ServeHTTP(w, r)
+		}))
+	}
+}
+
+var errAppManagerRequired = errors.New(workspaceManagerOnlyMessage)
+
+// PersonalAppConnectGate checks current membership in the workspace recorded
+// in the verified callback state. New connections always belong to a workspace.
+func (h *Handler) PersonalAppConnectGate(ctx context.Context, userID, workspaceID pgtype.UUID) error {
+	if !workspaceID.Valid {
+		return errAppManagerRequired
+	}
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID: userID, WorkspaceID: workspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errAppManagerRequired
+	}
+	if err != nil {
+		return err
+	}
+	if !capability.Can(member.Role, capability.AppConnectionManage, capability.Resource{Visible: true}) {
+		return errAppManagerRequired
+	}
+	return nil
+}
+
+func hasWorkspaceAction(workspaces []db.ListWorkspacesRow, action capability.Capability) bool {
+	return slices.ContainsFunc(workspaces, func(ws db.ListWorkspacesRow) bool {
+		return capability.Can(ws.Role, action, capability.Resource{Visible: true})
+	})
 }

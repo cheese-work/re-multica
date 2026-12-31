@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -294,7 +295,7 @@ func (s *Service) BuildTaskOverlayWithQueries(ctx context.Context, q *db.Queries
 
 // BuildTaskOverlay is the enqueue-time overlay for a run of agent. It carries
 // no credential: only the gateway address and which apps the agent has. The
-// claim handler adds the run's token (AuthorizeOverlay) once the task id is
+// claim handler adds the run's token (AuthorizeClaimOverlay) once the task id is
 // final. A run a person started gets the gateway even when the agent has no
 // apps, so it can ask that person for its first one. A zero result means
 // there is nothing to mount.
@@ -539,41 +540,87 @@ func larkPolicyDigest(scope, level string, conn db.LarkAppConnection) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// AuthorizeOverlay adds a token for taskID to every gateway entry of a stored
-// overlay: the meta gateway and each remote app's server. Overlays without a
-// gateway entry are returned unchanged.
-func (s *Service) AuthorizeOverlay(overlay []byte, taskID pgtype.UUID) ([]byte, error) {
+// AuthorizeClaimOverlay prepares the run's app configuration and metadata together.
+func (s *Service) AuthorizeClaimOverlay(ctx context.Context, task db.AgentTaskQueue, agent db.Agent, overlay []byte, apps []runtimeapps.ConnectedApp) (runtimeapps.MCPOverlayResult, error) {
+	var result runtimeapps.MCPOverlayResult
 	var parsed struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(overlay, &parsed); err != nil {
-		return nil, err
+	if len(overlay) > 0 {
+		if err := json.Unmarshal(overlay, &parsed); err != nil {
+			return result, err
+		}
 	}
-	if _, ok := parsed.MCPServers[GatewayServerName]; !ok {
-		return overlay, nil
+	var current *run
+	var checked bool
+	allowRemote := func(slug string) bool {
+		if s == nil {
+			return false
+		}
+		app, ok := s.RemoteApp(slug)
+		if !ok || app.connector == nil {
+			return ok
+		}
+		if !checked {
+			current, _ = s.loadRunApps(ctx, task, agent)
+			checked = true
+		}
+		if current == nil {
+			return false
+		}
+		_, ok = current.apps[NormalizeSlug(slug)]
+		return ok
 	}
-	token, err := SignTaskToken(s.secret, util.UUIDToString(taskID), s.now().Add(tokenTTL))
-	if err != nil {
-		return nil, err
+
+	result.ConnectedApps = slices.DeleteFunc(apps, func(app runtimeapps.ConnectedApp) bool {
+		if app.Provider == RemoteProvider && !allowRemote(app.ToolkitSlug) {
+			delete(parsed.MCPServers, app.ServerName)
+			return true
+		}
+		return false
+	})
+	if len(overlay) == 0 {
+		return result, nil
+	}
+	var token string
+	if _, ok := parsed.MCPServers[GatewayServerName]; ok && s != nil {
+		var err error
+		token, err = s.MintTaskToken(task.ID)
+		if err != nil {
+			return runtimeapps.MCPOverlayResult{}, err
+		}
 	}
 	for name, entry := range parsed.MCPServers {
-		url := s.gatewayURL
-		if name != GatewayServerName {
-			var server gatewayServer
-			if err := json.Unmarshal(entry, &server); err != nil || server.URL != s.remoteGatewayURL(name) {
-				continue
-			}
-			url = server.URL
+		var server gatewayServer
+		if err := json.Unmarshal(entry, &server); err != nil {
+			continue
+		}
+		if name != GatewayServerName && strings.HasSuffix(server.URL, GatewayPath+"/"+name) && !allowRemote(name) {
+			delete(parsed.MCPServers, name)
+			continue
+		}
+		if token == "" {
+			continue
+		}
+		if name == GatewayServerName {
+			server.URL = s.gatewayURL
+		} else if server.URL != s.remoteGatewayURL(name) {
+			continue
 		}
 		raw, err := json.Marshal(gatewayServer{
-			Type: "http", URL: url, Headers: map[string]string{"Authorization": "Bearer " + token},
+			Type: "http", URL: server.URL, Headers: map[string]string{"Authorization": "Bearer " + token},
 		})
 		if err != nil {
-			return nil, err
+			return runtimeapps.MCPOverlayResult{}, err
 		}
 		parsed.MCPServers[name] = raw
 	}
-	return json.Marshal(map[string]any{"mcpServers": parsed.MCPServers})
+	encoded, err := json.Marshal(parsed)
+	if err != nil {
+		return runtimeapps.MCPOverlayResult{}, err
+	}
+	result.MCPOverlay = encoded
+	return result, nil
 }
 
 // MintTaskToken signs a task-scoped apps gateway token for daemon-managed
@@ -621,6 +668,7 @@ type account struct {
 	connectedAccountID string
 	composioUserID     string
 	connectionID       pgtype.UUID
+	connectedAt        pgtype.Timestamptz
 	// owner is the member whose personal account it is; invalid for team.
 	owner pgtype.UUID
 	// remote marks a remote MCP app account; connectionID is then a

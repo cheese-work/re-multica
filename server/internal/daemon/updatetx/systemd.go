@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 // Systemd supervises a managed daemon that runs as a systemd user unit on
@@ -24,6 +27,7 @@ import (
 type Systemd struct {
 	Unit, Health  string // unit name and the daemon's /health URL
 	Journal, Live string
+	ControlDir    string
 	Guard         string // if set, the only executable ExecStartPre may guard with
 }
 
@@ -41,9 +45,8 @@ var (
 type health struct {
 	Status string `json:"status"`
 	PID    int    `json:"pid"`
-	Tasks  int64  `json:"active_task_count"`
-	Claims int    `json:"claims_in_flight"`
 	Ready  string `json:"update_ready"`
+	Drain  bool   `json:"update_drain"`
 	Ack    *Ack   `json:"update_ack"`
 }
 
@@ -128,20 +131,9 @@ func checkPaths(live, journal string) (os.FileInfo, error) {
 	return info, nil
 }
 
-// checkDaemon refuses a daemon other than the supervised one, one that could not
-// acknowledge a release, and one with work.
+// checkDaemon binds the managed drain interface to the supervised daemon.
 func checkDaemon(ctx context.Context, url, journal, unit string, pid int) error {
 	h, err := readHealth(ctx, url)
-	// A claim in flight can still become a task.
-wait:
-	for err == nil && h.Claims != 0 && h.Tasks == 0 {
-		select {
-		case <-ctx.Done():
-			break wait
-		case <-time.After(pollEvery):
-			h, err = readHealth(ctx, url)
-		}
-	}
 	switch {
 	case err != nil:
 		return fmt.Errorf("update: the daemon does not answer: %w", err)
@@ -149,10 +141,66 @@ wait:
 		return fmt.Errorf("update: the daemon on %s is not the one %s runs", url, unit)
 	case h.Status != "running" || h.Ready != journal:
 		return errors.New("update: the daemon cannot acknowledge a release: it needs this journal, a runtime, and a recent server answer for each")
-	case h.Tasks != 0 || h.Claims != 0:
-		return ErrNotIdle
+	case !h.Drain:
+		return errors.New("update: upgrade the running daemon before enabling managed drains")
 	}
 	return nil
+}
+
+func (s Systemd) Drain(ctx context.Context, id string) error {
+	mainPID := func() (int, error) {
+		props, err := s.show(ctx, "MainPID")
+		pid, _ := strconv.Atoi(strings.TrimSpace(props["MainPID"]))
+		return pid, err
+	}
+	pid, err := mainPID()
+	if err != nil {
+		return err
+	}
+	if err := drainDaemon(ctx, s.Health, strconv.Itoa(pid), id, s.ControlDir); err != nil {
+		return err
+	}
+	if current, err := mainPID(); err != nil || current != pid {
+		return fmt.Errorf("update: supervised daemon changed during drain: %w", err)
+	}
+	return checkDaemon(ctx, s.Health, s.Journal, s.Unit, pid)
+}
+
+func drainDaemon(ctx context.Context, healthURL, pid, id, controlDir string) error {
+	if pid == "" || pid == "0" {
+		return errors.New("update: no supervised daemon to drain")
+	}
+	endpoint, err := url.Parse(healthURL)
+	if err != nil {
+		return err
+	}
+	endpoint.Path, endpoint.RawPath, endpoint.RawQuery = "/update-drain", "", ""
+	// Leave the daemon time to return its own bounded drain decision.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute+10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Multica-Update-Attempt", id)
+	req.Header.Set("X-Multica-Daemon-Pid", pid)
+	if err := controlauth.Authorize(req, controlDir); err != nil {
+		return err
+	}
+	client := controlauth.Client()
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusNoContent:
+		return nil
+	case http.StatusConflict:
+		return ErrNotIdle
+	default:
+		return fmt.Errorf("update: drain returned HTTP %d", res.StatusCode)
+	}
 }
 
 // Stop returns only when the unit's control group holds no process.

@@ -835,6 +835,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "Qué cambia",
+      "weak_point": "Punto débil",
+      "permission_need": "Por qué se necesita el permiso",
+      "permission_risk": "Riesgo del permiso",
+      "without_permission": "Cómo proceder sin el permiso",
       "holds_step": "Solo este paso espera: {{step}}",
       "multiple_hint": "Puedes elegir varias.",
       "other": "Otra",
@@ -1192,6 +1197,15 @@
     "running_note": " El trabajo en ejecución puede tardar unos segundos en detenerse del todo.",
     "keep": "Seguir ejecutando",
     "confirm": "Detener ejecución"
+  },
+  "cancel_with_runs": {
+    "title": "¿Cancelar con ejecuciones activas?",
+    "description_one": "Hay {{count}} ejecución activa o en cola. Elige qué hacer al cancelar.",
+    "description_other": "Hay {{count}} ejecuciones activas o en cola. Elige qué hacer al cancelar.",
+    "go_back": "Volver",
+    "keep": "Dejar que continúen",
+    "stop_one": "Detener {{count}} ejecución",
+    "stop_other": "Detener {{count}} ejecuciones"
   },
   "batch": {
     "selected": "{{count}} seleccionadas",
@@ -2027,6 +2041,8 @@
       "select_step": "Selecciona una columna para definir a quién traspasa las tareas.",
       "unsaved": "Cambios sin guardar",
       "not_found": "Este flujo de trabajo ya no existe.",
+      "back_to_list": "Todos los flujos de trabajo",
+      "load_failed": "No se ha podido cargar este flujo de trabajo.",
       "default_note": "Predeterminado es el tablero de todos los proyectos que no eligen un flujo de trabajo, y de las vistas fuera de un proyecto.",
       "new_badge": "Nuevo",
       "columns": "Columnas",

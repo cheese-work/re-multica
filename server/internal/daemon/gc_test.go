@@ -1758,6 +1758,28 @@ func TestCleanTaskArtifacts_RemovesOnlyMatchedDirs(t *testing.T) {
 	}
 }
 
+func TestCleanTaskArtifacts_RunRootPnpmStore(t *testing.T) {
+	t.Parallel()
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	taskDir := t.TempDir()
+	writeFile(t, filepath.Join(taskDir, ".pnpm-store", "cache"), 16)
+	writeFile(t, filepath.Join(taskDir, "workdir", ".pnpm-store", "cache"), 32)
+	writeFile(t, filepath.Join(taskDir, "node_modules", "keep"), 16)
+	writeFile(t, filepath.Join(taskDir, "output", ".pnpm-store", "keep"), 16)
+
+	d.cleanTaskArtifacts(context.Background(), taskDir, []string{"node_modules"})
+	assertKept(t, taskDir, ".pnpm-store/cache", "workdir/.pnpm-store/cache")
+
+	removed, size, byPattern := d.cleanTaskArtifacts(context.Background(), taskDir, DefaultGCArtifactPatterns)
+	if removed != 2 || size != 48 || byPattern[".pnpm-store"] != 2 {
+		t.Errorf("removed = %d, bytes = %d, byPattern = %v; want both pnpm stores (48 bytes)", removed, size, byPattern)
+	}
+	assertGone(t, taskDir, ".pnpm-store")
+	assertGone(t, taskDir, "workdir/.pnpm-store")
+	assertKept(t, taskDir, "node_modules/keep", "output/.pnpm-store/keep")
+}
+
 func TestCleanTaskArtifacts_PreservesTrackedArtifactDirectory(t *testing.T) {
 	t.Parallel()
 
@@ -1834,9 +1856,17 @@ func TestCleanTaskArtifacts_DoesNotFollowSymlinks(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	removed, _, _ := d.cleanTaskArtifacts(context.Background(), taskDir, []string{"node_modules"})
+	rootLink := filepath.Join(taskDir, ".pnpm-store")
+	if err := os.Symlink(outside, rootLink); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, _, _ := d.cleanTaskArtifacts(context.Background(), taskDir, DefaultGCArtifactPatterns)
 	if removed != 0 {
-		t.Fatalf("expected 0 removals (symlinked node_modules), got %d", removed)
+		t.Fatalf("expected 0 removals for symlinked artifacts, got %d", removed)
+	}
+	if info, err := os.Lstat(rootLink); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("task-root pnpm store symlink must stay intact: %v", err)
 	}
 	if _, err := os.Stat(keepFile); err != nil {
 		t.Fatalf("symlinked target was deleted: %v", err)
@@ -2006,7 +2036,7 @@ func TestPruneWorktree_RemovesOnlyStaleAgentBranches(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	activeWorktree := filepath.Join(t.TempDir(), "active")
 	activeBranch := "agent/live/12345678"
@@ -2036,7 +2066,7 @@ func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 		d := newGCTestDaemon(t, http.NewServeMux())
 		sourceRepo := createGCGitRepo(t)
 		barePath := filepath.Join(t.TempDir(), "cache.git")
-		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+		cloneGCBareRepo(t, sourceRepo, barePath)
 
 		activeTaskDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1", "active-task")
 		activeWT := filepath.Join(activeTaskDir, "workdir", "repo")
@@ -2065,7 +2095,7 @@ func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 		d := newGCTestDaemon(t, http.NewServeMux())
 		sourceRepo := createGCGitRepo(t)
 		barePath := filepath.Join(t.TempDir(), "idle-cache.git")
-		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+		cloneGCBareRepo(t, sourceRepo, barePath)
 
 		const staleBranch = "agent/stale/87654321"
 		runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
@@ -2114,7 +2144,7 @@ func TestPruneWorktree_IgnoresLiteralAgentBranch(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 	runGitForGC(t, "", "-C", barePath, "branch", "agent", "HEAD")
 
 	d.pruneWorktree(barePath)
@@ -2136,7 +2166,7 @@ func TestPruneWorktree_SkipsMaintenanceWhenNothingDeleted(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	// Park an active agent worktree so the scan has something to filter, and
 	// to make sure pruneWorktree exercises the full code path.
@@ -2167,7 +2197,7 @@ func TestPruneWorktree_RetriesPendingMaintenanceWithoutAnotherBranchDeletion(t *
 	d := newGCTestDaemon(t, http.NewServeMux())
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	sentinelPath := writeOldLooseBlob(t, barePath, "pending-maintenance", 60*24*time.Hour)
 	markerPath := filepath.Join(barePath, repoMaintenanceMarker)
@@ -2727,6 +2757,12 @@ func TestShouldCleanTaskDir_EmptyParentIDFallsBackToOrphanMTime(t *testing.T) {
 	}
 }
 
+func cloneGCBareRepo(t *testing.T, sourceRepo, barePath string) {
+	t.Helper()
+	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	runGitForGC(t, barePath, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
+}
+
 func createGCGitRepo(t *testing.T) string {
 	t.Helper()
 
@@ -3015,5 +3051,133 @@ func TestShouldCleanTaskDir_LocalDirectoryFalsePreservesNormalClean(t *testing.T
 
 	if got := d.shouldCleanTaskDir(context.Background(), taskDir); got != gcActionClean {
 		t.Fatalf("expected gcActionClean for normal task, got %d", got)
+	}
+}
+
+func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
+	t.Parallel()
+	const issueID = "88888888-8888-8888-8888-88888888888b"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/daemon/issues/"+issueID+"/gc-check", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"status": "in_progress", "updated_at": time.Now()})
+	})
+	d := newGCTestDaemon(t, mux)
+	d.cfg.GCArtifactPatterns = DefaultGCArtifactPatterns
+	d.cfg.GCArtifactTTL = time.Hour
+	d.cfg.GCCompletedTaskTTL = 0
+	var logs strings.Builder
+	d.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	d.diskSpaceProbe = func(string) (int64, int64, error) { return 42, 100, nil }
+	meta := &execenv.GCMeta{IssueID: issueID, CompletedAt: time.Now().Add(-3 * time.Hour)}
+	finished := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "finished", meta)
+	active := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "active", meta)
+	defer d.markActiveEnvRoot(active)()
+
+	cache := []string{".cache/pnpm-store/data", ".cache/staging/go-build/data",
+		"rc660-pnpm-store/data", "rc1228-pnpm/data", ".rc401-gradle/data", ".rc480-bun-cache/data",
+		"rc881-inbox-modcache/data", "rc1270-pnpm-share-store/data", ".rc-1175-pnpm-store/data"}
+	for _, path := range cache {
+		writeFile(t, filepath.Join(finished, "workdir", filepath.FromSlash(path)), 8)
+		writeFile(t, filepath.Join(active, "workdir", filepath.FromSlash(path)), 8)
+	}
+	keep := []string{".cache/staging/upstream/uncommitted", ".cache/staging/upstream/node_modules/data",
+		".cache/build/data", "build/.cache/data", "re-multica/my-pnpm-store/tracked",
+		"re-multica/rc660-pnpm-store/untracked", "re-multica/.next/tracked", "release-notes/data", "docs-gradle/data"}
+	workdir := filepath.Join(finished, "workdir")
+	for _, path := range keep {
+		writeFile(t, filepath.Join(workdir, filepath.FromSlash(path)), 8)
+	}
+	runGitForGC(t, filepath.Join(workdir, ".cache", "staging", "upstream"), "init")
+	runGitForGC(t, filepath.Join(workdir, "re-multica"), "init")
+	runGitForGC(t, filepath.Join(workdir, "re-multica"), "add", "my-pnpm-store/tracked", ".next/tracked")
+	managedWorkdir := filepath.Join(createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "root-repo", meta), "workdir")
+	prefixedInRepo := filepath.Join(managedWorkdir, "rc660-pnpm-store", "untracked")
+	writeFile(t, prefixedInRepo, 8)
+	runGitForGC(t, managedWorkdir, "init")
+	runGitForGC(t, filepath.Join(workdir, "build"), "init")
+
+	d.runGC(context.Background())
+
+	if _, err := os.Stat(prefixedInRepo); err != nil {
+		t.Errorf("standalone name inside a workdir checkout was removed: %v", err)
+	}
+	var cycle struct {
+		FreeBytes int64            `json:"free_bytes"`
+		Retained  map[string]int64 `json:"retained_bytes"`
+	}
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, `"msg":"gc: retention"`) {
+			if err := json.Unmarshal([]byte(line), &cycle); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if cycle.FreeBytes != 42 || cycle.Retained["active"] < 72 ||
+		cycle.Retained["nested_checkout"] <= 0 || cycle.Retained["tracked"] != 8 {
+		t.Errorf("unexpected cycle totals: %+v", cycle)
+	}
+
+	for _, path := range cache {
+		if _, err := os.Stat(filepath.Join(workdir, filepath.FromSlash(path))); !os.IsNotExist(err) {
+			t.Errorf("finished cache %s still present: %v", path, err)
+		}
+		if _, err := os.Stat(filepath.Join(active, "workdir", filepath.FromSlash(path))); err != nil {
+			t.Errorf("active cache %s was removed: %v", path, err)
+		}
+	}
+	for _, path := range keep {
+		if _, err := os.Stat(filepath.Join(workdir, filepath.FromSlash(path))); err != nil {
+			t.Errorf("protected path %s was removed: %v", path, err)
+		}
+	}
+}
+
+func TestCleanTaskArtifacts_PreservesGitDependencies(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"linked worktree", "shared clone", "relative alternate"} {
+		t.Run(kind, func(t *testing.T) {
+			d := newGCTestDaemon(t, nil)
+			task := t.TempDir()
+			cache := filepath.Join(task, "workdir", ".cache")
+			source := createGCGitRepo(t)
+			mirror := filepath.Join(cache, "mirror.git")
+			worktree := filepath.Join(cache, "wt")
+			runGitForGC(t, "", "clone", "--bare", source, mirror)
+			storage := mirror
+			if kind == "linked worktree" {
+				runGitForGC(t, mirror, "worktree", "add", "-b", "unpublished", worktree)
+				runGitForGC(t, worktree, "commit", "--allow-empty", "-m", "unpublished")
+			} else {
+				runGitForGC(t, "", "clone", "--shared", mirror, worktree)
+			}
+			if kind == "relative alternate" {
+				storage = filepath.Join(cache, "object-store")
+				if err := os.Rename(filepath.Join(mirror, "objects"), storage); err != nil {
+					t.Fatal(err)
+				}
+				alternates := filepath.Join(worktree, ".git", "objects", "info", "alternates")
+				if err := os.WriteFile(alternates, []byte("../../../object-store\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commit := runGitForGC(t, worktree, "rev-parse", "HEAD")
+			runGitForGC(t, worktree, "cat-file", "-e", commit+"^{tree}")
+			cacheFile := filepath.Join(cache, "go-mod", "data")
+			writeFile(t, cacheFile, 8)
+
+			d.cleanTaskArtifacts(context.Background(), task, DefaultGCArtifactPatterns)
+
+			if _, err := os.Stat(cacheFile); !os.IsNotExist(err) {
+				t.Errorf("Go module cache still present: %v", err)
+			}
+			if _, err := os.Stat(storage); err != nil {
+				t.Fatalf("Git storage was removed: %v", err)
+			}
+			runGitForGC(t, worktree, "cat-file", "-e", commit+"^{tree}")
+			if got := runGitForGC(t, worktree, "rev-parse", "HEAD"); got != commit {
+				t.Errorf("HEAD = %s, want %s", got, commit)
+			}
+		})
 	}
 }

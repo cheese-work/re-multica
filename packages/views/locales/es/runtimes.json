@@ -1,5 +1,48 @@
 {
+  "sandbox": {
+    "blocked": "Se requiere aislamiento · Ejecuciones bloqueadas",
+    "daemon_sandbox": "Entorno aislado",
+    "daemon_maintenance": "Fuera del entorno aislado · SysAdminus",
+    "unknown_recovery": "No hay un informe reciente. Comprueba la versión del daemon y la configuración del entorno aislado.",
+    "paused_daemons": "{{count}} en pausa",
+    "show_daemons": "Mostrar los daemons de {{name}}",
+    "close": "Cerrar",
+    "daemon_actions": "Acciones del daemon",
+    "offline_recovery": "Comprueba el proceso del daemon y su conexión de red.",
+    "daemon_taking_runs": "Este daemon acepta nuevas ejecuciones.",
+    "daemon_pause_effect": "Pausar impide que este daemon acepte nuevas ejecuciones.",
+    "pause_daemon": "¿Pausar el daemon {{name}}?",
+    "rename_daemon": "Renombrar daemon",
+    "rename_daemon_description": "Se usa para este daemon y todos sus entornos de ejecución.",
+    "daemon_renamed": "Daemon renombrado",
+    "daemon_name_cleared": "Nombre del daemon borrado",
+    "daemon_rename_failed": "No se pudo renombrar el daemon",
+    "edit_slots": "Editar plazas",
+    "daemon_drain_effect": "Drenar pausa este daemon y traslada sus ejecuciones a los respaldos. No se cancela nada.",
+    "daemon_drain_failed": "No se pudo drenar el daemon. Inténtalo de nuevo.",
+    "daemon_runs_failed": "No se pudieron listar las ejecuciones de este daemon.",
+    "daemon_runs": "Ejecuciones en este daemon",
+    "daemon_slots_usage": "{{active}} / {{max}} tareas en ejecución en este daemon",
+    "daemon_slots_hint": "Compartido por todos los entornos de ejecución de este daemon ({{min}}–{{max}}).",
+    "slots_wait": "Podrás guardar las plazas cuando el daemon se reconecte e informe de su límite.",
+    "select_daemon": "Seleccionar",
+    "offline_named": "Sin conexión · {{names}}",
+    "setup_unconfirmed": "Configuración del entorno aislado sin confirmar. Comprueba rc-run en la máquina.",
+    "hermes_no_report": "Hermes no informa del estado del entorno aislado. Compruébalo en la máquina.",
+    "on": "Entorno aislado activado",
+    "off": "Entorno aislado desactivado",
+    "inside": "Dentro del entorno aislado",
+    "outside": "Fuera del entorno aislado",
+    "maintenance_machine": "Entorno aislado desactivado · Mantenimiento del equipo",
+    "maintenance": "Mantenimiento del equipo, fuera del entorno aislado",
+    "unknown": "Estado del entorno aislado desconocido",
+    "mixed": "Estados de aislamiento distintos",
+    "mixed_compact": "Mixto",
+    "maintenance_compact": "Mantenimiento · desactivado",
+    "recovery": "Pausa las nuevas ejecuciones y establece sandbox = \"on\" en el archivo rc-run.toml de este equipo."
+  },
   "page": {
+    "add_machine": "Añadir máquina",
     "title": "Runtimes",
     "scope_mine": "Míos",
     "scope_all": "Todos",
@@ -30,6 +73,10 @@
       "qoder_manage_hint": "Conectado · gestionar la conexión"
     },
     "columns": {
+      "clis": "CLI",
+      "running": "En ejecución",
+      "queued": "En cola",
+      "slots": "Plazas",
       "name": "Nombre",
       "harness": "CLI",
       "agents": "Agentes",
@@ -38,6 +85,7 @@
     },
     "groups": {
       "machines": {
+        "daemons": "{{count}} daemons",
         "title": "Máquinas"
       },
       "cloud": {
@@ -333,14 +381,15 @@
     },
     "usage_title": "Uso",
     "concurrency_title": "Concurrencia",
+    "runtime_concurrency_label": "Concurrencia del runtime",
     "concurrency_none": "Sin límite",
     "concurrency_hint": "Máximo de ejecuciones simultáneas entre todos los agentes de este runtime ({{min}}–{{max}}). Déjalo vacío para no limitarlo.",
     "toast_concurrency_failed": "No se ha podido actualizar el límite de concurrencia",
-    "daemon_limit_title": "Límite de la máquina",
+    "daemon_limit_title": "Concurrencia del daemon",
     "daemon_slots_usage": "{{active}} / {{max}} tareas en ejecución en esta máquina",
     "daemon_limit_hint": "Compartido por todos los runtimes de esta máquina ({{min}}–{{max}}).",
     "daemon_limit_pending": "Esperando a que el daemon aplique {{value}}.",
-    "daemon_cap_warning": "El límite del runtime ({{cap}}) supera el límite de la máquina ({{max}}), así que como máximo se ejecutan {{max}} a la vez.",
+    "daemon_cap_warning": "La concurrencia del runtime ({{cap}}) supera la del daemon ({{max}}), así que como máximo se ejecutan {{max}} tareas a la vez.",
     "backup_title": "Respaldo de"
   },
   "detail_page": {
@@ -447,6 +496,7 @@
     "backup_count": "+{{count}} como respaldo"
   },
   "profiles": {
+    "close": "Cerrar",
     "cta": "Añadir runtime",
     "add_custom": "Añadir runtime personalizado",
     "this_machine": "esta máquina",
@@ -456,7 +506,6 @@
     "dialog_description": "Cada runtime personalizado pertenece a una sola máquina.",
     "create_dialog_description": "Solo {{machine}} registrará este comando personalizado.",
     "learn_more": "Ver guía de configuración",
-    "close": "Cerrar",
     "add_new": "Runtime personalizado nuevo",
     "list_title": "Runtimes base",
     "custom_section_title": "Runtimes personalizados ({{count}})",

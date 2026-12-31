@@ -16,11 +16,41 @@ SELECT * FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
 DELETE FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2;
 
 -- name: ListPullRequestAuthorProviders :many
-SELECT DISTINCT (a.name || ' (Multica)')::text AS author, COALESCE(r.provider, '')::text AS provider FROM issue_pull_request l
-JOIN agent_task_queue t ON t.issue_id = l.issue_id
-JOIN agent a ON a.id = t.agent_id
+WITH linked_issues AS (
+    SELECT i.id, i.parent_issue_id
+    FROM issue_pull_request l
+    JOIN issue i ON i.id = l.issue_id AND i.workspace_id = $2
+    WHERE l.pull_request_id = $1
+), author_issues AS (
+    SELECT id FROM linked_issues
+    UNION
+    SELECT p.id FROM linked_issues l
+    JOIN issue p ON p.id = l.parent_issue_id AND p.workspace_id = $2
+), names AS (
+    SELECT input.commit_index, a.id,
+        (sqlc.arg('authored_at')::timestamptz[])[input.commit_index::int] AS authored_at,
+        (sqlc.arg('committed_at')::timestamptz[])[input.commit_index::int] AS committed_at,
+        (a.name || ' (Multica)')::text AS canonical_author,
+        count(*) OVER (PARTITION BY input.commit_index) AS matches
+    FROM unnest(sqlc.arg('authors')::text[]) WITH ORDINALITY AS input(author, commit_index)
+    JOIN agent a ON a.workspace_id = $2
+        AND (input.author = a.name || ' (Multica)'
+            OR (length(input.author) > length(a.name) + length(' () (Multica)')
+                AND right(input.author, length(a.name) + length(' () (Multica)')) = ' (' || a.name || ') (Multica)'))
+)
+SELECT DISTINCT n.commit_index::bigint AS commit_index, n.canonical_author,
+    -- A non-running task with no end time cannot establish a lab.
+    CASE WHEN t.completed_at IS NOT NULL OR t.status = 'running'
+         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider
+FROM names n
+JOIN agent_task_queue t ON t.agent_id = n.id
+    AND t.issue_id IN (SELECT id FROM author_issues)
+    -- Git records whole seconds. A start later within the same second may match.
+    AND t.started_at IS NOT NULL
+    AND t.started_at < n.committed_at + interval '1 second'
+    AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE t.started_at IS NOT NULL AND l.pull_request_id = $1 AND a.workspace_id = $2 AND a.name || ' (Multica)' = ANY(sqlc.arg('authors')::text[]);
+WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now();
 
 -- name: ListAgentReviewRetries :many
 SELECT p.* FROM github_pull_request p

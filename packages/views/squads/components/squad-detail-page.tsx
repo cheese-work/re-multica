@@ -111,6 +111,8 @@ export function SquadDetailPage() {
   const { t: tLayout } = useT("layout");
   const { t: tCommon } = useT("common");
   const workspace = useCurrentWorkspace();
+  const canExport = workspace?.action_access?.bulk_export !== false;
+  const canCreateAgent = workspace?.action_access?.create_agent !== false;
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const router = useNavigation();
@@ -368,7 +370,7 @@ export function SquadDetailPage() {
                 <Link2 className="size-3.5" />
                 {t(($) => $.detail.copy_link)}
               </DropdownMenuItem>
-              {!archived && myRole !== "guest" && (
+              {!archived && canExport && (
                 <DropdownMenuItem
                   onClick={() =>
                     useModalStore.getState().open("export-squad", {
@@ -383,10 +385,10 @@ export function SquadDetailPage() {
               )}
               {canManage && !archived && (
                 <>
-                  <DropdownMenuItem onClick={() => push(createAgentHref)}>
+                  {canCreateAgent && <DropdownMenuItem onClick={() => push(createAgentHref)}>
                     <Bot className="size-3.5" />
                     {t(($) => $.members_tab.create_agent_button)}
-                  </DropdownMenuItem>
+                  </DropdownMenuItem>}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" onClick={() => setConfirmArchive(true)}>
                     <Trash2 className="size-3.5" />
@@ -812,6 +814,8 @@ function SquadInstructionsSection({
 }) {
   const { t } = useT("squads");
   const editorRef = useRef<ContentEditorRef>(null);
+  const redacted = squad.instructions_redacted === true;
+  const canEdit = canManage && !redacted;
   const saved = squad.instructions ?? "";
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(saved);
@@ -819,10 +823,12 @@ function SquadInstructionsSection({
   const isDirty = value !== saved;
 
   useEffect(() => {
-    if (!editing) setValue(saved);
-  }, [saved, editing]);
+    if (!canEdit) setEditing(false);
+    if (!editing || !canEdit) setValue(saved);
+  }, [saved, editing, canEdit]);
 
   const handleSave = async () => {
+    if (!canEdit) return;
     // A paste or deletion can still be inside the editor debounce.
     const pending = editorRef.current?.flushPendingUpdate();
     if (pending != null) setValue(pending);
@@ -841,14 +847,18 @@ function SquadInstructionsSection({
     <ObjectSection
       title={t(($) => $.detail.instructions)}
       action={
-        canManage && !editing ? (
+        canEdit && !editing ? (
           <ObjectSectionAction icon={Pencil} onClick={() => setEditing(true)}>
             {t(($) => $.detail.edit)}
           </ObjectSectionAction>
         ) : null
       }
     >
-      {editing ? (
+      {redacted ? (
+        <p className="text-caption text-muted-foreground">
+          {t(($) => $.instructions_tab.redacted)}
+        </p>
+      ) : editing && canEdit ? (
         <div className="space-y-2">
           <p className="text-caption text-muted-foreground">
             {t(($) => $.instructions_tab.description)}

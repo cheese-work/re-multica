@@ -62,7 +62,7 @@ SELECT (
 -- one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
 -- and the write see the same row.
 SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
-       api_mergeable, api_merge_state_status, checks_rollup_state,
+       api_mergeable, api_merge_state_status, checks_rollup_state, review_decision,
        state, pr_updated_at
 FROM github_pull_request
 WHERE id = $1
@@ -91,6 +91,7 @@ UPDATE github_pull_request
 SET api_mergeable          = sqlc.narg('api_mergeable'),
     api_merge_state_status = sqlc.narg('api_merge_state_status'),
     checks_rollup_state    = sqlc.narg('checks_rollup_state'),
+    review_decision        = sqlc.narg('review_decision'),
     snapshot_head_sha      = sqlc.arg('head_sha'),
     snapshot_fetched_at    = sqlc.arg('fetched_at'),
     updated_at             = now()
@@ -107,6 +108,8 @@ UPDATE github_pull_request
 SET state         = sqlc.arg('state'),
     merged_at     = sqlc.narg('merged_at'),
     closed_at     = sqlc.narg('closed_at'),
+    queue_state   = CASE WHEN sqlc.arg('state') IN ('closed', 'merged') THEN NULL ELSE queue_state END,
+    dequeue_reason = CASE WHEN sqlc.arg('state') IN ('closed', 'merged') THEN NULL ELSE dequeue_reason END,
     pr_updated_at = sqlc.arg('pr_updated_at'),
     updated_at    = now()
 WHERE id = sqlc.arg('pr_id')
@@ -145,8 +148,8 @@ INSERT INTO github_pull_request_check_run (
 -- name: ListStaleUndecidedGitHubPRs :many
 -- TTL / safety-net sweep source. Returns distinct addresses of issue-linked
 -- open/draft PRs whose snapshot is missing for the current head (never
--- fetched or head_sha advanced past snapshot_head_sha) or both stale and
--- undecided. A decided snapshot for the current head leaves the periodic
+-- fetched or head_sha advanced past snapshot_head_sha), stale and undecided,
+-- or due for the first review timeout check. A decided snapshot for the current head leaves the periodic
 -- refresh set; later webhook, watched-wakeup, or view activity can still
 -- refresh it. Unlinked PRs watched by an active chat wakeup are swept by
 -- ListStaleChecksWatchedGitHubPRs on its tighter TTL instead.
@@ -161,7 +164,7 @@ INSERT INTO github_pull_request_check_run (
 -- subquery with a LIMIT is never turned into a join: the probe cannot become
 -- that read, and the query cannot be driven from the link side, the plan that
 -- fetched every linked PR by primary key, most of them merged or closed
--- (MUL-11199).
+-- (MUL-11199). The timeout branch uses a bounded scalar probe for the same reason.
 WITH candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
@@ -184,6 +187,16 @@ WITH candidates AS (
           OR pr.api_mergeable IS NULL
           OR pr.api_mergeable = 'UNKNOWN'
           OR pr.checks_rollup_state IN ('PENDING', 'EXPECTED')
+          OR (
+              now() >= pr.pr_updated_at + interval '30 minutes'
+              AND pr.snapshot_fetched_at < pr.pr_updated_at + interval '30 minutes'
+              AND (
+                  SELECT true FROM issue_pull_request link
+                  JOIN issue i ON i.id = link.issue_id
+                  WHERE link.pull_request_id = pr.id AND i.status = 'in_progress'
+                  LIMIT 1
+              )
+          )
           OR EXISTS (
               SELECT 1
               FROM github_pull_request_check_run AS cr

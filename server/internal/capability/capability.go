@@ -8,13 +8,15 @@ import "strings"
 type Capability string
 
 const (
+	WorkspaceConfigApprove Capability = "workspace.config.approve"
+
 	WorkspaceReadFull    Capability = "workspace.read.full"
 	ProjectReadWorkspace Capability = "project.read.workspace"
 	MCPLogWrite          Capability = "mcp.log.write"
 	AgentReadAny         Capability = "agent.read.any"
 	StorageQuotaRead     Capability = "storage.quota.read"
 	RepositoryRead       Capability = "repository.read"
-	PluginActionRead     Capability = "plugin.action.read"
+	PluginActionUse      Capability = "plugin.action.use"
 	AppUsageReadAny      Capability = "app.usage.read.any"
 	RunReadAny           Capability = "run.read.any"
 	AttachmentDeleteAny  Capability = "attachment.delete.any"
@@ -24,6 +26,7 @@ const (
 	ChannelUse           Capability = "channel.use"
 	ProjectChatRead      Capability = "project.chat.read"
 	InboxRead            Capability = "inbox.read"
+	InboxSecurityRead    Capability = "inbox.read.security_alerts"
 	AgentManageOwn       Capability = "agent.manage.own"
 
 	WorkflowRead        Capability = "workflow.read"
@@ -40,6 +43,7 @@ const (
 	DeploymentRecord    Capability = "deployment.record"
 	TaskTranscriptPurge Capability = "task.transcript.purge"
 	ChannelManage       Capability = "channel.manage"
+	VaultConnect        Capability = "vault.connect"
 	PluginManage        Capability = "plugin.manage"
 	ProjectDeleteAny    Capability = "project.delete.any"
 	RealtimeConnect     Capability = "realtime.connect"
@@ -110,13 +114,15 @@ type definition struct {
 type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	WorkspaceConfigApprove: {"O", false},
+
 	WorkspaceReadFull:    {"OAM", true},
 	ProjectReadWorkspace: {"OAM", true},
 	MCPLogWrite:          {"OAM", true},
 	AgentReadAny:         {"OA", true},
 	StorageQuotaRead:     {"OAM", true},
 	RepositoryRead:       {"OAM", true},
-	PluginActionRead:     {"OAM", true},
+	PluginActionUse:      {"OAM", true},
 	AppUsageReadAny:      {"OA", true},
 	RunReadAny:           {"OA", true},
 	AttachmentDeleteAny:  {"OA", true},
@@ -126,6 +132,7 @@ var definitions = map[Capability]definition{
 	ChannelUse:           {"OAM", true},
 	ProjectChatRead:      {"OAM", true},
 	InboxRead:            {"OAMG", true},
+	InboxSecurityRead:    {"O", false},
 	AgentManageOwn:       {"OAM", true},
 
 	WorkflowRead:        {"OAM", true},
@@ -134,7 +141,7 @@ var definitions = map[Capability]definition{
 	RunRead:             {"OAM", true},
 	RunTranscriptRead:   {"OAM", true},
 	RunToolOutputRead:   {"OAM", true},
-	BulkExport:          {"OAM", true},
+	BulkExport:          {"OA", true},
 
 	StatusManage:        {"OA", false},
 	PropertyManage:      {"OA", false},
@@ -142,6 +149,7 @@ var definitions = map[Capability]definition{
 	DeploymentRecord:    {"OA", false},
 	TaskTranscriptPurge: {"OA", false},
 	ChannelManage:       {"OA", false},
+	VaultConnect:        {"OA", false},
 	PluginManage:        {"OA", false},
 	ProjectDeleteAny:    {"OA", false},
 	RealtimeConnect:     {"OAM", false},
@@ -173,14 +181,14 @@ var definitions = map[Capability]definition{
 	DocDeleteAny:          {"OA", true},
 	AgentRead:             {"OAMG", true},
 	AgentRun:              {"OAM", true},
-	AgentCreate:           {"OAM", false},
+	AgentCreate:           {"OA", false},
 	AgentManageAny:        {"OA", true},
 	AgentInstructionsRead: {"OAM", true},
 	AgentSecretsReadOwn:   {"OAM", true},
-	AgentSecretsReadAny:   {"OA", true},
+	AgentSecretsReadAny:   {"O", true},
 	SkillRead:             {"OAM", true},
 	SkillManageAny:        {"OA", true},
-	SquadCreate:           {"OAM", false},
+	SquadCreate:           {"OA", false},
 	SquadManageAny:        {"OA", true},
 	AutopilotManageAny:    {"OA", true},
 	RuntimeRead:           {"OAM", true},
@@ -199,6 +207,16 @@ var definitions = map[Capability]definition{
 	AuditRead:             {"OA", false},
 }
 
+var builtInRoles = [...]struct {
+	name string
+	key  rune
+}{
+	{"owner", 'O'},
+	{"admin", 'A'},
+	{"member", 'M'},
+	{"guest", 'G'},
+}
+
 // Can denies unknown roles, unknown actions and unresolved resources.
 // It is a role-level decision; existing actor, ownership and row-level checks
 // remain necessary at callers until those areas are migrated.
@@ -207,23 +225,21 @@ func Can(role string, action Capability, resource Resource) bool {
 	if !known || !resource.Visible || (d.listed && !resource.Listed) || (strings.HasSuffix(string(action), ".own") && !resource.Owned) {
 		return false
 	}
-	var key rune
-	switch role {
-	case "owner":
-		key = 'O'
-	case "admin":
-		key = 'A'
-	case "member":
-		key = 'M'
-	case "guest":
-		key = 'G'
-	default:
-		return false
-	}
-	for _, granted := range d.roles {
-		if granted == key {
-			return true
+	for _, builtIn := range builtInRoles {
+		if role == builtIn.name {
+			return strings.ContainsRune(d.roles, builtIn.key)
 		}
 	}
 	return false
+}
+
+// BuiltInGrantees lists roles for authorization refusal messages.
+func BuiltInGrantees(action Capability, resource Resource) []string {
+	var grantees []string
+	for _, builtIn := range builtInRoles {
+		if Can(builtIn.name, action, resource) {
+			grantees = append(grantees, builtIn.name)
+		}
+	}
+	return grantees
 }

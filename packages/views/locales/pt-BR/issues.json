@@ -857,6 +857,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "O que muda",
+      "weak_point": "Ponto fraco",
+      "permission_need": "Por que a permissão é necessária",
+      "permission_risk": "Risco da permissão",
+      "without_permission": "Como prosseguir sem a permissão",
       "holds_step": "Somente esta etapa aguarda: {{step}}",
       "multiple_hint": "Escolha uma ou mais.",
       "other": "Outra",
@@ -1282,6 +1287,15 @@
     "running_note": " O trabalho em execução pode levar alguns segundos para parar completamente.",
     "keep": "Continuar executando",
     "confirm": "Parar execução"
+  },
+  "cancel_with_runs": {
+    "title": "Cancelar com execuções ativas?",
+    "description_one": "Há {{count}} execução ativa ou na fila. Escolha o que fazer ao cancelar.",
+    "description_other": "Há {{count}} execuções ativas ou na fila. Escolha o que fazer ao cancelar.",
+    "go_back": "Voltar",
+    "keep": "Manter em execução",
+    "stop_one": "Parar {{count}} execução",
+    "stop_other": "Parar {{count}} execuções"
   },
   "batch": {
     "delete_restricted": "Você pode excluir tarefas que criou ou que seus agentes criaram. Proprietários e administradores do espaço de trabalho podem excluir qualquer tarefa.",
@@ -2034,6 +2048,8 @@
       "select_step": "Selecione uma coluna para definir a quem ela repassa as tarefas.",
       "unsaved": "Alterações não salvas",
       "not_found": "Este fluxo de trabalho não existe mais.",
+      "back_to_list": "Todos os fluxos de trabalho",
+      "load_failed": "Não foi possível carregar este fluxo de trabalho.",
       "default_note": "Padrão é o quadro de todos os projetos que não escolhem um fluxo de trabalho e das visualizações fora de um projeto.",
       "new_badge": "Novo",
       "columns": "Colunas",

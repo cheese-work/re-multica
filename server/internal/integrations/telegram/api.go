@@ -201,6 +201,8 @@ type Message struct {
 	Audio     *FileRef    `json:"audio,omitempty"`
 	Voice     *FileRef    `json:"voice,omitempty"`
 	Sticker   *struct{}   `json:"sticker,omitempty"`
+	// SenderChat is set when the message was sent on behalf of a chat.
+	SenderChat *Chat `json:"sender_chat,omitempty"`
 	// ForwardOrigin is set on a message the sender forwarded instead of wrote.
 	ForwardOrigin *struct{} `json:"forward_origin,omitempty"`
 }

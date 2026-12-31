@@ -8,12 +8,14 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { withBatchCancelRunsChoice, withCancelRunsChoice } from "./cancel-runs";
 import { issueKeys, issueTasksOptions } from "./queries";
 import {
   agentTaskSnapshotKeys,
   workspaceWorkingAgentsKeys,
 } from "../agents/queries";
 import { projectKeys } from "../projects/queries";
+import { retryBatchAudienceConfirmation, retryWithAudienceConfirmation } from "../projects/audience";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
   cancelInboxLists,
@@ -396,17 +398,27 @@ export function useCreateCommentSubIssue() {
   }) => api.createCommentSubIssue(anchorCommentId, data));
 }
 
+function invalidateIssueListsAfterCancellation(qc: QueryClient, wsId: string) {
+  qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
+  qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
+  qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
+}
+
 export function useUpdateIssue() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
     mutationFn: ({ id, move_intent: moveIntent, ...data }: UpdateIssueMutationInput) => {
-      if (!moveIntent) return api.updateIssue(id, data);
-      const { position: _optimisticPosition, ...target } = data;
-      return api.moveIssue(id, { ...target, ...moveIntent });
+      return retryWithAudienceConfirmation(data, (patch) => withCancelRunsChoice((action) => {
+        const update = action ? { ...patch, cancel_runs: action } : patch;
+        if (!moveIntent) return api.updateIssue(id, update);
+        const { position: _optimisticPosition, ...target } = update;
+        return api.moveIssue(id, { ...target, ...moveIntent });
+      }));
     },
     onMutate: ({ id, move_intent: _moveIntent, ...data }) => {
+      if (data.status === "cancelled" || data.duplicate_of_issue_id) return;
       // suppress_run is a write-time control field, not an Issue column.
       // description_base is merge metadata, while description itself
       // is resolved against that base on the server and therefore is not safe
@@ -414,6 +426,7 @@ export function useUpdateIssue() {
       // cache so hidden channel-media markers remain available as the base for
       // a rapid follow-up edit. mutationFn still sends the full payload.
       const {
+        cancel_runs: _cancelRuns,
         suppress_run: _suppressRun,
         stop_previous_assignee_runs: _stopPreviousAssigneeRuns,
         enter_workflow_step: _enterWorkflowStep,
@@ -541,6 +554,7 @@ export function useUpdateIssue() {
         remove_blocked_by: _removeBlockedBy,
         move_intent: _moveIntent,
         id: _id,
+        cancel_runs: _cancelRuns,
         ...intent
       } = vars;
       // Drop `properties` from the reconcile payload: the bag is owned by the
@@ -615,6 +629,8 @@ export function useUpdateIssue() {
       flushIssueProjectionRefresh(qc, wsId);
       if (ctx) {
         invalidateStaleListKeys(qc, ctx.change.staleKeys);
+      } else if (vars.status === "cancelled" || vars.duplicate_of_issue_id) {
+        invalidateIssueListsAfterCancellation(qc, wsId);
       }
       // Refresh the issue's attachments cache when the description editor
       // bound new uploads — the description editor reads `issueAttachments`
@@ -778,7 +794,7 @@ export function useBatchUpdateIssues() {
   };
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
-    mutationFn: ({
+    mutationFn: async ({
       ids,
       updates,
       labels,
@@ -788,16 +804,25 @@ export function useBatchUpdateIssues() {
       updates: UpdateIssueRequest;
       labels?: BatchIssueLabelOps;
       properties?: BatchIssuePropertyOps;
-    }) =>
-      labels || properties
-        ? api.batchUpdateIssues(ids, updates, { labels, properties })
-        : api.batchUpdateIssues(ids, updates),
+    }) => {
+      return withBatchCancelRunsChoice(ids, (targetIds, action) =>
+        retryBatchAudienceConfirmation(targetIds, (issueIds, confirmed) => {
+          const patch = action ? { ...updates, cancel_runs: action } : { ...updates };
+          if (confirmed) patch.confirm_audience_expansion = true;
+          return labels || properties
+            ? api.batchUpdateIssues(issueIds, patch, { labels, properties })
+            : api.batchUpdateIssues(issueIds, patch);
+        }),
+      );
+    },
     onMutate: async ({ ids, updates }) => {
+      if (updates.status === "cancelled") return;
       // Control and description-merge fields are not safe optimistic cache
       // patches. The server resolves description against description_base, so
       // preserve the authoritative raw description (including media markers)
       // until a refetch returns the committed result.
       const {
+        cancel_runs: _cancelRuns,
         suppress_run: _suppressRun,
         stop_previous_assignee_runs: _stopPreviousAssigneeRuns,
         enter_workflow_step: _enterWorkflowStep,
@@ -942,10 +967,8 @@ export function useBatchUpdateIssues() {
       // myAll on project move" safety net (MUL-3669 / #4548).
       // Label and property writes are not patched optimistically; the
       // realtime events usually land first, and this catches a dropped socket.
-      if (_vars.labels || _vars.properties) {
-        qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
-        qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
-        qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
+      if (_vars.labels || _vars.properties || _vars.updates.status === "cancelled") {
+        invalidateIssueListsAfterCancellation(qc, wsId);
         for (const id of _vars.ids) qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) });
       }
       invalidateIssueDerivatives(qc, wsId, {

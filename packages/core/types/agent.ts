@@ -336,6 +336,9 @@ export interface TaskCancellationActor {
 }
 
 export interface AgentTask {
+  provider_wait_reason?: string;
+  capacity_spill_from_runtime_id?: string;
+  capacity_spill_reason?: string;
   /** Owning issue labels supplied by subtree execution-history reads. */
   issue_identifier?: string;
   issue_title?: string;
@@ -1151,7 +1154,7 @@ export interface CreateSkillRequest {
 export interface SkillImportResult {
   status: "created" | "updated" | "conflict" | "skipped" | "failed";
   reason?: string;
-  skill?: Skill;
+  skill?: Skill | { id: string; revision: number };
   existing_skill?: {
     id: string;
     name: string;
@@ -1638,7 +1641,7 @@ export interface RuntimeLocalSkillImportRequest {
   target_skill_id?: string;
   supports_conflict?: boolean;
   status: RuntimeLocalSkillStatus;
-  skill?: Skill;
+  skill?: SkillImportResult["skill"];
   conflict?: RuntimeLocalSkillImportConflict;
   error?: string;
   created_at: string;
@@ -1654,6 +1657,6 @@ export interface RuntimeLocalSkillsResult {
 
 export interface RuntimeLocalSkillImportResult {
   status: "created" | "updated" | "conflict";
-  skill?: Skill;
+  skill?: SkillImportResult["skill"];
   conflict?: RuntimeLocalSkillImportConflict;
 }

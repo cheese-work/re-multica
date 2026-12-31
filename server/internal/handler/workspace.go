@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -103,20 +104,30 @@ func normalizeIssuePrefix(raw string) (string, bool) {
 
 const issuePrefixFormatError = "issue prefix must be 1-10 uppercase letters or digits"
 
+type WorkspaceActionAccess struct {
+	CreateAgent bool `json:"create_agent"`
+	CreateSquad bool `json:"create_squad"`
+	BulkExport  bool `json:"bulk_export"`
+	ConnectApp  bool `json:"connect_app"`
+	CreateToken bool `json:"create_token"`
+	Approve     bool `json:"approve_config"`
+}
+
 type WorkspaceResponse struct {
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Slug         string          `json:"slug"`
-	Description  *string         `json:"description"`
-	Context      *string         `json:"context"`
-	Settings     any             `json:"settings"`
-	Repos        any             `json:"repos"`
-	IssuePrefix  string          `json:"issue_prefix"`
-	AvatarURL    *string         `json:"avatar_url"`
-	FeatureFlags map[string]bool `json:"feature_flags,omitempty"`
-	CreatedAt    string          `json:"created_at"`
-	UpdatedAt    string          `json:"updated_at"`
-	PinnedAt     *string         `json:"pinned_at,omitempty"`
+	ActionAccess *WorkspaceActionAccess `json:"action_access,omitempty"`
+	ID           string                 `json:"id"`
+	Name         string                 `json:"name"`
+	Slug         string                 `json:"slug"`
+	Description  *string                `json:"description"`
+	Context      *string                `json:"context"`
+	Settings     any                    `json:"settings"`
+	Repos        any                    `json:"repos"`
+	IssuePrefix  string                 `json:"issue_prefix"`
+	AvatarURL    *string                `json:"avatar_url"`
+	FeatureFlags map[string]bool        `json:"feature_flags,omitempty"`
+	CreatedAt    string                 `json:"created_at"`
+	UpdatedAt    string                 `json:"updated_at"`
+	PinnedAt     *string                `json:"pinned_at,omitempty"`
 }
 
 func (h *Handler) evaluateWorkspaceFeatureFlags(ctx context.Context, workspaceID, userID string) map[string]bool {
@@ -173,7 +184,16 @@ var guestWorkspaceSettings = []string{
 // The fields stay present, empty, so every client parses the same shape.
 func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceResponse {
 	resp := h.workspaceToResponse(w)
-	if !projectaccess.IsGuestRole(role) {
+	visible := capability.Resource{Visible: true, Listed: true}
+	resp.ActionAccess = &WorkspaceActionAccess{
+		CreateAgent: capability.Can(role, capability.AgentCreate, visible),
+		CreateSquad: capability.Can(role, capability.SquadCreate, visible),
+		BulkExport:  capability.Can(role, capability.BulkExport, visible),
+		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
+		CreateToken: capability.Can(role, capability.TokenCreate, visible),
+		Approve:     capability.Can(role, capability.WorkspaceConfigApprove, visible),
+	}
+	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
 	}
 	settings := map[string]any{}
@@ -478,14 +498,16 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateWorkspaceRequest struct {
-	RuntimeCapacitySpillObserve *bool   `json:"runtime_capacity_spill_observe"`
-	Name                        *string `json:"name"`
-	Description                 *string `json:"description"`
-	Context                     *string `json:"context"`
-	Settings                    any     `json:"settings"`
-	Repos                       any     `json:"repos"`
-	IssuePrefix                 *string `json:"issue_prefix"`
-	AvatarURL                   *string `json:"avatar_url"`
+	TransitionEvidenceGate      *transitiongate.Switch `json:"transition_evidence_gate"`
+	RuntimeCapacitySpillEnabled *bool                  `json:"runtime_capacity_spill_enabled"`
+	RuntimeCapacitySpillObserve *bool                  `json:"runtime_capacity_spill_observe"`
+	Name                        *string                `json:"name"`
+	Description                 *string                `json:"description"`
+	Context                     *string                `json:"context"`
+	Settings                    any                    `json:"settings"`
+	Repos                       any                    `json:"repos"`
+	IssuePrefix                 *string                `json:"issue_prefix"`
+	AvatarURL                   *string                `json:"avatar_url"`
 }
 
 type workspaceRepoRef struct {
@@ -528,11 +550,7 @@ func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
 		normalized = append(normalized, repo)
 	}
 
-	out, err := json.Marshal(normalized)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return json.Marshal(normalized)
 }
 
 // workspaceQuietHours is what an autopilot without quiet hours of its own gets
@@ -557,6 +575,16 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	params := db.UpdateWorkspaceParams{
 		ID: idUUID,
+	}
+	if gate := req.TransitionEvidenceGate; gate != nil {
+		if err := gate.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.TransitionEvidenceGate, _ = json.Marshal(gate)
+	}
+	if req.RuntimeCapacitySpillEnabled != nil {
+		params.RuntimeCapacitySpillEnabled = pgtype.Bool{Bool: *req.RuntimeCapacitySpillEnabled, Valid: true}
 	}
 	if req.RuntimeCapacitySpillObserve != nil {
 		params.RuntimeCapacitySpillObserve = pgtype.Bool{Bool: *req.RuntimeCapacitySpillObserve, Valid: true}
@@ -584,21 +612,18 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			quietBefore = &quiet
 		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
-			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := transitiongate.ValidateSetting(incoming[transitiongate.SettingKey]); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := util.ValidateAskGuardSetting(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err := service.ValidateWorkspaceAutomationSettings(incoming); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
+			for _, validate := range []func(map[string]any) error{
+				validateAgentGitIdentityModeSetting,
+				func(settings map[string]any) error {
+					return transitiongate.ValidateSetting(settings[transitiongate.SettingKey])
+				},
+				util.ValidateAskGuardSetting,
+				service.ValidateWorkspaceAutomationSettings,
+			} {
+				if err := validate(incoming); err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
 			}
 			dispatchRaw, _ := json.Marshal(map[string]any{"dispatch": incoming["dispatch"]})
 			if _, err := service.ParseDispatchPolicy(dispatchRaw); err != nil {
@@ -752,8 +777,8 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 	// A guest sees the members, itself, and only those guests it shares a
 	// project with: guests are often outside people who should not learn of
 	// each other. Nobody's projects are listed to a guest.
-	requester, _ := ctxMember(r.Context())
-	requesterIsGuest := projectaccess.IsGuestRole(requester.Role)
+	requester, hasRequester := ctxMember(r.Context())
+	requesterIsGuest := hasRequester && !capability.Can(requester.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true})
 	includeGuests := clientRendersGuestRole(r)
 	// Everyone else sees a guest's grants only on projects they can see
 	// themselves: a private project's id is not shown outside its members,
@@ -1534,14 +1559,14 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	workspaceID := workspaceIDFromURL(r, "id")
 
 	// Defense in depth: the route is already gated by the
-	// RequireWorkspaceRoleFromURL("owner") middleware, but we re-check here
+	// workspace.delete middleware, but we re-check here
 	// so that the handler is safe regardless of how it gets wired up
 	// (direct calls in tests, future router refactors, etc.).
 	requester, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
 		return
 	}
-	if requester.Role != "owner" {
+	if !capability.Can(requester.Role, capability.WorkspaceDelete, capability.Resource{Visible: true}) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}

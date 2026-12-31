@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -365,6 +366,62 @@ func (h *Handler) agentRunSkillViewer(ctx context.Context, workspaceID pgtype.UU
 	return v, nil
 }
 
+func (h *Handler) canReadSkillSetup(r *http.Request, workspaceID pgtype.UUID) bool {
+	member, ok := ctxMember(r.Context())
+	if !ok {
+		var err error
+		member, err = h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(workspaceID))
+		if err != nil {
+			return false
+		}
+	}
+	return member.WorkspaceID == workspaceID &&
+		capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true})
+}
+
+// writeSkillMutationResponse acknowledges a successful write even when the
+// caller cannot read the resulting skill.
+func (h *Handler) writeSkillMutationResponse(w http.ResponseWriter, r *http.Request, status int, resp SkillWithFilesResponse) {
+	if h.canReadSkillSetup(r, parseUUID(resp.WorkspaceID)) {
+		writeJSON(w, status, resp)
+		return
+	}
+	writeJSON(w, status, skillWriteReceipt(resp))
+}
+
+func skillWriteReceipt(skill SkillWithFilesResponse) map[string]any {
+	return map[string]any{"id": skill.ID, "revision": skill.Revision}
+}
+
+func (h *Handler) writeSkillImportResult(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, status int, result SkillImportResult) {
+	if h.canReadSkillSetup(r, workspaceID) {
+		writeJSON(w, status, result)
+		return
+	}
+	result.ExistingSkill = nil
+	var skill map[string]any
+	if result.Skill != nil {
+		skill = skillWriteReceipt(*result.Skill)
+	}
+	writeJSON(w, status, struct {
+		SkillImportResult
+		Skill map[string]any `json:"skill,omitempty"`
+	}{result, skill})
+}
+
+// RequireSkillRead uses the effective membership resolved by the workspace
+// middleware, including its cap for agent credentials.
+func RequireSkillRead(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		member, ok := ctxMember(r.Context())
+		if !ok || !capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true}) {
+			writeSkillAccessDenied(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // requireSkillVisible writes 403 skill_access_denied when r may not view
 // skill. Workspace-visible skills need no lookup.
 func (h *Handler) requireSkillVisible(w http.ResponseWriter, r *http.Request, skill db.Skill) bool {
@@ -384,16 +441,10 @@ func (h *Handler) requireSkillVisible(w http.ResponseWriter, r *http.Request, sk
 	return true
 }
 
-// publishSkillChanged announces a skill create or update. Clients refetch
-// through the access-checked endpoints on any skill event, so a skill only
-// specific members may view is announced to the workspace by id alone and
-// its metadata never reaches members who cannot see it.
+// publishSkillChanged signals clients to refetch through the skill API.
+// A workspace broadcast does not carry skill details.
 func (h *Handler) publishSkillChanged(eventType, workspaceID, actorType, actorID string, resp SkillResponse) {
-	if resp.Visibility == skillVisibilityMembers {
-		h.publish(eventType, workspaceID, actorType, actorID, map[string]any{"skill_id": resp.ID})
-		return
-	}
-	h.publish(eventType, workspaceID, actorType, actorID, skillRealtimePayload(resp))
+	h.publish(eventType, workspaceID, actorType, actorID, map[string]any{"skill_id": resp.ID})
 }
 
 // skillAccessOfSummary is skillAccess for a row read without the skill body.

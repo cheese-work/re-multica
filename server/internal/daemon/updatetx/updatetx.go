@@ -19,6 +19,8 @@ type Supervisor interface {
 	// Preflight fails, before anything changes, on an installation that cannot be
 	// updated safely or a daemon that could not acknowledge the result.
 	Preflight(ctx context.Context) error
+	// Drain waits for the supervised daemon to approve stopping this attempt.
+	Drain(ctx context.Context, attemptID string) error
 	// Stop returns only once no process of the service is left.
 	Stop(context.Context) error
 	// Start launches the service, which must pass Guard before it runs the live executable.
@@ -100,8 +102,9 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		if err := cfg.dir().save(j, phaseSwap); err != nil {
 			return err
 		}
-		// A task may have started before the journal held claiming.
-		if err := cfg.Supervisor.Preflight(ctx); err != nil {
+		// The journal holds claims until the transaction ends. The daemon waits
+		// for work admitted before the journal and decides when it is safe to stop.
+		if err := cfg.Supervisor.Drain(ctx, a.ID); err != nil {
 			if cerr := cfg.dir().clear(); cerr != nil { // then this is not merely a busy daemon
 				return fmt.Errorf("update: journal not cleared after %v: %w", err, cerr)
 			}

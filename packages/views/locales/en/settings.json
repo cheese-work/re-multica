@@ -1,4 +1,32 @@
 {
+  "model_connections": {
+    "key_saved": "A key is saved.",
+    "key_replacement": "Replacing the key ends model access for running tasks.",
+    "save_before_test": "Save your changes to test.",
+    "saved": "Connection saved.",
+    "runtime_changed_off": "Runtime saved. Multica is off until you enable the connection again.",
+    "disable_impact": "Running tasks will lose access to the Multica model connection.",
+    "keep_enabled": "Keep enabled",
+    "confirm_disable": "Confirm disable",
+    "title": "Model connections",
+    "loading": "Loading model connection...",
+    "load_failed": "Could not load model connection settings.",
+    "enabled": "Multica is the default source on the selected Claude runtime.",
+    "disabled": "Claude uses credentials on the runtime.",
+    "unavailable": "Model connections are unavailable on this server.",
+    "runtime": "Claude runtime",
+    "choose_runtime": "Choose an enrolled runtime",
+    "key": "Sub2API key",
+    "save": "Save",
+    "enable": "Use as default",
+    "test": "Test",
+    "disable": "Disable",
+    "save_failed": "Could not save. Check the key and runtime enrollment.",
+    "testing": "Testing the saved key...",
+    "test_failed": "Could not access the configured Claude model.",
+    "test_passed": "The connection can see the configured Claude model.",
+    "run_source": "Model source: Multica"
+  },
   "issue_statuses": {
     "title": "Issue statuses",
     "loading": "Loading statuses...",
@@ -826,6 +854,7 @@
       "secret_set": "Saved — enter a new value to replace it"
     },
     "scopes": {
+      "metrics_read": "Read named workspace metrics available to the viewer",
       "docs_read": "Read workspace Docs",
       "private_doc_read": "Read private Doc {{id}}",
       "private_project_read": "Read issues in private project {{id}}",
@@ -1015,10 +1044,11 @@
         "blocker": {
           "sole_owner": "You're the only owner of {{workspace}}, and it has other members. Make another member an owner, or delete the workspace.",
           "billing_payer": "You pay for the subscription of {{workspace}}, and it still renews. Cancel it first.",
-          "billing_payer_unavailable": "You pay for the subscription of a workspace you can't open anymore. Email support@multica.ai with its ID to cancel the subscription.",
+          "workspace_owner": "the owner of your workspace",
+          "billing_payer_unavailable": "You pay for the subscription of a workspace you can't open anymore. Contact {{contact}} with its ID to cancel the subscription.",
           "workspace_id": "Workspace ID",
           "subscription_active": "{{workspace}} would be deleted with your account, but its subscription still renews. Cancel the subscription first.",
-          "billing_check_failed": "Couldn't check whether any of your workspace subscriptions still renews, and your account can't be deleted while one does. Cancel any that does in that workspace's Settings → Billing (one already set to cancel is fine), then check again. If the check keeps failing, email support@multica.ai.",
+          "billing_check_failed": "Couldn't check whether any of your workspace subscriptions still renews, and your account can't be deleted while one does. Cancel any that does in that workspace's Settings → Billing (one already set to cancel is fine), then check again. If the check keeps failing, contact {{contact}}.",
           "check_again": "Check again",
           "unknown": "Something is blocking the deletion. Try again later.",
           "open_members": "Members",
@@ -1110,6 +1140,7 @@
         "prompt": "Follow your browser's steps to create the passkey.",
         "saving": "Saving your passkey...",
         "dismissed": "The passkey wasn't created. Try again when you're ready.",
+        "address_not_configured": "Passkeys aren’t set up for this address ({{host}}).",
         "create_failed": "Couldn't create a passkey on this device.",
         "try_again": "Try again",
         "exists": "This passkey is already on your account.",
@@ -1268,6 +1299,10 @@
         "label": "New issues",
         "description": "When an issue is created in a project you subscribe to"
       },
+      "agent_handoffs": {
+        "label": "Agent handoffs",
+        "description": "When an agent assigns an issue to another agent or a squad"
+      },
       "agent_activity": {
         "label": "Agent activity",
         "description": "When an agent run fails, or an app action an agent asked to run is blocked or expires"
@@ -1282,17 +1317,25 @@
     },
     "browser": {
       "label": "Browser notifications",
-      "hint": "Allow this browser to show banners for Inbox notifications and chat replies.",
       "enable": "Enable",
-      "granted": "This browser can show notification banners.",
       "denied": "Blocked by your browser. Enable notifications for this site in your browser settings.",
-      "enabled_badge": "Enabled"
+      "insecure": "Open this site over HTTPS to enable notifications.",
+      "install": "Choose \"Add to Home Screen\" in the share menu. Open Multica from there to enable notifications.",
+      "unsupported": "This browser does not support notifications. Try a different browser.",
+      "permission": "Allow notifications while this page stays connected.",
+      "online": "Only while connected. Background push is unavailable on this site or browser.",
+      "available": "Get notifications even when this page is closed.",
+      "active": "Background push is on. You can close this page.",
+      "failed": "Could not update push settings. Check your connection and retry.",
+      "start": "Enable push",
+      "stop": "Turn off push",
+      "retry": "Retry"
     }
   },
   "tokens": {
     "title": "API tokens",
     "description": "Personal access tokens allow the CLI and external integrations to authenticate with your account. Use one via multica login --token, or as a Bearer token when calling the API.",
-    "security_note": "A token grants full access to your account — treat it like a password.",
+    "security_note": "Treat API tokens like passwords.",
     "empty": "No API tokens yet.",
     "load_failed": "Could not load your API tokens. Reload the page to try again.",
     "name_placeholder": "Token name (e.g. My CLI)",
@@ -1332,7 +1375,28 @@
       "done": "Done"
     },
     "purpose": "Authenticate the CLI and API.",
-    "usage_help": "Usage"
+    "usage_help": "Usage",
+    "workspace_limit": {
+      "count_one": "{{count}} token without a workspace limit",
+      "count_other": "{{count}} tokens without a workspace limit",
+      "unlimited": "No workspace limit",
+      "single_workspace": "Workspace limited",
+      "limit": "Limit",
+      "limit_named": "Limit {{name}}",
+      "limit_all": "Limit all",
+      "undo": "Undo limit",
+      "undo_named": "Undo limit on {{name}}",
+      "undo_all": "Undo all limits",
+      "limit_title": "Limit token access?",
+      "undo_title": "Undo workspace limits?",
+      "confirm_limit_one": "{{count}} token will only work in {{workspace}}.",
+      "confirm_limit_other": "{{count}} tokens will only work in {{workspace}}.",
+      "confirm_undo_one": "{{count}} token limited to {{workspace}} will regain access to all your workspaces.",
+      "confirm_undo_other": "{{count}} tokens limited to {{workspace}} will regain access to all your workspaces.",
+      "limited": "Token access limited",
+      "undone": "Workspace limits removed",
+      "failed": "Could not update token access"
+    }
   },
   "workspace": {
     "section_general": "Workspace details",
@@ -1659,6 +1723,11 @@
     "scan_error_rate_limited": "Too many attempts. Wait a few minutes and try again.",
     "byo_failed_toast": "Could not connect the WeCom bot"
   },
+    "discord": {
+      "page_description": "Chat with agents in Discord or use /issue to create an issue.",
+      "section_title": "Discord",
+      "bot_token_label": "Bot token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chat with agents in Telegram or use /issue to create an issue.",
@@ -1955,22 +2024,29 @@
     "change_role": "Change role",
     "remove_action": "Remove from workspace",
     "cannot_demote_last_owner_title": "Promote another member to owner first — a workspace must keep at least one owner.",
+    "role_facts": {
+      "open_any": "Can open secrets on any agent",
+      "open_own": "Can open secrets only on their own agents",
+      "open_none": "Cannot open agent secrets",
+      "edit_any": "Can manage any agent’s profile and lifecycle",
+      "edit_restricted": "Cannot edit other people’s agents",
+      "manage_members": "Can manage members",
+      "no_manage_members": "Cannot manage members",
+      "delete_any": "Can delete any project",
+      "delete_restricted": "Cannot delete projects created by others"
+    },
     "roles": {
       "owner": {
-        "label": "Owner",
-        "description": "Full access, manage all settings"
+        "label": "Owner"
       },
       "admin": {
-        "label": "Admin",
-        "description": "Manage members and settings"
+        "label": "Admin"
       },
       "member": {
-        "label": "Member",
-        "description": "Create and work on issues"
+        "label": "Member"
       },
       "guest": {
-        "label": "Guest",
-        "description": "Views and comments on the projects shared with them. Can't run agents."
+        "label": "Guest"
       }
     },
     "share_links_create_title": "Create general link",
@@ -2110,7 +2186,7 @@
       "bot_label_named": "Managed Bot identity ({{bot}})",
       "bot_fallback_name": "the GitHub App bot",
       "bot_badge": "Recommended",
-      "bot_description": "Connected repositories use {{bot}} for code, PRs, and CI across local and cloud runtimes; on your own local machine, repo creation, repo settings, and external repos automatically fall back to local gh.",
+      "bot_description": "Connected repositories use {{bot}} for code, PRs, and CI locally and in the cloud. Managed Bot blocks administration and access to repositories outside the GitHub App’s scope. Use a connector or ask someone with access.",
       "host_label": "Runtime host Git identity",
       "host_badge": "Compatibility",
       "host_description": "Keep legacy behavior using the local machine Git config and credentials. Useful while updating repository CLA or review rules.",
@@ -2202,6 +2278,10 @@
     "activity": "Activity",
     "disconnect": "Disconnect",
     "toast_connected": "Account connected",
+    "connector_key_rejected": "The service rejected the key.",
+    "connector_read_failed": "The app could not complete a read. Try connecting again.",
+    "connector_last_read": "Last successful read:",
+    "connector_no_read": "None recorded",
     "toast_connect_failed": "Couldn't complete the connection. Please try again.",
     "toast_disconnected": "Disconnected",
     "toast_failed": "Something went wrong. Please try again.",
@@ -2862,6 +2942,29 @@
       "skill_labels": "Skill labels",
       "properties": "Properties"
     }
+  },
+  "workspace_stop": {
+    "title": "Stop new runs and connector reads",
+    "off": "Stop is off",
+    "on": "Stop is on",
+    "blocked": "New runs and connector reads are blocked. Runs already sent to their runtime can finish.",
+    "read_only": "Only workspace owners and admins can change Stop.",
+    "turn_on": "Turn on Stop",
+    "turn_off": "Turn off Stop",
+    "confirm_on": "In {{workspace}}, new runs and connector reads will be blocked. Runs already sent to their runtime can finish.",
+    "confirm_off": "In {{workspace}}, new runs and connector reads will be allowed again. Other workspace controls still apply.",
+    "passkey": "Confirm with passkey",
+    "verifying": "Waiting for passkey confirmation...",
+    "loading": "Checking Stop status...",
+    "offline": "You’re offline. Reconnect to refresh Stop status.",
+    "load_failed": "Could not refresh Stop status.",
+    "save_failed": "Could not confirm the change. Refresh Stop status before trying again.",
+    "passkey_required": "Add a passkey in your account settings before changing Stop.",
+    "passkey_unavailable": "Use a browser with passkey support to change Stop.",
+    "retry": "Retry",
+    "refresh": "Refresh status",
+    "ending": "Runs still ending",
+    "empty": "No visible runs are still ending."
   },
   "dispatch_pause": {
     "title": "Pause agent runs",

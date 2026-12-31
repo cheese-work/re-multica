@@ -115,6 +115,8 @@ multica daemon autostart disable
 
 ## 派发与在线状态
 
+在守护进程环境中设置 `MULTICA_SANDBOX_REQUIRED=true`，仅在启动器报告 `on` 时接受新运行。此选项默认关闭。在专用维护守护进程中设置 `MULTICA_SANDBOX_PURPOSE=host_maintenance`，可允许已识别的启动器报告 `off`。未知启动器仍会被阻止。请在**运行时**页面查看原因，并在启用前检查配置。
+
 运行时注册后保持连接。新运行入队时，服务器通知对应的守护进程；守护进程也会定期轮询，防止连接中断时漏掉通知。所以运行时在线、又有空闲容量时，运行通常立即开始。
 
 守护进程默认每 15 秒通过 WebSocket 发送一次心跳。收不到确认时，会改用 HTTP 批量发送受影响运行时的心跳，服务端可以延长发送间隔。服务端综合心跳与连接状态判断运行时是否在线；守护进程意外退出后，最迟约 3 分钟会被判为离线。**运行时**页面在失联的头 5 分钟里显示"最近失联"，之后显示"离线"。
@@ -135,11 +137,11 @@ multica daemon autostart disable
 
 ## 并发限制
 
-一台守护进程默认最多同时执行 20 次运行；每个智能体默认最多同时执行 6 次。实际并发取两者中的较小值。
+一台守护进程默认最多同时执行 20 次运行；每个智能体默认最多同时执行 6 次；每个运行时默认不单独限制，也可以按需设置上限（1–50），限制绑定到该运行时的所有智能体同时进行的运行总数。实际并发受所有生效上限共同约束。
 
 等待直接修改模式本地目录的运行不占用守护进程执行槽位。开始前会重新获取槽位；等待期间仍由守护进程持有，关闭和更新时的安全检查仍会计入这些运行。
 
-达到上限后，新运行继续排队。优先级高的运行先开始；每等待一小时，运行的优先级就相当于提高一档，所以后来的紧急工作不会让较早的运行一直等下去。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。
+达到上限后，新运行继续排队。优先级高的运行先开始；每等待一小时，运行的优先级就相当于提高一档，所以后来的紧急工作不会让较早的运行一直等下去。单个智能体的并发数在智能体设置中调整，运行时的上限由运行时所有者或工作区所有者/管理员在运行时详情页的**运行时并发数**字段中或用 `multica runtime concurrency <runtime-id> <limit|none>` 调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
@@ -151,11 +153,11 @@ Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Anti
 
 ## 本机 MCP 配置 [#local-mcp]
 
-智能体没有保存 MCP 配置时，Multica 不向工具传任何 MCP 设置，工具照常读取这台电脑上它自己的配置。
+Multica 未为一次运行提供 MCP 配置时，Multica 不向工具传任何 MCP 设置，工具照常读取这台电脑上它自己的配置。
 
-智能体有 MCP 配置后（哪怕是空配置），Multica 会为每次运行生成一份专用配置交给工具，例如 Claude Code 会以严格模式只加载这份配置。为了不让本机已有的服务器因此失效，守护进程会在运行时所在的电脑上读取该工具的用户级 MCP 配置，再和智能体的配置合并。同名服务器按以下顺序取第一个：
+Multica 为一次运行提供 MCP 服务器时，Multica 会为每次运行生成一份专用配置交给工具，例如 Claude Code 会以严格模式只加载这份配置。为了不让本机已有的服务器因此失效，守护进程会在运行时所在的电脑上读取该工具的用户级 MCP 配置，再和智能体的配置合并。同名服务器按以下顺序取第一个：
 
-1. 智能体 **MCP** 标签页中由 Multica 管理或从工作区 MCP 库分配的服务器；
+1. 从工作区 MCP 库分配给智能体的服务器，显示在其 **MCP** 标签页；
 2. 工具的用户级配置文件；
 3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每个插件内按 Claude Code 的顺序读取：先读插件目录下的 `.mcp.json`，再按插件清单 `mcpServers` 的声明顺序读取 MCP 文件或内联的服务器定义，同名时后读到的定义整条替换先读到的。`${CLAUDE_PLUGIN_ROOT}` 会替换为插件的安装目录，其他相对路径保持原样。
 
@@ -167,7 +169,7 @@ Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Anti
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（默认 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-Antigravity、CodeBuddy、Kimi CLI、OpenCode 和 Pi 启动时会自己加载用户级配置，并与 Multica 下发的配置合并，守护进程不再预先合并，否则同一个服务器会启动两次。CodeBuddy 遇到同名服务器时以 Multica 下发的为准。Antigravity 则以自己的配置为准：`~/.gemini/config/mcp_config.json` 或运行工作目录根目录下 `.agents/mcp_config.json` 中的服务器会顶替 Multica 下发的同名服务器，因此这次运行会在 Antigravity 启动前失败，并指出是哪个服务器和哪个文件。将两者之一改名即可解决。表外的其他工具只收到智能体的配置。
+Antigravity、CodeBuddy、Kimi CLI、OpenCode 和 Pi 启动时会自己加载用户级配置，并与 Multica 下发的配置合并，守护进程不再预先合并，否则同一个服务器会启动两次。CodeBuddy 遇到同名服务器时以 Multica 下发的为准。Antigravity 则以自己的配置为准：如果 `~/.gemini/config/mcp_config.json` 或运行工作目录根目录下 `.agents/mcp_config.json` 中的服务器与你在 Multica 中配置的服务器同名，这次运行会使用 Antigravity 自己的条目，包括其中的命令和凭据，并在运行记录里写明是哪个服务器、在哪些文件里。要改用 Multica 的服务器，在 Multica 中改名，或从列出的每个文件中删除该条目。如果同名的是 Multica 自己为运行添加的服务器，运行会在 Antigravity 启动前失败。表外的其他工具只收到智能体的配置。
 
 合并在运行时所在的电脑上完成，本机服务器的命令、URL、请求头和环境变量不会上传。智能体 **MCP** 标签页的"从运行时继承"一栏只显示服务器名称、传输方式、来源和是否启用；被智能体同名服务器覆盖的会标为"已由 Multica 覆盖"（Antigravity 为"名称冲突"）。本机配置文件无法解析时，守护进程记一条警告日志，这次运行只使用智能体的配置。
 
@@ -234,13 +236,15 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | 自动化（仅运行）、快速创建 | 运行结束后的下一轮清理 |
 | 找不到归属（目录缺少元数据，或服务器上已没有对应记录） | 目录 72 小时没有改动 |
 
-任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
+任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。如果 `MULTICA_GC_ARTIFACT_PATTERNS` 包含 `.pnpm-store`，守护进程也会清理运行目录根层级的同名缓存。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
+
+清理符合规则的缓存时，守护进程会保留嵌套的 Git 检出及其路径，并清理同层目录。它也会识别位于 `workdir/` 直属层级、Git 检出之外的任务前缀缓存名称，例如 `rc123-pnpm-store`。
 
 未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在项目本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
 
 当工作目录根目录总占用超过 `MULTICA_GC_MAX_BYTES`（默认 `50GiB`，设 `0` 关闭）时，守护进程按 4 级安全优先级从最久未活跃开始 LRU 驱逐：已终态运行目录 → 可再生构建产物 → 干净无改动/已合入 worktree → 最久未活跃的干净已推送 worktree。配额驱逐永远不会移除运行中任务、活跃本地环境、直接运行记录目录，以及含未提交或未推送改动的检出。你也可以通过 `multica daemon gc`（支持 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需预览或执行清理。
 
-守护进程还会每分钟检查工作目录根目录所在卷的剩余空间。低于 `MULTICA_GC_DISK_LOW_WATERMARK`（默认 `30GiB`，最多取卷容量的 15%，但不低于临界水位；设 `0` 关闭）时立即清理，不等下一轮：先清理各次运行共用的 Go 构建缓存，仍不足的部分再按上述配额优先级回收。低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（默认 `5GiB`，最多取卷容量的 10%；自行设置的值按原值生效；设 `0` 关闭）时暂停领取新任务，空间恢复后继续；运行中的任务不受影响，`multica daemon status` 会显示原因。
+守护进程还会每分钟检查工作目录根目录所在卷的剩余空间。低于 `MULTICA_GC_DISK_LOW_WATERMARK`（默认 `30GiB`，最多取卷容量的 15%，但不低于临界水位；设 `0` 关闭）时立即清理，不等下一轮：先清理各次运行共用的 Go 构建缓存，仍不足的部分再按上述配额优先级回收。低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（默认 `20GiB`，最多取卷容量的 10%；自行设置的值按原值生效；设 `0` 关闭）时暂停领取新任务，空间恢复后继续；运行中的任务不受影响，`multica daemon status` 会显示原因。 暂停后，剩余空间须达到暂停阈值加上最多 10 GiB，守护进程才会恢复领取任务。额外空间以卷容量的 10% 和高于暂停阈值的容量一半中较小者为上限。
 
 因超出配额或分支已合入而删除整个目录前，守护进程会检查找到的 Git 仓库，包括嵌套仓库和已初始化的子模块。无法确认改动都已提交并推送时，会跳过该目录。**到期清理仍可能丢弃本地改动**。请在到期前推送提交，并把需要保留的其他文件复制到运行目录之外。
 

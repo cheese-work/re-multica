@@ -58,6 +58,10 @@
     "hours_ago": "{{count}} 小时前",
     "days_ago": "{{count}} 天前"
   },
+  "channel_bind": {
+    "confirm_button": "绑定 {{platform}} 账号",
+    "confirm_description": "此 {{platform}} 账号将能以你的身份在 Multica 中运行智能体。请仅在你亲自向机器人请求此链接时继续。"
+  },
   "lark_bind": {
     "page_title": "关联飞书 / Lark 账号",
     "redeeming": "正在关联账号...",
@@ -103,6 +107,21 @@
     "error_not_member": "你登录的 Multica 账号不是当前工作区成员。",
     "error_unknown": "出现未知错误。请稍后再试，如反复失败请联系工作区管理员。"
   },
+    "discord_bind": {
+      "page_title": "绑定你的 Discord 账号",
+      "redeeming": "正在关联账号...",
+      "needs_auth_description": "登录 Multica，将你的 Discord 账号关联到当前账号。",
+      "sign_in": "登录",
+      "done_title": "关联成功",
+      "done_description": "下次在 Discord 向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
+      "error_title": "绑定未完成",
+      "error_admin_hint": "如果问题持续出现，请在 Discord 中再给机器人发一条消息以获取新链接。",
+      "error_missing_token": "链接缺少 token。请在 Discord 中再给机器人发一条消息以获取新链接。",
+      "error_expired": "链接无效或已过期（有效期 15 分钟）。请再给机器人发一条消息以获取新链接。",
+      "error_already_bound": "该 Discord 账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
+      "error_not_member": "当前登录的 Multica 账号不是该工作区的成员。",
+      "error_unknown": "出了点问题。请重试；若问题持续，请联系工作区管理员。"
+    },
   "telegram_bind": {
     "page_title": "绑定你的 Telegram 账号",
     "redeeming": "正在关联账号...",
@@ -160,5 +179,31 @@
     "disable_auto_open": "不再自动打开",
     "try_again": "再试一次",
     "close": "关闭"
+  },
+  "config_approval": {
+    "update_profile": "更新 {{agent}} 的资料",
+    "before": "更改前",
+    "after": "更改后",
+    "description": "描述",
+    "no_description": "暂无描述",
+    "conversation_starters": "对话开场白",
+    "no_starters": "暂无对话开场白",
+    "show_prompt": "显示完整提示词",
+    "unavailable": "此配置请求不可用。",
+    "verified": "已应用并验证",
+    "declined": "已拒绝",
+    "prompt": "请完成通行密钥验证。",
+    "applying": "正在应用已批准的更改...",
+    "stale": "此请求已过时，请要求重新提交。",
+    "failed": "无法应用更改，请重试或要求重新提交。",
+    "setup": "请在支持通行密钥的浏览器中检查",
+    "settings": "个人资料 → 两步验证",
+    "expires": "有效期至 {{time}}",
+    "approve": "使用通行密钥批准",
+    "decline": "拒绝",
+    "agent": "智能体",
+    "request_again": "复制新请求",
+    "request_copied": "已复制请求。请粘贴到原对话中。",
+    "request_copy_failed": "无法复制请求。请在原对话中索要新卡片。"
   }
 }

@@ -27,6 +27,22 @@ SELECT * FROM agent
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentAccessRows :many
+-- Visibility-only projection for ListAllAgents callers. `instructions`,
+-- `mcp_config` and `custom_env` live in TOAST and are discarded by every
+-- visibility check; selecting only the fields the predicate reads avoids
+-- de-TOASTing every agent row on chat / wakeup / aggregation request paths.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+ORDER BY created_at ASC;
+
+-- name: ListAgentAccessRowsAnyKind :many
+-- Visibility-only projection including system execution carriers, matching
+-- ListAllAgentsAnyKind for restrictedAgentIDs.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1
+ORDER BY created_at ASC;
+
 -- name: GetAgent :one
 SELECT * FROM agent
 WHERE id = $1;
@@ -455,7 +471,10 @@ SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        channel_context_revision, comment_thread_id, cancelled_by_type,
        cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
        usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
-       transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before
+       transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model,
+       claimed_project_id, issue_project_captured,
+       run_project_id, first_human_id, run_project_resolved,
+       capacity_spill_from_runtime_id, capacity_spilled_at
 FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
@@ -501,6 +520,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -579,6 +599,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -664,6 +685,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -972,7 +994,8 @@ FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
   AND CASE WHEN lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
-      THEN (p.trigger_comment_id IS NULL OR EXISTS (
+      THEN workspace_accepts_new_runs(a.workspace_id)
+       AND (p.trigger_comment_id IS NULL OR EXISTS (
                 SELECT 1 FROM comment WHERE comment.id = p.trigger_comment_id FOR KEY SHARE
             ))
        AND (p.chat_session_id IS NULL OR EXISTS (
@@ -1023,6 +1046,7 @@ WHERE p.id = sqlc.arg(source_task_id)
   AND p.chat_session_id IS NULL
   AND p.autopilot_run_id IS NULL
   AND lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+  AND workspace_accepts_new_runs(a.workspace_id)
 RETURNING *;
 
 -- name: DeleteUnstartedQuickCreateRetryTask :execrows
@@ -1066,7 +1090,8 @@ RETURNING *;
 -- to. Claims fence on agent.runtime_id = task.runtime_id (MUL-6697), so a
 -- queued or deferred row left on the old runtime is claimable by neither
 -- daemon. Deferred rows move too: promotion is per runtime and would otherwise
--- strand them later. Dispatched, running and waiting rows are already held by
+-- strand them later. Capacity spills and pilot pins keep their own route.
+-- Dispatched, running and waiting rows are already held by
 -- the old runtime's daemon and stay. Callers hold the agent row FOR UPDATE.
 --
 -- Same fence-verdict shape as ReassignTasksToRuntime: FenceOk = false must
@@ -1079,6 +1104,7 @@ reassigned AS (
     SET runtime_id = @new_runtime_id
     WHERE agent_id = @agent_id
       AND status IN ('queued', 'deferred')
+      AND pilot_runtime_id IS NULL AND capacity_spill_from_runtime_id IS NULL
       AND runtime_id IS DISTINCT FROM @new_runtime_id
       AND (SELECT ok FROM fence)
     RETURNING id
@@ -1315,6 +1341,9 @@ UPDATE agent_task_queue
 SET status = 'dispatched',
     dispatched_at = now(),
     first_dispatched_at = now(),
+    -- Distinguish a projectless issue at claim from a task without an issue project snapshot.
+    claimed_project_id = (SELECT i.project_id FROM issue i WHERE i.id = agent_task_queue.issue_id),
+    issue_project_captured = EXISTS (SELECT 1 FROM issue i WHERE i.id = agent_task_queue.issue_id),
     -- New comment and generic wakeup runs can follow the direct assignee's step.
     -- Retries retain their inherited binding (MUL-7420), including legacy rows.
     workflow_step = COALESCE(
@@ -1359,8 +1388,17 @@ WHERE id = (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            -- A task's persisted runtime is not authority after an agent rebind.
-            AND a.runtime_id = atq.runtime_id
+            AND workspace_accepts_new_runs(a.workspace_id)
+            -- A pilot pin or a capacity spill can override the agent binding.
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR (
+                atq.capacity_spill_from_runtime_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM agent_runtime_pool_member entry
+                    WHERE entry.agent_id = a.id AND entry.runtime_id = r.id
+                      AND entry.workspace_id = a.workspace_id AND entry.position IS NOT NULL
+                )
+            ))
+            AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -1373,7 +1411,8 @@ WHERE id = (
             AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
             -- A paused runtime finishes what it holds and takes nothing new.
             AND r.paused_at IS NULL
-            AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
+            AND (atq.pilot_runtime_id IS NOT NULL OR NOT runtime_fallback_holds_task(
+                atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id))
       )
       -- An earlier run's daemon is still checking that run's leftover
       -- processes: leave later automatic work queued, holding no capacity,
@@ -1495,13 +1534,19 @@ WHERE id = @task_id
   AND dispatched_at = @dispatched_at
 FOR SHARE;
 
+-- name: CheckTaskPilotRouteForDelivery :one
+SELECT pilot_route_allows(t, r, true)::boolean
+FROM agent_task_queue t
+JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE t.id = @task_id;
+
 -- name: RequeueAgentTaskAfterClaimFailure :one
 -- Claim finalization (task token + optional comment receipt) failed before any
 -- response bytes were written. Return only that exact claim generation to the
 -- queue so another poll can retry immediately instead of waiting for stale
 -- dispatch recovery. The dispatched_at CAS prevents an old handler from
 -- rolling back a newer reclaim.
--- An undelivered claim follows the current binding when returned to the queue.
+-- An undelivered claim follows the current binding unless it is pinned to a runtime.
 -- Lock the agent before the task, as the binding transaction does.
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, a.runtime_id FROM agent a
@@ -1511,7 +1556,8 @@ WITH enqueue_agent AS MATERIALIZED (
 )
 UPDATE agent_task_queue AS task
 SET status = 'queued',
-    runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
+    runtime_id = COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spill_from_runtime_id IS NOT NULL THEN task.runtime_id END,
+                          enqueue_agent.runtime_id, task.runtime_id),
     dispatched_at = NULL,
     first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
@@ -1523,80 +1569,24 @@ WHERE task.id = @task_id
   AND task.status = 'dispatched'
   AND task.started_at IS NULL
   AND task.dispatched_at = @dispatched_at
-  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(enqueue_agent.runtime_id, task.runtime_id))
+  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spill_from_runtime_id IS NOT NULL THEN task.runtime_id END,
+                          enqueue_agent.runtime_id, task.runtime_id))
 RETURNING task.*;
 
--- name: ReclaimStaleDispatchedTaskForRuntime :one
--- Re-delivers a task whose previous claim likely succeeded server-side but
--- whose response never reached the daemon. The task is still in `dispatched`
--- with no `started_at`, so the daemon has not acknowledged it via StartTask.
--- Refresh dispatched_at: it is the claim-generation fence for the finalize /
--- requeue CAS. first_dispatched_at is left alone, and a task first dispatched
--- longer ago than the delivery window is no longer redelivered; the sweeper
--- fails it instead (FailUndeliveredDispatchedTasks), so a task whose responses
--- keep getting lost cannot bounce forever (GH #12028).
-UPDATE agent_task_queue
-SET dispatched_at = now(),
-    prepare_lease_expires_at = now() + make_interval(secs => @prepare_lease_secs::double precision)
-WHERE id = (
-    SELECT atq.id FROM agent_task_queue atq
-    WHERE atq.runtime_id = $1
-      AND atq.status = 'dispatched'
-      AND atq.started_at IS NULL
-      AND atq.dispatched_at < now() - make_interval(secs => @claim_recovery_secs::double precision)
-      AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
-      AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => @delivery_window_secs::double precision))
-      AND EXISTS (
-          -- Keep the dispatched-reclaim owner fence intentionally stricter
-          -- than the queued claim carve-out below.
-          SELECT 1
-          FROM agent a
-          JOIN agent_runtime r ON r.id = atq.runtime_id
-          WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
-            AND (
-                r.visibility = 'public'
-                OR (
-                    r.visibility = 'private'
-                    AND (
-                        r.owner_id IS NULL
-                        OR a.owner_id IS NULL
-                        OR r.owner_id = a.owner_id
-                        OR a.owner_id = ANY(r.shared_with)
-                    )
-                )
-            )
-            AND r.status = 'online'
-            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
-      )
-    ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT 1
-    FOR UPDATE SKIP LOCKED
-)
-RETURNING *;
-
--- name: ReclaimStaleDispatchedTasksForRuntimes :many
--- Batch variant of ReclaimStaleDispatchedTaskForRuntime (MUL-4257): re-delivers
--- up to @max_tasks tasks across the whole runtime set in one round trip, so a
--- machine-level batch claim recovers lost-response dispatches for every runtime
--- it hosts without one query per runtime. Same eligibility as the singular
--- query (dispatched, never started, past the recovery window, expired/absent
--- prepare lease, inside the delivery window) and the same dispatched_at
--- refresh. @exclude_task_ids (NULL = none) skips tasks the requesting daemon
--- reported holding, so a recovery claim never hands one back through this
--- path after its lease lapsed; only the runtime filter
--- (= ANY) and the LIMIT (max_tasks instead of 1) differ.
--- MATERIALIZED pins the candidate set so nested-loop rescans cannot exceed
--- max_tasks.
+-- name: ReclaimDispatchedTasks :many
+-- Immediately redeliver only on the reporting daemon's own runtimes, with its
+-- complete held-task list. Otherwise require the claim window and lease to expire.
+-- Refresh the claim generation (dispatched_at), preserving the delivery deadline.
+-- Materializing candidates enforces the limit even if the UPDATE rescans them.
 WITH candidates AS MATERIALIZED (
     SELECT atq.id FROM agent_task_queue atq
     WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
       AND atq.status = 'dispatched'
       AND atq.started_at IS NULL
       AND NOT (atq.id = ANY(COALESCE(@exclude_task_ids::uuid[], '{}'::uuid[])))
-      AND atq.dispatched_at < now() - make_interval(secs => @claim_recovery_secs::double precision)
-      AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
+      AND CASE WHEN @recover_now::boolean THEN @exclude_task_ids::uuid[] IS NOT NULL
+               ELSE atq.dispatched_at < now() - make_interval(secs => @claim_recovery_secs::double precision)
+                    AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now()) END
       AND (atq.first_dispatched_at IS NULL
            OR atq.first_dispatched_at >= now() - make_interval(secs => @delivery_window_secs::double precision))
       AND EXISTS (
@@ -1606,59 +1596,10 @@ WITH candidates AS MATERIALIZED (
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
           WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
-            AND (
-                r.visibility = 'public'
-                OR (
-                    r.visibility = 'private'
-                    AND (
-                        r.owner_id IS NULL
-                        OR a.owner_id IS NULL
-                        OR r.owner_id = a.owner_id
-                        OR a.owner_id = ANY(r.shared_with)
-                    )
-                )
-            )
-            AND r.status = 'online'
-            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
-      )
-    ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT @max_tasks::int
-    FOR UPDATE SKIP LOCKED
-)
-UPDATE agent_task_queue
-SET dispatched_at = now(),
-    prepare_lease_expires_at = now() + make_interval(secs => @prepare_lease_secs::double precision)
-WHERE id IN (SELECT id FROM candidates)
-RETURNING *;
-
--- name: RecoverUndeliveredDispatchedTasks :many
--- Immediate counterpart of ReclaimStaleDispatchedTasksForRuntimes (GH #12028).
--- A daemon that may have lost a claim response (an uncertain WS claim, a failed
--- HTTP claim) sends the complete list of tasks it holds on its next claim.
--- Every dispatched, never-started task on its daemon-pinned runtimes that is
--- NOT in that list was committed to a response the daemon never processed, so
--- it is redelivered now instead of after the 90s recovery window. The caller
--- passes only runtimes whose daemon_id is this daemon, so no other process can
--- be holding these rows, which is why neither the recovery window nor the
--- prepare lease gates this query. The rest matches the stale reclaim: owner
--- fence, live runtime, delivery window, dispatched_at refresh (claim
--- generation fence), first_dispatched_at untouched.
-WITH candidates AS MATERIALIZED (
-    SELECT atq.id FROM agent_task_queue atq
-    WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
-      AND atq.status = 'dispatched'
-      AND atq.started_at IS NULL
-      AND NOT (atq.id = ANY(@held_task_ids::uuid[]))
-      AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => @delivery_window_secs::double precision))
-      AND EXISTS (
-          -- Same owner fence as the stale-dispatched reclaim.
-          SELECT 1
-          FROM agent a
-          JOIN agent_runtime r ON r.id = atq.runtime_id
-          WHERE a.id = atq.agent_id
-            AND a.runtime_id = atq.runtime_id
+            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR atq.capacity_spill_from_runtime_id IS NOT NULL)
+            AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
+            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
                 OR (
@@ -1841,6 +1782,8 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     OR (
       status = 'failed'
       AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'codex_semantic_inactivity', 'managed_mcp_unavailable', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
+      AND NOT (COALESCE(error, '') ILIKE '%this content was flagged for possible cybersecurity risk%'
+               OR COALESCE(error, '') ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$)
       -- Older daemons also labeled an explicit provider filter api_invalid_request.
       -- Only override the generic 400 guard; independent history failures still apply.
       AND CASE WHEN error ILIKE '%400%' AND error ILIKE '%invalid_request_error%'
@@ -1997,6 +1940,9 @@ SET status = 'failed',
     wait_reason = NULL,
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = $1 AND
+      ((r.pilot_generation IS NULL AND agent_task_queue.pilot_runtime_id IS NULL)
+       OR pilot_route_allows(agent_task_queue, r, true)))
 RETURNING *;
 
 -- name: FailStaleTasks :many
@@ -2105,6 +2051,17 @@ WITH victims AS (
           SELECT 1 FROM agent_task_queue retry_parent
           WHERE retry_parent.id = agent_task_queue.parent_task_id
             AND retry_parent.failure_reason = 'runtime_offline'
+      )
+      -- Give the capacity sweep a chance to return an unstarted spill to
+      -- the current binding before expiry judges that runtime's liveness.
+      AND NOT (
+          capacity_spill_from_runtime_id IS NOT NULL AND started_at IS NULL
+          AND pilot_runtime_id IS NULL AND EXISTS (
+              SELECT 1 FROM agent a JOIN agent_runtime current_runtime ON current_runtime.id = a.runtime_id
+              JOIN issue i ON i.id = agent_task_queue.issue_id AND i.workspace_id = a.workspace_id
+              WHERE a.id = agent_task_queue.agent_id AND a.archived_at IS NULL
+                AND current_runtime.workspace_id = a.workspace_id AND current_runtime.pilot_generation IS NULL
+          )
       )
     ORDER BY created_at ASC
     LIMIT @max_per_tick::int
@@ -3223,14 +3180,30 @@ RETURNING *;
 -- a join, so neither can become a semi-join that matches the runtime list
 -- against every queued run on the server, which an EXISTS here did.
 SELECT a.id AS agent_id, r.id AS runtime_id
-FROM agent a
-JOIN agent_runtime r ON r.id = a.runtime_id
+FROM agent_runtime r
+JOIN LATERAL (
+    SELECT a.id FROM agent a WHERE a.runtime_id = r.id AND r.pilot_generation IS NULL
+    UNION
+    SELECT t.agent_id FROM agent_task_queue t WHERE t.runtime_id = r.id
+      AND t.status = 'queued' AND t.capacity_spilled_at IS NOT NULL
+      AND t.capacity_spill_from_runtime_id IS NOT NULL AND r.pilot_generation IS NULL
+      AND EXISTS (
+          SELECT 1 FROM agent_runtime_pool_member entry
+          WHERE entry.agent_id = t.agent_id AND entry.runtime_id = r.id
+            AND entry.workspace_id = r.workspace_id AND entry.position IS NOT NULL
+      )
+    UNION
+    SELECT p.agent_id FROM pilot_runtime_pin p
+    WHERE p.runtime_id = r.id AND p.workspace_id = r.workspace_id AND p.generation = r.pilot_generation
+) a ON TRUE
 JOIN LATERAL (
     SELECT 1
     FROM agent_task_queue atq
     WHERE atq.agent_id = a.id
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
+      AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
     LIMIT 1
 ) queued ON TRUE
@@ -3240,11 +3213,14 @@ LEFT JOIN LATERAL (
     WHERE atq.agent_id = a.id
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
+      AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND r.status = 'online'
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
       AND r.paused_at IS NULL
-      AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
+      AND (atq.pilot_runtime_id IS NOT NULL OR NOT runtime_fallback_holds_task(
+          atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id))
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue checking
@@ -3491,6 +3467,39 @@ WHERE a.workspace_id = $1
 GROUP BY atq.agent_id, bucket
 ORDER BY atq.agent_id, bucket;
 
+-- name: GetWorkspaceAgentRunCountsScoped :many
+SELECT
+    atq.agent_id,
+    COUNT(*)::int AS run_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, sqlc.arg('hidden_project_ids')::uuid[])
+  AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
+           AND atq.status IN ('deferred', 'cancelled'))
+  AND atq.created_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id;
+
+-- name: GetWorkspaceAgentActivity30dScoped :many
+SELECT
+    atq.agent_id,
+    DATE_TRUNC('day', atq.completed_at)::timestamptz AS bucket,
+    COUNT(*)::int AS task_count,
+    COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'completed')::int AS completed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count,
+    COALESCE(SUM(EXTRACT(EPOCH FROM (atq.completed_at - atq.started_at)) * 1000)
+        FILTER (WHERE atq.completed_at > atq.started_at), 0)::float8 AS duration_ms,
+    COUNT(*) FILTER (WHERE atq.completed_at > atq.started_at)::int AS duration_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, sqlc.arg('hidden_project_ids')::uuid[])
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id, bucket
+ORDER BY atq.agent_id, bucket;
+
 -- name: ListWorkspaceAgentTaskSnapshot :many
 -- Returns the tasks the front-end reads off one workspace-wide snapshot:
 --   - All active tasks (queued / dispatched / running / waiting_local_directory)
@@ -3675,6 +3684,16 @@ SELECT * FROM agent_task_queue
 WHERE issue_id = $1
 ORDER BY created_at DESC;
 
+-- name: ListIssueHandoffTasks :many
+-- The issue timeline only classifies handoff_foldable from a task's identity,
+-- status and planned/delivered comment links. The full task row also carries
+-- result/context/issue_snapshot JSONB, which the timeline never reads; keep this
+-- projection narrow so opening a long issue does not load its whole run history.
+SELECT id, agent_id, status, trigger_comment_id, coalesced_comment_ids, delivered_comment_ids
+FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC;
+
 -- name: ListTasksByIssueSubtree :many
 -- UNION deduplicates IDs, so even a corrupt parent cycle terminates.
 -- Constrain every recursive step to the authorized root's workspace.
@@ -3713,7 +3732,7 @@ SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
        CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
             THEN jsonb_build_object('comment', atq.result->'comment')
        END::jsonb AS result,
-       atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
+       atq.error, atq.created_at, atq.context, atq.runtime_id, capacity_spill_from_runtime_id, atq.work_dir,
        atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
        atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
        atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
@@ -3945,3 +3964,13 @@ WHERE i.id = @issue_id
     WHEN 'low' THEN 1
     ELSE 0
   END);
+
+-- name: LockProviderPolicy :exec
+-- Serialize with approved policy changes, independently of issue numbering.
+SELECT pg_advisory_xact_lock_shared(hashtextextended(r.workspace_id::text || ':provider_limits', 0))
+FROM agent_runtime r WHERE r.id = $1;
+
+-- name: ListProviderWaitReasons :many
+SELECT t.id, COALESCE(provider_wait_reason(t,r),'')::text AS reason
+FROM agent_task_queue t JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE t.id = ANY(@ids::uuid[]) AND t.started_at IS NULL;

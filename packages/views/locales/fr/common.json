@@ -58,6 +58,10 @@
     "hours_ago": "il y a {{count}} h",
     "days_ago": "il y a {{count}} j"
   },
+  "channel_bind": {
+    "confirm_button": "Associer le compte {{platform}}",
+    "confirm_description": "Ce compte {{platform}} pourra exécuter des agents dans Multica en votre nom. Continuez uniquement si vous avez demandé ce lien au bot."
+  },
   "lark_bind": {
     "page_title": "Associer votre compte Feishu / Lark",
     "redeeming": "Association de votre compte...",
@@ -103,6 +107,21 @@
     "error_not_member": "Vous êtes connecté avec un compte Multica qui n'est pas membre de cet espace de travail.",
     "error_unknown": "Une erreur est survenue. Réessayez et, si le problème persiste, contactez l'administrateur de l'espace de travail."
   },
+    "discord_bind": {
+      "page_title": "Associer votre compte Discord",
+      "redeeming": "Association de votre compte…",
+      "needs_auth_description": "Connectez-vous pour associer votre compte Discord à votre compte Multica.",
+      "sign_in": "Se connecter",
+      "done_title": "Compte associé",
+      "done_description": "Votre prochain message au bot dans Discord ira directement à l'agent. Vous pouvez fermer cet onglet.",
+      "error_title": "Impossible de terminer l'association",
+      "error_admin_hint": "Si le problème persiste, écrivez de nouveau au bot dans Discord pour obtenir un lien récent.",
+      "error_missing_token": "Le lien ne contient pas de jeton. Écrivez de nouveau au bot dans Discord pour en obtenir un nouveau.",
+      "error_expired": "Ce lien est invalide ou expiré (les liens sont valables 15 minutes). Écrivez de nouveau au bot pour en obtenir un nouveau.",
+      "error_already_bound": "Ce compte Discord est déjà associé à un autre compte Multica. Dissociez-le d'abord de ce compte avant de l'associer ici.",
+      "error_not_member": "Vous êtes connecté avec un compte Multica qui n'est pas membre de cet espace de travail.",
+      "error_unknown": "Une erreur est survenue. Réessayez et, si le problème persiste, contactez l'administrateur de l'espace de travail."
+    },
   "telegram_bind": {
     "page_title": "Associer votre compte Telegram",
     "redeeming": "Association de votre compte…",
@@ -160,5 +179,31 @@
     "disable_auto_open": "Ne plus ouvrir automatiquement",
     "try_again": "Réessayer",
     "close": "Fermer"
+  },
+  "config_approval": {
+    "update_profile": "Modifier le profil de {{agent}}",
+    "before": "Avant",
+    "after": "Après",
+    "description": "Description",
+    "no_description": "Aucune description",
+    "conversation_starters": "Amorces de conversation",
+    "no_starters": "Aucune amorce de conversation",
+    "show_prompt": "Afficher la consigne complète",
+    "unavailable": "Cette demande de configuration est indisponible.",
+    "verified": "Appliqué et vérifié",
+    "declined": "Refusé",
+    "prompt": "Validez la demande de clé d’accès.",
+    "applying": "Application de la modification approuvée…",
+    "stale": "Cette demande est obsolète. Demandez-en une nouvelle.",
+    "failed": "Impossible d’appliquer la modification. Réessayez ou demandez-en une nouvelle.",
+    "setup": "Dans un navigateur compatible avec les clés d’accès, consultez",
+    "settings": "Profil → Vérification en deux étapes",
+    "expires": "Expire le {{time}}",
+    "approve": "Approuver avec une clé d’accès",
+    "decline": "Refuser",
+    "agent": "l’agent",
+    "request_again": "Copier une nouvelle demande",
+    "request_copied": "Demande copiée. Collez-la dans la conversation d’origine.",
+    "request_copy_failed": "Impossible de copier la demande. Demandez une nouvelle carte dans la conversation d’origine."
   }
 }

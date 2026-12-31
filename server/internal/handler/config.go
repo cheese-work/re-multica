@@ -8,11 +8,13 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/publiclinks"
 	"github.com/multica-ai/multica/server/internal/storage"
 )
 
 type AppConfig struct {
-	CdnDomain string `json:"cdn_domain"`
+	SupportEmail string `json:"support_email,omitempty"`
+	CdnDomain    string `json:"cdn_domain"`
 	// The origin used for durable private-attachment Markdown links. Clients
 	// use it only to recognize links belonging to this deployment.
 	AttachmentPublicURL string `json:"attachment_public_url,omitempty"`
@@ -151,6 +153,7 @@ type AppConfig struct {
 // to anonymous callers — never user- or tenant-scoped data.
 func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	config := AppConfig{
+		SupportEmail: publiclinks.SupportEmail(),
 		// A property of this build, not of the deployment: if this code is
 		// running, the save gate is running with it.
 		LocalWorktreeSupported:             true,

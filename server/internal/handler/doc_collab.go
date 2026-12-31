@@ -423,6 +423,10 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 		write.Title = req.Title
 	}
 
+	if write.Title != nil && *write.Title != doc.Title && !validWorkspaceDoc(w, uuidToString(wsUUID), actor.Type, doc.Visibility, *write.Title, doc.FolderID.Valid) {
+		return true
+	}
+
 	if write.Content != nil && fieldlimit.DocOverLiveLimit(*write.Content) {
 		if req.BaseRevision != doc.Revision {
 			writeRevisionConflict(w, "doc", doc.ID, req.BaseRevision, doc.Revision)

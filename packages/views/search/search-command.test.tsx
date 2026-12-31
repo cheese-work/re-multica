@@ -198,8 +198,8 @@ vi.mock("@multica/core/auth", async (importOriginal) => {
 });
 
 const workbench = vi.hoisted(() => ({ enabled: false }));
-const composio = vi.hoisted(() => ({ available: true }));
-vi.mock("../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
+const apps = vi.hoisted(() => ({ available: true }));
+vi.mock("../common/use-apps-available", () => ({ useAppsAvailable: () => apps.available }));
 
 vi.mock("@multica/core/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/hooks")>()),
@@ -217,6 +217,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
     ...actual,
     useWorkspacePaths: () => actual.paths.workspace("ws-test"),
     useWorkspaceFeatureEnabled: (flag: string) => flag === "multica_v1" && workbench.enabled,
+    useProjectWorkbenchEnabled: () => workbench.enabled,
     useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
   };
 });
@@ -398,7 +399,7 @@ const rowText = (text: string) =>
 
 describe("SearchCommand", () => {
   beforeEach(() => {
-    composio.available = true;
+    apps.available = true;
     queryData.clear();
     requestedKeys.clear();
     apiFns.clear();
@@ -597,7 +598,7 @@ describe("SearchCommand", () => {
     });
 
     it("leaves Apps out when the server has no connected apps", async () => {
-      composio.available = false;
+      apps.available = false;
       const user = userEvent.setup();
       renderSearch();
       await user.type(input(), enLayout.nav.apps);
@@ -859,6 +860,65 @@ describe("SearchCommand", () => {
       await waitFor(() => expect(renderedValues()).toEqual(["issue-settings"]), { timeout: 2000 });
       expect(api("searchProjects")).not.toHaveBeenCalled();
     });
+  });
+
+  describe("opening a chat", () => {
+    // The palette asks the Chat page to focus the picked chat's compose box;
+    // each test reads a fresh chat store.
+    const withChatStore = (run: () => Promise<void> | void) => async () => {
+      const memory = new Map<string, string>();
+      registerChatStore(
+        createChatStore({
+          storage: {
+            getItem: (k) => memory.get(k) ?? null,
+            setItem: (k, v) => void memory.set(k, v),
+            removeItem: (k) => void memory.delete(k),
+          },
+        }),
+      );
+      await run();
+    };
+    const chats = [
+      { id: "chat-1", workspace_id: "ws-test", title: "Release triage", status: "active" },
+    ];
+
+    it(
+      "from a search result asks the Chat page to focus its compose box",
+      withChatStore(async () => {
+        seed(chatSessionsOptions("ws-test"), chats);
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "triage");
+
+        const group = await screen.findByRole("group", { name: "Chats" });
+        fireEvent.click(within(group).getAllByRole("option")[0]!);
+
+        expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?session=chat-1");
+        expect(useChatStore.getState().composerFocusRequest).toMatchObject({
+          sessionId: "chat-1",
+          surface: "page",
+        });
+      }),
+    );
+
+    it(
+      "from Recent asks the Chat page to focus its compose box",
+      withChatStore(() => {
+        seed(chatSessionsOptions("ws-test"), chats);
+        act(() => {
+          useRecentVisitsStore.getState().recordVisit("ws-test", { type: "chat", id: "chat-1" });
+        });
+        renderSearch();
+
+        fireEvent.click(screen.getByText("Release triage"));
+
+        expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?session=chat-1");
+        expect(useChatStore.getState().composerFocusRequest).toMatchObject({
+          sessionId: "chat-1",
+          surface: "page",
+        });
+      }),
+    );
   });
 
   describe("search results", () => {

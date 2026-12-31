@@ -29,7 +29,9 @@ import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import {
   handoffNotes,
+  readableAssignedSkills,
   runChain,
+  slugOf,
   timeAt,
   wasHandedOver,
   type HandoffNote,
@@ -91,9 +93,12 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
   const last = chain.at(-1)!;
   const comments = useQuery(issueTimelineOptions(issue.id));
   const { data: servers = [] } = useQuery({ ...agentMcpServersOptions(agent.id), enabled: canEdit });
+  const readableSkills = readableAssignedSkills(agent.skills);
   const { live, now, segments, rows, durationMs, failed, loaded, retry } = useRunLog(chain, {
-    skills: agent.skills.filter(({ enabled }) => enabled !== false).map(({ name }) => name),
+    skills: readableSkills.map(({ name }) => name),
     servers: servers.filter(({ enabled }) => enabled !== false).map(({ name }) => name),
+    assignedSkillKeys: new Set(agent.skills.map(({ name }) => slugOf(name))),
+    usedOnlySkillKeys: new Set(readableSkills.filter(({ enabled }) => enabled === false).map(({ name }) => slugOf(name))),
   });
   const duration = formatDurationMs(durationMs);
   const usage = useQuery({ ...taskUsageOptions(wsId, last.id), enabled: !live });
@@ -192,6 +197,14 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
             {rows.current && ` ${t(($) => $.run_timeline.using, { name: rows.current })}`}
           </p>
         </div>
+        {chain.map((run) => run.capacity_spill_from_runtime_id && (
+          <p key={run.id} className="text-body text-muted-foreground">
+            {t(($) => $.run_timeline[
+              run.capacity_spill_reason === "low_disk" ? "spill_disk" :
+              run.capacity_spill_reason === "low_memory" ? "spill_memory" : "capacity_spill"
+            ], { from: nameOf(run.capacity_spill_from_runtime_id), to: nameOf(run.runtime_id) })}
+          </p>
+        ))}
         <div className="space-y-4">{chart}</div>
         {isMobile && handoffs}
       </div>

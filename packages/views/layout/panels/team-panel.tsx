@@ -1,5 +1,6 @@
 "use client";
 
+import { isDesktopShell } from "../../platform/local-directory";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, BarChart3, BookOpenText, Bot, MessageSquare, Monitor, Plug, Plus, User, UserPlus, Users } from "@multica/ui/icons";
@@ -28,7 +29,7 @@ import { CollectionRowContext } from "../collection-list/row-context";
 import { availabilityConfig } from "../../agents/presence";
 import { useLocale, useT } from "../../i18n";
 import { buildAppDirectory } from "../../apps/lib/directory";
-import { useComposioAvailable } from "../../common/use-composio-available";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { useViewerAppsOverview } from "../../common/use-viewer-apps-overview";
 import { buildRuntimeMachines, runtimeMachineCounts } from "../../runtimes/components/runtime-machines";
 import {
@@ -411,9 +412,9 @@ export function TeamPanel() {
   const { data: members = [] } = useQuery({ ...memberListOptions(wsId), enabled: !!wsId });
   const { data: skills = [] } = useQuery({ ...skillListOptions(wsId), enabled: !!wsId });
   const { data: runtimes = [] } = useQuery({ ...runtimeListOptions(wsId), enabled: !!wsId });
-  const appsAvailable = useComposioAvailable();
+  const appsAvailable = useAppsAvailable(wsId);
   const machineCounts = useMemo(() => {
-    const machines = buildRuntimeMachines(runtimes, { now: Date.now() }).filter(
+    const machines = buildRuntimeMachines(runtimes, { now: Date.now(), groupByHost: !isDesktopShell() }).filter(
       (machine) => !machine.runtimes.every((runtime) => runtime.provider === "qoder_cloud"),
     );
     return runtimeMachineCounts(machines);

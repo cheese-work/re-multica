@@ -16,7 +16,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
+import { SandboxReadings } from "./sandbox-reading";
+import { daemonSlotsRefetchInterval, runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -55,6 +56,8 @@ import {
 } from "./runtime-machines";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
+import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { machineSlotsRuntime } from "./runtime-daemon-slots";
 import { MachinePauseSection } from "./machine-pause-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
@@ -142,7 +145,10 @@ export function RuntimeDetailPage({
   const navigation = useNavigation();
   const healthLabel = useHealthLabel();
   const currentUserId = useAuthStore((state) => state.user?.id);
-  const { data: runtimes = [], isLoading } = useQuery(runtimeListWithSlotsOptions(wsId));
+  const { data: runtimes = [], isLoading } = useQuery({
+    ...runtimeListWithSlotsOptions(wsId),
+    refetchInterval: (query) => daemonSlotsRefetchInterval(query.state.data) || 30_000,
+  });
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: tasks = [] } = useQuery(agentTaskSnapshotOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
@@ -361,6 +367,7 @@ export function RuntimeDetailPage({
             }
             description={summary}
           />
+          <SandboxReadings scope="machine" recovery entries={machine.runtimes.map((runtime) => ({ runtime, name: runtime.name }))} />
 
           {cliRuntime ? (
             <CliRestartSection
@@ -528,6 +535,11 @@ function MachineProperties({
     : null;
   const busy = machine.runningCount + machine.queuedCount > 0;
   const daemonShort = shortDaemonId(machine.daemonId);
+  const userId = useAuthStore((state) => state.user?.id);
+  const editableSlotsRuntime = machine.runtimes.find((runtime) =>
+    !!userId && runtime.owner_id === userId && runtime.status === "online" && runtime.daemon_slots,
+  );
+  const slotsRuntime = editableSlotsRuntime ?? machineSlotsRuntime(machine.runtimes);
 
   return (
     <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
@@ -581,6 +593,9 @@ function MachineProperties({
         <ObjectProperty label={t(($) => $.detail.fact_daemon_id)}>
           <span className="truncate font-mono">{daemonShort}</span>
         </ObjectProperty>
+      )}
+      {slotsRuntime && (
+        <RuntimeConcurrencyField key={slotsRuntime.id} runtime={slotsRuntime} canEdit={!!editableSlotsRuntime} target="daemon" />
       )}
     </ObjectPanelSection>
   );

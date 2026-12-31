@@ -1,4 +1,32 @@
 {
+  "model_connections": {
+    "key_saved": "已儲存金鑰。",
+    "key_replacement": "更換金鑰後，執行中的任務將無法存取模型。",
+    "save_before_test": "請儲存變更後再測試。",
+    "saved": "連線已儲存。",
+    "runtime_changed_off": "執行環境已儲存。Multica 已停用，請重新啟用連線。",
+    "disable_impact": "執行中的任務將無法存取 Multica 模型連線。",
+    "keep_enabled": "維持啟用",
+    "confirm_disable": "確認停用",
+    "title": "模型連線",
+    "loading": "正在載入模型連線...",
+    "load_failed": "無法載入模型連線設定。",
+    "enabled": "Multica 是所選 Claude 執行環境的預設來源。",
+    "disabled": "Claude 使用執行環境中的憑證。",
+    "unavailable": "此伺服器不支援模型連線。",
+    "runtime": "Claude 執行環境",
+    "choose_runtime": "選擇已註冊的執行環境",
+    "key": "Sub2API 金鑰",
+    "save": "儲存",
+    "enable": "設為預設",
+    "test": "測試",
+    "disable": "停用",
+    "save_failed": "無法儲存。請檢查金鑰和執行環境的註冊狀態。",
+    "testing": "正在測試已儲存的金鑰...",
+    "test_failed": "無法存取已設定的 Claude 模型。",
+    "test_passed": "此連線可以存取已設定的 Claude 模型。",
+    "run_source": "模型來源：Multica"
+  },
   "issue_statuses": {
     "title": "任務狀態",
     "loading": "正在載入狀態…",
@@ -818,6 +846,7 @@
       "secret_set": "已儲存 — 輸入新值可替換"
     },
     "scopes": {
+      "metrics_read": "讀取檢視者有權存取的工作區具名指標",
       "docs_read": "讀取工作區文件",
       "private_doc_read": "讀取私人文件 {{id}}",
       "private_project_read": "讀取私人專案 {{id}} 的議題",
@@ -1005,10 +1034,11 @@
         "blocker": {
           "sole_owner": "你是工作區 {{workspace}} 唯一的所有者，且其中還有其他成員。請先把其他成員設為所有者，或刪除這個工作區。",
           "billing_payer": "你是工作區 {{workspace}} 訂閱的付款人，且訂閱仍會自動續訂。請先取消訂閱。",
-          "billing_payer_unavailable": "你還在為一個已無法開啟的工作區付費。請把它的工作區 ID 寄到 support@multica.ai，由客服協助取消訂閱。",
+          "workspace_owner": "你的工作區擁有者",
+          "billing_payer_unavailable": "你還在為一個已無法開啟的工作區付費。請聯絡{{contact}}並提供工作區 ID，以取消訂閱。",
           "workspace_id": "工作區 ID",
           "subscription_active": "工作區 {{workspace}} 會隨帳號一起刪除，但它的訂閱仍會續訂。請先取消訂閱。",
-          "billing_check_failed": "沒能確認你的工作區訂閱是否還會自動續訂，而有會續訂的訂閱時帳號不能刪除。如果有，請先到該工作區的\"設定 → 帳單與套餐\"取消（已安排取消的不用管），再點\"重新檢查\"；如果一直檢查失敗，請寄信到 support@multica.ai。",
+          "billing_check_failed": "沒能確認你的工作區訂閱是否還會自動續訂，而有會續訂的訂閱時帳號不能刪除。如果有，請先到該工作區的\"設定 → 帳單與套餐\"取消（已安排取消的不用管），再點\"重新檢查\"；如果一直檢查失敗，請聯絡{{contact}}。",
           "check_again": "重新檢查",
           "unknown": "有其他原因阻止刪除帳號，請稍後再試。",
           "open_members": "成員",
@@ -1100,6 +1130,7 @@
         "prompt": "依照瀏覽器的提示建立通行密鑰。",
         "saving": "正在儲存通行密鑰...",
         "dismissed": "通行密鑰尚未建立。準備好後請重試。",
+        "address_not_configured": "此位址（{{host}}）尚未設定通行密鑰。",
         "create_failed": "無法在此裝置上建立通行密鑰。",
         "try_again": "重試",
         "exists": "帳號中已有此通行密鑰。",
@@ -1258,6 +1289,10 @@
         "label": "新任務",
         "description": "你訂閱的專案中有新任務建立時"
       },
+      "agent_handoffs": {
+        "label": "AI 代理交接",
+        "description": "AI 代理將任務分配給其他 AI 代理或小隊時"
+      },
       "agent_activity": {
         "label": "AI 代理活動",
         "description": "AI 代理執行失敗，或 AI 代理請求的應用操作被攔截、過期時"
@@ -1272,17 +1307,25 @@
     },
     "browser": {
       "label": "瀏覽器通知",
-      "hint": "允許此瀏覽器為收件匣通知和聊天回覆顯示橫幅。",
       "enable": "啟用",
-      "granted": "當前瀏覽器可以彈出通知橫幅。",
       "denied": "已被瀏覽器攔截。請在瀏覽器設定中為本站點開啟通知權限。",
-      "enabled_badge": "已啟用"
+      "insecure": "請透過 HTTPS 開啟本站以啟用通知。",
+      "install": "在分享選單中選擇\"加入主畫面\"，再從主畫面開啟 Multica 啟用通知。",
+      "unsupported": "此瀏覽器不支援通知，請換用其他瀏覽器。",
+      "permission": "允許在網頁保持連線時接收提醒。",
+      "online": "僅在網頁保持連線時提醒。此網站或瀏覽器暫不支援背景推播。",
+      "available": "啟用背景推播，關閉網頁後也能收到提醒。",
+      "active": "已啟用背景推播。關閉網頁後也能收到提醒。",
+      "failed": "無法更新推播設定，請檢查網路後重試。",
+      "start": "啟用推播",
+      "stop": "關閉推播",
+      "retry": "重試"
     }
   },
   "tokens": {
     "title": "API Token",
     "description": "個人訪問 token 讓 CLI 和外部整合可以代表你的帳號進行身份驗證。可透過 multica login --token 使用，或在呼叫 API 時作為 Bearer token 傳送。",
-    "security_note": "Token 擁有你帳號的完整訪問權限，請像密碼一樣妥善保管。",
+    "security_note": "請像保管密碼一樣妥善保管 API Token。",
     "empty": "暫無 API token。",
     "load_failed": "無法載入 API token，請重新整理頁面重試。",
     "name_placeholder": "Token 名稱（例如：我的 CLI）",
@@ -1322,7 +1365,25 @@
       "done": "完成"
     },
     "purpose": "用於 CLI 和 API 身份驗證。",
-    "usage_help": "使用方法"
+    "usage_help": "使用方法",
+    "workspace_limit": {
+      "count_other": "{{count}} 個 API Token 未限制工作區",
+      "unlimited": "未限制工作區",
+      "single_workspace": "已限制到一個工作區",
+      "limit": "限制",
+      "limit_named": "限制 {{name}}",
+      "limit_all": "全部限制",
+      "undo": "撤銷限制",
+      "undo_named": "撤銷 {{name}} 的限制",
+      "undo_all": "撤銷所有限制",
+      "limit_title": "限制 API Token 的存取範圍？",
+      "undo_title": "撤銷工作區限制？",
+      "confirm_limit_other": "{{count}} 個 API Token 將只能在「{{workspace}}」中使用。",
+      "confirm_undo_other": "限制在「{{workspace}}」的 {{count}} 個 API Token 將恢復對你所有工作區的存取。",
+      "limited": "已限制 API Token 的存取範圍",
+      "undone": "已撤銷工作區限制",
+      "failed": "無法更新 API Token 的存取範圍"
+    }
   },
   "workspace": {
     "section_general": "工作區資訊",
@@ -1648,6 +1709,11 @@
     "scan_error_rate_limited": "嘗試次數過多，請幾分鐘後再試。",
     "byo_failed_toast": "無法連線企業微信機器人"
   },
+    "discord": {
+      "page_description": "在 Discord 中與 AI 代理對話，或用 /issue 建立任務。",
+      "section_title": "Discord",
+      "bot_token_label": "機器人 token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "在 Telegram 中與 AI 代理對話，或用 /issue 建立任務。",
@@ -1939,22 +2005,29 @@
     "change_role": "更改角色",
     "remove_action": "從工作區移除",
     "cannot_demote_last_owner_title": "請先把另一位成員升級為所有者——工作區必須至少保留一位所有者。",
+    "role_facts": {
+      "open_any": "可查看任何智慧體的密鑰",
+      "open_own": "只能查看自己擁有的智慧體的密鑰",
+      "open_none": "無法查看智慧體的密鑰",
+      "edit_any": "可管理任何智慧體的資料與生命週期",
+      "edit_restricted": "無法編輯他人的智慧體",
+      "manage_members": "可管理成員",
+      "no_manage_members": "無法管理成員",
+      "delete_any": "可刪除任何專案",
+      "delete_restricted": "無法刪除他人建立的專案"
+    },
     "roles": {
       "owner": {
-        "label": "所有者",
-        "description": "完全訪問權限，可管理所有設定"
+        "label": "所有者"
       },
       "admin": {
-        "label": "管理員",
-        "description": "管理成員與設定"
+        "label": "管理員"
       },
       "member": {
-        "label": "成員",
-        "description": "建立並處理任務"
+        "label": "成員"
       },
       "guest": {
-        "label": "訪客",
-        "description": "只能查看和評論分享給他的專案，不能執行智慧體。"
+        "label": "訪客"
       }
     },
     "share_links_create_title": "建立通用連結",
@@ -2093,7 +2166,7 @@
       "bot_label_named": "託管 Bot 身分（{{bot}}）",
       "bot_fallback_name": "GitHub App Bot",
       "bot_badge": "推薦",
-      "bot_description": "已連接儲存庫的日常程式碼、PR 與 CI 統一由 {{bot}} 執行並自動寫入 Co-authored-by；本人本機上的建倉、儲存庫設定與外部儲存庫操作自動回退本機 gh。",
+      "bot_description": "已連接儲存庫的程式碼、PR 與 CI 操作均由 {{bot}} 執行，並自動寫入 Co-authored-by。託管 Bot 會封鎖管理操作及對 GitHub App 授權範圍外儲存庫的存取。請使用連接器或聯絡有權限的人員。",
       "host_label": "沿用執行節點本機身分",
       "host_badge": "相容模式",
       "host_description": "維持既有行為，使用執行任務的本機 Git 設定與憑證。適合尚未調整儲存庫 CLA 或審查規則的團隊平滑過渡。",
@@ -2184,6 +2257,10 @@
     "activity": "呼叫紀錄",
     "disconnect": "中斷連線",
     "toast_connected": "帳號已連線",
+    "connector_key_rejected": "服務拒絕了金鑰。",
+    "connector_read_failed": "應用程式無法完成讀取。請重新連線。",
+    "connector_last_read": "上次成功讀取：",
+    "connector_no_read": "無紀錄",
     "toast_connect_failed": "連線未完成，請重試。",
     "toast_disconnected": "已中斷連線",
     "toast_failed": "操作失敗，請重試。",
@@ -2839,6 +2916,29 @@
       "skill_labels": "技能標籤",
       "properties": "自訂屬性"
     }
+  },
+  "workspace_stop": {
+    "title": "停止新的執行和連接器讀取",
+    "off": "停止開關已關閉",
+    "on": "停止開關已開啟",
+    "blocked": "新的執行和連接器讀取已被阻止。已送到執行環境的執行可以繼續完成。",
+    "read_only": "只有工作區擁有者和管理員可以變更停止開關。",
+    "turn_on": "開啟停止開關",
+    "turn_off": "關閉停止開關",
+    "confirm_on": "{{workspace}} 中新的執行和連接器讀取將被阻止。已送到執行環境的執行可以繼續完成。",
+    "confirm_off": "{{workspace}} 將重新允許新的執行和連接器讀取。工作區的其他控制仍然有效。",
+    "passkey": "使用通行密鑰確認",
+    "verifying": "正在等待通行密鑰確認...",
+    "loading": "正在檢查停止開關狀態...",
+    "offline": "目前處於離線狀態。重新連線後即可重新整理停止開關狀態。",
+    "load_failed": "無法重新整理停止開關狀態。",
+    "save_failed": "無法確認變更。請重新整理停止開關狀態後再試一次。",
+    "passkey_required": "請先在帳號設定中新增通行密鑰，再變更停止開關。",
+    "passkey_unavailable": "請使用支援通行密鑰的瀏覽器變更停止開關。",
+    "retry": "重試",
+    "refresh": "重新整理狀態",
+    "ending": "仍在結束中的執行",
+    "empty": "你可檢視的執行中沒有仍在結束的執行。"
   },
   "dispatch_pause": {
     "title": "暫停智慧體執行",

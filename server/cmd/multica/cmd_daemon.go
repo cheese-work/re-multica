@@ -26,6 +26,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/selfexec"
@@ -860,11 +861,19 @@ type daemonStartupLogs struct {
 func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, serverURL string) error {
 	lines := readLogTailSince(logs.logPath, logs.logOffset, 40)
 	crashLines := readLogTailSince(logs.errLogPath, logs.errLogOffset, 40)
-	joined := strings.Join(append(append([]string{}, lines...), crashLines...), "\n")
+	joined := strings.Join(withoutAgentCLIOutput(append(append([]string{}, lines...), crashLines...)), "\n")
 
 	loginHint := "multica login"
 	if profile != "" {
 		loginHint += " --profile " + profile
+	}
+
+	// The daemon reached the server and found no agent to run. Its reason quotes
+	// what the agent CLIs printed, so it must not go through the matching below.
+	for _, line := range strings.Split(daemonStartupExitReason(lines, crashLines), "\n") {
+		if strings.Contains(line, daemon.NoUsableAgentCLI) {
+			return fmt.Errorf("daemon failed to start: %s\nFull log: %s", line, logs.logPath)
+		}
 	}
 
 	switch {
@@ -909,6 +918,19 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		fmt.Fprintf(&b, "\nCrash output: %s", logs.errLogPath)
 	}
 	return errors.New(b.String())
+}
+
+// withoutAgentCLIOutput drops log lines about a failed agent version probe. They
+// quote the agent CLI's stderr, where "not authenticated" or "connection
+// refused" is about that CLI's own service, not the Multica server.
+func withoutAgentCLIOutput(lines []string) []string {
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if !strings.Contains(line, "detect version for ") {
+			kept = append(kept, line)
+		}
+	}
+	return kept
 }
 
 // daemonStartupExitReason returns the text that describes why the child
@@ -1629,7 +1651,7 @@ func stopRunningDaemon(profile string, healthPort int, health map[string]any) er
 	// GenerateConsoleCtrlEvent can't reach it; HTTP works on both
 	// platforms and triggers the same context-cancel path the daemon
 	// already uses for self-restart.
-	if err := requestDaemonShutdown(healthPort); err != nil {
+	if err := requestDaemonShutdown(profile, healthPort); err != nil {
 		fmt.Fprintf(os.Stderr, "Graceful shutdown request failed: %v — falling back to forced kill.\n", err)
 		preventSupervisorRestart(profile)
 		// bootout's SIGTERM may already have ended it.
@@ -1660,13 +1682,17 @@ func stopRunningDaemon(profile string, healthPort int, health map[string]any) er
 // requestDaemonShutdown POSTs to the daemon's /shutdown endpoint to ask it
 // to exit gracefully. Returns an error if the request could not be delivered
 // (network error, non-2xx status, or the endpoint predates this change).
-func requestDaemonShutdown(healthPort int) error {
+func requestDaemonShutdown(profile string, healthPort int) error {
 	url := fmt.Sprintf("http://127.0.0.1:%d/shutdown", healthPort)
 	req, err := http.NewRequest(http.MethodPost, url, nil)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
+	if err := authorizeDaemonControl(req, profile); err != nil {
+		return err
+	}
+	client := controlauth.Client()
+	client.Timeout = 2 * time.Second
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -1676,6 +1702,14 @@ func requestDaemonShutdown(healthPort int) error {
 		return fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func authorizeDaemonControl(req *http.Request, profile string) error {
+	dir, err := cli.ProfileDir(profile)
+	if err != nil {
+		return err
+	}
+	return controlauth.Authorize(req, dir)
 }
 
 // --- daemon status ---

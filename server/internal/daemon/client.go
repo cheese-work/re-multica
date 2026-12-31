@@ -31,6 +31,7 @@ type requestError struct {
 	Path       string
 	StatusCode int
 	Body       string
+	RetryAfter string
 }
 
 func (e *requestError) Error() string {
@@ -102,6 +103,7 @@ func isRuntimeNotFoundError(err error) bool {
 type Client struct {
 	restartInstance func() *protocol.RestartInstance
 	holdSince       func(string) *time.Time
+	sandboxReport   func(string) *protocol.SandboxReport
 	resources       atomic.Pointer[protocol.Resources]
 	baseURL         string
 	token           string
@@ -230,6 +232,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityRPCV1,
 		protocol.DaemonCapabilityPlatformSkillV1,
 		protocol.DaemonCapabilityCheckoutKeepsWorkV1,
+		protocol.DaemonCapabilityCodeVerificationV1,
 		protocol.DaemonCapabilityJoinedWakeupsV1,
 		protocol.DaemonCapabilityWorkflowStatusRulesV1,
 		protocol.DaemonCapabilityWorkflowStatusMapV1,
@@ -297,7 +300,7 @@ func (c *Client) ResolveRemoteMCPCredential(ctx context.Context, daemonToken, ta
 // (the head-of-line coupling the per-runtime pollers were split to avoid,
 // MUL-1744). Bounding the batch to a few seconds caps that worst-case
 // starvation; a claim that commits server-side after the client gives up is
-// recovered by ReclaimStaleDispatchedTasksForRuntimes on the next poll. Kept
+// recovered by ReclaimDispatchedTasks on the next poll. Kept
 // comfortably above p99 claim latency so recovery stays the exception.
 const batchClaimRequestTimeout = protocol.DaemonBatchClaimRequestTimeout
 
@@ -553,6 +556,7 @@ var errStartClaimRejected = errors.New("task start claim rejected")
 // the run. Older servers omit both fields.
 type startTaskResult struct {
 	SupplementNegotiated bool
+	ModelConnection      bool
 	// ProgressPublished means the server announced the launch itself.
 	ProgressPublished bool
 }
@@ -571,6 +575,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 			SupplementCapability     string `json:"supplement_capability"`
 			ProcessCleanupCapability string `json:"process_cleanup_capability"`
 			StartProgressPublished   bool   `json:"start_progress_published"`
+			ModelConnection          bool   `json:"model_connection"`
 		}
 		// Empty acknowledgements start the task without negotiating supplements.
 		// Invalid JSON fails without retrying; transport read failures can retry.
@@ -582,6 +587,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 		started = startTaskResult{
 			SupplementNegotiated: response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1,
 			ProgressPublished:    response.StartProgressPublished,
+			ModelConnection:      response.ModelConnection,
 		}
 		if slices.Contains(capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1) && response.ProcessCleanupCapability != protocol.DaemonCapabilityMuseAppProcessCleanupV1 {
 			return fmt.Errorf("%w: Muse app requires server support for remote execution cleanup; upgrade the Multica server before using this runtime", errInvalidResponseBody)
@@ -1038,6 +1044,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 	if c.holdSince != nil {
 		body["provider_hold"] = protocol.ProviderHoldReport{Since: c.holdSince(runtimeID)}
 	}
+	if c.sandboxReport != nil {
+		body["sandbox"] = c.sandboxReport(runtimeID)
+	}
 	if inst := c.heartbeatInstance(); inst != nil {
 		body["restart_instance"] = inst
 	}
@@ -1072,6 +1081,7 @@ func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, re
 		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
 		ProviderHolds:        holds,
+		Sandboxes:            c.sandboxReports(runtimeIDs),
 		Reason:               reason,
 		SupportsBatchImport:  true,
 		SupportsQueuedUpdate: true,
@@ -1583,6 +1593,10 @@ type RegisterResponse struct {
 }
 
 func (c *Client) Register(ctx context.Context, req map[string]any) (*RegisterResponse, error) {
+	workspaceID, _ := req["workspace_id"].(string)
+	if hostID := runtimeHostID(readMachineIDOnce(), workspaceID); hostID != "" {
+		req["host_id"] = hostID
+	}
 	var resp RegisterResponse
 	if err := c.postJSON(ctx, "/api/daemon/register", req, &resp); err != nil {
 		return nil, err
@@ -1943,7 +1957,7 @@ func (c *Client) postJSONViaObserved(ctx context.Context, httpClient *http.Clien
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return &requestError{Method: http.MethodPost, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data))}
+		return &requestError{Method: http.MethodPost, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data)), RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	stats.observeResponseStarted()
 	respReader := stats.wrap(resp.Body)

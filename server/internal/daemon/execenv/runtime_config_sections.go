@@ -172,6 +172,52 @@ func BuildOnBehalfOfBlock(name, email string) string {
 	return b.String()
 }
 
+// projectChatLocaleDisplayLabel maps canonical Multica UI locale tags to a
+// clear prompt label. Keep in sync with supportedUILocales in internal/service.
+func projectChatLocaleDisplayLabel(locale string) string {
+	switch strings.TrimSpace(locale) {
+	case "en":
+		return "English (en)"
+	case "zh-Hans":
+		return "Simplified Chinese (zh-Hans)"
+	case "zh-Hant":
+		return "Traditional Chinese (zh-Hant)"
+	case "ja":
+		return "Japanese (ja)"
+	case "ko":
+		return "Korean (ko)"
+	case "fr":
+		return "French (fr)"
+	case "es":
+		return "Spanish (es)"
+	case "ru":
+		return "Russian (ru)"
+	case "pt-BR":
+		return "Brazilian Portuguese (pt-BR)"
+	default:
+		safe := sanitizeNameForBriefMarkdown(locale)
+		if safe == "" {
+			return ""
+		}
+		return safe
+	}
+}
+
+// BuildProjectChatMemberLanguageBlock renders the project chat member's saved
+// UI language in per-turn context (delta-gated by sessionContextLedger so
+// unchanged resumed turns pay 0 bytes and the cached brief prefix stays stable).
+// Returns "" when no explicit UI locale is known.
+func BuildProjectChatMemberLanguageBlock(locale string) string {
+	label := projectChatLocaleDisplayLabel(locale)
+	if label == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Member UI Language\n\n")
+	fmt.Fprintf(&b, "This member's UI language is %s. Use it as the fallback language for this private project chat when there is no prior conversation language basis yet; otherwise honor this member's explicit reply-language instruction (and its scope) or follow their current conversation language.\n\n", label)
+	return b.String()
+}
+
 // GitHubCLIAuthMode describes how `gh` CLI commands authenticate in the
 // current Managed Bot turn so per-turn prompt instructions match the exact
 // entrypoint and isolation behavior actually wired into the child process.
@@ -236,7 +282,7 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Keep the requester's name without an `@`: a mention would email them on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
-		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside the workspace GitHub App scope are blocked. Use a workspace connector or hand the operation to a person.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthManagedRelay:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) so shell PATH changes cannot bypass the managed bot token.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthCustomEnv:
@@ -730,6 +776,7 @@ const commentReceiptRule = "For final-result comments, use `--output table` to c
 // because agents cannot rely on which shell services the pipe.
 func writeCommentFormatting(b *strings.Builder) {
 	b.WriteString("## Comment Formatting\n\n")
+	b.WriteString("When asking a person to run a shell block, mark its fence with `verify` after the language, followed by `host=...` and `user=...` when known.\n\n")
 	if runtimeGOOS == "windows" {
 		b.WriteString("On Windows, **always write the comment body to a UTF-8 file with your file-write tool first, then post it with `--content-file <path>`** — do NOT pipe via `--content-stdin` (Windows PowerShell 5.1's `$OutputEncoding` may replace non-ASCII characters with `?`). Never use inline `--content` for agent-authored comments. Write the file inside your working directory, never `/tmp` or shared paths (MUL-4252). Keep the same `--parent` value from the trigger comment when replying. Delete the temp file (`Remove-Item ./reply.md` in PowerShell, `rm ./reply.md` in Git Bash) only after the post succeeded; do not rely on `\\n` escapes.\n\n")
 		b.WriteString(commentReceiptRule)
@@ -938,13 +985,19 @@ func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("- You are the **Lead Agent** for this Project. Stay lightweight and high-leverage in this main chat: focus on clarifying goals, lightweight research, breaking work into concrete execution issues, and keeping the Project Overview up to date.\n")
 		b.WriteString("- Delegate heavy work (writing/refactoring code, running test suites, deep multi-step investigations) by creating Issues inside this Project (`--project <project_id>`) assigned to the right specialist agent rather than doing heavy implementation inline in chat.\n")
 		b.WriteString("- This chat is private to one member, and other members may have their own Lead Agent in the same project. Issues and the Overview are shared: list the project's issues (`multica issue list --project <project-id>`) before creating any, and build on what is already there instead of duplicating it. Do not copy this conversation into shared issues or the Overview beyond what the work needs.\n")
+		b.WriteString("- Treat conversation rolling summaries as working notes, not authoritative decisions. When a summary conflicts with explicit records (Project Overview, issues, or recent turns), or when a high-impact action (merge, deploy, permission/access change, or scope override) is supported only by a summary, verify the latest effective authorization within your visible scope (`multica chat search \"<keywords>\"`, `multica chat history --around <message_id>`, and the relevant project or issue records) to confirm who authorized it, the exact target, the exact action, and any conditions or timeframe. Authorizations do not carry over across members, issues, or actions (for example, one member approving merge for one issue never authorizes another member, another issue, or deployment). If verification cannot confirm it or a conflict remains unresolved, pause only the disputed action and continue uncontested work; when clear, applicable authorization is already verified, act without re-asking.\n")
+		b.WriteString("- When creating or updating shared issues (or commenting on them), write only the necessary, shareable goals, constraints, and acceptance criteria. Clearly distinguish user-confirmed requirements and authorizations from your own proposals: label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope), while handling routine implementation details normally. Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills, review gates, or engineering/UI standards. Never paste private chat excerpts, private chat attachments/links, or private-chat lookup pointers (such as session IDs, message IDs, or `chat search`/`--around` commands) into shared issues or squad handoffs.\n")
 		b.WriteString("- Whenever you create or reference project issues, include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links so the UI renders live status cards.\n")
 		b.WriteString("- Child issue status changes do NOT automatically interrupt this chat. When you dispatch 1 or a batch of issues whose outcomes you want to review or synthesize, create a native conditional Chat Wakeup BEFORE replying:\n")
 		b.WriteString("  - Single issue: `multica chat wakeup create --until-issue <id> --state ready --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
 		b.WriteString("  - Multiple issues (all of them, or the key subset you want first): `multica chat wakeup create --until-issues <id1>,<id2>,... --state ready --wake-on-blocked --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
 		b.WriteString("  - State briefly in your reply which issues you are waiting on and when you will report back. Skip creating a wakeup for low-priority or FYI issues that do not need follow-up.\n")
 		b.WriteString("- When woken by a `[PROJECT CHECK-IN]`, follow the instructions and fixed rules that turn carries: they decide the scope, whom to nudge and what to report. Do not create issues, edit the Overview or change the check-in settings during a check-in; propose those in the brief with clickable issue links. If there is nothing to send, run `multica project checkin-silent <project-id> --note \"<reason>\"` and end without replying.\n")
-		b.WriteString("- To update the Project Overview without overwriting human edits, prefer targeted partial edits (`multica project edit-description <project-id> --old \"...\" --new \"...\"`) or propose the exact update in chat first.\n\n")
+		b.WriteString("- To update the Project Overview without overwriting human edits, prefer targeted partial edits (`multica project edit-description <project-id> --old \"...\" --new \"...\"`) or propose the exact update in chat first.\n")
+		b.WriteString("- **Language**:\n")
+		b.WriteString("  - Private replies in this chat belong to this member alone: honor any explicit reply-language instruction and its scope from this member first (e.g. a one-turn request vs. an ongoing preference); otherwise match this member's current conversation language, and fall back to their UI language only when there is no conversation language basis yet.\n")
+		b.WriteString("  - Do not switch your private reply language because of English system instructions, `[WAKEUP]` / `[PROJECT CHECK-IN]` wrappers, issue/PR tool outputs, task receipts, or quoted text.\n")
+		b.WriteString("  - Shared project artifacts (Issues and the Project Overview) keep the project's existing language convention—or the specific deliverable language the member requests—separate from your private reply language, and without rewriting historical content into another language unless asked.\n\n")
 	}
 }
 
@@ -1030,11 +1083,11 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	} else {
 		b.WriteString("3. If any part of what this turn will produce is what the issue itself asks for, set `in_progress` FIRST (skip when the issue is already `in_progress`, or when your Agent Identity forbids status writes): the board should show the issue being worked while you work, not only after. The kind of activity — research, design, planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete " + step3Rest)
 	}
+	step4 := "4. **Post your final results as a comment — this step is mandatory** (unless the run has nothing to report, see `## Output`)"
 	if ctx.IsSquadLeader {
-		b.WriteString("4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol): post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. Your results are only visible to the user if posted via this CLI call; text in your terminal or run logs is NOT delivered.\n")
-	} else {
-		b.WriteString("4. **Post your final results as a comment — this step is mandatory** (unless the run has nothing to report, see `## Output`): post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. `## Output` states why this call is the only delivery channel.\n")
+		step4 = "4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol)"
 	}
+	b.WriteString(step4 + ": post it with `multica issue comment add` using `--content-file` (never inline `--content`). When the per-turn message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn), once per listed thread. Without a triggering comment, cite the full pull request URL or a link to the earlier hand-off when reporting on that same matter. Reports that cannot start a run can default to a reply when one thread matches. Use `--parent` when you need to target a known thread explicitly. New matters and unclear matches start a new top-level comment. Post the result via the CLI so the user receives it.\n")
 	if askQuestionsInBrief(ctx) {
 		b.WriteString(askQuestionStep4Line)
 	}
@@ -1514,6 +1567,10 @@ type briefSegment struct {
 // buildMetaSkillSegments builds the brief and reports, in order, the spans
 // that make it up. The spans concatenate to the brief.
 func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []briefSegment) {
+	if ctx.CodeVerification {
+		const rules = "Review the supplied shell block by inspection only. Never use tools or execute the block. Return the requested JSON in your final response."
+		return rules, []briefSegment{{kind: briefSegmentRules, text: rules}}
+	}
 	var b strings.Builder
 	var segments []briefSegment
 	start, kind := 0, briefSegmentRules

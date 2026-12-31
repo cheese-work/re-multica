@@ -131,7 +131,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 
 | 原因 | 意味 | 対処 |
 | --- | --- | --- |
-| `provider_auth_or_access` | モデルプロバイダーの認証に失敗したか、アクセス権がない（401/403） | その AI コーディングツールで再ログインするか、API キーを確認する |
+| `provider_auth_or_access` | モデルプロバイダーの認証に失敗したか、アクセス権がない | モデルアカウントのログイン状態、API キー、対象リソースへのアクセス権を確認する |
 | `provider_quota_limit` | クォータまたは残高を使い切った | チャージするか、アカウントを切り替える |
 | `provider_capacity_or_rate_limit` | レート制限または容量不足 | 429 と 529 は 30 秒、2 分、5 分後に自動リトライ。それ以外は時間をおいてリトライ |
 | `provider_server_error` | モデルプロバイダー側のサーバーエラー（5xx） | 503 は 30 秒、2 分、5 分後に自動リトライ。それ以外は時間をおいてリトライ |
@@ -146,6 +146,8 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `empty_or_unparseable_output` | ツールが出力を返さなかったか、出力を解析できなかった | リトライし、繰り返す場合はツールのインストールを確認する |
 | `agent_timeout` | ツールが長時間応答せず終了された | リトライするか、タスクの範囲を狭める |
 | `unknown` | 分類できなかった失敗 | 実行記録の元のエラーを確認する |
+
+Codex または Claude が安全性を理由に処理を終了すると、その課題の新規実行が保留されます。`GET /api/issues/{id}/provider-safety-hold` で理由と実行 ID を確認できます。サインインしたワークスペースのオーナーまたは管理者は `DELETE /api/issues/{id}/provider-safety-hold/{taskId}` で解除できます。既定では 24 時間に 3 回の拒否でオーナーに一度通知されます。回数は `settings.dispatch.provider_refusal_alert_count` で設定できます。
 
 </Tab>
 </Tabs>

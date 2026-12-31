@@ -85,13 +85,35 @@ test("scheduled policy renewal keeps host access without recording a deployment"
   assert.equal(step.run, 'node scripts/daemon-release.mjs "$HOST_CONFIG" --renew');
 });
 
-// Adoption can continue into a real cutover; only dry runs must suppress deployment records.
-test("E5 dry runs suppress deployment records while real deploys including adoption retain them", () => {
+test("E5 environment jobs never create automatic deployment records", () => {
   const { jobs } = read("cd-deploy.yml");
   for (const id of ["deploy", "verify"]) {
-    const environment = jobs[id].environment;
-    assert.equal(typeof environment === "string" ? environment : environment?.name, "e5-production", `${id} retains environment secrets and variables`);
-    assert.equal(environment.deployment, "${{ !inputs.dry_run }}",
-      `${id} must suppress dry runs, including dry-run adoption, but record real adopt cutovers`);
+    assert.deepEqual(jobs[id].environment, { name: "e5-production", deployment: false },
+      `${id} must keep environment access without recording the workflow SHA, including on an adopt no-op`);
   }
+});
+
+test("only a verified cutover or rollback reaches the E5 deployment recorder", () => {
+  const { jobs: { deploy, record, verify } } = read("cd-deploy.yml");
+  const served = "a".repeat(40);
+  const cutover = new Function("steps", "needs", `return ${verify.outputs.cutover.slice(3, -2)}`);
+  const admits = new Function("needs", "always", `return ${record.if.slice(3, -2)}`);
+  const shouldRecord = (state, outcome, sha, rolledBack = "") => {
+    const verified = cutover({ verify: { outcome } }, { deploy: { outputs: { state } } });
+    return Boolean(admits({ verify: { outputs: { served: sha, cutover: String(verified), rolled_back: rolledBack } } }, () => true));
+  };
+  assert.equal(shouldRecord("current", "success", served), false, "adopted the already-serving candidate");
+  assert.equal(shouldRecord("planned", "skipped", ""), false, "dry run");
+  assert.equal(shouldRecord("", "failure", ""), false, "failed cutover without a healthy rollback");
+  assert.equal(shouldRecord("deployed", "failure", ""), false, "failed readback");
+  assert.equal(shouldRecord("deployed", "failure", served), false, "an earlier rollback is not this cutover");
+  assert.equal(shouldRecord("deployed", "success", served), true, "verified deployment, including adopt-then-cutover");
+  assert.equal(shouldRecord("", "failure", served, "true"), true, "verified rollback");
+  assert.equal(record.needs, "verify");
+  assert.equal(deploy.outputs.state, "${{ steps.cutover.outputs.state }}");
+  assert.match(deploy.steps.find(s => s.id === "cutover")?.run, /^node scripts\/cd-deploy\.mjs cutover$/m);
+  assert.equal(verify.outputs.rolled_back, "${{ steps.verify.outputs.rolled_back }}");
+  assert.deepEqual(record.permissions, { deployments: "write" });
+  assert.equal(record.steps[0].env.SERVED_SHA, "${{ needs.verify.outputs.served }}");
+  assert.equal(record.steps[0].env.VERIFIED_CUTOVER, "${{ needs.verify.outputs.cutover }}");
 });

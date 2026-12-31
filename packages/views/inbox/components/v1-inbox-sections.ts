@@ -47,6 +47,8 @@ export interface V1InboxPlacement {
   heldIssueIds: ReadonlySet<string>;
   /** Issues with a live (unarchived, non-snoozed) notification. */
   liveIssueIds: ReadonlySet<string>;
+  /** How many live questions to the viewer each issue has, set aside or not. */
+  questionCounts: ReadonlyMap<string, number>;
   openRow?: OpenInboxRowSection | null;
 }
 
@@ -98,6 +100,7 @@ export type V1InboxWorkingEntry =
 const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   // An agent stopped until the viewer answers.
   agent_question: "ask",
+  config_approval_requested: "ask",
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
@@ -111,7 +114,10 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   autopilot_paused: "ask",
   autopilot_quota_exceeded: "ask",
   app_tool_calls_quota_exceeded: "ask",
+  managed_github_revocation_failed: "ask",
   agent_cache_alarm: "ask",
+  account_security: "news",
+  read_volume_alert: "news",
   // The issue is the viewer's own, and it is their turn.
   question_follow_up: "ask",
   issue_assigned: "ask",
@@ -210,6 +216,7 @@ export function buildV1InboxPlacement({
   const needsMeIssueIds = new Set<string>();
   const heldUpdates = new Set<string>();
   const asks = new Map<string, V1InboxAsk>();
+  const questionCounts = new Map<string, number>();
   const openAppRequests = (pendingAppRequests ?? []).filter(
     (request) => request.status === "pending" && request.can_decide !== false,
   );
@@ -231,10 +238,20 @@ export function buildV1InboxPlacement({
       if (openAppRequestIds.has(item.details?.request_id ?? "")) asks.set(item.id, "request");
       continue;
     }
-    // Only a request still to be answered survives a new run unconditionally.
-    // A dismissed card is an ordinary personal follow-up.
-    const isRequest = isAppRequest || item.type === "agent_question";
-    if (!isRequest && askedAgain(item, activityByIssueId.get(item.issue_id), now)) continue;
+    // A request still to be answered survives a new run: answering one question
+    // starts a run too, and says nothing about the others. The viewer sets a
+    // question aside by commenting to put an agent to work, which only the server
+    // can tell apart. A dismissed card is an ordinary personal follow-up.
+    const isQuestion = item.type === "agent_question";
+    const isRequest = isAppRequest || isQuestion;
+    if (isQuestion) {
+      if (item.details?.squad_handoff !== "true") {
+        questionCounts.set(item.issue_id, (questionCounts.get(item.issue_id) ?? 0) + 1);
+      }
+      if (isSettled(item, now)) continue;
+    } else if (!isRequest && askedAgain(item, activityByIssueId.get(item.issue_id), now)) {
+      continue;
+    }
     if (isV1NeedsMeInboxItem(item, now)) {
       // Opening a row marks it read. Keep it in place until the viewer leaves.
       const stillOpen = openRow?.section === "needs_me" && openRow.key === item.issue_id;
@@ -264,8 +281,22 @@ export function buildV1InboxPlacement({
     asks,
     heldIssueIds: new Set([...needsMeIssueIds, ...heldUpdates]),
     liveIssueIds,
+    questionCounts,
     openRow,
   };
+}
+
+/** From when a row asks what it asks: its arrival, its return from a snooze, or when it became a result. */
+function askedSince(item: Pick<InboxItem, "created_at" | "snoozed_until" | "result_at">, now: number): number {
+  return Math.max(inboxRowTime(item, now), parseTimestampMs(item.result_at ?? ""));
+}
+
+/** Whether the server recorded that the viewer has dealt with what the row asked, or set it aside. */
+function isSettled(
+  item: Pick<InboxItem, "created_at" | "snoozed_until" | "settled_at" | "result_at">,
+  now: number,
+): boolean {
+  return !!item.settled_at && parseTimestampMs(item.settled_at) >= askedSince(item, now);
 }
 
 /**
@@ -288,10 +319,9 @@ function askedAgain(
   activity: IssueActivityState | undefined,
   now: number,
 ): boolean {
-  const resultAt = parseTimestampMs(item.result_at ?? "");
-  const since = Math.max(inboxRowTime(item, now), resultAt);
-  if (item.settled_at && parseTimestampMs(item.settled_at) >= since) return true;
-  if (resultAt > 0 || !activity) return false;
+  if (isSettled(item, now)) return true;
+  if (parseTimestampMs(item.result_at ?? "") > 0 || !activity) return false;
+  const since = askedSince(item, now);
   return [...activity.runningTasks, ...activity.queuedTasks].some(({ attribution, created_at }) => {
     if (!attribution?.originator || attribution.originator.id !== item.recipient_id) return false;
     // An automatic retry copies `direct_human` from the run it repeats.
@@ -335,6 +365,22 @@ export function presentV1InboxItem(
     matches.find((item) => asks.has(item.id)) ??
     matches[0]!
   );
+}
+
+/**
+ * The rows of Updates to mark with the questions still open on their issue, by
+ * notification id. A row that shows its issue's only question says so already.
+ */
+export function v1OpenQuestionMarks(
+  updates: readonly InboxItem[],
+  { questionCounts }: Pick<V1InboxPlacement, "questionCounts">,
+): ReadonlyMap<string, number> {
+  const marks = new Map<string, number>();
+  for (const item of updates) {
+    const count = (item.issue_id && questionCounts.get(item.issue_id)) || 0;
+    if (count > (item.type === "agent_question" ? 1 : 0)) marks.set(item.id, count);
+  }
+  return marks;
 }
 
 /** Splits the visible rows into the sections of the Inbox tab, leaving out the Waiting tab's. */

@@ -81,9 +81,12 @@
     "working_scope_all_badge": "All",
     "working_workspace_others": "Workspace others",
     "working_collapse_aria": "Collapse section",
-    "working_expand_aria": "Expand section"
+    "working_expand_aria": "Expand section",
+    "open_questions_one": "{{count}} unanswered question",
+    "open_questions_other": "{{count}} unanswered questions"
   },
   "detail": {
+    "open_security_settings": "Open security settings",
     "select_prompt": "Select a notification to view details",
     "restore": "Move back to Inbox",
     "more_actions": "More notification actions",
@@ -104,6 +107,8 @@
     "open_doc": "Open doc"
   },
   "types": {
+    "account_security": "Account security",
+    "read_volume_alert": "Anomalous read volume",
     "issue_assigned": "Assigned",
     "issue_subscribed": "Subscribed",
     "issue_created": "New issue",
@@ -130,6 +135,8 @@
     "autopilot_quota_exceeded": "Autopilot run limit reached",
     "app_tool_calls_quota_exceeded": "App call limit reached",
     "agent_cache_alarm": "Prompt cache lost",
+    "config_approval_requested": "Configuration approval requested",
+    "managed_github_revocation_failed": "GitHub credential revocation failed",
     "app_action_requested": "Needs your confirmation",
     "agent_question": "Waiting for your answer",
     "question_follow_up": "Follow up",

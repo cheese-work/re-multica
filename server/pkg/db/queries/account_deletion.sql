@@ -189,6 +189,9 @@ WITH pins AS (
 unread AS (
     DELETE FROM issue_unread AS u WHERE u.user_id = $1
 ),
+browser_subscriptions AS (
+    DELETE FROM browser_push AS b WHERE b.user_id = $1
+),
 notification_prefs AS (
     DELETE FROM notification_preference AS n WHERE n.user_id = $1
 ),
@@ -199,7 +202,7 @@ plugin_storage_rows AS (
     DELETE FROM plugin_storage AS ps WHERE ps.scope_type = 'user' AND ps.scope_id = $1
 ),
 inbox AS (
-    DELETE FROM inbox_item WHERE recipient_type = 'member' AND recipient_id = $1
+    DELETE FROM inbox_item WHERE (recipient_type = 'member' OR recipient_type = 'account_security') AND recipient_id = $1
 ),
 pinned_agents AS (
     DELETE FROM chat_pinned_agent WHERE user_id = $1
