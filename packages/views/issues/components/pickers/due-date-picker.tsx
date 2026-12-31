@@ -1,9 +1,10 @@
 "use client";
 
 import { CalendarDays } from "@multica/ui/icons";
+import { dueDateHasTime, formatIssueDueDate, isIssueDueDatePast, toDateOnly } from "@multica/core/issues/date";
 import type { UpdateIssueRequest } from "@multica/core/types";
 import { DateOnlyPicker } from "../../../common/date-only-picker";
-import { useT } from "../../../i18n";
+import { useLocale, useT } from "../../../i18n";
 
 export function DueDatePicker({
   dueDate,
@@ -30,15 +31,25 @@ export function DueDatePicker({
   defaultOpen?: boolean;
 }) {
   const { t } = useT("issues");
+  const locale = useLocale();
+  const timed = dueDate && dueDateHasTime(dueDate) ? new Date(dueDate) : null;
+  const icon = <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />;
   return (
     <DateOnlyPicker
-      value={dueDate}
+      value={timed ? toDateOnly(timed) : dueDate}
       onChange={(v) => onUpdate({ due_date: v })}
-      icon={<CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />}
+      icon={icon}
       placeholder={t(($) => $.pickers.due_date.trigger_label)}
       emptyLabel={t(($) => $.pickers.due_date.none)}
       highlightOverdue
-      trigger={trigger}
+      trigger={trigger ?? (timed && !triggerRender ? (
+        <>
+          {icon}
+          <span className={isIssueDueDatePast(dueDate) ? "text-destructive" : undefined}>
+            {formatIssueDueDate(dueDate, locale)}
+          </span>
+        </>
+      ) : undefined)}
       triggerRender={triggerRender}
       tooltip={tooltip}
       open={open}

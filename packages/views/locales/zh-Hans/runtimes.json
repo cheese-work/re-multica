@@ -1,4 +1,44 @@
 {
+  "host": {
+    "title": "主机指标",
+    "history": "主机历史",
+    "no_sample": "暂无主机采样",
+    "empty": "此时间范围内没有采样",
+    "loading": "正在加载采样...",
+    "usage": "{{name}} 使用率",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "离线",
+    "stale": "数据已过期",
+    "live": "实时",
+    "not_measured": "未测量"
+  },
+  "claim_pause": {
+    "since": "自 {{since}} 起",
+    "since_unknown": "未报告开始时间",
+    "waiting": "等待中 · {{reason}}",
+    "banner": "有运行正在等待 {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "磁盘空间不足",
+      "low_memory": "内存不足",
+      "update_hold": "正在更新",
+      "paused": "已手动暂停",
+      "offline": "离线",
+      "busy": "所有槽位均已占用",
+      "quota": "等待供应商配额",
+      "unknown": "未报告原因"
+    },
+    "resume": {
+      "low_disk": "磁盘空间恢复后自动继续",
+      "low_memory": "内存可用后自动继续",
+      "update_hold": "更新结束后继续",
+      "paused": "操作人员恢复任务分派后继续",
+      "offline": "守护进程重新连接后继续",
+      "busy": "有空闲槽位后继续",
+      "quota": "供应商允许更多任务后继续",
+      "unknown": "请检查守护进程状态"
+    }
+  },
   "sandbox": {
     "blocked": "需要沙箱 · 已阻止运行",
     "daemon_sandbox": "沙箱",

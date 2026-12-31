@@ -268,6 +268,11 @@ describe("AgentRunTimeline", () => {
     expect(api.listTaskMessages.mock.calls.length).toBeGreaterThan(2);
   });
 
+  it("explains why a follow-up stays on the original machine", async () => {
+    api.listTasksByIssue.mockResolvedValue([run(FIRST, { status: "queued", capacity_spill_reason: "checkout_unverified", started_at: null, completed_at: null })]);
+    renderTimeline(FIRST);
+    expect(await screen.findByText(text.checkout_unverified)).toBeInTheDocument();
+  });
   it("tells a run that has not started from one that does not exist", async () => {
     api.listTasksByIssue.mockResolvedValue([run(FIRST, { status: "queued", started_at: null, completed_at: null })]);
     renderTimeline(FIRST);

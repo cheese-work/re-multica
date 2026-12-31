@@ -144,6 +144,9 @@ func (h *Handler) workspaceToResponse(w db.Workspace) WorkspaceResponse {
 	if w.Settings != nil {
 		json.Unmarshal(w.Settings, &settings)
 	}
+	if entries, ok := settings.(map[string]any); ok {
+		delete(entries, githubReadGrantsKey)
+	}
 	if settings == nil {
 		settings = map[string]any{}
 	}
@@ -614,6 +617,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			quietBefore = &quiet
 		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
+			if _, present := incoming[githubReadGrantsKey]; present {
+				writeError(w, http.StatusForbidden, "GitHub read grants must be managed by the workspace owner")
+				return
+			}
 			for _, validate := range []func(map[string]any) error{
 				validateAgentGitIdentityModeSetting,
 				func(settings map[string]any) error {
@@ -707,16 +714,20 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	// from this JSONB. Daemons cache settings and have no other way to learn
 	// they moved, so both edits have to wake every member's daemons.
 	if req.Name != nil || req.Settings != nil {
-		if members, err := h.Queries.ListMembers(r.Context(), ws.ID); err == nil {
-			userIDs := make([]string, 0, len(members))
-			for _, member := range members {
-				userIDs = append(userIDs, uuidToString(member.UserID))
-			}
-			h.notifyDaemonWorkspacesChanged(userIDs...)
-		}
+		h.notifyWorkspaceSettingsChanged(r.Context(), ws.ID)
 	}
 
 	writeJSON(w, http.StatusOK, h.workspaceToResponse(ws))
+}
+
+func (h *Handler) notifyWorkspaceSettingsChanged(ctx context.Context, workspaceID pgtype.UUID) {
+	if members, err := h.Queries.ListMembers(ctx, workspaceID); err == nil {
+		userIDs := make([]string, 0, len(members))
+		for _, member := range members {
+			userIDs = append(userIDs, uuidToString(member.UserID))
+		}
+		h.notifyDaemonWorkspacesChanged(userIDs...)
+	}
 }
 
 func (h *Handler) ListMembers(w http.ResponseWriter, r *http.Request) {
@@ -1075,6 +1086,7 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(target.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(target.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1124,6 +1136,7 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(member.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(member.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }

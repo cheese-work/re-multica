@@ -2281,6 +2281,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					nonConfigWrite(r).With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
+					r.Get("/roles", h.ReadJobRoles)
+					r.Get("/roles/{roleKey}", h.ReadJobRoles)
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
 					r.Get("/features", h.GetWorkspaceFeatures)
@@ -2336,6 +2338,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Post("/stop/confirm", h.ConfirmWorkspaceStop)
+					r.With(handler.RequireHumanActor).Put("/roles/{roleKey}", h.PutJobRole)
+					r.With(handler.RequireLoginSession).Get("/github/read-grants", h.GetWorkspaceGitHubReadGrants)
+					r.With(handler.RequireLoginSession).Put("/github/read-grants", h.UpdateWorkspaceGitHubReadGrants)
 					// Drains merges stranded before or despite the delivery gate (RC-308).
 					r.With(handler.RequireHumanActor).Post("/delivery/reconcile", h.ReconcileDelivery)
 					// Who belongs to the workspace, and with what role, is decided by a
@@ -3171,6 +3176,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Read-only mirror summary for members (RC-231); the manifest stays daemon-only.
 				r.Get("/mirror", daemonmirror.New(os.Getenv("MULTICA_DAEMON_RELEASE_MIRROR_DIR"), os.Getenv("MULTICA_DAEMON_RELEASE_SOURCE")).ServeSummary)
 				r.Get("/rate-limits", h.ListRuntimeRateLimits)
+				r.Get("/host-metrics", h.GetHostMetrics)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)
 					r.Get("/usage", h.GetRuntimeUsage)

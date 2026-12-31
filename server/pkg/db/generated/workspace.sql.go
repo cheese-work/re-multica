@@ -721,18 +721,27 @@ UPDATE workspace SET
     description = COALESCE($3, description),
     context = COALESCE($4, context),
     -- Only ApplyApprovedWorkspaceSettings can replace human limits.
-    settings = (CASE WHEN $5::bool IS NULL
+    settings = (CASE WHEN settings->'github_read_grants' IS NULL
+                         AND $5::bool IS NULL
                          AND $6::bool IS NULL
                          AND $7::jsonb IS NULL
         THEN COALESCE($8::jsonb, settings)
-        ELSE COALESCE($8::jsonb, settings, '{}'::jsonb)
+        ELSE COALESCE(CASE WHEN settings->'github_read_grants' IS NULL
+                            OR jsonb_typeof($8::jsonb) = 'object'
+                            THEN $8::jsonb END, settings, '{}'::jsonb)
+            -- Preserve the policy on the row even when settings are replaced concurrently.
+            || CASE WHEN settings->'github_read_grants' IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('github_read_grants', settings->'github_read_grants') END
             || CASE WHEN $5::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_observe', $5::bool) END
             || CASE WHEN $6::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_enabled', $6::bool) END
             || CASE WHEN $7::jsonb IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('transition_evidence_gate',
-                    COALESCE(NULLIF(COALESCE($8::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    COALESCE(NULLIF((CASE WHEN settings->'github_read_grants' IS NULL
+                                          OR jsonb_typeof($8::jsonb) = 'object'
+                                          THEN COALESCE($8::jsonb, settings)
+                                          ELSE settings END) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
                     || $7::jsonb) END
     END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
         THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
@@ -792,4 +801,27 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.StopRevision,
 	)
 	return i, err
+}
+
+const updateWorkspaceGitHubReadGrants = `-- name: UpdateWorkspaceGitHubReadGrants :one
+UPDATE workspace AS w SET
+    settings = jsonb_set(CASE WHEN jsonb_typeof(w.settings) = 'object' THEN w.settings ELSE '{}'::jsonb END,
+                         '{github_read_grants}', $1::jsonb),
+    updated_at = now()
+WHERE w.id = $2
+  AND COALESCE(w.settings->'github_read_grants'->'revision', '0'::jsonb) = to_jsonb($3::bigint)
+RETURNING settings
+`
+
+type UpdateWorkspaceGitHubReadGrantsParams struct {
+	Policy       []byte      `json:"policy"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	BaseRevision int64       `json:"base_revision"`
+}
+
+func (q *Queries) UpdateWorkspaceGitHubReadGrants(ctx context.Context, arg UpdateWorkspaceGitHubReadGrantsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, updateWorkspaceGitHubReadGrants, arg.Policy, arg.WorkspaceID, arg.BaseRevision)
+	var settings []byte
+	err := row.Scan(&settings)
+	return settings, err
 }

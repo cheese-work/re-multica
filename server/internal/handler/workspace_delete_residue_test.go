@@ -12,9 +12,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-// Custom roles have no writer yet. Cover their cleanup before the insert-fence
-// test requires their writer to take the workspace lock.
-var workspaceResidueTables = slices.Concat(workspaceFencedTables, []string{"workspace_custom_role"})
+// Custom roles have no writer yet. Deadlines are owned by issues and removed
+// by the issue deletion trigger.
+var workspaceResidueTables = slices.Concat(workspaceFencedTables, []string{"workspace_custom_role", "issue_deadline"})
 
 // TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow proves
 // teardown deletes every row of workspaceResidueTables that points at the
@@ -154,6 +154,9 @@ func seedEveryWorkspaceFencedTable(t *testing.T, fx *testutil.Fixture) {
 	runtimeID := fx.Runtime(t, "Residue runtime", testutil.Cols{"status": "offline"})
 	agentID := fx.Agent(t, "Residue agent", runtimeID)
 	issueID := fx.Issue(t, "Residue issue")
+	fx.InsertNoID(t, "issue_deadline", testutil.Cols{
+		"workspace_id": ws, "issue_id": issueID, "basis": "fixture deadline", "member_set": true,
+	}, "issue_id = $1", issueID)
 	commentID := fx.Comment(t, issueID, "Residue comment")
 	projectID := fx.Insert(t, "project", testutil.Cols{"workspace_id": ws, "title": "Residue project"})
 	autopilotID := fx.Insert(t, "autopilot", testutil.Cols{

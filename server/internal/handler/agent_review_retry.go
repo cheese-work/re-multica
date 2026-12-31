@@ -38,6 +38,9 @@ func (h *Handler) RunAgentReviewRetries(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if err := h.routeQueuedReviews(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("review runtime sweep failed", "err", err)
+			}
 			h.RetryAgentReviews(ctx)
 		}
 	}

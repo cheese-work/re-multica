@@ -181,6 +181,8 @@
     "close": "Cerrar"
   },
   "config_approval": {
+    "sparse_paths": "Rutas de descarga parcial",
+    "add_repo": "Añadir un repositorio a este espacio de trabajo",
     "update_profile": "Actualizar el perfil de {{agent}}",
     "before": "Antes",
     "after": "Después",

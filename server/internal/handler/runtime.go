@@ -66,12 +66,16 @@ type AgentRuntimeResponse struct {
 
 // DaemonSlots is a daemon's machine-wide task limit and current use.
 type DaemonSlots struct {
+	checkouts     *protocol.CheckoutReports
 	Reason        protocol.ClaimPause `json:"claims_paused_reason,omitempty"`
 	PausedSeconds int64               `json:"claims_paused_seconds,omitempty"`
 
 	Max        int   `json:"max"`
 	Active     int64 `json:"active"`
 	PendingMax int   `json:"pending_max,omitempty"`
+
+	ClaimPauseReported bool       `json:"claim_pause_reported,omitempty"`
+	PausedSince        *time.Time `json:"claims_paused_since,omitempty"`
 }
 
 // daemonSlots reads the slots last reported under a machine key; nil when
@@ -84,7 +88,12 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 	if err != nil || snap.Instance == nil || snap.Instance.MaxTasks == 0 {
 		return nil
 	}
-	return &DaemonSlots{Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
+	var since *time.Time
+	if elapsed := snap.Instance.PausedSeconds; snap.Instance.Reason != "" && elapsed >= 0 && elapsed <= int64((1<<63-1)/time.Second) {
+		at := snap.observedAt.Add(-time.Duration(elapsed) * time.Second).UTC()
+		since = &at
+	}
+	return &DaemonSlots{checkouts: snap.Instance.Checkouts, ClaimPauseReported: snap.Instance.ClaimPauseReported, PausedSince: since, Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
 }
 
 // ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
@@ -94,7 +103,7 @@ func (h *Handler) ObserveRuntimeCapacity(ctx context.Context) error {
 		if slots == nil || slots.PendingMax != 0 {
 			return service.RuntimeSlotReport{}
 		}
-		return service.RuntimeSlotReport{Active: slots.Active, Max: slots.Max, Reason: slots.Reason, PausedSeconds: slots.PausedSeconds}
+		return service.RuntimeSlotReport{Checkouts: slots.checkouts, Active: slots.Active, Max: slots.Max, Reason: slots.Reason, PausedSeconds: slots.PausedSeconds}
 	})
 }
 
