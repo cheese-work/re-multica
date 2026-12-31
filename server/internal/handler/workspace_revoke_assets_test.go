@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -323,5 +324,31 @@ func TestDaemonConnectionPrincipalIsMember(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestAdminDepartureProductAgentOwner(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, method := range []string{http.MethodDelete, http.MethodPatch} {
+		t.Run(method, func(t *testing.T) {
+			actor := createPermissionTestMember(t, "departure-"+method+"@multica.test")
+			fx := setupMemberAssetsFixture(t, "departure-"+strings.ToLower(method))
+			dbfx.Exec(t, "UPDATE member SET role='admin' WHERE workspace_id=$1 AND user_id=$2", fx.WorkspaceID, fx.TargetUserID)
+			dbfx.Exec(t, "INSERT INTO member (workspace_id,user_id,role) VALUES ($1,$2,'admin')", fx.WorkspaceID, actor)
+			var body any
+			handler, want := testHandler.DeleteMember, http.StatusNoContent
+			if method == http.MethodPatch {
+				project := dbfx.Project(t, "Guest project", testutil.Cols{"workspace_id": fx.WorkspaceID})
+				body = UpdateMemberRequest{Role: "guest", ProjectIDs: []string{project}}
+				handler, want = testHandler.UpdateMember, http.StatusOK
+			}
+			req := newRequestAs(actor, method, "/api/workspaces/"+fx.WorkspaceID+"/members/"+fx.MemberID, body)
+			req.Header.Set("X-Workspace-ID", fx.WorkspaceID)
+			req = withURLParams(req, "id", fx.WorkspaceID, "memberId", fx.MemberID)
+			testutil.Call(t, handler, req).Want(want)
+			assertMemberAssetsRetired(t, fx, testUserID)
+		})
 	}
 }

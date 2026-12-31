@@ -48,6 +48,7 @@ const cases: Case[] = [
   ["canDeleteSkill (own skill)", "member", (role) => rules.canDeleteSkill(mySkill, { userId: ME, role }).allowed],
   ["canDeleteRuntime (own runtime)", "member", (role) => rules.canDeleteRuntime(myRuntime, { userId: ME, role }).allowed],
   ["canUpdateWorkspaceSettings", "admin", (role) => rules.canUpdateWorkspaceSettings({ userId: ME, role }).allowed],
+  ["canManageSharedExecution", "owner", (role) => rules.canManageSharedExecution({ userId: ME, role }).allowed],
   ["canDeleteWorkspace", "owner", (role) => rules.canDeleteWorkspace({ userId: ME, role }).allowed],
   ["canManageMembers", "admin", (role) => rules.canManageMembers({ userId: ME, role }).allowed],
   ["canPurgeRunLog", "admin", (role) => rules.canPurgeRunLog({ userId: ME, role }).allowed],

@@ -17,6 +17,11 @@ func (h *Handler) DaemonWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	runtimeIDs := parseRuntimeIDs(r)
+	p := middleware.Pilot(r.Context())
+	if p != nil && (len(runtimeIDs) != 1 || runtimeIDs[0] != uuidToString(p.RuntimeID)) {
+		denyPilot(w, r)
+		return
+	}
 	userID := requestUserID(r)
 	if len(runtimeIDs) == 0 && userID == "" {
 		writeError(w, http.StatusBadRequest, "runtime_ids or user identity required")
@@ -26,6 +31,9 @@ func (h *Handler) DaemonWebSocket(w http.ResponseWriter, r *http.Request) {
 	identity, ok := h.buildDaemonWebSocketIdentity(w, r, runtimeIDs, userID)
 	if !ok {
 		return
+	}
+	if p != nil {
+		identity.Pilot, identity.PilotFrame = p, h.pilotFrame
 	}
 	h.DaemonHub.HandleWebSocket(w, r, identity)
 }
