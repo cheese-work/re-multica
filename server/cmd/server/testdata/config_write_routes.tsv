@@ -509,6 +509,7 @@ http	PUT	/api/squads/{id}/	gated	UpdateSquad
 http	PUT	/api/system-wakeups/{rule}	gated	UpdateWorkspaceSystemWakeup
 http	PUT	/api/w/{slug}/mcp	protocol	*publicmcp.Service
 http	PUT	/api/workspaces/{id}/	gated	UpdateWorkspace
+http	PUT	/api/workspaces/{id}/github/read-grants	gated	UpdateWorkspaceGitHubReadGrants
 http	PUT	/api/workspaces/{id}/mcp-servers/{serverId}	gated	UpdateWorkspaceMcpServer
 http	PUT	/api/workspaces/{id}/members/{memberId}/projects	gated	SetMemberProjects
 http	PUT	/api/workspaces/{id}/model-connection	gated	PutModelConnection

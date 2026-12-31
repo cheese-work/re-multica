@@ -41,6 +41,24 @@ test.afterEach(async () => {
   await api?.deleteWorkspace();
 });
 
+test("Docs wrap long table headings before scrolling and keep the last column reachable", async ({ page }) => {
+  const doc = await api.createDoc("Capability ledger", [
+    "| Runtime and test role | Single agent execution | Two independent workers running in parallel | Direct message between team members | Team management permissions |",
+    "| --- | --- | --- | --- | --- |",
+    "| Browser A | Available | Verified with two local tasks | Supported | Allowed |",
+  ].join("\n"));
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  await docMode(page);
+  const wrapper = page.locator("[data-doc-body] .ProseMirror .tableWrapper:visible");
+  for (const width of [1440, 947, 390, 947]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => wrapper.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(width === 390);
+    await wrapper.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    await expect(wrapper.getByText("Allowed")).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
 test("Markdown autosave, folder move, immutable history and restore", async ({
   page,
 }, info) => {

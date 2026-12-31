@@ -1046,6 +1046,22 @@ func revokeGitHubInstallationToken(client *http.Client, token string) error {
 
 // ── Qoder repository credentials from the workspace GitHub App ─────────────
 
+func (h *Handler) authorizeQoderRepositoryCredentials(ctx context.Context, workspaceID string) error {
+	wsID, err := parseStrictUUID(workspaceID)
+	if err != nil {
+		return qoderruntime.ErrGitHubAppNotCovered
+	}
+	ws, err := h.Queries.GetWorkspace(ctx, wsID)
+	if err != nil {
+		slog.WarnContext(ctx, "Qoder GitHub read grant policy unavailable", "workspace_id", workspaceID, "error", err)
+		return errors.New("unable to verify the workspace GitHub read grant policy")
+	}
+	if githubReadGrantPolicy(ws.Settings).Enabled {
+		return errors.New("Qoder repository credentials are unavailable when GitHub read grants are enabled")
+	}
+	return nil
+}
+
 // issueQoderRepositoryToken mints a short-lived installation token bound to
 // one repository through a GitHub App installation the workspace connected.
 // It backs the Qoder bridge's credential fallback: repositories covered by
@@ -1054,6 +1070,9 @@ func revokeGitHubInstallationToken(client *http.Client, token string) error {
 // to anything else is refused. qoderruntime.ErrGitHubAppNotCovered reports
 // that no bound installation authorizes the repository.
 func (h *Handler) issueQoderRepositoryToken(ctx context.Context, workspaceID, owner, repo string) (string, int64, error) {
+	if err := h.authorizeQoderRepositoryCredentials(ctx, workspaceID); err != nil {
+		return "", 0, err
+	}
 	return h.issueRepositoryToken(ctx, workspaceID, owner, repo, qoderTokenOptionalPermissions)
 }
 

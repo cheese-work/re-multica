@@ -517,6 +517,9 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 				BeforeStep: func(stepCtx context.Context) (func(), error) {
 					return h.acquireQoderStep(stepCtx, ws, rev)
 				},
+				AuthorizeRepositoryCredentials: func(credentialCtx context.Context) error {
+					return h.authorizeQoderRepositoryCredentials(credentialCtx, ws)
+				},
 				GitHubAppToken: func(tokenCtx context.Context, owner, repo string) (string, int64, error) {
 					return h.issueQoderRepositoryToken(tokenCtx, ws, owner, repo)
 				},

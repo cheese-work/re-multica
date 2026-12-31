@@ -913,6 +913,7 @@ function DocEditor({
               <motion.div
                 key={doc.id}
                 ref={bodyRef}
+                data-doc-body=""
                 onClick={onBodyClick}
                 initial={reduceMotion ? false : { opacity: 0 }}
                 animate={{ opacity: 1 }}
