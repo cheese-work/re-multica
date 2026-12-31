@@ -53,17 +53,19 @@ type TwoFactorNoticeEmail struct {
 // before two-step verification is turned on. Like the sign-in code, it is
 // printed to stdout only when no email backend is configured.
 func (s *EmailService) SendTwoFactorSetupCode(msg TwoFactorCodeEmail) error {
-	subject, body := buildTwoFactorSetupCodeEmail(msg, s.appURL)
+	settings := s.emailSettings()
+	subject, body := buildTwoFactorSetupCodeEmail(msg, s.appURL, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body, Code: msg.Code},
-		fmt.Sprintf("[DEV] Two-step verification setup code for %s: %s", msg.To, msg.Code))
+		fmt.Sprintf("[DEV] Two-step verification setup code for %s: %s", msg.To, msg.Code), settings)
 }
 
 // SendTwoFactorNotice tells the account owner that their two-step
 // verification changed or that a recovery code was used.
 func (s *EmailService) SendTwoFactorNotice(msg TwoFactorNoticeEmail) error {
-	subject, body := buildTwoFactorNoticeEmail(msg, s.appURL)
+	settings := s.emailSettings()
+	subject, body := buildTwoFactorNoticeEmail(msg, s.appURL, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
-		fmt.Sprintf("[DEV] Two-step verification notice (%s) to %s", msg.Event, msg.To))
+		fmt.Sprintf("[DEV] Two-step verification notice (%s) to %s", msg.Event, msg.To), settings)
 }
 
 type twoFactorNoticeCopy struct {
@@ -298,7 +300,7 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 	timeLayout:     "2006年1月2日 15:04 (UTC)",
 }
 
-func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string) (subject, body string) {
+func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string, settings ...EmailSettings) (subject, body string) {
 	c := twoFactorEmailLocale(msg.Language)
 	minutes := int(msg.ExpiresIn.Round(time.Minute) / time.Minute)
 	if minutes < 1 {
@@ -316,10 +318,10 @@ func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string) (subjec
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.codeHint, minutes)))
 	writeTwoFactorNotYou(&b, c.codeNotYouTitle, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(appURL, c.securityAction))
 
-	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), html.EscapeString(c.codeFooter))
+	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), html.EscapeString(c.codeFooter), settings...)
 }
 
-func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string) (subject, body string) {
+func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string, settings ...EmailSettings) (subject, body string) {
 	c := twoFactorEmailLocale(msg.Language)
 	notice, ok := c.notices[msg.Event]
 	if !ok {
@@ -344,7 +346,7 @@ func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string) (subject
 	writeTwoFactorNotYou(&b, c.noticeNotYou, emailSecurityButton(appURL, c.securityAction))
 
 	footer := html.EscapeString(fmt.Sprintf(c.noticeFooter, msg.To))
-	return notice.subject, accountEmailLayout(c.lang, notice.title, b.String(), footer)
+	return notice.subject, accountEmailLayout(c.lang, notice.title, b.String(), footer, settings...)
 }
 
 func (c twoFactorEmailCopy) recoveryCodesLeft(n int) string {

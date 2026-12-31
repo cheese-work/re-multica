@@ -13,6 +13,7 @@ export {
 } from "./client";
 export type {
   ApiClientOptions,
+  InstanceEmailState,
   SessionEndReason,
   ClientRuntimeSnapshot,
   ClientUsageRequest,

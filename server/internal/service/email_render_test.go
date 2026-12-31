@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,15 +17,24 @@ import (
 )
 
 func TestRenderedEmail(t *testing.T) {
-	for _, contact := range []string{"", "help@example.test"} {
+	for _, contact := range []string{"", "help@example.test", "https://support.example.test"} {
 		t.Run("contact="+contact, func(t *testing.T) {
-			t.Setenv("MULTICA_SUPPORT_EMAIL", contact)
+			envContact := contact
+			if strings.HasPrefix(contact, "https:") {
+				envContact = "environment@example.test"
+			}
+			t.Setenv("MULTICA_SUPPORT_EMAIL", envContact)
 			t.Setenv("MULTICA_APP_URL", "https://workspace.example.test")
 			t.Setenv("FRONTEND_ORIGIN", "https://wrong.example.test")
 			t.Setenv("SMTP_HOST", "")
 			t.Setenv("RESEND_FROM_EMAIL", "notify@example.test")
 			t.Setenv("RESEND_API_KEY", "example")
 			s := NewEmailService()
+			if contact != envContact {
+				s.SetEmailSettings(func(context.Context) (SavedEmailSettings, error) {
+					return SavedEmailSettings{EmailSettings: EmailSettings{Support: contact, Name: "Mail operator", Address: "operator@example.test", Logo: "https://assets.example.test/logo.png", Footer: "Privacy & terms"}}, nil
+				}, nil)
+			}
 			messages := make(chan resend.SendEmailRequest, 1)
 			relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var received resend.SendEmailRequest
@@ -77,6 +87,11 @@ func TestRenderedEmail(t *testing.T) {
 					}
 					if strings.Contains(strings.ToLower(received.From+received.Subject+received.Html+received.Text), "multica.ai") {
 						t.Error("outbound email references upstream")
+					}
+					if contact != envContact && (!strings.Contains(received.From, "operator@example.test") ||
+						!strings.Contains(received.From, "Mail operator") || !strings.Contains(received.Html, "https://assets.example.test/logo.png") ||
+						!strings.Contains(received.Text, "Privacy & terms") || strings.Contains(received.Html, envContact)) {
+						t.Error("email did not use the instance settings")
 					}
 					for _, body := range []string{received.Html, received.Text} {
 						want := contact

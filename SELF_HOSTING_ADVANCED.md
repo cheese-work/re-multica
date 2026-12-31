@@ -41,6 +41,8 @@ Multica supports two email backends. `SMTP_HOST` takes priority when set; otherw
 
 Set `MULTICA_SUPPORT_EMAIL` to show an instance support address in mail and account deletion settings. When empty, those surfaces direct people to their workspace owner. Email links use `MULTICA_APP_URL`, falling back to `FRONTEND_ORIGIN`.
 
+Set `MULTICA_EMAIL_OPERATOR_WORKSPACE_ID` to the UUID of the workspace whose owners should see Settings → Email (Helm: `backend.config.emailOperatorWorkspaceId`). A configured mail transport is required to test a sender, and saving requires a registered passkey. Leave this value empty to use server defaults. Changes saved in Settings apply to subsequent mail without restarting the server.
+
 #### Option B: SMTP relay (for self-hosted / on-premise deployments)
 
 Use this option when your deployment cannot reach the public internet or you already have an internal mail relay (e.g. Exchange, Postfix, SendGrid on-prem).

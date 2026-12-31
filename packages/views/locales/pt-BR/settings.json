@@ -2987,5 +2987,50 @@
       "4h": "Em 4 horas",
       "tomorrow": "Amanhã de manhã"
     }
+  },
+  "email": {
+    "title": "E-mail",
+    "description": "Configure os e-mails enviados por este servidor.",
+    "fallback": "O remetente {{saved}} falhou. O envio usa {{active}}.",
+    "reload": "Recarregar configurações",
+    "reset_field": "Restaurar {{field}}",
+    "reset": "Restaurar",
+    "override": "Valor salvo · {{value}}",
+    "server": "Padrão do servidor · {{value}}",
+    "preview": "Prévia do e-mail",
+    "phone": "Largura de celular",
+    "dark": "Prévia escura",
+    "preview_error": "Verifique os campos para ver a prévia.",
+    "from": "De {{name}} <{{address}}>",
+    "test": "Enviar teste para mim",
+    "save": "Salvar com chave de acesso",
+    "passkey": "Adicione uma chave de acesso ao seu perfil para salvar.",
+    "saved": "Configurações salvas.",
+    "sent": "O servidor de e-mail aceitou o teste.",
+    "failed": "Não foi possível atualizar as configurações.",
+    "history": "Histórico de alterações",
+    "empty_history": "Nenhuma alteração.",
+    "fields": {
+      "name": "Nome do remetente",
+      "address": "Endereço do remetente",
+      "support": "Contato do suporte",
+      "logo": "URL do logotipo",
+      "footer": "Rodapé"
+    },
+    "fields_default": {
+      "name": "Não definido",
+      "address": "Não definido",
+      "support": "Proprietário do espaço de trabalho",
+      "logo": "Marca Multica",
+      "footer": "Vazio"
+    },
+    "kinds": {
+      "verification": "Código de login",
+      "invitation": "Convite para o espaço de trabalho",
+      "deletion": "Código de exclusão da conta",
+      "deleted": "Conta excluída",
+      "setup": "Código de verificação em duas etapas",
+      "notice": "Aviso de segurança"
+    }
   }
 }

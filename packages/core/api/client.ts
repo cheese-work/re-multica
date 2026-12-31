@@ -1212,6 +1212,18 @@ function configApprovalPath(workspaceId: string, proposalId: string) {
 }
 type WorkspaceStopIntent = { stopped: boolean; revision: number };
 
+const InstanceEmailSettingsSchema = z.object({
+  name: z.string(), address: z.string(), support: z.string(), logo: z.string(), footer: z.string(),
+});
+const InstanceEmailStateSchema = z.object({
+  saved: InstanceEmailSettingsSchema.extend({ version: z.number(), fallback: z.boolean() }),
+  defaults: InstanceEmailSettingsSchema,
+  can_save: z.boolean(),
+  history: z.array(z.object({ settings: InstanceEmailSettingsSchema, actor: z.string(), at: z.string() })),
+});
+const InstanceEmailPreviewSchema = z.object({ subject: z.string(), html: z.string() });
+export type InstanceEmailState = z.infer<typeof InstanceEmailStateSchema>;
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -4961,6 +4973,18 @@ export class ApiClient {
       method: "PATCH",
       body: JSON.stringify(data),
     });
+  }
+
+  async instanceEmail(): Promise<InstanceEmailState> {
+    return InstanceEmailStateSchema.parse(await this.fetch<unknown>("/api/instance/email"));
+  }
+
+  async previewInstanceEmail(body: string, signal: AbortSignal) {
+    return InstanceEmailPreviewSchema.parse(await this.fetch<unknown>("/api/instance/email/preview", { method: "POST", body, signal }));
+  }
+
+  async beginInstanceEmailSave(body: string): Promise<PasskeyCeremony> {
+    return this.parsePasskeyCeremony(await this.fetch<unknown>("/api/instance/email/confirm", { method: "POST", body }));
   }
 
   async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
