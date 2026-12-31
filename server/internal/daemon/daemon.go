@@ -570,7 +570,7 @@ type repoCacheBackend interface {
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
 	checkoutBusy           sync.Map // runtime ID -> in-flight probe
-	checkoutReady          sync.Map // runtime ID -> *protocol.CheckoutProgress
+	checkoutReady          sync.Map // runtime ID -> *checkoutObservation
 	controlToken           string
 	cfg                    Config
 	client                 *Client

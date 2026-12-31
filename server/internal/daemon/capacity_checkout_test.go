@@ -1,11 +1,14 @@
 package daemon
 
 import (
-	"github.com/multica-ai/multica/server/pkg/protocol"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestCapacityCheckout(t *testing.T) {
@@ -28,6 +31,39 @@ func TestCapacityCheckout(t *testing.T) {
 		}
 	}
 	check(true)
+	t.Run("heartbeats", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := new(Daemon)
+			d.cfg.WorkspacesRoot = root
+			q := q
+			q.TaskID = "waiting"
+			d.verifyCheckout("runtime", q)
+			for beat := 1; beat <= 8; beat++ {
+				time.Sleep(15 * time.Second)
+				if got := d.checkoutReports().For("runtime"); got.Proof == nil || got.Proof.Key != q.Key {
+					t.Fatalf("heartbeat %d lost the waiting checkout proof: %+v", beat, got)
+				}
+				d.verifyCheckout("runtime", q)
+			}
+			next := q
+			next.TaskID, next.Key = "next", "next-proof"
+			invalid := next
+			invalid.WorkDir = filepath.Join(root, "missing")
+			d.verifyCheckout("runtime", invalid)
+			if got := d.checkoutReports().For("runtime"); got.Proof == nil || got.Proof.Key != q.Key {
+				t.Fatalf("failed probe displaced the held proof: %+v", got)
+			}
+			d.verifyCheckout("runtime", next)
+			if got := d.checkoutReports().For("runtime"); got.Proof == nil || got.Proof.Key != next.Key {
+				t.Fatalf("verified next checkout did not replace the held proof: %+v", got)
+			}
+			invalid.TaskID = next.TaskID
+			d.verifyCheckout("runtime", invalid)
+			if got := d.checkoutReports().For("runtime"); got.Proof != nil {
+				t.Fatalf("failed recheck retained a proof for the same task: %+v", got)
+			}
+		})
+	})
 	writeGCFile(t, filepath.Join(repo, "file"), "unfinished")
 	check(false)
 	runGitForGC(t, repo, "add", "file")
@@ -107,7 +143,7 @@ func TestCapacityCheckoutReports(t *testing.T) {
 func TestCapacityCheckoutPreservesPendingProof(t *testing.T) {
 	d := new(Daemon)
 	proof := &protocol.CheckoutProof{Key: "verified"}
-	d.checkoutReady.Store("first", &protocol.CheckoutProgress{After: "verified", Proof: proof})
+	d.checkoutReady.Store("first", &checkoutObservation{CheckoutProgress: protocol.CheckoutProgress{After: "verified", Proof: proof}, since: time.Now()})
 
 	next := protocol.CheckoutProbe{TaskID: "newer"}
 	d.verifyCheckout("first", next)
@@ -121,7 +157,7 @@ func TestCapacityCheckoutPreservesPendingProof(t *testing.T) {
 	}
 
 	// Once the proof expires, its cursor remains and the next probe may advance it.
-	d.checkoutReady.Store("first", &protocol.CheckoutProgress{After: "verified"})
+	d.checkoutReady.Store("first", &checkoutObservation{CheckoutProgress: protocol.CheckoutProgress{After: "verified"}})
 	d.verifyCheckout("first", next)
 	if got := d.checkoutReports().For("first"); got.After != "newer" || got.Proof != nil {
 		t.Fatalf("probe failed to advance after proof expiration: %+v", got)
