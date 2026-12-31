@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -21,7 +22,9 @@ const (
 
 // ClientIdentity captures the already-authenticated daemon connection scope.
 type ClientIdentity struct {
-	DaemonID string
+	Pilot      *db.LockPilotAccessParams
+	PilotFrame func(context.Context, db.LockPilotAccessParams, []byte) (bool, error)
+	DaemonID   string
 	// DaemonTokenHash is the hash of the mdt_ token that authenticated the
 	// connection (empty for user credentials). RPCs replay requests without
 	// an Authorization header, so credential-specific checks such as Qoder
@@ -1268,6 +1271,15 @@ func (c *client) writePump() {
 			if !ok {
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
+			}
+			if p := c.identity.Pilot; p != nil {
+				allowed, err := c.identity.PilotFrame(c.ctx, *p, message)
+				if err != nil {
+					return
+				}
+				if !allowed {
+					continue
+				}
 			}
 			if err := c.conn.WriteMessage(websocket.TextMessage, message); err != nil {
 				slog.Debug("daemon websocket write error", "error", err, "daemon_id", c.identity.DaemonID)

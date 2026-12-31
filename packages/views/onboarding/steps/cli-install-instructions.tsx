@@ -75,9 +75,9 @@ function Step({
   );
 }
 
-export function CliInstallInstructions() {
+export function CliInstallInstructions({ wsId }: { wsId: string }) {
   const { t } = useT("onboarding");
-  const commands = useDaemonSetupCommands();
+  const commands = useDaemonSetupCommands(wsId);
 
   return (
     <Card className="w-full">

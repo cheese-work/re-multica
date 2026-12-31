@@ -90,17 +90,23 @@ func TestRunLoginRemoteRedeemsPastedCodeWithItsVerifier(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "session-jwt"})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/tokens":
+			var req struct {
+				WorkspaceID string `json:"workspace_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.WorkspaceID != enrollmentTestWorkspace {
+				t.Error("login did not request the only workspace")
+			}
 			if got := r.Header.Get("Authorization"); got != "Bearer session-jwt" {
 				t.Errorf("PAT creation Authorization = %q, want the exchanged session token", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"token": "mul_remote_pat"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "mul_remote_pat", "workspace_id": enrollmentTestWorkspace})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/me":
 			if got := r.Header.Get("Authorization"); got != "Bearer mul_remote_pat" {
 				t.Errorf("/api/me Authorization = %q, want the new PAT", got)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"name": "Ada", "email": "ada@example.com"})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/workspaces":
-			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "ws-1", "name": "Alpha"}})
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": enrollmentTestWorkspace, "name": "Alpha"}})
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -161,7 +167,7 @@ func TestRunLoginRemoteRedeemsPastedCodeWithItsVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCLIConfig: %v", err)
 	}
-	if cfg.Token != "mul_remote_pat" || cfg.ServerURL != srv.URL || cfg.AppURL != "https://app.example.test" || cfg.WorkspaceID != "ws-1" {
+	if cfg.Token != "mul_remote_pat" || cfg.ServerURL != srv.URL || cfg.AppURL != "https://app.example.test" || cfg.WorkspaceID != enrollmentTestWorkspace {
 		t.Fatalf("config = %#v, want the PAT, server, app URL and first workspace", cfg)
 	}
 }
