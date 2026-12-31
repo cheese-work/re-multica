@@ -148,8 +148,16 @@ func sessionReportContracts() map[string]sessionReportContract {
 		},
 		"antigravity": {script: contractStreamLine(`{"event":"init","conversation_id":"%s","init":{}}`)},
 		"dsh": {
-			script: contractStreamScript(`printf '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}\n'
-printf '{"v":1,"type":"session","request_id":"task-1","session_id":"%s"}\n' "$FAKE_SESSION"`),
+			script: `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "9999.9.9"; exit 0; fi
+printf '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}\n'
+IFS= read -r command || exit 1
+case "$command" in *'"type":"execute"'*) ;; *) exit 1 ;; esac
+if [ "$FAKE_MODE" = setup-failure ]; then echo "startup failed" >&2; exit 1; fi
+printf '{"v":1,"type":"session","request_id":"task-1","session_id":"%s"}\n' "$FAKE_SESSION"
+if [ "$FAKE_MODE" = crash ]; then exit 1; fi
+exec sleep 60
+`,
 			cfg: Config{TaskID: "task-1"},
 		},
 		"copilot": {
