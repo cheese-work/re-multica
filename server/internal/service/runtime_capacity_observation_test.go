@@ -25,15 +25,15 @@ func TestRuntimeCapacityObservation(t *testing.T) {
 
 	peerActive, peerMax := int64(1), 2
 	reads := 0
-	slots := func(_ context.Context, runtime db.AgentRuntime) (int64, int) {
+	slots := func(_ context.Context, runtime db.AgentRuntime) RuntimeSlotReport {
 		reads++
 		switch util.UUIDToString(runtime.ID) {
 		case f.runtimes[0]:
-			return 4, 4
+			return RuntimeSlotReport{Active: 4, Max: 4}
 		case f.runtimes[1]:
-			return peerActive, peerMax
+			return RuntimeSlotReport{Active: peerActive, Max: peerMax}
 		default:
-			return 0, 3
+			return RuntimeSlotReport{Active: 0, Max: 3}
 		}
 	}
 	check := func(taskID, want string) {
@@ -98,11 +98,11 @@ func TestRuntimeCapacityObservationLeavesConcurrentClaimsOnSource(t *testing.T) 
 	f := newFallbackFixture(t, true)
 	waiting := f.queue("queued", nil)
 	f.exec(`UPDATE workspace SET settings = settings || '{"runtime_capacity_spill_observe":true}' WHERE id = (SELECT workspace_id FROM agent WHERE id=$1)`, f.agentID)
-	slots := func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+	slots := func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 		if util.UUIDToString(rt.ID) == f.runtimes[0] {
-			return 2, 2
+			return RuntimeSlotReport{Active: 2, Max: 2}
 		}
-		return 0, 2
+		return RuntimeSlotReport{Active: 0, Max: 2}
 	}
 	var done sync.WaitGroup
 	done.Go(func() {
@@ -132,14 +132,14 @@ func TestCapacitySpillMovesOneQueuedRun(t *testing.T) {
 	first := f.queue("queued", nil)
 	second := f.queue("queued", nil)
 	enableCapacitySpill(f)
-	report := func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+	report := func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 		switch util.UUIDToString(rt.ID) {
 		case f.runtimes[0]:
-			return 2, 2
+			return RuntimeSlotReport{Active: 2, Max: 2}
 		case f.runtimes[1]:
-			return 1, 2
+			return RuntimeSlotReport{Active: 1, Max: 2}
 		default:
-			return 0, 0 // An unrelated runtime has no slot report.
+			return RuntimeSlotReport{Active: 0, Max: 0} // An unrelated runtime has no slot report.
 		}
 	}
 	for range 2 {
@@ -190,25 +190,25 @@ func TestCapacitySpillSkipsUnsafeRuns(t *testing.T) {
 			}
 			task := f.queue("queued", cols)
 			peerReads := 0
-			err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+			err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 				switch util.UUIDToString(rt.ID) {
 				case f.runtimes[0]:
 					if name == "unknown source" {
-						return 0, 0
+						return RuntimeSlotReport{Active: 0, Max: 0}
 					}
-					return 2, 2
+					return RuntimeSlotReport{Active: 2, Max: 2}
 				case f.runtimes[1]:
 					peerReads++
 					switch {
 					case name == "both full":
-						return 2, 2
+						return RuntimeSlotReport{Active: 2, Max: 2}
 					case name == "invalid limit":
-						return 0, 0
+						return RuntimeSlotReport{Active: 0, Max: 0}
 					case name == "expired report" && peerReads > 1:
-						return 0, 0
+						return RuntimeSlotReport{Active: 0, Max: 0}
 					}
 				}
-				return 0, 2
+				return RuntimeSlotReport{Active: 0, Max: 2}
 			})
 			if (err != nil) != (name == "failed query") {
 				t.Fatalf("observation error = %v", err)
@@ -381,11 +381,53 @@ func TestCapacitySpillRuntimeLocksAllowEnqueue(t *testing.T) {
 	}
 }
 
-func capacitySpillReports(f *fallbackFixture) func(context.Context, db.AgentRuntime) (int64, int) {
-	return func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+func capacitySpillReports(f *fallbackFixture) func(context.Context, db.AgentRuntime) RuntimeSlotReport {
+	return func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 		if util.UUIDToString(rt.ID) == f.runtimes[0] {
-			return 2, 2
+			return RuntimeSlotReport{Active: 2, Max: 2}
 		}
-		return 1, 2
+		return RuntimeSlotReport{Active: 1, Max: 2}
 	}
+}
+
+func TestCapacityPressure(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	id := f.queue("queued", nil)
+	enableCapacitySpill(f)
+	source, peer := RuntimeSlotReport{Max: 2, Reason: "low_disk", PausedSeconds: 179}, RuntimeSlotReport{Max: 2}
+	check := func(want int) {
+		t.Helper()
+		err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+			switch util.UUIDToString(rt.ID) {
+			case f.runtimes[0]:
+				return source
+			case f.runtimes[1]:
+				return peer
+			}
+			return RuntimeSlotReport{}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(id))
+		if err != nil || util.UUIDToString(task.RuntimeID) != f.runtimes[want] {
+			t.Fatalf("wanted machine %d, got %v (%v)", want, task.RuntimeID, err)
+		}
+		if want == 1 && !strings.Contains(string(task.Context), "low_disk") {
+			t.Fatal("missing move reason")
+		}
+	}
+	check(0)
+	source.PausedSeconds++
+	peer.Reason = "low_memory"
+	check(0)
+	source.Reason = ""
+	source.Active = 2
+	peer.Reason = "low_disk"
+	check(0)
+	source.Active = 0
+	source.Reason = "low_disk"
+	peer.Reason = ""
+	check(1)
+	check(1)
 }

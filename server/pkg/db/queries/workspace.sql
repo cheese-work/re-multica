@@ -72,7 +72,8 @@ UPDATE workspace SET
     name = COALESCE(sqlc.narg('name'), name),
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
-    settings = CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+    -- Only ApplyApprovedWorkspaceSettings can replace human limits.
+    settings = (CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
                          AND sqlc.narg('runtime_capacity_spill_enabled')::bool IS NULL
                          AND sqlc.narg('transition_evidence_gate')::jsonb IS NULL
         THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
@@ -85,7 +86,8 @@ UPDATE workspace SET
                 ELSE jsonb_build_object('transition_evidence_gate',
                     COALESCE(NULLIF(COALESCE(sqlc.narg('settings')::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
                     || sqlc.narg('transition_evidence_gate')::jsonb) END
-    END,
+    END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
+        THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
     avatar_url = COALESCE(sqlc.narg('avatar_url'), avatar_url),
@@ -353,10 +355,14 @@ RETURNING sqlc.embed(workspace),
     (repos = sqlc.arg(before_repos)::jsonb || sqlc.arg(change)::jsonb)::bool AS verified;
 
 -- name: ApplyApprovedWorkspaceSettings :one
+WITH policy_lock AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(id)::uuid::text || ':provider_limits', 0))
+)
 UPDATE workspace
 SET context = COALESCE(sqlc.narg(context)::text, context),
     settings = COALESCE(sqlc.narg(settings)::jsonb, settings),
     updated_at = clock_timestamp()
+FROM policy_lock
 WHERE id = sqlc.arg(id)
 RETURNING sqlc.embed(workspace),
     ((sqlc.narg(context)::text IS NULL OR context IS NOT DISTINCT FROM sqlc.narg(context)::text)
