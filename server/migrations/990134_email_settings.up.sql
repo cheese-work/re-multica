@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS instance_email_revision (
-    version bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    version bigint PRIMARY KEY,
     settings jsonb NOT NULL,
     actor_id uuid NOT NULL,
     actor_email text NOT NULL,

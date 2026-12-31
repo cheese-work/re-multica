@@ -238,8 +238,8 @@ func (e *instanceEmail) save(w http.ResponseWriter, r *http.Request, member db.M
 		return
 	}
 	if accepted {
-		_, err = tx.Exec(ctx, `INSERT INTO instance_email_revision(settings,actor_id,actor_email,fallback) VALUES ($1,$2,$3,$4)`,
-			settings, user.ID, user.Email, current.Fallback && custom && !tested)
+		_, err = tx.Exec(ctx, `INSERT INTO instance_email_revision(version,settings,actor_id,actor_email,fallback) VALUES ($1,$2,$3,$4,$5)`,
+			current.Version+1, settings, user.ID, user.Email, current.Fallback && custom && !tested)
 	}
 	if err != nil || tx.Commit(ctx) != nil {
 		writeError(w, 500, "could not save email settings")
