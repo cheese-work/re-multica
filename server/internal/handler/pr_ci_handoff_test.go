@@ -23,7 +23,7 @@ import (
 )
 
 func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
-	for _, terminal := range []string{"fresh", "completed", "failed", "cancelled"} {
+	for _, terminal := range []string{"late CI", "fresh", "completed", "failed", "cancelled"} {
 		t.Run(terminal, func(t *testing.T) { testPRCIHandoff(t, terminal) })
 	}
 }
@@ -92,7 +92,17 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	var state atomic.Value
 	var reviewReads atomic.Int64
 	var githubDelay atomic.Int64
-	state.Store(clean)
+	lateCI := terminal == "late CI"
+	if lateCI {
+		// RC-1153: the worker left the issue in build, and the checks
+		// completed on the same draft head after the worker stopped.
+		waiting := clean
+		clean.required = ""
+		waiting.required, waiting.conclusion = "", ""
+		state.Store(waiting)
+	} else {
+		state.Store(clean)
+	}
 	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if delay := time.Duration(githubDelay.Load()); delay > 0 {
 			timer := time.NewTimer(delay)
@@ -171,7 +181,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	if got := issueStatusForTest(t, issue); got != "in_progress" {
 		t.Fatalf("with wakeup still live, status = %s", got)
 	}
-	if terminal != "fresh" {
+	if terminal != "fresh" && !lateCI {
 		dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_fetched_at=now() - interval '31 minutes' WHERE id=$1", pr.ID)
 	}
 	wantTerminal := terminal
@@ -194,7 +204,17 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	if err != nil || ended.Status != wantTerminal {
 		t.Fatalf("wakeup status = %s, want %s, err = %v", ended.Status, wantTerminal, err)
 	}
-	if terminal != "fresh" {
+	if lateCI {
+		if got := issueStatusForTest(t, issue); got != "in_progress" {
+			t.Fatalf("before any CI result, status = %s, want in_progress", got)
+		}
+		state.Store(clean)
+		// GitHub can omit pull_requests from a check-run event. The
+		// handler must resolve the current head to the linked draft.
+		testHandler.triggerPRRefreshFromCIEvent(ctx, []byte(fmt.Sprintf(
+			`{"installation":{"id":%d},"repository":{"name":"ci-handoff","owner":{"login":"acme"}},"check_run":{"head_sha":%q,"pull_requests":[]}}`, inst, head)))
+		waitForHandoff()
+	} else if terminal != "fresh" {
 		waitForHandoff() // No webhook after the run ended.
 	}
 	if got := issueStatusForTest(t, issue); got != review {

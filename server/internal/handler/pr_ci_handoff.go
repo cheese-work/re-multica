@@ -274,7 +274,12 @@ func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequ
 		}) {
 		return false, nil
 	}
-	if !ready {
+	// A repository without required checks can have an empty snapshot
+	// while CI is still starting. Automatic handoff needs a CI result.
+	hasCI := slices.ContainsFunc(live.Contexts, func(check ghsnapshot.CheckContext) bool {
+		return isReviewInput(check.Name)
+	})
+	if !ready || !hasCI {
 		if live.Mergeable != "UNKNOWN" {
 			return false, errReviewCIWaiting
 		}
