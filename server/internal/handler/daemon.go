@@ -3183,6 +3183,14 @@ func (h *Handler) finalizeClaimDelivery(
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
 		logUnresolvedRunRoom(ctx, *task)
+		if response != nil && task.IssueID.Valid {
+			if issue, issueErr := h.Queries.GetIssue(ctx, task.IssueID); issueErr == nil {
+				response.IssueDueDate, response.IssueDeadlineBasis = h.claimIssueDeadline(ctx, issue, task.AgentID)
+				if response.IssueDueDate != "" {
+					h.armClaimIssueDeadline(ctx, issue, token.UserID)
+				}
+			}
+		}
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
@@ -4129,9 +4137,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// also being told them, and a run that does not still needs them for
 		// workflow step 3 ("is it already in progress", "is it mine").
 		resp.IssueStatus = issue.Status
-		if dueDate := dateToPtr(issue.DueDate); dueDate != nil {
-			resp.IssueDueDate = *dueDate
-		}
 		if issue.AssigneeType.Valid {
 			resp.IssueAssigneeType = issue.AssigneeType.String
 		}

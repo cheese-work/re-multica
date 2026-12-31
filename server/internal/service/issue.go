@@ -76,6 +76,7 @@ type IssueCreateParams struct {
 	ProjectID     pgtype.UUID
 	StartDate     pgtype.Date
 	DueDate       pgtype.Date
+	DueTime       time.Time
 	OriginType    pgtype.Text
 	OriginID      pgtype.UUID
 	AttachmentIDs []pgtype.UUID
@@ -529,6 +530,15 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		// whether to heal and retry, and the transport reports a board-integrity
 		// problem instead of a generic create failure.
 		return IssueCreateResult{}, classifyIssueNumberCollision(fmt.Errorf("create issue: %w", err), issueNumber)
+	}
+
+	if !p.DueTime.IsZero() {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO issue_deadline (issue_id,workspace_id,due_time,basis,member_set)
+VALUES ($1,$2,($3::timestamptz AT TIME ZONE 'UTC')::time,'',true)`,
+			issue.ID, issue.WorkspaceID, p.DueTime); err != nil {
+			return IssueCreateResult{}, fmt.Errorf("store issue deadline time: %w", err)
+		}
 	}
 
 	for _, blockerID := range p.BlockedBy {
