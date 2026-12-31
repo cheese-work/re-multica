@@ -44,6 +44,7 @@ type outboundQueries interface {
 // protocol, and one send on completion is the whole UX the other BYO adapters
 // need. Add throttled edits if a live "typing answer" is requested.
 type Outbound struct {
+	Reviews *outboundguard.Reviews
 	guard   outboundguard.Gate
 	q       outboundQueries
 	decrypt Decrypter
@@ -132,36 +133,57 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	}
 	chatID := outboundChatID(delivery)
 	api := newAPIClient(o.apiBase, creds.BotToken, nil)
-	draft := outboundguard.Draft{
-		Target: outboundguard.Target{
-			Workspace: util.UUIDToString(inst.WorkspaceID), Channel: string(TypeDiscord),
-			Installation: util.UUIDToString(inst.ID), Conversation: chatID, ReplyTo: delivery.ChannelMessageID.String,
-		},
-		Messages:     chunkMessage(content, maxMessageRunes),
-		PrivateOwner: o.privateOwner(ctx, api, inst, delivery, task.OriginatorUserID, chatID),
-	}
-	var messageIDs []string
-	reason, err := o.guard.Dispatch(ctx, draft, func(ctx context.Context, checked outboundguard.CheckedDelivery) error {
-		target := checked.Target()
-		replyTo := target.ReplyTo
-		for _, chunk := range checked.Messages() {
-			id, err := api.sendMessage(ctx, target.Conversation, chunk, replyTo, true)
-			if err != nil {
-				return err
-			}
-			messageIDs = append(messageIDs, id)
-			replyTo = ""
-		}
+	if delivery.ApprovedAt.Valid {
 		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("post discord reply: %w", err)
 	}
+	draft := replyDraft(inst, delivery, content)
+	draft.PrivateOwner = o.privateOwner(ctx, api, inst, delivery, task.OriginatorUserID, chatID)
+	// Replaying a completion cannot clear a pending decision.
+	if delivery.ReviewID.Valid {
+		if o.Reviews == nil || o.guard.Terms == nil || o.guard.Meaning == nil || outboundguard.SameReview(delivery, draft) {
+			return nil
+		}
+		o.logger.InfoContext(ctx, "outbound held", "channel", draft.Target.Channel, "task_id", taskID, "reason", "revised")
+		return o.Reviews.Request(ctx, task, draft, outboundguard.Revised)
+	}
+	reason, err := o.guard.Dispatch(ctx, draft, func(ctx context.Context, checked outboundguard.CheckedDelivery) error {
+		return o.post(ctx, api, delivery, checked)
+	})
 	if reason != "" {
 		o.logger.InfoContext(ctx, "outbound held", "channel", draft.Target.Channel, "task_id", taskID, "reason", reason)
-		return nil
+		if o.Reviews != nil && o.guard.Terms != nil && o.guard.Meaning != nil {
+			return o.Reviews.Request(ctx, task, draft, reason)
+		}
 	}
-	o.logger.InfoContext(ctx, "outbound sent", "channel", draft.Target.Channel, "task_id", taskID)
+	return err
+}
+
+func replyDraft(inst db.ChannelInstallation, delivery db.ChannelTaskDelivery, content string) outboundguard.Draft {
+	return outboundguard.Draft{
+		Target: outboundguard.Target{
+			Workspace: util.UUIDToString(inst.WorkspaceID), Channel: string(TypeDiscord),
+			Installation: util.UUIDToString(inst.ID), Conversation: outboundChatID(delivery),
+			ReplyTo: delivery.ChannelMessageID.String, Thread: delivery.ChannelThreadID.String,
+		},
+		Messages: chunkMessage(content, maxMessageRunes),
+	}
+}
+
+func (o *Outbound) post(ctx context.Context, api *apiClient, delivery db.ChannelTaskDelivery, checked outboundguard.CheckedDelivery) error {
+	taskID := delivery.TaskID
+	var messageIDs []string
+	target := checked.Target()
+	replyTo := target.ReplyTo
+	for _, chunk := range checked.Messages() {
+		id, err := api.sendMessage(ctx, target.Conversation, chunk, replyTo, true)
+		if err != nil {
+			return err
+		}
+		messageIDs = append(messageIDs, id)
+		replyTo = ""
+	}
+	chatID := target.Conversation
+	o.logger.InfoContext(ctx, "outbound sent", "channel", target.Channel, "task_id", taskID)
 	rows, err := o.q.SetChatMessageChannelOutboundProvenanceByTask(ctx, db.SetChatMessageChannelOutboundProvenanceByTaskParams{
 		ChannelType:    pgtype.Text{String: string(TypeDiscord), Valid: true},
 		InstallationID: delivery.InstallationID,
@@ -259,4 +281,45 @@ func chatDoneContent(payload any) string {
 		}
 	}
 	return ""
+}
+
+// Review reconstructs the exact destination and reply from the server.
+func (o *Outbound) Review(ctx context.Context, ws, taskID, id pgtype.UUID, send bool) (outboundguard.Card, error) {
+	var empty outboundguard.Card
+	if o == nil || o.Reviews == nil || o.guard.Terms == nil || o.guard.Meaning == nil {
+		return empty, outboundguard.ErrReview
+	}
+	q := db.New(o.Reviews.Pool)
+	row, err := q.GetChannelTaskDelivery(ctx, taskID)
+	if err != nil || row.ChannelType != string(TypeDiscord) || row.ReviewID != id {
+		return empty, outboundguard.ErrReview
+	}
+	inst, err := q.GetChannelInstallationInWorkspace(ctx, db.GetChannelInstallationInWorkspaceParams{ID: row.InstallationID, WorkspaceID: ws, ChannelType: row.ChannelType})
+	if err != nil || inst.Status != "active" {
+		return empty, outboundguard.ErrReview
+	}
+	task, err := q.GetAgentTask(ctx, taskID)
+	if err != nil {
+		return empty, outboundguard.ErrReview
+	}
+	msg, err := q.GetChatMessageByTaskAssistant(ctx, taskID)
+	if err != nil || len(msg.ChannelOutboundMessageIds) > 0 {
+		return empty, outboundguard.ErrReview
+	}
+	draft := replyDraft(inst, row, msg.Content)
+	var post func(outboundguard.CheckedDelivery) error
+	if send {
+		post = func(checked outboundguard.CheckedDelivery) error {
+			o.logger.InfoContext(ctx, "outbound approved", "channel", row.ChannelType, "task_id", taskID)
+			creds, err := decodeCredentials(inst.Config, o.decrypt)
+			if err != nil {
+				return err
+			}
+			// The claim has committed. A disconnect must not interrupt delivery.
+			sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			return o.post(sendCtx, newAPIClient(o.apiBase, creds.BotToken, nil), row, checked)
+		}
+	}
+	return o.Reviews.Decide(ctx, task, row, id, msg, draft, post)
 }

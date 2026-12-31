@@ -1226,6 +1226,13 @@
     "keep": "保留运行",
     "confirm": "停止运行"
   },
+  "cancel_with_runs": {
+    "title": "有运行尚未结束，仍要取消任务吗？",
+    "description_other": "有 {{count}} 次运行正在进行或排队。请选择如何处理。",
+    "go_back": "返回",
+    "keep": "保留运行",
+    "stop_other": "停止 {{count}} 次运行"
+  },
   "batch": {
     "delete_restricted": "你可以删除自己或自己智能体创建的任务。工作区所有者和管理员可以删除任意任务。",
     "selected": "已选择 {{count}} 个",

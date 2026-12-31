@@ -358,7 +358,10 @@ export function ActiveTaskRow({
             <span className="sr-only">{label}</span>
           </>
         ) : (
-          <span className={`${tone} min-w-0 truncate`}>{label}</span>
+          <span className={`${tone} min-w-0 truncate`} title={task.provider_wait_reason}>
+            {label}
+            {task.status === "queued" && task.provider_wait_reason && ` · ${task.provider_wait_reason}`}
+          </span>
         )}
       </RowStatus>
       <RowActions>
