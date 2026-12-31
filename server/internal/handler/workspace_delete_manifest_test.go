@@ -139,6 +139,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_to_label":                     workspaceDelete,
 	"issue_unread":                       workspaceDelete,
 	"issue_vcs_pull_request":             workspaceDelete,
+	"job_role":                           workspaceDelete,
+	"job_role_holder":                    workspaceDelete,
 	"lark_binding_token":                 workspaceDelete,
 	"lark_chat_session_binding":          workspaceDelete,
 	"lark_inbound_audit":                 workspaceDelete,

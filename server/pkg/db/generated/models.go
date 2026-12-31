@@ -1891,6 +1891,20 @@ type IssueWorkflow struct {
 	OwnerID          pgtype.UUID        `json:"owner_id"`
 }
 
+type JobRole struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Key         string      `json:"key"`
+	Name        string      `json:"name"`
+}
+
+type JobRoleHolder struct {
+	RoleID   pgtype.UUID `json:"role_id"`
+	MemberID pgtype.UUID `json:"member_id"`
+	Position int32       `json:"position"`
+	Source   string      `json:"source"`
+}
+
 type LarkAppConnection struct {
 	ID               pgtype.UUID        `json:"id"`
 	AppSlug          string             `json:"app_slug"`
