@@ -131,7 +131,7 @@ function EmailEditor({ data }: { data: InstanceEmailState }) {
         <summary className="cursor-pointer font-medium">{t(($) => $.email.history)}</summary>
         {data.history.length === 0 && <p>{t(($) => $.email.empty_history)}</p>}
         {data.history.map((entry, index) => <div key={entry.at + entry.actor} className="border-b py-2 text-label break-all">
-          <p>{entry.actor} · {new Date(entry.at).toLocaleString()}</p>
+          <p>{entry.actor && (entry.actor + " · ")}{new Date(entry.at).toLocaleString()}</p>
           {fields.filter((field) => entry.settings[field] !== (data.history[index + 1]?.settings[field] ?? "")).map((field) => <p key={field}>{t(($) => $.email.fields[field])} · {entry.settings[field] || t(($) => $.email.reset)}</p>)}
         </div>)}
       </details>

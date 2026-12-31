@@ -1,8 +1,8 @@
 CREATE TABLE IF NOT EXISTS instance_email_revision (
     version bigint PRIMARY KEY,
     settings jsonb NOT NULL,
-    actor_id uuid NOT NULL,
-    actor_email text NOT NULL,
+    actor_id uuid,
+    actor_email text,
     changed_at timestamptz NOT NULL DEFAULT now(),
     fallback boolean NOT NULL DEFAULT false
 );

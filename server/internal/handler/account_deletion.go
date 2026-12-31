@@ -738,6 +738,12 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		}
 		return out, err
 	}
+	if _, err := tx.Exec(ctx, "DELETE FROM instance_email_test WHERE actor_id=$1", userID); err != nil {
+		return out, err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE instance_email_revision SET actor_id=NULL, actor_email=NULL WHERE actor_id=$1", userID); err != nil {
+		return out, err
+	}
 	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {
 		return out, err
 	}

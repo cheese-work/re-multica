@@ -106,6 +106,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_pull_request_check_run":      workspaceDelete,
 	"github_pull_request_check_suite":    workspaceDelete,
 	"inbox_item":                         workspaceDelete,
+	"instance_email_revision":            workspaceDeleteKeep, // Shared settings retained across workspace deletions.
+	"instance_email_test":                workspaceDeleteKeep, // Account-scoped receipts erased on account deletion.
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,
 	"issue_wakeup":                       workspaceDelete,

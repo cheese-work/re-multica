@@ -41,11 +41,20 @@ func TestInstanceEmailGuards(t *testing.T) {
 		return r.WithContext(middleware.WithPrincipal(middleware.WithLoginSession(r.Context()), p))
 	}
 	for _, id := range []string{member, otherAdmin} {
-		for _, endpoint := range []http.HandlerFunc{e.Get, e.Preview, e.Test, e.Confirm} {
+		var availability any
+		testutil.Call(t, e.Get, request(id, nil)).Want(http.StatusOK).JSON(&availability)
+		if availability != nil {
+			t.Fatal("email settings disclosed to non-owner")
+		}
+		for _, endpoint := range []http.HandlerFunc{e.Preview, e.Test, e.Confirm} {
 			testutil.Call(t, endpoint, request(id, nil)).Want(http.StatusForbidden)
 		}
 	}
-	testutil.Call(t, h.InstanceEmail("").Get, request(owner, nil)).Want(http.StatusForbidden)
+	var availability any
+	testutil.Call(t, h.InstanceEmail("").Get, request(owner, nil)).Want(http.StatusOK).JSON(&availability)
+	if availability != nil {
+		t.Fatal("settings available with no operator workspace")
+	}
 	before, err := readInstanceEmail(t.Context(), h.DB)
 	if err != nil {
 		t.Fatal(err)

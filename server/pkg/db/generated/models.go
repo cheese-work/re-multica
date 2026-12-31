@@ -1463,7 +1463,7 @@ type InstanceEmailRevision struct {
 	Version    int64              `json:"version"`
 	Settings   []byte             `json:"settings"`
 	ActorID    pgtype.UUID        `json:"actor_id"`
-	ActorEmail string             `json:"actor_email"`
+	ActorEmail pgtype.Text        `json:"actor_email"`
 	ChangedAt  pgtype.Timestamptz `json:"changed_at"`
 	Fallback   bool               `json:"fallback"`
 }

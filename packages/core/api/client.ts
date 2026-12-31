@@ -4976,7 +4976,7 @@ export class ApiClient {
   }
 
   async instanceEmail(): Promise<InstanceEmailState | null> {
-    return parseWithFallback<InstanceEmailState | null>(await this.fetch<unknown>("/api/instance/email"), InstanceEmailStateSchema, null, { endpoint: "GET /api/instance/email" });
+    return parseWithFallback<InstanceEmailState | null>(await this.fetch<unknown>("/api/instance/email"), InstanceEmailStateSchema.nullable(), null, { endpoint: "GET /api/instance/email" });
   }
 
   async previewInstanceEmail(body: string, signal: AbortSignal) {

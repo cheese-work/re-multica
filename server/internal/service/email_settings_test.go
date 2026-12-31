@@ -28,7 +28,7 @@ func TestEmailSettingsSenderFallback(t *testing.T) {
 		}
 		sent <- msg
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(msg.From, "rejected@example.test") {
+		if msg.To[0] == "refused@example.test" || strings.Contains(msg.From, "rejected@example.test") {
 			w.WriteHeader(422)
 			fmt.Fprintln(w, `{"message":"sender declined"}`)
 			return
@@ -62,6 +62,14 @@ func TestEmailSettingsSenderFallback(t *testing.T) {
 	assertSender("rejected@example.test")
 	if cfg.Fallback || len(sent) != 0 {
 		t.Fatal("test delivery used fallback or changed live settings")
+	}
+	if err := svc.SendVerificationCode("refused@example.test", "012345"); err == nil {
+		t.Fatal("expected refusal from both senders")
+	}
+	assertSender("rejected@example.test")
+	assertSender("default@example.test")
+	if cfg.Fallback {
+		t.Fatal("refusing one recipient switched the whole server to the environment sender")
 	}
 	for range 2 {
 		if err := svc.SendVerificationCode("owner@example.test", "012345"); err != nil {

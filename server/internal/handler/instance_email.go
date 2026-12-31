@@ -44,27 +44,19 @@ func readInstanceEmail(ctx context.Context, q dbExecutor) (v service.SavedEmailS
 	return
 }
 
-func (e *instanceEmail) owner(w http.ResponseWriter, r *http.Request) (db.Member, bool) {
-	ctx := r.Context()
-	uid, ok := requireTwoFactorSession(w, r)
-	if !ok {
-		return db.Member{}, false
-	}
-	if !e.workspace.Valid || !middleware.IsPrimaryLoginSession(ctx) {
-		writeError(w, 403, "only an operator workspace owner can manage email")
+func (e *instanceEmail) owner(r *http.Request) (db.Member, bool) {
+	ctx, uid := r.Context(), requestUserID(r)
+	if uid == "" || !e.workspace.Valid || !middleware.IsPrimaryLoginSession(ctx) || isMachineCredentialActor(r) || middleware.IsPersonalAccessToken(ctx) {
 		return db.Member{}, false
 	}
 	member, err := e.h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: parseUUID(uid), WorkspaceID: e.workspace})
-	if err != nil || !canManageInstanceEmail(member) {
-		writeError(w, 403, "only an operator workspace owner can manage email")
-		return db.Member{}, false
-	}
-	return member, true
+	return member, err == nil && canManageInstanceEmail(member)
 }
 
 func (e *instanceEmail) Get(w http.ResponseWriter, r *http.Request) {
-	member, ok := e.owner(w, r)
+	member, ok := e.owner(r)
 	if !ok {
+		writeJSON(w, http.StatusOK, nil)
 		return
 	}
 	ctx := r.Context()
@@ -80,7 +72,7 @@ func (e *instanceEmail) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	var history json.RawMessage
 	err = e.h.DB.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(revision) ORDER BY revision.at DESC), '[]')
-   FROM (SELECT settings, actor_email AS actor, changed_at AS at
+   FROM (SELECT settings, COALESCE(actor_email, '') AS actor, changed_at AS at
       FROM instance_email_revision ORDER BY version DESC LIMIT 20) revision`).Scan(&history)
 	if err != nil {
 		writeError(w, 500, "could not load email history")
@@ -101,8 +93,9 @@ func (e *instanceEmail) Test(w http.ResponseWriter, r *http.Request)    { e.acti
 func (e *instanceEmail) Confirm(w http.ResponseWriter, r *http.Request) { e.action(w, r, "confirm") }
 
 func (e *instanceEmail) action(w http.ResponseWriter, r *http.Request, action string) {
-	member, ok := e.owner(w, r)
+	member, ok := e.owner(r)
 	if !ok {
+		writeError(w, http.StatusForbidden, "only an operator workspace owner can manage email")
 		return
 	}
 	var req emailSettingsRequest
@@ -129,7 +122,9 @@ func (e *instanceEmail) action(w http.ResponseWriter, r *http.Request, action st
 	if action == "test" {
 		var attempt pgtype.UUID
 		err := e.h.DB.QueryRow(ctx, `INSERT INTO instance_email_test (actor_id,sender,version,attempt)
-            VALUES ($1,$2,$3,gen_random_uuid()) ON CONFLICT (actor_id) DO UPDATE
+            SELECT id, $2, $3, gen_random_uuid() FROM "user"
+            WHERE id=$1 AND deleted_at IS NULL FOR KEY SHARE
+            ON CONFLICT (actor_id) DO UPDATE
             SET sender=EXCLUDED.sender,version=EXCLUDED.version,attempt=EXCLUDED.attempt,accepted_at=NULL
             RETURNING attempt`, member.UserID, svc.SettingsSender(req.Settings), req.Version).Scan(&attempt)
 		if err != nil {
@@ -190,6 +185,11 @@ func (e *instanceEmail) save(w http.ResponseWriter, r *http.Request, member db.M
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
+	locked, err := q.LockUserForDeletion(ctx, user.ID)
+	if err != nil || locked.DeletedAt.Valid {
+		writeError(w, http.StatusConflict, "account no longer available")
+		return
+	}
 	if err := lockTwoFactorPeriod(ctx, q, user.ID, period); err != nil {
 		writeError(w, 409, "passkey setup changed")
 		return
@@ -239,7 +239,7 @@ func (e *instanceEmail) save(w http.ResponseWriter, r *http.Request, member db.M
 	}
 	if accepted {
 		_, err = tx.Exec(ctx, `INSERT INTO instance_email_revision(version,settings,actor_id,actor_email,fallback) VALUES ($1,$2,$3,$4,$5)`,
-			current.Version+1, settings, user.ID, user.Email, current.Fallback && custom && !tested)
+			current.Version+1, settings, user.ID, locked.Email, current.Fallback && custom && !tested)
 	}
 	if err != nil || tx.Commit(ctx) != nil {
 		writeError(w, 500, "could not save email settings")

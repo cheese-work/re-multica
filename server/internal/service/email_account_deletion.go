@@ -87,6 +87,9 @@ func (s *EmailService) deliverEmail(msg OutboundEmail, devLine string, settings 
 		if err := s.sendEmail(msg, s.SettingsSender(settings.EmailSettings)); err == nil {
 			return nil
 		}
+		if err := s.sendEmail(msg, s.fromEmail); err != nil {
+			return err
+		}
 		slog.Warn("Instance mail sender failed; using environment sender", "version", settings.Version)
 		if s.failSettings != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -95,6 +98,7 @@ func (s *EmailService) deliverEmail(msg OutboundEmail, devLine string, settings 
 				slog.Warn("Could not record instance mail sender fallback", "version", settings.Version)
 			}
 		}
+		return nil
 	}
 	return s.sendEmail(msg, s.fromEmail)
 }

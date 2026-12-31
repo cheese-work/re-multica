@@ -112,6 +112,16 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	userID, email := newDeletionTestUser(t, "zh-Hans")
+	dbfx.Cleanup(t, `DELETE FROM instance_email_revision WHERE version = 0`)
+	dbfx.Cleanup(t, `DELETE FROM instance_email_test WHERE actor_id = $1`, userID)
+	if _, err := testPool.Exec(ctx, `INSERT INTO instance_email_revision(version, settings, actor_id, actor_email)
+		VALUES (0, '{"footer":"example"}', $1, $2)`, userID, email); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO instance_email_test(actor_id, sender, version, attempt)
+		VALUES ($1, 'sender@example.test', 0, gen_random_uuid())`, userID); err != nil {
+		t.Fatal(err)
+	}
 
 	// A workspace only this account belongs to: deleted with it.
 	solo := dbfx.Workspace(t, "Solo <b>space</b>", "account-deletion-solo-"+uuid.NewString()[:8])
@@ -224,6 +234,13 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 		"email": email, "code": code, "workspace_ids_to_delete": []string{solo},
 	})).Want(http.StatusOK)
 
+	if n := dbfx.Count(t, `SELECT count(*) FROM instance_email_test WHERE actor_id = $1`, userID); n != 0 {
+		t.Fatal("email test receipt survived account deletion")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM instance_email_revision WHERE version = 0
+		AND actor_id IS NULL AND actor_email IS NULL AND settings->>'footer' = 'example' `); n != 1 {
+		t.Fatal("email revision was lost or still identifies the deleted account")
+	}
 	// The commit: tombstone, credentials gone, audit row.
 	user, err := testHandler.Queries.GetUser(ctx, parseUUID(userID))
 	if err != nil {
