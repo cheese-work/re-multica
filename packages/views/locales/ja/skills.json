@@ -134,7 +134,6 @@
     "toast_delete_failed": "スキルを削除できませんでした",
     "refresh": {
       "source_github": "GitHub",
-      "source_skills_sh": "Skills.sh",
       "source_clawhub": "ClawHub",
       "toast_success": "{{source}} からスキルを更新しました",
       "toast_failed": "スキルの更新に失敗しました",
@@ -331,7 +330,6 @@
       "import": "インポート",
       "importing": "インポート中…",
       "importing_clawhub": "ClawHub からインポート中…",
-      "importing_skills_sh": "Skills.sh からインポート中…",
       "importing_github": "GitHub からインポート中…",
       "name_conflict_hint": " インポートしたスキル名はすでに存在します。再試行する前に既存のものを削除してください。",
       "fallback_error": "インポートに失敗しました",

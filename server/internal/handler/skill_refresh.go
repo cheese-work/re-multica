@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -20,7 +19,7 @@ import (
 // errSkillNotRefreshable marks a skill whose stored provenance cannot be
 // re-fetched: manual skills, archive uploads (no origin), runtime-local
 // copies, or a hand-edited origin whose source_url no longer matches its type.
-var errSkillNotRefreshable = errors.New("this skill was not imported from a refreshable source (GitHub, skills.sh, or ClawHub)")
+var errSkillNotRefreshable = errors.New("this skill was not imported from a refreshable source (GitHub or ClawHub)")
 
 // skillOriginRef is the minimal provenance needed to re-run an import.
 type skillOriginRef struct {
@@ -59,8 +58,6 @@ func refreshableOriginSource(originType string) (importSource, bool) {
 	switch originType {
 	case "github":
 		return sourceGitHub, true
-	case "skills_sh":
-		return sourceSkillsSh, true
 	case "clawhub":
 		return sourceClawHub, true
 	default:
@@ -74,19 +71,23 @@ func refreshableOriginSource(originType string) (importSource, bool) {
 // not resolve to the origin's own source (hand-edited config) all return
 // errSkillNotRefreshable without contacting the upstream.
 func fetchImportedSkillFromOrigin(ctx context.Context, httpClient *http.Client, origin skillOriginRef) (*importedSkill, error) {
+	if origin.Type == "skills_sh" {
+		return nil, errBlockedSkillSource
+	}
 	expected, ok := refreshableOriginSource(origin.Type)
 	if !ok || origin.SourceURL == "" {
 		return nil, errSkillNotRefreshable
 	}
 	source, normalized, err := detectImportSource(origin.SourceURL)
+	if errors.Is(err, errBlockedSkillSource) {
+		return nil, err
+	}
 	if err != nil || source != expected {
 		return nil, errSkillNotRefreshable
 	}
 	switch source {
 	case sourceClawHub:
 		return fetchFromClawHub(ctx, httpClient, normalized)
-	case sourceSkillsSh:
-		return fetchFromSkillsSh(ctx, httpClient, normalized)
 	case sourceGitHub:
 		return fetchFromGitHub(ctx, httpClient, normalized)
 	}
@@ -114,10 +115,7 @@ func mergeSkillConfigOrigin(existingConfig []byte, origin map[string]any) map[st
 // RefreshSkill re-downloads a skill from its stored config.origin source and
 // overwrites the skill in place. Identity (id, created_by, created_at) and
 // agent_skill bindings are preserved; name, description, content, files, and
-// config.origin are replaced with the fresh upstream state. Unlike the
-// creator-only import-overwrite path, refresh follows the canManageSkill
-// policy (workspace owner/admin or creator): the source URL is pinned on the
-// skill itself, so a refreshing admin cannot inject arbitrary content.
+// config.origin are replaced with the fresh upstream state.
 func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 	skill, ok := h.loadSkillForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -128,32 +126,26 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Permission before any upstream fetch, so a forbidden caller cannot burn
-	// the 45s fetch budget. Mirrors canManageSkill, keeping the member row to
-	// re-check permission inside the overwrite transaction.
 	workspaceID := uuidToString(skill.WorkspaceID)
-	member, ok := h.requireWorkspaceRole(w, r, workspaceID, "skill not found", "owner", "admin", "member")
-	if !ok {
+	if !h.requireSkillImportOwner(w, r, workspaceID, userID) {
 		return
 	}
-	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	isCreator := h.requestIsUser(r, skill.CreatedBy)
-	if !isAdmin && !isCreator {
-		writeError(w, http.StatusForbidden, "only the skill creator or a workspace admin can update this skill from its source")
-		return
-	}
-
 	origin, ok := parseSkillOrigin(skill.Config)
 	if !ok {
 		writeError(w, http.StatusUnprocessableEntity, errSkillNotRefreshable.Error())
 		return
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	var policy skillSourceTransport
+	httpClient := policy.client()
 	ctx, cancel := context.WithTimeout(r.Context(), importFetchTimeout)
 	defer cancel()
 
 	imported, err := fetchImportedSkillFromOrigin(ctx, httpClient, origin)
+	if policy.blocked.Load() || errors.Is(err, errBlockedSkillSource) {
+		writeError(w, http.StatusForbidden, errBlockedSkillSource.Error())
+		return
+	}
 	if err != nil {
 		if errors.Is(err, errSkillNotRefreshable) {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -177,7 +169,7 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		UserID:        userID,
 		NewName:       newName,
 		AllowOverwrite: func(uid string, s db.Skill) bool {
-			return isAdmin || (s.CreatedBy.Valid && uuidToString(s.CreatedBy) == uid && isCreator)
+			return uid == userID && s.WorkspaceID == skill.WorkspaceID
 		},
 		Description: imported.description,
 		Content:     imported.content,
