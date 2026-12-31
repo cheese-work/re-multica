@@ -3,7 +3,7 @@
 -- evidence of progress. Keep admission predicates aligned with ClaimTask.
 WITH waiting AS (
     SELECT DISTINCT ON (a.id) a.workspace_id, a.id AS agent_id, t.issue_id,
-           'queue'::text AS cause, t.id::text AS incident
+           'queue'::text AS cause, t.id AS task_id
     FROM agent_task_queue t
     JOIN agent a ON a.id = t.agent_id AND a.archived_at IS NULL
     JOIN agent_runtime r ON r.id = t.runtime_id AND r.workspace_id = a.workspace_id
@@ -37,7 +37,7 @@ WITH waiting AS (
 ), cancelled AS (
     -- Keep the same key while the window slides. A success or a gap
     -- longer than the window starts a new cancellation incident.
-    SELECT a.workspace_id, a.id AS agent_id, NULL::uuid AS issue_id,
+    SELECT a.workspace_id, a.id AS agent_id, NULL::uuid AS issue_id, NULL::uuid AS task_id,
            'cancel'::text AS cause, (
                SELECT history.id::text FROM (
                    SELECT h.id, h.completed_at,
@@ -73,19 +73,28 @@ WITH waiting AS (
 ), stalls AS (
     SELECT * FROM cancelled
     UNION ALL
-    SELECT * FROM waiting w WHERE NOT EXISTS (SELECT 1 FROM cancelled c WHERE c.agent_id = w.agent_id)
+    -- The representative task can change during the same stall. A start
+    -- establishes a new incident boundary for the agent.
+    SELECT w.workspace_id, w.agent_id, w.issue_id, w.task_id, w.cause,
+           w.agent_id::text || '/' || coalesce(last_start.id::text, 'first')
+    FROM waiting w
+    LEFT JOIN LATERAL (
+        SELECT t.id FROM agent_task_queue t
+        WHERE t.agent_id = w.agent_id AND t.started_at <= sqlc.arg('as_of')::timestamptz
+        ORDER BY t.started_at DESC, t.id DESC LIMIT 1
+    ) last_start ON true
+    WHERE NOT EXISTS (SELECT 1 FROM cancelled c WHERE c.agent_id = w.agent_id)
     UNION ALL
     -- The stopped-issue check owns in_progress and cheese_decision.
-    -- Use the last run as a stable boundary across unrelated issue edits.
-    SELECT i.workspace_id, i.assignee_id, i.id, 'review',
-           i.id::text || '/' || extract(epoch from i.status_changed_at)::text || '/' || coalesce(last_run.id::text, 'first')
+    -- One notice per visit to agent_review, even if a retry ends there.
+    SELECT i.workspace_id, i.assignee_id, i.id, NULL::uuid, 'review',
+           i.id::text || '/' || extract(epoch from i.status_changed_at)::text
     FROM issue i
     LEFT JOIN LATERAL (
-        SELECT t.id, t.completed_at FROM agent_task_queue t WHERE t.issue_id = i.id
-        ORDER BY t.completed_at DESC, t.id DESC LIMIT 1
+        SELECT max(t.completed_at) AS completed_at FROM agent_task_queue t WHERE t.issue_id = i.id
     ) last_run ON true
     WHERE i.status = 'agent_review' AND i.triage_state IS NULL
-      AND i.assignee_type IS DISTINCT FROM 'member'
+      AND (i.assignee_type IS NULL OR i.assignee_type IN ('agent', 'squad'))
       AND greatest(i.status_changed_at, last_run.completed_at) <= sqlc.arg('as_of')::timestamptz - interval '10 minutes'
       AND NOT issue_has_open_blockers(i.workspace_id, i.id)
       AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
@@ -93,7 +102,7 @@ WITH waiting AS (
       AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.deleted_at IS NULL
           AND c.question IS NOT NULL AND c.question_answered_at IS NULL)
 )
-SELECT s.workspace_id, s.issue_id, s.cause::text AS cause, s.incident::text AS incident,
+SELECT s.workspace_id, s.issue_id, s.task_id, s.cause::text AS cause, s.incident::text AS incident,
        coalesce(a.name, '')::text AS agent_name,
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key
 FROM stalls s

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -62,7 +63,11 @@ func (s *TaskService) sendStall(ctx context.Context, row db.ListRuntimeStallsRow
 	switch row.Cause {
 	case "queue":
 		title = row.AgentName + " has waiting work"
-		body = fmt.Sprintf("Task %s has waited at least 10 minutes without a start. Check runtime availability and capacity before retrying.", row.Incident)
+		work := "Task " + util.UUIDToString(row.TaskID)
+		if row.IssueID.Valid {
+			work = row.IssueKey + " (task " + util.UUIDToString(row.TaskID) + ")"
+		}
+		body = work + " has waited at least 10 minutes without a start. Check runtime availability and capacity before retrying."
 	case "cancel":
 		title = row.AgentName + " has repeated cancellations"
 		body = "At least three runs were cancelled in 30 minutes with no completion since the first cancellation. Check the agent's run history and stop the source of cancellations before retrying."
@@ -72,5 +77,5 @@ func (s *TaskService) sendStall(ctx context.Context, row db.ListRuntimeStallsRow
 	default:
 		return fmt.Errorf("unknown runtime stall %q", row.Cause)
 	}
-	return s.noticeRuntimeManagers(ctx, row.WorkspaceID, "task_failed", "runtime_stall", row.Cause+"/"+row.Incident, title, body)
+	return s.noticeRuntimeManagers(ctx, row.WorkspaceID, row.IssueID, "task_failed", "runtime_stall", row.Cause+"/"+row.Incident, title, body)
 }
