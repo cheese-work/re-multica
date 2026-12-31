@@ -423,6 +423,7 @@ http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer
 http	POST	/api/workspaces/{id}/members	gated	CreateInvitation
 http	POST	/api/workspaces/{id}/model-connection/test	gated	TestModelConnection
+http	POST	/api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}/send	non-config	ReviewOutbound
 http	POST	/api/workspaces/{id}/plugins	gated	InstallPlugin
 http	POST	/api/workspaces/{id}/plugins/packages	gated	PublishPluginPackage
 http	POST	/api/workspaces/{id}/plugins/packages/local	gated	PublishLocalPluginPackage

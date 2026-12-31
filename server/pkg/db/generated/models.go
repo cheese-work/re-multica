@@ -766,6 +766,11 @@ type ChannelTaskDelivery struct {
 	Config           []byte             `json:"config"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	ChannelSenderID  pgtype.Text        `json:"channel_sender_id"`
+	ReviewID         pgtype.UUID        `json:"review_id"`
+	ReviewDigest     []byte             `json:"review_digest"`
+	ReviewReason     pgtype.Text        `json:"review_reason"`
+	ApprovedBy       pgtype.UUID        `json:"approved_by"`
+	ApprovedAt       pgtype.Timestamptz `json:"approved_at"`
 }
 
 type ChannelTypingReaction struct {
