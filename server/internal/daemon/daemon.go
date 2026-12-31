@@ -570,7 +570,7 @@ type repoCacheBackend interface {
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
 	checkoutBusy           sync.Map // runtime ID -> in-flight probe
-	checkoutReady          sync.Map // runtime ID -> *protocol.CheckoutProgress
+	checkoutReady          sync.Map // runtime ID -> *checkoutObservation
 	controlToken           string
 	cfg                    Config
 	client                 *Client
@@ -7120,19 +7120,18 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	if resolveRootErr != nil {
 		taskLog.Error("resolve stable task env root", "error", resolveRootErr)
 	}
-	finishedCheckoutEstimate := false
+	var finishedCheckoutRoot string
+	defer func() {
+		if finishedCheckoutRoot != "" {
+			d.logFinishedCheckoutEstimate(ctx, finishedCheckoutRoot, task.Repos, taskLog)
+		}
+	}()
 	if resolvedEnvRoot != "" {
-		defer func() {
-			if finishedCheckoutEstimate {
-				d.logFinishedCheckoutEstimate(ctx, resolvedEnvRoot, task.Repos, taskLog)
-			}
-		}()
 		defer d.markActiveEnvRoot(resolvedEnvRoot)()
 	}
-	if task.PriorWorkDir != "" {
-		if priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
-			defer d.markActiveEnvRoot(priorRoot)()
-		}
+	priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir)
+	if priorRoot != "" && priorRoot != resolvedEnvRoot {
+		defer d.markActiveEnvRoot(priorRoot)()
 	}
 	if releasePendingEnvMark != nil {
 		releasePendingEnvMark()
@@ -7336,8 +7335,11 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			if err := execenv.WriteGCMeta(result.EnvRoot, meta, taskLog); err != nil {
 				taskLog.Warn("write gc meta failed (non-fatal)", "error", err)
 			} else if assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID); err == nil && assignment == nil {
-				finishedCheckoutEstimate = result.Status == "completed" && !result.ProcessCleanupCheck &&
-					result.EnvRoot == resolvedEnvRoot && result.WorkDir == filepath.Join(resolvedEnvRoot, "workdir")
+				if result.Status == "completed" && !result.ProcessCleanupCheck &&
+					(result.EnvRoot == resolvedEnvRoot || result.EnvRoot == priorRoot) &&
+					result.WorkDir == filepath.Join(result.EnvRoot, "workdir") {
+					finishedCheckoutRoot = result.EnvRoot
+				}
 			}
 			if meta.Kind == execenv.GCKindIssue && !meta.LocalDirectory {
 				d.environments.reportDeclared(ctx, task.ID, result.EnvRoot)

@@ -2853,7 +2853,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			// Builder rejected this task (workspace isolation / chat-input);
 			// it has already settled the task where the failure requires it.
 			// Undelivered claims are recovered below with a separate budget.
-			if failure.awaitStaleReclaim {
+			if failure.settled || failure.awaitStaleReclaim {
 				awaitingReclaim[uuidToString(task.ID)] = true
 			}
 			continue
@@ -3335,9 +3335,8 @@ func (h *Handler) releaseUnavailableCapacitySpill(ctx context.Context, task *db.
 // The two failures settle differently:
 //
 //   - The read FAILED (transient: DB blip, timeout, reset). Preserve the
-//     just-dispatched task for redelivery. The batch endpoint requeues
-//     omitted claims within its response budget; the singular endpoint
-//     retains stale-dispatch recovery, as for chat-input reads (MUL-4351).
+//     just-dispatched task for redelivery with backoff so another run
+//     can take its slot.
 //   - The row is GONE (ErrNoRows). Cancel: the task can never run, and
 //     preserving it would spin in the reclaim loop forever. The delete paths
 //     keep every one of these states from arising — DeleteIssue deletes the
@@ -3358,6 +3357,16 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 			message: fmt.Sprintf("task is missing its %s", source),
 		}
 	}
+	failure := claimSourceLoadFailure(task, err, source, sourceID)
+	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, nil)
+	if retryErr != nil {
+		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
+	}
+	failure.settled = retryErr == nil
+	return failure
+}
+
+func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID string) *claimBuildFailure {
 	slog.Error("task claim: source load failed; preserving task for redelivery",
 		"task_id", uuidToString(task.ID), "source", source, "source_id", sourceID, "error", err)
 	return &claimBuildFailure{
@@ -3367,12 +3376,59 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 	}
 }
 
-// rejectClaimSquadLoad preserves a claim whose squad or roster could not be
-// read. It waits for stale reclaim on both endpoints: an immediate requeue wakes
-// the daemon at once, so a read that keeps failing would loop without a pause
-// and never reach the delivery window.
+// Commit the release and its delay together. The cleanup query matches the
+// exact dispatch and handles parked claims whose pending slot was taken.
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, fields map[string]any) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
+	defer cancel()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+
+	requeued, err := h.Queries.WithTx(tx).RequeueTaskForProcessCleanup(ctx, db.RequeueTaskForProcessCleanupParams{
+		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if backoff {
+		var previous struct {
+			Failures int `json:"claim_source_failures"`
+		}
+		_ = json.Unmarshal(requeued.Context, &previous)
+		attempt := min(max(previous.Failures, 0), 5) + 1
+		delay = min(delay*time.Duration(1<<(attempt-1)), 10*time.Minute)
+		if fields == nil {
+			fields = make(map[string]any, 1)
+		}
+		fields["claim_source_failures"] = attempt
+	}
+	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
+		SET not_before=GREATEST(not_before, now()+make_interval(secs => $2::double precision)),
+		    context=COALESCE(context, '{}'::jsonb) || $3::jsonb
+		WHERE id=$1 RETURNING not_before, context`, task.ID, delay.Seconds(), fields).Scan(&requeued.NotBefore, &requeued.Context)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	h.TaskService.PublishRequeuedClaim(ctx, requeued)
+	return true, nil
+}
+
+// A transient squad read already waits for stale reclaim. Keep the original
+// first dispatch so repeated failures cannot extend the roster delivery window.
 func (h *Handler) rejectClaimSquadLoad(ctx context.Context, task *db.AgentTaskQueue, err error, squadID string) *claimBuildFailure {
-	failure := h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	}
+	failure := claimSourceLoadFailure(task, err, "squad", squadID)
 	failure.awaitStaleReclaim = true
 	return failure
 }
