@@ -84,6 +84,7 @@
     "open_questions_other": "{{count}} questions sans réponse"
   },
   "detail": {
+    "open_security_settings": "Ouvrir les paramètres de sécurité",
     "select_prompt": "Sélectionnez une notification pour afficher les détails",
     "restore": "Remettre dans la boîte de réception",
     "more_actions": "Autres actions sur la notification",
@@ -106,6 +107,7 @@
     "open_doc": "Ouvrir le document"
   },
   "types": {
+    "account_security": "Sécurité du compte",
     "read_volume_alert": "Volume de lecture inhabituel",
     "issue_assigned": "Assigné",
     "issue_subscribed": "Abonné",

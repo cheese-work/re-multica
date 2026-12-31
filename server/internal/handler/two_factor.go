@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -160,8 +161,9 @@ type TwoFactorStatusResponse struct {
 	TOTPEnabledAt *string `json:"totp_enabled_at"`
 	// PasskeysAvailable is false when the app is not served from an address
 	// passkeys work on.
-	PasskeysAvailable bool              `json:"passkeys_available"`
-	Passkeys          []PasskeyResponse `json:"passkeys"`
+	PasskeysAvailable      bool              `json:"passkeys_available"`
+	Passkeys               []PasskeyResponse `json:"passkeys"`
+	PasskeyReplacementHost string            `json:"passkey_replacement_host,omitempty"`
 }
 
 // MethodSetupRequest starts adding a method. While two-step verification is
@@ -274,6 +276,7 @@ func (h *Handler) twoFactorStatus(ctx context.Context, userID pgtype.UUID) (TwoF
 		status.TOTPEnabledAt = timestampToPtr(methods.totp.ConfirmedAt)
 		status.TOTPAvailable = methods.totpUsable
 	}
+	status.PasskeyReplacementHost = h.passkeyReplacementHost(ctx, userID, len(methods.passkeys) > 0)
 	for _, passkey := range methods.passkeys {
 		status.Passkeys = append(status.Passkeys, passkeyToResponse(passkey.row))
 	}
@@ -312,6 +315,7 @@ func (h *Handler) GetTwoFactorStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load two-step verification")
 		return
 	}
+	h.notifyPasskeyAddress(r.Context(), user.ID, status.PasskeyReplacementHost)
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -650,10 +654,10 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 
 	if len(codes) > 0 {
 		slog.Info("two-step verification enabled", append(logger.RequestAttrs(r), "user_id", userID, "method", twoFactorMethodTOTP)...)
-		h.notifyTwoFactor(user, service.TwoFactorEnabled, 0)
+		h.notifyTwoFactor(r.Context(), user, service.TwoFactorEnabled, 0)
 	} else {
 		slog.Info("two-step verification authenticator added", append(logger.RequestAttrs(r), "user_id", userID)...)
-		h.notifyTwoFactor(user, service.TwoFactorAuthenticatorAdded, 0)
+		h.notifyTwoFactor(r.Context(), user, service.TwoFactorAuthenticatorAdded, 0)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, RecoveryCodesResponse{RecoveryCodes: codes})
@@ -1091,7 +1095,7 @@ func (h *Handler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request
 	}
 
 	slog.Info("two-step verification recovery codes regenerated", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID))...)
-	h.notifyTwoFactor(user, service.TwoFactorRecoveryCodesRenewed, 0)
+	h.notifyTwoFactor(r.Context(), user, service.TwoFactorRecoveryCodesRenewed, 0)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, RecoveryCodesResponse{RecoveryCodes: codes})
 }
@@ -1114,7 +1118,7 @@ func (h *Handler) DisableTwoFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("two-step verification disabled", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID))...)
-	h.notifyTwoFactor(user, service.TwoFactorDisabled, 0)
+	h.notifyTwoFactor(r.Context(), user, service.TwoFactorDisabled, 0)
 
 	status, err := h.twoFactorStatus(r.Context(), user.ID)
 	if err != nil {
@@ -1182,7 +1186,7 @@ func (h *Handler) RemoveTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("two-step verification authenticator removed", append(logger.RequestAttrs(r), "user_id", userID)...)
-	h.notifyTwoFactor(user, service.TwoFactorAuthenticatorRemoved, 0)
+	h.notifyTwoFactor(r.Context(), user, service.TwoFactorAuthenticatorRemoved, 0)
 	h.writeTwoFactorStatus(w, r, user.ID)
 }
 
@@ -1293,15 +1297,15 @@ func (h *Handler) removeTwoFactor(ctx context.Context, userID pgtype.UUID, seen 
 	return tx.Commit(ctx)
 }
 
-// notifyTwoFactor emails the account owner about a change. It never fails the
-// request: the change already happened, and the notice is how the owner hears
-// about one they did not make.
-func (h *Handler) notifyTwoFactor(user db.User, event service.TwoFactorEvent, recoveryCodesLeft int) {
+// notifyTwoFactor delivers each channel independently after the change commits.
+func (h *Handler) notifyTwoFactor(ctx context.Context, user db.User, event service.TwoFactorEvent, recoveryCodesLeft int) {
+	at := time.Now()
+	h.notifyTwoFactorInbox(context.WithoutCancel(ctx), user.ID, event, recoveryCodesLeft, at)
 	if err := h.EmailService.SendTwoFactorNotice(service.TwoFactorNoticeEmail{
 		To:                user.Email,
 		Language:          user.Language.String,
 		Event:             event,
-		At:                time.Now(),
+		At:                at,
 		RecoveryCodesLeft: recoveryCodesLeft,
 	}); err != nil {
 		slog.Warn("failed to send two-step verification notice", "user_id", uuidToString(user.ID), "event", string(event), "error", err)
@@ -1325,7 +1329,7 @@ func (h *Handler) notifyRecoveryCodeUsed(ctx context.Context, user db.User, peri
 	case !isNotFound(err):
 		slog.Warn("failed to count recovery codes", "error", err)
 	}
-	h.notifyTwoFactor(user, service.TwoFactorRecoveryCodeUsed, left)
+	h.notifyTwoFactor(ctx, user, service.TwoFactorRecoveryCodeUsed, left)
 }
 
 // requireSecondFactorForLogin is called by every sign-in once its first
@@ -1374,13 +1378,16 @@ func (h *Handler) requireSecondFactorForLogin(w http.ResponseWriter, r *http.Req
 	}
 
 	slog.Info("sign-in waiting for second factor", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID), "first_factor", firstFactor)...)
+	host := h.passkeyReplacementHost(r.Context(), user.ID, slices.Contains(methods, twoFactorMethodPasskey))
+	h.notifyPasskeyAddress(r.Context(), user.ID, host)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusForbidden, map[string]any{
-		"error":      twoFactorRequiredMessage,
-		"code":       twoFactorRequiredCode,
-		"challenge":  challenge,
-		"methods":    methods,
-		"expires_in": int(loginChallengeTTL / time.Second),
+		"passkey_replacement_host": host,
+		"error":                    twoFactorRequiredMessage,
+		"code":                     twoFactorRequiredCode,
+		"challenge":                challenge,
+		"methods":                  methods,
+		"expires_in":               int(loginChallengeTTL / time.Second),
 	})
 	return true
 }

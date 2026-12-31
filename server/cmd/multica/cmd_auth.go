@@ -364,7 +364,23 @@ func runAuthLoginBrowser(cmd *cobra.Command) error {
 func finishBrowserLogin(cmd *cobra.Command, serverURL, appURL, jwtToken string) error {
 	client := cli.NewAPIClient(serverURL, "", jwtToken)
 
-	ctx, cancel := cli.APIContext(context.Background())
+	// Only setup resumes the workspace of the same backend. Plain login
+	// still requires an explicit choice when several memberships exist.
+	var savedWorkspace string
+	if cmd.Name() == "setup" || (cmd.Parent() != nil && cmd.Parent().Name() == "setup") {
+		cfg, err := cli.LoadCLIConfigForProfile(resolveProfile(cmd))
+		if err != nil {
+			return err
+		}
+		if sameSetupBackend(cfg.ServerURL, serverURL) {
+			savedWorkspace = cfg.WorkspaceID
+		}
+	}
+	workspaceID, err := browserLoginWorkspace(cmd, client, savedWorkspace)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(cmd.Context())
 	defer cancel()
 
 	hostname, _ := os.Hostname()
@@ -375,14 +391,24 @@ func finishBrowserLogin(cmd *cobra.Command, serverURL, appURL, jwtToken string) 
 	expiresInDays := 90
 
 	var patResp struct {
-		Token string `json:"token"`
+		Token       string `json:"token"`
+		WorkspaceID string `json:"workspace_id"`
 	}
-	err := client.PostJSON(ctx, "/api/tokens", map[string]any{
+	err = client.PostJSON(ctx, "/api/tokens", map[string]any{
 		"name":            patName,
+		"workspace_id":    workspaceID,
 		"expires_in_days": expiresInDays,
 	}, &patResp)
 	if err != nil {
+		var refusal *cli.HTTPError
+		if errors.As(err, &refusal) && refusal.StatusCode == http.StatusForbidden && strings.Contains(refusal.Body, "unsupported_confirmation_operation") {
+			return cli.WithUserMessage("This server requires confirmation. Use Settings > Developer access > API tokens to limit a token to this workspace, then run `multica login --token`.", err)
+		}
 		return cli.WithUserMessageUnlessNetwork("Sign-in did not complete: the server could not issue an access token for the CLI. Run `multica login` again.", err)
+	}
+
+	if patResp.WorkspaceID != workspaceID || validateLoginTokenPrefix(patResp.Token) != nil {
+		return fmt.Errorf("server did not confirm a token for the selected workspace. Check the server version and sign in again")
 	}
 
 	// Verify the PAT works.
@@ -398,8 +424,11 @@ func finishBrowserLogin(cmd *cobra.Command, serverURL, appURL, jwtToken string) 
 	// Save to config. Reset workspace data on every login — the user or
 	// server may have changed, so stale workspaces must not persist.
 	profile := resolveProfile(cmd)
-	cfg, _ := cli.LoadCLIConfigForProfile(profile)
-	cfg.WorkspaceID = ""
+	cfg, err := cli.LoadCLIConfigForProfile(profile)
+	if err != nil {
+		return err
+	}
+	cfg.WorkspaceID = workspaceID
 	cfg.Token = patResp.Token
 	cfg.ServerURL = serverURL
 	cfg.AppURL = appURL

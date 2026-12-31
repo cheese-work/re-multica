@@ -11,6 +11,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+const TypeAccountSecurity = "account_security"
 const TypeReadVolumeAlert = "read_volume_alert"
 const TypeConfigApprovalRequested = "config_approval_requested"
 
@@ -56,6 +57,7 @@ var typeGroups = map[string]string{
 
 	"issue_subscribed":          "",
 	TypeReadVolumeAlert:         "",
+	TypeAccountSecurity:         "",
 	TypeConfigApprovalRequested: "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.

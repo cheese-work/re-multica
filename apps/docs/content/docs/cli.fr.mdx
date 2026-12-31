@@ -69,6 +69,8 @@ multica auth status
 multica daemon status
 ```
 
+La connexion par navigateur avec `multica login` ou `multica setup` (y compris avec `--remote`) crée un jeton pour un seul espace de travail. Si vous en avez plusieurs, ajoutez `--workspace-id <UUID>`. Si vous n’en avez aucun, créez-en un dans le navigateur. `--token` conserve les droits du jeton fourni.
+
 Si vous devez seulement vous reconnecter sans écraser le reste de la configuration, exécutez `multica login`.
 
 Sur une machine sans navigateur, comme une session SSH, un conteneur ou une VM cloud, ajoutez `--remote` (`multica setup` l'accepte aussi) :
@@ -526,7 +528,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | Consulter ou mettre à jour le profil de l'utilisateur actuel |
 | `auth`, `login`, `setup` | Se connecter, vérifier l'état de l'authentification et initialiser une connexion |
 | `config` | Consulter ou modifier la configuration locale du profil CLI actuel |
-| `github rate-limit` | Afficher le quota de l’application GitHub et les principaux appelants de l’API pour l’espace de travail actuel. Utilisez `--output json` dans les scripts. |
+| `github rate-limit` | Afficher les quotas REST et GraphQL de l’application GitHub et les principaux appelants de l’API pour l’espace de travail actuel. Utilisez `--output json` dans les scripts. |
 | `api` | Appeler tout point d'accès de l'API auquel vous avez déjà accès |
 | `update`, `version` | Mettre à jour le CLI ou afficher la version |
 
@@ -754,7 +756,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Vérifier l'état de l'authentification ; `logout` supprime seulement le jeton enregistré localement et ne le révoque pas côté serveur | |
 | `user` | `profile get/update` | Consulter ou mettre à jour le profil de l'utilisateur actuel | |
-| `login` | — | Se connecter via le navigateur et configurer automatiquement tous les espaces de travail | `--token` (demande la saisie de façon interactive dans le terminal lorsque l'option est passée sans valeur) ; `--remote` (se connecter en collant un code obtenu dans le navigateur d'un autre appareil) ; `--callback-host` (remplacer l'hôte de rappel du navigateur : `localhost` ou `127.0.0.1` par défaut, ou une adresse IPv4 RFC 1918 si un serveur auto-hébergé active `ALLOW_PRIVATE_CLI_CALLBACK=true` ; en SSH sur ce serveur doté d'une URL d'application en IP privée, l'IPv4 LAN du serveur est choisie automatiquement) |
+| `login` | — | Se connecter via le navigateur à un espace de travail | `--token` (demande la saisie de façon interactive dans le terminal lorsque l'option est passée sans valeur) ; `--remote` (se connecter en collant un code obtenu dans le navigateur d'un autre appareil) ; `--callback-host` (remplacer l'hôte de rappel du navigateur : `localhost` ou `127.0.0.1` par défaut, ou une adresse IPv4 RFC 1918 si un serveur auto-hébergé active `ALLOW_PRIVATE_CLI_CALLBACK=true` ; en SSH sur ce serveur doté d'une URL d'application en IP privée, l'IPv4 LAN du serveur est choisie automatiquement) |
 | `setup` | `cloud` (par défaut), `self-host` | Enregistrer l'adresse du serveur, finaliser la connexion et démarrer le daemon | `--remote`, `--callback-host` ; `self-host` : `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Télécharger un fichier ou joindre un fichier local à une réponse dans le chat | `download` : `-o` / `--output-dir` ; `upload` : `--task` |
 | `config` | `show`, `set <key> <value>` | Consulter ou modifier la configuration locale du profil actuel | Priorité : options de ligne de commande > variables d'environnement > `config.json` > valeurs par défaut intégrées ; définissez une chaîne vide pour effacer une valeur |

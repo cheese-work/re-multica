@@ -81,6 +81,7 @@
     "open_questions_other": "{{count}} 個提問待回答"
   },
   "detail": {
+    "open_security_settings": "開啟安全設定",
     "select_prompt": "選擇一條通知檢視詳情",
     "restore": "移回收件箱",
     "more_actions": "更多通知操作",
@@ -103,6 +104,7 @@
     "open_doc": "開啟文件"
   },
   "types": {
+    "account_security": "帳號安全",
     "read_volume_alert": "讀取量異常",
     "issue_assigned": "已分配",
     "issue_subscribed": "已訂閱",

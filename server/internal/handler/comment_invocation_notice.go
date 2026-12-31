@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -59,19 +60,27 @@ func (h *Handler) noteCommentInvocationDenied(ctx context.Context, issue db.Issu
 // noteTriggerFailure extends the existing runtime refusal comments. Notices
 // are best-effort and bypass the comment-trigger pipeline to avoid new runs.
 func (h *Handler) noteTriggerFailure(ctx context.Context, issue db.Issue, content string, parentID pgtype.UUID, logAttrs ...slog.Attr) {
+	_ = h.noteIssueNotice(ctx, issue, content, parentID, dbid.NewV7(), logAttrs...)
+}
+
+func (h *Handler) noteIssueNotice(ctx context.Context, issue db.Issue, content string, parentID, id pgtype.UUID, logAttrs ...slog.Attr) error {
 	params := db.CreateCommentParams{
-		ID: dbid.NewV7(), IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
+		ID: id, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
 		AuthorType: "system", AuthorID: pgtype.UUID{Valid: true},
 		// A notice is cut to the comment limit rather than lost.
 		Content: fieldlimit.TruncateCommentContent(content), Type: "system", ParentID: parentID,
 	}
 	created, err := h.createTriggerFailureComment(ctx, params)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "comment_pkey" {
+			return nil // This notice was already recorded.
+		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			logAttrs = append(logAttrs, slog.Any("error", err), slog.String("issue_id", uuidToString(issue.ID)))
 			slog.LogAttrs(ctx, slog.LevelWarn, "trigger failure notice: create system comment failed", logAttrs...)
 		}
-		return
+		return err
 	}
 	comment := created.Comment()
 	payload := map[string]any{
@@ -84,6 +93,7 @@ func (h *Handler) noteTriggerFailure(ctx context.Context, issue db.Issue, conten
 	}
 	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "system", "", payload)
+	return nil
 }
 
 func (h *Handler) createTriggerFailureComment(ctx context.Context, params db.CreateCommentParams) (db.CreateCommentRow, error) {

@@ -457,6 +457,10 @@ func isOnlyOpenPRForHead(ctx context.Context, c *Client, installationID int64, b
 
 // fetchReviewDecision adds the branch-policy verdict to the REST snapshot.
 func fetchReviewDecision(ctx context.Context, c *Client, installationID int64, owner, repo string, number int32, head string) *string {
+	if c.bucketPause(installationID, true, 1) > 0 {
+		c.countCaller(installationID, http.MethodPost, "/graphql", CallerStat{Shed: 1})
+		return nil
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"query": `query($repositoryOwner: String!, $repo: String!, $number: Int!) {
 			repository(owner: $repositoryOwner, name: $repo) {

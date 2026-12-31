@@ -59,6 +59,15 @@ func (h *Handler) DaemonRPCHandler(ctx context.Context, identity daemonws.Client
 		slog.Error("daemon rpc: account state check failed", "method", method, "error", err)
 		return http.StatusServiceUnavailable, nil, errors.New("failed to verify account access")
 	}
+	if p := identity.Pilot; p != nil {
+		if _, err := h.Queries.LockPilotAccess(ctx, *p); err != nil {
+			return http.StatusForbidden, nil, errors.New("pilot access denied")
+		}
+		ctx = middleware.WithPilot(ctx, p)
+		if method != "tasks.claim" && method != "tasks.check" {
+			return http.StatusNotFound, nil, errors.New("unknown pilot RPC")
+		}
+	}
 	switch method {
 	case "tasks.claim":
 		return h.rpcClaimTasks(ctx, identity, body)
@@ -167,6 +176,9 @@ func (h *Handler) rpcCheckTasks(ctx context.Context, identity daemonws.ClientIde
 	resp := protocol.TaskCheckResponse{Tasks: make([]protocol.TaskCheckResult, 0, len(rows))}
 	workspaceAllowed := map[string]bool{}
 	for _, row := range rows {
+		if !h.pilotAllowsTask(ctx, row.ID) {
+			continue
+		}
 		workspaceID := uuidToString(row.WorkspaceID)
 		allowed, checked := workspaceAllowed[workspaceID]
 		if !checked {

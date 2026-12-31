@@ -69,6 +69,8 @@ multica auth status
 multica daemon status
 ```
 
+使用 `multica login` 或 `multica setup` 透過瀏覽器登入時（包括使用 `--remote` 時），只會為一個工作區建立權杖。如果你加入了多個工作區，請加上 `--workspace-id <UUID>`。如果還沒有工作區，請先在瀏覽器中建立一個。`--token` 會保留所提供權杖的權限。
+
 如果只需要重新登入，不想覆蓋其他配置，執行 `multica login`。
 
 在沒有瀏覽器的機器上（例如 SSH 工作階段、容器或雲端主機），加上 `--remote`（`multica setup` 同樣支援）：
@@ -525,7 +527,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | 檢視或更新當前使用者資料 |
 | `auth`、`login`、`setup` | 登入、檢視認證狀態和初始化連線 |
 | `config` | 檢視或修改當前 CLI profile 的本地配置 |
-| `github rate-limit` | 顯示目前工作區的 GitHub App 配額和主要 API 呼叫者。指令碼可使用 `--output json`。 |
+| `github rate-limit` | 顯示目前工作區的 GitHub App 的 REST 與 GraphQL 配額和主要 API 呼叫者。指令碼可使用 `--output json`。 |
 | `api` | 呼叫你已有權限存取的任何 API 端點 |
 | `update`、`version` | 更新 CLI 或檢視版本 |
 
@@ -745,7 +747,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 檢視認證狀態；`logout` 只刪除本地儲存的令牌，不弔銷服務端令牌 | |
 | `user` | `profile get/update` | 檢視或更新當前使用者資料 | |
-| `login` | — | 瀏覽器登入並自動配置全部工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入）；`--callback-host`（指定瀏覽器回呼主機：預設僅 `localhost` 或 `127.0.0.1`，自託管服務端啟用 `ALLOW_PRIVATE_CLI_CALLBACK=true` 時允許 RFC 1918 區域網 IPv4；透過 SSH 登入到使用私網 IP 的該自託管伺服器本機時會自動使用伺服器區域網 IPv4） |
+| `login` | — | 透過瀏覽器登入一個工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入）；`--callback-host`（指定瀏覽器回呼主機：預設僅 `localhost` 或 `127.0.0.1`，自託管服務端啟用 `ALLOW_PRIVATE_CLI_CALLBACK=true` 時允許 RFC 1918 區域網 IPv4；透過 SSH 登入到使用私網 IP 的該自託管伺服器本機時會自動使用伺服器區域網 IPv4） |
 | `setup` | `cloud`（預設）、`self-host` | 儲存服務地址、完成登入並啟動守護程序 | `--remote`、`--callback-host`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下載附件或在對話回覆中附加本機檔案 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 檢視或修改當前 profile 的本地配置 | 優先順序：命令列 flag > 環境變數 > `config.json` > 內建預設；設為空串可清除 |

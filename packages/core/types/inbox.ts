@@ -43,6 +43,7 @@ export type InboxItemType =
   | "app_tool_calls_quota_exceeded"
   | "managed_github_revocation_failed"
   | "agent_cache_alarm"
+  | "account_security"
   | "read_volume_alert"
   // An upload was refused at the storage limit; sent to owners and admins.
   | "storage_quota_exceeded"

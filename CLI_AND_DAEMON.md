@@ -96,7 +96,7 @@ multica daemon start
 # 3. Done — agents in your watched workspaces can now execute tasks on your machine
 ```
 
-`multica login` automatically discovers all workspaces you belong to and adds them to the daemon watch list.
+Browser sign-in with `multica login` or `multica setup` (including `--remote`) creates a token for one workspace. If you belong to several, add `--workspace-id <UUID>`. If you have none, create one in the browser first. `--token` keeps the access of the supplied token.
 
 ## Authentication
 
@@ -106,7 +106,7 @@ multica daemon start
 multica login
 ```
 
-For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication, creates a 90-day personal access token, and discovers your workspaces.
+For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication and creates a 90-day personal access token for your selected workspace.
 
 To override the callback host that the browser redirects back to, pass `--callback-host <host>` (also supported by `multica setup`): `localhost` or `127.0.0.1` by default, or an RFC 1918 LAN IPv4 address when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`. Over SSH on a self-hosted server machine whose app URL is a private LAN IPv4 and where `ALLOW_PRIVATE_CLI_CALLBACK=true` is enabled, `multica login` automatically calls back on the server's LAN IPv4 without needing `--callback-host`, an SSH tunnel, or `--remote`.
 

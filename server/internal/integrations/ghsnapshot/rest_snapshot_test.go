@@ -169,14 +169,14 @@ func TestFetchPRSnapshotReviewDecisionForMatchingHead(t *testing.T) {
 			if remaining := client.rates[1].remaining; remaining != 900 {
 				t.Errorf("core quota remaining = %d, want 900", remaining)
 			}
-			wantRESTCalls := map[string]int64{"GET pulls": 2, "GET check-runs": 1, "GET commits": 1}
-			for class, want := range wantRESTCalls {
+			wantCalls := map[string]int64{"GET pulls": 2, "GET check-runs": 1, "GET commits": 1, "POST graphql": 1}
+			for class, want := range wantCalls {
 				if row := client.callers[1][class]; row.Network != want {
 					t.Errorf("caller %s = %+v, want %d network exchanges", class, row, want)
 				}
 			}
-			if len(client.callers[1]) != len(wantRESTCalls) {
-				t.Errorf("REST caller counters = %+v, want %v", client.callers[1], wantRESTCalls)
+			if len(client.callers[1]) != len(wantCalls) {
+				t.Errorf("caller counters = %+v, want %v", client.callers[1], wantCalls)
 			}
 			if head == "sha1" {
 				if got.ReviewDecision == nil || *got.ReviewDecision != "CHANGES_REQUESTED" {

@@ -84,6 +84,7 @@
     "open_questions_other": "{{count}} unanswered questions"
   },
   "detail": {
+    "open_security_settings": "Open security settings",
     "select_prompt": "Select a notification to view details",
     "restore": "Move back to Inbox",
     "more_actions": "More notification actions",
@@ -106,6 +107,7 @@
     "open_doc": "Open doc"
   },
   "types": {
+    "account_security": "Account security",
     "read_volume_alert": "Anomalous read volume",
     "issue_assigned": "Assigned",
     "issue_subscribed": "Subscribed",

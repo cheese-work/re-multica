@@ -694,6 +694,7 @@ type ProviderHoldReport struct {
 
 // SandboxReport is an observation of a runtime's launcher configuration.
 type SandboxReport struct {
+	ClaimBlocked    bool   `json:"claim_blocked,omitempty"`
 	State           string `json:"state"`
 	ObservedAtMS    int64  `json:"observed_at_ms"`
 	HostMaintenance bool   `json:"host_maintenance,omitempty"`

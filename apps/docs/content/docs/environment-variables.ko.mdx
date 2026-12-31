@@ -97,12 +97,14 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 
 ## 이메일과 로그인
 
+`MULTICA_SUPPORT_EMAIL`에 공개용 지원 이메일 주소를 설정하면 이메일과 계정 설정에 표시됩니다. 비워 두면 워크스페이스 소유자에게 문의하라는 안내가 표시됩니다.
+
 ### Resend
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `RESEND_API_KEY` | 비어 있음 | 설정하면 Resend 활성화 |
-| `RESEND_FROM_EMAIL` | `noreply@multica.ai` | 발신 주소. 인증된 도메인에 속해야 함 |
+| `RESEND_FROM_EMAIL` | — | 발신 주소. 인증된 도메인에 속해야 함 |
 
 ### SMTP
 

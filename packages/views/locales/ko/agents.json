@@ -1192,6 +1192,7 @@
     "unrecorded_other": "사용 기록 없음 {{count}}개"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}}에 빈 슬롯이 없어 실행을 {{to}}(으)로 옮겼습니다.",
     "link": "타임라인 보기",
     "open_issue": "{{issue}} 열기",
     "this_run": "이 실행",
