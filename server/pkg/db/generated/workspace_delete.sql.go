@@ -255,6 +255,9 @@ func (q *Queries) DeleteWorkspaceChatMessages(ctx context.Context, workspaceID p
 }
 
 const deleteWorkspaceComments = `-- name: DeleteWorkspaceComments :exec
+WITH deleted_verifications AS (
+    DELETE FROM comment_code_verification WHERE comment_id IN (SELECT id FROM comment WHERE workspace_id = $1)
+)
 DELETE FROM comment WHERE comment.workspace_id = $1
 `
 
