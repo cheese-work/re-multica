@@ -1226,6 +1226,13 @@
     "keep": "実行を続ける",
     "confirm": "実行を停止"
   },
+  "cancel_with_runs": {
+    "title": "実行中のままタスクをキャンセルしますか？",
+    "description_other": "実行中または待機中の処理が {{count}} 件あります。どうしますか？",
+    "go_back": "戻る",
+    "keep": "実行を続ける",
+    "stop_other": "{{count}} 件の実行を停止"
+  },
   "batch": {
     "delete_restricted": "自分または所有するエージェントが作成したタスクを削除できます。ワークスペースの owner と admin はすべてのタスクを削除できます。",
     "selected": "{{count}} 件選択中",

@@ -56,10 +56,14 @@ func (q *Queries) AppendApprovedWorkspaceRepo(ctx context.Context, arg AppendApp
 }
 
 const applyApprovedWorkspaceSettings = `-- name: ApplyApprovedWorkspaceSettings :one
+WITH policy_lock AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock(hashtextextended($3::uuid::text || ':provider_limits', 0))
+)
 UPDATE workspace
 SET context = COALESCE($1::text, context),
     settings = COALESCE($2::jsonb, settings),
     updated_at = clock_timestamp()
+FROM policy_lock
 WHERE id = $3
 RETURNING workspace.id, workspace.name, workspace.slug, workspace.description, workspace.settings, workspace.created_at, workspace.updated_at, workspace.context, workspace.repos, workspace.issue_prefix, workspace.issue_counter, workspace.avatar_url, workspace.attribution_fail_closed, workspace.deletion_pending_at, workspace.stopped, workspace.stop_revision,
     (($1::text IS NULL OR context IS NOT DISTINCT FROM $1::text)
@@ -716,7 +720,8 @@ UPDATE workspace SET
     name = COALESCE($2, name),
     description = COALESCE($3, description),
     context = COALESCE($4, context),
-    settings = CASE WHEN settings->'github_read_grants' IS NULL
+    -- Only ApplyApprovedWorkspaceSettings can replace human limits.
+    settings = (CASE WHEN settings->'github_read_grants' IS NULL
                          AND $5::bool IS NULL
                          AND $6::bool IS NULL
                          AND $7::jsonb IS NULL
@@ -738,7 +743,8 @@ UPDATE workspace SET
                                           THEN COALESCE($8::jsonb, settings)
                                           ELSE settings END) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
                     || $7::jsonb) END
-    END,
+    END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
+        THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
     repos = COALESCE($9, repos),
     issue_prefix = COALESCE($10, issue_prefix),
     avatar_url = COALESCE($11, avatar_url),

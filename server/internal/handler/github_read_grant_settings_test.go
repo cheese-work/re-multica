@@ -12,7 +12,7 @@ import (
 func TestGitHubReadGrantGenericSettings(t *testing.T) {
 	wsID := dbfx.Workspace(t, "Protected GitHub read grant", "test-protected-github-grant")
 	dbfx.Member(t, wsID, testUserID, "owner")
-	dbfx.Exec(t, `UPDATE workspace SET settings = '{"github_read_grants":{"revision":1,"enabled":true}}' WHERE id=$1`, wsID)
+	dbfx.Exec(t, `UPDATE workspace SET settings = '{"provider_limits":{"enabled":true},"github_read_grants":{"revision":1,"enabled":true}}' WHERE id=$1`, wsID)
 
 	patch := func(body map[string]any) int {
 		r := withURLParam(newRequest(http.MethodPatch, "/api/workspaces/"+wsID, body), "id", wsID)
@@ -39,9 +39,12 @@ func TestGitHubReadGrantGenericSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var settings map[string]json.RawMessage
+	var limits, grant struct{ Enabled bool }
 	if err := json.Unmarshal(ws.Settings, &settings); err != nil ||
-		len(settings["github_read_grants"]) == 0 || string(settings["github_pr_sidebar_enabled"]) != "false" {
-		t.Fatal("generic settings update must preserve the grant alongside the other edit")
+		json.Unmarshal(settings["github_read_grants"], &grant) != nil || !grant.Enabled ||
+		json.Unmarshal(settings["provider_limits"], &limits) != nil || !limits.Enabled ||
+		string(settings["github_pr_sidebar_enabled"]) != "false" {
+		t.Fatal("generic settings update must preserve the grant and provider limits alongside the other edit")
 	}
 	var gate struct {
 		Enabled            bool     `json:"enabled"`
