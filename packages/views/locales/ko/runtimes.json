@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "호스트 메트릭",
+    "history": "호스트 기록",
+    "no_sample": "호스트 측정값 없음",
+    "empty": "이 기간에 측정값이 없습니다",
+    "loading": "측정값을 불러오는 중...",
+    "usage": "{{name}} 사용량",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "오프라인",
+    "stale": "오래된 데이터",
+    "live": "실시간",
+    "not_measured": "측정 안 됨"
+  },
   "claim_pause": {
     "since": "{{since}}부터",
     "since_unknown": "시작 시각이 보고되지 않음",

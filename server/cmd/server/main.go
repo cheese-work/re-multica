@@ -1007,6 +1007,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.SearchIndexChangePruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register search index change prune job", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.RuntimeHostSamplePruneJob(pool)); err != nil {
+		slog.Warn("scheduler: failed to register runtime host sample prune job", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.MCPCallLogPruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register mcp call log prune job", "error", err)
 	}

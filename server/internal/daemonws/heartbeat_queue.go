@@ -104,7 +104,19 @@ func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload
 	// The runtime may have been invalidated (deleted, membership revoked)
 	// while this beat waited in the queue; refreshing its liveness now would
 	// keep a runtime alive that the server already let go.
-	if !c.allowsRuntime(payload.RuntimeID) {
+	c.runtimeMu.RLock()
+	_, allowed := c.runtimes[payload.RuntimeID]
+	identity := c.identity
+	if allowed && len(payload.Resources) > 0 {
+		// Resource samples apply to the daemon, but only active runtimes
+		// may receive them. The upgrade's lease map retains removed entries.
+		identity.RuntimeIDs = make([]string, 0, len(c.runtimes))
+		for id := range c.runtimes {
+			identity.RuntimeIDs = append(identity.RuntimeIDs, id)
+		}
+	}
+	c.runtimeMu.RUnlock()
+	if !allowed {
 		return
 	}
 	handler := c.hub.heartbeatHandler()
@@ -118,7 +130,7 @@ func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload
 	// cannot be safely un-run if the client cancels mid-script — the same
 	// invariant that keeps the HTTP heartbeat from putting a per-call timeout
 	// on PopPending. The natural bound is Redis's own server-side limits.
-	ack, err := handler(context.Background(), c.identity, payload.RuntimeID, payload)
+	ack, err := handler(context.Background(), identity, payload.RuntimeID, payload)
 	if err != nil {
 		slog.Warn("daemon websocket heartbeat handler failed",
 			"error", err,

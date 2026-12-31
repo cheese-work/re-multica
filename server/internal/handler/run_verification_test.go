@@ -1014,8 +1014,8 @@ func TestAgentSettingsOnAProtectedMachineNeedAVerification(t *testing.T) {
 
 func TestRuntimeProfilesAndMcpServersOnAProtectedMachine(t *testing.T) {
 	m := newProtectedMachine(t)
-	dbfx.Exec(t, `UPDATE member SET role = 'admin' WHERE user_id = $1 AND workspace_id = $2`, m.owner, testWorkspaceID)
-	call := func(h http.HandlerFunc, method string, body any, secret string, params ...string) *testutil.Response {
+	dbfx.Exec(t, `UPDATE member SET role = 'owner' WHERE user_id = $1 AND workspace_id = $2`, m.owner, testWorkspaceID)
+	call := func(t *testing.T, h http.HandlerFunc, method string, body any, secret string, params ...string) *testutil.Response {
 		req := inSession(newRequestAs(m.owner, method, "/", body), m.owner)
 		return testutil.Call(t, h, withURLParams(withProof(t, req, m.owner, secret), append([]string{"id", testWorkspaceID}, params...)...))
 	}
@@ -1024,17 +1024,17 @@ func TestRuntimeProfilesAndMcpServersOnAProtectedMachine(t *testing.T) {
 		// Asks every time, inside the window too.
 		m.verify(t, m.owner, m.secret)
 		body := map[string]any{"display_name": "wrapped " + uuid.NewString()[:8], "protocol_family": "codex", "command_name": "codex-wrapped", "daemon_id": m.daemonID}
-		wantCode(t, call(testHandler.CreateRuntimeProfile, http.MethodPost, body, ""), http.StatusForbidden, secondFactorRequiredCode)
+		wantCode(t, call(t, testHandler.CreateRuntimeProfile, http.MethodPost, body, ""), http.StatusForbidden, secondFactorRequiredCode)
 		var profile struct {
 			ID string `json:"id"`
 		}
-		call(testHandler.CreateRuntimeProfile, http.MethodPost, body, m.secret).Want(http.StatusCreated).JSON(&profile)
+		call(t, testHandler.CreateRuntimeProfile, http.MethodPost, body, m.secret).Want(http.StatusCreated).JSON(&profile)
 		dbfx.Cleanup(t, `DELETE FROM runtime_profile WHERE id = $1`, profile.ID)
-		call(testHandler.UpdateRuntimeProfile, http.MethodPatch, map[string]any{"description": "note", "command_name": "codex-wrapped"}, "", "profileId", profile.ID).
+		call(t, testHandler.UpdateRuntimeProfile, http.MethodPatch, map[string]any{"description": "note", "command_name": "codex-wrapped"}, "", "profileId", profile.ID).
 			Want(http.StatusOK)
-		wantCode(t, call(testHandler.UpdateRuntimeProfile, http.MethodPatch, map[string]any{"command_name": "other"}, "", "profileId", profile.ID),
+		wantCode(t, call(t, testHandler.UpdateRuntimeProfile, http.MethodPatch, map[string]any{"command_name": "other"}, "", "profileId", profile.ID),
 			http.StatusForbidden, secondFactorRequiredCode)
-		wantCode(t, call(testHandler.DeleteRuntimeProfile, http.MethodDelete, nil, "", "profileId", profile.ID),
+		wantCode(t, call(t, testHandler.DeleteRuntimeProfile, http.MethodDelete, nil, "", "profileId", profile.ID),
 			http.StatusForbidden, secondFactorRequiredCode)
 	})
 
@@ -1043,11 +1043,11 @@ func TestRuntimeProfilesAndMcpServersOnAProtectedMachine(t *testing.T) {
 		var created struct {
 			ID string `json:"id"`
 		}
-		call(testHandler.CreateWorkspaceMcpServer, http.MethodPost, server, "").Want(http.StatusCreated).JSON(&created)
+		call(t, testHandler.CreateWorkspaceMcpServer, http.MethodPost, server, "").Want(http.StatusCreated).JSON(&created)
 		dbfx.Cleanup(t, `DELETE FROM workspace_mcp_server WHERE id = $1`, created.ID)
 		dbfx.Cleanup(t, `DELETE FROM agent_mcp_server WHERE server_id = $1`, created.ID)
 		// Nobody on the machine uses it yet.
-		call(testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID).Want(http.StatusOK)
+		call(t, testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID).Want(http.StatusOK)
 
 		add := func(secret string) *testutil.Response {
 			req := inSession(newRequestAs(m.owner, http.MethodPost, "/", map[string]any{"server_id": created.ID}), m.owner)
@@ -1057,9 +1057,9 @@ func TestRuntimeProfilesAndMcpServersOnAProtectedMachine(t *testing.T) {
 		endWindow()
 		wantCode(t, add(""), http.StatusForbidden, secondFactorRequiredCode)
 		add(m.secret).WantOneOf(http.StatusOK, http.StatusCreated)
-		call(testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID).Want(http.StatusOK)
+		call(t, testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID).Want(http.StatusOK)
 		endWindow()
-		wantCode(t, call(testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID),
+		wantCode(t, call(t, testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID),
 			http.StatusForbidden, secondFactorRequiredCode)
 		toggle := func(enabled bool) *testutil.Response {
 			req := inSession(newRequestAs(m.owner, http.MethodPatch, "/", map[string]any{"enabled": enabled}), m.owner)

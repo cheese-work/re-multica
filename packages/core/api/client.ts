@@ -4271,6 +4271,18 @@ export class ApiClient {
     );
   }
 
+  async getRuntimeHostMetrics(machine?: string, range?: string) {
+    const endpoint = "/api/runtimes/host-metrics";
+    const query = machine && range ? "?" + new URLSearchParams({ machine, range }) : "";
+    const raw = await this.fetch<unknown>(endpoint + query);
+    const schema = z.array(z.object({
+      machine: z.string(),
+      at: z.iso.datetime({ offset: true }),
+      gauges: z.record(z.string(), z.number()),
+    }));
+    return parseWithFallback<z.infer<typeof schema>>(raw, schema, [], { endpoint });
+  }
+
   async getRuntimeUsage(
     runtimeId: string,
     params?: { days?: number; tz?: string },

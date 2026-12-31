@@ -5,8 +5,6 @@ import (
 	"html"
 	"strings"
 	"time"
-
-	"github.com/multica-ai/multica/server/internal/publiclinks"
 )
 
 // ChannelAccountLinkedEmail is the input of SendChannelAccountLinkedEmail.
@@ -44,7 +42,7 @@ type channelAccountEmailCopy struct {
 	time       string
 	button     string
 	notYou     string
-	notYouDo   string // %s: support email
+	notYouDo   string
 	footer     string // %s: email
 	timeLayout string
 	// platforms overrides channelPlatformNames where the language has its own
@@ -71,7 +69,7 @@ var channelAccountEmailEn = channelAccountEmailCopy{
 	time:       "Linked at",
 	button:     "View linked chat accounts",
 	notYou:     "Wasn't you?",
-	notYouDo:   "Unlink the account in Settings under Profile, then contact <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>.",
+	notYouDo:   "Unlink the account in Settings under Profile.",
 	footer:     "You received this email because a chat account was linked to %s.",
 	timeLayout: "January 2, 2006 at 15:04 UTC",
 }
@@ -87,7 +85,7 @@ var channelAccountEmailZhHans = channelAccountEmailCopy{
 	time:       "绑定时间",
 	button:     "查看已绑定的聊天账号",
 	notYou:     "不是你本人操作？",
-	notYouDo:   "请在「设置 → 个人资料」中解除绑定，并联系 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	notYouDo:   "请在「设置 → 个人资料」中解除绑定。",
 	footer:     "你收到这封邮件，是因为有聊天账号绑定到了 %s。",
 	timeLayout: "2006年1月2日 15:04 (UTC)",
 	platforms: map[string]string{
@@ -107,7 +105,7 @@ var channelAccountEmailZhHant = channelAccountEmailCopy{
 	time:       "綁定時間",
 	button:     "查看已綁定的聊天帳號",
 	notYou:     "不是你本人操作？",
-	notYouDo:   "請在「設定 → 個人資料」中解除綁定，並聯絡 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	notYouDo:   "請在「設定 → 個人資料」中解除綁定。",
 	footer:     "你收到這封郵件，是因為有聊天帳號綁定到了 %s。",
 	timeLayout: "2006年1月2日 15:04 (UTC)",
 	platforms: map[string]string{
@@ -169,7 +167,7 @@ func buildChannelAccountLinkedEmail(msg ChannelAccountLinkedEmail) (subject, bod
 		fmt.Fprintf(&b, `<tr><td style="padding:0 0 24px 0;"><a href="%s" style="display:inline-block;padding:10px 18px;border-radius:8px;background:%s;color:#ffffff;font-size:14px;line-height:20px;font-weight:600;text-decoration:none;">%s</a></td></tr>`,
 			html.EscapeString(msg.SettingsURL), emailText, html.EscapeString(c.button))
 	}
-	writeTwoFactorNotYou(&b, c.notYou, fmt.Sprintf(c.notYouDo, publiclinks.SupportEmail()))
+	writeTwoFactorNotYou(&b, c.notYou, html.EscapeString(c.notYouDo))
 
 	footer := html.EscapeString(fmt.Sprintf(c.footer, msg.To))
 	return fmt.Sprintf(c.subject, platform), accountEmailLayout(c.lang, title, b.String(), footer)

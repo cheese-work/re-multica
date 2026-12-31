@@ -478,7 +478,11 @@ func (s *TaskService) retryRuntimeOverlay(ctx context.Context, parent db.AgentTa
 // without the apps its originator connected. Callers fail the enqueue (the
 // error is retryable, see agentsecret.Retryable).
 func (s *TaskService) buildRuntimeMCPOverlay(ctx context.Context, originatorUserID pgtype.UUID, agent db.Agent) (runtimeMCPOverlayData, error) {
-	return s.buildRuntimeMCPOverlayWithQueries(ctx, nil, originatorUserID, agent)
+	var qtx *db.Queries
+	if s != nil && s.Queries != nil && s.Queries.InTransaction() {
+		qtx = s.Queries
+	}
+	return s.buildRuntimeMCPOverlayWithQueries(ctx, qtx, originatorUserID, agent)
 }
 
 func (s *TaskService) buildRuntimeMCPOverlayWithQueries(ctx context.Context, qtx *db.Queries, originatorUserID pgtype.UUID, agent db.Agent) (runtimeMCPOverlayData, error) {

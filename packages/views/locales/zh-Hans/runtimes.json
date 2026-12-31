@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "主机指标",
+    "history": "主机历史",
+    "no_sample": "暂无主机采样",
+    "empty": "此时间范围内没有采样",
+    "loading": "正在加载采样...",
+    "usage": "{{name}} 使用率",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "离线",
+    "stale": "数据已过期",
+    "live": "实时",
+    "not_measured": "未测量"
+  },
   "claim_pause": {
     "since": "自 {{since}} 起",
     "since_unknown": "未报告开始时间",

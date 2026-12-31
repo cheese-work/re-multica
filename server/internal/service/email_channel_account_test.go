@@ -7,6 +7,8 @@ import (
 )
 
 func TestChannelAccountLinkedEmail(t *testing.T) {
+	const support = "help@example.test"
+	t.Setenv("MULTICA_SUPPORT_EMAIL", support)
 	msg := ChannelAccountLinkedEmail{
 		To: "alex@example.com", Platform: "feishu", AccountID: "ou_1", AccountName: "<b>Ada</b>",
 		WorkspaceName: "Acme & Co", At: time.Date(2026, time.March, 4, 9, 30, 0, 0, time.UTC),
@@ -26,7 +28,7 @@ func TestChannelAccountLinkedEmail(t *testing.T) {
 		if subject != tc.subject {
 			t.Errorf("%q: subject = %q, want %q", tc.language, subject, tc.subject)
 		}
-		for _, want := range append(tc.want, "&lt;b&gt;Ada&lt;/b&gt; (ou_1)", "Acme &amp; Co", "support@multica.ai",
+		for _, want := range append(tc.want, "&lt;b&gt;Ada&lt;/b&gt; (ou_1)", "Acme &amp; Co", support,
 			`href="https://app.example.com/acme/settings?tab=profile&amp;section=linked-chat-accounts"`) {
 			if !strings.Contains(body, want) {
 				t.Errorf("%q: body is missing %q", tc.language, want)
@@ -39,8 +41,12 @@ func TestChannelAccountLinkedEmail(t *testing.T) {
 }
 
 func TestChannelAccountLinkedEmailLeavesOutWhatIsUnknown(t *testing.T) {
+	t.Setenv("MULTICA_SUPPORT_EMAIL", "")
 	_, body := buildChannelAccountLinkedEmail(ChannelAccountLinkedEmail{To: "alex@example.com", Platform: "wecom", AccountID: "T-1"})
 	if !strings.Contains(body, ">T-1<") || strings.Contains(body, "href=\"\"") {
 		t.Fatal("an account without a name or a settings link must show its id and no empty link")
+	}
+	if strings.Contains(body, `href="mailto:"`) || !strings.Contains(body, "the owner of your workspace") {
+		t.Fatal("an unset support contact must direct readers to the workspace owner")
 	}
 }
