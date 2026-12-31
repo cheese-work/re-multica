@@ -73,18 +73,27 @@ UPDATE workspace SET
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
     -- Only ApplyApprovedWorkspaceSettings can replace human limits.
-    settings = (CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+    settings = (CASE WHEN settings->'github_read_grants' IS NULL
+                         AND sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
                          AND sqlc.narg('runtime_capacity_spill_enabled')::bool IS NULL
                          AND sqlc.narg('transition_evidence_gate')::jsonb IS NULL
         THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
-        ELSE COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb)
+        ELSE COALESCE(CASE WHEN settings->'github_read_grants' IS NULL
+                            OR jsonb_typeof(sqlc.narg('settings')::jsonb) = 'object'
+                            THEN sqlc.narg('settings')::jsonb END, settings, '{}'::jsonb)
+            -- Preserve the policy on the row even when settings are replaced concurrently.
+            || CASE WHEN settings->'github_read_grants' IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('github_read_grants', settings->'github_read_grants') END
             || CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_observe', sqlc.narg('runtime_capacity_spill_observe')::bool) END
             || CASE WHEN sqlc.narg('runtime_capacity_spill_enabled')::bool IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('runtime_capacity_spill_enabled', sqlc.narg('runtime_capacity_spill_enabled')::bool) END
             || CASE WHEN sqlc.narg('transition_evidence_gate')::jsonb IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('transition_evidence_gate',
-                    COALESCE(NULLIF(COALESCE(sqlc.narg('settings')::jsonb, settings) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
+                    COALESCE(NULLIF((CASE WHEN settings->'github_read_grants' IS NULL
+                                          OR jsonb_typeof(sqlc.narg('settings')::jsonb) = 'object'
+                                          THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
+                                          ELSE settings END) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
                     || sqlc.narg('transition_evidence_gate')::jsonb) END
     END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
         THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
@@ -94,6 +103,15 @@ UPDATE workspace SET
     updated_at = now()
 WHERE id = $1
 RETURNING *;
+
+-- name: UpdateWorkspaceGitHubReadGrants :one
+UPDATE workspace AS w SET
+    settings = jsonb_set(CASE WHEN jsonb_typeof(w.settings) = 'object' THEN w.settings ELSE '{}'::jsonb END,
+                         '{github_read_grants}', @policy::jsonb),
+    updated_at = now()
+WHERE w.id = @workspace_id
+  AND COALESCE(w.settings->'github_read_grants'->'revision', '0'::jsonb) = to_jsonb(@base_revision::bigint)
+RETURNING settings;
 
 -- name: IncrementIssueCounter :one
 UPDATE workspace SET issue_counter = issue_counter + 1
