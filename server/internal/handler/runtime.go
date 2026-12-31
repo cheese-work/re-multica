@@ -66,14 +66,15 @@ type AgentRuntimeResponse struct {
 
 // DaemonSlots is a daemon's machine-wide task limit and current use.
 type DaemonSlots struct {
-	ClaimPauseReported bool                `json:"claim_pause_reported,omitempty"`
-	PausedSince        *time.Time          `json:"claims_paused_since,omitempty"`
-	Reason             protocol.ClaimPause `json:"claims_paused_reason,omitempty"`
-	PausedSeconds      int64               `json:"claims_paused_seconds,omitempty"`
+	Reason        protocol.ClaimPause `json:"claims_paused_reason,omitempty"`
+	PausedSeconds int64               `json:"claims_paused_seconds,omitempty"`
 
 	Max        int   `json:"max"`
 	Active     int64 `json:"active"`
 	PendingMax int   `json:"pending_max,omitempty"`
+
+	ClaimPauseReported bool       `json:"claim_pause_reported,omitempty"`
+	PausedSince        *time.Time `json:"claims_paused_since,omitempty"`
 }
 
 // daemonSlots reads the slots last reported under a machine key; nil when

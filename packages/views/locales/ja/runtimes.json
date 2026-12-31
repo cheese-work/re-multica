@@ -1,6 +1,5 @@
 {
   "claim_pause": {
-    "status": "{{name}} · {{reason}}",
     "since": "{{since}}から",
     "since_unknown": "開始時刻の報告なし",
     "waiting": "待機中 · {{reason}}",

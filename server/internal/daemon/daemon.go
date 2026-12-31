@@ -921,10 +921,11 @@ type Daemon struct {
 	// diskSpaceProbe reports free and total bytes of the volume holding a path;
 	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
 	// for lack of disk space, nil while it is not.
-	diskSpaceProbe  func(path string) (free, total int64, err error)
-	claimPressure   atomic.Pointer[claimPressure]
+	diskSpaceProbe func(path string) (free, total int64, err error)
+	claimPressure  atomic.Pointer[claimPressure]
+	diskClaimPause atomic.Pointer[string]
+
 	claimUpdateHold atomic.Pointer[claimPressure]
-	diskClaimPause  atomic.Pointer[string]
 
 	// Memory claim gate, see memory_gate.go.
 	memoryProbe func() (available, total int64, ok bool)

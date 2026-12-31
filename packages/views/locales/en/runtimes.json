@@ -1,6 +1,5 @@
 {
   "claim_pause": {
-    "status": "{{name}} · {{reason}}",
     "since": "Since {{since}}",
     "since_unknown": "Start time not reported",
     "waiting": "Waiting · {{reason}}",

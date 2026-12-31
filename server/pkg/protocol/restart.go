@@ -11,9 +11,8 @@ const (
 // RestartInstance is advertised only by standalone CLI processes. ID is
 // generated once per boot and stays the same across network reconnects.
 type RestartInstance struct {
-	ClaimPauseReported bool       `json:"claim_pause_reported,omitempty"`
-	Reason             ClaimPause `json:"claims_paused_reason,omitempty"`
-	PausedSeconds      int64      `json:"claims_paused_seconds,omitempty"`
+	Reason        ClaimPause `json:"claims_paused_reason,omitempty"`
+	PausedSeconds int64      `json:"claims_paused_seconds,omitempty"`
 
 	ID          string `json:"id"`
 	Profile     string `json:"profile"`
@@ -22,6 +21,8 @@ type RestartInstance struct {
 	// MaxTasks is the daemon's live task slot limit; zero from a daemon that
 	// cannot change it without a restart.
 	MaxTasks int `json:"max_concurrent_tasks,omitempty"`
+	// Distinguishes a modern daemon that reports no hold from a legacy heartbeat.
+	ClaimPauseReported bool `json:"claim_pause_reported,omitempty"`
 }
 
 // MaxDaemonConcurrentTasks bounds a daemon's live task slot limit.

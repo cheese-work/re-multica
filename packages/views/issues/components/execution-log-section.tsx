@@ -6,7 +6,7 @@ import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
-import { useWorkspaceId } from "@multica/core/hooks";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -285,13 +285,6 @@ export function ActiveTaskRow({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const tone = STATUS_TONE[task.status];
   const label = useStatusLabel(task.status);
-  const wsId = useWorkspaceId();
-  const { t: claimText } = useT("runtimes");
-  const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
-  const reason = queuedClaimReason(task, runtimes?.find((runtime) => runtime.id === task.runtime_id));
-  const visibleLabel = reason
-    ? claimText(($) => $.claim_pause.waiting, { reason: claimText(($) => $.claim_pause.reason[reason]) })
-    : label;
   const trigger = useTriggerText(task);
 
   // Running rows show a live-ticking elapsed timer (the ticking digits carry
@@ -361,7 +354,7 @@ export function ActiveTaskRow({
           <TaskCommentCoverage task={task} />
         </>
       )}
-      <RowStatus title={visibleLabel}>
+      <RowStatus title={label}>
         {task.status === "running" ? (
           <>
             <span className="text-info tabular-nums">{elapsed}</span>
@@ -369,7 +362,7 @@ export function ActiveTaskRow({
           </>
         ) : (
           <span className={`${tone} min-w-0 truncate`} title={task.provider_wait_reason}>
-            {visibleLabel}
+            {task.status === "queued" ? <QueuedTaskLabel task={task} label={label} /> : label}
             {task.status === "queued" && task.provider_wait_reason && ` · ${task.provider_wait_reason}`}
           </span>
         )}
@@ -420,6 +413,14 @@ export function ActiveTaskRow({
       />
     </RowShell>
   );
+}
+
+function QueuedTaskLabel({ task, label }: { task: AgentTask; label: string }) {
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const { t } = useT("runtimes");
+  const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
+  const reason = queuedClaimReason(task, runtimes?.find((runtime) => runtime.id === task.runtime_id));
+  return reason ? t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason]) }) : label;
 }
 
 // ─── Queued group ──────────────────────────────────────────────────────────

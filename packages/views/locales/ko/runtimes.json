@@ -1,6 +1,5 @@
 {
   "claim_pause": {
-    "status": "{{name}} · {{reason}}",
     "since": "{{since}}부터",
     "since_unknown": "시작 시각이 보고되지 않음",
     "waiting": "대기 중 · {{reason}}",

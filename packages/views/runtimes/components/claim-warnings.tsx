@@ -53,7 +53,7 @@ export function MachineClaimWarnings({ machine, workload }: {
         return (
           <div key={key}>
             <p className={status.reason === "unknown" ? "text-muted-foreground" : "text-warning"}>
-              {name ? t(($) => $.claim_pause.status, { name, reason }) : reason}
+              {name ? `${name} · ${reason}` : reason}
             </p>
             <p className="text-muted-foreground">
               {since ? t(($) => $.claim_pause.since, { since })

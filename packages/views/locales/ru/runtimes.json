@@ -1,6 +1,5 @@
 {
   "claim_pause": {
-    "status": "{{name}} · {{reason}}",
     "since": "С {{since}}",
     "since_unknown": "Время начала не сообщено",
     "waiting": "Ожидание · {{reason}}",

@@ -55,12 +55,12 @@ func newRestartBeat(key string, instance *protocol.RestartInstance) restartBeat 
 }
 
 type restartSnapshot struct {
-	observedAt time.Time
-	Instance   *protocol.RestartInstance `json:"instance"`
-	Ambiguous  bool                      `json:"ambiguous"`
-	Operation  *restartOperation         `json:"operation"`
+	Instance  *protocol.RestartInstance `json:"instance"`
+	Ambiguous bool                      `json:"ambiguous"`
+	Operation *restartOperation         `json:"operation"`
 	// PendingMaxTasks is a requested slot limit the daemon has yet to apply.
 	PendingMaxTasks int `json:"-"`
+	observedAt      time.Time
 }
 
 type restartOperation struct {
