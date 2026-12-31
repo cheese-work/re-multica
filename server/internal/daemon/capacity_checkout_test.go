@@ -45,7 +45,7 @@ func TestCapacityCheckout(t *testing.T) {
 }
 
 func TestCapacityCheckoutLinked(t *testing.T) {
-	for _, kind := range []string{"stash", "other branch", "detached commit"} {
+	for _, kind := range []string{"stash", "other branch", "detached commit", "sibling worktree"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			main := filepath.Join(root, "main")
@@ -63,6 +63,16 @@ func TestCapacityCheckoutLinked(t *testing.T) {
 			q := protocol.CheckoutProbe{WorkDir: wd, URL: srv.URL, Key: "test"}
 			if got := checkoutProof(t.Context(), root, q); got == nil || !got.RemoteVerified {
 				t.Fatal("clean linked checkout rejected")
+			}
+			if kind == "sibling worktree" {
+				sibling := filepath.Join(root, "sibling")
+				runGitForGC(t, main, "worktree", "add", "-b", "sibling", sibling)
+				writeGCFile(t, filepath.Join(sibling, "README.md"), "pending")
+				runGitForGC(t, sibling, "-c", "commit.gpgsign=false", "commit", "-am", "private")
+				if got := checkoutProof(t.Context(), root, q); got == nil || !got.RemoteVerified {
+					t.Fatalf("clean linked checkout blocked by sibling worktree: %+v", got)
+				}
+				return
 			}
 			if kind == "stash" {
 				writeGCFile(t, filepath.Join(repo, "README.md"), "pending")

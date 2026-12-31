@@ -62,13 +62,18 @@ func checkoutProof(ctx context.Context, root string, q protocol.CheckoutProbe) *
 		return nil
 	}
 	repo := state.checkouts[0].Path
-	// GC may leave the shared Git directory intact. Continuation instead
-	// needs every local branch and reflog commit reachable on origin.
+	// Stash entries are shared and cannot reliably be attributed to a worktree.
 	stash, err := runGitGCReadOnlyCommandContext(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/stash")
 	if err != nil || stash != "" {
 		return nil
 	}
-	local, err := runGitGCReadOnlyCommandContext(ctx, repo, "rev-list", "--count", "--branches", "--reflog", "--not", "--remotes=origin")
+	// HEAD's reflog follows this worktree through branch switches and detached
+	// commits. Shared branch refs and other worktrees can contain unrelated work.
+	reflog, err := runGitGCReadOnlyCommandContext(ctx, repo, "log", "-g", "--format=%H", "--no-show-signature", "HEAD", "--")
+	if err != nil || reflog == "" {
+		return nil
+	}
+	local, err := runGitGCReadOnlyInput(ctx, repo, "HEAD\n"+reflog+"\n", "rev-list", "--count", "--stdin", "--not", "--remotes=origin")
 	if err != nil || local != "0" {
 		return nil
 	}
