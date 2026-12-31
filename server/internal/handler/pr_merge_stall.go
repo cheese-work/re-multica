@@ -45,6 +45,9 @@ func mergeStallEvidence(pr *ghsnapshot.PRSnapshot, candidate mergeStallCandidate
 		pr.Labels == nil || pr.Lifecycle == nil || (pr.Lifecycle.State != "open" && pr.Lifecycle.State != "draft") {
 		return false
 	}
+	if !slices.ContainsFunc(pr.Contexts, func(check ghsnapshot.CheckContext) bool { return isReviewInput(check.Name) }) {
+		return false
+	}
 	names := make([]string, 0, len(pr.Labels))
 	for _, label := range pr.Labels {
 		if strings.EqualFold(label.Name, "hold") {

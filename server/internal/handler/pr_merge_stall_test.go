@@ -69,10 +69,16 @@ func TestMergeStallCandidate(t *testing.T) {
 	live := &ghsnapshot.PRSnapshot{
 		HeadSHA: head, BaseSHA: base, HasChecks: true,
 		Lifecycle: &ghsnapshot.PRLifecycle{State: "draft"}, Labels: []struct{ Name string }{},
+		Contexts: []ghsnapshot.CheckContext{{Name: "backend", Status: "completed", Conclusion: "success"}},
 	}
 	if !mergeStallEvidence(live, candidate, true) {
 		t.Fatal("current PASS and green CI must produce a merge candidate")
 	}
+	live.Contexts[0].Name = "agent-review"
+	if mergeStallEvidence(live, candidate, true) {
+		t.Fatal("the review status alone is not evidence of green CI")
+	}
+	live.Contexts[0].Name = "backend"
 	live.Labels = append(live.Labels, struct{ Name string }{"hold"})
 	if mergeStallEvidence(live, candidate, true) {
 		t.Fatal("hold must suppress the merge candidate")
