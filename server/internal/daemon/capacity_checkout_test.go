@@ -43,3 +43,53 @@ func TestCapacityCheckout(t *testing.T) {
 	q.WorkDir = filepath.Join(root, "missing")
 	check(false)
 }
+
+func TestCapacityCheckoutLinked(t *testing.T) {
+	for _, kind := range []string{"stash", "other branch", "detached commit"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			main := filepath.Join(root, "main")
+			pushedGCRepo(t, main)
+			remote := runGitForGC(t, main, "remote", "get-url", "origin")
+			runGitForGC(t, remote, "update-server-info")
+			srv := httptest.NewServer(http.FileServer(http.Dir(remote)))
+			defer srv.Close()
+			runGitForGC(t, main, "remote", "set-url", "origin", srv.URL)
+			wd := filepath.Join(root, "ws", "task", "workdir")
+			repo := filepath.Join(wd, "sample")
+			runGitForGC(t, main, "worktree", "add", "-b", "topic", repo)
+			runGitForGC(t, main, "switch", "--detach")
+			runGitForGC(t, repo, "switch", "main")
+			q := protocol.CheckoutProbe{WorkDir: wd, URL: srv.URL, Key: "test"}
+			if got := checkoutProof(t.Context(), root, q); got == nil || !got.RemoteVerified {
+				t.Fatal("clean linked checkout rejected")
+			}
+			if kind == "stash" {
+				writeGCFile(t, filepath.Join(repo, "README.md"), "pending")
+				runGitForGC(t, repo, "stash", "push")
+			} else {
+				if kind == "other branch" {
+					runGitForGC(t, repo, "switch", "topic")
+				} else {
+					runGitForGC(t, repo, "switch", "--detach")
+				}
+				writeGCFile(t, filepath.Join(repo, "README.md"), "pending")
+				runGitForGC(t, repo, "-c", "commit.gpgsign=false", "commit", "-am", "private")
+				runGitForGC(t, repo, "switch", "main")
+			}
+			if got := checkoutProof(t.Context(), root, q); got != nil {
+				t.Fatalf("local work accepted: %+v", got)
+			}
+		})
+	}
+}
+
+func TestCapacityCheckoutReports(t *testing.T) {
+	d := new(Daemon)
+	d.verifyCheckout("first", protocol.CheckoutProbe{TaskID: "dirty"})
+	d.verifyCheckout("second", protocol.CheckoutProbe{TaskID: "other"})
+	reports := d.checkoutReports()
+	if reports.For("first").After != "dirty" || reports.For("first").Proof != nil || reports.For("second").After != "other" {
+		t.Fatalf("runtime cursors lost: %v", reports)
+	}
+}

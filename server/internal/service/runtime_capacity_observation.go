@@ -41,7 +41,7 @@ func (s *TaskService) ObserveRuntimeCapacity(ctx context.Context, readSlots func
 }
 
 type RuntimeSlotReport struct {
-	Checkout      *protocol.CheckoutProof
+	Checkouts     *protocol.CheckoutReports
 	Reason        protocol.ClaimPause
 	PausedSeconds int64
 	Active        int64

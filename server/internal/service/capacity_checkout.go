@@ -9,17 +9,22 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func PendingCheckout(ctx context.Context, q *db.Queries, runtime, task pgtype.UUID) *protocol.CheckoutProbe {
-	row, err := q.CapacityCheckoutProbe(ctx, db.CapacityCheckoutProbeParams{RuntimeID: runtime, TaskID: task})
+func NextCheckout(ctx context.Context, q *db.Queries, runtime, after pgtype.UUID) *protocol.CheckoutProbe {
+	return lookupProbe(ctx, q, db.CapacityCheckoutProbeParams{RuntimeID: runtime, AfterID: after})
+}
+func lookupProbe(ctx context.Context, q *db.Queries, params db.CapacityCheckoutProbeParams) *protocol.CheckoutProbe {
+	row, err := q.CapacityCheckoutProbe(ctx, params)
+	runtime := params.RuntimeID
 	if err != nil || row.WorkDir.String == "" {
 		return nil
 	}
 	key := sha256.Sum256([]byte(fmt.Sprintf("%x:%x:%x:%s:%s", runtime.Bytes, row.ID.Bytes, row.PriorID.Bytes, row.RepoUrl, row.WorkDir.String)))
-	return &protocol.CheckoutProbe{Key: fmt.Sprintf("%x", key), WorkDir: row.WorkDir.String, URL: row.RepoUrl}
+	return &protocol.CheckoutProbe{TaskID: util.UUIDToString(row.ID), Key: fmt.Sprintf("%x", key), WorkDir: row.WorkDir.String, URL: row.RepoUrl}
 }
 
 var checkoutSHA = regexp.MustCompile("^[a-f0-9]{40}$")
@@ -31,11 +36,11 @@ func allowCheckout(ctx context.Context, q *db.Queries, row *db.ListRuntimeCapaci
 	if row.Blocker != "session_or_workdir" || r.Reason == "" {
 		return
 	}
-	proof := r.Checkout
+	proof := r.Checkouts.For(util.UUIDToString(source)).Proof
 	if proof == nil || !checkoutSHA.MatchString(proof.SHA) || !checkoutBranch.MatchString(proof.Branch) {
 		return
 	}
-	probe := PendingCheckout(ctx, q, source, row.ID)
+	probe := lookupProbe(ctx, q, db.CapacityCheckoutProbeParams{RuntimeID: source, TaskID: row.ID})
 	if probe == nil || proof.Key != probe.Key {
 		return
 	}

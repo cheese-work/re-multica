@@ -569,8 +569,8 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	checkoutBusy           atomic.Bool
-	checkoutReady          atomic.Pointer[protocol.CheckoutProof]
+	checkoutBusy           sync.Map // runtime ID -> in-flight probe
+	checkoutReady          sync.Map // runtime ID -> *protocol.CheckoutProgress
 	controlToken           string
 	cfg                    Config
 	client                 *Client
@@ -5550,8 +5550,10 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 		return
 	}
 	d.updateGate.serverAnswered(runtimeID)
-	if resp.CheckoutProbe != nil && d.checkoutBusy.CompareAndSwap(false, true) {
-		go d.verifyCheckout(*resp.CheckoutProbe)
+	if resp.CheckoutProbe != nil {
+		if _, busy := d.checkoutBusy.LoadOrStore(runtimeID, true); !busy {
+			go d.verifyCheckout(runtimeID, *resp.CheckoutProbe)
+		}
 	}
 	if resp.PendingRestart != nil || resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
 		d.logger.Debug("heartbeat: pending actions",

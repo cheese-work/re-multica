@@ -11,19 +11,35 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// Keep Git off the heartbeat path. A proof is available for the
-// next beat, and expires even if the connection is lost.
-func (d *Daemon) verifyCheckout(q protocol.CheckoutProbe) {
-	defer d.checkoutBusy.Store(false)
+// A busy runtime cannot suppress another runtime's heartbeat request.
+func (d *Daemon) verifyCheckout(runtime string, q protocol.CheckoutProbe) {
+	defer d.checkoutBusy.Delete(runtime)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	proof := checkoutProof(ctx, d.cfg.WorkspacesRoot, q)
-	d.checkoutReady.Store(proof)
-	if proof != nil {
-		time.AfterFunc(20*time.Second, func() { d.checkoutReady.CompareAndSwap(proof, nil) })
-	}
+	result := &protocol.CheckoutProgress{After: q.TaskID, Proof: checkoutProof(ctx, d.cfg.WorkspacesRoot, q)}
+	d.checkoutReady.Store(runtime, result)
+	time.AfterFunc(20*time.Second, func() {
+		cursor := &protocol.CheckoutProgress{After: q.TaskID}
+		if d.checkoutReady.CompareAndSwap(runtime, result, cursor) {
+			time.AfterFunc(time.Minute, func() { d.checkoutReady.CompareAndDelete(runtime, cursor) })
+		}
+	})
 }
-func (d *Daemon) takeCheckoutProof() *protocol.CheckoutProof { return d.checkoutReady.Load() }
+
+func (d *Daemon) checkoutReports() *protocol.CheckoutReports {
+	var out protocol.CheckoutReports
+	d.checkoutReady.Range(func(k, v any) bool {
+		if out == nil {
+			out = make(protocol.CheckoutReports)
+		}
+		out[k.(string)] = *v.(*protocol.CheckoutProgress)
+		return true
+	})
+	if out == nil {
+		return nil
+	}
+	return &out
+}
 
 func checkoutProof(ctx context.Context, root string, q protocol.CheckoutProbe) *protocol.CheckoutProof {
 	if root == "" || q.URL == "" || q.Key == "" {
@@ -46,6 +62,16 @@ func checkoutProof(ctx context.Context, root string, q protocol.CheckoutProbe) *
 		return nil
 	}
 	repo := state.checkouts[0].Path
+	// GC may leave the shared Git directory intact. Continuation instead
+	// needs every local branch and reflog commit reachable on origin.
+	stash, err := runGitGCReadOnlyCommandContext(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/stash")
+	if err != nil || stash != "" {
+		return nil
+	}
+	local, err := runGitGCReadOnlyCommandContext(ctx, repo, "rev-list", "--count", "--branches", "--reflog", "--not", "--remotes=origin")
+	if err != nil || local != "0" {
+		return nil
+	}
 	// Permit the runtime brief and managed metadata alongside the checkout.
 	entries, err := os.ReadDir(wd)
 	if err != nil {

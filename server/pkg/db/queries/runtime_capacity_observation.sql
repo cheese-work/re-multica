@@ -143,11 +143,16 @@ WHERE t.status='queued' AND t.runtime_id = @runtime_id AND t.runtime_id=a.runtim
   AND prev.work_dir IS NOT NULL AND prev.durable_work_dir IS NULL
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue other WHERE other.agent_id=t.agent_id
     AND other.issue_id=t.issue_id AND other.id NOT IN (prev.id,t.id)
-    AND (other.work_dir IS NOT NULL OR other.session_id IS NOT NULL OR other.durable_work_dir IS NOT NULL))
+    AND (other.work_dir IS NOT NULL OR other.session_id IS NOT NULL OR other.durable_work_dir IS NOT NULL)
+    AND (other.work_dir IS DISTINCT FROM prev.work_dir OR other.runtime_id IS DISTINCT FROM prev.runtime_id
+         OR other.durable_work_dir IS NOT NULL OR other.status <> 'completed'))
   AND COALESCE(p.resource_ref->>'ref','')='' AND p.resource_ref->>'url' LIKE 'https://github.com/%'
   AND NOT EXISTS (SELECT 1 FROM project_resource other WHERE other.project_id=i.project_id
     AND other.id<>p.id AND other.resource_type IN ('github_repo','local_directory'))
-ORDER BY t.created_at,t.id LIMIT 1;
+-- Wrap after the last attempted task, even if its daemon returned no proof.
+ORDER BY (t.created_at,t.id) <= (SELECT last_task.created_at,last_task.id FROM agent_task_queue last_task
+                                WHERE last_task.id = sqlc.narg('after_id')::uuid AND last_task.runtime_id=t.runtime_id),
+         t.created_at,t.id,prev.created_at DESC,prev.id DESC LIMIT 1;
 
 -- name: NoteUnverifiedCheckout :exec
 UPDATE agent_task_queue

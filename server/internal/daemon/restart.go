@@ -93,7 +93,7 @@ func (d *Daemon) restartInstance() *protocol.RestartInstance {
 	if d.updateGate.holdReason() != "" {
 		reason, elapsed = protocol.UpdateHold, 0
 	}
-	return &protocol.RestartInstance{Checkout: d.takeCheckoutProof(), Reason: reason, PausedSeconds: elapsed, ID: d.bootID, Profile: d.cfg.Profile, PID: os.Getpid(), ActiveTasks: d.activeTasks.Load(), MaxTasks: d.slotLimiter().currentLimit()}
+	return &protocol.RestartInstance{Checkouts: d.checkoutReports(), Reason: reason, PausedSeconds: elapsed, ID: d.bootID, Profile: d.cfg.Profile, PID: os.Getpid(), ActiveTasks: d.activeTasks.Load(), MaxTasks: d.slotLimiter().currentLimit()}
 }
 
 func (d *Daemon) RestartHandoff() *RestartHandoff {

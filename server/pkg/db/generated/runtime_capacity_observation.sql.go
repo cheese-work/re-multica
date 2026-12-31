@@ -29,16 +29,21 @@ WHERE t.status='queued' AND t.runtime_id = $1 AND t.runtime_id=a.runtime_id
   AND prev.work_dir IS NOT NULL AND prev.durable_work_dir IS NULL
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue other WHERE other.agent_id=t.agent_id
     AND other.issue_id=t.issue_id AND other.id NOT IN (prev.id,t.id)
-    AND (other.work_dir IS NOT NULL OR other.session_id IS NOT NULL OR other.durable_work_dir IS NOT NULL))
+    AND (other.work_dir IS NOT NULL OR other.session_id IS NOT NULL OR other.durable_work_dir IS NOT NULL)
+    AND (other.work_dir IS DISTINCT FROM prev.work_dir OR other.runtime_id IS DISTINCT FROM prev.runtime_id
+         OR other.durable_work_dir IS NOT NULL OR other.status <> 'completed'))
   AND COALESCE(p.resource_ref->>'ref','')='' AND p.resource_ref->>'url' LIKE 'https://github.com/%'
   AND NOT EXISTS (SELECT 1 FROM project_resource other WHERE other.project_id=i.project_id
     AND other.id<>p.id AND other.resource_type IN ('github_repo','local_directory'))
-ORDER BY t.created_at,t.id LIMIT 1
+ORDER BY (t.created_at,t.id) <= (SELECT last_task.created_at,last_task.id FROM agent_task_queue last_task
+                                WHERE last_task.id = $3::uuid AND last_task.runtime_id=t.runtime_id),
+         t.created_at,t.id,prev.created_at DESC,prev.id DESC LIMIT 1
 `
 
 type CapacityCheckoutProbeParams struct {
 	RuntimeID pgtype.UUID `json:"runtime_id"`
 	TaskID    pgtype.UUID `json:"task_id"`
+	AfterID   pgtype.UUID `json:"after_id"`
 }
 
 type CapacityCheckoutProbeRow struct {
@@ -51,8 +56,9 @@ type CapacityCheckoutProbeRow struct {
 
 // One known local checkout and one project repository. Ambiguous history
 // cannot establish that moving a follow-up leaves no work behind.
+// Wrap after the last attempted task, even if its daemon returned no proof.
 func (q *Queries) CapacityCheckoutProbe(ctx context.Context, arg CapacityCheckoutProbeParams) (CapacityCheckoutProbeRow, error) {
-	row := q.db.QueryRow(ctx, capacityCheckoutProbe, arg.RuntimeID, arg.TaskID)
+	row := q.db.QueryRow(ctx, capacityCheckoutProbe, arg.RuntimeID, arg.TaskID, arg.AfterID)
 	var i CapacityCheckoutProbeRow
 	err := row.Scan(
 		&i.ID,

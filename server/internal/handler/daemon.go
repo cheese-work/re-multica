@@ -2272,7 +2272,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	}
 
 	if inst := req.RestartInstance; inst != nil && (inst.Reason == protocol.LowDisk || inst.Reason == protocol.LowMemory) && inst.PausedSeconds >= 180 {
-		ack.CheckoutProbe = service.PendingCheckout(ctx, h.Queries, parseUUID(runtimeID), pgtype.UUID{})
+		ack.CheckoutProbe = service.NextCheckout(ctx, h.Queries, parseUUID(runtimeID), parseUUIDOrInvalid(inst.Checkouts.For(runtimeID).After))
 	}
 	var pipelinedUpdate, pipelinedModel, pipelinedSkills, pipelinedImport *heartbeatProbe
 	if redisRound != nil {
