@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -60,7 +61,7 @@ func (f blockedWaitFixture) addQuestion(t *testing.T, answered bool) {
 
 func (f blockedWaitFixture) moveToBlocked(t *testing.T, extra map[string]any) *testutil.Response {
 	t.Helper()
-	body := map[string]any{"status": "blocked"}
+	body := map[string]any{"status": "blocked", "due_date": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "deadline_basis": "Check the typed wait in one hour"}
 	for k, v := range extra {
 		body[k] = v
 	}
@@ -76,7 +77,7 @@ type blockedWaitBatch struct {
 // endpoint. updates adds to the field update, top to the request itself.
 func (f blockedWaitFixture) batchToBlocked(t *testing.T, updates, top map[string]any) blockedWaitBatch {
 	t.Helper()
-	fields := map[string]any{"status": "blocked"}
+	fields := map[string]any{"status": "blocked", "due_date": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "deadline_basis": "Check the typed wait in one hour"}
 	for k, v := range updates {
 		fields[k] = v
 	}

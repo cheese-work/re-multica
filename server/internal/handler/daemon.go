@@ -3184,6 +3184,14 @@ func (h *Handler) finalizeClaimDelivery(
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
 		logUnresolvedRunRoom(ctx, *task)
+		if response != nil && task.IssueID.Valid {
+			if issue, issueErr := h.Queries.GetIssue(ctx, task.IssueID); issueErr == nil {
+				response.IssueDueDate, response.IssueDeadlineBasis, response.IssueDueDateLocked = h.claimIssueDeadline(ctx, issue, task.AgentID)
+				if response.IssueDueDate != "" {
+					h.armClaimIssueDeadline(ctx, issue, token.UserID)
+				}
+			}
+		}
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
