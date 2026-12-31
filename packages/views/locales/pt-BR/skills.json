@@ -142,7 +142,6 @@
     "toast_delete_failed": "Falha ao excluir skill",
     "refresh": {
       "source_github": "GitHub",
-      "source_skills_sh": "Skills.sh",
       "source_clawhub": "ClawHub",
       "toast_success": "Skill atualizada de {{source}}",
       "toast_failed": "Falha ao atualizar skill",
@@ -345,7 +344,6 @@
       "import": "Importar",
       "importing": "Importando...",
       "importing_clawhub": "Importando do ClawHub...",
-      "importing_skills_sh": "Importando do Skills.sh...",
       "importing_github": "Importando do GitHub...",
       "name_conflict_hint": " O nome da skill importada já existe — exclua a existente antes de tentar novamente.",
       "fallback_error": "Falha na importação",

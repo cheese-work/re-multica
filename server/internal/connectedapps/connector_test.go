@@ -241,14 +241,19 @@ func (savedConnectorRow) Scan(...any) error { return nil }
 
 func TestConnectorContract_ConnectRejectsInvalidKey(t *testing.T) {
 	for _, build := range connectorBuilders {
-		c, upstream, _ := registeredConnectors(t, build)
+		c, _, secrets := registeredConnectors(t, build)
 		t.Run(c.Slug, func(t *testing.T) {
 			const rejectionBody = "fixture upstream rejection body"
 			reject := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, rejectionBody, http.StatusUnauthorized)
 			}))
 			defer reject.Close()
-			c.BaseURL = reject.URL
+			valid := c
+			if setup := connectorFixtures[c.Slug].setup; setup != nil {
+				setup(t, &c, reject.URL)
+			} else {
+				c.BaseURL = reject.URL
+			}
 			workspace, err := util.ParseUUID(c.WorkspaceID)
 			if err != nil {
 				t.Fatal(err)
@@ -273,16 +278,16 @@ func TestConnectorContract_ConnectRejectsInvalidKey(t *testing.T) {
 				_, err = s.CompleteRemoteConnect(ctx, callback.Query().Get("state"), callback.Query().Get("code"), "")
 				return err
 			}
-			if err := connect(); err == nil || writes.active != 0 {
-				t.Fatalf("rejected key ended as Connected: err=%v, active writes=%d", err, writes.active)
+			if err := connect(); !errors.Is(err, ConnectorKeyRejected) || writes.active != 0 {
+				t.Fatalf("expected key rejection without an active connection: err=%v, active writes=%d", err, writes.active)
 			} else {
-				for _, private := range []string{c.Secret, c.BaseURL, rejectionBody} {
-					if strings.Contains(err.Error(), private) {
+				for _, private := range append([]string{c.Secret, reject.URL, rejectionBody}, secrets...) {
+					if private != "" && strings.Contains(err.Error(), private) {
 						t.Fatal("connect error exposes upstream details")
 					}
 				}
 			}
-			c.BaseURL = upstream.URL
+			c = valid
 			if err := connect(); err != nil || writes.active != 1 {
 				t.Fatalf("valid key did not connect on retry: err=%v, active writes=%d", err, writes.active)
 			}
