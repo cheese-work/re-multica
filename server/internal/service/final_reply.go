@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -147,7 +148,11 @@ func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue
 		s.StartFinalReplyMentions(ctx, issue, created.Comment())
 		return created, nil
 	})
-	if !created {
+	if created {
+		if notice := ciguard.CauseNotice(content); notice != "" {
+			slog.WarnContext(ctx, notice, "guard", "cause_evidence")
+		}
+	} else {
 		slog.Warn("final reply was not posted; the issue notify sweep tries again if it is still owed",
 			"task_id", util.UUIDToString(task.ID),
 			"issue_id", util.UUIDToString(task.IssueID),
