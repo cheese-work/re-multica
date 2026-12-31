@@ -19,12 +19,34 @@ const runtime = (state: string, observedAt = now, status = "online", hostMainten
 });
 
 describe("sandbox readings", () => {
+  it("names blocked runtimes on mixed machines and clears stale warnings", () => {
+    const blocked = { ...runtime("unknown"), provider: "muse", metadata: {
+      sandbox: { state: "unknown", observed_at_ms: now, claim_blocked: true },
+    } };
+    const entries = [{ runtime: runtime("on") }, { name: "Muse", runtime: blocked }];
+    const { rerender } = render(<SandboxReadings scope="machine" compact explainUnknown now={now} entries={entries} />);
+    expect(screen.getByText("Sandbox required · Runs blocked")).toBeInTheDocument();
+    rerender(<SandboxReadings scope="machine" now={now} entries={entries} />);
+    expect(screen.getByText("Muse · Sandbox required · Runs blocked")).toBeInTheDocument();
+    rerender(<SandboxReadings scope="machine" now={now + 181_000} entries={entries} />);
+    expect(screen.queryByText(/Runs blocked/)).toBeNull();
+  });
+
   it("shows changed machine reports and warns about an ordinary off report", () => {
     const { rerender } = render(<SandboxReadings scope="machine" now={now} entries={[{ runtime: runtime("on") }]} />);
     expect(screen.getByText("Sandbox on")).toBeTruthy();
     rerender(<SandboxReadings scope="machine" now={now} recovery entries={[{ runtime: runtime("off") }]} />);
     expect(screen.getByText("Sandbox off")).toBeTruthy();
     expect(screen.getByText(/sandbox = "on"/)).toBeTruthy();
+  });
+
+  it("keeps the Hermes recovery step in a compact mixed reading", () => {
+    render(<SandboxReadings scope="machine" now={now} compact explainUnknown entries={[
+      { runtime: { status: "online", provider: "claude", metadata: {} } },
+      { runtime: { status: "online", provider: "hermes", metadata: {} } },
+    ]} />);
+    expect(screen.getByText("Mixed sandbox states")).toBeInTheDocument();
+    expect(screen.getByText("Hermes does not report sandbox status. Check it on the machine.")).toBeInTheDocument();
   });
 
   it("keeps maintenance, stale, offline and missing reports distinct", () => {

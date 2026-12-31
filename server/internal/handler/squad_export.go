@@ -191,9 +191,13 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 		userNameByID[uuidToString(wm.UserID)] = wm.UserName
 	}
 
-	viewer, err := h.skillViewerFor(r, wsUUID)
-	if err != nil {
-		return nil, fmt.Errorf("resolve skill viewer: %w", err)
+	canReadSkills := h.canReadSkillSetup(r, wsUUID)
+	var viewer skillViewer
+	if canReadSkills {
+		viewer, err = h.skillViewerFor(r, wsUUID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve skill viewer: %w", err)
+		}
 	}
 	allSkills, err := h.Queries.ListSkillSummariesByWorkspace(ctx, wsUUID)
 	if err != nil {
@@ -203,7 +207,7 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 	restrictedSkills := make(map[string]struct{})
 	for _, s := range allSkills {
 		sid := uuidToString(s.ID)
-		if viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
+		if canReadSkills && viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
 			skillsByID[sid] = s
 		} else {
 			restrictedSkills[sid] = struct{}{}
@@ -228,6 +232,15 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 	}
 
 	userID := uuidToString(member.UserID)
+	setupMember := member
+	if effective, ok := ctxMember(ctx); ok {
+		setupMember = effective
+	}
+	canReadInstructions := setupMember.WorkspaceID == wsUUID && setupMember.UserID == member.UserID &&
+		capability.Can(setupMember.Role, capability.AgentInstructionsRead, capability.Resource{Visible: true, Listed: true})
+	if !canReadInstructions {
+		squad.Instructions = ""
+	}
 	leaderID := uuidToString(squad.LeaderID)
 	leaderAccessible := false
 
@@ -253,6 +266,10 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 				leaderAccessible = accessible
 			}
 			agCopy := ag
+			if !canReadInstructions {
+				agCopy.Instructions = ""
+				agCopy.ConversationStarters = nil
+			}
 			var sids []string
 			if accessible {
 				sids = append([]string(nil), enabledSkillsByAgent[mid]...)

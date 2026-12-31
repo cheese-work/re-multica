@@ -726,6 +726,9 @@ deleted_description_collab_state AS (
 deleted_description_revisions AS (
  DELETE FROM issue_description_revision WHERE workspace_id=$1
 ),
+deleted_provider_refusals AS (
+    DELETE FROM issue_provider_refusal WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)
+),
 deleted_issues AS (
     DELETE FROM issue WHERE issue.workspace_id = $1
 ),
@@ -975,6 +978,9 @@ deleted_notification_preferences AS (
 ),
 deleted_pins AS (
     DELETE FROM pinned_item WHERE pinned_item.workspace_id = $1
+),
+deleted_custom_roles AS (
+    DELETE FROM workspace_custom_role WHERE workspace_id = $1
 ),
 deleted_daemon_tokens AS (
     DELETE FROM daemon_token WHERE daemon_token.workspace_id = $1

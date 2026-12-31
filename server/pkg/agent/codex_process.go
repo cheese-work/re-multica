@@ -536,6 +536,8 @@ func (b *codexBackend) warmFingerprint(execPath string, runtimeCmd Command, code
 		ConfigFiles:   configFiles,
 		BriefHash:     opts.WarmPoolBriefHash,
 		Env:           b.cfg.Env,
+
+		PinToolOutputDir: b.cfg.PinWarmToolOutputDir,
 	})
 }
 

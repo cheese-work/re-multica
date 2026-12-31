@@ -11,6 +11,10 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+const TypeAccountSecurity = "account_security"
+const TypeReadVolumeAlert = "read_volume_alert"
+const TypeConfigApprovalRequested = "config_approval_requested"
+
 // Preference groups a member can mute. The keys are stored in
 // notification_preference.preferences and validated by the preferences API.
 const (
@@ -22,6 +26,8 @@ const (
 	GroupUpdates       = "updates"
 	GroupAgentActivity = "agent_activity"
 	GroupNewIssues     = "new_issues"
+
+	TypeManagedGitHubRevocationFailed = "managed_github_revocation_failed"
 )
 
 // typeGroups is every inbox type the server writes, mapped to the preference
@@ -49,7 +55,10 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed": "",
+	"issue_subscribed":          "",
+	TypeReadVolumeAlert:         "",
+	TypeAccountSecurity:         "",
+	TypeConfigApprovalRequested: "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",
@@ -59,7 +68,8 @@ var typeGroups = map[string]string{
 	"autopilot_paused":         "",
 	"autopilot_quota_exceeded": "",
 	// The workspace used its monthly app calls (MUL-10047); owners and admins.
-	"app_tool_calls_quota_exceeded": "",
+	"app_tool_calls_quota_exceeded":   "",
+	TypeManagedGitHubRevocationFailed: "",
 	// An agent stopped getting prompt cache hits (RC-703); sent once per drop.
 	"agent_cache_alarm":    "",
 	"children_done":        "",
@@ -132,6 +142,20 @@ func WithLegacyDefaults(prefs map[string]string) map[string]string {
 		result[k] = v
 	}
 	return result
+}
+
+// AgentHandoffsPref mutes agent reassignments to agents or squads for subscribers.
+const AgentHandoffsPref = "agent_handoffs"
+
+func mutedAgentHandoff(prefs map[string]string, n db.CreateInboxItemParams) bool {
+	if prefs[AgentHandoffsPref] != "muted" || n.Type != "assignee_changed" || n.ActorType.String != "agent" {
+		return false
+	}
+	var details struct {
+		AssigneeType string `json:"new_assignee_type"`
+	}
+	return json.Unmarshal(n.Details, &details) == nil &&
+		(details.AssigneeType == "agent" || details.AssigneeType == "squad")
 }
 
 // SquadHandoffsPref controls whether intermediate agent/squad handoff rows

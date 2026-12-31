@@ -198,7 +198,7 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { CancelledError, skipToken, useQuery } from "@tanstack/react-query";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
@@ -809,12 +809,14 @@ export const SubIssueRow = memo(function SubIssueRow({
               });
             }
           },
-          (err: unknown) =>
+          (err: unknown) => {
+            if (err instanceof CancelledError) return;
             toast.error(
               err instanceof Error && err.message
                 ? err.message
                 : t(($) => $.detail.update_failed),
-            ),
+            );
+          },
         );
     },
     [guest, child, childStatusCatalog.entryOf, openModal, qc, wsId, updateIssue, t],

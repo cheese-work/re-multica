@@ -62,10 +62,28 @@ func TestSkillReadCredentialParity(t *testing.T) {
 	}
 
 	path := "/api/skills/" + skill.ID
+	labelName := "Review checklist " + uuid.NewString()[:8]
+	labelResponse := authRequest(t, http.MethodPost, "/api/labels", map[string]any{
+		"name": labelName, "color": "#3b82f6", "resource_type": "skill",
+	})
+	if labelResponse.StatusCode != http.StatusCreated {
+		labelResponse.Body.Close()
+		t.Fatalf("create label: got %d, want 201", labelResponse.StatusCode)
+	}
+	var label struct {
+		ID string `json:"id"`
+	}
+	readJSON(t, labelResponse, &label)
+	attached := authRequest(t, http.MethodPost, path+"/labels", map[string]any{"label_id": label.ID})
+	attached.Body.Close()
+	if attached.StatusCode != http.StatusOK {
+		t.Fatalf("attach label: got %d, want 200", attached.StatusCode)
+	}
 	reads := []struct{ path, contains string }{
 		{"/api/skills", name},
 		{path, content},
 		{path + "/files", fileContent},
+		{path + "/labels", labelName},
 		{path + "/versions", name},
 		{path + "/versions/1", content},
 	}
@@ -116,6 +134,7 @@ func TestSkillReadRoutesUseCapabilityMiddleware(t *testing.T) {
 		"/api/skills":                         false,
 		"/api/skills/{id}":                    false,
 		"/api/skills/{id}/files":              false,
+		"/api/skills/{id}/labels":             false,
 		"/api/skills/{id}/versions":           false,
 		"/api/skills/{id}/versions/{version}": false,
 	}

@@ -92,6 +92,7 @@
     "open_questions_other": "{{count}} вопроса без ответа"
   },
   "detail": {
+    "open_security_settings": "Открыть настройки безопасности",
     "select_prompt": "Выберите уведомление, чтобы посмотреть детали",
     "restore": "Вернуть во входящие",
     "more_actions": "Другие действия с уведомлением",
@@ -112,6 +113,8 @@
     "open_doc": "Открыть документ"
   },
   "types": {
+    "account_security": "Безопасность аккаунта",
+    "read_volume_alert": "Аномальный объём чтения",
     "issue_assigned": "Назначено",
     "issue_subscribed": "Подписка оформлена",
     "issue_created": "Новая задача",
@@ -138,6 +141,8 @@
     "autopilot_quota_exceeded": "Достигнут лимит запусков Автопилота",
     "app_tool_calls_quota_exceeded": "Лимит вызовов приложений исчерпан",
     "agent_cache_alarm": "Потерян кэш промптов",
+    "config_approval_requested": "Запрошено подтверждение изменения настроек",
+    "managed_github_revocation_failed": "Не удалось отозвать учётные данные GitHub",
     "app_action_requested": "Требуется ваше подтверждение",
     "agent_question": "Ждёт вашего ответа",
     "question_follow_up": "Требует внимания",

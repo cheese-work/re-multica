@@ -2068,6 +2068,7 @@ func (h *Handler) commentAgentTriggerToResponse(trigger commentAgentTrigger) Com
 }
 
 func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request) {
+	r = withRunRoomReadOnly(r)
 	issueID := chi.URLParam(r, "id")
 	issue, ok := h.loadIssueForUser(w, r, issueID)
 	if !ok {
@@ -2353,6 +2354,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
 	var sourceTaskID pgtype.UUID
+	var canInferParent bool
 	if authorType == "agent" {
 		if task, ok := h.taskFromRequestHeader(r); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -2364,9 +2366,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			// The task.IssueID scope is important: the CLI stamps X-Task-ID on
 			// every request, so an agent legitimately commenting on a different
 			// issue must not be blocked by its current task's trigger.
-			// Assignment-triggered tasks (no TriggerCommentID) are also
-			// unaffected.
-			if task.IssueID.Valid && uuidToString(task.IssueID) == uuidToString(issue.ID) {
+			if task.IssueID == issue.ID {
+				canInferParent = !task.TriggerCommentID.Valid && len(task.CoalescedCommentIds) == 0
 				if task.TriggerCommentID.Valid {
 					if !taskCoversReplyParent(task, parentID) {
 						// Keep this error actionable for agents (MUL-4417 / GH #5266).
@@ -2407,20 +2408,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// entity-encode Markdown syntax characters (>, ", &, <) and corrupt the
 	// source. See issue #1303 / discussion in MUL-1119, MUL-1125.
 
-	// parent_id stores the exact comment being replied to. Thread-level behavior
-	// (for example auto-unresolving a resolved thread) resolves the root
-	// separately so storing a reply-to-reply does not destroy the direct-parent
-	// signal used by trigger decisions.
-	var rootComment *db.Comment
-	if parentID.Valid {
-		if root, err := h.Queries.GetThreadRoot(r.Context(), db.GetThreadRootParams{
-			CommentID:   parentID,
-			WorkspaceID: issue.WorkspaceID,
-		}); err == nil {
-			rootComment = &root
-		}
-	}
-
 	// Idempotency is checked after every guard above, so a replay is only
 	// served to a request that would itself be allowed to post the comment.
 	idem, ok := commentIdempotencyFromRequest(w, r, issue, parentID, req.Type, authorType, authorID)
@@ -2429,6 +2416,17 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.replayIdempotentComment(w, r, idem) || h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
 		return
+	}
+
+	// Fingerprint the requested parent above so a retry can replay its receipt
+	// even if the set of matching threads has since changed. Thread membership
+	// affects run coalescing, so infer only for posts without an agent route.
+	if canInferParent && !parentID.Valid && req.Type == "comment" && req.Question == nil &&
+		(isNoteComment(req.Content) || (issue.AssigneeType.String != "squad" && !hasAgentOrSquadMention(util.ParseMentions(req.Content)))) {
+		rootComment := h.defaultReportParent(r.Context(), issue, req.Content)
+		if rootComment != nil {
+			parentID = rootComment.ID
+		}
 	}
 
 	actorSource, actorSourceLabel := commentOrigin(r, authorType)
@@ -2601,8 +2599,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
 	// so the reply is visible regardless of the unresolve outcome. Shared with
 	// the agent task path (TaskService.createAgentComment) — both reply paths
-	// must keep the resolved root in sync.
-	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
+	// must keep the thread in sync.
+	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), comment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
 
 	originatorUserID := h.invokeOriginatorFromRequest(r, authorType, authorID)
 	// The comment is already saved; a blocked mention must not fail the whole
@@ -5372,6 +5370,18 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	// Use the same issue lock as the done transition so concurrent manual
+	// and automatic resolutions cannot leave two resolutions in a thread.
+	if _, err := qtx.LockIssueForWrite(r.Context(), db.LockIssueForWriteParams{
+		ID: comment.IssueID, WorkspaceID: comment.WorkspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to resolve comment")
+		return
+	}
 
 	cleared, err := qtx.ClearOtherThreadResolutions(r.Context(), db.ClearOtherThreadResolutionsParams{
 		TargetID:    comment.ID,

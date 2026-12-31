@@ -49,6 +49,15 @@ func (w *rpcResponseCapture) Write(b []byte) (int, error) {
 // set at connect, so the reused handler's per-runtime daemon/workspace checks
 // see the same scope as the HTTP path.
 func (h *Handler) DaemonRPCHandler(ctx context.Context, identity daemonws.ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
+	if p := identity.Pilot; p != nil {
+		if _, err := h.Queries.LockPilotAccess(ctx, *p); err != nil {
+			return http.StatusForbidden, nil, errors.New("pilot access denied")
+		}
+		ctx = middleware.WithPilot(ctx, p)
+		if method != "tasks.claim" && method != "tasks.check" {
+			return http.StatusNotFound, nil, errors.New("unknown pilot RPC")
+		}
+	}
 	switch method {
 	case "tasks.claim":
 		return h.rpcClaimTasks(ctx, identity, body)
@@ -157,6 +166,9 @@ func (h *Handler) rpcCheckTasks(ctx context.Context, identity daemonws.ClientIde
 	resp := protocol.TaskCheckResponse{Tasks: make([]protocol.TaskCheckResult, 0, len(rows))}
 	workspaceAllowed := map[string]bool{}
 	for _, row := range rows {
+		if !h.pilotAllowsTask(ctx, row.ID) {
+			continue
+		}
 		workspaceID := uuidToString(row.WorkspaceID)
 		allowed, checked := workspaceAllowed[workspaceID]
 		if !checked {

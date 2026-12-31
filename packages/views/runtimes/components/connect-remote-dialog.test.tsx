@@ -169,7 +169,7 @@ describe("ConnectRemoteDialog", () => {
   it("uses cloud setup commands by default", () => {
     const { baseElement } = renderDialog();
 
-    expect(baseElement).toHaveTextContent("multica setup");
+    expect(baseElement).toHaveTextContent(`multica setup --workspace-id ${WS_ID}`);
     expect(baseElement).not.toHaveTextContent("multica setup self-host");
     expect(baseElement).toHaveTextContent(
       "multica config set server_url https://api.multica.ai",
@@ -179,7 +179,14 @@ describe("ConnectRemoteDialog", () => {
     );
   });
 
-  it("uses self-host daemon URLs from runtime config", () => {
+  it("withholds the setup command until the workspace is known", () => {
+    workspaceState.id = "";
+    const { baseElement } = renderDialog();
+    expect(baseElement).not.toHaveTextContent("multica setup");
+  });
+
+  it("uses self-host daemon URLs from runtime config", async () => {
+    const user = userEvent.setup();
     const { baseElement } = renderDialog({
       daemonSetupTarget: "self_host",
       daemonServerUrl: "https://api.example.com/",
@@ -187,7 +194,11 @@ describe("ConnectRemoteDialog", () => {
     });
 
     expect(baseElement).toHaveTextContent(
-      "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com",
+      `multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id ${WS_ID}`,
+    );
+    await user.click(screen.getAllByRole("button", { name: "Copy" })[1]!);
+    expect(clipboard.copyText).toHaveBeenCalledWith(
+      `multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id ${WS_ID}`,
     );
     expect(baseElement).toHaveTextContent(
       "multica config set server_url https://api.example.com",
@@ -216,7 +227,7 @@ describe("ConnectRemoteDialog", () => {
       daemonAppUrl: "https://app.example.com",
     }));
     expect(baseElement).toHaveTextContent(
-      "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com",
+      `multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id ${WS_ID}`,
     );
     expect(baseElement).toHaveTextContent(
       "multica config set server_url https://api.example.com",
@@ -285,7 +296,7 @@ describe("ConnectRemoteDialog", () => {
     const { qc } = await renderListeningDialog();
     await refreshRuntimes(qc, payload);
     expect(screen.queryByText("Machine connected")).not.toBeInTheDocument();
-    expect(screen.getByText("multica setup")).toBeInTheDocument();
+    expect(screen.getByText(`multica setup --workspace-id ${WS_ID}`)).toBeInTheDocument();
   });
 
   it("does not report success from an offline notification alone", async () => {
@@ -475,7 +486,7 @@ describe("ConnectRemoteDialog", () => {
     await waitFor(() => expect(view.qc.getQueryData(runtimeKeys.listMine(nextWorkspace))).toEqual([]));
     await refreshRuntimes(view.qc, { runtime_profile_id: "existing-profile" });
     expect(screen.queryByText("Machine connected")).not.toBeInTheDocument();
-    expect(screen.getByText("multica setup")).toBeInTheDocument();
+    expect(screen.getByText(`multica setup --workspace-id ${nextWorkspace}`)).toBeInTheDocument();
   });
 
 

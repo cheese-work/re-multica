@@ -382,6 +382,44 @@ func TestPasskeyTurnsOnTwoFactorAndSignsIn(t *testing.T) {
 	wantTwoFactorError(t, beginPasskeySignIn(t, challenge), http.StatusBadRequest, twoFactorChallengeExpiredCode)
 }
 
+func TestPasskeyOnTrustedOriginAllowsRecoverySignInOnAppOrigin(t *testing.T) {
+	const appOrigin = "https://app.internal.example:8443"
+	rp, err := auth.NewPasskeyRelyingParty(appOrigin, testPasskeyRPID, []string{testPasskeyOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := testHandler.Passkeys
+	testHandler.Passkeys = rp
+	t.Cleanup(func() { testHandler.Passkeys = prev })
+
+	userID, email := newTwoFactorUser(t)
+	passkey, registered := enrollPasskey(t, userID, email)
+	signInWithPasskeyAlone(t, passkey).Want(http.StatusOK)
+
+	firstFactor := passEmailFirstFactor(t, email)
+	challenge := wantSecondFactorChallenge(t, firstFactor)
+	if methods := toStrings(firstFactor.Map()["methods"]); !slices.Contains(methods, twoFactorMethodRecoveryCode) {
+		t.Fatalf("methods = %v, want recovery code available", methods)
+	}
+
+	var ceremony passkeyCeremony
+	beginPasskeySignIn(t, challenge).Want(http.StatusOK).JSON(&ceremony)
+	passkey.origin = appOrigin
+	wantTwoFactorError(t, completePasskeySignIn(t, challenge, ceremony.Ceremony, passkey.get(t, ceremony.Options)),
+		http.StatusBadRequest, passkeyFailedCode)
+
+	if len(registered.RecoveryCodes) == 0 {
+		t.Fatal("registering the first passkey must issue recovery codes")
+	}
+	req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/auth/two-factor",
+		map[string]string{"challenge": challenge, "method": twoFactorMethodRecoveryCode, "code": registered.RecoveryCodes[0]}),
+		"Origin", appOrigin)
+	session := testutil.Call(t, testHandler.CompleteTwoFactorLogin, req).Want(http.StatusOK)
+	if token, _ := session.Map()["token"].(string); token == "" {
+		t.Fatal("a recovery code must finish sign-in on the app origin with a session")
+	}
+}
+
 // A ceremony's challenge is answered once, by the right account's passkey,
 // from the app's own origin, with user verification, and only for the flow it
 // was started for.
@@ -935,12 +973,58 @@ func TestPasskeyLimitAndRename(t *testing.T) {
 	}
 	wantTwoFactorError(t, beginPasskeyRegistration(t, userID, passkeyProof(t, userID, passkey)),
 		http.StatusConflict, passkeyLimitReachedCode)
-	// Passkeys of another relying party neither count nor show.
+	// Passkeys of another relying party never count as usable.
 	dbfx.Exec(t, `UPDATE user_passkey SET rp_id = 'old.example.test' WHERE user_id = $1 AND name = 'Filler'`, userID)
 	if status := twoFactorStatusOf(t, userID); len(status.Passkeys) != 1 {
 		t.Fatalf("passkeys listed = %d, want only the one for this relying party", len(status.Passkeys))
 	}
 	addPasskey(t, userID, passkeyProof(t, userID, passkey), "Tablet")
+}
+
+func TestPasskeyReplacementWarning(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	userID, email := newTwoFactorUser(t)
+	_, registered := enrollPasskey(t, userID, email)
+	dbfx.Exec(t, `UPDATE user_passkey SET rp_id = 'old.example.test' WHERE user_id = $1`, userID)
+
+	alternate := *testHandler
+	alternate.cfg.AppURL = "https://192.0.2.1"
+	relyingParty, err := auth.NewPasskeyRelyingParty(alternate.cfg.AppURL, testPasskeyRPID, []string{testPasskeyOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternate.Passkeys = relyingParty
+	response := testutil.Call(t, alternate.GetTwoFactorStatus, sessionRequest(userID, http.MethodGet, "/api/me/two-factor", nil)).Want(http.StatusOK).Map()
+	if got := response["passkey_replacement_host"]; got != testPasskeyRPID {
+		t.Fatalf("passkey replacement host = %v, want %s", got, testPasskeyRPID)
+	}
+	if got := passEmailFirstFactor(t, email).Want(http.StatusForbidden).Map()["passkey_replacement_host"]; got != testPasskeyRPID {
+		t.Fatalf("sign-in replacement host = %v, want %s", got, testPasskeyRPID)
+	}
+	addressRows := func() int {
+		return dbfx.Count(t, `SELECT count(*) FROM inbox_item
+			WHERE recipient_id = $1 AND type = 'account_security' AND title = 'Passkeys registered for another address'`, userID)
+	}
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE recipient_id = $1`, userID)
+	if n := addressRows(); n != 1 {
+		t.Fatalf("address notices = %d, want 1 across security and sign-in", n)
+	}
+	dbfx.Exec(t, `DELETE FROM inbox_item WHERE recipient_id = $1 AND title = 'Passkeys registered for another address'`, userID)
+	twoFactorStatusOf(t, userID)
+	if n := addressRows(); n != 0 {
+		t.Fatalf("deleted address notice returned: %d rows", n)
+	}
+	addPasskey(t, userID, map[string]string{
+		"method": twoFactorMethodRecoveryCode, "code": registered.RecoveryCodes[0],
+	}, "Tablet")
+	status := twoFactorStatusOf(t, userID)
+	if len(status.Passkeys) != 1 || status.PasskeyReplacementHost != "" {
+		t.Errorf("after replacement: %d passkeys, host %q, want one usable passkey and no warning", len(status.Passkeys), status.PasskeyReplacementHost)
+	}
+	if got, _ := passEmailFirstFactor(t, email).Want(http.StatusForbidden).Map()["passkey_replacement_host"].(string); got != "" {
+		t.Errorf("sign-in still recommends replacing the passkey on %q", got)
+	}
 }
 
 func TestResetRemovesPasskeys(t *testing.T) {

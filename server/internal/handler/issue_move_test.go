@@ -185,3 +185,37 @@ func TestMoveIssueRejectsUnsafeInputs(t *testing.T) {
 		)
 	}
 }
+
+func TestMoveIssueCancelWithLiveRun(t *testing.T) {
+	agent := createHandlerTestAgent(t, "MoveCancelRun", []byte("[]"))
+	for i, choice := range []string{"stop", "keep"} {
+		t.Run(choice, func(t *testing.T) {
+			id := insertAgentAssignedIssue(t, agent, 92160+i, "move-cancel-"+choice)
+			run := insertIssueTaskWithStatus(t, agent, id, "running")
+			body := map[string]any{"status": "cancelled", "before_id": nil, "after_id": nil}
+			move := func() *httptest.ResponseRecorder {
+				w := httptest.NewRecorder()
+				req := newRequest("POST", "/api/issues/"+id+"/move", body)
+				testHandler.MoveIssue(w, withURLParam(req, "id", id))
+				return w
+			}
+			if w := move(); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), run) {
+				t.Fatalf("expected 409 with the run ID, got %d: %s", w.Code, w.Body)
+			}
+			if got := taskStatus(t, run); got != "running" {
+				t.Fatalf("run changed before choice: %s", got)
+			}
+			body["cancel_runs"] = choice
+			if w := move(); w.Code != http.StatusOK {
+				t.Fatalf("move with %s: got %d: %s", choice, w.Code, w.Body)
+			}
+			want := "running"
+			if choice == "stop" {
+				want = "cancelled"
+			}
+			if got := taskStatus(t, run); got != want {
+				t.Fatalf("run status = %s, want %s", got, want)
+			}
+		})
+	}
+}

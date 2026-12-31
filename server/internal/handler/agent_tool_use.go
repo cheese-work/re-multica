@@ -24,8 +24,8 @@ type AgentToolUseItem struct {
 	Runs int    `json:"runs"`
 }
 
-// AgentToolUseResponse lists what is assigned to the agent, used or not, and
-// any other server its runs called. Zero means no use was recorded: a tool that
+// AgentToolUseResponse lists visible, enabled skills and configured servers,
+// plus any other server the runs called. Zero means no use was recorded: a tool that
 // does not report how it opens skills or servers looks the same as no use.
 type AgentToolUseResponse struct {
 	Runs    int                `json:"runs"`
@@ -79,11 +79,6 @@ func (h *Handler) GetAgentToolUse(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
-	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), a.ID)
-	if err != nil {
-		fail(err)
-		return
-	}
 	servers, err := h.Queries.ListAgentMcpServers(r.Context(), a.ID)
 	if err != nil {
 		fail(err)
@@ -104,9 +99,21 @@ func (h *Handler) GetAgentToolUse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := AgentToolUseResponse{Runs: len(runs), Skills: []AgentToolUseItem{}, Servers: []AgentToolUseItem{}}
-	for _, s := range skills {
-		if s.Enabled {
-			out.Skills = append(out.Skills, AgentToolUseItem{ID: uuidToString(s.ID), Name: s.Name, Runs: len(usedSkills[toolUseSlug(s.Name)])})
+	if h.canReadSkillSetup(r, a.WorkspaceID) {
+		skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), a.ID)
+		if err != nil {
+			fail(err)
+			return
+		}
+		viewer, err := h.skillViewerFor(r, a.WorkspaceID)
+		if err != nil {
+			fail(err)
+			return
+		}
+		for _, s := range skills {
+			if s.Enabled && viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
+				out.Skills = append(out.Skills, AgentToolUseItem{ID: uuidToString(s.ID), Name: s.Name, Runs: len(usedSkills[toolUseSlug(s.Name)])})
+			}
 		}
 	}
 	for _, s := range servers {

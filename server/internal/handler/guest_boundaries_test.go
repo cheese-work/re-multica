@@ -136,6 +136,7 @@ func TestGuestActiveTaskHasNoRunDetails(t *testing.T) {
 	dbfx.Task(t, agent, testutil.Cols{
 		"issue_id": f.sharedIssue, "status": "running", "runtime_id": runtime,
 		"work_dir": "/Users/alice/work/secret-repo", "handoff_note": "use the staging credentials",
+		"failure_reason": "runtime_offline",
 	})
 
 	get := func(userID string) string {
@@ -143,7 +144,7 @@ func TestGuestActiveTaskHasNoRunDetails(t *testing.T) {
 			"/api/issues/"+f.sharedIssue+"/active-task", nil, "id", f.sharedIssue).Want(http.StatusOK).Body.String()
 	}
 	guest := get(f.guest)
-	for _, leak := range []string{"secret-repo", "staging credentials", "work_dir", "handoff_note"} {
+	for _, leak := range []string{"secret-repo", "staging credentials", "work_dir", "handoff_note", "failure_reason"} {
 		if strings.Contains(guest, leak) {
 			t.Errorf("guest active-task carries %q: %s", leak, guest)
 		}

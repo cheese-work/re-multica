@@ -6,15 +6,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 type unit struct {
@@ -41,19 +45,41 @@ func newUnit(t *testing.T) *unit {
 			t.Fatal(err)
 		}
 	}
+	var token string
 	u := &unit{}
 	u.props = map[string]string{
 		"LoadState": "loaded", "KillMode": "control-group", "MainPID": "42", "ControlGroup": "/app.slice/multica.service",
 		"ExecStart":    "{ path=" + live + " ; argv[]=" + live + " daemon start --foreground ; ignore_errors=no ; pid=42 }",
 		"ExecStartPre": "{ path=" + pinned + " ; argv[]=" + pinned + " daemon update-guard --journal " + root + " --live " + live + " ; ignore_errors=no ; pid=41 }",
 	}
-	u.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root, "update_work_settled": true}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	u.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root, "update_drain": true, "update_work_settled": true}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
 		defer u.mu.Unlock()
+		if r.URL.Path == "/update-drain" {
+			id, err := Pending(root)
+			switch {
+			case err != nil || id == "" || r.Method != http.MethodPost ||
+				r.Header.Get("Authorization") != "Bearer "+token ||
+				r.Header.Get("X-Multica-Update-Attempt") != id ||
+				r.Header.Get("X-Multica-Daemon-Pid") != "42":
+				w.WriteHeader(http.StatusBadRequest)
+			case u.health["update_work_settled"] == true:
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				w.WriteHeader(http.StatusConflict)
+			}
+			return
+		}
 		json.NewEncoder(w).Encode(u.health)
 	}))
-	u.Systemd = Systemd{Unit: "multica.service", Health: server.URL, Journal: root, Live: live}
+	var err error
+	token, err = controlauth.Write(root, strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Start()
+	u.Systemd = Systemd{Unit: "multica.service", Health: server.URL, Journal: root, ControlDir: root, Live: live}
 	oldCtl, oldRoot, oldPoll, oldOS := systemctl, cgroupRoot, pollEvery, hostOS
 	t.Cleanup(func() { server.Close(); systemctl, cgroupRoot, pollEvery, hostOS = oldCtl, oldRoot, oldPoll, oldOS })
 	cgroupRoot, pollEvery, hostOS = root, time.Millisecond, "linux"
@@ -87,7 +113,6 @@ func TestSystemdPreflightRefusesAnUnsafeInstallation(t *testing.T) {
 		"unit runs another binary":      replace("ExecStart", "path=", "path=/usr/bin/other-"),
 		"no runtime or server refusal":  func(u *unit) { delete(u.health, "update_ready") },
 		"daemon on another journal":     func(u *unit) { u.health["update_ready"] = "/elsewhere" },
-		"task running":                  func(u *unit) { u.health["active_task_count"] = 1 },
 		"another daemon on health port": func(u *unit) { u.health["pid"] = 7 },
 		"no unified cgroups":            func(u *unit) { os.Remove(filepath.Join(u.Journal, "cgroup.controllers")) },
 	} {
@@ -149,23 +174,6 @@ func TestSystemdStartsPastTheLimitAndWaitsForThisAttempt(t *testing.T) {
 	}
 }
 
-func TestSystemdPreflightWaitsForClaimsInFlight(t *testing.T) {
-	u := newUnit(t)
-	u.answer("claims_in_flight", 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	if err := u.Preflight(ctx); err == nil {
-		t.Fatal("accepted a daemon with a claim in flight")
-	}
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		u.answer("claims_in_flight", 0)
-	}()
-	if err := u.Preflight(context.Background()); err != nil {
-		t.Fatalf("after the claim ended: %v", err)
-	}
-}
-
 func TestSystemdPreflightRequiresTheHelpersOwnGuard(t *testing.T) {
 	u := newUnit(t)
 	u.Guard = u.Journal + "/guard"
@@ -182,19 +190,11 @@ func TestSystemdPreflightRequiresTheHelpersOwnGuard(t *testing.T) {
 	}
 }
 
-func TestSystemdPreflightReportsABusyDaemon(t *testing.T) {
-	u := newUnit(t)
-	u.answer("active_task_count", 1)
-	if err := u.Preflight(context.Background()); !errors.Is(err, ErrNotIdle) {
-		t.Fatalf("Preflight = %v", err)
-	}
-}
-
 func TestSystemdPreflightRefusesLegacyDaemon(t *testing.T) {
 	u := newUnit(t)
-	delete(u.health, "update_work_settled")
+	delete(u.health, "update_drain")
 	err := u.Preflight(t.Context())
-	if err == nil || errors.Is(err, ErrNotIdle) || !strings.Contains(err.Error(), "update_work_settled") {
+	if err == nil || errors.Is(err, ErrNotIdle) || !strings.Contains(err.Error(), "managed drains") {
 		t.Fatalf("legacy daemon: %v", err)
 	}
 }
@@ -245,5 +245,15 @@ func TestSystemdRunRechecksUnsettledWorkBeforeStop(t *testing.T) {
 	}
 	if got, err := hashFile(u.Live); err != nil || got != sum {
 		t.Fatalf("live image after retry: sum=%q, err=%v", got, err)
+	}
+}
+
+func TestSystemdPreflightAllowsActiveWorkForManagedDrain(t *testing.T) {
+	u := newUnit(t)
+	u.answer("update_drain", true)
+	u.answer("active_task_count", 1)
+	u.answer("update_work_settled", false)
+	if err := u.Preflight(t.Context()); err != nil {
+		t.Fatalf("active work prevents the helper from staging: %v", err)
 	}
 }

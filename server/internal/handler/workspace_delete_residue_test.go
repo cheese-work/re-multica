@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,11 +12,13 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
+// Custom roles have no writer yet. Cover their cleanup before the insert-fence
+// test requires their writer to take the workspace lock.
+var workspaceResidueTables = slices.Concat(workspaceFencedTables, []string{"workspace_custom_role"})
+
 // TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow proves
-// teardown does the work of the <table>_workspace_id_fkey keys that migrations
-// 908-935 dropped (MUL-11574): by the time it deletes the workspace row, it has
-// already deleted every row of workspaceFencedTables that pointed at it, and
-// detached the feedback.
+// teardown deletes every row of workspaceResidueTables that points at the
+// workspace and detaches feedback before deleting the workspace row.
 //
 // A BEFORE DELETE trigger on the workspace row checks those tables, so the
 // test also holds on a database that still has the keys, where a cascade
@@ -56,7 +59,7 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 
 // TestDeleteWorkspaceByIDClearsWorkspaceTables proves the cleanup statement
 // tests use in place of the dropped cascades leaves nothing behind in
-// workspaceFencedTables and detaches the feedback, whether the workspace row is
+// workspaceResidueTables and detaches the feedback, whether the workspace row is
 // still there or something else already deleted it.
 func TestDeleteWorkspaceByIDClearsWorkspaceTables(t *testing.T) {
 	ctx := context.Background()
@@ -76,7 +79,7 @@ func TestDeleteWorkspaceByIDClearsWorkspaceTables(t *testing.T) {
 				t.Fatalf("delete workspace: %v", err)
 			}
 
-			for _, table := range workspaceFencedTables {
+			for _, table := range workspaceResidueTables {
 				if n := fx.Count(t, fmt.Sprintf(`SELECT count(*) FROM %s WHERE workspace_id = $1`, table), wsID); n != 0 {
 					t.Errorf("%s: %d row(s) still point at the deleted workspace", table, n)
 				}
@@ -92,14 +95,14 @@ func TestDeleteWorkspaceByIDClearsWorkspaceTables(t *testing.T) {
 }
 
 // installWorkspaceResidueGuard makes deleting wsID's workspace row fail, naming
-// every table of workspaceFencedTables that still has a row pointing at it.
+// every table of workspaceResidueTables that still has a row pointing at it.
 func installWorkspaceResidueGuard(t *testing.T, wsID string) {
 	t.Helper()
 	ctx := context.Background()
 	name := "test_ws_residue_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 
 	var checks strings.Builder
-	for _, table := range workspaceFencedTables {
+	for _, table := range workspaceResidueTables {
 		fmt.Fprintf(&checks,
 			"IF EXISTS (SELECT 1 FROM %[1]s WHERE workspace_id = OLD.id) THEN left_tables := left_tables || '%[1]s'::text; END IF;\n",
 			table)
@@ -131,7 +134,7 @@ FOR EACH ROW WHEN (OLD.id = '%[3]s'::uuid) EXECUTE FUNCTION %[1]s();
 }
 
 // seedEveryWorkspaceFencedTable writes at least one row into each table of
-// workspaceFencedTables for fx's workspace. Rows that teardown reaches through
+// workspaceResidueTables for fx's workspace. Rows that teardown reaches through
 // an owner (an issue, a comment, an autopilot, a Lark installation) hang off
 // one, and activity comes both with and without an issue.
 func seedEveryWorkspaceFencedTable(t *testing.T, fx *testutil.Fixture) {
@@ -140,6 +143,7 @@ func seedEveryWorkspaceFencedTable(t *testing.T, fx *testutil.Fixture) {
 	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 
 	fx.Member(t, ws, user, "owner")
+	fx.Insert(t, "workspace_custom_role", testutil.Cols{"workspace_id": ws, "name": "Viewer"})
 	runtimeID := fx.Runtime(t, "Residue runtime", testutil.Cols{"status": "offline"})
 	agentID := fx.Agent(t, "Residue agent", runtimeID)
 	issueID := fx.Issue(t, "Residue issue")
@@ -219,7 +223,7 @@ func seedEveryWorkspaceFencedTable(t *testing.T, fx *testutil.Fixture) {
 		"lark_open_id": "ou_residue_user", "expires_at": testutil.Raw("now() + interval '10 minutes'"),
 	}, "token_hash = $1", tokenHash)
 
-	for _, table := range workspaceFencedTables {
+	for _, table := range workspaceResidueTables {
 		if fx.Count(t, fmt.Sprintf(`SELECT count(*) FROM %s WHERE workspace_id = $1`, table), ws) == 0 {
 			t.Fatalf("seed left %s empty", table)
 		}

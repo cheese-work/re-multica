@@ -19,9 +19,10 @@ import (
 // deadCandidate is a service on which only the candidate fails its health check.
 type deadCandidate struct{ live, candidate string }
 
-func (deadCandidate) Preflight(context.Context) error { return nil }
-func (deadCandidate) Stop(context.Context) error      { return nil }
-func (deadCandidate) Start(context.Context) error     { return nil }
+func (deadCandidate) Preflight(context.Context) error     { return nil }
+func (deadCandidate) Drain(context.Context, string) error { return nil }
+func (deadCandidate) Stop(context.Context) error          { return nil }
+func (deadCandidate) Start(context.Context) error         { return nil }
 
 func (s deadCandidate) Healthy(_ context.Context, id string) (updatetx.Ack, error) {
 	data, err := os.ReadFile(s.live)

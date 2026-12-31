@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -326,6 +327,7 @@ func TestReadVolumeCoversPublicRoutes(t *testing.T) {
 	f.UserID = f.User(t, "Read-volume test account", "read-volume-"+uuid.NewString()+"@example.test")
 	slug := "read-volume-" + uuid.NewString()[:8]
 	f.WorkspaceID = f.Workspace(t, "Read volume", slug)
+	f.Cleanup(t, `DELETE FROM inbox_item WHERE workspace_id = $1`, f.WorkspaceID)
 	f.Member(t, f.WorkspaceID, f.UserID, "owner")
 	f.Issue(t, "Read-volume fixture")
 	leader := f.Agent(t, "Export test leader", "")
@@ -354,20 +356,41 @@ func TestReadVolumeCoversPublicRoutes(t *testing.T) {
 			if err := rateRedis.Del(t.Context(), key).Err(); err != nil {
 				t.Fatal(err)
 			}
-			req := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
-			req.Header.Set("Authorization", "Bearer "+route.token)
-			req.Header.Set("X-Workspace-ID", f.WorkspaceID)
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("%s returned %d: %s", route.name, rec.Code, rec.Body)
+			read := func() {
+				t.Helper()
+				req := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
+				req.Header.Set("Authorization", "Bearer "+route.token)
+				req.Header.Set("X-Workspace-ID", f.WorkspaceID)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s returned %d: %s", route.name, rec.Code, rec.Body)
+				}
 			}
-			if got, err := rateRedis.HGet(t.Context(), key, "bytes").Int(); err != nil || got <= 0 {
-				t.Fatalf("%s did not record read bytes: %d, %v", route.name, got, err)
+			countAlerts := func() int {
+				return f.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id = $1 AND type = 'read_volume_alert'`, f.WorkspaceID)
+			}
+			before := countAlerts()
+			read()
+			readBytes, err := rateRedis.HGet(t.Context(), key, "bytes").Int()
+			if err != nil || readBytes <= 0 {
+				t.Fatalf("%s did not record read bytes: %d, %v", route.name, readBytes, err)
 			}
 			if got, err := rateRedis.HGet(t.Context(), key, "alerted").Int(); err != nil || got != 0 {
 				t.Fatalf("%s ordinary read: alerted = %d, %v", route.name, got, err)
+			}
+			if got := countAlerts(); got != before {
+				t.Fatalf("%s ordinary read delivered %d alerts", route.name, got-before)
+			}
+			// MCP resolves workspace access with an unscoped read before the
+			// tool read. Leave room for both so the tool itself trips the alert.
+			if err := rateRedis.HSet(t.Context(), key, "slot", time.Now().Unix()/300+1, "bytes", (200<<20)-readBytes).Err(); err != nil {
+				t.Fatal(err)
+			}
+			read()
+			if got := countAlerts(); got != before+1 {
+				t.Fatalf("%s burst delivered %d alerts, want one", route.name, got-before)
 			}
 		})
 	}

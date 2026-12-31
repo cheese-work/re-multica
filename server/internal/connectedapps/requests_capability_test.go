@@ -17,7 +17,10 @@ type membershipDB struct {
 }
 
 func (s *membershipDB) QueryRow(context.Context, string, ...any) pgx.Row {
-	return stubOverlayRow{err: s.err, row: []any{pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, s.role, pgtype.Timestamptz{}, pgtype.Timestamptz{}}}
+	return stubOverlayRow{err: s.err, row: []any{
+		pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, s.role,
+		pgtype.Timestamptz{}, pgtype.Timestamptz{}, pgtype.UUID{},
+	}}
 }
 
 func TestAppRequestCapabilityParity(t *testing.T) {

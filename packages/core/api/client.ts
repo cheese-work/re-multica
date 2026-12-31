@@ -317,6 +317,10 @@ import type {
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
+  DiscordInstallation,
+  ListDiscordInstallationsResponse,
+  RegisterDiscordRequest,
+  RedeemDiscordBindingTokenResponse,
   Squad,
   SquadExportPreview,
   ExportSquadRequest,
@@ -585,6 +589,12 @@ import {
   TelegramInstallationSchema,
   ListTelegramInstallationsResponseSchema,
   RedeemTelegramBindingTokenResponseSchema,
+  DiscordInstallationSchema,
+  ListDiscordInstallationsResponseSchema,
+  RedeemDiscordBindingTokenResponseSchema,
+  EMPTY_DISCORD_INSTALLATION,
+  EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE,
+  EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE,
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
@@ -692,6 +702,7 @@ import {
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
+  RuntimeLocalSkillImportRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
   SkillWriteReceiptSchema,
@@ -736,6 +747,8 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  WorkspaceStopSchema,
+  type WorkspaceStopStatus,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
@@ -1181,6 +1194,8 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
     clearTimeout(timer);
   }
 }
+
+type WorkspaceStopIntent = { stopped: boolean; revision: number };
 
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
@@ -1775,6 +1790,21 @@ export class ApiClient {
 
   async issueCliToken(): Promise<{ token: string }> {
     return this.fetch("/api/cli-token", { method: "POST" });
+  }
+
+  async inspectEnrollment(workspaceId: string, request_id: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/cli-login-code/enrollment/inspect`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id }),
+    });
+    return z.object({ host_label: z.string().trim().min(1), match_code: z.string().regex(/^[A-Z2-7]{8}$/) }).parse(raw);
+  }
+
+  async decideEnrollment(workspaceId: string, request_id: string, match_code: string, decision: "approved" | "denied") {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/cli-login-code/enrollment/decide`, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id, match_code, decision }),
+    });
+    return z.object({ status: z.literal(decision) }).parse(raw).status;
   }
 
   /**
@@ -4308,7 +4338,7 @@ export class ApiClient {
     runtimeId: string,
     data: CreateRuntimeLocalSkillImportRequest,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import`, {
+    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import?supports_receipt=true`, {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -4318,7 +4348,23 @@ export class ApiClient {
     runtimeId: string,
     requestId: string,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import/${requestId}`);
+    const raw: unknown = await this.fetch(
+      `/api/runtimes/${runtimeId}/local-skills/import/${requestId}?supports_receipt=true`,
+    );
+    return parseWithFallback<RuntimeLocalSkillImportRequest>(
+      raw,
+      RuntimeLocalSkillImportRequestSchema,
+      {
+        id: requestId,
+        runtime_id: runtimeId,
+        skill_key: "",
+        status: "failed",
+        error: "Malformed runtime local skill import response",
+        created_at: "",
+        updated_at: "",
+      },
+      { endpoint: "GET /api/runtimes/{id}/local-skills/import/{requestId}" },
+    );
   }
 
   async listAgentTasksPage(
@@ -4875,6 +4921,32 @@ export class ApiClient {
     return this.fetch(`/api/workspaces/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
+    });
+  }
+
+  async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop`, { signal });
+    return parseWithFallback<WorkspaceStopStatus | null>(raw, WorkspaceStopSchema, null, {
+      endpoint: "GET /api/workspaces/{id}/stop",
+    });
+  }
+
+  async beginWorkspaceStop(id: string, intent: WorkspaceStopIntent): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify(intent),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  async confirmWorkspaceStop(
+    id: string,
+    intent: WorkspaceStopIntent,
+    proof: Extract<TwoFactorVerification, { method: "passkey" }>,
+  ): Promise<WorkspaceStopIntent> {
+    return this.fetch(`/api/workspaces/${id}/stop/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ ...intent, proof }),
     });
   }
 
@@ -5485,6 +5557,13 @@ export class ApiClient {
     return this.fetch("/api/tokens", {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  }
+
+  async changePersonalAccessTokenWorkspaceLimit(workspaceId: string, tokenIds: string[], undo: boolean): Promise<void> {
+    await this.fetch("/api/tokens/workspace-limit", {
+      method: "POST",
+      body: JSON.stringify({ workspace_id: workspaceId, token_ids: tokenIds, undo }),
     });
   }
 
@@ -6131,6 +6210,15 @@ export class ApiClient {
   }
 
   // Projects
+  async repositoryCheckout(project: string, resource: string, workspace: WorkspaceScope) {
+    const endpoint = `/api/projects/${project}/resources/${resource}/checkout`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeader(workspace) });
+    const schema = z.enum(["workspace", "pending", "github", "readable"]);
+    const status = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!status) throw new Error("Unverified checkout");
+    return status;
+  }
+
   async listProjects(params?: { status?: string; include_archived?: boolean }): Promise<ListProjectsResponse> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);
@@ -6180,8 +6268,17 @@ export class ApiClient {
     });
   }
 
-  async createProject(data: CreateProjectRequest): Promise<Project> {
-    const raw = await this.fetch<unknown>("/api/projects", {
+  async repositoryProjects(url: string, workspace: WorkspaceScope) {
+    const endpoint = "/api/projects/from-repo";
+    const schema = z.array(z.object({ id: z.string(), title: z.string(), repo: z.string(), linked: z.boolean() }));
+    const raw = await this.fetch<unknown>(endpoint + "?repo=" + encodeURIComponent(url), { headers: workspaceHeader(workspace) });
+    const rows = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!rows) throw new Error("Cannot resolve repository projects");
+    return rows;
+  }
+
+  async createProject({ from_repository, ...data }: CreateProjectRequest): Promise<Project> {
+    const raw = await this.fetch<unknown>(from_repository ? "/api/projects/from-repo" : "/api/projects", {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -6219,6 +6316,20 @@ export class ApiClient {
   async restoreProject(id: string): Promise<Project> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/restore`, { method: "POST" });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/restore" });
+  }
+
+  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map`, { headers: workspaceHeader(wsId), signal });
+    const base = z.object({ id: z.string().min(1), project_id: z.literal(id), workspace_id: z.literal(wsId), label: z.string().nullish() });
+    const schema = z.object({
+      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: z.null(), name: z.string(),
+      people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["person", "agent"]).default("person") })),
+      sources: z.array(z.discriminatedUnion("resource_type", [
+        base.extend({ resource_type: z.literal("github_repo"), resource_ref: z.object({ url: z.string().min(1) }) }),
+        base.extend({ resource_type: z.literal("local_directory"), resource_ref: z.object({ local_path: z.string().min(1), label: z.string().optional() }) }),
+      ])),
+    });
+    return parseWithFallback<z.infer<typeof schema> | null>(raw, schema.nullable().catch(null), null, { endpoint: "GET /api/projects/:id/access-map" });
   }
 
   async getProjectMembers(id: string): Promise<ListProjectMembersResponse> {
@@ -8045,6 +8156,55 @@ export class ApiClient {
       RedeemTelegramBindingTokenResponseSchema,
       EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
       { endpoint: "POST /api/telegram/binding/redeem" },
+    );
+  }
+
+  async listDiscordInstallations(
+    workspaceId: string,
+  ): Promise<ListDiscordInstallationsResponse> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/discord/installations`);
+    return parseWithFallback(
+      raw,
+      ListDiscordInstallationsResponseSchema,
+      EMPTY_LIST_DISCORD_INSTALLATIONS_RESPONSE,
+      { endpoint: "GET /api/workspaces/:id/discord/installations" },
+    );
+  }
+
+  async registerDiscordBot(
+    workspaceId: string,
+    agentId: string,
+    body: RegisterDiscordRequest,
+  ): Promise<DiscordInstallation> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/discord/install?${search.toString()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+    return parseWithFallback(raw, DiscordInstallationSchema, EMPTY_DISCORD_INSTALLATION, {
+      endpoint: "POST /api/workspaces/:id/discord/install",
+    });
+  }
+
+  async deleteDiscordInstallation(workspaceId: string, installationId: string): Promise<void> {
+    await this.fetch(`/api/workspaces/${workspaceId}/discord/installations/${installationId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async redeemDiscordBindingToken(token: string): Promise<RedeemDiscordBindingTokenResponse> {
+    const raw = await this.fetch<unknown>(`/api/discord/binding/redeem`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    return parseWithFallback(
+      raw,
+      RedeemDiscordBindingTokenResponseSchema,
+      EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE,
+      { endpoint: "POST /api/discord/binding/redeem" },
     );
   }
 }

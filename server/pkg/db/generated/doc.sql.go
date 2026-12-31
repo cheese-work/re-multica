@@ -1008,7 +1008,7 @@ func (q *Queries) ListDocReadableProjectIDs(ctx context.Context, arg ListDocRead
 }
 
 const listDocReaders = `-- name: ListDocReaders :many
-SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.user_id::text AS reader_id FROM member m
+SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.custom_role_id, m.user_id::text AS reader_id FROM member m
 WHERE m.workspace_id = $1
   AND ($2::text = 'workspace' OR ($2::text = 'private' AND m.user_id = $3::uuid)
     OR ($2::text = 'project' AND EXISTS (
@@ -1025,13 +1025,14 @@ type ListDocReadersParams struct {
 }
 
 type ListDocReadersRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	Role        string             `json:"role"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	PinnedAt    pgtype.Timestamptz `json:"pinned_at"`
-	ReaderID    string             `json:"reader_id"`
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	Role         string             `json:"role"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	PinnedAt     pgtype.Timestamptz `json:"pinned_at"`
+	CustomRoleID pgtype.UUID        `json:"custom_role_id"`
+	ReaderID     string             `json:"reader_id"`
 }
 
 func (q *Queries) ListDocReaders(ctx context.Context, arg ListDocReadersParams) ([]ListDocReadersRow, error) {
@@ -1055,6 +1056,7 @@ func (q *Queries) ListDocReaders(ctx context.Context, arg ListDocReadersParams) 
 			&i.Role,
 			&i.CreatedAt,
 			&i.PinnedAt,
+			&i.CustomRoleID,
 			&i.ReaderID,
 		); err != nil {
 			return nil, err

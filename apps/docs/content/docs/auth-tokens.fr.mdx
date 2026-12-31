@@ -19,7 +19,7 @@ Les cookies du navigateur ne sont pas faits pour être copiés dans des scripts 
 
 Les comptes qui sont uniquement invités dans leurs espaces de travail ne peuvent pas créer de jetons d’accès personnels.
 
-Un jeton d'accès personnel (PAT) commence par `mul_` et représente votre compte. Il peut accéder à tous les espaces de travail et à toutes les API auxquels vous avez accès : protégez-le comme un mot de passe.
+Un jeton d'accès personnel (PAT) commence par `mul_` et représente votre compte. Par défaut, il peut accéder à tous les espaces de travail et à toutes les API auxquels vous avez accès : protégez-le comme un mot de passe.
 
 Lorsque vous créez un jeton dans **Paramètres → Accès développeur → Jetons API**, vous indiquez un nom et choisissez une expiration de 30 jours, 90 jours ou 1 an, ou « Sans expiration » ; 90 jours est présélectionné. Le jeton complet n'est affiché qu'une seule fois ; une fois fermé, Multica ne conserve que :
 
@@ -29,6 +29,8 @@ Lorsque vous créez un jeton dans **Paramètres → Accès développeur → Jeto
 
 La valeur complète ne peut pas être récupérée. Si vous la perdez, révoquez l'ancien jeton et créez-en un nouveau.
 
+Dans **Paramètres → Accès développeur → Jetons API**, vous pouvez limiter un jeton existant à l’espace de travail actuel ou appliquer cette limite à tous les jetons sans limite. Leur valeur reste la même. Annulez la limite sur ce même écran pour restaurer l’accès précédent.
+
 Les jetons statiques `mul_` limités à [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, liés à un seul espace de travail) sont créés et révoqués dans **Paramètres → Accès développeur → Clients externes (MCP)** plutôt que dans **Paramètres → Accès développeur → Jetons API**, et ne peuvent pas accéder aux endpoints REST, daemon ou WebSocket généraux.
 
 <Callout type="warning">
@@ -36,6 +38,8 @@ Ne mettez pas de PAT dans des dépôts, des tâches, des commentaires, des captu
 </Callout>
 
 ## Le CLI et les PAT
+
+La connexion par navigateur avec `multica login` ou `multica setup` (y compris avec `--remote`) crée un jeton pour un seul espace de travail. Si vous en avez plusieurs, ajoutez `--workspace-id <UUID>`. Si vous n’en avez aucun, créez-en un dans le navigateur. `--token` conserve les droits du jeton fourni.
 
 Lorsque vous exécutez `multica login`, le CLI ouvre le navigateur sur une étape d'autorisation explicite, redirige vers un rappel en boucle locale (`localhost`, `127.0.0.1` ou `[::1]` par défaut ; les adresses IPv4 LAN RFC 1918 ne sont autorisées que lorsqu'un serveur auto-hébergé définit `ALLOW_PRIVATE_CLI_CALLBACK=true`), puis crée un PAT valable 90 jours et l'enregistre dans le fichier de configuration du profil courant :
 
