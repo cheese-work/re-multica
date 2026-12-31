@@ -27,7 +27,7 @@ func (d *blockerListQuery) Query(ctx context.Context, sql string, args ...any) (
 
 // The ListIssueBlockers text before MUL-11540, kept to show the fixture
 // reproduces the plan it chose and that the rewrite returns the same rows.
-const legacyListIssueBlockers = `SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+const legacyListIssueBlockers = `SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,i.assignee_type,i.assignee_id,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
@@ -69,6 +69,7 @@ func blockerPlanFixture(t *testing.T) (*pgx.ConnConfig, *pgx.Conn) {
 	for _, statement := range []string{
 		`CREATE TABLE issue (id UUID PRIMARY KEY, workspace_id UUID NOT NULL, number INT NOT NULL, title TEXT NOT NULL,
 			status TEXT NOT NULL, project_id UUID, parent_issue_id UUID, stage INT,
+			assignee_type TEXT, assignee_id UUID,
 			position DOUBLE PRECISION NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
 		`CREATE INDEX idx_issue_workspace_id_keyset ON issue (workspace_id, id)`,
 		`CREATE INDEX idx_issue_workspace_parent ON issue (workspace_id, parent_issue_id)`,
