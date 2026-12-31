@@ -44,6 +44,8 @@ export type InboxItemType =
   | "managed_github_revocation_failed"
   | "agent_cache_alarm"
   | "account_security"
+  | "stuck_work_digest"
+  | "scheduled_autopilot_failed"
   | "read_volume_alert"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).

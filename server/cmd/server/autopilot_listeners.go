@@ -10,6 +10,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -118,4 +119,20 @@ func syncRunFromTaskEvent(ctx context.Context, svc *service.AutopilotService, e 
 	if e.Type == protocol.EventTaskCompleted || e.Type == protocol.EventTaskFailed {
 		svc.SyncRunFromLinkedIssueTask(ctx, task)
 	}
+}
+
+func registerScheduledAutopilotAlerts(bus *events.Bus, tasks *service.TaskService) {
+	bus.Subscribe(protocol.EventAutopilotRunDone, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		status, _ := payload["status"].(string)
+		id, _ := payload["autopilot_id"].(string)
+		ws, wsErr := util.ParseUUID(e.WorkspaceID)
+		autopilot, idErr := util.ParseUUID(id)
+		if (status != "failed" && status != "cancelled") || wsErr != nil || idErr != nil {
+			return
+		}
+		if err := tasks.NoticeScheduledAutopilotFailure(context.Background(), ws, autopilot); err != nil {
+			slog.Warn("scheduled autopilot alert", "error", err)
+		}
+	})
 }
