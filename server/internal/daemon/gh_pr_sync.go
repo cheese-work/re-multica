@@ -75,7 +75,7 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 		// confirmed personal local run (never cross-user, unattended autopilot,
 		// ownerless, or cloud), and the target repo must be authorized for local
 		// gh (not a GitHub App Bot-managed repo and not blocked).
-		if !d.workspaceGitHubEnabled(activeTask.WorkspaceID) || !canUsePersonalLocalFallback(activeTask) {
+		if !d.workspaceGitHubEnabled(activeTask.WorkspaceID) || !isDirectLocalOwner(activeTask) {
 			http.Error(w, "local pull request sync is only permitted on direct personal local runs while GitHub features are enabled", http.StatusForbidden)
 			return
 		}
@@ -84,7 +84,7 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 			RepoURL:       repoURL,
 			OperationKind: "repo",
 		})
-		if authResp.Mode != "host" && authResp.Mode != "host_fallback" {
+		if authResp.Mode != "host" {
 			http.Error(w, "local pull request sync is not authorized for this repository", http.StatusForbidden)
 			return
 		}

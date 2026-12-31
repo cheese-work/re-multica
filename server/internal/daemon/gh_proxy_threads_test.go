@@ -37,8 +37,8 @@ func TestGHAuthReviewThreads(t *testing.T) {
 	d.registerActiveRepoCheckoutTask("run-token", task)
 	handler := d.ghAuthHandler()
 	for _, tc := range []struct{ name, repo, mode string }{
-		{"covered", "acme/app", "bot"}, {"unknown", "", "host_fallback"}, {"uncovered", "other/repo", "host_fallback"}, {"mixed", "mixed", "host_fallback"},
-		{"GraphQL errors", "errors", "host_fallback"}, {"wrong type", "wrong-type", "host_fallback"}, {"short result", "short", "host_fallback"}, {"unmanaged", "unmanaged", "host"},
+		{"covered", "acme/app", "bot"}, {"unknown", "", "blocked"}, {"uncovered", "other/repo", "blocked"}, {"mixed", "mixed", "blocked"},
+		{"GraphQL errors", "errors", "blocked"}, {"wrong type", "wrong-type", "blocked"}, {"short result", "short", "blocked"}, {"claimed bot stays isolated after settings change", "unmanaged", "blocked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			http.DefaultTransport = threadTransport(func(r *http.Request) (*http.Response, error) {
