@@ -6,6 +6,8 @@ import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { isHeldRun } from "@multica/core/run-verification";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -29,6 +31,7 @@ import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from ".
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
+import { queuedClaimReason } from "../../runtimes/components/claim-status";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { formatDuration as formatAgentTime } from "../../dashboard/utils";
 import {
@@ -365,7 +368,7 @@ export function ActiveTaskRow({
           </>
         ) : (
           <span className={`${tone} min-w-0 truncate`} title={task.provider_wait_reason}>
-            {label}
+            {task.status === "queued" ? <QueuedTaskLabel task={task} label={label} /> : label}
             {task.status === "queued" && task.provider_wait_reason && ` · ${task.provider_wait_reason}`}
           </span>
         )}
@@ -416,6 +419,14 @@ export function ActiveTaskRow({
       />
     </RowShell>
   );
+}
+
+function QueuedTaskLabel({ task, label }: { task: AgentTask; label: string }) {
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const { t } = useT("runtimes");
+  const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
+  const reason = queuedClaimReason(task, runtimes?.find((runtime) => runtime.id === task.runtime_id));
+  return reason ? t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason]) }) : label;
 }
 
 // ─── Queued group ──────────────────────────────────────────────────────────

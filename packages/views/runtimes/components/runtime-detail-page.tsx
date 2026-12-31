@@ -1,5 +1,7 @@
 "use client";
 
+import { claimWorkload } from "./claim-status";
+import { MachineClaimWarnings } from "./claim-warnings";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -370,6 +372,7 @@ export function RuntimeDetailPage({
           />
           <SandboxReadings scope="machine" recovery entries={machine.runtimes.map((runtime) => ({ runtime, name: runtime.name }))} />
 
+          <MachineClaimWarnings machine={machine} workload={claimWorkload(tasks)} />
           {cliRuntime ? (
             <CliRestartSection
               key={wsId + ":" + currentUserId + ":" + machine.id}

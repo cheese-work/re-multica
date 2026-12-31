@@ -1,4 +1,30 @@
 {
+  "claim_pause": {
+    "since": "Since {{since}}",
+    "since_unknown": "Start time not reported",
+    "waiting": "Waiting · {{reason}}",
+    "banner": "Runs waiting for {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "Low disk space",
+      "low_memory": "Low memory",
+      "update_hold": "Update in progress",
+      "paused": "Paused by an operator",
+      "offline": "Offline",
+      "busy": "All slots busy",
+      "quota": "Provider quota hold",
+      "unknown": "Reason not reported"
+    },
+    "resume": {
+      "low_disk": "Resumes when disk space recovers",
+      "low_memory": "Resumes when memory is available",
+      "update_hold": "Resumes when the update settles",
+      "paused": "Resumes when an operator resumes dispatch",
+      "offline": "Resumes when the daemon reconnects",
+      "busy": "Resumes when a slot opens",
+      "quota": "Resumes when the provider allows more work",
+      "unknown": "Check the daemon for its status"
+    }
+  },
   "sandbox": {
     "blocked": "Sandbox required · Runs blocked",
     "daemon_sandbox": "Sandbox",

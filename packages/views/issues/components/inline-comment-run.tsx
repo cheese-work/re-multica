@@ -37,6 +37,8 @@ import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../a
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
+import { queuedClaimReason } from "../../runtimes/components/claim-status";
+import { useClaimText } from "../../runtimes/components/claim-warnings";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
@@ -450,6 +452,7 @@ const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waitin
  */
 function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): string {
   const { t } = useT("issues");
+  const claimText = useClaimText();
   const isQueued = task.status === "queued";
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
   const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
@@ -458,25 +461,31 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
 
   return useMemo(() => {
     if (!isQueued) return t(($) => $.inline_run.queued);
-    if (task.provider_wait_reason) return task.provider_wait_reason;
     const agent = agents?.find((a) => a.id === task.agent_id);
-    const runtime = agent ? (runtimes?.find((r) => r.id === agent.runtime_id) ?? null) : null;
+    const runtime = runtimes?.find((r) => r.id === (task.runtime_id || agent?.runtime_id));
     const presence =
       agent && snapshot
         ? deriveAgentPresenceDetail({
             agent,
-            runtime,
+            runtime: runtime ?? null,
             tasks: snapshot.filter((entry) => entry.agent_id === agent.id),
             now: Date.now(),
           })
         : null;
     const runtimeActiveCount =
       runtime && snapshot ? (countActiveRuntimeTasks(snapshot).get(runtime.id) ?? 0) : 0;
+    const reason = queuedClaimReason(task, runtime, runtimeActiveCount);
+    if (reason && reason !== "unknown") {
+      const label = claimText(($) => $.claim_pause.reason[reason]);
+      return claimText(($) => $.claim_pause.waiting, {
+        reason: task.provider_wait_reason ? `${label} · ${task.provider_wait_reason}` : label,
+      });
+    }
     const waitKind = deriveQueuedWaitKind({
       task,
       presence,
       issueTasks,
-      runtime,
+      runtime: runtime ?? null,
       runtimeActiveCount,
     });
     switch (waitKind) {
@@ -493,9 +502,11 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       case "agent_busy":
         return t(($) => $.inline_run.queued_agent_busy, { name });
       default:
-        return t(($) => $.inline_run.queued);
+        return reason
+          ? claimText(($) => $.claim_pause.waiting, { reason: claimText(($) => $.claim_pause.reason[reason]) })
+          : t(($) => $.inline_run.queued);
     }
-  }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t]);
+  }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t, claimText]);
 }
 
 const NO_STEERS: readonly DeliveredSteer[] = [];

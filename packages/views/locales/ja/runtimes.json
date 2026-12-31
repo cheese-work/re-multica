@@ -1,4 +1,30 @@
 {
+  "claim_pause": {
+    "since": "{{since}}から",
+    "since_unknown": "開始時刻の報告なし",
+    "waiting": "待機中 · {{reason}}",
+    "banner": "{{name}}の空きを待っている実行があります · {{reason}}",
+    "reason": {
+      "low_disk": "ディスクの空き容量不足",
+      "low_memory": "メモリ不足",
+      "update_hold": "更新中",
+      "paused": "手動で一時停止",
+      "offline": "オフライン",
+      "busy": "すべてのスロットが使用中",
+      "quota": "プロバイダーの利用枠待ち",
+      "unknown": "理由の報告なし"
+    },
+    "resume": {
+      "low_disk": "ディスクの空き容量が回復すると再開します",
+      "low_memory": "メモリが空くと再開します",
+      "update_hold": "更新が終わると再開します",
+      "paused": "運用担当者が再開すると実行できます",
+      "offline": "デーモンが再接続すると再開します",
+      "busy": "スロットが空くと再開します",
+      "quota": "プロバイダーが新しい処理を受け付けると再開します",
+      "unknown": "デーモンの状態を確認してください"
+    }
+  },
   "sandbox": {
     "blocked": "サンドボックスが必要なため実行をブロック中",
     "daemon_sandbox": "サンドボックス",

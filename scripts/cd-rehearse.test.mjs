@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { judge, load, measure, startupTimeline, summarize, tracked } from "./cd-rehearse.mjs";
+import { judge, load, measure, postgresHostsOverride, startupTimeline, summarize, tracked } from "./cd-rehearse.mjs";
 
 const at = (start, ok = true, ms = 5) => ({ at: start, ms, ok });
 
@@ -97,4 +97,10 @@ test("the hold proxy listens on loopback only, takes no live port and needs no D
   assert.deepEqual(sites, [["{$PROXY_API_PORT:18180}", "{$BACKEND_PORT:8080}"], ["{$PROXY_WEB_PORT:13100}", "{$FRONTEND_PORT:3000}"]]);
   assert.equal(caddy.match(/^http:/gm).length, 2);
   assert.match(caddy, /reverse_proxy \{file\.\/state\/upstream\}:\{args\[0\]\} /);
+});
+
+test("the rehearsal binds the postgres hostname to the discovered IPv4 address", () => {
+  assert.equal(postgresHostsOverride("10.89.0.2"), 'services:\n  backend:\n    extra_hosts:\n      - "postgres:10.89.0.2"\n');
+  assert.throws(() => postgresHostsOverride(""), /no rehearsal IPv4 address/);
+  assert.throws(() => postgresHostsOverride("127.0.0.1\nexample"), /no rehearsal IPv4 address/);
 });
