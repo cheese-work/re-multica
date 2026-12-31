@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pelletier/go-toml/v2"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
@@ -133,30 +134,72 @@ const (
 // shrink it, same as the other timing knobs in this package.
 var pendingWorkHintMinInterval = time.Second
 
-// repoCheckoutModeFor picks the Git metadata layout for a task's
-// `multica repo checkout`. Under Codex's workspace-write sandbox a linked
-// worktree's gitdir resolves into the shared cache and stays read-only even
-// when the task workdir is an explicit writable root, so `git add` /
-// `git commit` fail from inside the checkout — Linux hit this in
-// multica-ai/multica#2925, Codex's native Windows sandbox in
-// multica-ai/multica#6449.
-//
-// Both platforms now default to danger-full-access (execenv's
-// codexSandboxPolicyFor), so in practice only a user who opted into
-// windows.sandbox still trips the Windows case. The layout stays a per-platform
-// choice rather than a per-policy one: it is decided before a task's resolved
-// sandbox config is known, one workdir is reused across tasks whose policies
-// can differ, and task-local metadata is correct under either policy.
-func repoCheckoutModeFor(provider, goos string) string {
+// A sandboxed Codex shell may write the checkout but cannot update a linked
+// worktree's Git metadata in the shared cache (multica-ai/multica#2925, #6449).
+// Preserve Windows isolation and use Linux worktrees only with full access.
+func repoCheckoutModeFor(provider, goos, codexHome string, args []string) string {
 	if provider != "codex" {
 		return ""
 	}
 	switch goos {
-	case "linux", "windows":
+	case "windows":
 		return repoCheckoutModeIsolated
-	default:
-		return ""
+	case "linux":
+		if !codexCheckoutHasFullAccess(codexHome, args) {
+			return repoCheckoutModeIsolated
+		}
 	}
+	return ""
+}
+
+func codexCheckoutHasFullAccess(codexHome string, args []string) bool {
+	if codexHome == "" {
+		return false
+	}
+	// Read the generated config so the checkout follows the policy written by
+	// execenv, including future changes to the daemon's Linux policy.
+	body, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	var cfg map[string]any
+	if err != nil || toml.Unmarshal(body, &cfg) != nil ||
+		cfg["sandbox_mode"] != "danger-full-access" || cfg["profile"] != nil || cfg["default_permissions"] != nil {
+		return false
+	}
+
+	// Keep isolated metadata if launch args may select another sandbox.
+	// Other config overrides, such as model settings, are common.
+	for i := 0; i < len(args); i++ {
+		flag, value, inline := strings.Cut(args[i], "=")
+		switch flag {
+		case "--sandbox", "-s", "--profile", "-p", "--full-auto":
+			return false
+		case "-c", "--config":
+			if !inline {
+				i++
+				if i >= len(args) {
+					return false
+				}
+				value = args[i]
+			}
+		default:
+			// Codex also accepts the compact short-option spellings.
+			if strings.HasPrefix(flag, "-s") || strings.HasPrefix(flag, "-p") {
+				return false
+			}
+			if !strings.HasPrefix(flag, "-c") {
+				continue
+			}
+			value = args[i][2:]
+		}
+
+		key, _, found := strings.Cut(value, "=")
+		var override map[string]any
+		if !found || toml.Unmarshal([]byte(key+" = true"), &override) != nil ||
+			override["sandbox_mode"] != nil || override["sandbox_workspace_write"] != nil ||
+			override["profile"] != nil || override["profiles"] != nil || override["default_permissions"] != nil {
+			return false
+		}
+	}
+	return true
 }
 
 const (
@@ -11111,9 +11154,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if sessionProxy != nil {
 		defer sessionProxy.toolOutputDirs.Delete(task.ID)
 	}
-	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
-		agentEnv[repoCheckoutModeEnv] = checkoutMode
-	}
 	if task.AutopilotRunID != "" {
 		agentEnv["MULTICA_AUTOPILOT_RUN_ID"] = task.AutopilotRunID
 	}
@@ -11222,6 +11262,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	if _, overridden := agentEnv[repoCheckoutModeEnv]; !overridden {
+		if mode := repoCheckoutModeFor(provider, runtime.GOOS, agentEnv["CODEX_HOME"], codexSandboxArgs); mode != "" {
+			agentEnv[repoCheckoutModeEnv] = mode
+		}
+	}
 	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
 	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
 
