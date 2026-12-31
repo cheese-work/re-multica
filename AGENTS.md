@@ -31,6 +31,7 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 
 - Before editing code, run `node scripts/check-open-pr-overlap.mjs <paths you will edit>` and read any PR it names.
 - Before every push: `make prepush` (about a minute, no database; only checks files changed since `origin/main`)
+- When a draft PR is ready for agent review, keep it in draft and run `gh pr edit <number> --add-label codex-review` before waiting for CI. The label starts full CI so the required `backend` and `frontend` checks can pass and review can start. Leave the label on for review-time pushes.
 - Frontend (web client; excludes the native desktop and mobile apps): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`, `pnpm check:ui-motion`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
 - Start every agent test or review database with [`scripts/test-db.sh`](scripts/test-db.sh) from the repository root. It uses a 2 GiB tmpfs and prints a disposable loopback URL. Run `stop` with the same name when the tests finish. For example:

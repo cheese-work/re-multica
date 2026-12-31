@@ -240,7 +240,7 @@ function productionNeeds(gate, outputs) {
   const dependencies = field(jobs[gate], /^    needs: \[(.+)\]$/m).split(", ");
   return Object.fromEntries(dependencies.map((job) => {
     if (job === "changes") return [job, { result: "success", outputs }];
-    const scope = field(jobs[job], /^    if: \$\{\{ needs\.changes\.outputs\.(\w+) == 'true' \}\}$/m);
+    const scope = field(jobs[job], /^    if: \$\{\{ (?:needs\.changes\.outputs\.draft_ci != 'true' && )?needs\.changes\.outputs\.(\w+) == 'true'(?: \|\| .+)? \}\}$/m);
     return [job, { result: outputs[scope] === "true" ? "success" : "skipped" }];
   }));
 }
@@ -248,7 +248,7 @@ function productionNeeds(gate, outputs) {
 for (const gate of ["frontend", "backend"]) {
   test(`production ${gate} gate matches every dependency, condition and scope output`, () => {
     const mapping = productionMapping(gate);
-    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.deferred != 'true' \}\}$/m);
+    assert.match(jobs[gate], /^    if: \$\{\{ always\(\) && needs\.changes\.outputs\.deferred != 'true' \}\}$/m);
     assert.match(jobs[gate], /^          NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
     assert.match(jobs[gate], /^        run: node scripts\/ci-scope\.mjs gate$/m);
     for (const scope of Object.values(mapping)) {

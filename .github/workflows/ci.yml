@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   merge_group:
   schedule:
     - cron: "23 3 * * *"
@@ -41,6 +42,7 @@ jobs:
       pull-requests: read
     outputs:
       deferred: ${{ steps.batch.outputs.deferred }}
+      draft_ci: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true && !contains(github.event.pull_request.labels.*.name, 'codex-review') }}
       frontend: ${{ steps.decide.outputs.frontend }}
       docs: ${{ steps.decide.outputs.docs }}
       backend: ${{ steps.decide.outputs.backend }}
@@ -115,6 +117,10 @@ jobs:
         if: steps.batch.outputs.deferred != 'true'
         run: node --test scripts/ci-scope.test.mjs scripts/go-test-scope.test.mjs scripts/go-affected-packages.test.mjs scripts/cd-deploy.test.mjs
 
+      - name: Check draft CI contract
+        if: steps.batch.outputs.deferred != 'true'
+        run: node --test scripts/ci-draft.test.mjs
+
       - name: Check verification feature map
         if: steps.batch.outputs.deferred != 'true'
         run: node scripts/check-verification-map.mjs
@@ -158,7 +164,7 @@ jobs:
 
   sqlc-check:
     needs: changes
-    if: ${{ needs.changes.outputs.sqlc == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.sqlc == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -193,7 +199,7 @@ jobs:
   # increases total runner-minutes but reduces wall-clock feedback time.
   frontend-build:
     needs: changes
-    if: ${{ needs.changes.outputs.frontend == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
     env:
       # Pin turbo's filesystem cache somewhere actions/cache can address.
@@ -290,7 +296,7 @@ jobs:
 
   frontend-test:
     needs: changes
-    if: ${{ needs.changes.outputs.frontend == 'true' }}
+    if: ${{ needs.changes.outputs.frontend == 'true' || (needs.changes.outputs.draft_ci == 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.quality_only == 'true')) }}
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
@@ -299,6 +305,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ needs.changes.outputs.draft_ci == 'true' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup pnpm
@@ -335,7 +342,12 @@ jobs:
         if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
         run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
+      - name: Check affected frontend packages
+        if: needs.changes.outputs.draft_ci == 'true'
+        run: pnpm exec turbo typecheck lint test --filter="...[HEAD^1]" --filter='!@multica/desktop' --filter='!@multica/mobile'
+
       - name: Test web and core
+        if: needs.changes.outputs.draft_ci != 'true'
         # Same filter rationale as frontend-build. Type errors are not this
         # job's responsibility -- frontend-build owns the `typecheck` task.
         # `test` reaches dependency sources through the hash-only
@@ -362,7 +374,7 @@ jobs:
   frontend-views-test:
     name: frontend-views-test (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
-    if: ${{ needs.changes.outputs.frontend == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.frontend == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -458,7 +470,7 @@ jobs:
   # the frontend critical path.
   docs-test:
     needs: changes
-    if: ${{ needs.changes.outputs.docs == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.docs == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -493,7 +505,7 @@ jobs:
   # with `next start` proxying /api and /ws to the API.
   e2e:
     needs: changes
-    if: ${{ needs.changes.outputs.e2e == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.e2e == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -686,7 +698,7 @@ jobs:
   # Preserve the aggregate check names while validating intentional skips.
   frontend:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, docs-test, e2e]
-    if: ${{ !cancelled() && needs.changes.outputs.deferred != 'true' }}
+    if: ${{ always() && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.1.0
@@ -826,6 +838,7 @@ jobs:
       # backend-migrate-tests under the same `backend` gate, keeping them off
       # this job's critical path and out of the published Go build cache.
       - name: Build
+        if: needs.changes.outputs.draft_ci != 'true'
         run: cd server && go build -race ./...
 
       - name: Run migrations
@@ -888,7 +901,7 @@ jobs:
   # to relink.
   backend-agent-tests:
     needs: changes
-    if: ${{ needs.changes.outputs.backend == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     env:
       # Same policy as backend-tests: CI always executes the tests it reports.
@@ -948,7 +961,7 @@ jobs:
   backend-handler-tests:
     name: backend-handler-tests (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
-    if: ${{ needs.changes.outputs.backend == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.backend == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1041,7 +1054,7 @@ jobs:
   # no longer adds its ~35s to that job's tail.
   backend-migrate-tests:
     needs: changes
-    if: ${{ needs.changes.outputs.backend == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -1129,7 +1142,7 @@ jobs:
   # The aggregate backend job below still treats both jobs as one merge gate.
   go-vulnerability-scan:
     needs: changes
-    if: ${{ needs.changes.outputs.backend == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -1161,7 +1174,7 @@ jobs:
   # runs in parallel with the long pole instead of extending it.
   backend-darwin-vet:
     needs: changes
-    if: ${{ needs.changes.outputs.backend == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -1216,7 +1229,7 @@ jobs:
   # SQL verification, and the vulnerability scan to run independently.
   backend:
     needs: [changes, backend-tests, backend-agent-tests, backend-handler-tests, backend-migrate-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
-    if: ${{ !cancelled() && needs.changes.outputs.deferred != 'true' }}
+    if: ${{ always() && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.1.0
@@ -1243,7 +1256,7 @@ jobs:
     # matching is visible in the log instead of passing as "ok"; the test names
     # in that log say which check failed.
     needs: changes
-    if: ${{ needs.changes.outputs.runtime == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.runtime == 'true' }}
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -1641,7 +1654,7 @@ jobs:
   # thousand iterations.
   macos-processtree:
     needs: changes
-    if: ${{ needs.changes.outputs.processtree == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.processtree == 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6.1.0
@@ -1663,7 +1676,7 @@ jobs:
     # why. Pull requests only — a push to main has no description to read,
     # and the branch it came from was already checked.
     needs: changes
-    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' && needs.changes.outputs.draft_ci != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -1691,7 +1704,7 @@ jobs:
     # installers share one port contract, and neither is covered by the
     # frontend job.
     needs: changes
-    if: ${{ needs.changes.outputs.installer == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.installer == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1790,7 +1803,7 @@ jobs:
 
   frontend-quality:
     needs: changes
-    if: ${{ needs.changes.outputs.quality_only == 'true' }}
+    if: ${{ needs.changes.outputs.draft_ci != 'true' && needs.changes.outputs.quality_only == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.1.0
