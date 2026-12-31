@@ -11,8 +11,9 @@ const (
 // RestartInstance is advertised only by standalone CLI processes. ID is
 // generated once per boot and stays the same across network reconnects.
 type RestartInstance struct {
-	Reason        ClaimPause `json:"claims_paused_reason,omitempty"`
-	PausedSeconds int64      `json:"claims_paused_seconds,omitempty"`
+	Checkout      *CheckoutProof `json:"checkout_proof,omitempty"`
+	Reason        ClaimPause     `json:"claims_paused_reason,omitempty"`
+	PausedSeconds int64          `json:"claims_paused_seconds,omitempty"`
 
 	ID          string `json:"id"`
 	Profile     string `json:"profile"`
@@ -53,4 +54,17 @@ type RestartReport struct {
 type RestartGrant struct {
 	ID      string `json:"id"`
 	Receipt string `json:"receipt"`
+}
+
+// CheckoutProbe binds one pending run to one prior checkout.
+type CheckoutProbe struct {
+	Key     string `json:"key"`
+	WorkDir string `json:"work_dir"`
+	URL     string `json:"url"`
+}
+type CheckoutProof struct {
+	RemoteVerified bool   `json:"remote_verified,omitempty"`
+	Key            string `json:"key"`
+	Branch         string `json:"branch"`
+	SHA            string `json:"sha"`
 }

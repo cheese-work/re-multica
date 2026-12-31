@@ -1237,6 +1237,7 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "run_timeline": {
+    "checkout_unverified": "La ejecución sigue en este equipo porque no se pudo verificar el envío de los cambios al repositorio remoto.",
     "spill_disk": "Faltaba espacio en disco en {{from}}. La ejecución se trasladó a {{to}}.",
     "spill_memory": "Faltaba memoria en {{from}}. La ejecución se trasladó a {{to}}.",
     "capacity_spill": "{{from}} no tenía capacidad. La ejecución se trasladó a {{to}}.",

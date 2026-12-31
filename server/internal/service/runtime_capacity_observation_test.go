@@ -13,6 +13,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestRuntimeCapacityObservation(t *testing.T) {
@@ -429,5 +430,51 @@ func TestCapacityPressure(t *testing.T) {
 	source.Reason = "low_disk"
 	peer.Reason = ""
 	check(1)
+	check(1)
+}
+
+func TestCapacityContinuation(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	project := f.fx.Insert(t, "project", testutil.Cols{"workspace_id": f.fx.WorkspaceID, "title": "application"})
+	f.exec(`INSERT INTO project_resource (project_id,workspace_id,resource_type,resource_ref) VALUES ($1,$2,'github_repo','{"url":"https://github.com/sample/repo"}')`, project, f.fx.WorkspaceID)
+	issue := f.fx.Issue(t, "follow up")
+	f.exec("UPDATE issue SET project_id=$1 WHERE id=$2", project, issue)
+	f.queue("completed", testutil.Cols{"issue_id": issue, "session_id": "previous", "work_dir": "/ws/task/workdir"})
+	id := f.queue("queued", testutil.Cols{"issue_id": issue})
+	source := util.MustParseUUID(f.runtimes[0])
+	probe := PendingCheckout(t.Context(), f.svc.Queries, source, util.MustParseUUID(id))
+	if probe == nil {
+		t.Fatal("missing checkout request")
+	}
+	var proof *protocol.CheckoutProof
+	check := func(want int) {
+		t.Helper()
+		err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+			if rt.ID == source {
+				return RuntimeSlotReport{Max: 2, Reason: protocol.LowMemory, PausedSeconds: 180, Checkout: proof}
+			}
+			return RuntimeSlotReport{Max: 2}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(id))
+		if err != nil || util.UUIDToString(task.RuntimeID) != f.runtimes[want] || task.ForceFreshSession != (want == 1) {
+			t.Fatalf("want %d, got %v fresh %v err %v", want, task.RuntimeID, task.ForceFreshSession, err)
+		}
+		if want == 0 && !strings.Contains(string(task.Context), "checkout_unverified") {
+			t.Fatal("missing wait reason")
+		}
+		if want == 1 && !strings.Contains(string(task.Context), proof.SHA) {
+			t.Fatal("missing pushed commit")
+		}
+	}
+	check(0)
+	proof = &protocol.CheckoutProof{Key: "another task", SHA: strings.Repeat("a", 40), Branch: "topic"}
+	check(0)
+	proof.Key = probe.Key
+	check(0)
+	proof.RemoteVerified = true
 	check(1)
 }
