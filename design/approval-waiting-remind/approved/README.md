@@ -2,9 +2,9 @@
 
 Cheese approved Doop snapshot `UGq7ARuYjj` on 31 December 2026.
 
-RC-333 records the Gate 2 approval, exact UX review and implementation handoff.
+RC-333 records the Gate 2 approval (`01a2ca0b-0d55-7871-9802-7b6210989522`) and exact UX PASS (`01a2c62a-1281-7ed3-90cb-f28cb437dad2`).
 
-Doop reported 78 unchanged frames and zero additions, removals or changes before and after export. The manifest records 23 selected frames, their native sizes and checksums. The HTML retains Doop component references and prototype actions. Use Doop for prototype playback. The repository exports use their CSS fallback fonts. The UX reviewer recorded 60 of 60 exported replay steps passed and zero scoped prototype problems across 126 interactions. Signed-in player replay was pending.
+Doop reported 78 unchanged frames and zero additions, removals or changes before and after export. The manifest records 23 selected frames, their native sizes and checksums. Each HTML file embeds the expanded components, their styles and the design tokens for standalone viewing. The exports use CSS fallback fonts. Use Doop for prototype playback. The UX reviewer recorded 60 of 60 exported replay steps passed and zero scoped prototype problems across 126 interactions. Signed-in player replay was pending.
 
 ## Build requirements
 
