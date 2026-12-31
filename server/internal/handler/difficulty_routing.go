@@ -144,8 +144,13 @@ func claudeTierModel(actual, family string, models []ModelEntry) (string, string
 	}
 	// A custom route can only use candidates under the same route prefix.
 	route := actual[:strings.LastIndexAny(actual, ":/")+1]
-	if len(models) == 0 && family == "opus" {
-		return route + "claude-opus-5-6", "catalog_tier_fallback"
+	if len(models) == 0 {
+		switch family {
+		case "opus":
+			return route + "claude-opus-5-6", "catalog_tier_fallback"
+		case "sonnet":
+			return route + "claude-sonnet-5-6", "catalog_tier_fallback"
+		}
 	}
 	first, reason := "", "catalog_tier_unavailable"
 	for _, model := range models {
