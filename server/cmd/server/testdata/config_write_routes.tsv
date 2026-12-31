@@ -43,6 +43,7 @@ http	DELETE	/api/issues/{id}/reactions	non-config	RemoveIssueReaction
 http	DELETE	/api/issues/{id}/wakeups/{wakeupID}	non-config	DeleteIssueWakeup
 http	DELETE	/api/labels/{id}/	gated	DeleteLabel
 http	DELETE	/api/mcp	protocol	*publicmcp.Service
+http	DELETE	/api/me/channel-bindings/{bindingId}	gated	DeleteMyChannelBinding
 http	DELETE	/api/me/github	gated	DisconnectMyGitHub
 http	DELETE	/api/oauth/mcp/grants/{id}	gated	HandleRevokeGrant
 http	DELETE	/api/pins/{itemType}/{itemId}	non-config	DeletePin
@@ -54,6 +55,7 @@ http	DELETE	/api/projects/{id}/resources/{resourceId}	gated	DeleteProjectResourc
 http	DELETE	/api/projects/{id}/subscription	non-config	UnsubscribeFromProject
 http	DELETE	/api/quick-actions/{id}/	gated	DeleteQuickAction
 http	DELETE	/api/runtimes/{runtimeId}/	gated	DeleteAgentRuntime
+http	DELETE	/api/runtimes/{runtimeId}/run-verification/grant	gated	EndRunVerification
 http	DELETE	/api/skills/{id}/	gated	DeleteSkill
 http	DELETE	/api/skills/{id}/files/{fileId}	gated	DeleteSkillFile
 http	DELETE	/api/skills/{id}/labels/{labelId}	gated	DetachLabelFromSkill
@@ -157,6 +159,7 @@ http	POST	/api/autopilots/{id}/deliveries/{deliveryId}/replay	non-config	ReplayA
 http	POST	/api/autopilots/{id}/trigger	non-config	TriggerAutopilot
 http	POST	/api/autopilots/{id}/triggers	gated	CreateAutopilotTrigger
 http	POST	/api/autopilots/{id}/triggers/{triggerId}/rotate-webhook-token	gated	RotateAutopilotTriggerWebhookToken
+http	POST	/api/channel-binding/preview	non-config	PreviewChannelBinding
 http	POST	/api/chat/pinned-agents	non-config	PinChatAgent
 http	POST	/api/chat/sessions/	non-config	CreateChatSession
 http	POST	/api/chat/sessions/{sessionId}/messages	non-config	SendChatMessage
@@ -265,6 +268,8 @@ http	POST	/api/inbox/{id}/snooze	non-config	SnoozeInboxItem
 http	POST	/api/inbox/{id}/unarchive	non-config	UnarchiveInboxItem
 http	POST	/api/inbox/{id}/unread	non-config	MarkInboxUnread
 http	POST	/api/inbox/{id}/unsnooze	non-config	UnsnoozeInboxItem
+http	POST	/api/instruction-changes/{id}/confirm	gated	ConfirmInstructionChange
+http	POST	/api/instruction-changes/{id}/reject	gated	RejectInstructionChange
 http	POST	/api/integrations/composio/connect/init	gated	ComposioConnectInit
 http	POST	/api/invitations/{id}/accept	gated	AcceptInvitation
 http	POST	/api/invitations/{id}/decline	gated	DeclineInvitation
@@ -365,6 +370,7 @@ http	POST	/api/projects/{id}/restore	gated	RestoreProject
 http	POST	/api/projects/{id}/workflow	gated	SetProjectWorkflow
 http	POST	/api/properties/	gated	CreateProperty
 http	POST	/api/quick-actions/	gated	CreateQuickAction
+http	POST	/api/run-verification/release	gated	ReleaseHeldRuns
 http	POST	/api/runtimes/{runtimeId}/archive-agents-and-delete	gated	UnbindAgentsAndDeleteRuntime
 http	POST	/api/runtimes/{runtimeId}/cli-tools/{tool}/ensure	gated	EnsureRuntimeCLITool
 http	POST	/api/runtimes/{runtimeId}/drain	gated	DrainMachine
@@ -502,6 +508,7 @@ http	PUT	/api/plugin-bridge/v1/storage/{scope}/{key}	gated	PutPluginStorage
 http	PUT	/api/projects/{id}/	gated	UpdateProject
 http	PUT	/api/projects/{id}/resources/{resourceId}	gated	UpdateProjectResource
 http	PUT	/api/projects/{id}/subscription	non-config	SubscribeToProject
+http	PUT	/api/runtimes/{runtimeId}/run-verification	gated	SetRunVerification
 http	PUT	/api/secret-scan/settings	gated	UpdateSettings
 http	PUT	/api/skills/{id}/	gated	UpdateSkill
 http	PUT	/api/skills/{id}/files	gated	UpsertSkillFile

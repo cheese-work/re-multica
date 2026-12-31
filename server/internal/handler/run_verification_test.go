@@ -927,7 +927,7 @@ func TestAgentSettingsOnAProtectedMachineNeedAVerification(t *testing.T) {
 	endWindow := func() { dbfx.Exec(t, `DELETE FROM two_factor_grant WHERE user_id = $1`, m.owner) }
 	stored := map[string]any{
 		"name": "renamed " + uuid.NewString()[:8], "instructions": "as before", "custom_args": []string{"--fast"},
-		"runtime_config": map[string]any{"mode": "x"}, "mcp_config": map[string]any{"mcpServers": map[string]any{}}, "runtime_id": m.runtimeID,
+		"runtime_config": map[string]any{"mode": "x"}, "runtime_id": m.runtimeID,
 	}
 	update := func(body map[string]any, secret string) *testutil.Response {
 		req := inSession(newRequestAs(m.owner, http.MethodPatch, "/", body), m.owner)
@@ -941,11 +941,9 @@ func TestAgentSettingsOnAProtectedMachineNeedAVerification(t *testing.T) {
 	update(stored, "").Want(http.StatusOK)
 
 	for name, body := range map[string]map[string]any{
-		"instructions":     {"instructions": "something else"},
-		"custom_args":      {"custom_args": []string{"--slow"}},
-		"runtime_config":   {"runtime_config": map[string]any{"mode": "y"}},
-		"mcp_config":       {"mcp_config": map[string]any{"mcpServers": map[string]any{"x": map[string]any{"command": "x"}}}},
-		"clear mcp_config": {"mcp_config": nil},
+		"instructions":   {"instructions": "something else"},
+		"custom_args":    {"custom_args": []string{"--slow"}},
+		"runtime_config": {"runtime_config": map[string]any{"mode": "y"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			endWindow()
@@ -957,6 +955,22 @@ func TestAgentSettingsOnAProtectedMachineNeedAVerification(t *testing.T) {
 			update(body, "").Want(http.StatusOK)
 		})
 	}
+	t.Run("inline MCP requires the workspace library even with verification", func(t *testing.T) {
+		endWindow()
+		body := map[string]any{"mcp_config": map[string]any{"mcpServers": map[string]any{"fixture": map[string]any{"command": "fixture"}}}}
+		for _, secret := range []string{"", m.secret} {
+			if got := update(body, secret).Want(http.StatusBadRequest).Map()["error"]; got != workspaceMcpConfigRequired {
+				t.Fatalf("refusal = %q", got)
+			}
+		}
+	})
+	t.Run("clearing legacy MCP settings requires verification", func(t *testing.T) {
+		endWindow()
+		dbfx.Exec(t, `UPDATE agent SET mcp_config = '{"mcpServers":{}}' WHERE id = $1`, m.agentID)
+		body := map[string]any{"mcp_config": nil}
+		wantCode(t, update(body, ""), http.StatusForbidden, secondFactorRequiredCode)
+		update(body, m.secret).Want(http.StatusOK)
+	})
 	t.Run("a save starts the window", func(t *testing.T) {
 		endWindow()
 		update(map[string]any{"instructions": "one"}, m.secret).Want(http.StatusOK)

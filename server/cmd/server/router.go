@@ -2535,7 +2535,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		// The caller's own chat-account links. Like two-step verification, the
 		// handlers also refuse personal access tokens.
-		r.With(handler.RequireHumanActor).Post("/api/channel-binding/preview", h.PreviewChannelBinding)
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/channel-binding/preview", h.PreviewChannelBinding)
 		r.With(handler.RequireHumanActor).Get("/api/me/channel-bindings", h.ListMyChannelBindings)
 		r.With(handler.RequireHumanActor).Delete("/api/me/channel-bindings/{bindingId}", h.DeleteMyChannelBinding)
 

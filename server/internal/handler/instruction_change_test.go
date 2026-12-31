@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -34,17 +35,36 @@ func newInstructionEditor(t *testing.T) instructionEditor {
 // edit is `multica agent update` as the run would send it.
 func (e instructionEditor) edit(t *testing.T, body map[string]any, headers ...string) *testutil.Response {
 	t.Helper()
+	return testutil.Call(t, testHandler.UpdateAgent, e.editRequest(body, headers...))
+}
+
+func (e instructionEditor) editRequest(body map[string]any, headers ...string) *http.Request {
 	req := asRun(newRequestAs(e.owner, http.MethodPut, "/", body), e.editorID, e.runID)
 	req = testutil.WithHeaders(req, append([]string{
 		"X-Actor-Source", "task_token", "X-Client-Capabilities", protocol.ClientCapabilityInstructionChangesV1,
 	}, headers...)...)
-	return testutil.Call(t, testHandler.UpdateAgent, withURLParam(req, "id", e.agentID))
+	return withURLParam(req, "id", e.agentID)
 }
 
 func (e instructionEditor) submit(t *testing.T, instructions string) (changeID string) {
 	t.Helper()
 	var resp SubmittedInstructionChangeResponse
-	e.edit(t, map[string]any{"instructions": instructions}).Want(http.StatusAccepted).JSON(&resp)
+	// Exercise the upstream submission helper in isolation. The fork's
+	// public update endpoint refuses execution-setting changes by task actors.
+	agent, err := testHandler.Queries.GetAgent(t.Context(), parseUUID(e.agentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(instructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := e.editRequest(map[string]any{"instructions": instructions})
+	testutil.Call(t, func(w http.ResponseWriter, r *http.Request) {
+		if !testHandler.submitInstructionChange(w, r, agent, UpdateAgentRequest{Instructions: &instructions}, map[string]json.RawMessage{"instructions": raw}) {
+			t.Fatal("the submission helper did not handle the proposal")
+		}
+	}, req).Want(http.StatusAccepted).JSON(&resp)
 	if resp.Status != "waiting_for_confirmation" || resp.ChangeID == "" || resp.Message == "" {
 		t.Fatalf("response = %+v", resp)
 	}
@@ -76,7 +96,7 @@ func (e instructionEditor) wantNotices(t *testing.T, want int) {
 	}
 }
 
-func TestARunsNewInstructionsWaitForItsPerson(t *testing.T) {
+func TestStagedInstructionsWaitForTheirPerson(t *testing.T) {
 	e := newInstructionEditor(t)
 	dbfx.Exec(t, `UPDATE agent SET instructions = 'before' WHERE id = $1`, e.agentID)
 
@@ -230,18 +250,23 @@ func TestConfirmingNewInstructionsChecksAgain(t *testing.T) {
 }
 
 // Updates that are refused rather than stored.
-func TestARunsUpdateThatCannotWait(t *testing.T) {
+func TestRunCannotChangeAgentExecutionSettings(t *testing.T) {
 	e := newInstructionEditor(t)
 	// The person's window does not make a run's change take effect.
 	e.verify(t, e.owner, e.secret)
 	refused := func(t *testing.T, resp *testutil.Response) {
 		t.Helper()
-		wantCode(t, resp, http.StatusForbidden, sessionRequiredCode)
+		if got := resp.Want(http.StatusForbidden).Map()["error"]; got != "only a person can change agent execution settings" {
+			t.Fatalf("refusal = %q", got)
+		}
 		e.wantInstructions(t, "")
 		e.wantNotices(t, 0)
 	}
 	instructions := map[string]any{"instructions": "new"}
 
+	t.Run("a CLI that can display proposals", func(t *testing.T) {
+		refused(t, e.edit(t, instructions))
+	})
 	t.Run("a CLI that would report it as done", func(t *testing.T) {
 		refused(t, e.edit(t, instructions, "X-Client-Capabilities", "stable_attachment_urls,workspace-guests-v1"))
 	})
@@ -255,7 +280,9 @@ func TestARunsUpdateThatCannotWait(t *testing.T) {
 		req := newRequestAs(e.owner, http.MethodPut, "/", instructions)
 		req = req.WithContext(middleware.WithPrincipal(req.Context(), middleware.Principal{CredentialType: middleware.CredentialPAT, UserID: e.owner}))
 		req = testutil.WithHeaders(req, "X-Client-Capabilities", protocol.ClientCapabilityInstructionChangesV1)
-		refused(t, testutil.Call(t, testHandler.UpdateAgent, withURLParam(req, "id", e.agentID)))
+		wantCode(t, testutil.Call(t, testHandler.UpdateAgent, withURLParam(req, "id", e.agentID)), http.StatusForbidden, sessionRequiredCode)
+		e.wantInstructions(t, "")
+		e.wantNotices(t, 0)
 	})
 	t.Run("a person who cannot manage the agent", func(t *testing.T) {
 		// The runtime owner whose token it is can, the person behind it cannot.
@@ -274,11 +301,11 @@ func TestARunsUpdateThatCannotWait(t *testing.T) {
 	})
 }
 
-// Elsewhere a run edits instructions as before.
-func TestARunsNewInstructionsOnAnUnprotectedMachine(t *testing.T) {
+// The fork restricts execution settings on unprotected machines too.
+func TestRunCannotChangeInstructionsOnAnUnprotectedMachine(t *testing.T) {
 	e := newInstructionEditor(t)
 	dbfx.Exec(t, `DELETE FROM two_factor_policy WHERE owner_id = $1`, e.owner)
-	e.edit(t, map[string]any{"instructions": "new"}).Want(http.StatusOK)
-	e.wantInstructions(t, "new")
+	e.edit(t, map[string]any{"instructions": "new"}).Want(http.StatusForbidden)
+	e.wantInstructions(t, "")
 	e.wantNotices(t, 0)
 }
