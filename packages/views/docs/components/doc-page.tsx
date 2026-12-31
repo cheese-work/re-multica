@@ -67,6 +67,8 @@ import {
   useEditorUpload,
   type ContentEditorRef,
 } from "../../editor";
+import { ComponentMap } from "../../component-map/component-map";
+import { DocViewSwitch, revealMapLine, useDocMap } from "../../component-map/doc-map";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { rendersAsPlainText } from "../../rich-content/markdown-limit";
@@ -74,8 +76,6 @@ import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { useV1DocsTreeVisible } from "../../layout/v1-docs-tree-column";
 import { AppLink, useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
-import { ComponentMap } from "../../component-map/component-map";
-import { DocViewSwitch, revealMapLine, useDocMap } from "../../component-map/doc-map";
 import { useT, useTimeAgo } from "../../i18n";
 import { useDocDraft } from "./use-doc-draft";
 import { useDocCollab, type DocCollaborator } from "./use-doc-collab";
