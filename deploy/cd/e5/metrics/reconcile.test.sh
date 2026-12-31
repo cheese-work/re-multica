@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+# Detached Podman monitors must survive the reconcile shell's exit.
+grep -Fxq 'KillMode=process' multica-v2-posthog-metrics.service
 fixture=$(mktemp -d)
 trap 'rm -f "$fixture"/{hostname,id,date,podman,run.sh,provision.sh,reconcile.sh,secret,hits,stale,freshness,freshness.next}; rmdir "$fixture"' EXIT
 cp provision.sh reconcile.sh "$fixture/"
@@ -26,7 +28,10 @@ case "$1 $2" in
     touch "$STATE_DIRECTORY/secret"
     ;;
   'secret exists') test -e "$STATE_DIRECTORY/secret" ;;
-  'secret inspect') echo eu ;;
+  'secret inspect')
+    [[ $4 == '{{.ID}} {{index .Spec.Labels "multica.metrics.region"}}' ]]
+    echo 'secret1 eu'
+    ;;
   'inspect --format')
     case "$3" in
       '{{.Id}}')
@@ -49,6 +54,7 @@ cat >"$fixture/run.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 [[ $1 == eu && $2 == "$BACKEND" ]]
+if [[ ${START_FAILURE:-} == yes ]]; then exit 1; fi
 printf '%s\n' "$2" >>"$STATE_DIRECTORY/hits"
 EOF
 chmod +x "$fixture"/{hostname,id,date,podman}
@@ -84,4 +90,26 @@ grep -qx 'Metrics stale: no successful export in 180 seconds' "$fixture/stale"
 NOW=1270 COUNT=9
 [[ $(bash "$fixture/reconcile.sh") == 'Metrics last successful export observed 0 seconds ago' ]]
 [[ $(wc -l <"$fixture/hits") == 2 ]]
-echo 'PASS: no token, stdin-only provisioning, backend replacement, reboot, stale export and recovery'
+COUNT=0 STATUS=exited
+for NOW in 1300 1330 1360 1390 1420; do
+  COLLECTOR=$(printf '%064d' "$NOW")
+  bash "$fixture/reconcile.sh" >/dev/null
+done
+NOW=1450 COLLECTOR=$(printf '%064d' 1450)
+if bash "$fixture/reconcile.sh" >"$fixture/stale" 2>&1; then
+  echo 'Collector recreation hid 180 seconds without a successful export' >&2
+  exit 1
+fi
+grep -qx 'Metrics stale: no successful export in 180 seconds' "$fixture/stale"
+NOW=1480 STATUS=running COUNT=1
+[[ $(bash "$fixture/reconcile.sh") == 'Metrics last successful export observed 0 seconds ago' ]]
+export START_FAILURE=yes
+STATUS=exited
+for NOW in 1510 1540 1570 1600 1630; do
+  if bash "$fixture/reconcile.sh" >"$fixture/stale" 2>&1; then exit 1; fi
+  grep -qx 'Metrics collector failed to start' "$fixture/stale"
+done
+NOW=1660
+if bash "$fixture/reconcile.sh" >"$fixture/stale" 2>&1; then exit 1; fi
+grep -qx 'Metrics stale: no successful export in 180 seconds' "$fixture/stale"
+echo 'PASS: no token, stdin-only provisioning, backend replacement, reboot, stale export during collector churn and recovery'

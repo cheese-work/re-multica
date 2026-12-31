@@ -3,6 +3,8 @@ Description=Reattach the Multica v2 PostHog collector and report export freshnes
 
 [Service]
 Type=oneshot
+# Podman leaves conmon in this cgroup. Stopping the collector is an explicit rollback step.
+KillMode=process
 ExecStart=/usr/bin/bash %h/.local/share/multica-v2-posthog-metrics/reconcile.sh
 StateDirectory=multica-v2-posthog-metrics
 StateDirectoryMode=0700
