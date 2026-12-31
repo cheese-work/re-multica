@@ -173,6 +173,8 @@ type codexProcess struct {
 
 func (p *codexProcess) Fingerprint() string { return p.fingerprint }
 
+func (p *codexProcess) streamDone() <-chan struct{} { return p.readerDone }
+
 func (p *codexProcess) Alive() bool {
 	if p.closed.Load() {
 		return false
@@ -415,6 +417,8 @@ func (b *codexBackend) spawnCodexProcess(
 		cleanupOnErr()
 		return nil, fmt.Errorf("start codex: %w", err)
 	}
+	recordWarmWorkerPID(sessionDir, cmd.Process.Pid, b.cfg.Logger)
+
 	activeLaunches := activeCodexLaunches.Add(1)
 	for {
 		maxSeen := maxActiveCodexLaunchesObserved.Load()

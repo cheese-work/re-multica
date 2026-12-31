@@ -179,5 +179,31 @@
     "disable_auto_open": "不再自动打开",
     "try_again": "再试一次",
     "close": "关闭"
+  },
+  "config_approval": {
+    "update_profile": "更新 {{agent}} 的资料",
+    "before": "更改前",
+    "after": "更改后",
+    "description": "描述",
+    "no_description": "暂无描述",
+    "conversation_starters": "对话开场白",
+    "no_starters": "暂无对话开场白",
+    "show_prompt": "显示完整提示词",
+    "unavailable": "此配置请求不可用。",
+    "verified": "已应用并验证",
+    "declined": "已拒绝",
+    "prompt": "请完成通行密钥验证。",
+    "applying": "正在应用已批准的更改...",
+    "stale": "此请求已过时，请要求重新提交。",
+    "failed": "无法应用更改，请重试或要求重新提交。",
+    "setup": "请在支持通行密钥的浏览器中检查",
+    "settings": "个人资料 → 两步验证",
+    "expires": "有效期至 {{time}}",
+    "approve": "使用通行密钥批准",
+    "decline": "拒绝",
+    "agent": "智能体",
+    "request_again": "复制新请求",
+    "request_copied": "已复制请求。请粘贴到原对话中。",
+    "request_copy_failed": "无法复制请求。请在原对话中索要新卡片。"
   }
 }

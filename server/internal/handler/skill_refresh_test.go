@@ -94,7 +94,7 @@ func doRefreshSkill(t *testing.T, userID, skillID string) *httptest.ResponseReco
 		newRequestAsUser(userID, http.MethodPost, "/api/skills/"+skillID+"/refresh", nil),
 		"id", skillID,
 	)
-	testHandler.RefreshSkill(w, req)
+	testHandler.RefreshSkill(w, browserSkillRequest(req))
 	return w
 }
 
@@ -232,13 +232,13 @@ func TestRefreshSkill_UpstreamRenameCollisionReturns409(t *testing.T) {
 	}
 }
 
-func TestRefreshSkill_AdminCanRefresh(t *testing.T) {
+func TestRefreshSkill_OwnerCanRefresh(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 
 	// Skill created by a plain member; the caller (testUserID) is the
-	// workspace owner. Refresh follows canManageSkill, so this must succeed —
+	// workspace owner. Refresh must succeed for the owner,
 	// unlike the creator-only import-overwrite path.
 	creatorID := createRuntimeLocalSkillTestMember(t, "member")
 	slug := fmt.Sprintf("refresh-admin-%d", time.Now().UnixNano())
@@ -429,7 +429,7 @@ func TestFetchImportedSkillFromOrigin_RejectsNonRefreshable(t *testing.T) {
 		{Type: "skills_sh", SourceURL: "https://example.com/a/b"}, // unsupported host
 	}
 	for _, origin := range cases {
-		if _, err := fetchImportedSkillFromOrigin(t.Context(), client, origin); !errors.Is(err, errSkillNotRefreshable) {
+		if _, err := fetchImportedSkillFromOrigin(t.Context(), client, origin); !errors.Is(err, errSkillNotRefreshable) && !errors.Is(err, errBlockedSkillSource) {
 			t.Fatalf("origin %+v: err = %v, want errSkillNotRefreshable", origin, err)
 		}
 	}

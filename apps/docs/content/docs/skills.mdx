@@ -26,7 +26,7 @@ On the workspace **Skills** page, choose "New skill". Four options are available
 |---|---|
 | **Create manually** | Start writing from a blank `SKILL.md`. |
 | **Import from local** | Pick a folder that contains `SKILL.md`, or a `.skill` / `.zip` archive on this computer. |
-| **Import from URL** | Import a published skill from GitHub, ClawHub, or Skills.sh. |
+| **Import from URL** | Import a published skill from GitHub or ClawHub. |
 | **Copy from a runtime** | Scan skills on a connected computer and copy the selected ones into the workspace. |
 
 Copying from a runtime takes a snapshot of the files at that moment. Later changes to the local files do not update the workspace version automatically; re-import or edit in Multica.
@@ -43,18 +43,14 @@ For URL imports, `HTTPS://` and `https://` are equivalent. Repository, branch an
 
 ## Updating an imported skill
 
-A skill imported from GitHub, ClawHub, or Skills.sh keeps a reference to its source. To pull the latest version, use **Update** on the skill page (or "Update from source" in the list's row menu), or the CLI:
-
-```bash
-multica skill refresh <skill-id>
-```
+Only the workspace owner can import from a URL or update from source in the web app.
 
 The skill is re-downloaded from its source and replaced in place:
 
 - **Preserved**: the skill's identity, including agent assignments, labels, creator, and creation date. Agents keep the skill without re-adding it.
 - **Replaced**: name (if the source renamed it), description, `SKILL.md`, and all supporting files. Local edits to the skill are overwritten.
 
-The skill's creator and workspace `owner`s / `admin`s can update from source. Skills created manually, imported from an archive file, or copied from a runtime have no hosted source and can't be updated this way; re-import them instead.
+Skills created manually, imported from an archive file, or copied from a runtime have no hosted source and can't be updated this way; re-import them instead.
 
 To update several skills at once, select them in the skills list and pick **Update** in the selection toolbar. Every selected skill with a hosted source is re-downloaded from its source; skills without one are skipped.
 
@@ -139,7 +135,7 @@ Access decides who can find and open a skill, not what an agent says about it. A
 
 ## Edit permissions
 
-Any workspace member can create or import a skill. The creator and workspace `owner`s and `admin`s can modify or delete it; other members who can see it can use it, but cannot overwrite its content.
+Any workspace member can create a skill or import a local archive. The creator and workspace `owner`s and `admin`s can modify or delete it; other members who can see it can use it, but cannot overwrite its content.
 
 Deletion is permanent and removes the skill from all agents at the same time.
 

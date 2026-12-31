@@ -321,11 +321,14 @@ func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
 	if _, err := writeMcpConfigToTemp(mcp); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := prepareWarmSessionDir("claude", map[string]string{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := prepareWarmSessionDir("codex", map[string]string{}); err != nil {
-		t.Fatal(err)
+	for _, provider := range []string{"claude", "codex"} {
+		dir, _, _, err := prepareWarmSessionDir(provider, map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, warmWorkerPIDFile)); err != nil || len(data) != 0 {
+			t.Errorf("%s pre-launch worker PID record = %q, %v, want empty", provider, data, err)
+		}
 	}
 	if _, _, err := (Command{Path: os.Args[0]}).withProbeDirectory(); err != nil {
 		t.Fatal(err)
@@ -355,6 +358,67 @@ func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
 		m := runTempName.FindStringSubmatch(e.Name())
 		if m == nil || m[1]+m[2]+m[3] != fmt.Sprint(os.Getpid()) {
 			t.Errorf("%s does not name its owner", e.Name())
+		}
+	}
+}
+
+func TestSweepRunTempChecksWarmWorkerAfterDaemonExit(t *testing.T) {
+	base := newTestTempDir(t)
+	daemon := deadPID(t)
+	worker := exec.Command("sh", "-c", "read -r path && printf alive > \"$path\"")
+	configureProcessGroup(worker)
+	stdin, err := worker.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		if worker.ProcessState == nil {
+			_ = worker.Wait()
+		}
+	})
+	makeSession := func(name string, pid int, age time.Duration) string {
+		t.Helper()
+		dir := tempEntry(t, base, name, age)
+		if err := os.WriteFile(filepath.Join(dir, "worker.pid"), []byte(fmt.Sprintln(pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ageTree(t, dir, age)
+		return dir
+	}
+	recent := makeSession(fmt.Sprintf("multica-claude-w-p%d-1", daemon), deadPID(t), time.Minute)
+	live := makeSession(fmt.Sprintf("multica-codex-w-p%d-2", daemon), worker.Process.Pid, 25*time.Hour)
+	current := makeSession(fmt.Sprintf("multica-codex-w-p%d-3", os.Getpid()), deadPID(t), 0)
+	pending := tempEntry(t, base, fmt.Sprintf("multica-codex-w-p%d-4", daemon), 25*time.Hour)
+	if err := os.WriteFile(filepath.Join(pending, warmWorkerPIDFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ageTree(t, pending, 25*time.Hour)
+
+	got, _ := SweepRunTemp(RunTempSweep{Startup: true})
+	if len(got) != 1 || got[0].Path != recent {
+		t.Errorf("startup swept %v, want only %s", sweptNames(got), filepath.Base(recent))
+	}
+	probe := filepath.Join(live, "tmp", "probe")
+	if _, err := fmt.Fprintln(stdin, probe); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Wait(); err != nil {
+		t.Fatalf("surviving worker could not use its temp directory: %v", err)
+	}
+	if data, err := os.ReadFile(probe); err != nil || string(data) != "alive" {
+		t.Fatalf("surviving worker's probe = %q, %v", data, err)
+	}
+	got, _ = SweepRunTemp(RunTempSweep{Startup: true})
+	if len(got) != 1 || got[0].Path != live {
+		t.Fatalf("after worker exit, swept %v, want only %s", sweptNames(got), filepath.Base(live))
+	}
+	for _, path := range []string{current, pending} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("sweep removed %s: %v", path, err)
 		}
 	}
 }
