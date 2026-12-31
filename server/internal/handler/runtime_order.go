@@ -218,7 +218,7 @@ func (h *Handler) PutAgentRuntimeOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	member, ok := h.workspaceMember(w, r, uuidToString(a.WorkspaceID))
-	if !ok {
+	if !ok || !h.requireAgentExecutionWriter(w, r, a, member) {
 		return
 	}
 	var req struct {
