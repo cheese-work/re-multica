@@ -2483,9 +2483,20 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 		return
 	}
 
-	deleted := 0
+	deleted, kept := 0, 0
+	hasGrafts := gitHistoryHasGrafts(barePath)
+	runGit := func(args ...string) (string, error) {
+		return runGitGCBareReadOnlyCommandContext(ctx, barePath, args...)
+	}
 	for _, branch := range agentBranches {
 		if _, ok := activeBranches[branch]; ok {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if hasGrafts || classifyOriginPushState(runGit, "refs/heads/"+branch) != checkoutStatePushedUnmerged {
+			kept++
 			continue
 		}
 		if out, err := runGitGCCommandContext(ctx, barePath, "branch", "-D", "--", branch); err != nil {
@@ -2501,6 +2512,9 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 			continue
 		}
 		deleted++
+	}
+	if kept > 0 {
+		d.logger.Info("gc: kept stale agent branches without origin reachability proof", "repo", barePath, "count", kept)
 	}
 	markerPath := filepath.Join(barePath, repoMaintenanceMarker)
 	pending := deleted > 0
@@ -2595,6 +2609,7 @@ var gitReadOnlyEnv = []string{
 	"GIT_OPTIONAL_LOCKS=0",
 	"GIT_TERMINAL_PROMPT=0",
 	"GCM_INTERACTIVE=never",
+	"GIT_NO_LAZY_FETCH=1",
 }
 
 // runGitGCBareReadOnlyCommandContext is the same for a shared clone.
