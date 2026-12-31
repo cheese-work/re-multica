@@ -39,6 +39,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## CLI 與 PAT
 
+使用 `multica login` 或 `multica setup` 透過瀏覽器登入時（包括使用 `--remote` 時），只會為一個工作區建立權杖。如果你加入了多個工作區，請加上 `--workspace-id <UUID>`。如果還沒有工作區，請先在瀏覽器中建立一個。`--token` 會保留所提供權杖的權限。
+
 執行 `multica login` 時，CLI 會開啟瀏覽器進入明確的授權確認步驟，再跳轉回本機回環回呼地址（預設僅接受 `localhost`、`127.0.0.1` 或 `[::1]`；僅當自託管服務端設定了 `ALLOW_PRIVATE_CLI_CALLBACK=true` 時才允許 RFC 1918 區域網 IPv4 地址），隨後建立一個有效期為 90 天的 PAT 並儲存到當前 profile 的配置檔案：
 
 ```text

@@ -352,6 +352,7 @@ http	POST	/api/project-folders/	gated	Create
 http	POST	/api/project-folders/file	gated	File
 http	POST	/api/project-folders/{id}/move	gated	Move
 http	POST	/api/projects/	gated	CreateProject
+http	POST	/api/projects/from-repo	gated	CreateProjectFromRepo
 http	POST	/api/projects/{id}/archive	gated	ArchiveProject
 http	POST	/api/projects/{id}/chat/compact	non-config	CompactProjectChat
 http	POST	/api/projects/{id}/checkin/run	non-config	ProjectCheckin
