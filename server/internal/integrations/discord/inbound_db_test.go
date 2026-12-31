@@ -2,19 +2,23 @@ package discord
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -79,7 +83,11 @@ func TestDiscordInboundGateDB(t *testing.T) {
 			default:
 				t.Error("duplicate Discord reply")
 			}
-			_, _ = io.WriteString(w, `{"id":"test-reply"}`)
+			reply := "test-reply"
+			if r.URL.Path != "/channels/direct/messages" {
+				reply = "outside-reply"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": reply})
 		case "/channels/direct":
 			_, _ = io.WriteString(w, `{"type":1,"recipients":[{"id":"owner"}]}`)
 		case "/channels/group":
@@ -252,5 +260,140 @@ func TestDiscordInboundGateDB(t *testing.T) {
 	}
 	if count := fx.Count(t, "SELECT count(*) FROM chat_message WHERE id=$1 AND channel_outbound_message_ids=ARRAY['test-reply']", replyID); count != 1 {
 		t.Fatal("Discord reply provenance was not persisted")
+	}
+
+	// The real gate is still off. Exercise a separately configured gate without a model call.
+	var reviewLog bytes.Buffer
+	outbound = NewOutbound(q, outboundguard.Gate{
+		Terms: func(context.Context, string) ([]outboundguard.Term, error) {
+			return []outboundguard.Term{{Kind: "issue_prefix", Value: "QA"}}, nil
+		},
+		Meaning: func(context.Context, string, []string) (bool, error) { return true, nil },
+	}, box.Open, provider.URL, slog.New(slog.NewJSONHandler(&reviewLog, nil)))
+	outbound.Reviews = &outboundguard.Reviews{Pool: pool, Bus: bus}
+	fx.Cleanup(t, "DELETE FROM inbox_item WHERE workspace_id=$1", fx.WorkspaceID)
+	fx.QueryRow(t, `SELECT d.task_id,t.chat_session_id FROM channel_task_delivery d JOIN agent_task_queue t ON t.id=d.task_id WHERE d.installation_id=$1 AND d.channel_chat_id='server'`, row.ID).Scan(&taskID, &chatID)
+	const held = "Do not share QA-123."
+	msgID := fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chatID, "task_id": taskID, "role": "assistant", "content": held})
+	event := events.Event{ChatSessionID: chatID, TaskID: taskID, Payload: protocol.ChatDonePayload{Content: held}}
+	for range 2 {
+		if err := outbound.processEvent(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(replies) != 0 || fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND details ? 'outbound_review_id' AND details::text NOT LIKE '%QA-123%'", fx.WorkspaceID, owner) != 1 {
+		t.Fatal("want exactly one private notification without message text")
+	}
+	taskKey := util.MustParseUUID(taskID)
+	delivery, err := q.GetChannelTaskDelivery(ctx, taskKey)
+	if err != nil || !delivery.ReviewID.Valid {
+		t.Fatal("missing pending review")
+	}
+	login := func(id string) context.Context {
+		return middleware.WithPrincipal(middleware.WithLoginSession(ctx), middleware.Principal{CredentialType: middleware.CredentialSessionCookie, UserID: id, Client: auth.SessionClientLogin})
+	}
+	ownerCtx := login(owner)
+	review := func(c context.Context, send bool) error {
+		_, err := outbound.Review(c, row.WorkspaceID, taskKey, delivery.ReviewID, send)
+		return err
+	}
+	for _, denied := range []context.Context{ctx, login(member), middleware.WithPrincipal(middleware.WithLoginSession(ctx), middleware.Principal{CredentialType: middleware.CredentialTaskToken, UserID: owner, AgentID: agentID})} {
+		if review(denied, false) == nil || review(denied, true) == nil {
+			t.Fatal("unauthorized review")
+		}
+	}
+	card, err := outbound.Review(ownerCtx, row.WorkspaceID, taskKey, delivery.ReviewID, false)
+	if err != nil || card.Messages[0] != held || card.Target.Conversation != "server" || card.Reason != outboundguard.IssueKey {
+		t.Fatalf("invalid preview: %v", err)
+	}
+	update := func(sql string, args ...any) {
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update("UPDATE chat_message SET content=$1 WHERE id=$2", held+" ", msgID)
+	if review(ownerCtx, true) == nil {
+		t.Fatal("approved edited text")
+	}
+	update("UPDATE chat_message SET content=$1 WHERE id=$2", held, msgID)
+	update("UPDATE channel_task_delivery SET channel_chat_id='group' WHERE task_id=$1", taskID)
+	if review(ownerCtx, true) == nil {
+		t.Fatal("approved changed destination")
+	}
+	update("UPDATE channel_task_delivery SET channel_chat_id='server' WHERE task_id=$1", taskID)
+	reviewWithoutGate := NewOutbound(q, outboundguard.Gate{}, box.Open, provider.URL, logger)
+	reviewWithoutGate.Reviews = outbound.Reviews
+	if _, err := reviewWithoutGate.Review(ownerCtx, row.WorkspaceID, taskKey, delivery.ReviewID, true); err == nil {
+		t.Fatal("approved with inactive gate")
+	}
+	if len(replies) != 0 {
+		t.Fatal("posted before valid approval")
+	}
+	var wg sync.WaitGroup
+	results := make(chan error, 4)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			request, cancel := context.WithCancel(ownerCtx)
+			defer cancel()
+			// Closing the tab during credential decoding happens after the claim commits.
+			sender := *outbound
+			sender.decrypt = func(ciphertext []byte) ([]byte, error) {
+				cancel()
+				return box.Open(ciphertext)
+			}
+			_, err := sender.Review(request, row.WorkspaceID, taskKey, delivery.ReviewID, true)
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	n := 0
+	for err := range results {
+		if err == nil {
+			n++
+		}
+	}
+	if n != 1 || len(replies) != 1 || <-replies != held || review(ownerCtx, true) == nil {
+		t.Fatalf("expected one approved post, got %d successes", n)
+	}
+	if bytes.Contains(reviewLog.Bytes(), []byte(held)) || !bytes.Contains(reviewLog.Bytes(), []byte("outbound approved")) {
+		t.Fatal("missing safe approval event")
+	}
+}
+
+func TestOutboundReviewMigration(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires a test database")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// Shadow only the affected table so concurrent tests never see our DDL.
+	if _, err := tx.Exec(ctx, "CREATE TEMP TABLE channel_task_delivery(task_id uuid); INSERT INTO channel_task_delivery VALUES (gen_random_uuid())"); err != nil {
+		t.Fatal(err)
+	}
+	for _, direction := range []string{"up", "down", "up"} {
+		sql, err := os.ReadFile("../../../migrations/990125_outbound_review." + direction + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM channel_task_delivery WHERE review_id IS NULL AND approved_at IS NULL").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("legacy delivery count %d, error %v", n, err)
 	}
 }
