@@ -71,6 +71,8 @@ func RuntimeFallbackBlocked(e fallbackEntry) string {
 		return RuntimeMoveProviderHeld
 	case e.CacheHeld:
 		return RuntimeMoveCacheHeld
+	case e.LimitMode != "":
+		return "provider_" + e.LimitMode
 	}
 	return ""
 }
@@ -98,6 +100,7 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 	}
 	from = entries[current]
 	blocked := RuntimeFallbackBlocked(from)
+	saver := -1
 	for i, e := range entries {
 		if i == current {
 			if blocked == "" {
@@ -105,15 +108,27 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 			}
 			continue
 		}
-		if RuntimeFallbackBlocked(e) != "" {
+		if why := RuntimeFallbackBlocked(e); why != "" {
+			if why == "provider_saver" && saver < 0 {
+				saver = i
+			}
 			continue
 		}
-		if blocked != "" {
+		// A saver can still serve priority work. Wait for a preferred entry
+		// that recovered later, but leave immediately on a new limit.
+		returning := blocked == "provider_saver" && i < current &&
+			e.HealthChangedAt.Time.After(from.HealthChangedAt.Time)
+		if blocked != "" && !returning {
 			return from, e, blocked, true
 		}
 		if e.Healthy && now.Sub(e.HealthChangedAt.Time) >= runtimeFallbackStable {
 			return from, e, RuntimeMoveRecovered, true
 		}
+	}
+	// A live limited runtime stays put when all entries are limited.
+	// A broken binding may still serve priority work on the first saver.
+	if saver >= 0 && blocked != "" && blocked != "provider_saver" && blocked != "provider_stop" {
+		return from, entries[saver], blocked, true
 	}
 	return from, to, "", false
 }

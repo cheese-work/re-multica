@@ -421,6 +421,8 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	ProviderWaitReason         string `json:"provider_wait_reason,omitempty"`
+	CapacitySpillReason        string `json:"capacity_spill_reason,omitempty"`
 	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
 
 	// Internal receipt data from the same comment rows used to build the payload.
@@ -728,6 +730,8 @@ type AgentTaskResponse struct {
 	AgentGitIdentityMode string `json:"agent_git_identity_mode,omitempty"`
 	GitHubBotName        string `json:"github_bot_name,omitempty"`
 	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
+
+	CodeVerification bool `json:"code_verification,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance
@@ -1040,8 +1044,9 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		branchName = t.BranchName.String
 	}
 	var wakeupContext struct {
-		ID         string `json:"wakeup_id"`
-		SystemRule string `json:"wakeup_system"`
+		SpillReason string `json:"capacity_spill_reason"`
+		ID          string `json:"wakeup_id"`
+		SystemRule  string `json:"wakeup_system"`
 	}
 	_ = json.Unmarshal(t.Context, &wakeupContext)
 	handoffNote := ""
@@ -1049,6 +1054,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		handoffNote = t.HandoffNote.String
 	}
 	return AgentTaskResponse{
+		CapacitySpillReason:        wakeupContext.SpillReason,
 		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
 
 		// Task-scoped provenance must not transfer through copied retry context.
@@ -3422,6 +3428,28 @@ const HeaderAgentTasksNextCursor = "X-Agent-Tasks-Next-Cursor"
 const defaultAgentTasksLimit = 200
 const maxAgentTasksLimit = 200
 
+func (h *Handler) providerWaitReasons(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	var ids []pgtype.UUID
+	index := map[pgtype.UUID]int{}
+	for i, t := range tasks {
+		if t.Status == "queued" {
+			ids = append(ids, t.ID)
+			index[t.ID] = i
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListProviderWaitReasons(ctx, ids)
+	if err != nil {
+		slog.Warn("read provider wait reasons", "error", err)
+		return
+	}
+	for _, r := range rows {
+		resp[index[r.ID]].ProviderWaitReason = r.Reason
+	}
+}
+
 func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)
@@ -3512,6 +3540,7 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			taskIDs[i] = t.ID
 		}
 	}
+	h.providerWaitReasons(r.Context(), tasks, resp)
 	if err := h.redactForeignChatTaskContent(r.Context(), h.privateViewerID(r), tasks, resp); err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -3951,6 +3980,7 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		resp = append(resp, taskToResponse(t, workspaceID))
 		kept = append(kept, t)
 	}
+	h.providerWaitReasons(r.Context(), kept, resp)
 	if err := h.redactForeignChatTaskContent(r.Context(), h.privateViewerID(r), kept, resp); err != nil {
 		slog.Warn("agent task snapshot: resolve chat owners failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")

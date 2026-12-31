@@ -19,7 +19,7 @@ Agent ProjectID`,
 ReassignedToTaskID ReassignedToAgentID CancelledBy IssueIdentifier RemoteMCPConnections PluginHookTools
 RemoteMCPDaemonToken WorkspaceContext IssueStatuses IssueStatusesOmitted ParkedStatusKeys ProjectWorkflow
 ThreadName Priority StartedAt CompletedAt TranscriptPurgedAt TranscriptPurgedBy Result Error
-FailureReason Attempt MaxAttempts ParentTaskID IsLeaderTask LeaderRoleResolved DocsEnabled
+FailureReason ProviderWaitReason Attempt MaxAttempts ParentTaskID IsLeaderTask LeaderRoleResolved DocsEnabled
 AgentQuestionsEnabled ReplyActionsEnabled ConnectedApps AppsGatewayToken Repos ProjectTitle
 ProjectDescription ProjectArchived ProjectResources CreatedAt PriorSessionID IsProjectMainChat
 ProjectChatMemberLocale PriorWorkDir ModelOverride PriorSessionResumeUnavailable WorkDir RelativeWorkDir
@@ -38,7 +38,7 @@ WakeupSystemRule WakeupJoined HandoffNote SquadID SquadName ParentIssueID Parent
 ParentIssue ConfirmedAnswers RequestingUserName RequestingUserProfileDescription InitiatorType
 InitiatorID InitiatorName InitiatorEmail Kind Attribution Usage Preset stepPreset ChatFeishuSource
 RuntimeMode RuntimeOwnerID AccountableUserID InitiatorGitHubLogin InitiatorGitName InitiatorGitEmail
-AgentGitIdentityMode GitHubBotName GitHubBotEmail CapacitySpillFromRuntimeID`},
+AgentGitIdentityMode GitHubBotName GitHubBotEmail CodeVerification CapacitySpillFromRuntimeID CapacitySpillReason`},
 		{reflect.TypeOf(TaskAgentData{}),
 			`ID Name Instructions Model ThinkingLevel ServiceTier`,
 			`Skills SkillRefs CustomEnv CustomArgs McpConfig DisabledRuntimeSkills RuntimeConfig AppsOverlayMerged
