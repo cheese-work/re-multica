@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type InstanceEmailState } from "@multica/core/api";
+import { api } from "@multica/core/api";
+import type { InstanceEmailState } from "@multica/core/api/client";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
