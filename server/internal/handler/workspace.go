@@ -105,12 +105,13 @@ func normalizeIssuePrefix(raw string) (string, bool) {
 const issuePrefixFormatError = "issue prefix must be 1-10 uppercase letters or digits"
 
 type WorkspaceActionAccess struct {
-	CreateAgent bool `json:"create_agent"`
-	CreateSquad bool `json:"create_squad"`
-	BulkExport  bool `json:"bulk_export"`
-	ConnectApp  bool `json:"connect_app"`
-	CreateToken bool `json:"create_token"`
-	Approve     bool `json:"approve_config"`
+	CreateAgent       bool `json:"create_agent"`
+	CreateSquad       bool `json:"create_squad"`
+	BulkExport        bool `json:"bulk_export"`
+	ConnectApp        bool `json:"connect_app"`
+	CreateToken       bool `json:"create_token"`
+	ImportHostedSkill bool `json:"import_hosted_skill"`
+	Approve           bool `json:"approve_config"`
 }
 
 type WorkspaceResponse struct {
@@ -186,12 +187,13 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 	resp := h.workspaceToResponse(w)
 	visible := capability.Resource{Visible: true, Listed: true}
 	resp.ActionAccess = &WorkspaceActionAccess{
-		CreateAgent: capability.Can(role, capability.AgentCreate, visible),
-		CreateSquad: capability.Can(role, capability.SquadCreate, visible),
-		BulkExport:  capability.Can(role, capability.BulkExport, visible),
-		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
-		CreateToken: capability.Can(role, capability.TokenCreate, visible),
-		Approve:     capability.Can(role, capability.WorkspaceConfigApprove, visible),
+		CreateAgent:       capability.Can(role, capability.AgentCreate, visible),
+		CreateSquad:       capability.Can(role, capability.SquadCreate, visible),
+		BulkExport:        capability.Can(role, capability.BulkExport, visible),
+		ConnectApp:        capability.Can(role, capability.AppConnectionManage, visible),
+		CreateToken:       capability.Can(role, capability.TokenCreate, visible),
+		ImportHostedSkill: capability.Can(role, capability.SkillImportHosted, visible),
+		Approve:           capability.Can(role, capability.WorkspaceConfigApprove, visible),
 	}
 	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
