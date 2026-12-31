@@ -1163,7 +1163,18 @@ test("PR migration check fails visibly for an unknown trigger and passes after r
   assert.match(result.stderr, /::error::Scheduled deploy.*990600_trigger.up.sql/);
   git(h.dir, "checkout", "-q", h.marked);
   assert.equal(check().status, 0);
-  assert.match(readFileSync(repoFile(".github/workflows/ci.yml"), "utf8"), /node scripts\/cd-deploy\.mjs migrations HEAD\^1 --strict/);
+  assert.match(result.stderr, /split out.*approval/i);
+});
+
+test("migration approval failure is isolated from required CI jobs", () => {
+  const ci = readFileSync(repoFile(".github/workflows/ci.yml"), "utf8");
+  const jobs = ci.split(/^  (?=[\w-]+:\s*$)/m);
+  const strict = jobs.filter(job => job.includes("cd-deploy.mjs migrations"));
+  assert.deepEqual(strict.map(job => job.split(":")[0]), ["migration-compatibility"]);
+  assert.match(strict[0], /^    if: github\.event_name == 'pull_request'$/m);
+  assert.match(strict[0], /fetch-depth: 2[\s\S]*node scripts\/cd-deploy\.mjs migrations HEAD\^1 --strict/);
+  // No direct or transitive dependency from changes, backend, frontend or their tests.
+  assert.equal(ci.match(/\bmigration-compatibility\b/g)?.length, 1);
 });
 
 test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {

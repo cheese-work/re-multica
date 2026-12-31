@@ -599,7 +599,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       const { unsafe } = migrationPlan(git, arg, "HEAD");
       if (unsafe.length) {
         const message = "Scheduled deploy needs approval for migrations: " + unsafe.join(", ");
-        if (process.argv[4] === "--strict") throw new GateError(message);
+        if (process.argv[4] === "--strict") {
+          throw new GateError(message + ". Use additive SQL or split out the migration for separate deployment approval.");
+        }
         console.log("::notice::" + message);
       }
       return "migration notice checked";
