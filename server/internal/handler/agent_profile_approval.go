@@ -112,7 +112,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.Queries.GetConfigApproval(r.Context(), db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
-	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation) {
+	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation && p.Operation.String != machinePauseOperation) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
@@ -129,6 +129,9 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = json.RawMessage(p.Changes)
+		if p.Operation.String == machinePauseOperation {
+			response["reason"] = p.Reason
+		}
 		response["can_decide"] = generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -143,7 +146,7 @@ func (p agentProfileInput) hasFields() bool {
 	return p.Description != nil || p.ConversationStarters != nil
 }
 
-func deliverAgentProfileApproval(ctx context.Context, q *db.Queries, notices *inbox.Deferred, p db.AgentConfigProposal, task db.AgentTaskQueue) error {
+func deliverConfigApprovalRequest(ctx context.Context, q *db.Queries, notices *inbox.Deferred, p db.AgentConfigProposal, task db.AgentTaskQueue) error {
 	members, err := q.ListMembers(ctx, p.WorkspaceID)
 	if err != nil {
 		return err
@@ -153,6 +156,10 @@ func deliverAgentProfileApproval(ctx context.Context, q *db.Queries, notices *in
 		return err
 	}
 	details, _ := json.Marshal(map[string]string{"proposal_id": uuidToString(p.ID)})
+	title := "Review an agent profile change"
+	if p.Operation.String == machinePauseOperation {
+		title = "Review a machine pause or resume request"
+	}
 	for _, member := range members {
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
 			continue
@@ -166,7 +173,7 @@ func deliverAgentProfileApproval(ctx context.Context, q *db.Queries, notices *in
 		}
 		if _, _, err := inbox.Deliver(ctx, q, notices, inbox.Notification{Params: db.CreateInboxItemParams{
 			WorkspaceID: p.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: member.UserID,
-			Type: inbox.TypeConfigApprovalRequested, Severity: "attention", Title: "Review an agent profile change",
+			Type: inbox.TypeConfigApprovalRequested, Severity: "attention", Title: title,
 			ActorType: pgtype.Text{String: "system", Valid: true}, Details: details,
 		}}); err != nil {
 			return err

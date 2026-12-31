@@ -37,7 +37,11 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if isAgentSettingsApproval(proposal.Operation.String) {
+	if proposal.Operation.String == machinePauseOperation {
+		if _, _, ok := checkMachinePauseApproval(w, ctx, h.Queries, h.DB, proposal, task, generation, false); !ok {
+			return
+		}
+	} else if isAgentSettingsApproval(proposal.Operation.String) {
 		target, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: proposal.TargetAgentID, WorkspaceID: member.WorkspaceID})
 		if err != nil {
 			writeError(w, http.StatusNotFound, "configuration proposal not found")
@@ -147,7 +151,7 @@ func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Qu
 			return db.AgentTaskQueue{}, false
 		}
 	}
-	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation || p.Operation.String == machinePauseOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
 		writeError(w, http.StatusNotFound, notFound)
 		return db.AgentTaskQueue{}, false
 	}

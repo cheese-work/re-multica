@@ -264,7 +264,7 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 	} else if kind != p.SourceKind || id != p.SourceID {
 		return row, 0, http.StatusConflict, "this run's source changed; propose again"
 	}
-	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation || p.Operation.String == machinePauseOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
 		return row, 0, http.StatusForbidden, "the run originator cannot read workspace repositories"
 	}
 	if p.Operation.String == agentProfileOperation {
@@ -282,8 +282,8 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 		})
 	}
 	var notices inbox.Deferred
-	if err == nil && code == http.StatusCreated && p.Operation.String == agentProfileOperation {
-		err = deliverAgentProfileApproval(ctx, q, &notices, row, task)
+	if err == nil && code == http.StatusCreated && (p.Operation.String == agentProfileOperation || p.Operation.String == machinePauseOperation) {
+		err = deliverConfigApprovalRequest(ctx, q, &notices, row, task)
 	}
 	if err != nil || tx.Commit(ctx) != nil {
 		return row, 0, http.StatusInternalServerError, "failed to save proposal"

@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -610,14 +611,23 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runtimeUUID := rt.ID
-	if !h.canEditRuntime(r, member, rt) {
-		writeError(w, http.StatusForbidden, "you can only edit your own runtimes")
-		return
-	}
 
 	var req UpdateAgentRuntimeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	if req.Paused != nil && (isMachineCredentialActor(r) || middleware.IsPersonalAccessToken(r.Context())) {
+		command := "multica runtime resume " + runtimeID + " --request '<why>'"
+		if *req.Paused {
+			command = "multica runtime pause " + runtimeID + " --reason '<exact pause reason>' --request '<why>'"
+		}
+		writeError(w, http.StatusForbidden, "File a machine approval card with: "+command)
+		return
+	}
+	if !h.canEditRuntime(r, member, rt) {
+		writeError(w, http.StatusForbidden, "you can only edit your own runtimes")
 		return
 	}
 
@@ -875,15 +885,11 @@ func (h *Handler) setRuntimesPaused(ctx context.Context, rt db.AgentRuntime, mem
 		return db.AgentRuntime{}, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	qtx := h.Queries.WithTx(tx)
-	rows, err := qtx.SetAgentRuntimesPaused(ctx, params)
+	rows, err := writeRuntimePause(ctx, h.Queries.WithTx(tx), params)
 	if err != nil {
 		return db.AgentRuntime{}, err
 	}
 	for _, row := range rows {
-		if err := qtx.LockRuntimeClaimCapacity(ctx, row.ID); err != nil {
-			return db.AgentRuntime{}, fmt.Errorf("lock runtime claim capacity: %w", err)
-		}
 		if row.ID == rt.ID {
 			rt = row
 		}
@@ -891,13 +897,30 @@ func (h *Handler) setRuntimesPaused(ctx context.Context, rt db.AgentRuntime, mem
 	if err := tx.Commit(ctx); err != nil {
 		return db.AgentRuntime{}, fmt.Errorf("commit: %w", err)
 	}
-	if !*req.Paused && h.TaskService != nil {
+	h.notifyRuntimeResume(params.Paused, rows)
+	return rt, nil
+}
+
+func writeRuntimePause(ctx context.Context, q *db.Queries, params db.SetAgentRuntimesPausedParams) ([]db.AgentRuntime, error) {
+	rows, err := q.SetAgentRuntimesPaused(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if err := q.LockRuntimeClaimCapacity(ctx, row.ID); err != nil {
+			return nil, fmt.Errorf("lock runtime claim capacity: %w", err)
+		}
+	}
+	return rows, nil
+}
+
+func (h *Handler) notifyRuntimeResume(paused bool, rows []db.AgentRuntime) {
+	if !paused && h.TaskService != nil {
 		// Queued work just became claimable; drop the cached empty verdicts.
 		for _, row := range rows {
 			h.TaskService.NotifyRuntimeCapacityChanged(row.ID)
 		}
 	}
-	return rt, nil
 }
 
 func (h *Handler) canEditRuntime(r *http.Request, member db.Member, rt db.AgentRuntime) bool {

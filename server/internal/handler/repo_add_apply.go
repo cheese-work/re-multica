@@ -115,7 +115,14 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	var settings approvedAgentSettings
 	var stored []workspaceRepoRef
 	var workspaceSettings db.UpdateWorkspaceParams
-	if proposal.Operation.String == agentRuntimeOrderOperation {
+	var pause db.SetAgentRuntimesPausedParams
+	var pauseCount int
+	if proposal.Operation.String == machinePauseOperation {
+		pause, pauseCount, ok = checkMachinePauseApproval(w, ctx, q, tx, proposal, task, generation, true)
+		if !ok {
+			return
+		}
+	} else if proposal.Operation.String == agentRuntimeOrderOperation {
 		settings, ok = h.checkRuntimeOrderApproval(w, r, q, tx, proposal, target, task, member, generation)
 		if !ok {
 			return
@@ -193,7 +200,25 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	var updated db.Workspace
 	title, instruction := "Workspace settings approved", "Verify the workspace context and settings before continuing the original task."
-	if proposal.Operation.String == workspaceSettingsOperation {
+	var pausedRuntimes []db.AgentRuntime
+	if proposal.Operation.String == machinePauseOperation {
+		rows, err := writeRuntimePause(ctx, q, pause)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update machine pause state")
+			return
+		}
+		if len(rows) != pauseCount || slices.ContainsFunc(rows, func(rt db.AgentRuntime) bool {
+			return rt.PausedAt.Valid != pause.Paused || rt.PauseReason != pause.PauseReason
+		}) {
+			writeError(w, http.StatusConflict, "the machine changed during approval; file a new request")
+			return
+		}
+		pausedRuntimes = rows
+		title, instruction = "Machine resumed", "The machine resumed taking work. Continue the original task."
+		if pause.Paused {
+			title, instruction = "Machine paused", "The machine was paused with the stored reason. Check active runs before continuing the original task."
+		}
+	} else if proposal.Operation.String == workspaceSettingsOperation {
 		result, err := q.ApplyApprovedWorkspaceSettings(ctx, db.ApplyApprovedWorkspaceSettingsParams{
 			ID: workspace.ID, Context: workspaceSettings.Context, Settings: workspaceSettings.Settings,
 		})
@@ -229,6 +254,12 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || tx.Commit(ctx) != nil {
 		writeError(w, http.StatusInternalServerError, "failed to apply configuration proposal")
+		return
+	}
+	if proposal.Operation.String == machinePauseOperation {
+		h.notifyRuntimeResume(pause.Paused, pausedRuntimes)
+		h.publish(protocol.EventDaemonRegister, uuidToString(proposal.WorkspaceID), "member", uuidToString(member.UserID), map[string]any{"action": "update"})
+		writeAgentSettingsReceipt(w, receipt, &next)
 		return
 	}
 	h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
