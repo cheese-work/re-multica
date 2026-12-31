@@ -651,6 +651,11 @@ type AgentTaskResponse struct {
 	IssueStatus          string   `json:"issue_status,omitempty"`         // the issue's status key at claim time. Sent whether or not the delta is known: the agent needs it to decide workflow step 3 ("already in progress?") without a read
 	IssueAssigneeType    string   `json:"issue_assignee_type,omitempty"`  // "agent", "member" or "squad" at claim time; empty when unassigned. With IssueAssigneeID, lets the agent tell "mine" from "someone else's" without a read
 	IssueAssigneeID      string   `json:"issue_assignee_id,omitempty"`    // assignee UUID at claim time; empty when unassigned
+
+	IssueDueDate       string `json:"issue_due_date,omitempty"`
+	IssueDeadlineBasis string `json:"issue_deadline_basis,omitempty"`
+	IssueDueDateLocked bool   `json:"issue_due_date_locked,omitempty"`
+
 	// FirstTurnIssue answers workflow steps 1 and 2 for a run that starts
 	// cold on an issue (MUL-11514): it is the issue record as this run's agent
 	// would read it with `multica issue get <id> --compact --output json`, and

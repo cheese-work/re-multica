@@ -41,7 +41,8 @@ WITH linked_issues AS (
 SELECT DISTINCT n.commit_index::bigint AS commit_index, n.canonical_author,
     -- A non-running task with no end time cannot establish a lab.
     CASE WHEN t.completed_at IS NOT NULL OR t.status = 'running'
-         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider
+         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider,
+    COALESCE(receipt.receipt->>'model', '')::text AS model
 FROM names n
 JOIN agent_task_queue t ON t.agent_id = n.id
     AND t.issue_id IN (SELECT id FROM author_issues)
@@ -50,6 +51,7 @@ JOIN agent_task_queue t ON t.agent_id = n.id
     AND t.started_at < n.committed_at + interval '1 second'
     AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
+LEFT JOIN task_context_receipt receipt ON receipt.task_id = t.id AND receipt.workspace_id = $2
 WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now();
 
 -- name: ListAgentReviewRetries :many

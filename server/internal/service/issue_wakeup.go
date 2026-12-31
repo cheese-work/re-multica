@@ -1175,6 +1175,17 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if agent.ID.Valid && agent.RuntimeID != candidate.RuntimeID {
 		return tx.Commit(ctx)
 	}
+	// Deadline timers follow the issue's assignment and lifecycle at delivery.
+	// An obsolete deadline write disables the old revision in its transaction.
+	var deadlineTimer bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM issue_deadline WHERE issue_id=$1 AND workspace_id=$2 AND wakeup_id=$3)", issue.ID, issue.WorkspaceID, w.ID).Scan(&deadlineTimer); err != nil {
+		return err
+	}
+	if deadlineTimer {
+		status := issuestatus.Category(ctx, q, issue.WorkspaceID, issue.Status)
+		active = active && status == issuestatus.CategoryStarted &&
+			issue.AssigneeType.String == "agent" && issue.AssigneeID == w.AgentID
+	}
 	authErr := s.authorizeRun(ctx, q, issue, w.CreatedBy, agent)
 	policyRefused, err := issueWakeupPolicyRefusal(ctx, q, w)
 	if err != nil {
@@ -1187,6 +1198,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		message := "Wakeup disabled: issue closed or permission unavailable"
 		if policyRefused {
 			message = ErrProviderPolicyReplay.Error()
+		} else if deadlineTimer && !active && !w.DisabledAt.Valid && authErr == nil {
+			message = "deadline_issue_inactive"
 		}
 		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, message)
 		if err != nil {

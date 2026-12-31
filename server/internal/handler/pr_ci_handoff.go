@@ -189,7 +189,7 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		return err
 	}
 
-	resp := issueToResponse(updated, h.getIssuePrefix(ctx, issue.WorkspaceID))
+	resp := h.issueWithDeadline(ctx, updated, h.getIssuePrefix(ctx, issue.WorkspaceID))
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	h.publish(protocol.EventIssueUpdated, uuidToString(issue.WorkspaceID), "system", "", map[string]any{
 		"issue": resp, "status_changed": true, "prev_status": issue.Status, "source": "ci_review_handoff",

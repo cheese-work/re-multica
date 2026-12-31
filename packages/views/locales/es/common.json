@@ -132,6 +132,8 @@
     "error_unknown": "Algo ha ido mal. Inténtalo de nuevo y, si el problema persiste, contacta con el administrador del espacio de trabajo."
   },
   "config_approval": {
+    "sparse_paths": "Rutas de descarga parcial",
+    "add_repo": "Añadir un repositorio a este espacio de trabajo",
     "update_profile": "Actualizar el perfil de {{agent}}",
     "before": "Antes",
     "after": "Después",

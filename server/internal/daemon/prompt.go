@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -74,6 +75,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	}
 	var b strings.Builder
 	b.WriteString(buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory))
+	b.WriteString(issueDeadlinePrompt(task, time.Now().UTC()))
 	b.WriteString(buildWorktreeReplayConflictBlock(opts.worktreeReplayConflicts))
 	b.WriteString(buildWorktreeBranchBlock(opts.worktreeBranch, opts.worktreeBase, opts.worktreeCommitsAllLeftovers))
 	if task.PriorSessionResumeUnavailable {
@@ -496,6 +498,52 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		body += blocks
 	}
 	return body
+}
+
+func issueDeadlinePrompt(task Task, now time.Time) string {
+	if task.IssueID == "" {
+		return ""
+	}
+	if task.IssueDueDate == "" {
+		if task.IssueDeadlineBasis == "" {
+			return ""
+		}
+		return fmt.Sprintf("Now (UTC): %s. Deadline: unset (%s). If you have a grounded estimate, set the deadline with a reason.\n\n",
+			now.Format(time.RFC3339), strings.Join(strings.Fields(task.IssueDeadlineBasis), " "))
+	}
+	due, err := time.Parse(time.RFC3339, task.IssueDueDate)
+	var remaining string
+	if err == nil {
+		delta := due.Sub(now)
+		if delta > 0 {
+			remaining = fmt.Sprintf("%s remaining", delta.Round(time.Second))
+		} else {
+			remaining = fmt.Sprintf("overdue by %s", (-delta).Round(time.Second))
+		}
+	} else if day, dayErr := time.Parse(time.DateOnly, task.IssueDueDate); dayErr == nil {
+		today := now.Truncate(24 * time.Hour)
+		days := int(day.Sub(today) / (24 * time.Hour))
+		switch {
+		case days > 0:
+			remaining = fmt.Sprintf("%d calendar day(s) remaining (UTC)", days)
+		case days < 0:
+			remaining = fmt.Sprintf("overdue by %d calendar day(s) (UTC)", -days)
+		default:
+			remaining = "due today (UTC)"
+		}
+	} else {
+		return ""
+	}
+	basis := strings.Join(strings.Fields(task.IssueDeadlineBasis), " ")
+	if basis == "" {
+		basis = "existing issue due date"
+	}
+	action := "or update it with a reason before it passes"
+	if task.IssueDueDateLocked {
+		action = "or register a dependency wakeup with a next-check time if blocked. A person owns this date"
+	}
+	return fmt.Sprintf("Now (UTC): %s. Deadline: %s (%s). Basis: %s. Deliver the smallest complete result before the deadline, %s.\n\n",
+		now.Format(time.RFC3339), task.IssueDueDate, remaining, basis, action)
 }
 
 // isFreshOpeningGuidanceEligible reports whether a turn starts a brand-new

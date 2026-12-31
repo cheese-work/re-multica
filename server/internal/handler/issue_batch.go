@@ -299,11 +299,18 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		if err != nil {
 			return out, err
 		}
+		edit, _ := ctx.Value(deadlineEditKey{}).(deadlineEdit)
+		if err = validateDeadlineEdit(ctx, tx, out.prev, &edit); err != nil {
+			return out, err
+		}
 		out.issue, cancelled, err = updateIssueAndRuns(ctx, q, out.prev, *params)
 		if err != nil {
 			return out, err
 		}
-		if err = checkAgentBlockedWait(ctx, q, out.prev, out.issue.Status); err != nil {
+		if err = storeDeadlineEdit(ctx, tx, out.issue, edit); err != nil {
+			return out, err
+		}
+		if err = checkAgentBlockedWait(ctx, q, tx, out.prev, out.issue.Status); err != nil {
 			return out, err
 		}
 	}

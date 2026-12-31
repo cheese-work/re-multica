@@ -3213,6 +3213,14 @@ func (h *Handler) finalizeClaimDelivery(
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
 		logUnresolvedRunRoom(ctx, *task)
+		if response != nil && task.IssueID.Valid {
+			if issue, issueErr := h.Queries.GetIssue(ctx, task.IssueID); issueErr == nil {
+				response.IssueDueDate, response.IssueDeadlineBasis, response.IssueDueDateLocked = h.claimIssueDeadline(ctx, issue, task.AgentID)
+				if response.IssueDueDate != "" {
+					h.armClaimIssueDeadline(ctx, issue, token.UserID)
+				}
+			}
+		}
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
@@ -4175,6 +4183,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		resp.WorkspaceID = uuidToString(issue.WorkspaceID)
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
+		}
+		if failure := h.checkReviewRuntime(r.Context(), issue, task); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
 		if failure := h.checkPRReviewClaim(r.Context(), issue, task, ""); failure != nil {
@@ -5597,6 +5608,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 	}
 
+	if readReviewRuntimeState(*task).Clean {
+		resp.HandoffNote = strings.TrimSpace(resp.HandoffNote + "\n\n" + reviewRuntimeCleanReason)
+	}
+
 	// Hydrate attribution only after every source/workspace/version gate has
 	// passed so a rejected claim cannot receive another user's profile data.
 	// The existing flat initiator fields carry the run's authorization human to
@@ -6155,9 +6170,15 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	var review struct {
 		Head string `json:"review_ci_admitted"`
 	}
-	if !startTask.StartedAt.Valid && json.Unmarshal(startTask.Context, &review) == nil && review.Head != "" {
+	_ = json.Unmarshal(startTask.Context, &review)
+	if !startTask.StartedAt.Valid && startTask.IssueID.Valid &&
+		(review.Head != "" || startTask.TriggerCommentID.Valid || readReviewRuntimeState(startTask).Selected) {
 		issue, err := h.Queries.GetIssue(r.Context(), startTask.IssueID)
-		if err != nil || h.checkPRReviewClaim(r.Context(), issue, &startTask, review.Head) != nil {
+		if err != nil || h.checkReviewRuntime(r.Context(), issue, &startTask) != nil {
+			writeError(w, http.StatusConflict, "review is waiting for an eligible runtime")
+			return
+		}
+		if review.Head != "" && h.checkPRReviewClaim(r.Context(), issue, &startTask, review.Head) != nil {
 			writeError(w, http.StatusConflict, "pull request review is waiting for an eligible CI result")
 			return
 		}

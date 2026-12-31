@@ -249,6 +249,7 @@ type PR struct {
 	Files            []string // changed files; both paths for a rename
 	AuthorNames      []string // commit author names
 	AuthorLabs       []string // lab of every agent that authored a commit
+	AuthorModels     []string // aligned with AuthorLabs; empty when no model was recorded
 }
 
 // Pass is a recorded independent PASS and the PR state it covered.

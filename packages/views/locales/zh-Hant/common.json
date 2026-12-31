@@ -132,6 +132,8 @@
     "error_unknown": "出了點問題。請重試；若問題持續，請聯絡工作區管理員。"
   },
   "config_approval": {
+    "sparse_paths": "稀疏簽出路徑",
+    "add_repo": "將儲存庫新增至此工作區",
     "update_profile": "更新 {{agent}} 的個人資料",
     "before": "變更前",
     "after": "變更後",

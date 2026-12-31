@@ -425,7 +425,7 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, tx pgx.Tx, ws d
 	}
 
 	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)
-	resp := issueToResponse(updated, prefix)
+	resp := h.issueWithDeadline(ctx, updated, prefix)
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	payload := map[string]any{
 		"issue":          resp,
