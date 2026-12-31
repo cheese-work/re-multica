@@ -110,6 +110,7 @@ type WorkspaceActionAccess struct {
 	BulkExport  bool `json:"bulk_export"`
 	ConnectApp  bool `json:"connect_app"`
 	CreateToken bool `json:"create_token"`
+	Approve     bool `json:"approve_config"`
 }
 
 type WorkspaceResponse struct {
@@ -190,6 +191,7 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 		BulkExport:  capability.Can(role, capability.BulkExport, visible),
 		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
 		CreateToken: capability.Can(role, capability.TokenCreate, visible),
+		Approve:     capability.Can(role, capability.WorkspaceConfigApprove, visible),
 	}
 	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp

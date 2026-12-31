@@ -2166,7 +2166,7 @@
       "bot_label_named": "托管 Bot 身份（{{bot}}）",
       "bot_fallback_name": "GitHub App Bot",
       "bot_badge": "推荐",
-      "bot_description": "已接入仓库的日常代码、PR 与 CI 统一由 {{bot}} 执行并自动写入 Co-authored-by；本人本机上的建仓、仓库设置与外部仓操作自动回退本地 gh。",
+      "bot_description": "已接入仓库的代码、PR 与 CI 操作均由 {{bot}} 执行，并自动写入 Co-authored-by。托管 Bot 会阻止管理操作和对 GitHub App 授权范围外仓库的访问。请使用连接器或联系有权限的人员。",
       "host_label": "沿用运行节点本机身份",
       "host_badge": "兼容模式",
       "host_description": "保持现有行为不变，使用运行该任务的本机 Git 配置与凭证。适合暂未调整仓库 CLA 或审批规则的存量工作区平滑过渡。",

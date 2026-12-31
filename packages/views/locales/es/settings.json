@@ -2200,7 +2200,7 @@
       "bot_label_named": "Identidad Bot gestionada ({{bot}})",
       "bot_fallback_name": "el bot de la GitHub App",
       "bot_badge": "Recomendado",
-      "bot_description": "Los repositorios conectados usan {{bot}} para código, PR y CI en local y nube; en tu equipo local, crear repos, cambiar ajustes y usar repos externos recurre automáticamente a gh local.",
+      "bot_description": "Los repositorios conectados usan {{bot}} para el código, las PR y la CI en local y en la nube. El bot gestionado bloquea las tareas de administración y el acceso a repositorios fuera del alcance de la GitHub App. Usa un conector o pide ayuda a alguien con acceso.",
       "host_label": "Identidad Git del equipo anfitrión",
       "host_badge": "Compatibilidad",
       "host_description": "Mantiene el comportamiento anterior usando la configuración y credenciales Git locales. Útil mientras actualizas reglas de CLA o revisión.",

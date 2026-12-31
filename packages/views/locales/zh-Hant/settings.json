@@ -2166,7 +2166,7 @@
       "bot_label_named": "託管 Bot 身分（{{bot}}）",
       "bot_fallback_name": "GitHub App Bot",
       "bot_badge": "推薦",
-      "bot_description": "已連接儲存庫的日常程式碼、PR 與 CI 統一由 {{bot}} 執行並自動寫入 Co-authored-by；本人本機上的建倉、儲存庫設定與外部儲存庫操作自動回退本機 gh。",
+      "bot_description": "已連接儲存庫的程式碼、PR 與 CI 操作均由 {{bot}} 執行，並自動寫入 Co-authored-by。託管 Bot 會封鎖管理操作及對 GitHub App 授權範圍外儲存庫的存取。請使用連接器或聯絡有權限的人員。",
       "host_label": "沿用執行節點本機身分",
       "host_badge": "相容模式",
       "host_description": "維持既有行為，使用執行任務的本機 Git 設定與憑證。適合尚未調整儲存庫 CLA 或審查規則的團隊平滑過渡。",
