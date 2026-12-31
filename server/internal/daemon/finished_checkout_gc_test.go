@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,21 +18,21 @@ func TestFinishedCheckoutEstimate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "report.txt"), []byte("report\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before, candidate, err := estimateFinishedCheckouts(t.Context(), root, origins)
-	if err != nil || candidate <= 0 || before <= candidate {
-		t.Fatalf("before=%d candidate=%d err=%v", before, candidate, err)
+	report, err := estimateFinishedCheckouts(t.Context(), root, origins)
+	if err != nil || report.reclaimable <= 0 || report.allocated <= report.reclaimable {
+		t.Fatalf("estimate=%+v err=%v", report, err)
 	}
-	t.Logf("fixture logical bytes: before=%d candidate=%d retained=%d", before, candidate, before-candidate)
-	if got := dirSize(root); got != before {
-		t.Fatalf("dry run changed the fixture size: got %d, want %d", got, before)
+	t.Logf("fixture allocated bytes: before=%d reclaimable=%d retained=%d", report.allocated, report.reclaimable, report.allocated-report.reclaimable)
+	if got := dirSize(root); got != report.logical {
+		t.Fatalf("dry run changed the fixture size: got %d, want %d", got, report.logical)
 	}
-	if _, candidate, err := estimateFinishedCheckouts(t.Context(), root, map[string]struct{}{}); err != nil || candidate != 0 {
-		t.Fatalf("unassigned origin: candidate=%d err=%v", candidate, err)
+	if report, err := estimateFinishedCheckouts(t.Context(), root, map[string]struct{}{}); err != nil || report.reclaimable != 0 {
+		t.Fatalf("unassigned origin: candidate=%d err=%v", report.reclaimable, err)
 	}
-	for _, name := range []string{"dirty", "ignored", "outside-symlink"} {
+	for _, name := range []string{"dirty", "ignored", "linked_path"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(checkout, name)
-			if name == "outside-symlink" {
+			if name == "linked_path" {
 				if err := os.Symlink(root, path); err != nil {
 					t.Fatal(err)
 				}
@@ -39,16 +41,73 @@ func TestFinishedCheckoutEstimate(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/ignored\n"), 0o600); err != nil {
 						t.Fatal(err)
 					}
+					if err := os.Mkdir(path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					defer os.Remove(path)
+					path = filepath.Join(path, "fixture")
 				}
 				if err := os.WriteFile(path, []byte("keep\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			defer os.Remove(path)
-			_, candidate, err := estimateFinishedCheckouts(t.Context(), root, origins)
-			if err != nil || candidate != 0 {
-				t.Fatalf("candidate=%d err=%v", candidate, err)
+			report, err := estimateFinishedCheckouts(t.Context(), root, origins)
+			if err != nil || report.reclaimable != 0 || report.kept[name] == 0 {
+				t.Fatalf("estimate=%+v err=%v", report, err)
+			}
+			if name == "ignored" && report.ignoredFolders["ignored"] != 5 {
+				t.Fatalf("ignored folders: %v", report.ignoredFolders)
 			}
 		})
+	}
+}
+
+func TestFinishedCheckoutEstimateExcludesExternalHardlinks(t *testing.T) {
+	seed := createGCGitRepo(t)
+	root := t.TempDir()
+	checkout := filepath.Join(root, "workdir", "repo")
+	runGitForGC(t, "", "clone", seed, checkout)
+	useLiveGCOrigin(t, checkout)
+	origins := map[string]struct{}{runGitForGC(t, checkout, "remote", "get-url", "origin"): {}}
+	report, err := estimateFinishedCheckouts(t.Context(), root, origins)
+	if err != nil || report.reclaimable == 0 || report.kept["shared_hardlinks"] == 0 ||
+		report.reclaimable+report.kept["shared_hardlinks"] != report.allocated {
+		t.Fatalf("estimate=%+v err=%v", report, err)
+	}
+	t.Logf("fixture with hardlinks: allocated=%d reclaimable=%d shared=%d", report.allocated, report.reclaimable, report.kept["shared_hardlinks"])
+}
+
+func TestFinishedCheckoutEstimateKeepsSubmodule(t *testing.T) {
+	root := t.TempDir()
+	checkout := filepath.Join(root, "workdir", "repo")
+	pushedGCRepo(t, checkout)
+	addPushedSubmodule(t, checkout)
+	report, err := estimateFinishedCheckouts(t.Context(), root, map[string]struct{}{})
+	if err != nil || report.reclaimable != 0 || report.kept["submodule"] == 0 {
+		t.Fatalf("estimate=%+v err=%v", report, err)
+	}
+}
+
+func TestFinishedCheckoutEstimateSkipsActiveRoot(t *testing.T) {
+	t.Setenv("MULTICA_GC_FINISHED_CHECKOUTS", "log")
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "workdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	d := new(Daemon)
+	first := d.markActiveEnvRoot(root)
+	second := d.markActiveEnvRoot(root)
+	first()
+	d.logFinishedCheckoutEstimate(t.Context(), root, nil, log)
+	if logs.Len() != 0 {
+		t.Fatalf("estimated an active root: %s", &logs)
+	}
+	second()
+	d.logFinishedCheckoutEstimate(t.Context(), root, nil, log)
+	if logs.Len() == 0 {
+		t.Fatal("missing estimate for inactive root")
 	}
 }

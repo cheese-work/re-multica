@@ -262,7 +262,7 @@ func findGitRepos(ctx context.Context, root string, budget *int, skipDirs map[st
 // parent cannot see, and repositories under directories the checkout ignores.
 // A repository anywhere else is untracked content and already makes the
 // parent dirty.
-func nestedGitRepos(ctx context.Context, repoDir string, ignoredDirs []string, budget *int) ([]string, bool) {
+func nestedGitRepos(ctx context.Context, repoDir string, ignoredDirs []string, budget *int, hasGitlink *bool) ([]string, bool) {
 	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, false
@@ -272,6 +272,10 @@ func nestedGitRepos(ctx context.Context, repoDir string, ignoredDirs []string, b
 		meta, rel, found := strings.Cut(record, "\t")
 		if !found || !strings.HasPrefix(meta, "160000 ") {
 			continue
+		}
+		if hasGitlink != nil {
+			*hasGitlink = true
+			return nil, true
 		}
 		dir := filepath.Join(repoDir, filepath.FromSlash(rel))
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
@@ -324,21 +328,21 @@ func (r taskWorkdirRepos) verifyForRemoval(ctx context.Context, taskDir string) 
 // never replaced by a nested result and needs no extra scan. budget is shared
 // by every nested search below the checkout being classified.
 func inspectRepoGitState(ctx context.Context, repoDir string, budget *int, removalRoot string) checkoutGitState {
-	return inspectRepoGitStateWithOrigins(ctx, repoDir, budget, removalRoot, nil)
+	return inspectRepoGitStateWithOrigins(ctx, repoDir, budget, removalRoot, nil, nil)
 }
 
-func inspectRepoGitStateWithOrigins(ctx context.Context, repoDir string, budget *int, removalRoot string, origins map[string]struct{}) checkoutGitState {
+func inspectRepoGitStateWithOrigins(ctx context.Context, repoDir string, budget *int, removalRoot string, origins map[string]struct{}, inspection *finishedCheckoutInspection) checkoutGitState {
 	var ignoredDirs []string
-	state := inspectOwnGitState(ctx, repoDir, &ignoredDirs, removalRoot, origins)
-	if !state.isCleanAndPushed() {
+	state := inspectOwnGitState(ctx, repoDir, &ignoredDirs, removalRoot, origins, inspection)
+	if !state.isCleanAndPushed() || inspection != nil {
 		return state
 	}
-	nested, ok := nestedGitRepos(ctx, repoDir, ignoredDirs, budget)
+	nested, ok := nestedGitRepos(ctx, repoDir, ignoredDirs, budget, nil)
 	if !ok {
 		return checkoutStateUnknown
 	}
 	for _, dir := range nested {
-		if nestedState := inspectRepoGitStateWithOrigins(ctx, dir, budget, removalRoot, origins); !nestedState.isCleanAndPushed() {
+		if nestedState := inspectRepoGitStateWithOrigins(ctx, dir, budget, removalRoot, origins, nil); !nestedState.isCleanAndPushed() {
 			return nestedState
 		}
 	}
@@ -348,7 +352,7 @@ func inspectRepoGitStateWithOrigins(ctx context.Context, repoDir string, budget 
 // inspectOwnGitState classifies repoDir without looking into nested
 // repositories, and appends the directories its status reports as ignored to
 // ignoredDirs.
-func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]string, removalRoot string, origins map[string]struct{}) checkoutGitState {
+func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]string, removalRoot string, origins map[string]struct{}, inspection *finishedCheckoutInspection) checkoutGitState {
 	if ctx.Err() != nil {
 		return checkoutStateUnknown
 	}
@@ -386,11 +390,28 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 			continue
 		}
 		rel, ignored := strings.CutPrefix(record, "!! ")
-		if !ignored || origins != nil {
+		if !ignored {
+			return checkoutStateDirty
+		}
+		if inspection != nil {
+			inspection.ignored = true
+			if folder, _, ok := strings.Cut(rel, "/"); ok {
+				inspection.ignoredFolders[folder] = struct{}{}
+			}
+		} else if origins != nil {
 			return checkoutStateDirty
 		}
 		if strings.HasSuffix(rel, "/") {
 			*ignoredDirs = append(*ignoredDirs, rel)
+		}
+	}
+
+	if inspection != nil {
+		if inspection.ignored {
+			return checkoutStateDirty
+		}
+		if _, ok := nestedGitRepos(ctx, repoDir, nil, nil, &inspection.submodule); !ok || inspection.submodule {
+			return checkoutStateUnknown
 		}
 	}
 
