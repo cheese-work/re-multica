@@ -19,7 +19,10 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-const reviewCIWait = 30 * time.Minute
+const (
+	reviewCIWait             = 30 * time.Minute
+	reviewClaimLookupTimeout = 2500 * time.Millisecond
+)
 
 var opsReviewRequest = regexp.MustCompile(`(?i)\bOpsReview\b`)
 
@@ -111,9 +114,11 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		return nil
 	}
 
-	_, ready, err := h.liveReviewCI(ctx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
-	if err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged) {
-		slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "error", err)
+	started := time.Now()
+	ready, err := h.lookupClaimReviewCI(ctx, pr)
+	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
+	if unavailable {
+		slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "lookup_elapsed", time.Since(started), "error", err)
 	}
 	if !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
 		input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
@@ -132,27 +137,52 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		// Another claim may still be preparing. Retry until that claim starts
 		// or releases its reservation.
 	}
-	if task.Status == "waiting_local_directory" {
-		if _, err := h.TaskService.RequeueTaskForProcessCleanup(ctx, *task); err != nil {
-			return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
-		}
-		return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
+	delay := time.Minute
+	if input.Notified {
+		delay = 10 * time.Minute
 	}
-	result, err := h.DB.Exec(ctx, `WITH binding AS MATERIALIZED (SELECT id,runtime_id FROM agent WHERE id=$5 FOR KEY SHARE)
-		UPDATE agent_task_queue SET status='queued', not_before=now()+CASE WHEN $4 THEN interval '10 minutes' ELSE interval '1 minute' END,
-		runtime_id=COALESCE(pilot_runtime_id,binding.runtime_id,agent_task_queue.runtime_id),
-		dispatched_at=NULL, first_dispatched_at=NULL, prepare_lease_expires_at=NULL, delivered_comment_ids='{}',
-		context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('review_ci_delayed',true,'review_ci_timeout_notified',$4::bool)
-		FROM binding WHERE agent_task_queue.id=$1 AND agent_task_queue.runtime_id=$2 AND dispatched_at=$3
-		AND status='dispatched' AND started_at IS NULL`,
-		task.ID, task.RuntimeID, task.DispatchedAt, input.Notified, task.AgentID)
+	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, map[string]any{
+		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": unavailable,
+	})
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
 	}
-	if result.RowsAffected() != 0 && !input.Delayed {
+	if requeued && !input.Delayed {
 		obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
 	}
 	return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
+}
+
+func (h *Handler) lookupClaimReviewCI(ctx context.Context, pr db.ListPullRequestsByIssueRow) (bool, error) {
+	budget := reviewClaimLookupTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		// Leave time to settle this claim and continue building the batch.
+		budget = min(budget, remaining-min(time.Second, remaining/2))
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	type result struct {
+		ready bool
+		err   error
+	}
+	done := make(chan result, 1)
+	refresh := h.PRRefresh
+	// The GitHub client can join a token refresh started by another caller.
+	// Keep the claim deadline even while that shared refresh finishes.
+	go func() {
+		_, ready, err := fetchLiveReviewCI(lookupCtx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+		done <- result{ready: ready, err: err}
+	}()
+	select {
+	case res := <-done:
+		if res.err == nil && lookupCtx.Err() != nil {
+			return false, lookupCtx.Err()
+		}
+		return res.ready, res.err
+	case <-lookupCtx.Done():
+		return false, lookupCtx.Err()
+	}
 }
 
 func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue) (bool, bool, error) {

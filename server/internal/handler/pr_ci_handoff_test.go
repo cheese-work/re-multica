@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -87,6 +88,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	clean := githubState{head: head, labels: "[]", verdict: "[]", conclusion: "success", required: "build", mergeable: true, updated: time.Now().UTC().Format(time.RFC3339)}
 	var state atomic.Value
 	var reviewReads atomic.Int64
+	var slowRules atomic.Bool
 	state.Store(clean)
 	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		current := state.Load().(githubState)
@@ -102,6 +104,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			fmt.Fprintf(w, `{"total_count":2,"check_runs":[{"id":1,"head_sha":%q,"name":"build","status":"completed","conclusion":%q},{"id":2,"head_sha":%q,"name":"no-hold","status":"completed","conclusion":"failure"}]}`, current.head, current.conclusion, current.head)
+		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && slowRules.Load():
+			<-r.Context().Done()
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && current.rulesForbidden:
 			w.WriteHeader(http.StatusForbidden)
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main") && current.required == "":
@@ -337,6 +341,50 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			t.Fatal("a second automatic review claimed the same head")
 		}
 	})
+	if terminal == "fresh" {
+		t.Run("slow GitHub leaves the next batch claim runnable", func(t *testing.T) {
+			reviewIssue := dbfx.Issue(t, "Slow review", testutil.Cols{"project_id": project, "status": review})
+			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", reviewIssue)
+			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", reviewIssue, pr.ID)
+			first := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": reviewIssue, "runtime_id": reviewRuntime, "created_at": time.Now().Add(-time.Minute)})
+			nextIssue := dbfx.Issue(t, "Unrelated queued work", nil)
+			next := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": nextIssue, "runtime_id": reviewRuntime})
+			dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$2 WHERE id=$1", reviewRuntime, batchClaimTestDaemonID)
+			current := clean
+			current.head = newHead
+			state.Store(current)
+			slowRules.Store(true)
+			defer slowRules.Store(false)
+			poll := func() []AgentTaskResponse {
+				t.Helper()
+				body := map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{reviewRuntime}, "max_tasks": 1, "held_task_ids": []string{}}
+				req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/claim", body)
+				reply := testutil.Call(t, testHandler.ClaimTasksByRuntime, req).Want(http.StatusOK)
+				var result struct{ Tasks []AgentTaskResponse }
+				if err := json.Unmarshal(reply.Body.Bytes(), &result); err != nil {
+					t.Fatal(err)
+				}
+				return result.Tasks
+			}
+			if got := poll(); len(got) != 0 {
+				t.Fatalf("slow review was dispatched or bypassed: %+v", got)
+			}
+			var status string
+			var delayed bool
+			dbfx.QueryRow(t, "SELECT status, COALESCE(not_before > now(),false) FROM agent_task_queue WHERE id=$1", first).Scan(&status, &delayed)
+			if status != "queued" || !delayed {
+				t.Errorf("slow review status=%s delayed=%t, want queued with a future not_before", status, delayed)
+			}
+			if got := poll(); len(got) != 1 || got[0].ID != next {
+				t.Fatalf("next poll did not deliver the unrelated run: %+v", got)
+			}
+			req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+next+"/start", nil), "taskId", next)
+			testutil.Call(t, testHandler.StartTask, req).Want(http.StatusOK)
+			if reply := completeTaskViaHandler(t, next, "Finished."); reply.Code != http.StatusOK {
+				t.Fatalf("complete unrelated run: HTTP %d %s", reply.Code, reply.Body)
+			}
+		})
+	}
 	for _, mode := range []string{
 		"agent mention", "wakeup", "agent rerun", "human mention", "human rerun",
 		"plain OpsReview mention on red", "member comment on red", "completed head then OpsReview mention",
