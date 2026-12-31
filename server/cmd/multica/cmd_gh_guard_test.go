@@ -486,7 +486,7 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 		t.Fatal("two hosts: gh uses github.com; want the refusal")
 	}
 
-	// gh-proxy swaps the isolated config dir for the host one before running gh.
+	// The guard must ignore host configuration even with a legacy daemon.
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -494,15 +494,13 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 	writeGHFixture(t, gh, "#!/bin/sh\nexit 0\n")
 	isolated := t.TempDir()
 
-	// Plain gh is the guard, with the proxy next on PATH: it must not refuse
-	// what the proxy's host config allows.
 	plain := env(isolated)
 	plain["PATH"] = filepath.Dir(gh)
 	plain["MULTICA_GH_PROXY"] = "1"
 	plain["MULTICA_ISOLATED_GH_CONFIG_DIR"] = isolated
 	plain["MULTICA_HOST_GH_CONFIG_DIR"] = enterprise
-	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err != nil {
-		t.Fatalf("plain gh with an Enterprise-only host config: %v; want allowed", err)
+	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err == nil {
+		t.Fatal("plain gh used the host config")
 	}
 	plain["MULTICA_HOST_GH_CONFIG_DIR"] = both
 	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err == nil {
@@ -517,8 +515,8 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 	t.Setenv("MULTICA_REAL_GH_PATH", gh)
 	t.Setenv("MULTICA_ISOLATED_GH_CONFIG_DIR", isolated)
 	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", enterprise)
-	if err := runRepoGHProxy(nil, args); err != nil {
-		t.Fatalf("gh-proxy with an Enterprise-only host config: %v; want allowed", err)
+	if err := runRepoGHProxy(nil, args); err == nil {
+		t.Fatal("proxy used the host config")
 	}
 	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", both)
 	if err := runRepoGHProxy(nil, args); err == nil {
