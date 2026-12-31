@@ -181,6 +181,15 @@
     "close": "Закрыть"
   },
   "config_approval": {
+    "provider_limits": "Ограничения провайдеров",
+    "clear_provider_limits": "Снять ограничения обоих провайдеров.",
+    "provider_routes_changed": "Маршруты к провайдерам изменились. Проверьте обновлённый список и подтвердите выбор ещё раз.",
+    "no_provider_route": "Агенты без доступного резервного провайдера",
+    "private_autopilots_one": "{{count}} автопилот в приватном проекте",
+    "private_autopilots_few": "{{count}} автопилота в приватных проектах",
+    "private_autopilots_many": "{{count}} автопилотов в приватных проектах",
+    "private_autopilots_other": "{{count}} автопилота в приватных проектах",
+    "confirm_provider_hold": "Разрешить задачам агента {{agent}} оставаться в очереди при ограничении провайдера {{provider}}",
     "sparse_paths": "Пути для частичного получения",
     "add_repo": "Добавить репозиторий в это рабочее пространство",
     "update_profile": "Обновить профиль: {{agent}}",

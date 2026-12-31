@@ -181,6 +181,12 @@
     "close": "关闭"
   },
   "config_approval": {
+    "provider_limits": "服务提供商限制",
+    "clear_provider_limits": "解除两家服务提供商的限制。",
+    "provider_routes_changed": "服务提供商的可用路线已变化。请查看更新后的列表并重新确认。",
+    "no_provider_route": "没有可用备用服务提供商的智能体",
+    "private_autopilots_other": "私有项目中的 {{count}} 个自动化任务",
+    "confirm_provider_hold": "允许 {{agent}} 的任务在 {{provider}} 受限时等待",
     "sparse_paths": "稀疏检出路径",
     "add_repo": "向此工作区添加仓库",
     "update_profile": "更新 {{agent}} 的资料",

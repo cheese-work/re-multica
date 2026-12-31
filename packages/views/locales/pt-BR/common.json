@@ -181,6 +181,13 @@
     "close": "Fechar"
   },
   "config_approval": {
+    "provider_limits": "Limites dos provedores",
+    "clear_provider_limits": "Remover os limites dos dois provedores.",
+    "provider_routes_changed": "As rotas dos provedores mudaram. Revise a lista atualizada e confirme novamente.",
+    "no_provider_route": "Agentes sem um provedor alternativo disponível",
+    "private_autopilots_one": "{{count}} automação em um projeto privado",
+    "private_autopilots_other": "{{count}} automações em projetos privados",
+    "confirm_provider_hold": "Permitir que o trabalho de {{agent}} aguarde quando {{provider}} estiver com limite",
     "sparse_paths": "Caminhos de download parcial",
     "add_repo": "Adicionar um repositório a este espaço de trabalho",
     "update_profile": "Atualizar o perfil de {{agent}}",

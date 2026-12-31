@@ -181,6 +181,12 @@
     "close": "閉じる"
   },
   "config_approval": {
+    "provider_limits": "プロバイダーの制限",
+    "clear_provider_limits": "両方のプロバイダーの制限を解除します。",
+    "provider_routes_changed": "利用可能なプロバイダー経路が変わりました。更新された一覧を確認し、もう一度承認してください。",
+    "no_provider_route": "利用可能な代替プロバイダーがないエージェント",
+    "private_autopilots_other": "非公開プロジェクトのオートパイロット {{count}} 件",
+    "confirm_provider_hold": "{{provider}} が制限されている間、{{agent}} のタスクを待機させる",
     "sparse_paths": "部分チェックアウトのパス",
     "add_repo": "このワークスペースにリポジトリを追加",
     "update_profile": "{{agent}}のプロフィールを更新",

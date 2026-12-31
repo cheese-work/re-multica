@@ -181,6 +181,13 @@
     "close": "Fermer"
   },
   "config_approval": {
+    "provider_limits": "Limites des fournisseurs",
+    "clear_provider_limits": "Lever les limites des deux fournisseurs.",
+    "provider_routes_changed": "Les routes vers les fournisseurs ont changé. Consultez la liste mise à jour et confirmez à nouveau.",
+    "no_provider_route": "Agents sans fournisseur de secours disponible",
+    "private_autopilots_one": "{{count}} automatisation dans un projet privé",
+    "private_autopilots_other": "{{count}} automatisations dans des projets privés",
+    "confirm_provider_hold": "Autoriser la mise en attente du travail de {{agent}} lorsque {{provider}} est soumis à une limite",
     "sparse_paths": "Chemins de téléchargement partiel",
     "add_repo": "Ajouter un dépôt à cet espace de travail",
     "update_profile": "Modifier le profil de {{agent}}",
