@@ -23,7 +23,7 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 	const body = `{"context":"New Agent context","reason":"Add context","request_key":"replay"}`
 	pat := middleware.PATAuth{UserID: owner, TokenName: "Local agent"}
 	oauth := middleware.PATAuth{UserID: owner, AuthType: "oauth", ClientName: "Local MCP", WorkspaceID: testWorkspaceID, Scopes: []string{auth.PATScopeMCPWrite}}
-	file := func(user, issue, channel, body string, token middleware.PATAuth, status int) *testutil.Response {
+	file := func(t *testing.T, user, issue, channel, body string, token middleware.PATAuth, status int) *testutil.Response {
 		t.Helper()
 		r := withURLParams(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)), "id", testWorkspaceID, "issueRef", issue)
 		r.Header.Set("X-User-ID", user)
@@ -41,29 +41,29 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 		}
 		return testutil.Call(t, testHandler.CreateIssueContextProposal, r).Want(status)
 	}
-	file(owner, issue, "", body, middleware.PATAuth{}, http.StatusForbidden)
+	file(t, owner, issue, "", body, middleware.PATAuth{}, http.StatusForbidden)
 	readOnly := oauth
 	readOnly.Scopes = []string{auth.PATScopeMCPRead}
-	file(owner, issue, "mcp", body, readOnly, http.StatusForbidden)
+	file(t, owner, issue, "mcp", body, readOnly, http.StatusForbidden)
 	memberPAT := pat
 	memberPAT.UserID = member
-	file(member, issue, "", body, memberPAT, http.StatusForbidden)
-	file(owner, issue, "", `{"context":"text","reason":"reason","settings":{}}`, pat, http.StatusBadRequest)
+	file(t, member, issue, "", body, memberPAT, http.StatusForbidden)
+	file(t, owner, issue, "", `{"context":"text","reason":"reason","settings":{}}`, pat, http.StatusBadRequest)
 	other := dbfx.Workspace(t, "Other workspace", "other-context-proposal")
 	otherIssue := dbfx.Issue(t, "Other issue", testutil.Cols{"workspace_id": other})
-	file(owner, otherIssue, "", body, pat, http.StatusNotFound)
+	file(t, owner, otherIssue, "", body, pat, http.StatusNotFound)
 	wrongGrant := oauth
 	wrongGrant.WorkspaceID = other
-	file(owner, issue, "mcp", body, wrongGrant, http.StatusForbidden)
+	file(t, owner, issue, "mcp", body, wrongGrant, http.StatusForbidden)
 
-	created := file(owner, issue, "", body, pat, http.StatusCreated).Map()
-	retry := file(owner, issue, "", body, pat, http.StatusOK).Map()
+	created := file(t, owner, issue, "", body, pat, http.StatusCreated).Map()
+	retry := file(t, owner, issue, "", body, pat, http.StatusOK).Map()
 	id := created["id"].(string)
 	if retry["id"] != id || !strings.Contains(created["url"].(string), "#config-approval-"+id) {
 		t.Fatalf("unexpected filing or retry: %v / %v", created, retry)
 	}
-	file(owner, issue, "", strings.Replace(body, "New Agent context", "Different", 1), pat, http.StatusConflict)
-	mcp := file(owner, issue, "mcp", strings.Replace(body, "replay", "oauth", 1), oauth, http.StatusCreated).Map()
+	file(t, owner, issue, "", strings.Replace(body, "New Agent context", "Different", 1), pat, http.StatusConflict)
+	mcp := file(t, owner, issue, "mcp", strings.Replace(body, "replay", "oauth", 1), oauth, http.StatusCreated).Map()
 	id = mcp["id"].(string)
 	request := func(user, method, path string) *http.Request {
 		t.Helper()
@@ -97,6 +97,32 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 	testutil.Call(t, testHandler.DeclineWorkspaceConfigApproval, request(owner, http.MethodPost, "/")).Want(http.StatusOK)
 	testutil.Call(t, testHandler.DeclineWorkspaceConfigApproval, request(owner, http.MethodPost, "/")).Want(http.StatusOK)
 	testutil.Call(t, testHandler.GetConfigApprovalReceipt, request(owner, http.MethodGet, "/")).Want(http.StatusNotFound)
+	for _, scenario := range []struct {
+		name, expireSQL string
+	}{
+		{"declined", "UPDATE agent_config_proposal SET status = 'declined' WHERE id = $1"},
+		{"expired", "UPDATE agent_config_proposal SET expires_at = now() - interval '1 second' WHERE id = $1"},
+		{"stale", "UPDATE agent_config_proposal SET before_hash = 'old workspace revision' WHERE id = $1"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			payload := strings.Replace(body, "replay", scenario.name, 1)
+			original := file(t, owner, issue, "", payload, pat, http.StatusCreated).Map()
+			dbfx.Exec(t, scenario.expireSQL, original["id"])
+			file(t, owner, issue, "", strings.Replace(payload, "New Agent context", "Different", 1), pat, http.StatusConflict)
+			fresh := file(t, owner, issue, "", payload, pat, http.StatusCreated).Map()
+			if fresh["id"] == original["id"] {
+				t.Fatal("filing reused the old card link")
+			}
+			if replay := file(t, owner, issue, "", payload, pat, http.StatusOK).Map(); replay["id"] != fresh["id"] {
+				t.Fatalf("retry returned a different card: %v", replay)
+			}
+			var oldCanApply bool
+			if err := testPool.QueryRow(t.Context(), "SELECT status = 'pending' AND expires_at > now() FROM agent_config_proposal WHERE id = $1", original["id"]).Scan(&oldCanApply); err != nil || oldCanApply {
+				t.Fatalf("old card was lost or still pending: %v (%v)", oldCanApply, err)
+			}
+		})
+	}
+
 	var unchanged bool
 	if err := testPool.QueryRow(t.Context(), "SELECT context IS DISTINCT FROM 'New Agent context' FROM workspace WHERE id=$1", testWorkspaceID).Scan(&unchanged); err != nil || !unchanged {
 		t.Fatalf("filing or decline changed workspace context: %v (%v)", unchanged, err)

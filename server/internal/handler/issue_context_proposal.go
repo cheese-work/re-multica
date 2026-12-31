@@ -77,47 +77,82 @@ func (h *Handler) CreateIssueContextProposal(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "provide context, reason and an optional request key")
 		return
 	}
-	ws, err := h.Queries.GetWorkspace(ctx, member.WorkspaceID)
+	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to file the context proposal")
+		return
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	// Serialize filing with workspace updates and decline.
+	ws, err := q.LockWorkspaceForRepoApproval(ctx, member.WorkspaceID)
+	if isNotFound(err) {
 		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read workspace")
 		return
 	}
 
 	digestInput, _ := json.Marshal([]any{generation, credential.UserID, reason, patch})
 	digest := sha256Hex(string(digestInput))
 	key := cmp.Or(requestKey, "auto:"+digest)
-	change, _, err := h.prepareWorkspaceConfigPatch(ctx, h.Queries, nil, ws, patch)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	revision := workspaceConfigRevision(ws)
+	var id, status, storedDigest string
+	var replaceable bool
+	err = tx.QueryRow(ctx, `
+SELECT id::text, status, input_digest,
+	status = 'declined' OR (status = 'pending' AND (expires_at <= clock_timestamp() OR before_hash <> $4))
+FROM agent_config_proposal
+WHERE workspace_id = $1 AND source_kind = 'issue' AND source_id = $2 AND request_key = $3`,
+		ws.ID, issue.ID, key, revision).Scan(&id, &status, &storedDigest, &replaceable)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "failed to read the context proposal")
 		return
 	}
-	preview, _ := json.Marshal(struct {
-		workspaceConfigChange
-		Filing settingsFiling `json:"filing"`
-	}{change, filing})
-
-	var id, status, storedDigest string
-	code := http.StatusCreated
-	err = h.DB.QueryRow(ctx, `
+	if err == nil && storedDigest != digest {
+		writeError(w, http.StatusConflict, "request key already binds a different proposal")
+		return
+	}
+	code := http.StatusOK
+	if errors.Is(err, pgx.ErrNoRows) || replaceable {
+		change, _, err := h.prepareWorkspaceConfigPatch(ctx, q, tx, ws, patch)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		preview, _ := json.Marshal(struct {
+			workspaceConfigChange
+			Filing settingsFiling `json:"filing"`
+		}{change, filing})
+		if replaceable {
+			// Retain the old card and free its key. The archive key is longer
+			// than any accepted request key, so it cannot collide with a caller.
+			_, err = tx.Exec(ctx, `
+UPDATE agent_config_proposal
+SET request_key = repeat('~', 129) || id::text,
+    expires_at = LEAST(expires_at, clock_timestamp())
+WHERE id = $1 AND workspace_id = $2`, id, ws.ID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to retire the previous context proposal")
+				return
+			}
+		}
+		err = tx.QueryRow(ctx, `
 INSERT INTO agent_config_proposal (workspace_id, source_kind, source_id, request_key,
 	input_digest, changes, reason, before_hash, operation, approval_generation, expires_at)
 VALUES ($1, 'issue', $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp() + interval '24 hours')
-ON CONFLICT (workspace_id, source_id, request_key) WHERE source_kind = 'issue' DO NOTHING
-RETURNING id::text, status, input_digest`, ws.ID, issue.ID, key, digest, preview, reason,
-		workspaceConfigRevision(ws), workspaceSettingsOperation, generation).Scan(&id, &status, &storedDigest)
-	if errors.Is(err, pgx.ErrNoRows) {
-		code = http.StatusOK
-		err = h.DB.QueryRow(ctx, `
-SELECT id::text, status, input_digest FROM agent_config_proposal
-WHERE workspace_id = $1 AND source_kind = 'issue' AND source_id = $2 AND request_key = $3`,
-			ws.ID, issue.ID, key).Scan(&id, &status, &storedDigest)
+RETURNING id::text, status`, ws.ID, issue.ID, key, digest, preview, reason,
+			revision, workspaceSettingsOperation, generation).Scan(&id, &status)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to file the context proposal")
+			return
+		}
+		code = http.StatusCreated
 	}
-	if err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to file the context proposal")
-		return
-	}
-	if storedDigest != digest {
-		writeError(w, http.StatusConflict, "request key already binds a different proposal")
 		return
 	}
 	issueRef := uuidToString(issue.ID)

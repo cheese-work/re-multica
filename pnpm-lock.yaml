@@ -1406,6 +1406,9 @@ importers:
       cmdk:
         specifier: 'catalog:'
         version: 1.1.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      diff:
+        specifier: 8.0.3
+        version: 8.0.3
       docx-preview:
         specifier: ^0.4.1
         version: 0.4.1(patch_hash=97ab897460115e26efcb6f2d4533d1e9b032de9c4e0164eff6b75f44c17957d1)

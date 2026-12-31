@@ -176,16 +176,18 @@ it("shows the issue-source context and token while independent review is pending
     can_decline: true,
     waiting_for_review: true,
     changes: {
-      before: { context: "Old Agent context" },
-      after: { context: "New Agent context" },
+      before: { context: "Use the shared handbook. Ask the lead. Keep notes. Use email." },
+      after: { context: "Use the shared handbook. Ask the owner. Keep notes. Use chat." },
       filing: { channel: "MCP OAuth", name: "Local agent" },
     },
   });
   decide.mockResolvedValueOnce({ status: "declined" });
   open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="issue" />);
   expect(await screen.findByText("Waiting for independent review")).toBeInTheDocument();
-  expect(screen.getByText("Old Agent context")).toBeInTheDocument();
-  expect(screen.getByText("New Agent context")).toBeInTheDocument();
+  for (const text of ["lead", "owner", "email", "chat"]) {
+    expect(screen.getByText(text, { exact: true })).toBeInTheDocument();
+  }
+  expect(screen.queryByText(/shared handbook|Keep notes/)).not.toBeInTheDocument();
   expect(screen.getByText("Filed via MCP OAuth · Local agent")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));

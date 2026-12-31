@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { diffWordsWithSpace } from "diff";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -60,6 +61,7 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
 function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation: "workspace.settings.patch.v1" }> }) {
   const { t } = useT("common");
   const { before, after, filing } = data.changes;
+  const contextDiff = after.context === undefined ? [] : diffWordsWithSpace(before.context ?? "", after.context);
   return <div className="mt-3">
     {filing && <p>{t(($) => $.config_approval.filed_via, { channel: filing.channel, name: filing.name })}</p>}
     <div className="mt-2 grid gap-3 @sm:grid-cols-2">
@@ -68,9 +70,15 @@ function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation
           <h4 className="mb-2 font-semibold">{side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after)}</h4>
           {Object.keys(after).map((field) => {
             const value = (side === "before" ? before : after)[field as keyof typeof after];
+            const fragments = field === "context"
+              ? contextDiff.filter((part) => side === "before" ? part.removed : part.added)
+                  .map((part) => part.value.trim() ? part.value : JSON.stringify(part.value))
+              : [typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—"];
             return <div key={field} className="mb-2">
               <div className="text-caption font-medium">{field === "context" ? t(($) => $.config_approval.agent_context) : field}</div>
-              <p className="break-words whitespace-pre-wrap">{typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—"}</p>
+              {(fragments.length ? fragments : ["—"]).map((fragment, index) => (
+                <p key={index} className="break-words whitespace-pre-wrap">{fragment}</p>
+              ))}
             </div>;
           })}
         </section>
