@@ -3,7 +3,7 @@
 // It first reproduces the runner cleanup that killed a finished deployment, then repeats a cutover
 // under load: requests to the published ports fail for a while, requests through deploy/cd/proxy must not. Run by .github/workflows/cd-rehearsal.yml. Never run it on a host
 // that serves anyone: it kills processes and recreates containers.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,6 +93,55 @@ export function measure(targets) {
   child.stdout.on("data", (d) => { out += d; });
   const closed = new Promise((r) => child.on("close", r));
   return async () => (child.stdin.end(), await closed, JSON.parse(out));
+}
+
+// Observe the replacement while it is starting, before its DNS recovers
+// or the next round replaces it. Sample a passing round the same way.
+function observeDNS(round, previousBackend, env) {
+  const run = (cmd, args) => new Promise((resolve) => {
+    execFile(cmd, args, { env, timeout: 3_000, maxBuffer: 16_384 }, (err, stdout, stderr) => {
+      resolve({ code: err?.code ?? err?.signal ?? 0, output: (stdout + stderr).trim() });
+    });
+  });
+  const inspect = (name) => run("podman", ["inspect", "--format",
+    "{{.Id}}|{{.State.Status}}|{{json .NetworkSettings.Networks}}", name]);
+  let sampling;
+  const sample = async () => {
+    const backend = await inspect(CONTAINERS[0]);
+    const [id, state, networks] = backend.output.split("|");
+    if (backend.code || id === previousBackend || state !== "running") return;
+
+    const at = new Date().toISOString();
+    const [postgres, daemon, resolver] = await Promise.all([
+      inspect("rehearsal_postgres_1"),
+      run("ps", ["-C", "aardvark-dns", "-o", "pid=,args="]),
+      run("podman", ["exec", id, "/bin/sh", "-c",
+        "cat /etc/resolv.conf && timeout 2 nslookup -type=A postgres"]),
+    ]);
+    const config = daemon.output.match(/(?:^|\s)--config[= ](\S+)/)?.[1];
+    const registry = {};
+    if (config) {
+      for (const network of Object.keys(JSON.parse(networks))) {
+        try {
+          registry[network] = readFileSync(join(config, network), "utf8").trim();
+        } catch (err) {
+          registry[network] = err.code ?? "unavailable";
+        }
+      }
+    }
+    console.log(JSON.stringify({ round, at, backend: backend.output, postgres, daemon, registry, resolver }));
+  };
+  const tick = () => {
+    sampling ??= sample().catch(err => {
+      console.log(JSON.stringify({ round, dnsObservationError: err.message }));
+    }).finally(() => { sampling = undefined; });
+  };
+  tick();
+  const timer = setInterval(tick, 2_000);
+  return async () => {
+    clearInterval(timer);
+    await sampling;
+  };
 }
 
 // What is wrong with one measured cutover. One backend stops before the next starts, so requests to its
@@ -225,8 +274,9 @@ async function main() {
       ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`],
       ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`], ["Proxy: web to API", `${PROXY_WEB}/api/config`]]);
     await sleep(3000);
+    const stopDNS = observeDNS(round, before[0], env);
     const outcome = await deploy(TO).catch((err) => err.message);
-    const measured = await stop();
+    const [measured] = await Promise.all([stop(), stopDNS()]);
     console.log(JSON.stringify(measured));
     const failures = judge(measured);
     // Capture the failed round before the next compose up replaces this
