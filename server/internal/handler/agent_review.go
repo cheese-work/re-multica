@@ -79,6 +79,18 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusForbidden, "this run's runtime has no known model lab")
 		return
 	}
+	route := readReviewRuntimeState(task)
+	if route.Selected && (req.CleanSessionReason != "") != route.Clean {
+		writeError(w, http.StatusBadRequest, "review verdict must match the selected review route")
+		return
+	}
+	if req.CleanSessionReason != "" && !route.Clean {
+		ws, err := h.Queries.GetWorkspace(ctx, issue.WorkspaceID)
+		if err != nil || runtimeFallbackEnabled(ws) {
+			writeError(w, http.StatusBadRequest, "same-lab verdict requires an eligible review route")
+			return
+		}
+	}
 	pass, err := h.Queries.UpsertAgentReviewPass(ctx, db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID,
 		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA, BaseSha: req.BaseSHA, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason})
 	if err != nil {
@@ -102,6 +114,21 @@ func agentReviewSessionIsFresh(ctx context.Context, q *db.Queries, task db.Agent
 	}
 	return json.Unmarshal(row.Receipt, &receipt) == nil && receipt.SchemaVersion >= 1 &&
 		receipt.ResumedSession != nil && !*receipt.ResumedSession
+}
+
+func reviewUsedDifferentModel(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, workspaceID pgtype.UUID, pr agentreview.PR, lab string) bool {
+	row, err := q.GetTaskContextReceipt(ctx, task.ID)
+	var receipt struct {
+		Model string `json:"model"`
+	}
+	if err != nil || json.Unmarshal(row.Receipt, &receipt) != nil || !agentReviewSessionIsFresh(ctx, q, task, uuidToString(workspaceID)) {
+		return false
+	}
+	model := strings.TrimSpace(receipt.Model)
+	return agentreview.LabForModel(model) == lab && len(pr.AuthorModels) != 0 &&
+		!slices.ContainsFunc(pr.AuthorModels, func(author string) bool {
+			return strings.TrimSpace(author) == "" || strings.EqualFold(model, strings.TrimSpace(author))
+		})
 }
 
 // evaluateAgentReview handles a new event: it saves the retry intent, then posts the status; callers check the flag.
@@ -154,6 +181,17 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 		reviewer, rerr := q.GetAgent(ctx, pass.ReviewerAgentID)
 		if rerr != nil {
 			break
+		}
+		if pass.CleanSessionReason != "" {
+			task, err := q.GetAgentTask(ctx, pass.TaskID)
+			if err != nil {
+				break
+			}
+			if readReviewRuntimeState(task).Clean && !reviewUsedDifferentModel(ctx, q, task, pr.WorkspaceID, state, pass.ReviewerLab) {
+				d.State, head = agentreview.StateFailure, state.HeadSHA
+				d.Description = "Same-lab review requires a receipt with a different model"
+				break
+			}
 		}
 		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, Labels: append([]string{}, pass.Labels...), // nil means empty
 			ReviewerLab: pass.ReviewerLab, ReviewerName: reviewer.Name + " (Multica)", SameLabCleanSession: pass.CleanSessionReason != ""}), state.HeadSHA
@@ -289,18 +327,22 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	})
 	canonical := slices.Clone(authors)
 	labs := make([][]string, len(authors))
+	models := make([][]string, len(authors))
 	for _, row := range rows {
 		index := row.CommitIndex - 1 // SQL ordinality is one-based.
 		canonical[index] = row.CanonicalAuthor
 		labs[index] = append(labs[index], agentreview.LabForProvider(row.Provider))
+		models[index] = append(models[index], row.Model)
 	}
 	out.AuthorNames = canonical
-	for _, commitLabs := range labs {
+	for i, commitLabs := range labs {
 		if len(commitLabs) == 0 {
 			out.AuthorLabs = append(out.AuthorLabs, "")
+			out.AuthorModels = append(out.AuthorModels, "")
 			continue
 		}
 		out.AuthorLabs = append(out.AuthorLabs, commitLabs...)
+		out.AuthorModels = append(out.AuthorModels, models[i]...)
 	}
 	return out, err
 }
