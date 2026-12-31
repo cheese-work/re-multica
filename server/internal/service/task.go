@@ -4952,14 +4952,16 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 // local directory whose pending slot was taken meanwhile is deferred instead.
 // Not a fresh enqueue: no queued analytics.
 func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
-	return s.requeueUnstartedClaim(ctx, task, "process cleanup")
+	return s.RequeueUnstartedClaim(ctx, task, "process cleanup")
 }
 
-func (s *TaskService) requeueUnstartedClaim(ctx context.Context, task db.AgentTaskQueue, reason string) (*db.AgentTaskQueue, error) {
+// RequeueUnstartedClaim preserves the exact claim fence and counts repeated deferrals by reason.
+func (s *TaskService) RequeueUnstartedClaim(ctx context.Context, task db.AgentTaskQueue, reason string) (*db.AgentTaskQueue, error) {
 	params := db.RequeueTaskForProcessCleanupParams{
-		TaskID:       task.ID,
-		RuntimeID:    task.RuntimeID,
-		DispatchedAt: task.DispatchedAt,
+		RequeueReason: reason,
+		TaskID:        task.ID,
+		RuntimeID:     task.RuntimeID,
+		DispatchedAt:  task.DispatchedAt,
 	}
 	requeued, err := s.Queries.RequeueTaskForProcessCleanup(ctx, params)
 	if isDuplicatePendingTaskErr(err) {
@@ -4971,6 +4973,13 @@ func (s *TaskService) requeueUnstartedClaim(ctx context.Context, task db.AgentTa
 		return nil, fmt.Errorf("requeue task for %s: %w", reason, err)
 	}
 	s.PublishRequeuedClaim(ctx, requeued)
+	var diagnostic struct {
+		Counts map[string]int `json:"claim_requeue_counts"`
+	}
+	if json.Unmarshal(requeued.Context, &diagnostic) == nil && diagnostic.Counts[reason] == 11 {
+		slog.Warn("claim requeue Inbox candidate", "task_id", util.UUIDToString(requeued.ID),
+			"issue_id", util.UUIDToString(requeued.IssueID), "reason", reason, "requeues", 11)
+	}
 	slog.Info("task returned to the queue", "reason", reason,
 		"task_id", util.UUIDToString(requeued.ID),
 		"runtime_id", util.UUIDToString(requeued.RuntimeID),
@@ -5452,7 +5461,7 @@ var errProviderHeld = errors.New("provider held")
 // Release the start lock before taking the enqueue locks in agent-first
 // order. The dispatch generation fences a newer claim or a racing start.
 func (s *TaskService) returnHeldClaim(ctx context.Context, task db.AgentTaskQueue) error {
-	if _, err := s.requeueUnstartedClaim(ctx, task, "provider limit"); err != nil {
+	if _, err := s.RequeueUnstartedClaim(ctx, task, "provider limit"); err != nil {
 		return err
 	}
 	return pgx.ErrNoRows

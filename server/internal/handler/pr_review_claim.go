@@ -46,7 +46,7 @@ func (h *Handler) checkPRReviewClaim(ctx context.Context, issue db.Issue, task *
 		return h.rejectClaimSourceLoad(ctx, task, err, "review head", uuidToString(issue.ID))
 	}
 	if expectedHead != "" && head != expectedHead {
-		_, err := h.TaskService.RequeueTaskForProcessCleanup(ctx, *task)
+		_, err := h.TaskService.RequeueUnstartedClaim(ctx, *task, "review head changed")
 		if err != nil {
 			return h.rejectClaimSourceLoad(ctx, task, err, "review head changed", uuidToString(issue.ID))
 		}

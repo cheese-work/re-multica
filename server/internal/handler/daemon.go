@@ -6251,7 +6251,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 			if !startTask.StartedAt.Valid {
 				cacheHeld, checkErr := h.Queries.RuntimeCacheHeld(r.Context(), db.RuntimeCacheHeldParams{ID: startTask.RuntimeID})
 				if checkErr == nil && cacheHeld {
-					if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					if _, err := h.TaskService.RequeueUnstartedClaim(r.Context(), startTask, "prompt cache hold"); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 						writeError(w, http.StatusInternalServerError, "failed to requeue task during prompt cache hold")
 						return
 					}

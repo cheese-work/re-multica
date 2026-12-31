@@ -1,0 +1,77 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// A draft can have an effective checks wait even when no agent is queued.
+// A conflict wait covers a different event. Require the finished task's
+// branch to match the draft so a reviewer cannot be mistaken for its author.
+const draftCIStallSource = `
+	SELECT t.id FROM issue i
+	JOIN issue_pull_request l ON l.issue_id=i.id
+	JOIN github_pull_request p ON p.id=l.pull_request_id AND p.workspace_id=i.workspace_id
+	JOIN agent_task_queue t ON t.issue_id=i.id AND t.branch_name=p.branch
+	WHERE i.id=$1 AND p.id=$2 AND p.head_sha=$3 AND p.snapshot_head_sha=$3
+		AND p.state='draft' AND p.checks_rollup_state='FAILURE'
+		AND i.status='in_progress' AND i.triage_state IS NULL
+		AND NOT EXISTS (SELECT 1 FROM comment q WHERE q.issue_id=i.id AND q.workspace_id=i.workspace_id
+			AND q.question IS NOT NULL AND q.question_answered_at IS NULL AND q.deleted_at IS NULL)
+		AND t.status IN ('completed','failed','cancelled') AND t.started_at IS NOT NULL
+		AND NOT issue_has_open_blockers(i.workspace_id, i.id)
+		AND NOT EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.issue_id=i.id
+			AND active.status IN ('queued','dispatched','running','waiting_local_directory','deferred'))
+		AND NOT EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.issue_id=i.id AND w.workspace_id=i.workspace_id
+			AND w.enabled AND w.paused_reason IS NULL AND (w.expires_at IS NULL OR w.expires_at > now())
+			AND (w.max_fires IS NULL OR w.fire_count < w.max_fires)
+			AND w.condition @> '{"type":"pull_request","event":"checks_finished"}')
+		AND NOT EXISTS (SELECT 1 FROM agent_task_queue marked WHERE marked.issue_id=i.id
+			AND marked.context->'draft_ci_stall_heads' ? $3)
+	ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1`
+
+func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, pr db.GithubPullRequest) error {
+	var source pgtype.UUID
+	err := h.DB.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha).Scan(&source)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	live, _, red, err := fetchLiveReviewCI(ctx, h.PRRefresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+	if err != nil || !red || live.Lifecycle.State != "draft" || live.Labels == nil ||
+		slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool { return strings.EqualFold(label.Name, "hold") }) {
+		return err
+	}
+	tx, err := h.beginWakeupWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('draft-ci-stall:' || $1::text, 0))", issueID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE agent_task_queue
+		SET context=COALESCE(context, '{}'::jsonb) || jsonb_build_object('draft_ci_stall_heads',
+			COALESCE(context->'draft_ci_stall_heads','{}'::jsonb) || jsonb_build_object($3::text,true))
+		WHERE id=(`+draftCIStallSource+`)`, issueID, pr.ID, pr.HeadSha)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		slog.Info("draft required CI recovery candidate", "issue_id", uuidToString(issueID),
+			"pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha)
+	}
+	return nil
+}

@@ -232,7 +232,7 @@ func (h *Handler) checkReviewRuntime(ctx context.Context, issue db.Issue, task *
   WHERE id=$1 AND runtime_id=$2 AND dispatched_at=$3 AND started_at IS NULL`,
 		task.ID, task.RuntimeID, task.DispatchedAt)
 	if delayErr == nil {
-		_, delayErr = h.TaskService.RequeueTaskForProcessCleanup(ctx, *task)
+		_, delayErr = h.TaskService.RequeueUnstartedClaim(ctx, *task, "review runtime")
 	}
 	if delayErr != nil && !errors.Is(delayErr, pgx.ErrNoRows) {
 		return h.rejectClaimSourceLoad(ctx, task, fmt.Errorf("defer review runtime: %w", delayErr), "review runtime", uuidToString(issue.ID))

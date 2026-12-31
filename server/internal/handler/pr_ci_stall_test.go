@@ -1,0 +1,93 @@
+package handler
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+func TestDraftCIStallSource(t *testing.T) {
+	ctx := t.Context()
+	runtime := dbfx.Runtime(t, "draft CI")
+	worker := dbfx.Agent(t, "draft author", runtime)
+	issue := dbfx.Issue(t, "RC-1469 red draft", testutil.Cols{"status": "in_progress"})
+	const branch = "agent/requeue-fixture"
+	const head = "75a0a00000000000000000000000000000000001"
+	task := parseUUID(dbfx.Task(t, worker, testutil.Cols{
+		"issue_id": issue, "runtime_id": runtime, "status": "completed", "started_at": time.Now(), "branch_name": branch,
+	}))
+	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: 8758187, RepoOwner: "acme", RepoName: "draft-ci",
+		PrNumber: 723, State: "draft", HeadSha: head, Branch: pgtype.Text{String: branch, Valid: true},
+		PrCreatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		PrUpdatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM github_pull_request WHERE id=$1", pr.ID)
+	dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", pr.ID)
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1,$2)", issue, pr.ID)
+	dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_head_sha=$2, checks_rollup_state='FAILURE' WHERE id=$1", pr.ID, head)
+	check := func(want bool) {
+		t.Helper()
+		var got pgtype.UUID
+		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head).Scan(&got)
+		if want && (err != nil || got != task) {
+			t.Fatalf("source = %v, %v, want %v", got, err, task)
+		}
+		if !want && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("source = %v, %v, want no candidate", got, err)
+		}
+	}
+	check(true)
+	dbfx.Exec(t, `INSERT INTO issue_wakeup
+		(id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, event_types, condition, enabled)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, 'resume when checks finish', 'event', 'once', '{}',
+		'{"type":"pull_request","event":"checks_finished"}', true)`, testWorkspaceID, issue, worker, testUserID)
+	check(false)
+	dbfx.Exec(t, `UPDATE issue_wakeup SET condition='{"type":"pull_request","event":"conflicts"}' WHERE issue_id=$1`, issue)
+	check(true)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task)
+	check(false)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", task)
+	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_test","permissions":{"pull_requests":"read","checks":"read","statuses":"read"}}`)
+		case strings.HasSuffix(r.URL.Path, "/pulls/723"):
+			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"mergeable":true,"state":"open","draft":true,"merged":false,"labels":[],"updated_at":%q}`, head, time.Now().UTC().Format(time.RFC3339))
+		case strings.HasSuffix(r.URL.Path, "/check-runs"):
+			fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"id":1,"head_sha":%q,"name":"backend","status":"completed","conclusion":"cancelled"}]}`, head)
+		case strings.HasSuffix(r.URL.Path, "/rules/branches/main"):
+			fmt.Fprint(w, `[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"backend"}]}}]`)
+		case strings.HasSuffix(r.URL.Path, "/branches/main"):
+			fmt.Fprint(w, `{}`)
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			fmt.Fprint(w, `{"total_count":0,"statuses":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	_, key := generateTestRSAKeyPEM(t)
+	old := testHandler.PRRefresh
+	testHandler.PRRefresh = testHandler.newPRRefresh(ghsnapshot.NewClient("424242", key, "https://api.github.com", fixture))
+	t.Cleanup(func() { testHandler.PRRefresh = old })
+	for range 2 {
+		if err := testHandler.observeDraftCIStall(ctx, parseUUID(issue), pr); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+	}
+}
