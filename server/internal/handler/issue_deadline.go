@@ -58,8 +58,9 @@ func (h *Handler) claimIssueDeadline(ctx context.Context, issue db.Issue, taskAg
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
-	if !issue.DueDate.Valid && issue.AssigneeType.String == "agent" && issue.AssigneeID == taskAgent &&
-		issuestatus.Category(ctx, h.Queries, issue.WorkspaceID, issue.Status) == issuestatus.CategoryStarted {
+	eligible := issue.AssigneeType.String == "agent" && issue.AssigneeID == taskAgent &&
+		issuestatus.Category(ctx, h.Queries, issue.WorkspaceID, issue.Status) == issuestatus.CategoryStarted
+	if !issue.DueDate.Valid && eligible {
 		var due time.Time
 		var basis string
 		err := h.DB.QueryRow(ctx, estimateIssueDeadline, issue.WorkspaceID, issue.ID, taskAgent, issue.Priority, issue.Status).
@@ -86,6 +87,9 @@ WHERE i.workspace_id = $1 AND i.id = $2 AND i.due_date IS NOT NULL`
 	}
 	if date := dateToPtr(issue.DueDate); date != nil {
 		return *date, ""
+	}
+	if eligible {
+		return "", "no deadline estimate available from the 14-day history"
 	}
 	return "", ""
 }
@@ -263,6 +267,12 @@ WITH active AS (
       AND i.due_date IS NOT NULL AND i.status NOT IN ('backlog','todo','done','cancelled')
       AND COALESCE(s.category,'started') NOT IN ('unstarted','done','closed')
     FOR UPDATE OF i
+), retargeted AS (
+    UPDATE issue_wakeup w
+    SET agent_id=i.assignee_id, created_by=$3, enabled=true, disabled_at=NULL, revision=w.revision+1,
+        next_fire_at=COALESCE(i.due_date+d.due_time,(i.due_date+1)::timestamp) AT TIME ZONE 'UTC'
+    FROM issue_deadline d JOIN active i ON i.id=d.issue_id AND i.workspace_id=d.workspace_id
+    WHERE w.id=d.wakeup_id AND w.last_task_id IS NULL AND w.agent_id<>i.assignee_id
 ), created AS (
     INSERT INTO issue_deadline (issue_id,workspace_id,basis,member_set,wakeup_id)
     SELECT id,workspace_id,'',true,gen_random_uuid() FROM active

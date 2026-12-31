@@ -22,3 +22,11 @@ func TestIssueDeadlineIsRunScoped(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueDeadlinePromptReportsUnavailableHistory(t *testing.T) {
+	task := Task{IssueID: "issue", IssueDeadlineBasis: "no completion history"}
+	got := BuildPrompt(task, "codex")
+	if !strings.Contains(got, "Deadline: unset (no completion history)") {
+		t.Fatalf("run prompt did not report the missing estimate")
+	}
+}

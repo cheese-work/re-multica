@@ -506,8 +506,15 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 }
 
 func issueDeadlinePrompt(task Task, now time.Time) string {
-	if task.IssueID == "" || task.IssueDueDate == "" {
+	if task.IssueID == "" {
 		return ""
+	}
+	if task.IssueDueDate == "" {
+		if task.IssueDeadlineBasis == "" {
+			return ""
+		}
+		return fmt.Sprintf("Now (UTC): %s. Deadline: unset (%s). If you have a grounded estimate, set the deadline with a reason.\n\n",
+			now.Format(time.RFC3339), strings.Join(strings.Fields(task.IssueDeadlineBasis), " "))
 	}
 	due, err := time.Parse(time.RFC3339, task.IssueDueDate)
 	var remaining string
