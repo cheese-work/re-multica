@@ -8,6 +8,4 @@ CREATE TABLE dashboard_spec (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE UNIQUE INDEX dashboard_spec_workspace_page_idx ON dashboard_spec (workspace_id, page);
-
 ALTER TABLE metric_point ADD COLUMN updated_at timestamptz;

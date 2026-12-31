@@ -2282,6 +2282,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					nonConfigWrite(r).With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
+					r.Get("/roles", h.ReadJobRoles)
+					r.Get("/roles/{roleKey}", h.ReadJobRoles)
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
 					r.Get("/features", h.GetWorkspaceFeatures)
@@ -2337,6 +2339,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Post("/stop/confirm", h.ConfirmWorkspaceStop)
+					r.With(handler.RequireHumanActor).Put("/roles/{roleKey}", h.PutJobRole)
 					r.With(handler.RequireLoginSession).Get("/github/read-grants", h.GetWorkspaceGitHubReadGrants)
 					r.With(handler.RequireLoginSession).Put("/github/read-grants", h.UpdateWorkspaceGitHubReadGrants)
 					// Drains merges stranded before or despite the delivery gate (RC-308).

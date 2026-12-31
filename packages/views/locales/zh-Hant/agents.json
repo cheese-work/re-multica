@@ -1191,6 +1191,7 @@
     "unrecorded_other": "無使用紀錄 {{count}} 項"
   },
   "run_timeline": {
+    "checkout_unverified": "無法確認先前的變更已推送，執行仍在此裝置上等待。",
     "spill_disk": "{{from}} 磁碟空間不足，執行已移至 {{to}}。",
     "spill_memory": "{{from}} 記憶體不足，執行已移至 {{to}}。",
     "capacity_spill": "{{from}} 已滿，執行已移至 {{to}}。",

@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS dashboard_spec_workspace_page_idx;
