@@ -146,6 +146,7 @@ func TestReviewRuntimeCleanSession(t *testing.T) {
 		{labs: ordinary.labs, models: []string{entry.Model.String}, ordinary: true},
 		{labs: ordinary.labs, models: []string{""}, ordinary: true},
 		{labs: ordinary.labs, models: ordinary.models},
+		{labs: []string{"anthropic", "openai"}, models: []string{"claude-opus-5-5", "gpt-6"}, ordinary: true},
 	} {
 		if got := chooseReviewRuntime(entries, evidence); got.id.Valid {
 			t.Fatalf("ineligible same-lab exception: %+v", evidence)

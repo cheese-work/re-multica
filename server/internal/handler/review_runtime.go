@@ -33,15 +33,18 @@ func chooseReviewRuntime(entries []db.ListRuntimeFallbackEntriesRow, evidence re
 		return independent
 	}
 	var independentLab string
+	singleAuthorLab := !slices.ContainsFunc(evidence.labs, func(lab string) bool {
+		return lab != evidence.labs[0]
+	})
 	for _, entry := range entries {
 		lab := agentreview.LabForProvider(entry.Provider)
 		blocked := service.RuntimeFallbackBlocked(entry)
-		if lab == "" || len(entry.ExclusiveTags) != 0 || (blocked != "" && blocked != "provider_saver") {
+		if (lab != "openai" && lab != "anthropic") || len(entry.ExclusiveTags) != 0 || (blocked != "" && blocked != "provider_saver") {
 			continue
 		}
 		if slices.Contains(evidence.labs, lab) {
 			model := strings.ToLower(strings.TrimSpace(entry.Model.String))
-			if !clean.id.Valid && !evidence.ops && evidence.ordinary && agentreview.LabForModel(model) == lab &&
+			if !clean.id.Valid && singleAuthorLab && !evidence.ops && evidence.ordinary && agentreview.LabForModel(model) == lab &&
 				len(evidence.models) == len(evidence.labs) && !slices.Contains(evidence.models, "") && !slices.Contains(evidence.models, model) {
 				clean = reviewRuntimeChoice{entry.RuntimeID, true}
 			}
