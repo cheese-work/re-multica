@@ -216,6 +216,16 @@
     }
   },
   "resources": {
+    "verify": "驗證簽出",
+    "checking": "正在驗證…",
+    "unknown": "無法驗證。請重試。",
+    "pending": "儲存庫匯入正在等待批准。",
+    "import_repo": "請工作區管理員選擇新增、從 GitHub 選擇並匯入此儲存庫。",
+    "configure": "請 GitHub 管理員在已安裝應用程式的存取設定中加入此儲存庫。",
+    "verified": "已驗證 GitHub 讀取權限。尚未測試代理執行環境。",
+    "unchecked": "尚未驗證簽出。",
+    "admin": "開啟設定",
+    "unfiled": "無資料夾。請在專案清單中尋找。",
     "section_header": "資源",
     "add": "新增",
     "add_repo": "GitHub 倉庫",
