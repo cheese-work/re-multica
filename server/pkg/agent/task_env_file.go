@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -232,4 +233,17 @@ func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, 
 		return "", "", nil, err
 	}
 	return sessionDir, taskEnvFile, childEnv, nil
+}
+
+// Record the worker after Start. A missing or incomplete record makes the
+// sweep keep this directory, including if the daemon died during launch.
+const warmWorkerPIDFile = "worker.pid"
+
+func recordWarmWorkerPID(dir string, pid int, logger *slog.Logger) {
+	if dir == "" {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dir, warmWorkerPIDFile), []byte(fmt.Sprintln(pid)), 0o600); err != nil {
+		logger.Warn("could not record warm worker PID", "dir", dir, "error", err)
+	}
 }

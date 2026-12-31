@@ -80,7 +80,7 @@ func TestSweepRunTempRemovesOnlyOldLeftoversOfDeadDaemons(t *testing.T) {
 	want := []string{}
 	for _, format := range []string{
 		"multica-mcp-p%d-1", "multica-pi-mcp-p%d-1", "multica-omp-skills-p%d-1", "multica-copilot-usage-p%d-1",
-		"multica-probe-p%d-1", "multica-claude-w-p%d-1", "multica-codex-w-p%d-1", "multica-lark-ca-p%d-1",
+		"multica-probe-p%d-1", "multica-lark-ca-p%d-1",
 		"multica-reasonix-discovery-p%d-1", "multica-reasonix-discovery-state-p%d-1",
 		"multica-repair-check-p%d-1", "multica-repair-index-p%d-1",
 		"multica-daemon-lark-ca-p%d-1", "multica-agy-log-p%d-1.log", "multica-droid-system-p%d-1.md",
@@ -355,6 +355,63 @@ func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
 		m := runTempName.FindStringSubmatch(e.Name())
 		if m == nil || m[1]+m[2]+m[3] != fmt.Sprint(os.Getpid()) {
 			t.Errorf("%s does not name its owner", e.Name())
+		}
+	}
+}
+
+func TestSweepRunTempChecksWarmWorkerAfterDaemonExit(t *testing.T) {
+	base := newTestTempDir(t)
+	daemon := deadPID(t)
+	worker := exec.Command("sh", "-c", "read -r path && printf alive > \"$path\"")
+	configureProcessGroup(worker)
+	stdin, err := worker.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		if worker.ProcessState == nil {
+			_ = worker.Wait()
+		}
+	})
+	makeSession := func(name string, pid int, age time.Duration) string {
+		t.Helper()
+		dir := tempEntry(t, base, name, age)
+		if err := os.WriteFile(filepath.Join(dir, "worker.pid"), []byte(fmt.Sprintln(pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ageTree(t, dir, age)
+		return dir
+	}
+	recent := makeSession(fmt.Sprintf("multica-claude-w-p%d-1", daemon), deadPID(t), time.Minute)
+	live := makeSession(fmt.Sprintf("multica-codex-w-p%d-2", daemon), worker.Process.Pid, 25*time.Hour)
+	current := makeSession(fmt.Sprintf("multica-codex-w-p%d-3", os.Getpid()), deadPID(t), 0)
+	unknown := tempEntry(t, base, fmt.Sprintf("multica-codex-w-p%d-4", daemon), 25*time.Hour)
+
+	got, _ := SweepRunTemp(RunTempSweep{Startup: true})
+	if len(got) != 1 || got[0].Path != recent {
+		t.Errorf("startup swept %v, want only %s", sweptNames(got), filepath.Base(recent))
+	}
+	probe := filepath.Join(live, "tmp", "probe")
+	if _, err := fmt.Fprintln(stdin, probe); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Wait(); err != nil {
+		t.Fatalf("surviving worker could not use its temp directory: %v", err)
+	}
+	if data, err := os.ReadFile(probe); err != nil || string(data) != "alive" {
+		t.Fatalf("surviving worker's probe = %q, %v", data, err)
+	}
+	got, _ = SweepRunTemp(RunTempSweep{Startup: true})
+	if len(got) != 1 || got[0].Path != live {
+		t.Fatalf("after worker exit, swept %v, want only %s", sweptNames(got), filepath.Base(live))
+	}
+	for _, path := range []string{current, unknown} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("sweep removed %s: %v", path, err)
 		}
 	}
 }
