@@ -870,7 +870,7 @@ func TestCleanTaskArtifacts_ProtectsNonGitAmbiguousAndNonWorkdirDirs(t *testing.
 		ChatSessionID:  "cs-local",
 		WorkspaceID:    "ws1",
 		LocalDirectory: true,
-		CompletedAt:    time.Now(),
+		CompletedAt:    time.Now().Add(-time.Hour),
 	})
 	writeFile(t, filepath.Join(localDir, "workdir", "node_modules", "stay.js"), 256)
 	writeFile(t, filepath.Join(localDir, "codex-home", ".sandbox-bin", "codex"), 256)

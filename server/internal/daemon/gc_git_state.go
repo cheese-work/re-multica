@@ -142,6 +142,25 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 		r.incomplete = err != nil && !errors.Is(err, os.ErrNotExist)
 		return r
 	}
+	budget := maxNestedGitScanEntries
+	if wholeTask {
+		// The general wrapper scan skips .cache. Inspect the designated scratch
+		// subtree before removing the whole task, since it can hold a checkout
+		// whose state would otherwise be hidden by the scratch ignore file.
+		cache := filepath.Join(workdirPath, ".cache")
+		if info, err := os.Lstat(cache); err == nil && info.IsDir() && info.Mode()&linkedDirModes == 0 {
+			scratch := filepath.Join(workdirPath, taskScratchRelPath)
+			if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+				repos, ok := findGitRepos(ctx, scratch, &budget, nil)
+				r.incomplete = !ok
+				for _, repo := range repos {
+					r.others = append(r.others, workdirCheckoutInfo{Path: repo, State: inspectCheckoutGitState(ctx, repo)})
+				}
+			}
+		} else if err != nil && !os.IsNotExist(err) {
+			r.incomplete = true
+		}
+	}
 	// A repository at workdir itself accounts for everything below it; its
 	// submodules and nested repositories are not separate checkouts.
 	if _, err := os.Lstat(filepath.Join(workdirPath, ".git")); err == nil {
@@ -160,7 +179,6 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 		r.incomplete = true
 		return r
 	}
-	budget := maxNestedGitScanEntries
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			r.hasNonCheckoutContent = true
@@ -218,6 +236,10 @@ func findGitRepos(ctx context.Context, root string, budget *int, skipDirs map[st
 			return err
 		}
 		if info.Mode()&linkedDirModes != 0 {
+			return filepath.SkipDir
+		}
+		if isBareRepo(path) {
+			repos = append(repos, path)
 			return filepath.SkipDir
 		}
 		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {

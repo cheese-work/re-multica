@@ -474,6 +474,10 @@ func (d *Daemon) evictQuotaArtifacts(ctx context.Context, taskDir string, matche
 		}
 	}
 
+	if !gcArtifactRetentionExpired(taskDir, 30*time.Minute) {
+		return 0
+	}
+
 	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun, stats)
 	if removed == 0 {
 		return 0
