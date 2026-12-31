@@ -3185,7 +3185,7 @@ func (h *Handler) finalizeClaimDelivery(
 		logUnresolvedRunRoom(ctx, *task)
 		if response != nil && task.IssueID.Valid {
 			if issue, issueErr := h.Queries.GetIssue(ctx, task.IssueID); issueErr == nil {
-				response.IssueDueDate, response.IssueDeadlineBasis = h.claimIssueDeadline(ctx, issue, task.AgentID)
+				response.IssueDueDate, response.IssueDeadlineBasis, response.IssueDueDateLocked = h.claimIssueDeadline(ctx, issue, task.AgentID)
 				if response.IssueDueDate != "" {
 					h.armClaimIssueDeadline(ctx, issue, token.UserID)
 				}

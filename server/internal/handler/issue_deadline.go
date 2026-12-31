@@ -54,7 +54,7 @@ SELECT due_date, (due AT TIME ZONE 'UTC'), stored.basis FROM changed CROSS JOIN 
 
 // claimIssueDeadline loads an existing deadline or records a first estimate.
 // The compare-and-set only fills a missing date for the same owner and step.
-func (h *Handler) claimIssueDeadline(ctx context.Context, issue db.Issue, taskAgent pgtype.UUID) (string, string) {
+func (h *Handler) claimIssueDeadline(ctx context.Context, issue db.Issue, taskAgent pgtype.UUID) (string, string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
@@ -66,32 +66,33 @@ func (h *Handler) claimIssueDeadline(ctx context.Context, issue db.Issue, taskAg
 		err := h.DB.QueryRow(ctx, estimateIssueDeadline, issue.WorkspaceID, issue.ID, taskAgent, issue.Priority, issue.Status).
 			Scan(&issue.DueDate, &due, &basis)
 		if err == nil {
-			return due.UTC().Format(time.RFC3339), basis
+			return due.UTC().Format(time.RFC3339), basis, false
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			slog.Warn("could not estimate issue deadline", "issue_id", issue.ID, "error", err)
 		}
 	}
 	const read = `
-SELECT i.due_date, (i.due_date + d.due_time) AT TIME ZONE 'UTC', COALESCE(d.basis, '')
+SELECT i.due_date, (i.due_date + d.due_time) AT TIME ZONE 'UTC', COALESCE(d.basis, ''), COALESCE(d.member_set, true)
 FROM issue i LEFT JOIN issue_deadline d ON d.issue_id = i.id AND d.workspace_id = i.workspace_id
 WHERE i.workspace_id = $1 AND i.id = $2 AND i.due_date IS NOT NULL`
 	var date pgtype.Date
 	var due pgtype.Timestamptz
 	var basis string
-	if err := h.DB.QueryRow(ctx, read, issue.WorkspaceID, issue.ID).Scan(&date, &due, &basis); err == nil {
+	var locked bool
+	if err := h.DB.QueryRow(ctx, read, issue.WorkspaceID, issue.ID).Scan(&date, &due, &basis, &locked); err == nil {
 		if due.Valid {
-			return due.Time.UTC().Format(time.RFC3339), basis
+			return due.Time.UTC().Format(time.RFC3339), basis, locked
 		}
-		return *dateToPtr(date), basis
+		return *dateToPtr(date), basis, locked
 	}
 	if date := dateToPtr(issue.DueDate); date != nil {
-		return *date, ""
+		return *date, "", true
 	}
 	if eligible {
-		return "", "no deadline estimate available from the 14-day history"
+		return "", "no deadline estimate available from the 14-day history", false
 	}
-	return "", ""
+	return "", "", false
 }
 
 type deadlineEdit struct {
@@ -184,17 +185,8 @@ func storeDeadlineEdit(ctx context.Context, tx pgx.Tx, issue db.Issue, edit dead
 			}
 		}
 	}
-	if !issue.DueDate.Valid || edit.instant.IsZero() {
-		if _, err := tx.Exec(ctx, `
-UPDATE issue_wakeup w SET enabled=false, disabled_at=now(), next_fire_at=NULL, revision=w.revision+1
-FROM issue_deadline d WHERE d.workspace_id=$1 AND d.issue_id=$2 AND d.wakeup_id=w.id AND d.due_time IS NOT NULL
-`, issue.WorkspaceID, issue.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM issue_deadline WHERE issue_id=$1 AND workspace_id=$2 AND (due_time IS NOT NULL OR NOT $3)", issue.ID, issue.WorkspaceID, issue.DueDate.Valid); err != nil {
-			return err
-		}
-		return armIssueDeadline(ctx, tx, issue.WorkspaceID, issue.ID, edit.member)
+	if !issue.DueDate.Valid {
+		return nil
 	}
 	actor, _ := ctx.Value(wakeupActorKey{}).(wakeupActor)
 	_, err := tx.Exec(ctx, `
@@ -210,11 +202,17 @@ VALUES ($1, $2, ($3::timestamptz AT TIME ZONE 'UTC')::time, $4, $5)
 ON CONFLICT (issue_id) DO UPDATE
 SET due_time=EXCLUDED.due_time, basis=EXCLUDED.basis, member_set=EXCLUDED.member_set,
     wakeup_id=CASE WHEN issue_deadline.due_time IS DISTINCT FROM EXCLUDED.due_time THEN NULL ELSE issue_deadline.wakeup_id END
-`, issue.ID, issue.WorkspaceID, edit.instant, edit.basis, actor.kind != "agent")
+`, issue.ID, issue.WorkspaceID, pgtype.Timestamptz{Time: edit.instant, Valid: !edit.instant.IsZero()}, edit.basis, actor.kind != "agent")
 	if err != nil {
 		return fmt.Errorf("store issue deadline: %w", err)
 	}
 	return armIssueDeadline(ctx, tx, issue.WorkspaceID, issue.ID, edit.member)
+}
+
+func (h *Handler) issueWithDeadline(ctx context.Context, issue db.Issue, prefix string) IssueResponse {
+	responses := []IssueResponse{issueToResponse(issue, prefix)}
+	h.fillIssueDeadlineTimes(ctx, issue.WorkspaceID, responses)
+	return responses[0]
 }
 
 func (h *Handler) fillIssueDeadlineTimes(ctx context.Context, workspace pgtype.UUID, responses []IssueResponse) {
@@ -269,10 +267,10 @@ WITH active AS (
     FOR UPDATE OF i
 ), retargeted AS (
     UPDATE issue_wakeup w
-    SET agent_id=i.assignee_id, created_by=$3, enabled=true, disabled_at=NULL, revision=w.revision+1,
+    SET agent_id=i.assignee_id, created_by=$3, enabled=true, disabled_at=NULL, last_error=NULL, revision=w.revision+1,
         next_fire_at=COALESCE(i.due_date+d.due_time,(i.due_date+1)::timestamp) AT TIME ZONE 'UTC'
     FROM issue_deadline d JOIN active i ON i.id=d.issue_id AND i.workspace_id=d.workspace_id
-    WHERE w.id=d.wakeup_id AND w.last_task_id IS NULL AND w.agent_id<>i.assignee_id
+    WHERE w.id=d.wakeup_id AND w.last_task_id IS NULL AND (w.agent_id<>i.assignee_id OR w.last_error IN ('deadline_issue_inactive','status_parked'))
 ), created AS (
     INSERT INTO issue_deadline (issue_id,workspace_id,basis,member_set,wakeup_id)
     SELECT id,workspace_id,'',true,gen_random_uuid() FROM active

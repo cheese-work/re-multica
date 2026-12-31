@@ -2933,10 +2933,7 @@ var errIssueSourceContext = errors.New("load issue source context")
 // (MUL-11514), so an agent reads the same record either way.
 func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
-	resp := issueToResponse(issue, prefix)
-	deadlineResponse := []IssueResponse{resp}
-	h.fillIssueDeadlineTimes(r.Context(), issue.WorkspaceID, deadlineResponse)
-	resp.DueDate = deadlineResponse[0].DueDate
+	resp := h.issueWithDeadline(r.Context(), issue, prefix)
 	detail := h.readIssueDetail(r.Context(), issue, hidden, needs)
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
 	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
@@ -3056,6 +3053,7 @@ func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		resp[i].Labels = &labels
 	}
+	h.fillIssueDeadlineTimes(r.Context(), issue.WorkspaceID, resp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,
 	})
@@ -3148,6 +3146,7 @@ func (h *Handler) ListChildrenByParents(w http.ResponseWriter, r *http.Request) 
 		}
 		resp[i].Labels = &labels
 	}
+	h.fillIssueDeadlineTimes(r.Context(), wsUUID, resp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,
 	})
@@ -4116,11 +4115,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
 		SuppressRun:      req.SuppressRun,
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
-			payload := issueToResponse(issue, prefix)
-			if !deadline.instant.IsZero() {
-				timed := deadline.instant.Format(time.RFC3339)
-				payload.DueDate = &timed
-			}
+			payload := h.issueWithDeadline(r.Context(), issue, prefix)
 			// The event other tabs receive must carry the category too — filling
 			// only the HTTP response below is too late for them, and a create
 			// they cannot bucket forces a full refetch. Shares one filler with
@@ -4143,7 +4138,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
 		dup := *res.DuplicateIssue
-		existing := issueToResponse(dup, h.getIssuePrefix(r.Context(), dup.WorkspaceID))
+		existing := h.issueWithDeadline(r.Context(), dup, h.getIssuePrefix(r.Context(), dup.WorkspaceID))
 		h.fillStatusCategory(r.Context(), dup.WorkspaceID, projectaccess.Hidden{}, &existing)
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"code":  "active_duplicate_issue",
@@ -4191,11 +4186,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	issue := res.Issue
 	slog.Info("issue created", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "title", issue.Title, "status", issue.Status, "workspace_id", workspaceID)...)
 
-	resp := issueToResponse(issue, prefix)
-	if !deadline.instant.IsZero() {
-		timed := deadline.instant.Format(time.RFC3339)
-		resp.DueDate = &timed
-	}
+	resp := h.issueWithDeadline(r.Context(), issue, prefix)
 	fillCreated(&resp)
 	resp.Attachments = buildAttachmentResponses(res.Attachments)
 	// Echo the authoritative labels attached in the create transaction. Always
@@ -5025,10 +5016,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
-	resp := issueToResponse(issue, prefix)
-	deadlineResponse := []IssueResponse{resp}
-	h.fillIssueDeadlineTimes(r.Context(), issue.WorkspaceID, deadlineResponse)
-	resp.DueDate = deadlineResponse[0].DueDate
+	resp := h.issueWithDeadline(r.Context(), issue, prefix)
 	slog.Info("issue updated", append(logger.RequestAttrs(r), "issue_id", id, "workspace_id", workspaceID)...)
 
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, projectaccess.Hidden{}, &resp)
@@ -5576,7 +5564,7 @@ func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error
 // detached children and duplicates whose original was deleted.
 func (h *Handler) publishIssueSnapshots(ctx context.Context, issues []db.Issue, actorType, actorID string) {
 	for _, issue := range issues {
-		response := issueToResponse(issue, h.getIssuePrefix(ctx, issue.WorkspaceID))
+		response := h.issueWithDeadline(ctx, issue, h.getIssuePrefix(ctx, issue.WorkspaceID))
 		h.fillStatusCategory(ctx, issue.WorkspaceID, projectaccess.Hidden{}, &response)
 		h.publish(protocol.EventIssueUpdated, uuidToString(issue.WorkspaceID), actorType, actorID, map[string]any{"issue": response})
 	}
@@ -5589,7 +5577,7 @@ func (h *Handler) publishIssueSnapshots(ctx context.Context, issues []db.Issue, 
 func (h *Handler) publishClearedDuplicates(ctx context.Context, cleared []clearedDuplicate, actorType, actorID string) {
 	for _, c := range cleared {
 		prefix := h.getIssuePrefix(ctx, c.Issue.WorkspaceID)
-		response := issueToResponse(c.Issue, prefix)
+		response := h.issueWithDeadline(ctx, c.Issue, prefix)
 		h.fillStatusCategory(ctx, c.Issue.WorkspaceID, projectaccess.Hidden{}, &response)
 		h.publish(protocol.EventIssueUpdated, uuidToString(c.Issue.WorkspaceID), actorType, actorID, map[string]any{
 			"issue":                        response,
@@ -6140,7 +6128,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		actorType, actorID := h.resolveActor(r, userID, workspaceID)
 		var runOutcome *IssueRunOutcome
 		if hasFieldUpdate {
-			resp := issueToResponse(issue, prefix)
+			resp := h.issueWithDeadline(r.Context(), issue, prefix)
 			h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
 
 			fillBatch(&resp)
@@ -6158,8 +6146,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			startDateChanged := (prevStartDate == nil) != (resp.StartDate == nil) ||
 				(prevStartDate != nil && resp.StartDate != nil && *prevStartDate != *resp.StartDate)
 			prevDueDate := dateToPtr(prevIssue.DueDate)
-			dueDateChanged := (prevDueDate == nil) != (resp.DueDate == nil) ||
-				(prevDueDate != nil && resp.DueDate != nil && *prevDueDate != *resp.DueDate)
+			dueDateChanged := deadline.present && ((prevDueDate == nil) != (resp.DueDate == nil) ||
+				(prevDueDate != nil && resp.DueDate != nil && *prevDueDate != *resp.DueDate))
 
 			batchHandoffNote := req.Updates.HandoffNote
 			// Mirrors UpdateIssue: unclaimed runs follow the write first.

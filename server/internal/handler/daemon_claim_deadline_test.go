@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestClaimTaskByRuntimeSetsIssueDeadline(t *testing.T) {
@@ -65,7 +67,7 @@ func TestClaimTaskByRuntimePreservesManualDueDate(t *testing.T) {
 		Task *AgentTaskResponse `json:"task"`
 	}
 	testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&resp)
-	if resp.Task == nil || resp.Task.IssueDueDate != "2099-01-10" {
+	if resp.Task == nil || resp.Task.IssueDueDate != "2099-01-10" || !resp.Task.IssueDueDateLocked {
 		t.Fatalf("claim did not preserve the manual due date")
 	}
 }
@@ -91,4 +93,75 @@ func TestIssueDeadlineTimedWriteAndMemberProtection(t *testing.T) {
 	agentUpdateIssue(t, f.issueID, f.agentID, f.taskID, map[string]any{
 		"due_date": "2099-01-11T01:05:00Z", "deadline_basis": "scheduled retry",
 	}).Want(http.StatusUnprocessableEntity)
+}
+
+func TestIssueDeadlineCreateProvenance(t *testing.T) {
+	f := newBlockedWaitFixture(t, "deadline creator")
+	for _, tc := range []struct {
+		name, date         string
+		agent, quickCreate bool
+		want               int
+	}{
+		{"agent calendar date", "2099-01-10", true, false, http.StatusOK},
+		{"agent timestamp", "2099-01-10T08:05:00Z", true, false, http.StatusOK},
+		{"member calendar date", "2099-01-10", false, false, http.StatusUnprocessableEntity},
+		{"member timestamp", "2099-01-10T08:05:00Z", false, false, http.StatusUnprocessableEntity},
+		{"member date from quick create", "2099-01-10", true, true, http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := map[string]any{"title": tc.name, "due_date": tc.date, "project_id": nil}
+			if tc.quickCreate {
+				dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_build_object(
+					'type','quick_create','workspace_id',$2::text,'due_date',$3::text) WHERE id=$1`,
+					f.taskID, testWorkspaceID, tc.date)
+				body["origin_type"], body["origin_id"] = "quick_create", f.taskID
+			}
+			req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, body)
+			if tc.agent {
+				req.Header.Set("X-Actor-Source", "task_token")
+				req.Header.Set("X-Agent-ID", f.agentID)
+				req.Header.Set("X-Task-ID", f.taskID)
+			}
+			var created CreateIssueResponse
+			testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated).JSON(&created)
+			agentUpdateIssue(t, created.ID, f.agentID, f.taskID, map[string]any{
+				"due_date": "2099-01-11T01:05:00Z", "deadline_basis": "scheduled retry",
+			}).Want(tc.want)
+		})
+	}
+}
+
+func TestIssueDeadlineResumesForReturningAgent(t *testing.T) {
+	f := newBlockedWaitFixture(t, "returning deadline owner")
+	workspace := parseUUID(testWorkspaceID)
+	issueID := parseUUID(f.issueID)
+	dbfx.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", issueID, f.agentID)
+	updateIssueForTest(t, f.issueID, map[string]any{"due_date": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}).
+		Want(http.StatusOK)
+	dbfx.Exec(t, "UPDATE issue SET assignee_type='member',assignee_id=$2 WHERE id=$1", issueID, testUserID)
+
+	ctx := t.Context()
+	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+	if err := svc.TickWorkspaces(ctx, workspace); err != nil {
+		t.Fatal(err)
+	}
+	const countRuns = `SELECT count(*) FROM agent_task_queue t JOIN issue_deadline d
+		ON t.issue_id=d.issue_id AND t.context->>'wakeup_id'=d.wakeup_id::text WHERE d.issue_id=$1`
+	if n := dbfx.Count(t, countRuns, issueID); n != 0 {
+		t.Fatalf("got %d deadline runs while the issue was assigned to a person", n)
+	}
+	dbfx.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", issueID, f.agentID)
+	issue, err := testHandler.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		testHandler.armClaimIssueDeadline(ctx, issue, parseUUID(testUserID))
+		if err := svc.TickWorkspaces(ctx, workspace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := dbfx.Count(t, countRuns, issueID); n != 1 {
+		t.Fatalf("got %d deadline runs after the agent returned, want 1", n)
+	}
 }

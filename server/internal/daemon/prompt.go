@@ -543,8 +543,12 @@ func issueDeadlinePrompt(task Task, now time.Time) string {
 	if basis == "" {
 		basis = "existing issue due date"
 	}
-	return fmt.Sprintf("Now (UTC): %s. Deadline: %s (%s). Basis: %s. Deliver the smallest complete result before the deadline, or update it with a reason before it passes.\n\n",
-		now.Format(time.RFC3339), task.IssueDueDate, remaining, basis)
+	action := "or update it with a reason before it passes"
+	if task.IssueDueDateLocked {
+		action = "or register a dependency wakeup with a next-check time if blocked. A person owns this date"
+	}
+	return fmt.Sprintf("Now (UTC): %s. Deadline: %s (%s). Basis: %s. Deliver the smallest complete result before the deadline, %s.\n\n",
+		now.Format(time.RFC3339), task.IssueDueDate, remaining, basis, action)
 }
 
 // isFreshOpeningGuidanceEligible reports whether a turn starts a brand-new

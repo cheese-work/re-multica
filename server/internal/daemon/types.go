@@ -83,6 +83,7 @@ type ProjectWorkflowData struct {
 type Task struct {
 	IssueDueDate       string `json:"issue_due_date,omitempty"`
 	IssueDeadlineBasis string `json:"issue_deadline_basis,omitempty"`
+	IssueDueDateLocked bool   `json:"issue_due_date_locked,omitempty"`
 
 	// StartClaimSupported gates retries when talking to older servers.
 	StartClaimSupported  bool                   `json:"start_claim_supported,omitempty"`

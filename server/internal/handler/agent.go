@@ -614,6 +614,7 @@ type AgentTaskResponse struct {
 
 	IssueDueDate       string `json:"issue_due_date,omitempty"`
 	IssueDeadlineBasis string `json:"issue_deadline_basis,omitempty"`
+	IssueDueDateLocked bool   `json:"issue_due_date_locked,omitempty"`
 
 	// FirstTurnIssue answers workflow steps 1 and 2 for a run that starts
 	// cold on an issue (MUL-11514): it is the issue record as this run's agent

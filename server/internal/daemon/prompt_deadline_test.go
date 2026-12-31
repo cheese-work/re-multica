@@ -30,3 +30,11 @@ func TestIssueDeadlinePromptReportsUnavailableHistory(t *testing.T) {
 		t.Fatalf("run prompt did not report the missing estimate")
 	}
 }
+
+func TestIssueDeadlinePromptProtectsMemberDate(t *testing.T) {
+	task := Task{IssueID: "issue", IssueDueDate: "2099-01-12", IssueDueDateLocked: true}
+	got := BuildPrompt(task, "codex")
+	if !strings.Contains(got, "register a dependency wakeup with a next-check time") || strings.Contains(got, "update it with a reason") {
+		t.Fatalf("run prompt did not give the event path for the person's date")
+	}
+}

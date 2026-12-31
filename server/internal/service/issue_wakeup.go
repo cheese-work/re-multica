@@ -1194,6 +1194,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		message := "Wakeup disabled: issue closed or permission unavailable"
 		if policyRefused {
 			message = ErrProviderPolicyReplay.Error()
+		} else if deadlineTimer && !active && !w.DisabledAt.Valid && authErr == nil {
+			message = "deadline_issue_inactive"
 		}
 		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, message)
 		if err != nil {

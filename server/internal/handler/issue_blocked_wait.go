@@ -57,6 +57,6 @@ SELECT EXISTS (
 }
 
 const blockedWithoutDeadlineCode = "blocked_without_deadline"
-const blockedWithoutDeadlineHint = "run multica issue update <issue-id> --status blocked --due-date <RFC3339> --deadline-basis '<reason>', or register an event wakeup with --expires-at <RFC3339> --on-timeout wake and retry"
+const blockedWithoutDeadlineHint = "run multica issue wakeup create <issue-id> --until-issue <dependency-id> --expires-at <RFC3339> --on-timeout wake, then multica issue status <issue-id> blocked. For an editable date, run multica issue update <issue-id> --status blocked --due-date <RFC3339> --deadline-basis '<reason>'"
 
 var errBlockedWithoutDeadline = errors.New(blockedWithoutDeadlineHint)
