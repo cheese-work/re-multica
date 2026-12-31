@@ -1792,6 +1792,21 @@ export class ApiClient {
     return this.fetch("/api/cli-token", { method: "POST" });
   }
 
+  async inspectEnrollment(workspaceId: string, request_id: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/cli-login-code/enrollment/inspect`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id }),
+    });
+    return z.object({ host_label: z.string().trim().min(1), match_code: z.string().regex(/^[A-Z2-7]{8}$/) }).parse(raw);
+  }
+
+  async decideEnrollment(workspaceId: string, request_id: string, match_code: string, decision: "approved" | "denied") {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/cli-login-code/enrollment/decide`, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), body: JSON.stringify({ request_id, match_code, decision }),
+    });
+    return z.object({ status: z.literal(decision) }).parse(raw).status;
+  }
+
   /**
    * Mint the one-time code `multica login --remote` asks the user to paste,
    * bound to the CLI's PKCE S256 challenge.
@@ -6193,6 +6208,15 @@ export class ApiClient {
   }
 
   // Projects
+  async repositoryCheckout(project: string, resource: string, workspace: WorkspaceScope) {
+    const endpoint = `/api/projects/${project}/resources/${resource}/checkout`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeader(workspace) });
+    const schema = z.enum(["workspace", "pending", "github", "readable"]);
+    const status = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!status) throw new Error("Unverified checkout");
+    return status;
+  }
+
   async listProjects(params?: { status?: string; include_archived?: boolean }): Promise<ListProjectsResponse> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);
@@ -6242,8 +6266,17 @@ export class ApiClient {
     });
   }
 
-  async createProject(data: CreateProjectRequest): Promise<Project> {
-    const raw = await this.fetch<unknown>("/api/projects", {
+  async repositoryProjects(url: string, workspace: WorkspaceScope) {
+    const endpoint = "/api/projects/from-repo";
+    const schema = z.array(z.object({ id: z.string(), title: z.string(), repo: z.string(), linked: z.boolean() }));
+    const raw = await this.fetch<unknown>(endpoint + "?repo=" + encodeURIComponent(url), { headers: workspaceHeader(workspace) });
+    const rows = parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, { endpoint });
+    if (!rows) throw new Error("Cannot resolve repository projects");
+    return rows;
+  }
+
+  async createProject({ from_repository, ...data }: CreateProjectRequest): Promise<Project> {
+    const raw = await this.fetch<unknown>(from_repository ? "/api/projects/from-repo" : "/api/projects", {
       method: "POST",
       body: JSON.stringify(data),
     });

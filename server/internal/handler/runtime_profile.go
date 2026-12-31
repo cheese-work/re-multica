@@ -342,6 +342,10 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if (req.CommandName != nil || req.FixedArgs != nil || req.DaemonID != nil || req.Enabled != nil) &&
+		!requireSharedAgentExecutionWriter(w, member) {
+		return
+	}
 	if req.RuntimeType != nil || req.ProtocolFamily != nil {
 		writeError(w, http.StatusBadRequest, "runtime_type and protocol_family are immutable; create a new profile")
 		return
@@ -544,11 +548,11 @@ func profileDeleteBlockedByAgents(profileName string, agents []db.ListActiveAgen
 // runtime rows. Refuses (409) while active user agents are still bound to the
 // profile's runtimes. Hidden Agent Builder carriers do not block: the teardown
 // deletes them with their sessions, as the single-runtime delete already does
-// (GH #9762). Admin-gated by the router.
+// (GH #9762). Only workspace owners may delete shared profiles.
 func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	wsID := strings.TrimSpace(chi.URLParam(r, "id"))
 	member, ok := h.requireWorkspaceMember(w, r, wsID, "workspace not found")
-	if !ok {
+	if !ok || !requireSharedAgentExecutionWriter(w, member) {
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, wsID, "workspace id")
