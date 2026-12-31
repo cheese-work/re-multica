@@ -199,7 +199,10 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
         </div>
         {chain.map((run) => run.capacity_spill_from_runtime_id && (
           <p key={run.id} className="text-body text-muted-foreground">
-            {t(($) => $.run_timeline.capacity_spill, { from: nameOf(run.capacity_spill_from_runtime_id), to: nameOf(run.runtime_id) })}
+            {t(($) => $.run_timeline[
+              run.capacity_spill_reason === "low_disk" ? "spill_disk" :
+              run.capacity_spill_reason === "low_memory" ? "spill_memory" : "capacity_spill"
+            ], { from: nameOf(run.capacity_spill_from_runtime_id), to: nameOf(run.runtime_id) })}
           </p>
         ))}
         <div className="space-y-4">{chart}</div>
