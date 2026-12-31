@@ -2914,6 +2914,7 @@ export const TaskUsageResponseSchema = z.object({
 
 export const AgentTaskSchema = z.object({
   capacity_spill_from_runtime_id: z.string().optional(),
+  capacity_spill_reason: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
   reassigned_to_task_id: z.string().optional().catch(undefined),
@@ -4840,6 +4841,7 @@ const BatchIssueResultSchema = z
     outcome: z.string(),
     code: z.string().optional().catch(undefined),
     message: z.string().optional().catch(undefined),
+    run_ids: z.array(z.string()).optional().catch(undefined),
   })
   .loose()
   .transform(
@@ -4849,6 +4851,7 @@ const BatchIssueResultSchema = z
       outcome: BATCH_ISSUE_OUTCOMES.includes(value.outcome) ? (value.outcome as BatchIssueOutcome) : "skipped",
       code: value.code,
       message: value.message,
+      ...(value.run_ids && { run_ids: value.run_ids }),
     }),
   );
 

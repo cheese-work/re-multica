@@ -1295,6 +1295,15 @@
     "keep": "Continuar executando",
     "confirm": "Parar execução"
   },
+  "cancel_with_runs": {
+    "title": "Cancelar com execuções ativas?",
+    "description_one": "Há {{count}} execução ativa ou na fila. Escolha o que fazer ao cancelar.",
+    "description_other": "Há {{count}} execuções ativas ou na fila. Escolha o que fazer ao cancelar.",
+    "go_back": "Voltar",
+    "keep": "Manter em execução",
+    "stop_one": "Parar {{count}} execução",
+    "stop_other": "Parar {{count}} execuções"
+  },
   "batch": {
     "delete_restricted": "Você pode excluir tarefas que criou ou que seus agentes criaram. Proprietários e administradores do espaço de trabalho podem excluir qualquer tarefa.",
     "selected": "{{count}} selecionada(s)",

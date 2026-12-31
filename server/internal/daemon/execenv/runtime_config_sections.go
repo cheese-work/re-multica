@@ -788,6 +788,7 @@ const commentReceiptRule = "For final-result comments, use `--output table` to c
 // because agents cannot rely on which shell services the pipe.
 func writeCommentFormatting(b *strings.Builder) {
 	b.WriteString("## Comment Formatting\n\n")
+	b.WriteString("When asking a person to run a shell block, mark its fence with `verify` after the language, followed by `host=...` and `user=...` when known.\n\n")
 	if runtimeGOOS == "windows" {
 		b.WriteString("On Windows, **always write the comment body to a UTF-8 file with your file-write tool first, then post it with `--content-file <path>`** — do NOT pipe via `--content-stdin` (Windows PowerShell 5.1's `$OutputEncoding` may replace non-ASCII characters with `?`). Never use inline `--content` for agent-authored comments. Write the file inside your working directory, never `/tmp` or shared paths (MUL-4252). Keep the same `--parent` value from the trigger comment when replying. Delete the temp file (`Remove-Item ./reply.md` in PowerShell, `rm ./reply.md` in Git Bash) only after the post succeeded; do not rely on `\\n` escapes.\n\n")
 		b.WriteString(commentReceiptRule)
@@ -1587,6 +1588,10 @@ type briefSegment struct {
 // buildMetaSkillSegments builds the brief and reports, in order, the spans
 // that make it up. The spans concatenate to the brief.
 func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []briefSegment) {
+	if ctx.CodeVerification {
+		const rules = "Review the supplied shell block by inspection only. Never use tools or execute the block. Return the requested JSON in your final response."
+		return rules, []briefSegment{{kind: briefSegmentRules, text: rules}}
+	}
 	var b strings.Builder
 	var segments []briefSegment
 	start, kind := 0, briefSegmentRules

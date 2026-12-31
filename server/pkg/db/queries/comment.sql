@@ -1337,3 +1337,10 @@ WHERE issue_id = @issue_id
   AND deleted_at IS NULL
 ORDER BY created_at, id
 LIMIT 1;
+
+-- name: SaveCommentCodeVerification :exec
+UPDATE comment_code_verification SET verdict = @verdict
+WHERE task_id = @task_id AND verdict IS NULL AND author_lab <> @author_lab;
+
+-- name: DeleteCommentCodeVerifications :exec
+DELETE FROM comment_code_verification WHERE comment_id = $1;

@@ -148,6 +148,7 @@ type PrepareParams struct {
 
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
+	CodeVerification  bool
 	IsProjectMainChat bool
 	IssueID           string
 	TriggerCommentID  string // comment that triggered this task (empty for on_assign)

@@ -943,6 +943,7 @@ type Daemon struct {
 	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
 	// for lack of disk space, nil while it is not.
 	diskSpaceProbe func(path string) (free, total int64, err error)
+	claimPressure  atomic.Pointer[claimPressure]
 	diskClaimPause atomic.Pointer[string]
 
 	// Memory claim gate, see memory_gate.go.
@@ -6543,7 +6544,10 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		// A nearly full disk fails whatever starts next and can cost the tasks
 		// already running their work, so nothing is claimed until space is back.
 		// Low memory is the same: see memory_gate.go.
-		if d.claimsPausedForDisk() != "" || d.claimsPausedForMemory() {
+		d.claimsPausedForMemory()
+		reason := d.resourcePause()
+		d.trackPressure(reason, time.Now())
+		if reason != "" {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
 			}
@@ -9859,6 +9863,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// execution-time context (instructions, skills, workspace/project context,
 	// repos, connected apps) so filing stays fast and faithful (MUL-11485).
 	taskCtx := execenv.TaskContextForEnv{
+		CodeVerification:    task.CodeVerification,
 		IssueID:             task.IssueID,
 		TriggerCommentID:    task.TriggerCommentID,
 		TriggerThreadID:     task.TriggerThreadID,
@@ -11089,6 +11094,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if err != nil {
 		taskLog.Error("task auth token invalid; refusing to start agent", "error", err)
 		return TaskResult{}, err
+	}
+	if task.CodeVerification {
+		agentToken = ""
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
 	for _, skill := range taskCtx.AgentSkills {

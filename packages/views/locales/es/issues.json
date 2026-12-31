@@ -1205,6 +1205,15 @@
     "keep": "Seguir ejecutando",
     "confirm": "Detener ejecución"
   },
+  "cancel_with_runs": {
+    "title": "¿Cancelar con ejecuciones activas?",
+    "description_one": "Hay {{count}} ejecución activa o en cola. Elige qué hacer al cancelar.",
+    "description_other": "Hay {{count}} ejecuciones activas o en cola. Elige qué hacer al cancelar.",
+    "go_back": "Volver",
+    "keep": "Dejar que continúen",
+    "stop_one": "Detener {{count}} ejecución",
+    "stop_other": "Detener {{count}} ejecuciones"
+  },
   "batch": {
     "selected": "{{count}} seleccionadas",
     "status": "Estado",

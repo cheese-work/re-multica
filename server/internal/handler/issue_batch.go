@@ -47,11 +47,12 @@ const (
 )
 
 type batchIssueResult struct {
-	IssueID    string `json:"issue_id"`
-	Identifier string `json:"identifier,omitempty"`
-	Outcome    string `json:"outcome"`
-	Code       string `json:"code,omitempty"`
-	Message    string `json:"message,omitempty"`
+	IssueID    string   `json:"issue_id"`
+	Identifier string   `json:"identifier,omitempty"`
+	Outcome    string   `json:"outcome"`
+	Code       string   `json:"code,omitempty"`
+	Message    string   `json:"message,omitempty"`
+	RunIDs     []string `json:"run_ids,omitempty"`
 	// RunOutcome is set on an updated item whose write could have started a
 	// run; see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
@@ -292,7 +293,7 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		if err != nil {
 			return out, err
 		}
-		out.issue, cancelled, err = updateIssueStoppingWakeups(ctx, q, *params)
+		out.issue, cancelled, err = updateIssueAndRuns(ctx, q, out.prev, *params)
 		if err != nil {
 			return out, err
 		}

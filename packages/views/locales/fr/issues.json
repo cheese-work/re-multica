@@ -1295,6 +1295,15 @@
     "keep": "Laisser tourner",
     "confirm": "Arrêter l'exécution"
   },
+  "cancel_with_runs": {
+    "title": "Annuler malgré les exécutions en cours ?",
+    "description_one": "{{count}} exécution est en cours ou en attente. Que faire lors de l’annulation ?",
+    "description_other": "{{count}} exécutions sont en cours ou en attente. Que faire lors de l’annulation ?",
+    "go_back": "Retour",
+    "keep": "Laisser continuer",
+    "stop_one": "Arrêter {{count}} exécution",
+    "stop_other": "Arrêter {{count}} exécutions"
+  },
   "batch": {
     "delete_restricted": "Vous pouvez supprimer les tâches créées par vous ou par vos agents. Les propriétaires et administrateurs peuvent supprimer toute tâche.",
     "selected": "{{count}} sélectionnés",

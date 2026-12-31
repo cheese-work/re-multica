@@ -239,3 +239,15 @@ func TestStartPackLegacyPromptParity(t *testing.T) {
 		t.Fatal("default-off prompt differs from main")
 	}
 }
+
+func TestCodeVerificationPromptIsolatedFromFirstTurn(t *testing.T) {
+	task := Task{
+		CodeVerification:  true,
+		QuickCreatePrompt: "Review only the supplied shell block.",
+		FirstTurnIssue:    json.RawMessage(`{"issue":{"id":"issue-1"}}`),
+		WakeupID:          "wake-1",
+	}
+	if got := buildPromptBody(task, "codex"); got != task.QuickCreatePrompt {
+		t.Fatalf("verification received extra context: %q", got)
+	}
+}

@@ -1,3 +1,4 @@
+import { useModalStore } from "@multica/core/modals";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -81,6 +82,22 @@ for (const source of sources) {
       );
       return Object.assign(renderHook(source.useSave, { wrapper }), { qc });
     }
+
+    it("silently aborts cancellation when the run dialog closes without a choice", async () => {
+      updateIssue.mockRejectedValueOnce(new ApiError("Choose", 409, "Conflict", {
+        code: "cancel_runs_choice_required", run_ids: ["run-1"],
+      }));
+      const callbacks = { onSuccess: vi.fn(), onError: vi.fn(), onSettled: vi.fn() };
+      const hook = setup();
+      act(() => hook.result.current({ status: "cancelled" }, callbacks));
+      await waitFor(() => expect(useModalStore.getState().modal).toBe("issue-cancel-runs"));
+      act(() => useModalStore.getState().close());
+      await waitFor(() => expect(callbacks.onSettled).toHaveBeenCalledOnce());
+      expect(updateIssue).toHaveBeenCalledOnce();
+      expect(callbacks.onSuccess).not.toHaveBeenCalled();
+      expect(callbacks.onError).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+    });
 
     it("does not navigate from a delayed success after leaving the initiating view", async () => {
       const request = deferred<Issue>();

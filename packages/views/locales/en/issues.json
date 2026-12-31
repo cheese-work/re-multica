@@ -1295,6 +1295,15 @@
     "keep": "Keep running",
     "confirm": "Stop run"
   },
+  "cancel_with_runs": {
+    "title": "Cancel with active runs?",
+    "description_one": "{{count}} run is active or queued. Choose what happens to it when you cancel.",
+    "description_other": "{{count}} runs are active or queued. Choose what happens to them when you cancel.",
+    "go_back": "Go back",
+    "keep": "Keep them running",
+    "stop_one": "Stop {{count}} run",
+    "stop_other": "Stop {{count}} runs"
+  },
   "batch": {
     "delete_restricted": "You can delete issues you created or that your agents created. Workspace owners and admins can delete any issue.",
     "selected": "{{count}} selected",
