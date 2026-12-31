@@ -1,0 +1,92 @@
+receivers:
+  prometheus:
+    trim_metric_suffixes: false
+    config:
+      scrape_configs:
+        - job_name: multica-v2
+          scrape_interval: 60s
+          scrape_timeout: 5s
+          scrape_protocols: [PrometheusText0.0.4]
+          follow_redirects: false
+          honor_timestamps: false
+          body_size_limit: 4MB
+          sample_limit: 15000
+          static_configs:
+            - targets: ["127.0.0.1:9090"]
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: 'multica_(http_requests_total|http_request_duration_seconds_(bucket|sum|count)|agent_task_terminal_total|agent_task_(queue_wait|run)_seconds_(bucket|sum|count))'
+              action: keep
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 160
+    spike_limit_mib: 32
+  filter/performance:
+    error_mode: propagate
+    metrics:
+      metric:
+        - 'not IsMatch(name, "^multica_(http_requests_total|http_request_duration_seconds|agent_task_terminal_total|agent_task_(queue_wait|run)_seconds)$")'
+      datapoint:
+        - 'IsMatch(metric.name, "^multica_http_") and (attributes["status"] == nil or not IsMatch(attributes["status"], "^[1-5][0-9]{2}$"))'
+        - 'IsMatch(metric.name, "^multica_agent_task_(terminal_total|run_seconds)$") and (attributes["terminal_status"] == nil or not IsMatch(attributes["terminal_status"], "^(completed|failed|cancelled|blocked|other)$"))'
+  cumulativetodelta:
+    initial_value: drop
+    max_staleness: 10m
+  transform/allowlist:
+    error_mode: propagate
+    metric_statements:
+      - context: resource
+        statements:
+          - 'delete_matching_keys(attributes, ".*")'
+          - 'set(attributes["service.name"], "multica-v2")'
+          - 'set(attributes["deployment.environment"], "production")'
+      - context: scope
+        statements:
+          - 'delete_matching_keys(attributes, ".*")'
+          - 'set(name, "multica-v2")'
+          - 'set(version, "")'
+      - context: datapoint
+        statements:
+          - 'keep_keys(attributes, ["status"]) where IsMatch(metric.name, "^multica_http_")'
+          - 'keep_keys(attributes, ["terminal_status"]) where IsMatch(metric.name, "^multica_agent_task_(terminal_total|run_seconds)$")'
+          - 'delete_matching_keys(attributes, ".*") where metric.name == "multica_agent_task_queue_wait_seconds"'
+      - context: metric
+        statements:
+          - 'set(description, "")'
+          - 'set(unit, "")'
+          # Convert each original counter or histogram to delta before summing across routes.
+          - 'aggregate_on_attributes("sum")'
+exporters:
+  otlp_http/posthog:
+    metrics_endpoint: ${env:METRICS_ENDPOINT}
+    headers:
+      Authorization: "Bearer ${env:METRICS_TOKEN}"
+    compression: gzip
+    timeout: 5s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 5m
+    sending_queue:
+      enabled: true
+      num_consumers: 1
+      queue_size: 10
+service:
+  telemetry:
+    logs:
+      level: error
+    metrics:
+      level: basic
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: 18888
+  pipelines:
+    metrics:
+      receivers: [prometheus]
+      processors: [memory_limiter, filter/performance, cumulativetodelta, transform/allowlist]
+      exporters: [otlp_http/posthog]

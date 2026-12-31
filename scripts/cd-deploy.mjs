@@ -359,7 +359,10 @@ export async function cutover(o, deps = {}) {
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
   const exec = (cmd, args, trim = true) => {
     const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, env });
-    if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
+    if (r.error || r.status !== 0) {
+      const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").pop();
+      throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${detail}`, { cause: r.error });
+    }
     return trim ? (r.stdout ?? "").trim() : (r.stdout ?? "");
   };
   if (!o.verify) checkHoldHealth(cfg, run, podman, env);
@@ -532,7 +535,21 @@ export async function cutover(o, deps = {}) {
   if (o.dryRun) return "planned";
 
   // Pull before arming: a registry failure must neither suspend deployments nor start an outage.
-  for (const image of [target.backend, target.web]) exec(podman, ["pull", image]);
+  const authFailure = /unauthorized|forbidden|denied|authentication required|invalid credentials|\b(?:401|403)\b/i;
+  const transient = /blob unknown|connection (?:reset|refused|aborted)|timed? out|timeout|unexpected EOF|network is unreachable|no route to host|temporary failure in name resolution|context deadline exceeded|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i;
+  for (const image of [target.backend, target.web]) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        exec(podman, ["pull", image]);
+        break;
+      } catch (err) {
+        // Only retry Podman diagnostics. A local timeout already consumed 900 s of the job.
+        if (!(err instanceof GateError) || err.cause || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) throw err;
+        log(`Retrying candidate pull after attempt ${attempt}`);
+        await sleep(attempt * 5000);
+      }
+    }
+  }
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
   const apply = async (t) => {

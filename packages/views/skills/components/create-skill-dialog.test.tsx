@@ -599,7 +599,7 @@ describe("CreateSkillDialog local import", () => {
     mockImportSkill.mockResolvedValueOnce({ id: "url-import", revision: 1 });
     const { queryClient, onCreated, onClose } = renderDialog(vi.fn(), vi.fn(), "url");
     fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "https://skills.sh/fixtures/repo/review-helper" },
+      target: { value: "https://github.com/fixtures/repo/tree/main/review-helper" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));

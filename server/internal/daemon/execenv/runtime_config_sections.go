@@ -1609,6 +1609,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		mark(briefSegmentRules)
 	}
 	writeShellSafety(&b, taskKind)
+	if ctx.ScratchEnabled {
+		b.WriteString("\nIf `$MULTICA_SCRATCH_DIR` is set to a directory, put downloads and tools that a command can fetch again (browsers, Node, SDKs, archives) there. It can be deleted after the run. Never put evidence, results, databases, VM or emulator images, signing files, captured data, or your own changes there.\n")
+	}
 	writeIssueBodyFormatting(&b)
 
 	if taskKind == kindIssue {
