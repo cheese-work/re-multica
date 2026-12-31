@@ -13,7 +13,14 @@
     "agent": "Agente",
     "access": "Ver acceso",
     "reach": "Ver alcance",
-    "agents": "Agentes que puedes invocar"
+    "agents": "Agentes que puedes invocar",
+    "view_as": "Ver como",
+    "switch_person": "Cambiar de persona",
+    "exit_view": "Salir de la vista",
+    "search_people": "Buscar personas",
+    "you": "{{name}} (tú)",
+    "viewing_as": "Viendo como {{name}} · Solo lectura",
+    "hidden_access": "Es posible que algunos accesos estén ocultos."
   },
   "lead_reply": "Nueva respuesta del responsable",
   "lead_failed": "Falló la ejecución del responsable",

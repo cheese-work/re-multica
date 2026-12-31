@@ -6316,11 +6316,13 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/restore" });
   }
 
-  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal) {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map`, { headers: workspaceHeader(wsId), signal });
+  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal, viewAs: string | null = null) {
+    const query = viewAs ? `?${new URLSearchParams({ view_as: viewAs })}` : "";
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map${query}`, { headers: workspaceHeader(wsId), signal });
     const base = z.object({ id: z.string().min(1), project_id: z.literal(id), workspace_id: z.literal(wsId), label: z.string().nullish() });
     const schema = z.object({
-      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: z.null(), name: z.string(),
+      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: viewAs ? z.literal(viewAs) : z.null(), name: z.string(),
+      can_view_as: viewAs ? z.literal(true) : z.boolean().default(false),
       people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["person", "agent"]).default("person") })),
       sources: z.array(z.discriminatedUnion("resource_type", [
         base.extend({ resource_type: z.literal("github_repo"), resource_ref: z.object({ url: z.string().min(1) }) }),
