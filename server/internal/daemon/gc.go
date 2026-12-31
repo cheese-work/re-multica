@@ -75,6 +75,7 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 // gcStats accumulates byte counts and per-pattern hit counts for one GC cycle.
 type gcStats struct {
 	retained                 map[string]string // surviving paths and the reason GC kept them
+	inactiveTaskDirs         []string          // inspected for loose content after eviction
 	cleaned                  int               // whole task dirs removed by a parent-lifecycle or completed-task policy
 	orphaned                 int               // whole task dirs removed (no meta / unreachable issue)
 	skipped                  int               // task dirs retained, possibly after partial cleanup
@@ -312,6 +313,9 @@ func (d *Daemon) gcWorkspaceWithContext(ctx context.Context, wsDir string, stats
 				rc.report.SkippedActive++
 			}
 			continue
+		}
+		if stats.retained != nil {
+			stats.inactiveTaskDirs = append(stats.inactiveTaskDirs, taskDir)
 		}
 		meta, metaErr := execenv.ReadGCMeta(taskDir)
 		if metaErr == nil && meta.LocalDirectory {
@@ -683,6 +687,10 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 		d.logger.Info("gc: removed", attrs...)
 		return 1
 	case gcActionCleanArtifacts:
+		if !gcArtifactRetentionExpired(taskDir, d.cfg.GCArtifactTTL) {
+			stats.skipped++
+			return 0
+		}
 		matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
 		removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun, stats)
 		if !dryRun {
@@ -893,6 +901,13 @@ func (d *Daemon) applyCleanIdleChatCheckouts(ctx context.Context, taskDir string
 	if !dryRun && d.idleChatArtifactEligible(meta) {
 		d.cleanIdleChatArtifacts(ctx, taskDir, meta, stats)
 	}
+}
+
+// Call inside the GC reservation for mutations. Candidate selection may have
+// read metadata before the most recent run began.
+func gcArtifactRetentionExpired(taskDir string, retention time.Duration) bool {
+	meta, err := execenv.ReadGCMeta(taskDir)
+	return retention > 0 && err == nil && !meta.CompletedAt.IsZero() && time.Since(meta.CompletedAt) > retention
 }
 
 func recordArtifactCleanup(stats *gcStats, removed int, bytes int64, perPattern map[string]int) {
@@ -1769,6 +1784,10 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 		if info.Mode()&linkedDirModes != 0 {
 			return filepath.SkipDir
 		}
+		if isBareRepo(path) {
+			stats.keep(path, "nested_checkout")
+			return filepath.SkipDir
+		}
 		pattern, ok := matcher.matchDirectory(absRoot, path, entry)
 		if !ok {
 			pattern = splitPaths[filepath.Dir(path)]
@@ -1964,6 +1983,10 @@ func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactP
 			}
 			if info.Mode()&linkedDirModes != 0 {
 				return filepath.SkipDir
+			}
+			if isBareRepo(path) {
+				found = true
+				return filepath.SkipAll
 			}
 		}
 		return nil
@@ -2483,9 +2506,20 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 		return
 	}
 
-	deleted := 0
+	deleted, kept := 0, 0
+	hasGrafts := gitHistoryHasGrafts(barePath)
+	runGit := func(args ...string) (string, error) {
+		return runGitGCBareReadOnlyCommandContext(ctx, barePath, args...)
+	}
 	for _, branch := range agentBranches {
 		if _, ok := activeBranches[branch]; ok {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if hasGrafts || classifyOriginPushState(runGit, "refs/heads/"+branch) != checkoutStatePushedUnmerged {
+			kept++
 			continue
 		}
 		if out, err := runGitGCCommandContext(ctx, barePath, "branch", "-D", "--", branch); err != nil {
@@ -2501,6 +2535,9 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 			continue
 		}
 		deleted++
+	}
+	if kept > 0 {
+		d.logger.Info("gc: kept stale agent branches without origin reachability proof", "repo", barePath, "count", kept)
 	}
 	markerPath := filepath.Join(barePath, repoMaintenanceMarker)
 	pending := deleted > 0
@@ -2595,6 +2632,7 @@ var gitReadOnlyEnv = []string{
 	"GIT_OPTIONAL_LOCKS=0",
 	"GIT_TERMINAL_PROMPT=0",
 	"GCM_INTERACTIVE=never",
+	"GIT_NO_LAZY_FETCH=1",
 }
 
 // runGitGCBareReadOnlyCommandContext is the same for a shared clone.

@@ -12,6 +12,7 @@ import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 const skillRef = vi.hoisted(() => ({ current: null as unknown }));
 const agentsRef = vi.hoisted(() => ({ current: [] as unknown[] }));
 const membersRef = vi.hoisted(() => ({ current: [] as unknown[] }));
+const canImportRef = vi.hoisted(() => ({ current: true }));
 const canEditRef = vi.hoisted(() => ({ current: true }));
 const versionsRef = vi.hoisted(() => ({ current: [] as unknown[] }));
 const copyTextMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
@@ -66,6 +67,7 @@ vi.mock("@multica/core/auth", () => {
 // SkillIcon, so the real module has to stay reachable.
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
+  useCurrentWorkspace: () => ({ action_access: { import_hosted_skill: canImportRef.current } }),
   useWorkspacePaths: () => ({
     skills: () => "/acme/skills",
     skillDetail: (id: string) => `/acme/skills/${id}`,
@@ -207,6 +209,7 @@ async function openMoreActions() {
 }
 
 beforeEach(() => {
+  canImportRef.current = true;
   vi.clearAllMocks();
   skillRef.current = baseSkill;
   agentsRef.current = [];
@@ -242,6 +245,18 @@ describe("SkillDetailPage header", () => {
     expect(
       within(menu).getAllByRole("menuitem").map((item) => item.textContent),
     ).toEqual(["Copy link", "Version history", "Update from source", "Delete skill"]);
+  });
+
+  it("hides update from source when the viewer can edit but cannot import", async () => {
+    canImportRef.current = false;
+    skillRef.current = {
+      ...baseSkill,
+      config: { origin: { type: "github", source_url: SOURCE_URL } },
+    };
+    renderPage();
+    const menu = await openMoreActions();
+    expect(within(menu).queryByRole("menuitem", { name: "Update from source" })).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "Delete skill" })).toBeInTheDocument();
   });
 
   it("copies the skill's shareable link", async () => {
