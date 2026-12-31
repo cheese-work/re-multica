@@ -2939,6 +2939,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Put("/subscription", h.SubscribeToProject)
 					nonConfigWrite(r).Delete("/subscription", h.UnsubscribeFromProject)
 					r.Get("/resources", h.ListProjectResources)
+					r.With(handler.RequireHumanActor).Get("/resources/{resourceId}/checkout", h.RepositoryCheckout)
 					r.Post("/resources", h.CreateProjectResource)
 					r.Put("/resources/{resourceId}", h.UpdateProjectResource)
 					r.Delete("/resources/{resourceId}", h.DeleteProjectResource)
