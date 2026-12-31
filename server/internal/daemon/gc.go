@@ -75,6 +75,7 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 // gcStats accumulates byte counts and per-pattern hit counts for one GC cycle.
 type gcStats struct {
 	retained                 map[string]string // surviving paths and the reason GC kept them
+	inactiveTaskDirs         []string          // inspected for loose content after eviction
 	cleaned                  int               // whole task dirs removed by a parent-lifecycle or completed-task policy
 	orphaned                 int               // whole task dirs removed (no meta / unreachable issue)
 	skipped                  int               // task dirs retained, possibly after partial cleanup
@@ -312,6 +313,9 @@ func (d *Daemon) gcWorkspaceWithContext(ctx context.Context, wsDir string, stats
 				rc.report.SkippedActive++
 			}
 			continue
+		}
+		if stats.retained != nil {
+			stats.inactiveTaskDirs = append(stats.inactiveTaskDirs, taskDir)
 		}
 		meta, metaErr := execenv.ReadGCMeta(taskDir)
 		if metaErr == nil && meta.LocalDirectory {
@@ -609,6 +613,12 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 	removedBefore := stats.artifactRemoved
 	switch action {
 	case gcActionClean, gcActionOrphan:
+		if action == gcActionClean && removal.verifyMergedBeforeClean {
+			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
+				stats.skipped++
+				return 0
+			}
+		}
 		if dryRun {
 			bytes, err := dirSizeContext(ctx, taskDir)
 			if err != nil {
@@ -627,12 +637,6 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 				Bytes:  bytes,
 			})
 			return 1
-		}
-		if action == gcActionClean && removal.verifyMergedBeforeClean {
-			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
-				stats.skipped++
-				return 0
-			}
 		}
 		bytes, removed := d.cleanTaskDir(taskDir)
 		if !removed {
@@ -683,6 +687,10 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 		d.logger.Info("gc: removed", attrs...)
 		return 1
 	case gcActionCleanArtifacts:
+		if !gcArtifactRetentionExpired(taskDir, d.cfg.GCArtifactTTL) {
+			stats.skipped++
+			return 0
+		}
 		matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
 		removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun, stats)
 		if !dryRun {
@@ -893,6 +901,13 @@ func (d *Daemon) applyCleanIdleChatCheckouts(ctx context.Context, taskDir string
 	if !dryRun && d.idleChatArtifactEligible(meta) {
 		d.cleanIdleChatArtifacts(ctx, taskDir, meta, stats)
 	}
+}
+
+// Call inside the GC reservation for mutations. Candidate selection may have
+// read metadata before the most recent run began.
+func gcArtifactRetentionExpired(taskDir string, retention time.Duration) bool {
+	meta, err := execenv.ReadGCMeta(taskDir)
+	return retention > 0 && err == nil && !meta.CompletedAt.IsZero() && time.Since(meta.CompletedAt) > retention
 }
 
 func recordArtifactCleanup(stats *gcStats, removed int, bytes int64, perPattern map[string]int) {
@@ -1769,6 +1784,10 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 		if info.Mode()&linkedDirModes != 0 {
 			return filepath.SkipDir
 		}
+		if isBareRepo(path) {
+			stats.keep(path, "nested_checkout")
+			return filepath.SkipDir
+		}
 		pattern, ok := matcher.matchDirectory(absRoot, path, entry)
 		if !ok {
 			pattern = splitPaths[filepath.Dir(path)]
@@ -1964,6 +1983,10 @@ func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactP
 			}
 			if info.Mode()&linkedDirModes != 0 {
 				return filepath.SkipDir
+			}
+			if isBareRepo(path) {
+				found = true
+				return filepath.SkipAll
 			}
 		}
 		return nil
@@ -2597,9 +2620,16 @@ func runGitGCCommandContext(ctx context.Context, barePath string, args ...string
 // status/inspection probes never write index.lock or contend with concurrent
 // tasks, and with interactive credential prompts disabled.
 func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
+	return runGitGCReadOnlyInput(ctx, repoDir, "", args...)
+}
+
+func runGitGCReadOnlyInput(ctx context.Context, repoDir, input string, args ...string) (string, error) {
 	cmd, finish, err := gitguard.Command(repoDir, gitguard.Options{Env: append(os.Environ(), gitReadOnlyEnv...)}, args...)
 	if err != nil {
 		return "", err
+	}
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
 	}
 	out, err := runGitGCProcess(ctx, cmd, gitCmdTimeout)
 	return out, errors.Join(err, finish())
@@ -2664,7 +2694,7 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 		return s == checkoutStateMerged || s == checkoutStateUnchanged
 	}) && anyCheckoutMatches(repos.checkouts, func(s checkoutGitState) bool {
 		return s == checkoutStateMerged
-	})
+	}) && repos.verifyForRemoval(ctx, taskDir)
 }
 
 type repoMaintenanceArtifactSnapshot map[string]struct{}

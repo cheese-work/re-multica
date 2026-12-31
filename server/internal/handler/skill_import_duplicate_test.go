@@ -103,7 +103,7 @@ func TestImportSkillOnConflictSkipReturnsStructuredResult(t *testing.T) {
 		"url":         importURL,
 		"on_conflict": "skip",
 	})
-	testHandler.ImportSkill(w, req)
+	testHandler.ImportSkill(w, browserSkillRequest(req))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
@@ -134,7 +134,7 @@ func TestImportSkillOnConflictRenameCreatesSuffixedSkill(t *testing.T) {
 		"url":         importURL,
 		"on_conflict": "rename",
 	})
-	testHandler.ImportSkill(w, req)
+	testHandler.ImportSkill(w, browserSkillRequest(req))
 
 	if w.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201: %s", w.Code, w.Body.String())
@@ -216,24 +216,8 @@ func TestSkillImportWriteProjection(t *testing.T) {
 			t.Fatalf("unexpected rename response: %v", body)
 		}
 	})
-	t.Run("url create and duplicate", func(t *testing.T) {
-		url := withMockClawHubImport(t, name+"-url")
-		request := func() *http.Request {
-			return projected(newRequestAs(user, http.MethodPost, "/api/skills/import", map[string]any{"url": url}))
-		}
-		var body map[string]any
-		testutil.Call(t, testHandler.ImportSkill, request()).Want(http.StatusCreated).JSON(&body)
-		id := wantReceipt(t, body)
-		req := withURLParam(newRequestAs(user, http.MethodGet, "/api/skills/"+id, nil), "id", id)
-		var skill SkillWithFilesResponse
-		testutil.Call(t, testHandler.GetSkill, req).Want(http.StatusOK).JSON(&skill)
-		if skill.Content == "" || skill.Name != name+"-url" {
-			t.Fatalf("import did not preserve skill details: %+v", skill)
-		}
-		var conflict map[string]any
-		testutil.Call(t, testHandler.ImportSkill, request()).Want(http.StatusConflict).JSON(&conflict)
-		if conflict["error"] == nil || conflict["existing_skill"] != nil {
-			t.Fatalf("unexpected legacy duplicate response: %v", conflict)
-		}
+	t.Run("restricted member cannot import a URL", func(t *testing.T) {
+		req := projected(newRequestAs(user, http.MethodPost, "/api/skills/import", map[string]any{"url": "https://clawhub.ai/acme/example"}))
+		testutil.Call(t, testHandler.ImportSkill, browserSkillRequest(req)).Want(http.StatusForbidden)
 	})
 }

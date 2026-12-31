@@ -128,20 +128,26 @@ func (s *IssueWakeupService) listStoppedIssues(ctx context.Context, workspaceID 
 	for i, row := range rows {
 		ids[i] = row.ID
 	}
+	stranded, err := s.withoutEffectiveWait(ctx, tx, workspaceID, ids)
+	return rows, stranded, err
+}
+
+func (s *IssueWakeupService) withoutEffectiveWait(ctx context.Context, tx pgx.Tx, workspaceID pgtype.UUID, ids []pgtype.UUID) (map[pgtype.UUID][]string, error) {
+	q := db.New(tx)
 	stranded, err := s.StrandedWaitReasons(ctx, tx, workspaceID, ids, projectaccess.Hidden{})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// A parent or a blocked issue also waits when its sub-issue or blocker
 	// has active work, as the board already shows.
 	rules, err := listWaitingSystemRules(ctx, q, workspaceID, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, rule := range rules {
 		delete(stranded, rule.IssueID)
 	}
-	return rows, stranded, nil
+	return stranded, nil
 }
 
 type stoppedOutcome int
