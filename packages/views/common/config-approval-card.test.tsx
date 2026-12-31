@@ -156,3 +156,13 @@ it("opens a repository approval at its source and verifies a one-passkey apply",
   expect(await screen.findByText("Applied and verified")).toBeInTheDocument();
   expect(passkey).toHaveBeenCalledOnce();
 });
+
+it("shows the exact SSH clone address and links it to the GitHub repository", async () => {
+  const url = "git@github.com:example/repository.git";
+  get.mockResolvedValue({
+    status: "pending", operation: "workspace.repo.add.v1", can_decide: true,
+    changes: [{ url }],
+  });
+  open();
+  expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", "https://github.com/example/repository");
+});

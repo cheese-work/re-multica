@@ -43,9 +43,11 @@ function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.p
 function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "workspace.repo.add.v1" }> }) {
   const { t } = useT("common");
   const [repo] = data.changes;
-  const github = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/i.test(repo.url);
+  const match = repo.url.match(/^(?:https?:\/\/(?:www\.)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([a-z0-9-]+\/[\w.-]+?)\/?$/i);
+  const path = match?.[1]?.replace(/\.git$/i, "");
+  const github = path && !/\/(?:\.{0,2})$/.test(path) ? `https://github.com/${path}` : null;
   return <div className="mt-3 space-y-2">
-    {github ? <a href={repo.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 underline">
+    {github ? <a href={github} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 underline">
       <GitHubMark className="size-4 shrink-0" /> <span className="min-w-0 break-all">{repo.url}</span>
     </a> : <p className="break-all">{repo.url}</p>}
     {repo.description && <p className="break-words whitespace-pre-wrap">{repo.description}</p>}
