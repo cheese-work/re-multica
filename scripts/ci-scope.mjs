@@ -130,6 +130,9 @@ export function checkGate(needs, jobScopes) {
   if (needs.changes?.result !== "success") {
     throw new Error("Path filtering did not succeed");
   }
+  if (needs.changes.outputs?.draft_ci === "true") {
+    throw new Error("Draft CI is advisory. Add codex-review or mark the PR ready to run merge checks.");
+  }
   for (const [job, scope] of Object.entries(jobScopes)) {
     const selected = needs.changes.outputs?.[scope];
     if (selected !== "true" && selected !== "false") {
