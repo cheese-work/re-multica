@@ -14,6 +14,15 @@ test("review labels, readiness, and later pushes start CI for the current PR rev
   assert.match(workflow, /cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}/);
 });
 
+test("draft authors have a command to request full CI before waiting for review", () => {
+  const label = jobs.changes.match(/draft_ci: .*labels\.\*\.name, '([^']+)'/)[1];
+  const instructions = readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8");
+  assert.ok(
+    instructions.includes(`gh pr edit <number> --add-label ${label}`),
+    `AGENTS.md must show authors how to apply ${label} to run full CI on a draft`,
+  );
+});
+
 test("draft runs cannot pass either required gate, even when their light jobs succeed", () => {
   for (const name of ["backend", "frontend"]) {
     assert.match(jobs[name], /^    if: \$\{\{ always\(\) && needs.changes.outputs.deferred != 'true' \}\}$/m);
