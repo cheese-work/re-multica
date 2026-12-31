@@ -885,10 +885,10 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 		{
 			file: "references/skill-import.md",
 			want: []string{
-				"multica skill import --url <url> --output json",
+				"multica skill import --file <path-to.skill> --output json",
 				"/api/skills/import",
 				"clawhub.ai",
-				"skills.sh",
+				"Only the workspace owner",
 				"github.com",
 				"config.origin",
 				"--on-conflict fail",

@@ -55,6 +55,7 @@ const (
 	WorkspaceRead         Capability = "workspace.read"
 	WorkspaceUpdate       Capability = "workspace.update"
 	WorkspaceDelete       Capability = "workspace.delete"
+	StuckWorkNotice       Capability = "stuck_work.notice"
 	MemberRead            Capability = "member.read"
 	MemberInvite          Capability = "member.invite"
 	MemberManage          Capability = "member.manage"
@@ -80,6 +81,7 @@ const (
 	AgentInstructionsRead Capability = "agent.instructions.read"
 	AgentSecretsReadOwn   Capability = "agent.secrets.read.own"
 	AgentSecretsReadAny   Capability = "agent.secrets.read.any"
+	SkillImportHosted     Capability = "skill.import.hosted"
 	SkillRead             Capability = "skill.read"
 	SkillManageAny        Capability = "skill.manage.any"
 	SquadCreate           Capability = "squad.create"
@@ -165,6 +167,7 @@ var definitions = map[Capability]definition{
 	WorkspaceRead:         {"OAMG", false},
 	WorkspaceUpdate:       {"OA", false},
 	WorkspaceDelete:       {"O", false},
+	StuckWorkNotice:       {"O", false},
 	MemberRead:            {"OAMG", false},
 	MemberInvite:          {"OA", false},
 	MemberManage:          {"OA", false},
@@ -190,6 +193,7 @@ var definitions = map[Capability]definition{
 	AgentInstructionsRead: {"OAM", true},
 	AgentSecretsReadOwn:   {"OAM", true},
 	AgentSecretsReadAny:   {"O", true},
+	SkillImportHosted:     {"O", false},
 	SkillRead:             {"OAM", true},
 	SkillManageAny:        {"OA", true},
 	SquadCreate:           {"OA", false},

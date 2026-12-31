@@ -189,6 +189,8 @@ func TestEarlyGCReclaimsCleanSubmoduleCheckout(t *testing.T) {
 				runGitForGC(t, sub, "stash", "push", "-m", "unfinished")
 			}
 
+			useLiveGCOrigin(t, repo)
+			useLiveGCOrigin(t, sub)
 			d.RunManualGC(context.Background(), ManualGCOptions{})
 
 			_, err := os.Stat(repo)

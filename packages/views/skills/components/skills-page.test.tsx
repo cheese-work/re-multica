@@ -13,6 +13,7 @@ import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 
 const mocks = vi.hoisted(() => ({
   skills: [] as SkillSummary[],
+  importHostedSkill: undefined as boolean | undefined,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -46,6 +47,7 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 // Partial mock: SkillIcon resolves its icon from the real WORKSPACE_PAGES.
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
+  useCurrentWorkspace: () => ({ action_access: { import_hosted_skill: mocks.importHostedSkill } }),
   useWorkspacePaths: () => ({
     skillDetail: (id: string) => `/acme/skills/${id}`,
   }),
@@ -135,6 +137,7 @@ function middleClick(target: Element): MouseEvent {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.importHostedSkill = undefined;
   useSkillsViewStore.setState({
     sortField: "name",
     sortDirection: "asc",
@@ -241,7 +244,8 @@ describe("SkillsPage header", () => {
     expect(screen.getByText("team-skill")).toBeInTheDocument();
   });
 
-  it("offers every way to add a skill from the + menu and opens the dialog on it", async () => {
+  it("offers every way to add a skill to the workspace owner", async () => {
+    mocks.importHostedSkill = true;
     const user = userEvent.setup();
     const { header } = renderPage();
 
@@ -258,6 +262,16 @@ describe("SkillsPage header", () => {
 
     await user.click(within(menu).getByRole("menuitem", { name: /^Import from URL/ }));
     expect(screen.getByTestId("create-dialog")).toHaveTextContent("url");
+  });
+
+  it.each([false, undefined])("hides hosted imports when permission is %s", async (access) => {
+    mocks.importHostedSkill = access;
+    const user = userEvent.setup();
+    const { header } = renderPage();
+    await user.click(within(header).getByRole("button", { name: "New skill" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: /^Import from URL/ })).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: /^Import from local/ })).toBeInTheDocument();
   });
 
   it("introduces skills when there are none and adds the first one from the intro", async () => {

@@ -52,7 +52,7 @@ type warmPoolEntry struct {
 	key      warmPoolKey
 	proc     warmPoolProcess
 	parkedAt time.Time
-	timer    *time.Timer
+	unparked chan struct{}
 }
 
 // WarmSessionPoolConfig configures a WarmSessionPool.
@@ -190,9 +190,7 @@ func (p *WarmSessionPool) Acquire(provider, sessionID, fingerprint string) warmP
 		return nil
 	}
 	delete(p.entries, key)
-	if entry.timer != nil {
-		entry.timer.Stop()
-	}
+	close(entry.unparked)
 	p.mu.Unlock()
 
 	if !entry.proc.Alive() {
@@ -234,9 +232,7 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 	}
 	if existing, ok := p.entries[key]; ok {
 		delete(p.entries, key)
-		if existing.timer != nil {
-			existing.timer.Stop()
-		}
+		close(existing.unparked)
 		toClose = append(toClose, existing)
 	}
 	for len(p.entries) >= p.maxIdle {
@@ -252,9 +248,7 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 			break
 		}
 		delete(p.entries, oldestKey)
-		if oldest.timer != nil {
-			oldest.timer.Stop()
-		}
+		close(oldest.unparked)
 		toClose = append(toClose, oldest)
 	}
 
@@ -262,12 +256,11 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 		key:      key,
 		proc:     proc,
 		parkedAt: time.Now(),
+		unparked: make(chan struct{}),
 	}
-	entry.timer = time.AfterFunc(p.idleTTL, func() {
-		p.evictExact(key, entry)
-	})
 	p.entries[key] = entry
 	p.mu.Unlock()
+	go p.watchParked(entry)
 
 	for _, stale := range toClose {
 		stale.proc.Close()
@@ -279,6 +272,24 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 	}
 	p.logger.Info("warm pool: parked session", "provider", provider, "session_id", sessionID, "idle_ttl", p.idleTTL.String())
 	return true
+}
+
+// Watch only while this exact entry is parked. After checkout the turn owns
+// shutdown, and a later Park of the same process gets its own watcher.
+func (p *WarmSessionPool) watchParked(entry *warmPoolEntry) {
+	var ended <-chan struct{}
+	if process, ok := entry.proc.(interface{ streamDone() <-chan struct{} }); ok {
+		ended = process.streamDone()
+	}
+	timer := time.NewTimer(time.Until(entry.parkedAt.Add(p.idleTTL)))
+	defer timer.Stop()
+	select {
+	case <-entry.unparked:
+		return
+	case <-ended:
+	case <-timer.C:
+	}
+	p.evictExact(entry.key, entry)
 }
 
 func (p *WarmSessionPool) evictExact(key warmPoolKey, target *warmPoolEntry) {
@@ -306,9 +317,7 @@ func (p *WarmSessionPool) Evict(provider, sessionID string) {
 	entry, ok := p.entries[key]
 	if ok {
 		delete(p.entries, key)
-		if entry.timer != nil {
-			entry.timer.Stop()
-		}
+		close(entry.unparked)
 	}
 	p.mu.Unlock()
 	if ok {
@@ -342,9 +351,7 @@ func (p *WarmSessionPool) Close() bool {
 	entries := make([]*warmPoolEntry, 0, len(p.entries))
 	for k, e := range p.entries {
 		delete(p.entries, k)
-		if e.timer != nil {
-			e.timer.Stop()
-		}
+		close(e.unparked)
 		entries = append(entries, e)
 	}
 	p.mu.Unlock()

@@ -2186,7 +2186,7 @@
       "bot_label_named": "Managed Bot identity ({{bot}})",
       "bot_fallback_name": "the GitHub App bot",
       "bot_badge": "Recommended",
-      "bot_description": "Connected repositories use {{bot}} for code, PRs, and CI across local and cloud runtimes; on your own local machine, repo creation, repo settings, and external repos automatically fall back to local gh.",
+      "bot_description": "Connected repositories use {{bot}} for code, PRs, and CI locally and in the cloud. Managed Bot blocks administration and access to repositories outside the GitHub App’s scope. Use a connector or ask someone with access.",
       "host_label": "Runtime host Git identity",
       "host_badge": "Compatibility",
       "host_description": "Keep legacy behavior using the local machine Git config and credentials. Useful while updating repository CLA or review rules.",

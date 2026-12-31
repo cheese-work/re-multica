@@ -148,6 +148,7 @@ type PrepareParams struct {
 
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
+	ScratchEnabled    bool // managed workdir with a rebuildable-download scratch directory
 	CodeVerification  bool
 	IsProjectMainChat bool
 	IssueID           string
