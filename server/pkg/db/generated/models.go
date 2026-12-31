@@ -1530,6 +1530,15 @@ type IssueChildEvent struct {
 	PreviousStatus pgtype.Text        `json:"previous_status"`
 }
 
+type IssueDeadline struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	DueTime     pgtype.Time `json:"due_time"`
+	Basis       string      `json:"basis"`
+	MemberSet   bool        `json:"member_set"`
+	WakeupID    pgtype.UUID `json:"wakeup_id"`
+}
+
 type IssueDependency struct {
 	ID               pgtype.UUID `json:"id"`
 	IssueID          pgtype.UUID `json:"issue_id"`
@@ -2583,6 +2592,11 @@ type RuntimeRateLimit struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ScheduledAutopilotAlert struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	Incident    string      `json:"incident"`
+}
+
 type SearchIndexChange struct {
 	EntityType  string             `json:"entity_type"`
 	EntityID    pgtype.UUID        `json:"entity_id"`
@@ -2735,6 +2749,13 @@ type StorageCleanupPreviewAttachment struct {
 	AttachmentID pgtype.UUID `json:"attachment_id"`
 	IssueID      pgtype.UUID `json:"issue_id"`
 	CommentID    pgtype.UUID `json:"comment_id"`
+}
+
+type StuckWorkDigest struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	DigestDay   pgtype.Date `json:"digest_day"`
+	StuckCount  int32       `json:"stuck_count"`
 }
 
 type SysCronExecution struct {

@@ -181,6 +181,8 @@
     "close": "關閉"
   },
   "config_approval": {
+    "sparse_paths": "稀疏簽出路徑",
+    "add_repo": "將儲存庫新增至此工作區",
     "update_profile": "更新 {{agent}} 的個人資料",
     "before": "變更前",
     "after": "變更後",

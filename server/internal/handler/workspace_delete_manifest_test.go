@@ -42,6 +42,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_task_run_preset_attempt":      workspaceDelete,
 	"agent_to_label":                     workspaceDelete,
 	"attachment":                         workspaceDelete,
+	"scheduled_autopilot_alert":          workspaceDelete,
+	"stuck_work_digest":                  workspaceDelete,
 	"autopilot":                          workspaceDelete,
 	"autopilot_collaborator":             workspaceDelete,
 	"autopilot_quota_period":             workspaceDelete,
@@ -108,6 +110,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"inbox_item":                         workspaceDelete,
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,
+	"issue_deadline":                     workspaceDelete, // The issue deletion trigger removes its deadline.
 	"issue_wakeup":                       workspaceDelete,
 	"issue_wakeup_receipt":               workspaceDelete,
 	"issue_child_event":                  workspaceDelete,

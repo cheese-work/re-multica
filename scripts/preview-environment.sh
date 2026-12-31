@@ -19,6 +19,15 @@ if [[ $mode != build ]]; then
   fi
   mkdir -p -- "$(dirname "$state")"
   exec 9>"$state.lock"
+  if [[ $mode == approve-phone ]]; then
+    [[ $# == 2 && $2 =~ ^[a-f0-9]{32}$ ]] ||
+      { echo "Supply the request ID displayed by the tester's browser." >&2; exit 2; }
+    flock 9
+    [[ -f $state/code ]] || { echo "No active preview at this port." >&2; exit 2; }
+    touch -- "$state/phone-$2"
+    echo "Request approved. Ask the tester to check approval in their browser."
+    exit
+  fi
 fi
 
 cleanup() (
@@ -34,7 +43,7 @@ cleanup() (
 case "$mode" in
   stop) cleanup; exit ;;
   build|start) ;;
-  *) echo "Usage: $0 {build|start|stop|share-code <recipient-public.pem>}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {build|start|stop|approve-phone <request-id>|share-code <recipient-public.pem>}" >&2; exit 2 ;;
 esac
 
 sha=$(git rev-parse HEAD)
@@ -134,5 +143,6 @@ if ((attempt == 90)); then
 fi
 printf 'Preview %s (%s). Sign-in code file (operator only): %s/code\n' "$version" "$sha" "$state"
 printf 'Share with an approved tester: MULTICA_ENVIRONMENT=preview MULTICA_PORT=%s bash scripts/preview-environment.sh share-code recipient-public.pem > preview-code.enc\n' "$port"
-node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" "$$" "$((7200 - SECONDS))" 9>&- &
+printf 'Approve a known tester’s browser request: MULTICA_ENVIRONMENT=preview MULTICA_PORT=%s bash scripts/preview-environment.sh approve-phone REQUEST_ID\n' "$port"
+node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" "$$" "$((7200 - SECONDS))" "$state" 9>&- &
 wait "$!"

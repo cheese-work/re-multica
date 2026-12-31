@@ -1,4 +1,30 @@
 {
+  "claim_pause": {
+    "since": "{{since}}부터",
+    "since_unknown": "시작 시각이 보고되지 않음",
+    "waiting": "대기 중 · {{reason}}",
+    "banner": "{{name}}에서 대기 중인 실행이 있습니다 · {{reason}}",
+    "reason": {
+      "low_disk": "디스크 공간 부족",
+      "low_memory": "메모리 부족",
+      "update_hold": "업데이트 중",
+      "paused": "운영자가 일시 중지함",
+      "offline": "오프라인",
+      "busy": "모든 슬롯이 사용 중",
+      "quota": "공급자 할당량 대기",
+      "unknown": "사유가 보고되지 않음"
+    },
+    "resume": {
+      "low_disk": "디스크 공간이 확보되면 재개됩니다",
+      "low_memory": "사용 가능한 메모리가 확보되면 재개됩니다",
+      "update_hold": "업데이트가 끝나면 재개됩니다",
+      "paused": "운영자가 작업 배정을 재개하면 다시 시작됩니다",
+      "offline": "데몬이 다시 연결되면 재개됩니다",
+      "busy": "슬롯이 비면 재개됩니다",
+      "quota": "공급자가 추가 작업을 허용하면 재개됩니다",
+      "unknown": "데몬 상태를 확인하세요"
+    }
+  },
   "sandbox": {
     "blocked": "샌드박스 필요 · 실행 차단됨",
     "daemon_sandbox": "샌드박스",
