@@ -117,6 +117,8 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   managed_github_revocation_failed: "ask",
   agent_cache_alarm: "ask",
   account_security: "news",
+  stuck_work_digest: "news",
+  scheduled_autopilot_failed: "ask",
   read_volume_alert: "news",
   // The issue is the viewer's own, and it is their turn.
   question_follow_up: "ask",

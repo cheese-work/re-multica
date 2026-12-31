@@ -108,6 +108,8 @@
   },
   "types": {
     "account_security": "Seguridad de la cuenta",
+    "stuck_work_digest": "Trabajo atascado del día",
+    "scheduled_autopilot_failed": "El piloto automático programado falló dos veces",
     "read_volume_alert": "Volumen de lectura anómalo",
     "issue_assigned": "Asignada",
     "issue_subscribed": "Suscrito",
