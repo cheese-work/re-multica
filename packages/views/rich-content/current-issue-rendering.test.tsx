@@ -242,3 +242,34 @@ it("keeps legacy uploads addressable by ID and rejects digest collisions with co
   expect(resolveWithComment("499f152f")).toBeUndefined();
   expect(resolveWithComment("499f152f0")?.href).toBe("/legacy");
 });
+
+it("preserves a highlighted code selection when issue references refresh", () => {
+  const content = "See abcdef99.\n\n```javascript\nconst value = 42;\n```";
+  const navigation = adapter();
+  const renderContent = (label: string) => (
+    <NavigationProvider value={navigation}>
+      <RichContent
+        content={content}
+        resolveReference={createIssueReferenceResolver([
+          { id: "abcdef99-0000", kind: "run", label, href: "#comment-abcdef99-0000" },
+        ])}
+      />
+    </NavigationProvider>
+  );
+  const { container, rerender } = renderWithI18n(renderContent("Old run label"));
+  expect(screen.getByRole("link", { name: "Old run label" })).toBeInTheDocument();
+  const keyword = container.querySelector("pre code .hljs-keyword")!;
+  const selection = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(keyword);
+  selection.addRange(range);
+  try {
+    expect(selection.toString()).toBe("const");
+    rerender(renderContent("Updated run label"));
+    expect(screen.getByRole("link", { name: "Updated run label" })).toBeInTheDocument();
+    expect(container.querySelector("pre code .hljs-keyword")).toBe(keyword);
+    expect(selection.toString()).toBe("const");
+  } finally {
+    selection.removeAllRanges();
+  }
+});
