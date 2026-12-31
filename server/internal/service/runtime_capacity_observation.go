@@ -18,7 +18,7 @@ import (
 // ObserveRuntimeCapacity returns queued spills when their peers become unusable.
 // It then samples queued waits and offers at most one run per enabled workspace
 // to its ordered backup.
-func (s *TaskService) ObserveRuntimeCapacity(ctx context.Context, readSlots func(context.Context, db.AgentRuntime) (int64, int)) error {
+func (s *TaskService) ObserveRuntimeCapacity(ctx context.Context, readSlots func(context.Context, db.AgentRuntime) RuntimeSlotReport) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	returned, err := s.Queries.ReturnUnavailableCapacitySpills(ctx)
@@ -40,16 +40,29 @@ func (s *TaskService) ObserveRuntimeCapacity(ctx context.Context, readSlots func
 	return nil
 }
 
-type runtimeSlotReport struct {
-	active int64
-	max    int
+type RuntimeSlotReport struct {
+	Reason        protocol.ClaimPause
+	PausedSeconds int64
+	Active        int64
+	Max           int
 }
 
-func (r runtimeSlotReport) known() bool {
-	return r.max > 0 && r.max <= protocol.MaxDaemonConcurrentTasks && r.active >= 0
+func (r RuntimeSlotReport) spillable() bool {
+	switch r.Reason {
+	case "":
+		return r.Active >= int64(r.Max)
+	case protocol.LowDisk, protocol.LowMemory:
+		return r.PausedSeconds >= 180
+	default:
+		return false
+	}
 }
 
-func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db.ListRuntimeCapacityObservationWorkspacesRow, readSlots func(context.Context, db.AgentRuntime) (int64, int)) error {
+func (r RuntimeSlotReport) known() bool {
+	return r.Max > 0 && r.Max <= protocol.MaxDaemonConcurrentTasks && r.Active >= 0
+}
+
+func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db.ListRuntimeCapacityObservationWorkspacesRow, readSlots func(context.Context, db.AgentRuntime) RuntimeSlotReport) error {
 	runtimes, err := s.Queries.ListAgentRuntimes(ctx, workspace.ID)
 	if err != nil {
 		return err
@@ -58,15 +71,15 @@ func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db
 		daemon string
 		owner  pgtype.UUID
 	}
-	reports := make(map[machine]runtimeSlotReport)
-	slots := func(rt db.AgentRuntime) runtimeSlotReport {
+	reports := make(map[machine]RuntimeSlotReport)
+	slots := func(rt db.AgentRuntime) RuntimeSlotReport {
 		key := machine{daemon: rt.DaemonID.String, owner: rt.OwnerID}
 		if key.daemon == "" || !key.owner.Valid {
-			return runtimeSlotReport{}
+			return RuntimeSlotReport{}
 		}
 		report, found := reports[key]
 		if !found {
-			report.active, report.max = readSlots(ctx, rt)
+			report = readSlots(ctx, rt)
 			reports[key] = report
 		}
 		return report
@@ -89,7 +102,7 @@ func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db
 			continue
 		}
 		known++
-		if report.active < int64(report.max) {
+		if !report.spillable() {
 			continue
 		}
 		full++
@@ -147,7 +160,7 @@ type capacitySpill struct {
 }
 
 func (s *TaskService) spillQueuedRun(ctx context.Context, workspace pgtype.UUID, move capacitySpill,
-	readSlots func(context.Context, db.AgentRuntime) (int64, int),
+	readSlots func(context.Context, db.AgentRuntime) RuntimeSlotReport,
 ) error {
 	if s.TxStarter == nil {
 		return errors.New("runtime capacity spill requires a transaction")
@@ -195,22 +208,20 @@ func (s *TaskService) spillQueuedRun(ctx context.Context, workspace pgtype.UUID,
 		if err != nil {
 			return err
 		}
-		active, limit := readSlots(ctx, source)
-		peerActive, peerLimit := readSlots(ctx, peer)
-		sourceReport := runtimeSlotReport{active, limit}
-		report := runtimeSlotReport{peerActive, peerLimit}
-		if !sourceReport.known() || active < int64(limit) || !report.known() {
+		sourceReport := readSlots(ctx, source)
+		report := readSlots(ctx, peer)
+		if !sourceReport.known() || !sourceReport.spillable() || !report.known() {
 			return nil
 		}
-		report.active = max(peerActive, load.Active) + load.Reserved
-		target, reason, err := capacityWaitDecision(ctx, q, rows[0], source, ordered, runtimes, func(db.AgentRuntime) runtimeSlotReport {
+		report.Active = max(report.Active, load.Active) + load.Reserved
+		target, reason, err := capacityWaitDecision(ctx, q, rows[0], source, ordered, runtimes, func(db.AgentRuntime) RuntimeSlotReport {
 			return report
 		})
 		if err != nil || reason != "eligible" || target != move.target {
 			return err
 		}
 		moved, err = q.MoveCapacitySpillTask(ctx, db.MoveCapacitySpillTaskParams{
-			TaskID: move.task, SourceRuntimeID: move.source, TargetRuntimeID: move.target,
+			SpillReason: string(sourceReport.Reason), TaskID: move.task, SourceRuntimeID: move.source, TargetRuntimeID: move.target,
 		})
 		return err
 	})
@@ -224,7 +235,7 @@ func (s *TaskService) spillQueuedRun(ctx context.Context, workspace pgtype.UUID,
 }
 
 func capacityWaitDecision(ctx context.Context, q *db.Queries, row db.ListRuntimeCapacityWaitsRow, source db.AgentRuntime,
-	entries []fallbackEntry, runtimes map[pgtype.UUID]db.AgentRuntime, slots func(db.AgentRuntime) runtimeSlotReport,
+	entries []fallbackEntry, runtimes map[pgtype.UUID]db.AgentRuntime, slots func(db.AgentRuntime) RuntimeSlotReport,
 ) (pgtype.UUID, string, error) {
 	noTarget := pgtype.UUID{}
 	if row.Blocker != "" {
@@ -260,7 +271,9 @@ func capacityWaitDecision(ctx context.Context, q *db.Queries, row db.ListRuntime
 				switch {
 				case !report.known():
 					reason = "peer_capacity_unknown"
-				case report.active >= int64(report.max):
+				case report.Reason != "":
+					reason = "peer_paused"
+				case report.Active >= int64(report.Max):
 					reason = "peer_full"
 				default:
 					reason = ""
