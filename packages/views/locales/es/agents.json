@@ -1316,6 +1316,8 @@
     "ready": "Listo",
     "blocked": {
       "cache_held": "En pausa por la caché",
+      "provider_saver": "Proveedor en modo de ahorro",
+      "provider_stop": "Proveedor detenido",
       "provider_held": "Proveedor en espera",
       "offline": "Desconectado",
       "paused": "En pausa",
@@ -1332,6 +1334,8 @@
     "last_move_logged": "Habría pasado de {{from}} a {{to}}.",
     "reason": {
       "cache_held": "{{from}} perdió la caché de prompts.",
+      "provider_saver": "{{from}} · Proveedor en modo de ahorro",
+      "provider_stop": "{{from}} · Proveedor detenido",
       "provider_held": "El daemon de {{from}} detuvo temporalmente al proveedor.",
       "offline": "{{from}} estaba desconectado.",
       "paused": "{{from}} estaba en pausa.",

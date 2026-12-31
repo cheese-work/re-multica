@@ -22,6 +22,8 @@ type RestartInstance struct {
 	// MaxTasks is the daemon's live task slot limit; zero from a daemon that
 	// cannot change it without a restart.
 	MaxTasks int `json:"max_concurrent_tasks,omitempty"`
+	// Distinguishes a modern daemon that reports no hold from a legacy heartbeat.
+	ClaimPauseReported bool `json:"claim_pause_reported,omitempty"`
 }
 
 // MaxDaemonConcurrentTasks bounds a daemon's live task slot limit.

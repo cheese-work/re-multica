@@ -1317,6 +1317,8 @@
     "ready": "Ready",
     "blocked": {
       "cache_held": "Prompt cache held",
+      "provider_saver": "Provider in saver mode",
+      "provider_stop": "Provider stopped",
       "provider_held": "Provider held",
       "offline": "Offline",
       "paused": "Paused",
@@ -1333,6 +1335,8 @@
     "last_move_logged": "Would have moved from {{from}} to {{to}}.",
     "reason": {
       "cache_held": "{{from}} lost its prompt cache.",
+      "provider_saver": "{{from}} · Provider in saver mode",
+      "provider_stop": "{{from}} · Provider stopped",
       "provider_held": "{{from}} was held by its daemon.",
       "offline": "{{from}} was offline.",
       "paused": "{{from}} was paused.",

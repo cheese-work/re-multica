@@ -2036,7 +2036,7 @@ func TestPruneWorktree_RemovesOnlyStaleAgentBranches(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	activeWorktree := filepath.Join(t.TempDir(), "active")
 	activeBranch := "agent/live/12345678"
@@ -2066,7 +2066,7 @@ func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 		d := newGCTestDaemon(t, http.NewServeMux())
 		sourceRepo := createGCGitRepo(t)
 		barePath := filepath.Join(t.TempDir(), "cache.git")
-		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+		cloneGCBareRepo(t, sourceRepo, barePath)
 
 		activeTaskDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1", "active-task")
 		activeWT := filepath.Join(activeTaskDir, "workdir", "repo")
@@ -2095,7 +2095,7 @@ func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 		d := newGCTestDaemon(t, http.NewServeMux())
 		sourceRepo := createGCGitRepo(t)
 		barePath := filepath.Join(t.TempDir(), "idle-cache.git")
-		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+		cloneGCBareRepo(t, sourceRepo, barePath)
 
 		const staleBranch = "agent/stale/87654321"
 		runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
@@ -2144,7 +2144,7 @@ func TestPruneWorktree_IgnoresLiteralAgentBranch(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 	runGitForGC(t, "", "-C", barePath, "branch", "agent", "HEAD")
 
 	d.pruneWorktree(barePath)
@@ -2166,7 +2166,7 @@ func TestPruneWorktree_SkipsMaintenanceWhenNothingDeleted(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	// Park an active agent worktree so the scan has something to filter, and
 	// to make sure pruneWorktree exercises the full code path.
@@ -2197,7 +2197,7 @@ func TestPruneWorktree_RetriesPendingMaintenanceWithoutAnotherBranchDeletion(t *
 	d := newGCTestDaemon(t, http.NewServeMux())
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	sentinelPath := writeOldLooseBlob(t, barePath, "pending-maintenance", 60*24*time.Hour)
 	markerPath := filepath.Join(barePath, repoMaintenanceMarker)
@@ -2755,6 +2755,12 @@ func TestShouldCleanTaskDir_EmptyParentIDFallsBackToOrphanMTime(t *testing.T) {
 			}
 		})
 	}
+}
+
+func cloneGCBareRepo(t *testing.T, sourceRepo, barePath string) {
+	t.Helper()
+	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	runGitForGC(t, barePath, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
 }
 
 func createGCGitRepo(t *testing.T) string {

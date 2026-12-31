@@ -34,9 +34,9 @@ DELETE FROM remote_app_oauth_client WHERE id = $1;
 -- name: UpsertRemoteAppConnection :one
 INSERT INTO remote_app_connection (
     app_slug, scope, owner_id, connected_by, oauth_client_id,
-    access_token, refresh_token, expires_at, status, workspace_id
+    access_token, refresh_token, expires_at, status, workspace_id, last_read_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, 'active', $9
+    $1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10
 )
 ON CONFLICT (scope, owner_id, app_slug, workspace_id) DO UPDATE SET
     connected_by    = EXCLUDED.connected_by,
@@ -44,6 +44,7 @@ ON CONFLICT (scope, owner_id, app_slug, workspace_id) DO UPDATE SET
     access_token    = EXCLUDED.access_token,
     refresh_token   = EXCLUDED.refresh_token,
     expires_at      = EXCLUDED.expires_at,
+    last_read_at = EXCLUDED.last_read_at,
     status          = 'active',
     connected_at    = now(),
     updated_at      = now()
@@ -100,3 +101,8 @@ WHERE id = $1;
 UPDATE remote_app_connection
 SET last_used_at = now()
 WHERE id = $1;
+
+-- name: RecordConnectorRead :exec
+UPDATE remote_app_connection
+SET last_read_at = GREATEST(last_read_at, now())
+WHERE id = $1 AND connected_at = $2 AND status = 'active';

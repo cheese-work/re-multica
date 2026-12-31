@@ -1268,6 +1268,8 @@
     "ready": "準備完了",
     "blocked": {
       "cache_held": "プロンプトキャッシュ低下で保留中",
+      "provider_saver": "プロバイダーは節約モードです",
+      "provider_stop": "プロバイダーは停止中です",
       "provider_held": "プロバイダーを一時停止中",
       "offline": "オフライン",
       "paused": "一時停止中",
@@ -1284,6 +1286,8 @@
     "last_move_logged": "{{from}} から {{to}} へ移動するはずでした。",
     "reason": {
       "cache_held": "{{from}} のプロンプトキャッシュが低下しました。",
+      "provider_saver": "{{from}} · プロバイダーは節約モードです",
+      "provider_stop": "{{from}} · プロバイダーは停止中です",
       "provider_held": "{{from}} のデーモンがプロバイダーを一時停止しました。",
       "offline": "{{from}} がオフラインでした。",
       "paused": "{{from}} が一時停止中でした。",

@@ -1021,6 +1021,17 @@ type Comment struct {
 	ReplyActions            []byte             `json:"reply_actions"`
 }
 
+type CommentCodeVerification struct {
+	CommentID pgtype.UUID `json:"comment_id"`
+	Sha256    string      `json:"sha256"`
+	Language  string      `json:"language"`
+	Host      string      `json:"host"`
+	RunUser   string      `json:"run_user"`
+	AuthorLab string      `json:"author_lab"`
+	TaskID    pgtype.UUID `json:"task_id"`
+	Verdict   []byte      `json:"verdict"`
+}
+
 type CommentDeliveryObligation struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	IssueID          pgtype.UUID        `json:"issue_id"`
@@ -2510,6 +2521,7 @@ type RemoteAppConnection struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	LastReadAt    pgtype.Timestamptz `json:"last_read_at"`
 }
 
 type RemoteAppOauthClient struct {
@@ -2569,6 +2581,11 @@ type RuntimeRateLimit struct {
 	Snapshot    []byte             `json:"snapshot"`
 	ObservedAt  pgtype.Timestamptz `json:"observed_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ScheduledAutopilotAlert struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	Incident    string      `json:"incident"`
 }
 
 type SearchIndexChange struct {
@@ -2723,6 +2740,13 @@ type StorageCleanupPreviewAttachment struct {
 	AttachmentID pgtype.UUID `json:"attachment_id"`
 	IssueID      pgtype.UUID `json:"issue_id"`
 	CommentID    pgtype.UUID `json:"comment_id"`
+}
+
+type StuckWorkDigest struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	DigestDay   pgtype.Date `json:"digest_day"`
+	StuckCount  int32       `json:"stuck_count"`
 }
 
 type SysCronExecution struct {

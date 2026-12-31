@@ -106,7 +106,14 @@ export interface RuntimeDevice {
    * The daemon's machine-wide task limit and current use, shared by every
    * runtime on the machine. Absent when offline or the daemon cannot report it.
    */
-  daemon_slots?: { max: number; active: number; pending_max?: number };
+  daemon_slots?: {
+    max: number;
+    active: number;
+    pending_max?: number;
+    claim_pause_reported?: boolean;
+    claims_paused_reason?: string;
+    claims_paused_since?: string;
+  };
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
@@ -336,6 +343,7 @@ export interface TaskCancellationActor {
 }
 
 export interface AgentTask {
+  provider_wait_reason?: string;
   capacity_spill_from_runtime_id?: string;
   capacity_spill_reason?: string;
   /** Owning issue labels supplied by subtree execution-history reads. */

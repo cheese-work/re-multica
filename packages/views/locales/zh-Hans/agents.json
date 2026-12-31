@@ -1268,6 +1268,8 @@
     "ready": "就绪",
     "blocked": {
       "cache_held": "因提示缓存失效而暂停",
+      "provider_saver": "提供商处于节省模式",
+      "provider_stop": "提供商已停用",
       "provider_held": "提供商已暂停",
       "offline": "离线",
       "paused": "已暂停",
@@ -1284,6 +1286,8 @@
     "last_move_logged": "本应从 {{from}} 移到 {{to}}。",
     "reason": {
       "cache_held": "{{from}} 的提示缓存已失效。",
+      "provider_saver": "{{from}} · 提供商处于节省模式",
+      "provider_stop": "{{from}} · 提供商已停用",
       "provider_held": "{{from}} 的守护进程已暂停该提供商。",
       "offline": "{{from}} 当时离线。",
       "paused": "{{from}} 当时已暂停。",

@@ -1,7 +1,5 @@
 # Disconnect
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=KStd-PmMQN)
-
 ## Purpose
 
 Stop Multica reads immediately and show how to remove the remaining viewer grant.

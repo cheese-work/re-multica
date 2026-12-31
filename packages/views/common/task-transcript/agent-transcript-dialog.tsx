@@ -1218,7 +1218,6 @@ export function AgentTranscriptDialog({
           {statusBadge}
 
           <div className="flex shrink-0 items-center gap-0.5">
-            <TaskModelSource taskId={task.id} open={open} />
             <ContextReceiptButton taskId={task.id} open={open} />
             {hasRunDetails && (
               <Popover>
@@ -1373,6 +1372,13 @@ export function AgentTranscriptDialog({
             </IconButton>
           </div>
         </header>
+
+        <TaskModelSource
+          taskId={task.id}
+          open={open}
+          models={(task.usage ?? fetchedUsage)?.map((entry) => entry.model)}
+          error={task.status === "failed" ? task.error : null}
+        />
 
         {/* ── Layer 2: 3-cell summary stats strip ─────────────────────── */}
         <dl className="grid shrink-0 grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0">

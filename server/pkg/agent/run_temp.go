@@ -29,6 +29,8 @@ var runTempProcessStart = time.Now()
 // either, because the files are written once, before the agent starts.
 var runTempCredentials = regexp.MustCompile(`^multica-(?:(?:mcp|pi-mcp|zcode-providers|agy-mcp)-p\d+-|agy-mcp-[0-9a-f]{32}$)`)
 
+var runTempWarmWorker = regexp.MustCompile(`^multica-(?:claude|codex)-w(?:arm)?-p[0-9]+-[0-9]+$`)
+
 // runTempOwnerFile holds the owner's PID in an Antigravity MCP folder. The name
 // of such a folder repeats when a conversation resumes, so it has no PID.
 var runTempOwnerFile = filepath.Join(".agents", "daemon.pid")
@@ -91,7 +93,8 @@ type RunTempSweep struct {
 // SweepRunTemp removes what killed daemons left in the system temp dir. An
 // entry goes only if a daemon of this user made it (on Windows nothing shows
 // that, so nothing goes), that daemon is gone, and
-// nothing in it changed for runTempMinAge; credentials do not wait. Age alone is
+// nothing in it changed for runTempMinAge. Credential folders and warm worker
+// folders with a confirmed dead worker can go sooner. Age alone is
 // not enough: other daemons, such as a draining predecessor, can still have runs.
 // legacyKept counts entries kept for want of a PID.
 func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept int) {
@@ -111,9 +114,17 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 			raw, _ := os.ReadFile(filepath.Join(path, runTempOwnerFile))
 			owner = strings.TrimSpace(string(raw))
 		}
+		var workerRecorded bool
+		if runTempWarmWorker.MatchString(entry.Name()) {
+			var workerGone bool
+			workerRecorded, workerGone = warmWorkerSweepStatus(path)
+			if workerRecorded && !workerGone {
+				continue
+			}
+		}
 		size, newest, err := measureRunTemp(path)
 		age, minAge := time.Since(newest), runTempMinAge
-		if owner != "" && runTempCredentials.MatchString(entry.Name()) {
+		if workerRecorded || (owner != "" && runTempCredentials.MatchString(entry.Name())) {
 			minAge = 0
 			if owner == strconv.Itoa(os.Getpid()) {
 				minAge = time.Since(runTempProcessStart) // never what this process made
@@ -132,6 +143,25 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 		leftovers = append(leftovers, RunTempLeftover{Path: path, Bytes: size, Age: age})
 	}
 	return leftovers, legacyKept
+}
+
+// A daemon can die before its worker. A present record protects the directory
+// until both the worker and its process group are absent. An unreadable or
+// incomplete record also protects it. Older directories can lack the record.
+func warmWorkerSweepStatus(dir string) (recorded, gone bool) {
+	path := filepath.Join(dir, warmWorkerPIDFile)
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, false
+	}
+	if err != nil || !info.Mode().IsRegular() || !ownedByThisUser(info) || info.Size() > 20 {
+		return true, false
+	}
+	raw, err := os.ReadFile(path)
+	value, complete := strings.CutSuffix(string(raw), "\n")
+	pid, parseErr := strconv.ParseInt(value, 10, 32)
+	return true, err == nil && complete && parseErr == nil && pid > 0 &&
+		!runTempOwnerAlive(value, false) && warmWorkerGroupGone(int(pid))
 }
 
 // runTempOwnerAlive errs on the side of alive: a reused PID only delays the

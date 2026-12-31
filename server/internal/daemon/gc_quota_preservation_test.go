@@ -114,6 +114,9 @@ func TestGCQuotaPreservesGitWorkAtDifferentDepths(t *testing.T) {
 				case "unknown":
 					runGitForGC(t, repo, "remote", "remove", "origin")
 				}
+				if state == "clean" {
+					useLiveGCOrigin(t, repo)
+				}
 				preview := d.RunManualGC(context.Background(), ManualGCOptions{DryRun: true, HasMaxBytes: true, MaxBytes: 1})
 				planned := false
 				for _, item := range preview.Items {

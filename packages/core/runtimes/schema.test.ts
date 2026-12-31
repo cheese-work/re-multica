@@ -41,6 +41,16 @@ describe("runtime daemon slots response contract", () => {
     expect(AgentRuntimeSchema.parse({ ...base, daemon_slots }).daemon_slots).toEqual(daemon_slots);
     expect(AgentRuntimeSchema.parse(base).daemon_slots).toBeUndefined();
   });
+  it("preserves the daemon's claim status and pause timestamp", () => {
+    const daemon_slots = {
+      max: 10,
+      active: 0,
+      claim_pause_reported: true,
+      claims_paused_reason: "low_disk",
+      claims_paused_since: "2026-12-31T01:56:00Z",
+    };
+    expect(AgentRuntimeSchema.parse({ ...base, daemon_slots }).daemon_slots).toEqual(daemon_slots);
+  });
   it.each([null, "10", { max: "10", active: 0 }, { active: 1 }])("drops malformed slots without dropping the runtime: %j", (daemon_slots) => {
     const parsed = AgentRuntimeSchema.parse({ ...base, name: "Claude", daemon_slots });
     expect(parsed.daemon_slots).toBeUndefined();

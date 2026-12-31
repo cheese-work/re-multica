@@ -1317,6 +1317,8 @@
     "ready": "Prêt",
     "blocked": {
       "cache_held": "Suspendu pour perte de cache",
+      "provider_saver": "Fournisseur en mode économie",
+      "provider_stop": "Fournisseur arrêté",
       "provider_held": "Fournisseur suspendu",
       "offline": "Hors ligne",
       "paused": "En pause",
@@ -1333,6 +1335,8 @@
     "last_move_logged": "Serait passé de {{from}} à {{to}}.",
     "reason": {
       "cache_held": "{{from}} a perdu son cache de prompts.",
+      "provider_saver": "{{from}} · Fournisseur en mode économie",
+      "provider_stop": "{{from}} · Fournisseur arrêté",
       "provider_held": "Le daemon de {{from}} a suspendu le fournisseur.",
       "offline": "{{from}} était hors ligne.",
       "paused": "{{from}} était en pause.",
