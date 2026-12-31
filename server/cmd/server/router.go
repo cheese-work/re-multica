@@ -1476,7 +1476,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				Logger: slog.Default(),
 			})
 			channelRouter.Register(discord.TypeDiscord, discord.NewDiscordResolverSet(queries, pool, discordReplier))
-			discord.NewOutbound(queries, outboundguard.Gate{}, box.Open, "", slog.Default()).Register(bus)
+			h.DiscordOutbound = discord.NewOutbound(queries, outboundguard.Gate{}, box.Open, "", slog.Default())
+			h.DiscordOutbound.Reviews = &outboundguard.Reviews{Pool: pool, Bus: bus}
+			h.DiscordOutbound.Register(bus)
 
 			// Per-installation inbound: the Supervisor builds + supervises one
 			// Gateway connection per active Discord installation.
@@ -2268,6 +2270,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineWorkspaceConfigApproval)
 					r.Get("/confirmations/{proposalId}", h.GetConfigApproval)
+					r.With(handler.RequireHumanActor).Get("/outbound-reviews/{taskID}/{reviewID}", h.ReviewOutbound)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/outbound-reviews/{taskID}/{reviewID}/send", h.ReviewOutbound)
 					r.Get("/confirmations/{proposalId}/receipt", h.GetConfigApprovalReceipt)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
