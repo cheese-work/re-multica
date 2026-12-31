@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
+import { CancelledError } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { BatchIssueLabelOps, Issue, UpdateIssueRequest } from "@multica/core/types";
 import { errorCode } from "@multica/core/api";
@@ -167,6 +168,7 @@ export function useIssueTargetWriter(target: IssueTarget) {
             }
           },
           (err: unknown) => {
+            if (err instanceof CancelledError) return;
             toast.error(
               errorCode(err) === "revision_conflict"
                 ? t(($) => $.revision.conflict)

@@ -2237,6 +2237,7 @@ WHERE id = (
                 )
             ))
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -7929,6 +7930,7 @@ JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
     LIMIT 1
 ) queued ON TRUE
@@ -7939,6 +7941,7 @@ LEFT JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND r.status = 'online'
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
@@ -8663,6 +8666,37 @@ func (q *Queries) ListPendingTasksByRuntime(ctx context.Context, runtimeID pgtyp
 			&i.CapacitySpillFromRuntimeID,
 			&i.CapacitySpilledAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProviderWaitReasons = `-- name: ListProviderWaitReasons :many
+SELECT t.id, COALESCE(provider_wait_reason(t,r),'')::text AS reason
+FROM agent_task_queue t JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE t.id = ANY($1::uuid[]) AND t.started_at IS NULL
+`
+
+type ListProviderWaitReasonsRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Reason string      `json:"reason"`
+}
+
+func (q *Queries) ListProviderWaitReasons(ctx context.Context, ids []pgtype.UUID) ([]ListProviderWaitReasonsRow, error) {
+	rows, err := q.db.Query(ctx, listProviderWaitReasons, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProviderWaitReasonsRow{}
+	for rows.Next() {
+		var i ListProviderWaitReasonsRow
+		if err := rows.Scan(&i.ID, &i.Reason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -9791,6 +9825,17 @@ func (q *Queries) LockAgentTaskStartClaim(ctx context.Context, arg LockAgentTask
 		&i.CapacitySpilledAt,
 	)
 	return i, err
+}
+
+const lockProviderPolicy = `-- name: LockProviderPolicy :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended(r.workspace_id::text || ':provider_limits', 0))
+FROM agent_runtime r WHERE r.id = $1
+`
+
+// Serialize with approved policy changes, independently of issue numbering.
+func (q *Queries) LockProviderPolicy(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockProviderPolicy, id)
+	return err
 }
 
 const lockQueuedIssueTaskForReassign = `-- name: LockQueuedIssueTaskForReassign :one
@@ -11560,6 +11605,7 @@ WITH candidates AS MATERIALIZED (
           WHERE a.id = atq.agent_id
             AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR atq.capacity_spill_from_runtime_id IS NOT NULL)
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
@@ -11717,6 +11763,9 @@ SET status = 'failed',
     wait_reason = NULL,
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = $1 AND
+      ((r.pilot_generation IS NULL AND agent_task_queue.pilot_runtime_id IS NULL)
+       OR pilot_route_allows(agent_task_queue, r, true)))
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
 

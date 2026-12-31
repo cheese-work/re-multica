@@ -254,11 +254,9 @@ Click **Web app** in **Environments** to open `http://localhost:41000` in your b
 
 This review uncovered two recurring habits: Engineer opened a PR without the issue ID (breaking auto-linking), and spent extra run time taking repetitive self-check screenshots when you prefer reviewing live in the browser via **Environments**.
 
-Because both apply to every future task, write them into Engineer's instructions rather than repeating them in future issues. An agent can update its own configuration through `multica agent update` — just ask it in the same chat:
+Ask Engineer to draft two working rules in chat. Review the trade-off before saving them. If you skip screenshot checks, your browser review becomes the main way to catch visual regressions.
 
-![Asking Engineer in Chat to save both rules into its own instructions](/images/docs/tutorial-chat-update-instructions.webp)
-
-Engineer updates its instructions and explicitly notes the trade-off: skipping screenshot self-checks means visual regressions now depend on your browser pass. Open **Team → All agents → Engineer** to confirm the new **Working rules** section is saved:
+Only the agent owner or a workspace owner can save the rules. Open **Team → All agents → Engineer**, edit the instructions, and save the **Working rules** section. Agent runs cannot change instructions or models, even for their own agent.
 
 ![Engineer's updated instructions showing the new Working rules section](/images/docs/tutorial-engineer-updated-instructions.webp)
 

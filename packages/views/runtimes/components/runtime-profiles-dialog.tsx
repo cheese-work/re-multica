@@ -1,5 +1,7 @@
 "use client";
 
+import { useCurrentMember } from "@multica/core/permissions";
+import { canManageSharedExecution } from "@multica/core/permissions/rules";
 import { useId, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
@@ -498,6 +500,7 @@ function DetailPanel({
   onDeleted: () => void;
 }) {
   const { t } = useT("runtimes");
+  const canDelete = canManageSharedExecution(useCurrentMember(wsId)).allowed;
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   if (!entry) {
@@ -602,16 +605,18 @@ function DetailPanel({
           <Pencil className="h-3.5 w-3.5" />
           {t(($) => $.profiles.detail.edit)}
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="text-destructive hover:text-destructive"
-          onClick={() => setDeleteOpen(true)}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          {t(($) => $.profiles.detail.delete)}
-        </Button>
+        {canDelete && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            onClick={() => setDeleteOpen(true)}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t(($) => $.profiles.detail.delete)}
+          </Button>
+        )}
       </div>
 
       <DeleteRuntimeProfileDialog
@@ -769,7 +774,9 @@ function ProfileDetailsForm({
   const idPrefix = `runtime-profile-${useId().replace(/:/g, "")}`;
   const createProfile = useCreateRuntimeProfile(wsId);
   const updateProfile = useUpdateRuntimeProfile(wsId);
-  const canBindMachine = mode === "edit" && !profile?.daemon_id;
+  const currentMember = useCurrentMember(wsId);
+  const canEditCommand = mode === "create" || canManageSharedExecution(currentMember).allowed;
+  const canBindMachine = mode === "edit" && canEditCommand && !profile?.daemon_id;
   const { data: runtimes = [] } = useQuery({
     ...runtimeListOptions(wsId),
     enabled: canBindMachine,
@@ -844,8 +851,7 @@ function ProfileDetailsForm({
           patch: {
             ...(canBindMachine && bindingMachine ? { daemon_id: bindingMachine } : {}),
             display_name: values.displayName.trim(),
-            command_name: commandName,
-            fixed_args: fixedArgs,
+            ...(canEditCommand ? { command_name: commandName, fixed_args: fixedArgs } : {}),
             description: description ? description : null,
           },
         });
@@ -1015,6 +1021,7 @@ function ProfileDetailsForm({
             name="command"
             autoComplete="off"
             spellCheck={false}
+            disabled={!canEditCommand}
             value={values.commandLine}
             onChange={(e) => setField("commandLine", e.target.value)}
             placeholder={t(($) => $.profiles.form.command_name_placeholder)}

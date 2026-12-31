@@ -1398,6 +1398,7 @@ WHERE id = (
                 )
             ))
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -1597,6 +1598,7 @@ WITH candidates AS MATERIALIZED (
           WHERE a.id = atq.agent_id
             AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL OR atq.capacity_spill_from_runtime_id IS NOT NULL)
             AND pilot_route_allows(atq, r)
+            AND provider_wait_reason(atq, r) IS NULL
             AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
             AND (
                 r.visibility = 'public'
@@ -1938,6 +1940,9 @@ SET status = 'failed',
     wait_reason = NULL,
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = $1 AND
+      ((r.pilot_generation IS NULL AND agent_task_queue.pilot_runtime_id IS NULL)
+       OR pilot_route_allows(agent_task_queue, r, true)))
 RETURNING *;
 
 -- name: FailStaleTasks :many
@@ -3198,6 +3203,7 @@ JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
     LIMIT 1
 ) queued ON TRUE
@@ -3208,6 +3214,7 @@ LEFT JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND pilot_route_allows(atq, r)
+      AND provider_wait_reason(atq, r) IS NULL
       AND r.status = 'online'
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
@@ -3957,3 +3964,13 @@ WHERE i.id = @issue_id
     WHEN 'low' THEN 1
     ELSE 0
   END);
+
+-- name: LockProviderPolicy :exec
+-- Serialize with approved policy changes, independently of issue numbering.
+SELECT pg_advisory_xact_lock_shared(hashtextextended(r.workspace_id::text || ':provider_limits', 0))
+FROM agent_runtime r WHERE r.id = $1;
+
+-- name: ListProviderWaitReasons :many
+SELECT t.id, COALESCE(provider_wait_reason(t,r),'')::text AS reason
+FROM agent_task_queue t JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE t.id = ANY(@ids::uuid[]) AND t.started_at IS NULL;

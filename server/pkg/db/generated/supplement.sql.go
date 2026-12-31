@@ -218,6 +218,8 @@ WITH next AS MATERIALIZED (
     JOIN agent_task_queue t ON t.id = s.task_id
     JOIN task_supplement_capability cap ON cap.task_id = t.id
     WHERE s.task_id = $1
+      AND (t.pilot_runtime_id IS NULL OR EXISTS (
+          SELECT 1 FROM comment c WHERE c.id = s.comment_id AND c.issue_id = t.issue_id))
       AND s.status = 'pending'
       AND t.status = 'running'
       AND cap.capability = 'task-supplement-v1'

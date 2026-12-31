@@ -19,6 +19,7 @@ import { RenameProjectModal } from "./rename-project";
 import { getProjectFoldersExtension, getSecretScanningExtension } from "../extensions";
 import { DeleteIssueConfirmModal } from "./delete-issue-confirm";
 import { RunConfirmModal } from "./run-confirm";
+import { CancelIssueRunsDialog } from "../issues/components/cancel-issue-runs-dialog";
 import { InboxSnoozeDialog } from "../inbox/components/inbox-snooze-dialog";
 import { WorkflowHandoffModal } from "./workflow-handoff";
 import { ThemeStoreModal } from "../settings/components/themes-dialog";
@@ -265,6 +266,9 @@ export function ModalRegistry() {
             data={currentData}
           />
         );
+        break;
+      case "issue-cancel-runs":
+        activeModal = <CancelIssueRunsDialog key={sessionKey} open={isOpen} onClose={close} onOpenChangeComplete={handleOpenChangeComplete} data={currentData} />;
         break;
       case "issue-run-confirm":
         activeModal = (
