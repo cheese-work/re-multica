@@ -19,6 +19,27 @@ func TestClaimExternalRunRequiresVerifiedIsolation(t *testing.T) {
 	testHandler.FeatureFlags = featureflag.NewService(flags)
 	t.Cleanup(func() { testHandler.FeatureFlags = previous })
 
+	t.Run("pilot pin cannot authorize an external run", func(t *testing.T) {
+		standard := dbfx.Runtime(t, "Standard", testutil.Cols{"provider": "codex"})
+		reserved := dbfx.Runtime(t, "Reserved", testutil.Cols{"provider": "codex", "pilot_generation": 1})
+		agent := dbfx.Agent(t, "Pinned agent", standard)
+		issue := dbfx.Issue(t, "External issue", testutil.Cols{"origin_type": "slack_chat"})
+		dbfx.Exec(t, `INSERT INTO pilot_runtime_pin (workspace_id, issue_id, agent_id, runtime_id, generation, model)
+			VALUES ($1, $2, $3, $4, 1, 'approved-model')`, testWorkspaceID, issue, agent, reserved)
+		dbfx.Cleanup(t, "DELETE FROM pilot_runtime_pin WHERE issue_id = $1", issue)
+		task := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": standard})
+
+		var response struct {
+			Tasks []AgentTaskResponse `json:"tasks"`
+		}
+		testutil.Call(t, testHandler.ClaimTasksByRuntime, batchClaimRequest(testWorkspaceID, []string{reserved}, 1, "")).
+			Want(http.StatusOK).JSON(&response)
+		if len(response.Tasks) != 0 {
+			t.Fatal("reserved runtime claimed an external task")
+		}
+		assertExternalRunRefused(t, task)
+	})
+
 	t.Run("legacy claim refuses a channel-connected agent", func(t *testing.T) {
 		runtimeID := createClaimReclaimRuntime(t, t.Context(), "External isolation legacy runtime")
 		agentID, issueID := createClaimReclaimAgentAndIssue(t, t.Context(), runtimeID, "Channel-connected agent")
