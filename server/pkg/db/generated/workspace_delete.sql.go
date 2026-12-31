@@ -442,6 +442,9 @@ deleted_issue_view_preferences AS (
     DELETE FROM issue_view_preference
     WHERE issue_view_preference.workspace_id = $1
 ),
+deleted_owner_decisions AS (
+    DELETE FROM owner_decision WHERE owner_decision.workspace_id = $1
+),
 deleted_confirmed_answers AS (
     DELETE FROM confirmed_answer WHERE confirmed_answer.workspace_id = $1
 ),
