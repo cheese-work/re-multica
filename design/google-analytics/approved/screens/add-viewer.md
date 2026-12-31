@@ -1,7 +1,5 @@
 # Add Viewer
 
-Source screen doc
-
 ## Purpose
 
 A GA4 administrator adds the service account as Viewer, checks access and stops at Not placed yet.

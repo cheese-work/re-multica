@@ -1,7 +1,5 @@
 # Disconnect
 
-Source screen doc
-
 ## Purpose
 
 Stop Multica reads immediately and show how to remove the remaining viewer grant.

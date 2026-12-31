@@ -1,7 +1,5 @@
 # Numbers report
 
-Source screen doc
-
 ## Purpose
 
 A person in Numbers reads the aggregate for a placed GA4 property. Numbers is private and starts with only the workspace owner.

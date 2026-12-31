@@ -22,6 +22,8 @@ test("checks committed text and paths against the selected base", (t) => {
   const home = ["", "home", "sample-user", "workspace"].join("/");
   const sharedIP = [100, 127, 32, 10].join(".");
 
+  const tailnetIPv6 = ["fd7a", "115c", "a1e0", "", "10"].join(":");
+
   git("init", "-q");
   mkdirSync(join(cwd, "docs"));
   writeFileSync(join(cwd, "docs", "old.md"), `Existing sample ${tailnet}\n`);
@@ -33,7 +35,7 @@ test("checks committed text and paths against the selected base", (t) => {
   assert.equal(check(base, clean).status, 0, check(base, clean).stderr);
 
   writeFileSync(join(cwd, "docs", "old.md"), `Existing sample ${tailnet}\nExisting sample ${tailnet}\n`);
-  writeFileSync(join(cwd, "docs", "new\nfixture.json"), `["${home}", "${sharedIP}"]\n`);
+  writeFileSync(join(cwd, "docs", "new\nfixture.json"), `["${home}", "${sharedIP}", "${tailnetIPv6}"]\n`);
   writeFileSync(join(cwd, "docs", `${tailnet}.md`), "safe content\n");
   git("mv", "docs/safe.md", `docs/renamed-${sharedIP}.md`);
   const bad = commit();
@@ -42,8 +44,9 @@ test("checks committed text and paths against the selected base", (t) => {
   assert.match(result.stderr, /docs\/old\.md.*:2: tailnet host/);
   assert.match(result.stderr, /local home path/);
   assert.match(result.stderr, /shared IPv4 address/);
+  assert.match(result.stderr, /tailnet IPv6 address/);
   assert.equal(result.stderr.match(/filename/g)?.length, 2);
-  for (const value of [tailnet, home, sharedIP]) assert.ok(!result.stderr.includes(value));
+  for (const value of [tailnet, home, sharedIP, tailnetIPv6]) assert.ok(!result.stderr.includes(value));
 
   writeFileSync(join(cwd, "docs", "old.md"), "Legacy example removed\n");
   git("rm", "docs/new\nfixture.json", `docs/${tailnet}.md`, `docs/renamed-${sharedIP}.md`);

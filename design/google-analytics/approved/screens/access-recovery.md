@@ -1,7 +1,5 @@
 # Access recovery
 
-Source screen doc
-
 ## Purpose
 
 Recover from missing scope, lost internet, server failure or an empty GA4 result.

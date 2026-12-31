@@ -4,7 +4,7 @@ const rules = [
   ["tailnet host", "([a-z0-9_-]+[.])+ts[.]net([^a-z0-9_-]|$)"],
   ["local home path", "(^|/)(home|Users)/[a-z0-9_][a-z0-9_.-]*(/|$)"],
   ["shared IPv4 address", "(^|[^0-9.])100[.](6[4-9]|[789][0-9]|1[01][0-9]|12[0-7])[.](25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.](25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])([^0-9.]|[.]([^0-9]|$)|$)"],
-  ["tailnet IPv6 address", "(^|[^a-f0-9:])fd7a:115c:a1e0:"],
+  ["tailnet IPv6 address", "(^|[^a-f0-9:])fd7a[:]115c[:]a1e0:"],
 ].map(([label, pattern]) => ({ label, pattern, regex: new RegExp(pattern, "i") }));
 
 function git(args, operation, allowNoMatches = false) {

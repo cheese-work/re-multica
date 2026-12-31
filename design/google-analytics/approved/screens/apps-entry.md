@@ -1,7 +1,5 @@
 # Apps entry
 
-Source screen doc
-
 ## Purpose
 
 Find the workspace’s GA4 connection, or learn who can connect it.

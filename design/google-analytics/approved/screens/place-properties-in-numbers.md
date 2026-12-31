@@ -1,7 +1,5 @@
 # Place properties in Numbers
 
-Source screen doc
-
 ## Purpose
 
 A Numbers room manager with connector rights places verified properties in the private room and links each to an app.

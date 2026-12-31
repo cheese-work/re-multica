@@ -1,7 +1,5 @@
 # Member access
 
-Source screen doc
-
 ## Purpose
 
 Let the workspace owner grant and remove the exact team app right for one member.
