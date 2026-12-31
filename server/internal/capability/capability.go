@@ -185,7 +185,7 @@ var definitions = map[Capability]definition{
 	AgentManageAny:        {"OA", true},
 	AgentInstructionsRead: {"OAM", true},
 	AgentSecretsReadOwn:   {"OAM", true},
-	AgentSecretsReadAny:   {"OA", true},
+	AgentSecretsReadAny:   {"O", true},
 	SkillRead:             {"OAM", true},
 	SkillManageAny:        {"OA", true},
 	SquadCreate:           {"OA", false},

@@ -136,26 +136,23 @@ func retireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userI
 	return out, nil
 }
 
-// MemberAssetHeir picks who inherits a departing member's product agents: the
-// member who removed them, or, when they left on their own (or the actor is
-// gone), the longest-standing other owner. Returns an invalid UUID when no
-// such member exists.
+// MemberAssetHeir prefers the acting workspace owner, then the longest-standing
+// remaining owner. Return an invalid UUID if no other owner exists.
 func MemberAssetHeir(ctx context.Context, qtx *db.Queries, workspaceID, departing, actor pgtype.UUID) (pgtype.UUID, error) {
 	members, err := qtx.ListMembers(ctx, workspaceID)
 	if err != nil {
 		return pgtype.UUID{}, fmt.Errorf("list members: %w", err)
 	}
-	if actor.Valid && actor != departing {
-		for _, m := range members {
-			if m.UserID == actor && (m.Role == "owner" || m.Role == "admin") {
+	var heir pgtype.UUID
+	for _, m := range members {
+		if m.Role == "owner" && m.UserID != departing {
+			if m.UserID == actor {
 				return actor, nil
+			}
+			if !heir.Valid {
+				heir = m.UserID
 			}
 		}
 	}
-	for _, m := range members {
-		if m.Role == "owner" && m.UserID != departing {
-			return m.UserID, nil
-		}
-	}
-	return pgtype.UUID{}, nil
+	return heir, nil
 }
