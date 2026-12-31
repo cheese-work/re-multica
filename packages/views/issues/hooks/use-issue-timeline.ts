@@ -72,6 +72,7 @@ function applyCommentSnapshot(
   qc: QueryClient,
   issueId: string,
   comment: Comment,
+  mode: "snapshot" | "reopen" = "snapshot",
 ) {
   let missingRevision = false;
   qc.setQueryData<TLCache>(issueKeys.timeline(issueId), (old) =>
@@ -83,7 +84,9 @@ function applyCommentSnapshot(
       }
       return acceptsCommentRevision(entry, comment)
         ? {
-            ...commentToTimelineEntry(comment),
+            ...commentToTimelineEntry(
+              mode === "reopen" ? { ...entry, ...comment } : comment,
+            ),
             actor_name: entry.actor_name,
             actor_avatar_url: entry.actor_avatar_url,
           }
@@ -208,12 +211,8 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
     ),
   );
 
-  // Granular handlers for comment:resolved / comment:unresolved. The payload
-  // carries the full Comment with the new resolved_at/resolved_by_* fields,
-  // which `commentToTimelineEntry` already preserves, so the existing
-  // entry can simply be replaced in place. Without these handlers the only
-  // path that updated the cache was `useRealtimeSync`'s global invalidate,
-  // which forces a full timeline refetch and busts every CommentCard memo.
+  // Automatic reopens omit attachments, reactions, question data and actions.
+  // Merge before conversion so its defaults cannot erase cached details.
   useWSEvent(
     "comment:resolved",
     useCallback(
@@ -232,7 +231,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentUnresolvedPayload;
         if (comment.issue_id !== issueId) return;
-        applyCommentSnapshot(qc, issueId, comment);
+        applyCommentSnapshot(qc, issueId, comment, "reopen");
       },
       [qc, issueId],
     ),

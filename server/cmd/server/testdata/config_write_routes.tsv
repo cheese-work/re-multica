@@ -188,6 +188,7 @@ http	POST	/api/cloud-subscriptions/seats/purchase-preview	non-config	PreviewClou
 http	POST	/api/cloud-subscriptions/seats/purchases	gated	PurchaseCloudWorkspaceSubscriptionSeats
 http	POST	/api/cloud-subscriptions/seats/reconcile	gated	ReconcileCloudWorkspaceSubscriptionSeats
 http	POST	/api/cloud-subscriptions/trial	gated	StartCloudWorkspaceSubscriptionTrial
+http	POST	/api/comments/{commentId}/code-block-verifications	non-config	RequestCodeBlockVerification
 http	POST	/api/comments/{commentId}/pin	non-config	PinComment
 http	POST	/api/comments/{commentId}/question-answer	non-config	AnswerCommentQuestion
 http	POST	/api/comments/{commentId}/question-dismiss	non-config	DismissCommentQuestion
@@ -353,6 +354,7 @@ http	POST	/api/project-folders/	gated	Create
 http	POST	/api/project-folders/file	gated	File
 http	POST	/api/project-folders/{id}/move	gated	Move
 http	POST	/api/projects/	gated	CreateProject
+http	POST	/api/projects/from-repo	gated	CreateProjectFromRepo
 http	POST	/api/projects/{id}/archive	gated	ArchiveProject
 http	POST	/api/projects/{id}/chat/compact	non-config	CompactProjectChat
 http	POST	/api/projects/{id}/checkin/run	non-config	ProjectCheckin
@@ -422,6 +424,7 @@ http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer
 http	POST	/api/workspaces/{id}/members	gated	CreateInvitation
 http	POST	/api/workspaces/{id}/model-connection/test	gated	TestModelConnection
+http	POST	/api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}/send	non-config	ReviewOutbound
 http	POST	/api/workspaces/{id}/plugins	gated	InstallPlugin
 http	POST	/api/workspaces/{id}/plugins/packages	gated	PublishPluginPackage
 http	POST	/api/workspaces/{id}/plugins/packages/local	gated	PublishLocalPluginPackage

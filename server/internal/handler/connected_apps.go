@@ -38,6 +38,8 @@ type AppConnectionResponse struct {
 	LastUsedAt     *string                `json:"last_used_at"`
 	ActionsBlocked bool                   `json:"actions_blocked"`
 	Metadata       *AppConnectionMetadata `json:"metadata,omitempty"`
+
+	LastSuccessfulReadAt *string `json:"last_successful_read_at,omitempty"`
 }
 
 // AgentAppResponse is one app attached to an agent.
@@ -84,6 +86,7 @@ type AppCatalogEntry struct {
 	Curated          bool   `json:"curated"`
 	ProjectLinkable  bool   `json:"project_linkable,omitempty"`
 	TeamOnly         bool   `json:"team_only,omitempty"`
+	ServerConfigured bool   `json:"server_configured,omitempty"`
 	RecommendedScope string `json:"recommended_scope,omitempty"`
 	// ConnectMethod is "oauth" or "key" (the member enters an API key or
 	// token); empty for apps that are not Composio toolkits.
@@ -414,6 +417,7 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 		entry.TeamOnly = app.TeamOnly()
 		entry.ProjectLinkable = app.CanLinkProject()
+		entry.ServerConfigured = app.ServerConfigured()
 		if entry.TeamOnly {
 			entry.RecommendedScope = connectedapps.ScopeTeam
 		}

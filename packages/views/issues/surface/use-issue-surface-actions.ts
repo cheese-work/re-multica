@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
+import { CancelledError } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { UpdateIssueRequest } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -104,7 +105,7 @@ export function useIssueSurfaceActions({
           { id: issueId, ...updates },
           {
             onSuccess: (issue) => options?.onSuccess?.(issue),
-            onError: (err) => options?.onError?.(err),
+            onError: (err) => { if (!(err instanceof CancelledError)) options?.onError?.(err); },
             onSettled: () => options?.onSettled?.(),
           },
         )
@@ -122,6 +123,7 @@ export function useIssueSurfaceActions({
             }
           },
           (err: unknown) => {
+            if (err instanceof CancelledError) return;
             toast.error(
               errorCode(err) === "revision_conflict"
                 ? tIssues(($) => $.revision.conflict)
@@ -177,6 +179,7 @@ export function useIssueSurfaceActions({
             }
           },
           (err: unknown) => {
+            if (err instanceof CancelledError) return;
             toast.error(
               errorCode(err) === "revision_conflict"
                 ? tIssues(($) => $.revision.conflict)

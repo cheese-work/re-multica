@@ -6,6 +6,8 @@ import db "github.com/multica-ai/multica/server/pkg/db/generated"
 // run history. The timeline query only reads fields those paths consume.
 func timelineTask(r db.ListIssueTimelineTasksRow) db.AgentTaskQueue {
 	return db.AgentTaskQueue{
+		CapacitySpillFromRuntimeID: r.CapacitySpillFromRuntimeID,
+
 		ID:                   r.ID,
 		AgentID:              r.AgentID,
 		IssueID:              r.IssueID,

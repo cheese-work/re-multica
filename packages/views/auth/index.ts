@@ -9,6 +9,7 @@ export { CliAuthorizeCard } from "./cli-authorize-card";
 export type { CliAuthorizeCardProps } from "./cli-authorize-card";
 export { TwoFactorStep } from "./two-factor-step";
 export type { TwoFactorStepProps } from "./two-factor-step";
+export { CliEnrollment } from "./cli-enrollment";
 export { CliRemoteAuthorizePage } from "./cli-remote-authorize-page";
 export type { CliRemoteAuthorizePageProps } from "./cli-remote-authorize-page";
 export {

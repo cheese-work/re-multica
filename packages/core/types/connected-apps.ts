@@ -34,6 +34,7 @@ export interface AppConnection {
   connected_by?: string | null;
   connected_at: string;
   last_used_at: string | null;
+  last_successful_read_at?: string;
   /** Saved account rules still block one or more action classes. */
   actions_blocked?: boolean;
   /** Non-secret metadata for CLI apps such as Feishu / Lark. */
@@ -88,6 +89,7 @@ export interface PersonalAppImpact {
 }
 
 export interface AppCatalogEntry {
+  server_configured?: boolean;
   slug: string;
   name: string;
   logo?: string;

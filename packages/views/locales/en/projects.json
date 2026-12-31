@@ -1,4 +1,20 @@
 {
+  "one_app": {
+    "title": "One app",
+    "description": "See who can access {{name}}’s sources through Multica.",
+    "sources": "Sources",
+    "people": "People and agents",
+    "room": "App room",
+    "map": "Access map",
+    "clear": "Clear focus",
+    "last": "Last read unavailable",
+    "failed": "Couldn’t load access. Check your connection and try again.",
+    "person": "Person",
+    "agent": "Agent",
+    "access": "View access",
+    "reach": "View reach",
+    "agents": "Agents you can call"
+  },
   "lead_reply": "New reply from lead",
   "lead_failed": "Lead run failed",
   "wakeup": {
@@ -202,6 +218,16 @@
     }
   },
   "resources": {
+    "verify": "Verify checkout",
+    "checking": "Checking repository...",
+    "unknown": "Could not verify checkout. Try again.",
+    "pending": "Repository import is awaiting approval.",
+    "import_repo": "Ask a workspace admin to choose Add, Choose from GitHub, then Import this repository.",
+    "configure": "Ask the GitHub admin to configure the installed app and include this repository under Repository access.",
+    "verified": "GitHub read verified. Agent runtime not tested.",
+    "unchecked": "Checkout not verified.",
+    "admin": "Open settings",
+    "unfiled": "No folder. Find this project under Projects.",
     "section_header": "Resources",
     "add": "Add",
     "add_repo": "GitHub repository",

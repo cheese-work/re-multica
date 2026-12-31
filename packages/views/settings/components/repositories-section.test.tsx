@@ -1,3 +1,4 @@
+import modals from "../../locales/en/modals.json";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -100,6 +101,13 @@ vi.mock("../../navigation", () => ({
 
 import { RepositoriesSection, repositoryIdentity } from "./repositories-section";
 
+
+  it("offers a prefilled project on GitHub rows only", async () => {
+    workspaceRef.current.repos.push({ url: "https://git.example.com/labs/other" });
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+    expect(screen.getAllByRole("button", { name: /create project/i })).toHaveLength(1);
+  });
+
 const connection = {
   connecting: false,
   connect: mockConnectGitHub,
@@ -109,7 +117,7 @@ const connection = {
   reset: vi.fn(),
 };
 
-const TEST_RESOURCES = { en: { common: enCommon, settings: enSettings } };
+const TEST_RESOURCES = { en: { modals, common: enCommon, settings: enSettings } };
 
 function Wrapper({ children }: { children: ReactNode }) {
   return (
