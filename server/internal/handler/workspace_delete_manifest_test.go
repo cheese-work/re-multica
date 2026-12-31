@@ -75,6 +75,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"cli_login_code":                     workspaceDeleteKeep, // Account-scoped one-time login codes; account deletion removes them.
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
+	"comment_code_verification":          workspaceDelete, // DeleteWorkspaceComments.
 	"confirmed_answer":                   workspaceDelete,
 	"preview_proof":                      workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,

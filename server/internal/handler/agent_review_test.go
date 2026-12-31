@@ -825,3 +825,11 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderLimitCancelledRunAddsNoAuthor(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	dbfx.Task(t, f.authorID, testutil.Cols{"status": "cancelled", "started_at": nil, "completed_at": reviewCommitTime.Add(time.Minute), "issue_id": f.issueID, "runtime_id": f.reviewerRuntime})
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "success" {
+		t.Fatalf("unstarted author: %+v", out)
+	}
+}

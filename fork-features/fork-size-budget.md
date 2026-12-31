@@ -34,3 +34,17 @@ The prerequisite consumes zero lines. Set the marker to `closed` when
 steps 2–4 are complete. The fork-size workflow remains reporting-only.
 
 - **Last RC-1158 grant PR:** #655 (252 of 700 net production lines used)
+
+#### RC-1214 one-time grant
+
+Approval `01a2c5e6-6399-70f7-83d5-6dff15416604` covers only PR #529 into
+`cheese-work/re-multica:main` for comment, attachment and run reference chips.
+It allows up to 300 net production lines. This policy change uses zero lines.
+
+PR #529 adds one immutable `fork-features/size-exemptions/rc-1214-pr-529.json`
+with that `approval`, `pr` (529), `issue` (RC-1214), `netLines` and `repayment`.
+Measure production additions minus deletions from the PR merge base using
+the path filter in `scripts/check-fork-size.mjs`. Independent review verifies
+the scope, receipt and limit. Repay through upstream adoption or equivalent
+production deletions. Unused lines expire on merge. A revert does not renew
+the grant. The fork-size workflow remains reporting-only.
