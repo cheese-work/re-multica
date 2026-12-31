@@ -7113,7 +7113,13 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	if resolveRootErr != nil {
 		taskLog.Error("resolve stable task env root", "error", resolveRootErr)
 	}
+	finishedCheckoutEstimate := false
 	if resolvedEnvRoot != "" {
+		defer func() {
+			if finishedCheckoutEstimate {
+				d.logFinishedCheckoutEstimate(ctx, resolvedEnvRoot, task.Repos, taskLog)
+			}
+		}()
 		defer d.markActiveEnvRoot(resolvedEnvRoot)()
 	}
 	if task.PriorWorkDir != "" {
@@ -7322,6 +7328,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			}
 			if err := execenv.WriteGCMeta(result.EnvRoot, meta, taskLog); err != nil {
 				taskLog.Warn("write gc meta failed (non-fatal)", "error", err)
+			} else if assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID); err == nil && assignment == nil {
+				finishedCheckoutEstimate = result.Status == "completed" && !result.ProcessCleanupCheck &&
+					result.EnvRoot == resolvedEnvRoot && result.WorkDir == filepath.Join(resolvedEnvRoot, "workdir")
 			}
 			if meta.Kind == execenv.GCKindIssue && !meta.LocalDirectory {
 				d.environments.reportDeclared(ctx, task.ID, result.EnvRoot)

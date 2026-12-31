@@ -324,8 +324,12 @@ func (r taskWorkdirRepos) verifyForRemoval(ctx context.Context, taskDir string) 
 // never replaced by a nested result and needs no extra scan. budget is shared
 // by every nested search below the checkout being classified.
 func inspectRepoGitState(ctx context.Context, repoDir string, budget *int, removalRoot string) checkoutGitState {
+	return inspectRepoGitStateWithOrigins(ctx, repoDir, budget, removalRoot, nil)
+}
+
+func inspectRepoGitStateWithOrigins(ctx context.Context, repoDir string, budget *int, removalRoot string, origins map[string]struct{}) checkoutGitState {
 	var ignoredDirs []string
-	state := inspectOwnGitState(ctx, repoDir, &ignoredDirs, removalRoot)
+	state := inspectOwnGitState(ctx, repoDir, &ignoredDirs, removalRoot, origins)
 	if !state.isCleanAndPushed() {
 		return state
 	}
@@ -334,7 +338,7 @@ func inspectRepoGitState(ctx context.Context, repoDir string, budget *int, remov
 		return checkoutStateUnknown
 	}
 	for _, dir := range nested {
-		if nestedState := inspectRepoGitState(ctx, dir, budget, removalRoot); !nestedState.isCleanAndPushed() {
+		if nestedState := inspectRepoGitStateWithOrigins(ctx, dir, budget, removalRoot, origins); !nestedState.isCleanAndPushed() {
 			return nestedState
 		}
 	}
@@ -344,7 +348,7 @@ func inspectRepoGitState(ctx context.Context, repoDir string, budget *int, remov
 // inspectOwnGitState classifies repoDir without looking into nested
 // repositories, and appends the directories its status reports as ignored to
 // ignoredDirs.
-func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]string, removalRoot string) checkoutGitState {
+func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]string, removalRoot string, origins map[string]struct{}) checkoutGitState {
 	if ctx.Err() != nil {
 		return checkoutStateUnknown
 	}
@@ -382,7 +386,7 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 			continue
 		}
 		rel, ignored := strings.CutPrefix(record, "!! ")
-		if !ignored {
+		if !ignored || origins != nil {
 			return checkoutStateDirty
 		}
 		if strings.HasSuffix(rel, "/") {
@@ -413,7 +417,7 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	}
 
 	if removalRoot != "" {
-		if state := verifyCheckoutHistory(ctx, repo, headSHA, branch, isIsolated); state != checkoutStatePushedUnmerged {
+		if state := verifyCheckoutHistory(ctx, repo, headSHA, branch, isIsolated, origins); state != checkoutStatePushedUnmerged {
 			return state
 		}
 	} else if isIsolated {
@@ -518,7 +522,7 @@ func isolatedOtherBranchesPushState(ctx context.Context, repoDir, currentBranch 
 
 // verifyCheckoutHistory treats only currently advertised refs as remote
 // evidence. Local tracking refs can outlive a deletion or force push.
-func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch string, isolated bool) checkoutGitState {
+func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch string, isolated bool, origins map[string]struct{}) checkoutGitState {
 	dir := repo.WorkTree
 	runGit := func(args ...string) (string, error) {
 		return runGitGCReadOnlyCommandContext(ctx, dir, append([]string{"--no-replace-objects"}, args...)...)
@@ -572,6 +576,11 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 	url, err := repo.NetworkRemoteURL("origin")
 	if err != nil {
 		return checkoutStateUnknown
+	}
+	if origins != nil {
+		if _, allowed := origins[url]; !allowed {
+			return checkoutStateUnknown
+		}
 	}
 	scratch, err := os.MkdirTemp("", "multica-gc-origin-")
 	if err != nil {
