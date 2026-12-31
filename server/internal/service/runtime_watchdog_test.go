@@ -55,10 +55,17 @@ func TestRuntimeWatchdogDelayedReviewQueueLifecycle(t *testing.T) {
 	review := f.fx.Issue(t, "delayed review", testutil.Cols{"status": "agent_review", "status_changed_at": old})
 	task := f.queue("queued", testutil.Cols{
 		"issue_id": review, "created_at": old, "not_before": f.now.Add(time.Minute),
-		"context": `{"review_ci_delayed":true}`,
+		"context": `{"review_ci_delayed":true,"review_ci_unavailable":false}`,
 	})
 	admin := f.fx.User(t, "watchdog-admin", "watchdog-"+review+"@example.com")
 	f.fx.Member(t, f.fx.WorkspaceID, admin, "admin")
+	f.watchdog(0)
+	// A retry that is due, or has an old source failure, is still waiting for CI.
+	f.exec(`UPDATE agent_task_queue SET not_before=$2,
+		context=context || '{"claim_source_failures":3}'::jsonb WHERE id=$1`, task, f.now)
+	f.watchdog(0)
+	f.exec(`UPDATE agent_task_queue SET not_before=$2,
+		context=context || '{"review_ci_unavailable":true}'::jsonb WHERE id=$1`, task, f.now.Add(time.Minute))
 	f.watchdog(1)
 	f.queueNotice("stalled", "fallback-agent's queue is stalled")
 	f.now = f.now.Add(time.Minute)

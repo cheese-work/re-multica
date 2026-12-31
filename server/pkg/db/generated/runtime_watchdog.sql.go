@@ -20,6 +20,11 @@ WITH waiting AS (
     LEFT JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
     WHERE t.status IN ('queued','dispatched') AND t.started_at IS NULL
       AND t.created_at <= $2::timestamptz - interval '10 minutes'
+      -- A normal CI wait follows the 30-minute reviewCIWait in the claim path.
+      AND (i.status = 'agent_review'
+           AND t.context->'review_ci_delayed' = 'true'::jsonb
+           AND t.context->'review_ci_unavailable' = 'false'::jsonb
+           AND t.created_at > $2::timestamptz - interval '30 minutes') IS NOT TRUE
       -- Claim retries postpone the next attempt without resetting the wait.
       AND (t.not_before IS NULL OR t.not_before <= $2::timestamptz
            OR (i.status = 'agent_review' AND t.context->'review_ci_delayed' = 'true'::jsonb)
