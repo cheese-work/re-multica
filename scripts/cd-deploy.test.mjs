@@ -326,7 +326,7 @@ function history(largeHistory = false, appliedSQL = "create table y (id int); AL
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, readySeconds = 0, observeSeconds = 20, broken = [], exited = [], unready = [], pullErrors = [] } = {}) {
   const h = history(largeHistory, appliedSQL);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
@@ -359,7 +359,11 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
       // An exited container keeps its image digest, as podman reports it.
       return { status: 0, stdout: `${r.replace(/@.*/, ":sha-tag")}|${r.split("@")[1]}|${exited.includes(r.split("@")[1]) ? "exited" : "running"}\n` };
     }
-    if (args[0] === "pull" && unpullable.includes(args[1].split("@")[1])) return { status: 125, stdout: "", stderr: "unauthorized" };
+    if (args[0] === "pull" && args[1] === ref("web", "4") && pullErrors.length) {
+      const failure = pullErrors.shift();
+      if (failure instanceof Error) return { status: null, error: failure };
+      return { status: 125, stdout: "", stderr: failure };
+    }
     if (cmd === "/opt/e5/compose") {
       const y = readFileSync(args[1], "utf8");
       const want = { be: y.match(/backend:\n\s+image: (\S+)/)[1], fe: y.match(/frontend:\n\s+image: (\S+)/)[1] };
@@ -378,7 +382,7 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
   const logs = [];
-  const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: s => logs.push(s) };
+  const deps = { run, fetchImpl, sleep: async (ms) => host.onSleep(ms), log: s => logs.push(s) };
   const served = [];
   const rollbacks = [];
   const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, {
@@ -565,8 +569,43 @@ test("new migrations without a host backup command are refused before any pull",
   assert.equal(read().state, "clear");
 });
 
+test("cutover retries only the missing blob before arming E5", async () => {
+  const { h, host, go, read } = e5({ pullErrors: ["reading blob sha256:abc: fetching blob: blob unknown"] });
+  const pauses = [];
+  host.onSleep = (ms) => {
+    if (read().state === "clear" && read().sha === h.live) pauses.push(ms);
+  };
+  const backend = ref("backend", "3"), web = ref("web", "4");
+  assert.equal(await go({ sha: h.migrating, backend, web }), "deployed");
+  assert.deepEqual(pauses, [5000]);
+  assert.deepEqual(mutations(host).slice(0, 3), [backend, web, web].map(image => `/opt/e5/podman pull ${image}`));
+});
+
+test("the local 900 s pull timeout stops cutover immediately", async () => {
+  const timeout = Object.assign(new Error("spawnSync /opt/e5/podman ETIMEDOUT"), { code: "ETIMEDOUT" });
+  const { h, host, go, read } = e5({ pullErrors: [timeout] });
+  const before = read();
+  host.onSleep = () => assert.fail("local timeout must not retry");
+  const backend = ref("backend", "3"), web = ref("web", "4");
+  await assert.rejects(go({ sha: h.migrating, backend, web }), /pull failed: spawnSync .* ETIMEDOUT/);
+  assert.deepEqual(mutations(host), [backend, web].map(image => `/opt/e5/podman pull ${image}`));
+  assert.deepEqual(read(), before);
+});
+
+test("network retries stop after three pulls and leave the live deployment clear", async () => {
+  const { h, host, go, read } = e5({ pullErrors: ["connection reset by peer", "ETIMEDOUT", "unexpected EOF"] });
+  const pauses = [];
+  host.onSleep = (ms) => pauses.push(ms);
+  const before = read();
+  await assert.rejects(go({ sha: h.migrating, backend: ref("backend", "3"), web: ref("web", "4") }), /pull failed: unexpected EOF/);
+  assert.deepEqual(pauses, [5000, 10000]);
+  assert.deepEqual(read(), before);
+  assert.ok(mutations(host).every(c => c.includes(" pull ")));
+});
+
 test("an image that cannot be pulled leaves E5 and the baseline alone, so the next run can deploy", async () => {
-  const { h, host, go, read } = e5({ unpullable: [dg("4")] });
+  const { h, host, go, read } = e5({ pullErrors: ["unauthorized"] });
+  host.onSleep = () => assert.fail("authorization failure must not retry");
   await assert.rejects(go({ sha: h.migrating, backend: ref("backend", "3"), web: ref("web", "4") }), /pull failed: unauthorized/);
   assert.ok(!host.calls.some((c) => c.startsWith("/opt/e5/compose") || c === "/opt/e5/backup"));
   assert.deepEqual([read().state, read().sha], ["clear", h.live]);
@@ -1130,6 +1169,51 @@ test("scheduled deploy plans the CLI enrollment migrations only with a reviewed 
   const result = JSON.parse(e.logs.at(-1));
   assert.deepEqual(result.migrations, [table, index]);
   assert.equal(result.rollback, "by digest");
+});
+
+test("partial index in migration 990114 is additive", () => {
+  const path = "server/migrations/990114_runtime_capacity_spill_pending_index.up.sql";
+  assert.equal(mod.additiveSQL(readFileSync(repoFile(path), "utf8")), true);
+});
+
+test("partial indexes require simple predicates and non-unique keys", () => {
+  const index = "CREATE INDEX idx ON jobs(status) WHERE ";
+  for (const predicate of [
+    "NOT (ready OR value >= -2.5) AND status IN ('a', 'b''s')",
+    "a IS NULL OR (b IS NOT NULL AND c <> d)",
+    "x=1 AND y!=2 AND z<3 AND w<=4 AND t>0",
+    "status NOT IN ('done', 'failed')",
+  ]) assert.equal(mod.additiveSQL(index + predicate), true, predicate);
+  for (const predicate of [
+    "lower(status) = 'queued'", "x IN (f(y))", "x = now()", "x::text = 'a'",
+    "x IN (SELECT id FROM jobs)", "ready AND", "(ready", "x IN ()",
+    "x + 1 > 0", "x LIKE 'a'", "x = 1; DROP TABLE jobs", "CURRENT_DATE > created",
+    "status IS/**/NOTNULL", "x IN (1,)", "ready OR unknown_fn ()",
+  ]) assert.equal(mod.additiveSQL(index + predicate), false, predicate);
+  assert.equal(mod.additiveSQL("CREATE UNIQUE INDEX idx ON jobs(status) WHERE ready"), false);
+});
+
+test("PR migration check fails visibly for an unknown trigger and passes after review", () => {
+  const h = history();
+  const check = () => spawnSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain, "--strict"], { cwd: h.dir, encoding: "utf8" });
+  git(h.dir, "checkout", "-q", h.trigger);
+  const result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /::error::Scheduled deploy.*990600_trigger.up.sql/);
+  git(h.dir, "checkout", "-q", h.marked);
+  assert.equal(check().status, 0);
+  assert.match(result.stderr, /split out.*approval/i);
+});
+
+test("migration approval failure is isolated from required CI jobs", () => {
+  const ci = readFileSync(repoFile(".github/workflows/ci.yml"), "utf8");
+  const jobs = ci.split(/^  (?=[\w-]+:\s*$)/m);
+  const strict = jobs.filter(job => job.includes("cd-deploy.mjs migrations"));
+  assert.deepEqual(strict.map(job => job.split(":")[0]), ["migration-compatibility"]);
+  assert.match(strict[0], /^    if: github\.event_name == 'pull_request'$/m);
+  assert.match(strict[0], /fetch-depth: 2[\s\S]*node scripts\/cd-deploy\.mjs migrations HEAD\^1 --strict/);
+  // No direct or transitive dependency from changes, backend, frontend or their tests.
+  assert.equal(ci.match(/\bmigration-compatibility\b/g)?.length, 1);
 });
 
 test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {

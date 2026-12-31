@@ -44,6 +44,8 @@ type TimelineEntry struct {
 	UpdatedAt   *string `json:"updated_at,omitempty"`
 	Revision    int64   `json:"revision,omitempty"`
 	CommentType *string `json:"comment_type,omitempty"`
+
+	CodeBlockVerifications []codeBlockVerification `json:"code_block_verifications,omitempty"`
 	// Set only on comments produced by a quick action run. Unforgeable: there
 	// is no request field for it on the generic comment endpoint.
 	QuickActionID *string `json:"quick_action_id,omitempty"`
@@ -348,6 +350,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 	attachments := h.groupAttachments(r, ids)
 	supplements := h.listCommentSupplements(r.Context(), comments[0].WorkspaceID, ids)
 
+	verifications := h.commentCodeVerifications(r.Context(), comments)
 	out := make([]TimelineEntry, len(comments))
 	for i, c := range comments {
 		content := c.Content
@@ -361,6 +364,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			ActorID:                 uuidToString(c.AuthorID),
 			Content:                 &content,
 			CommentType:             &commentType,
+			CodeBlockVerifications:  verifications[c.ID],
 			QuickActionID:           uuidToPtr(c.QuickActionID),
 			Question:                jsonOrNil(c.Question),
 			QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
