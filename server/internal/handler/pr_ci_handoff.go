@@ -217,7 +217,8 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 // Share a receipt across snapshot callbacks and the timeout handoff, including across replicas.
 func recordCIReviewDelay(ctx context.Context, conn dbExecutor, pr db.GithubPullRequest) (bool, error) {
 	tag, err := conn.Exec(ctx, `INSERT INTO pr_ci_review_delay (pull_request_id, head_sha)
-		VALUES ($1, $2) ON CONFLICT (pull_request_id, head_sha) DO NOTHING`, pr.ID, pr.HeadSha)
+		SELECT id, $2 FROM github_pull_request WHERE id = $1 FOR KEY SHARE
+		ON CONFLICT (pull_request_id, head_sha) DO NOTHING`, pr.ID, pr.HeadSha)
 	return tag.RowsAffected() == 1, err
 }
 

@@ -81,6 +81,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		t.Fatal(err)
 	}
 	dbfx.Cleanup(t, "DELETE FROM github_pull_request WHERE id = $1", pr.ID)
+	dbfx.Cleanup(t, "DELETE FROM pr_ci_review_delay WHERE pull_request_id = $1", pr.ID)
 	dbfx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id = $1", pr.ID)
 	dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id = $1", pr.ID)
 	dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)", issue, pr.ID)
