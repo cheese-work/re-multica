@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CancelledError, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Issue, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
 import { renderWithI18n } from "../../test/i18n";
@@ -135,6 +135,7 @@ function renderBar(
 describe("CommentReplyActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    updateIssueMutateAsync.mockReset();
     isGuestMock = false;
     workflowOptionsMock = {
       options: [
@@ -178,6 +179,27 @@ describe("CommentReplyActions", () => {
     expect(screen.getByText("Already Done")).toBeTruthy();
     expect(screen.getByText("Priority is High")).toBeTruthy();
     expect(screen.getByText("Thread resolved")).toBeTruthy();
+  });
+
+  it("lets the user go back from marking a duplicate and retry without an error toast", async () => {
+    updateIssueMutateAsync.mockRejectedValueOnce(new CancelledError({ silent: true }))
+      .mockRejectedValueOnce(new Error("Network down"));
+    renderBar(
+      baseEntry({
+        reply_actions: [
+          { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
+        ],
+      }),
+      baseIssue(),
+    );
+
+    const button = screen.getByRole("button", { name: "Mark duplicate · MUL-842" });
+    fireEvent.click(button);
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Network down"));
   });
 
   it("executes mark_duplicate, assign, unassign, and set_priority", async () => {
