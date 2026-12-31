@@ -65,9 +65,10 @@ def sql(workspace_id, rows, periods):
                    f"AND (p.scope_type, p.at) IN ({selected}) "
                    "AND NOT EXISTS (SELECT 1 FROM scorecard_import s WHERE "
                    "s.metric = p.metric AND s.scope_type = p.scope_type AND s.at = p.at);")
-    out.append("INSERT INTO metric_point SELECT * FROM scorecard_import "
+    columns = "workspace_id, metric, scope_type, scope_id, at, value, source"
+    out.append(f"INSERT INTO metric_point ({columns}, updated_at) SELECT {columns}, now() FROM scorecard_import "
                "ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE "
-               "SET value = EXCLUDED.value, source = EXCLUDED.source "
+               "SET value = EXCLUDED.value, source = EXCLUDED.source, updated_at = now() "
                "WHERE (metric_point.value, metric_point.source) "
                "IS DISTINCT FROM (EXCLUDED.value, EXCLUDED.source);")
     out.append("COMMIT;")

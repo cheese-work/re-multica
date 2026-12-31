@@ -316,10 +316,12 @@ export const SKILL_CREATE_METHODS: { key: CreateSkillMethod; icon: typeof Plus }
 /** The "+" icon (or a custom trigger), opening the ways a skill can be added. */
 export function SkillCreateMenu({
   onCreate,
+  canImportHosted,
   trigger,
   align = "end",
 }: {
   onCreate: (method: CreateSkillMethod) => void;
+  canImportHosted: boolean;
   trigger?: ReactElement;
   align?: "start" | "end";
 }) {
@@ -330,7 +332,7 @@ export function SkillCreateMenu({
         render={trigger ?? <CollectionCreateButton label={t(($) => $.page.new_skill)} />}
       />
       <DropdownMenuContent align={align} className="w-72">
-        {SKILL_CREATE_METHODS.map(({ key, icon: Icon }) => (
+        {SKILL_CREATE_METHODS.filter(({ key }) => key !== "url" || canImportHosted).map(({ key, icon: Icon }) => (
           <DropdownMenuItem
             key={key}
             onClick={() => onCreate(key)}

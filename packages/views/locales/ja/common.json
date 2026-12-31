@@ -179,5 +179,33 @@
     "disable_auto_open": "次回から自動で開かない",
     "try_again": "もう一度試す",
     "close": "閉じる"
+  },
+  "config_approval": {
+    "sparse_paths": "部分チェックアウトのパス",
+    "add_repo": "このワークスペースにリポジトリを追加",
+    "update_profile": "{{agent}}のプロフィールを更新",
+    "before": "変更前",
+    "after": "変更後",
+    "description": "説明",
+    "no_description": "説明なし",
+    "conversation_starters": "会話のきっかけ",
+    "no_starters": "会話のきっかけなし",
+    "show_prompt": "プロンプト全文を表示",
+    "unavailable": "この設定リクエストは利用できません。",
+    "verified": "適用・確認済み",
+    "declined": "却下済み",
+    "prompt": "パスキーの認証を完了してください。",
+    "applying": "承認済みの変更を適用中…",
+    "stale": "このリクエストは古くなりました。新しいリクエストを依頼してください。",
+    "failed": "変更を適用できませんでした。もう一度試すか、新しいリクエストを依頼してください。",
+    "setup": "パスキーに対応したブラウザーで次の設定を確認してください",
+    "settings": "プロフィール → 2 段階認証",
+    "expires": "有効期限 {{time}}",
+    "approve": "パスキーで承認",
+    "decline": "却下",
+    "agent": "エージェント",
+    "request_again": "新しいリクエストをコピー",
+    "request_copied": "リクエストをコピーしました。元の会話に貼り付けてください。",
+    "request_copy_failed": "コピーできませんでした。元の会話で新しいカードを依頼してください。"
   }
 }

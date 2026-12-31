@@ -39,41 +39,52 @@ func protectArtifactGitDependencies(ctx context.Context, root string, protected 
 		if err != nil {
 			return err
 		}
-		if entry.Name() != ".git" {
-			if !entry.IsDir() {
-				return nil
-			}
-			info, err := entry.Info()
-			if err == nil && info.Mode()&linkedDirModes != 0 {
-				return filepath.SkipDir
-			}
+		var checkout, realCheckout, commonDir string
+		if entry.Name() == ".git" {
+			checkout = filepath.Dir(path)
+			repo, err := gitguard.Resolve(checkout)
 			if err != nil {
 				return err
 			}
-			if entry.Name() == "worktrees" {
-				// A bare mirror may register a worktree outside this cache.
-				gitDir := filepath.Dir(path)
-				if _, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err == nil {
-					return protect(root, gitDir, "")
-				} else if !os.IsNotExist(err) {
+			realCheckout, commonDir = repo.WorkTree, repo.CommonDir
+			for _, dir := range []string{repo.GitDir, commonDir} {
+				if err := protect(realRoot, dir, realCheckout); err != nil {
 					return err
 				}
 			}
+		} else if entry.IsDir() {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if info.Mode()&linkedDirModes != 0 {
+				return filepath.SkipDir
+			}
+			if !isBareRepo(path) {
+				// Preserve worktree registrations even when the bare
+				// repository's object storage is damaged or missing.
+				if entry.Name() == "worktrees" {
+					gitDir := filepath.Dir(path)
+					if _, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err == nil {
+						return protect(root, gitDir, "")
+					} else if !os.IsNotExist(err) {
+						return err
+					}
+				}
+				return nil
+			}
+			checkout = path
+			commonDir, err = filepath.EvalSymlinks(path)
+			if err != nil {
+				return err
+			}
+			realCheckout = commonDir
+		} else {
 			return nil
 		}
 
-		checkout := filepath.Dir(path)
-		repo, err := gitguard.Resolve(checkout)
-		if err != nil {
-			return err
-		}
-		for _, dir := range []string{repo.GitDir, repo.CommonDir} {
-			if err := protect(realRoot, dir, repo.WorkTree); err != nil {
-				return err
-			}
-		}
 		seen := make(map[string]struct{})
-		pending := []string{filepath.Join(repo.CommonDir, "objects")}
+		pending := []string{filepath.Join(commonDir, "objects")}
 		for len(pending) > 0 {
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
@@ -87,7 +98,7 @@ func protectArtifactGitDependencies(ctx context.Context, root string, protected 
 			if err != nil {
 				return err
 			}
-			if err := protect(realRoot, realDir, repo.WorkTree); err != nil {
+			if err := protect(realRoot, realDir, realCheckout); err != nil {
 				return err
 			}
 			if _, ok := seen[realDir]; ok {

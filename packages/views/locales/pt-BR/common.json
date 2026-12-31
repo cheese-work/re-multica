@@ -179,5 +179,33 @@
     "disable_auto_open": "Não abrir automaticamente",
     "try_again": "Tentar novamente",
     "close": "Fechar"
+  },
+  "config_approval": {
+    "sparse_paths": "Caminhos de download parcial",
+    "add_repo": "Adicionar um repositório a este espaço de trabalho",
+    "update_profile": "Atualizar o perfil de {{agent}}",
+    "before": "Antes",
+    "after": "Depois",
+    "description": "Descrição",
+    "no_description": "Sem descrição",
+    "conversation_starters": "Sugestões de conversa",
+    "no_starters": "Sem sugestões de conversa",
+    "show_prompt": "Mostrar o comando completo",
+    "unavailable": "Esta solicitação de configuração está indisponível.",
+    "verified": "Aplicado e verificado",
+    "declined": "Recusado",
+    "prompt": "Conclua a verificação com a chave de acesso.",
+    "applying": "Aplicando a alteração aprovada…",
+    "stale": "Esta solicitação está desatualizada. Peça uma nova.",
+    "failed": "Não foi possível aplicar a alteração. Tente novamente ou peça uma nova solicitação.",
+    "setup": "Em um navegador compatível com chaves de acesso, acesse",
+    "settings": "Perfil → Verificação em duas etapas",
+    "expires": "Expira em {{time}}",
+    "approve": "Aprovar com chave de acesso",
+    "decline": "Recusar",
+    "agent": "agente",
+    "request_again": "Copiar uma nova solicitação",
+    "request_copied": "Solicitação copiada. Cole na conversa original.",
+    "request_copy_failed": "Não foi possível copiar a solicitação. Peça um novo cartão na conversa original."
   }
 }

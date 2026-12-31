@@ -179,5 +179,33 @@
     "disable_auto_open": "Ne plus ouvrir automatiquement",
     "try_again": "Réessayer",
     "close": "Fermer"
+  },
+  "config_approval": {
+    "sparse_paths": "Chemins de téléchargement partiel",
+    "add_repo": "Ajouter un dépôt à cet espace de travail",
+    "update_profile": "Modifier le profil de {{agent}}",
+    "before": "Avant",
+    "after": "Après",
+    "description": "Description",
+    "no_description": "Aucune description",
+    "conversation_starters": "Amorces de conversation",
+    "no_starters": "Aucune amorce de conversation",
+    "show_prompt": "Afficher la consigne complète",
+    "unavailable": "Cette demande de configuration est indisponible.",
+    "verified": "Appliqué et vérifié",
+    "declined": "Refusé",
+    "prompt": "Validez la demande de clé d’accès.",
+    "applying": "Application de la modification approuvée…",
+    "stale": "Cette demande est obsolète. Demandez-en une nouvelle.",
+    "failed": "Impossible d’appliquer la modification. Réessayez ou demandez-en une nouvelle.",
+    "setup": "Dans un navigateur compatible avec les clés d’accès, consultez",
+    "settings": "Profil → Vérification en deux étapes",
+    "expires": "Expire le {{time}}",
+    "approve": "Approuver avec une clé d’accès",
+    "decline": "Refuser",
+    "agent": "l’agent",
+    "request_again": "Copier une nouvelle demande",
+    "request_copied": "Demande copiée. Collez-la dans la conversation d’origine.",
+    "request_copy_failed": "Impossible de copier la demande. Demandez une nouvelle carte dans la conversation d’origine."
   }
 }

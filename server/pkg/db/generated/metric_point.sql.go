@@ -12,7 +12,7 @@ import (
 )
 
 const clearMetricPoints = `-- name: ClearMetricPoints :exec
-UPDATE metric_point SET value = NULL
+UPDATE metric_point SET value = NULL, updated_at = now()
 WHERE workspace_id = $1 AND source = $2 AND at = $3
 `
 
@@ -89,10 +89,10 @@ func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsPara
 }
 
 const upsertMetricPoint = `-- name: UpsertMetricPoint :exec
-INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now())
 ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE
-SET value = EXCLUDED.value, source = EXCLUDED.source
+SET value = EXCLUDED.value, source = EXCLUDED.source, updated_at = now()
 `
 
 type UpsertMetricPointParams struct {

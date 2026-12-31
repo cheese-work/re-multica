@@ -2912,6 +2912,7 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  provider_wait_reason: z.string().optional().catch(undefined),
   capacity_spill_from_runtime_id: z.string().optional(),
   capacity_spill_reason: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
@@ -6544,6 +6545,8 @@ export const WorkspaceListItemSchema = z.object({
     bulk_export: z.boolean().optional().catch(undefined),
     connect_app: z.boolean().optional().catch(undefined),
     create_token: z.boolean().optional().catch(undefined),
+    import_hosted_skill: z.boolean().optional().catch(undefined),
+    approve_config: z.boolean().optional().catch(undefined),
   }).optional().catch(undefined),
 }).loose();
 

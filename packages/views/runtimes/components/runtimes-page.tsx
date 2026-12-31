@@ -1,5 +1,7 @@
 "use client";
 
+import { claimWorkload } from "./claim-status";
+import { MachineClaimWarnings } from "./claim-warnings";
 import {
   useEffect,
   useMemo,
@@ -36,6 +38,7 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
+import { HostReadings, useHostMetrics } from "./host-metrics";
 import { DaemonWarnings, SandboxReadings, useDaemonLabel } from "./sandbox-reading";
 import { daemonSlotsRefetchInterval, runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
@@ -226,6 +229,7 @@ export function RuntimesPage({
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: snapshot = [] } = useQuery(agentTaskSnapshotOptions(wsId));
+  const claimLoad = useMemo(() => claimWorkload(snapshot), [snapshot]);
   // The Mika entrypoint is per member, not per workspace: the agent alone does
   // not say whether *this* member's conversation was ever opened and kicked
   // off. See memberNeedsMikaSetup.
@@ -285,6 +289,7 @@ export function RuntimesPage({
 
   const isDesktop = hasLocalMachine === true;
   const isWeb = !isDesktop && !isDesktopShell();
+  const hostPoints = useHostMetrics(wsId, isWeb);
   const qoder = qoderConnection ?? null;
   const qoderHref = paths.runtimeDetail(QODER_RUNTIME_LOCATOR);
   // Qoder's runtime registers like a machine, but it is listed once, as a
@@ -376,9 +381,12 @@ export function RuntimesPage({
         cell: (row) => (
           <RuntimeNameCell
             row={row}
+            claimLoad={claimLoad}
             isWeb={isWeb}
             currentUserId={currentUserId ?? null}
             members={members}
+            hostPoints={hostPoints}
+            now={now}
             onToggle={() => setExpanded((current) => current === row.id ? null : row.id)}
             onConnectQoder={() => setQoderDialogOpen(true)}
           />
@@ -456,7 +464,7 @@ export function RuntimesPage({
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
     ],
-    [t, currentUserId, members, bootstrapping, showSlots, isWeb],
+    [t, currentUserId, members, bootstrapping, showSlots, isWeb, hostPoints, now, claimLoad],
   );
 
   const machineRow = (machine: RuntimeMachine): Extract<RuntimeRow, { kind: "machine" }> => ({
@@ -808,21 +816,28 @@ function SlotsSummary({ daemons }: { daemons: RuntimeMachine[] }) {
 
 function RuntimeNameCell({
   row,
+  claimLoad,
   isWeb,
   currentUserId,
   members,
+  hostPoints,
+  now,
   onConnectQoder,
   onToggle,
 }: {
   row: RuntimeRow;
+  claimLoad: ReturnType<typeof claimWorkload>;
   isWeb: boolean;
   currentUserId: string | null;
   members: MemberWithUser[];
+  hostPoints?: ReturnType<typeof useHostMetrics>;
+  now: number;
   onConnectQoder: () => void;
   onToggle: () => void;
 }) {
   const { t } = useT("runtimes");
   const daemonLabel = useDaemonLabel();
+  const paths = useWorkspacePaths();
   switch (row.kind) {
     case "machine": {
       const { machine } = row;
@@ -866,7 +881,14 @@ function RuntimeNameCell({
           )}>
             <SandboxReadings scope="machine" compact explainUnknown={isWeb}
               entries={machine.runtimes.map((runtime) => ({ runtime }))} />
+            {hostPoints && !row.daemon && machine.mode === "local" && (
+              <>
+                <HostReadings sample={hostPoints.find((point) => point.machine === machine.id)} online={machine.onlineCount > 0} now={now} />
+                {row.daemons && <AppLink href={paths.runtimeDetail(daemonLocator(machine))} className="text-caption underline">{t(($) => $.host.history)}</AppLink>}
+              </>
+            )}
           </div>
+          {!row.expanded && <MachineClaimWarnings machine={machine} workload={claimLoad} />}
           {isWeb && (
             <span className="flex flex-wrap gap-x-2 gap-y-1 text-caption text-muted-foreground @2xl:hidden">
               <span className="flex w-full flex-wrap items-center gap-1">{t(($) => $.page.columns.clis)}

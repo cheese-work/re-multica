@@ -85,6 +85,14 @@ count); note why docs were skipped in the PR description instead. When a PR
 flips a flag to default-on or removes it for general availability, add the docs
 across all locales in the same PR.
 
+### CI on draft pull requests
+
+Draft pushes run affected-package checks. Add the `codex-review` label to
+request full CI while the PR is still a draft, or mark it ready for review.
+Subsequent pushes to review-requested or ready PRs run the full selection
+for the new revision. Before merging, check the current revision's
+`backend` and `frontend` results.
+
 ### Crediting Co-Authors
 
 When replacing a community PR with a different implementation, or building on a

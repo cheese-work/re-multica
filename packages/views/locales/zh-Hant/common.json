@@ -179,5 +179,33 @@
     "disable_auto_open": "不再自動開啟",
     "try_again": "再試一次",
     "close": "關閉"
+  },
+  "config_approval": {
+    "sparse_paths": "稀疏簽出路徑",
+    "add_repo": "將儲存庫新增至此工作區",
+    "update_profile": "更新 {{agent}} 的個人資料",
+    "before": "變更前",
+    "after": "變更後",
+    "description": "描述",
+    "no_description": "目前沒有描述",
+    "conversation_starters": "對話開場白",
+    "no_starters": "目前沒有對話開場白",
+    "show_prompt": "顯示完整提示詞",
+    "unavailable": "無法開啟此設定請求。",
+    "verified": "已套用並驗證",
+    "declined": "已拒絕",
+    "prompt": "請完成通行金鑰驗證。",
+    "applying": "正在套用已核准的變更…",
+    "stale": "此請求已過時，請要求重新送出。",
+    "failed": "無法套用變更，請重試或要求重新送出。",
+    "setup": "請在支援通行金鑰的瀏覽器中檢查",
+    "settings": "個人資料 → 兩步驟驗證",
+    "expires": "有效期限至 {{time}}",
+    "approve": "使用通行金鑰核准",
+    "decline": "拒絕",
+    "agent": "代理程式",
+    "request_again": "複製新請求",
+    "request_copied": "已複製請求。請貼到原對話中。",
+    "request_copy_failed": "無法複製請求。請在原對話中索取新卡片。"
   }
 }

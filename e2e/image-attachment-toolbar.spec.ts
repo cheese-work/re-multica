@@ -48,6 +48,7 @@ test.describe("image attachment toolbar", () => {
 
     await image.hover({ position: { x: 24, y: 220 } });
     const view = image.locator("..").getByRole("button", { name: "View image" });
+    await expect(image.locator("..").locator(".image-toolbar")).toHaveCSS("backdrop-filter", "blur(8px)");
     await expect(view).toBeInViewport({ ratio: 1 });
     await view.click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -70,6 +71,7 @@ test.describe("image attachment toolbar", () => {
 
     const toolbar = thumbnail.locator("..").locator(".image-toolbar");
     await expect(toolbar).toHaveCSS("opacity", "0");
+    await expect(toolbar).toHaveCSS("backdrop-filter", "none");
     await expect.poll(() => tableWrapper.evaluate((wrapper) => wrapper.scrollWidth - wrapper.clientWidth)).toBe(0);
   });
 });

@@ -6,7 +6,7 @@
 -- the planner from flattening the subquery into a join over every blocker and
 -- sub-issue in the workspace; DISTINCT keeps ANY's handling of a repeated id.
 -- A single issue reads through ListIssueBlockersForIssue instead.
-SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,i.assignee_type,i.assignee_id,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM (SELECT DISTINCT unnest(sqlc.arg('issue_ids')::uuid[])) AS t(issue_id)
 CROSS JOIN LATERAL (
@@ -23,7 +23,7 @@ ORDER BY b.issue_id,b.via,i.number;
 -- never reuses a generic plan for one id, because that plan prices the array at
 -- ten ids, and planning the view on every call costs more than running it.
 -- With a scalar id, the generic plan looks the issue up by key.
-SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,i.assignee_type,i.assignee_id,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
@@ -32,7 +32,7 @@ ORDER BY b.via,i.number;
 
 -- name: ListIssueDependents :many
 -- The reverse of ListIssueBlockers: the issues that wait on one issue.
-SELECT i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+SELECT i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,i.assignee_type,i.assignee_id,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id

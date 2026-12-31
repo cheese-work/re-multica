@@ -179,5 +179,33 @@
     "disable_auto_open": "Don't open automatically",
     "try_again": "Try again",
     "close": "Close"
+  },
+  "config_approval": {
+    "sparse_paths": "Sparse paths",
+    "add_repo": "Add a repository to this workspace",
+    "update_profile": "Update {{agent}}’s profile",
+    "before": "Before",
+    "after": "After",
+    "description": "Description",
+    "no_description": "No description",
+    "conversation_starters": "Conversation starters",
+    "no_starters": "No conversation starters",
+    "show_prompt": "Show full prompt",
+    "unavailable": "This configuration request is unavailable.",
+    "verified": "Applied and verified",
+    "declined": "Declined",
+    "prompt": "Complete the passkey prompt.",
+    "applying": "Applying the approved change...",
+    "stale": "This request is out of date. Ask for a new request.",
+    "failed": "The change could not be completed. Try again or ask for a new request.",
+    "setup": "In a browser that supports passkeys, check",
+    "settings": "Profile → Two-step verification",
+    "expires": "Expires {{time}}",
+    "approve": "Approve with passkey",
+    "decline": "Decline",
+    "agent": "the agent",
+    "request_again": "Copy a new request",
+    "request_copied": "Request copied. Paste it into the original conversation.",
+    "request_copy_failed": "Could not copy the request. Ask for a new card in the original conversation."
   }
 }

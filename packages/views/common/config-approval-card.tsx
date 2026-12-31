@@ -1,0 +1,144 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api, ApiError, errorCode } from "@multica/core/api";
+import { useAuthStore } from "@multica/core/auth";
+import { useWorkspacePaths } from "@multica/core/paths";
+import { Button } from "@multica/ui/components/ui/button";
+import { KeyRound } from "@multica/ui/icons";
+import { copyText } from "@multica/ui/lib/clipboard";
+import { getPasskey, isPasskeyPromptDismissed, passkeysUsable } from "../auth/passkey";
+import { useT } from "../i18n";
+import { GitHubMark } from "../settings/components/github-mark";
+
+type Props = { workspaceId: string; proposalId: string };
+type Preview = Extract<Awaited<ReturnType<typeof api.configApproval>>, { operation: string }>;
+
+function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.profile.update.v1" }> }) {
+  const { t } = useT("common");
+  return <div className="mt-3 grid gap-3 @sm:grid-cols-2">
+    {(["before", "after"] as const).map((side) => (
+      <section key={side} className="min-w-0 rounded-md border p-3">
+        <h4 className="mb-2 font-semibold">{side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after)}</h4>
+        <div className="text-caption font-medium">{t(($) => $.config_approval.description)}</div>
+        <p className="mt-1 break-words whitespace-pre-wrap">{data.changes[side].description || t(($) => $.config_approval.no_description)}</p>
+        <div className="mt-3 text-caption font-medium">{t(($) => $.config_approval.conversation_starters)}</div>
+        {data.changes[side].conversation_starters.length ? <ol className="mt-1 list-decimal space-y-2 ps-5">
+          {data.changes[side].conversation_starters.map(({ label, prompt }, index) => (
+            <li key={index} className="break-words">
+              <span className="font-medium">{label}</span>
+              {prompt.length > 240 ? <details>
+                <summary className="cursor-pointer text-muted-foreground">{t(($) => $.config_approval.show_prompt)}</summary>
+                <p className="whitespace-pre-wrap">{prompt}</p>
+              </details> : <p className="whitespace-pre-wrap">{prompt}</p>}
+            </li>
+          ))}
+        </ol> : <p>{t(($) => $.config_approval.no_starters)}</p>}
+      </section>
+    ))}
+  </div>;
+}
+
+function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "workspace.repo.add.v1" }> }) {
+  const { t } = useT("common");
+  const [repo] = data.changes;
+  const match = repo.url.match(/^(?:https?:\/\/(?:www\.)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([a-z0-9-]+\/[\w.-]+?)\/?$/i);
+  const path = match?.[1]?.replace(/\.git$/i, "");
+  const github = path && !/\/(?:\.{0,2})$/.test(path) ? `https://github.com/${path}` : null;
+  return <div className="mt-3 space-y-2">
+    {github ? <a href={github} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 underline">
+      <GitHubMark className="size-4 shrink-0" /> <span className="min-w-0 break-all">{repo.url}</span>
+    </a> : <p className="break-all">{repo.url}</p>}
+    {repo.description && <p className="break-words whitespace-pre-wrap">{repo.description}</p>}
+    {!!repo.sparse_paths?.length && <ul className="list-disc break-all ps-5" aria-label={t(($) => $.config_approval.sparse_paths)}>
+      {repo.sparse_paths.map((path) => <li key={path}>{path}</li>)}
+    </ul>}
+  </div>;
+}
+
+const renderers = {
+  "agent.profile.update.v1": (data) => data.operation === "agent.profile.update.v1" && <ProfilePreview data={data} />,
+  "workspace.repo.add.v1": (data) => data.operation === "workspace.repo.add.v1" && <RepositoryPreview data={data} />,
+} satisfies Record<Preview["operation"], (data: Preview) => React.ReactNode>;
+
+export function ConfigApprovalCard(props: Props) {
+  const userId = useAuthStore((state) => state.user?.id);
+  if (!userId) return null;
+  return <Approval key={`${userId}:${props.workspaceId}:${props.proposalId}`} {...props} userId={userId} />;
+}
+
+function Approval({ workspaceId, proposalId, userId }: Props & { userId: string }) {
+  const { t } = useT("common");
+  const settingsPath = useWorkspacePaths().settings();
+  const args = [workspaceId, proposalId] as const;
+  const query = useQuery({ queryKey: ["configApproval", ...args, userId], queryFn: () => api.configApproval(...args), gcTime: 0, retry: false });
+  const busy = useRef(false);
+  const [step, setStep] = useState<"passkey" | "saving">();
+  const [failure, setFailure] = useState<"stale" | "failed" | "setup">();
+  const [result, setResult] = useState<Awaited<ReturnType<typeof api.configApprovalReceipt>>>();
+  const [copied, setCopied] = useState<boolean>();
+  const data = query.data;
+  async function decide(action: "apply" | "decline") {
+    if (busy.current || !data?.operation || !data.can_decide) return;
+    busy.current = true;
+    setFailure(undefined);
+    setStep(action === "apply" ? "passkey" : "saving");
+    let sentApply = false;
+    try {
+      if (action === "decline") {
+        setResult(await api.configApprovalDecision(...args, action));
+      } else if (!passkeysUsable()) {
+        setFailure("setup");
+      } else {
+        const { ceremony, options } = await api.beginConfigApproval(...args);
+        const credential = await getPasskey(options);
+        setStep("saving");
+        sentApply = true;
+        setResult(await api.configApprovalDecision(...args, action, { ceremony, credential }));
+      }
+    } catch (error) {
+      if (!sentApply && action === "apply" && isPasskeyPromptDismissed(error)) return;
+      const recovered = sentApply ? await api.configApprovalReceipt(...args).catch(() => undefined) : undefined;
+      if (recovered) setResult(recovered);
+      else if (["passkey_not_registered", "passkeys_not_available"].includes(errorCode(error) ?? "")) setFailure("setup");
+      else setFailure(error instanceof ApiError && error.status === 409 ? "stale" : "failed");
+    } finally {
+      busy.current = false;
+      setStep(undefined);
+      void query.refetch();
+    }
+  }
+
+  if (query.isError) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
+  if (!data?.operation) return null;
+  const status = result?.status ?? data.status;
+  const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
+  const pending = status === "pending" && !stale;
+  const time = result?.applied_at ?? data.applied_at;
+  return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
+    <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
+      ? t(($) => $.config_approval.add_repo)
+      : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
+    {pending && renderers[data.operation](data)}
+    <div className="mt-3" aria-live="polite">
+      {status === "applied" && <p className="font-medium">{t(($) => $.config_approval.verified)}{time && <> · <time dateTime={time}>{new Date(time).toLocaleString()}</time></>}</p>}
+      {status === "declined" && <p>{t(($) => $.config_approval.declined)}</p>}
+      {step === "passkey" && <p>{t(($) => $.config_approval.prompt)}</p>}
+      {step === "saving" && <p>{t(($) => $.config_approval.applying)}</p>}
+      {stale && <p>{t(($) => $.config_approval.stale)}</p>}
+      {failure === "failed" && <p>{t(($) => $.config_approval.failed)}</p>}
+      {failure === "setup" && <p>{t(($) => $.config_approval.setup)}{" "}
+        <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
+      {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString() })}</p>}
+    </div>
+    {(stale || failure === "failed") && <Button type="button" className="mt-3 min-h-11" variant="outline" onClick={async () => {
+      setCopied(await copyText(`Please file a fresh configuration approval for proposal ${proposalId}. Keep the proposed values inside the approval card.`));
+    }}>{t(($) => $.config_approval.request_again)}</Button>}
+    {copied !== undefined && <p role="status">{copied ? t(($) => $.config_approval.request_copied) : t(($) => $.config_approval.request_copy_failed)}</p>}
+    {pending && data.can_decide && <div className="mt-3 flex flex-wrap gap-2">
+      <Button type="button" className="min-h-11" disabled={!!step} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>
+      <Button type="button" className="min-h-11" variant="outline" disabled={!!step} onClick={() => void decide("decline")}>{t(($) => $.config_approval.decline)}</Button>
+    </div>}
+  </section>;
+}

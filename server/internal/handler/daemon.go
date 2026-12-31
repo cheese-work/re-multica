@@ -38,6 +38,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -1934,6 +1935,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 
 	if len(authorizedIDs) > 0 {
 		h.Metrics.RecordDaemonResources(runtimes[authorizedIDs[0]].DaemonID.String, req.Resources)
+		h.storeHostMetrics(ctx, authorizedIDs, req.Resources)
 	}
 
 	redisStart := time.Now()
@@ -2013,24 +2015,44 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	if !identity.AllowsWorkspace(workspaceID) {
 		return nil, fmt.Errorf("runtime not in connection workspace")
 	}
-	// Ownership is fixed for the connection's life; membership is not. Member
-	// removal invalidates the runtime on the hub right away, and this re-check
-	// bounds how long a missed invalidation keeps the runtime alive.
-	if now := time.Now(); !lease.MembershipVerifiedWithin(now, daemonWSMembershipRecheckInterval) {
-		member, err := h.daemonConnectionPrincipalIsMember(ctx, identity, workspaceID)
-		if err != nil {
-			return nil, err
+	now := time.Now()
+	member, err := h.verifyDaemonWSMembership(ctx, identity, lease, workspaceID, now)
+	if err != nil {
+		return nil, err
+	}
+	if !member {
+		if h.DaemonRuntimeGone != nil {
+			h.NotifyRuntimeGone(runtimeID)
+			return nil, nil
 		}
-		if !member {
-			if h.DaemonRuntimeGone != nil {
-				h.NotifyRuntimeGone(runtimeID)
-				return nil, nil
-			}
-			return runtimeGoneHeartbeatAck(runtimeID), nil
-		}
-		lease.MarkMembershipVerified(now)
+		return runtimeGoneHeartbeatAck(runtimeID), nil
 	}
 	h.Metrics.RecordDaemonResources(lease.DaemonID, req.Resources)
+	if len(req.Resources) > 0 {
+		runtimeIDs := []string{runtimeID}
+		for _, id := range identity.RuntimeIDs {
+			if id == runtimeID {
+				continue
+			}
+			peer := identity.RuntimeLeases[id]
+			if peer == nil || peer.DaemonID != lease.DaemonID {
+				continue
+			}
+			peerWorkspace := peer.Snapshot().WorkspaceID
+			if !identity.AllowsWorkspace(peerWorkspace) {
+				continue
+			}
+			allowed, err := h.verifyDaemonWSMembership(ctx, identity, peer, peerWorkspace, now)
+			if err != nil {
+				slog.WarnContext(ctx, "could not verify host sample workspace membership", "runtime_id", id, "error", err)
+				continue
+			}
+			if allowed {
+				runtimeIDs = append(runtimeIDs, id)
+			}
+		}
+		h.storeHostMetrics(ctx, runtimeIDs, req.Resources)
+	}
 	// One pipelined Redis round trip covers the liveness write and every
 	// pending-work probe. It runs only after the membership check above so a
 	// revoked principal's runtime is never refreshed.
@@ -2061,6 +2083,19 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 // daemonWSMembershipRecheckInterval is how often a WebSocket heartbeat
 // re-confirms that the connection's principal is still a workspace member.
 const daemonWSMembershipRecheckInterval = time.Minute
+
+// Membership can change after upgrade. Hub invalidation removes the runtime
+// immediately, and the recheck bounds the lifetime of a missed invalidation.
+func (h *Handler) verifyDaemonWSMembership(ctx context.Context, identity daemonws.ClientIdentity, lease *daemonws.RuntimeLease, workspaceID string, now time.Time) (bool, error) {
+	if lease.MembershipVerifiedWithin(now, daemonWSMembershipRecheckInterval) {
+		return true, nil
+	}
+	member, err := h.daemonConnectionPrincipalIsMember(ctx, identity, workspaceID)
+	if member && err == nil {
+		lease.MarkMembershipVerified(now)
+	}
+	return member, err
+}
 
 // daemonConnectionPrincipalIsMember reports whether the human a daemon
 // connection acts for is still a non-guest member of workspaceID: the user
@@ -3183,6 +3218,14 @@ func (h *Handler) finalizeClaimDelivery(
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
 		logUnresolvedRunRoom(ctx, *task)
+		if response != nil && task.IssueID.Valid {
+			if issue, issueErr := h.Queries.GetIssue(ctx, task.IssueID); issueErr == nil {
+				response.IssueDueDate, response.IssueDeadlineBasis, response.IssueDueDateLocked = h.claimIssueDeadline(ctx, issue, task.AgentID)
+				if response.IssueDueDate != "" {
+					h.armClaimIssueDeadline(ctx, issue, token.UserID)
+				}
+			}
+		}
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
@@ -4112,6 +4155,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		resp.WorkspaceID = uuidToString(issue.WorkspaceID)
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
+		}
+		if failure := h.checkReviewRuntime(r.Context(), issue, task); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
 		if failure := h.checkPRReviewClaim(r.Context(), issue, task, ""); failure != nil {
@@ -5374,6 +5420,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.ConfirmedAnswers = h.claimConfirmedAnswers(r.Context(), *task, parseUUID(resp.WorkspaceID), resp.TriggerCommentContent, resp.Repos)
 	}
 
+	// Standalone Qoder can load repository tokens locally without server minting.
+	standaloneQoder := runtime.Provider == qoderruntime.Provider && !isQoderManagedDaemonID(runtime.DaemonID.String)
 	// Workspace-level Context (workspace.context DB column) — the per-workspace
 	// system prompt that workspace owners set in Settings → General. Inject it
 	// into the brief regardless of task kind (issue / chat / autopilot /
@@ -5381,6 +5429,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// shared context. Empty string when the owner hasn't set one; the daemon
 	// skips rendering the heading in that case.
 	if ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(resp.WorkspaceID)); err == nil {
+		if standaloneQoder && githubReadGrantPolicy(ws.Settings).Enabled {
+			const message = "Standalone Qoder is unavailable when GitHub read grants are enabled"
+			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, message, taskfailure.ReasonRuntimeAccessDenied, "qoder_github_read_grant", http.StatusForbidden, message)
+		}
 		resp.WorkspaceSlug = ws.Slug
 		if issueNumber > 0 {
 			resp.IssueIdentifier = service.IssueIdentifier(ws.IssuePrefix, issueNumber)
@@ -5400,6 +5452,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentityCached()
 			}
 		}
+	} else if standaloneQoder {
+		return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "workspace", resp.WorkspaceID)
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),
@@ -5524,6 +5578,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 			resp.HandoffNote = service.EffectiveWakeupHandoffNote(rawHandoffNote, joined)
 		}
+	}
+
+	if readReviewRuntimeState(*task).Clean {
+		resp.HandoffNote = strings.TrimSpace(resp.HandoffNote + "\n\n" + reviewRuntimeCleanReason)
 	}
 
 	// Hydrate attribution only after every source/workspace/version gate has
@@ -6084,9 +6142,15 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	var review struct {
 		Head string `json:"review_ci_admitted"`
 	}
-	if !startTask.StartedAt.Valid && json.Unmarshal(startTask.Context, &review) == nil && review.Head != "" {
+	_ = json.Unmarshal(startTask.Context, &review)
+	if !startTask.StartedAt.Valid && startTask.IssueID.Valid &&
+		(review.Head != "" || startTask.TriggerCommentID.Valid || readReviewRuntimeState(startTask).Selected) {
 		issue, err := h.Queries.GetIssue(r.Context(), startTask.IssueID)
-		if err != nil || h.checkPRReviewClaim(r.Context(), issue, &startTask, review.Head) != nil {
+		if err != nil || h.checkReviewRuntime(r.Context(), issue, &startTask) != nil {
+			writeError(w, http.StatusConflict, "review is waiting for an eligible runtime")
+			return
+		}
+		if review.Head != "" && h.checkPRReviewClaim(r.Context(), issue, &startTask, review.Head) != nil {
 			writeError(w, http.StatusConflict, "pull request review is waiting for an eligible CI result")
 			return
 		}
@@ -6406,6 +6470,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
+	h.warnIfReviewPassUnrecorded(r.Context(), *task, req.Output)
 	h.recheckCIReview(r.Context(), task.IssueID, true)
 	// Reconcile deliberate inputs first: their follow-up is already a next step.
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).RecoverFinishedIssue(r.Context(), *task); err != nil {
