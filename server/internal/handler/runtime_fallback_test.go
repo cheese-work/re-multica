@@ -162,11 +162,11 @@ func TestAgentSecrets_CoverRuntimeOrder(t *testing.T) {
 func TestCapacitySpillClaimDelivery(t *testing.T) {
 	source := dbfx.Runtime(t, "source")
 	target := dbfx.Runtime(t, "target")
-	agent := dbfx.Agent(t, "spill-agent", source)
+	agent := dbfx.Agent(t, "spill-agent", source, testutil.Cols{"custom_args": `["--source"]`})
 	issue := dbfx.Issue(t, "spilled run")
 	dbfx.InsertNoID(t, "agent_runtime_pool_member", testutil.Cols{
 		"agent_id": agent, "runtime_id": target, "workspace_id": testWorkspaceID,
-		"position": 1, "authorized_by": testUserID, "model": "target-model",
+		"position": 1, "authorized_by": testUserID, "model": "target-model", "custom_args": `["--target"]`,
 	}, "agent_id = $1", agent)
 	task := dbfx.Task(t, agent, testutil.Cols{
 		"issue_id": issue, "runtime_id": target, "status": "queued",
@@ -179,6 +179,9 @@ func TestCapacitySpillClaimDelivery(t *testing.T) {
 	testutil.Call(t, testHandler.ClaimTaskByRuntime, withURLParam(req, "runtimeId", target)).Want(http.StatusOK).JSON(&envelope)
 	if envelope.Task == nil || envelope.Task.ID != task || envelope.Task.RuntimeID != target || envelope.Task.CapacitySpillFromRuntimeID != source || (envelope.Task.Agent == nil || envelope.Task.Agent.Model != "target-model") {
 		t.Fatalf("claim did not deliver the spilled run with its source: %+v", envelope.Task)
+	}
+	if args := envelope.Task.Agent.CustomArgs; len(args) != 1 || args[0] != "--target" {
+		t.Fatal("spilled claim did not use the target runtime's saved arguments")
 	}
 }
 
