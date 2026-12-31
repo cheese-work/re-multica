@@ -737,6 +737,7 @@ type DaemonHeartbeatRequestPayload struct {
 // and re-registers; without it the dead UUID would keep heartbeating until the
 // daemon process restarts.
 type DaemonHeartbeatAckPayload struct {
+	CheckoutProbe           *CheckoutProbe                          `json:"checkout_probe,omitempty"`
 	PendingRestart          *PendingRestart                         `json:"pending_restart,omitempty"`
 	RuntimeID               string                                  `json:"runtime_id"`
 	Status                  string                                  `json:"status"`

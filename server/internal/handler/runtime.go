@@ -66,6 +66,7 @@ type AgentRuntimeResponse struct {
 
 // DaemonSlots is a daemon's machine-wide task limit and current use.
 type DaemonSlots struct {
+	checkouts     *protocol.CheckoutReports
 	Reason        protocol.ClaimPause `json:"claims_paused_reason,omitempty"`
 	PausedSeconds int64               `json:"claims_paused_seconds,omitempty"`
 
@@ -92,7 +93,7 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 		at := snap.observedAt.Add(-time.Duration(elapsed) * time.Second).UTC()
 		since = &at
 	}
-	return &DaemonSlots{ClaimPauseReported: snap.Instance.ClaimPauseReported, PausedSince: since, Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
+	return &DaemonSlots{checkouts: snap.Instance.Checkouts, ClaimPauseReported: snap.Instance.ClaimPauseReported, PausedSince: since, Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
 }
 
 // ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
@@ -102,7 +103,7 @@ func (h *Handler) ObserveRuntimeCapacity(ctx context.Context) error {
 		if slots == nil || slots.PendingMax != 0 {
 			return service.RuntimeSlotReport{}
 		}
-		return service.RuntimeSlotReport{Active: slots.Active, Max: slots.Max, Reason: slots.Reason, PausedSeconds: slots.PausedSeconds}
+		return service.RuntimeSlotReport{Checkouts: slots.checkouts, Active: slots.Active, Max: slots.Max, Reason: slots.Reason, PausedSeconds: slots.PausedSeconds}
 	})
 }
 

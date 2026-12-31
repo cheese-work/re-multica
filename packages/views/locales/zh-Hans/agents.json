@@ -1213,6 +1213,7 @@
     "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "run_timeline": {
+    "checkout_unverified": "无法确认之前的更改已推送，运行仍在此设备上等待。",
     "spill_disk": "{{from}} 磁盘空间不足，运行已移至 {{to}}。",
     "spill_memory": "{{from}} 内存不足，运行已移至 {{to}}。",
     "capacity_spill": "{{from}} 已满，运行已移至 {{to}}。",

@@ -1260,6 +1260,7 @@
     "unrecorded_other": "{{count}} sans utilisation enregistrée"
   },
   "run_timeline": {
+    "checkout_unverified": "L’exécution reste sur cette machine faute de confirmation de l’envoi des modifications au dépôt distant.",
     "spill_disk": "{{from}} manquait d’espace disque. L’exécution a été transférée vers {{to}}.",
     "spill_memory": "{{from}} manquait de mémoire. L’exécution a été transférée vers {{to}}.",
     "capacity_spill": "{{from}} était saturé. L’exécution a été transférée vers {{to}}.",

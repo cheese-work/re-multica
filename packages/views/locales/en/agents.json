@@ -1260,6 +1260,7 @@
     "unrecorded_other": "{{count}} with no recorded use"
   },
   "run_timeline": {
+    "checkout_unverified": "Run stayed on this machine because the previous work could not be verified as pushed.",
     "spill_disk": "{{from}} was low on disk space. Run moved to {{to}}.",
     "spill_memory": "{{from}} was low on memory. Run moved to {{to}}.",
     "capacity_spill": "{{from}} was full. Run moved to {{to}}.",

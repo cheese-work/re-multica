@@ -1094,6 +1094,7 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(target.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(target.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1143,6 +1144,7 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(member.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(member.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }
