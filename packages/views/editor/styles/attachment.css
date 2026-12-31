@@ -377,7 +377,6 @@
   gap: 1px;
   padding: 0.25rem;
   background: color-mix(in srgb, black 75%, transparent);
-  backdrop-filter: blur(8px);
   border-radius: var(--radius);
   corner-shape: var(--surface-corner-shape, round);
   opacity: 0;
@@ -393,6 +392,8 @@
 }
 
 .image-toolbar:is([data-placement="top"], [data-placement="bottom"]) {
+  /* Hidden and pending toolbars must not create a backdrop layer per image. */
+  backdrop-filter: blur(8px);
   opacity: 1;
   pointer-events: auto;
   transition: opacity 0.15s;

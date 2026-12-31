@@ -23,8 +23,8 @@ test("tracks linked pull requests in the workspace at desktop and mobile widths"
     for (const pr of fixtures) {
       const issue = await api.createIssue(pr.title, { project_id: pr.project_id });
       await db.query(
-        "WITH pr AS (INSERT INTO github_pull_request (workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, pr_created_at, pr_updated_at, queue_state, dequeue_reason, head_sha, snapshot_head_sha, snapshot_fetched_at, checks_rollup_state, review_decision) " +
-          "VALUES ($1, 0, 'example', 'widget', $2, $3, $4, 'https://github.com/example/widget/pull/' || $2::int, now(), now(), $5, $6, 'head', 'head', now() - interval '1 hour', 'SUCCESS', 'APPROVED') RETURNING id) " +
+        "WITH pr AS (INSERT INTO github_pull_request (workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, author_login, html_url, pr_created_at, pr_updated_at, queue_state, dequeue_reason, head_sha, snapshot_head_sha, snapshot_fetched_at, checks_rollup_state, review_decision) " +
+          "VALUES ($1, 0, 'example', 'widget', $2, $3, $4, 'fixture-author', 'https://github.com/example/widget/pull/' || $2::int, now(), now(), $5, $6, 'head', 'head', now() - interval '1 hour', 'SUCCESS', 'APPROVED') RETURNING id) " +
           "INSERT INTO issue_pull_request (issue_id, pull_request_id) SELECT $7, id FROM pr",
         [workspace.id, pr.number, pr.title, pr.state, pr.queue, pr.reason, issue.id],
       );
@@ -41,6 +41,9 @@ test("tracks linked pull requests in the workspace at desktop and mobile widths"
     await expect(page.getByRole("list", { name: "Merged" })).toContainText("#76");
     await expect(page.getByRole("button", { name: /#75 Retired approach/ })).toHaveCount(0);
     await expect(page.getByText("Showing last known status.")).toBeVisible();
+    const avatar = page.getByRole("list", { name: "Needs attention" }).getByTitle("fixture-author");
+    await expect(avatar).toBeVisible();
+    expect(await avatar.evaluate((el) => getComputedStyle(el, "::after").mixBlendMode)).toBe("normal");
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath("pull-requests-1440.png") });
 
     await page.getByRole("combobox", { name: "Project" }).selectOption(cedar.id);
