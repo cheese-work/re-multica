@@ -9,6 +9,8 @@ import { RuntimeOfflineDemo } from "@/components/demos/runtime-offline-demo";
 
 Multica enregistre et coordonne le travail ; ce sont les ordinateurs connectés qui l'exécutent. Le **daemon** d'un ordinateur prend en charge les exécutions et invoque les outils de codage IA installés sur cette machine.
 
+La page des runtimes et la page de chaque machine indiquent pourquoi le daemon suspend les nouvelles tâches, le nombre d’exécutions en attente et la condition de reprise. L’heure de début est indiquée si elle est connue. Les anciens daemons peuvent afficher **Motif non signalé**.
+
 ## Daemon et runtime
 
 - Le **daemon** est le processus d'arrière-plan de Multica qui tourne sur un ordinateur. Il se connecte au serveur, détecte les outils locaux, prend en charge les exécutions et renvoie les résultats.

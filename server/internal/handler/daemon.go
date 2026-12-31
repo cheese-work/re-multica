@@ -5414,6 +5414,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentityCached()
 			}
 		}
+	} else if standaloneQoder {
+		return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "workspace", resp.WorkspaceID)
 	} else {
 		failure := h.rejectClaimSourceLoad(r.Context(), task, err, "workspace", resp.WorkspaceID)
 		failure.awaitStaleReclaim = true

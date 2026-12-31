@@ -67,6 +67,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check added internal names and test the guard
+        if: github.event_name == 'pull_request'
+        run: |
+          node --test scripts/check-internal-names.test.mjs
+          node scripts/check-internal-names.mjs HEAD^1 HEAD
+
       - name: Admit the newest main push at the batch cutoff
         id: batch
         if: github.event_name == 'push'

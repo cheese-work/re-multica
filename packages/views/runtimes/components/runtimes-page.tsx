@@ -1,5 +1,7 @@
 "use client";
 
+import { claimWorkload } from "./claim-status";
+import { MachineClaimWarnings } from "./claim-warnings";
 import {
   useEffect,
   useMemo,
@@ -226,6 +228,7 @@ export function RuntimesPage({
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: snapshot = [] } = useQuery(agentTaskSnapshotOptions(wsId));
+  const claimLoad = useMemo(() => claimWorkload(snapshot), [snapshot]);
   // The Mika entrypoint is per member, not per workspace: the agent alone does
   // not say whether *this* member's conversation was ever opened and kicked
   // off. See memberNeedsMikaSetup.
@@ -376,6 +379,7 @@ export function RuntimesPage({
         cell: (row) => (
           <RuntimeNameCell
             row={row}
+            claimLoad={claimLoad}
             isWeb={isWeb}
             currentUserId={currentUserId ?? null}
             members={members}
@@ -456,7 +460,7 @@ export function RuntimesPage({
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
     ],
-    [t, currentUserId, members, bootstrapping, showSlots, isWeb],
+    [t, currentUserId, members, bootstrapping, showSlots, isWeb, claimLoad],
   );
 
   const machineRow = (machine: RuntimeMachine): Extract<RuntimeRow, { kind: "machine" }> => ({
@@ -808,6 +812,7 @@ function SlotsSummary({ daemons }: { daemons: RuntimeMachine[] }) {
 
 function RuntimeNameCell({
   row,
+  claimLoad,
   isWeb,
   currentUserId,
   members,
@@ -815,6 +820,7 @@ function RuntimeNameCell({
   onToggle,
 }: {
   row: RuntimeRow;
+  claimLoad: ReturnType<typeof claimWorkload>;
   isWeb: boolean;
   currentUserId: string | null;
   members: MemberWithUser[];
@@ -867,6 +873,7 @@ function RuntimeNameCell({
             <SandboxReadings scope="machine" compact explainUnknown={isWeb}
               entries={machine.runtimes.map((runtime) => ({ runtime }))} />
           </div>
+          {!row.expanded && <MachineClaimWarnings machine={machine} workload={claimLoad} />}
           {isWeb && (
             <span className="flex flex-wrap gap-x-2 gap-y-1 text-caption text-muted-foreground @2xl:hidden">
               <span className="flex w-full flex-wrap items-center gap-1">{t(($) => $.page.columns.clis)}

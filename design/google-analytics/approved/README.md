@@ -1,10 +1,10 @@
 # Google Analytics connector · RC-1027
 
-Cheese approved **direction A, v3** on 28 December 2026 at 16:14 UTC. The [Gate 2 pick](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-1027#comment-01a2bd6e-2b05-76a7-b56a-cd9d6887d075) follows the [independent UX PASS from SysAdminus (Anthropic)](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-1027#comment-01a2bd41-c0dc-7502-8b42-ad1fd3cb845e).
+Cheese approved **direction A, v3** on 28 December 2026 at 16:14 UTC. The Gate 2 pick follows the independent UX PASS from SysAdminus (Anthropic).
 
-- Doop file `mRAnnjvGod`, [page `JWX58MOLn9`](https://doop.congvc.dev/c/mRAnnjvGod?page=JWX58MOLn9), last frame edit `2026-12-28T15:18:48.681Z`.
+- Doop file `mRAnnjvGod`, page `JWX58MOLn9`, last frame edit `2026-12-28T15:18:48.681Z`.
 - Reviewed index versions `d2VWCRMYIf` (1440 px) and `ksKBd_oNC9` (390 px).
-- Direction A live prototype starts at Apps. [Desktop](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=HHnp_xXbyM) · [PWA](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=zDZcFOjhfA).
+- Direction A live prototype starts at Apps. Desktop · PWA.
 
 The HTML snapshots capture direction A and its shared screens with Doop components and tokens expanded. Open a snapshot at its listed width. For click-through behavior, use the live prototype. All examples use sample data. [Frame manifest](manifest.json) maps each snapshot and screen doc to its Doop frame and edit timestamp.
 
@@ -78,4 +78,4 @@ The HTML snapshots capture direction A and its shared screens with Doop componen
 
 ## Build carry-over
 
-The [RC-1025 Screens checklist](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-1025) tracks the room manager’s name on Viewer access verified, the v3 disabled Button style, Numbers report loading and error states, and the double top border at 390 px.
+The RC-1025 Screens checklist tracks the room manager’s name on Viewer access verified, the v3 disabled Button style, Numbers report loading and error states, and the double top border at 390 px.
