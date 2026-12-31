@@ -227,3 +227,18 @@ it("links unique issue references in prose and inline code, skipping fenced code
   expect(container.querySelector('a[href="/existing"]')).toHaveTextContent("11111111");
   expect(container.querySelector('a[href="https://example.com/11111111"]')).toBeInTheDocument();
 });
+
+it("keeps legacy uploads addressable by ID and rejects digest collisions with comments", () => {
+  const legacy = { id: "abcdef12-0000", kind: "file", href: "/legacy" } as const;
+  const resolve = createIssueReferenceResolver([legacy]);
+  expect(resolve("499f152f")).toBeUndefined();
+  expect(resolve("abcdef12")?.href).toBe("/legacy");
+
+  const uploaded = { ...legacy, sha256: "499f152f".padEnd(64, "0") };
+  const resolveWithComment = createIssueReferenceResolver([
+    uploaded,
+    { id: "499f152f-1111", kind: "comment", href: "#comment" },
+  ]);
+  expect(resolveWithComment("499f152f")).toBeUndefined();
+  expect(resolveWithComment("499f152f0")?.href).toBe("/legacy");
+});
