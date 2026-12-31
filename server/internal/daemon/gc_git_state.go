@@ -395,9 +395,6 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 		}
 		if inspection != nil {
 			inspection.ignored = true
-			if folder, _, ok := strings.Cut(rel, "/"); ok {
-				inspection.ignoredFolders[folder] = struct{}{}
-			}
 		} else if origins != nil {
 			return checkoutStateDirty
 		}

@@ -111,3 +111,40 @@ func TestFinishedCheckoutEstimateSkipsActiveRoot(t *testing.T) {
 		t.Fatal("missing estimate for inactive root")
 	}
 }
+
+func TestFinishedCheckoutEstimateCountsOnlyIgnoredFiles(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		name := "regular"
+		if symlink {
+			name = "symlink"
+		}
+		t.Run(name, func(t *testing.T) {
+			checkout := filepath.Join(t.TempDir(), "workdir", "repo")
+			pushedGCRepo(t, checkout)
+			app := filepath.Join(checkout, "apps")
+			if err := os.MkdirAll(app, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string][]byte{
+				"apps/source": bytes.Repeat([]byte("x"), 100000),
+				"apps/cache":  []byte("12345"),
+				".gitignore":  []byte("/apps/cache\n/apps/link\n"),
+			} {
+				if err := os.WriteFile(filepath.Join(checkout, path), content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runGitForGC(t, checkout, "add", ".gitignore", "apps/source")
+			runGitForGC(t, checkout, "-c", "commit.gpgsign=false", "commit", "-m", "track source")
+			if symlink {
+				if err := os.Symlink(t.TempDir(), filepath.Join(app, "link")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report, err := estimateFinishedCheckouts(t.Context(), filepath.Dir(filepath.Dir(checkout)), nil)
+			if err != nil || report.ignoredFolders["apps"] != 5 || report.reclaimable != 0 {
+				t.Fatalf("estimate=%+v err=%v", report, err)
+			}
+		})
+	}
+}
