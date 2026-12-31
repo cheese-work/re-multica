@@ -201,7 +201,7 @@ func reparkForReopenedQuestion(ctx context.Context, q *db.Queries, question db.C
 // publishQuestionStatus tells clients the question or its answer moved the
 // issue, after the transaction committed.
 func (h *Handler) publishQuestionStatus(ctx context.Context, prev, updated db.Issue, actorType, actorID string) {
-	resp := issueToResponse(updated, h.getIssuePrefix(ctx, updated.WorkspaceID))
+	resp := h.issueWithDeadline(ctx, updated, h.getIssuePrefix(ctx, updated.WorkspaceID))
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	h.publish(protocol.EventIssueUpdated, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{
 		"issue":          resp,

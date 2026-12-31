@@ -1,13 +1,6 @@
-// Issue start_date / due_date are calendar days, not instants: the pickers
-// offer no time-of-day input, so "Mar 1" must mean Mar 1 for every viewer
-// regardless of timezone. They are transported as a date-only "YYYY-MM-DD"
-// string. These helpers convert between that string and a Date WITHOUT letting
-// the local timezone shift the day — the bug behind GH #3618 / MUL-2925 was
-// serializing a local-midnight Date via toISOString() (which injects a tz) and
-// reading it back through UTC day boundaries.
-//
-// Pure functions only (no React / DOM) so they can be shared with mobile.
-
+// Issue start dates and all-day due dates preserve the selected calendar day.
+// Due dates with an explicit time are instants and display in the viewer's
+// timezone. These helpers keep the calendar-day path timezone-stable.
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})/;
 
 function pad(n: number): string {
@@ -105,4 +98,21 @@ export function isPastDateOnly(value: string | null | undefined): boolean {
   if (!d) return false;
   const today = dateOnlyToUTCDate(todayDateOnly());
   return today != null && d.getTime() < today.getTime();
+}
+
+export function dueDateHasTime(value: string | null | undefined): boolean {
+  return !!value && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+export function formatIssueDueDate(value: string | null | undefined, locale?: string): string {
+  if (!value || !dueDateHasTime(value)) return formatDateOnly(value, undefined, locale);
+  return new Date(value).toLocaleString(locale, {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+export function isIssueDueDatePast(value: string | null | undefined): boolean {
+  return value && dueDateHasTime(value)
+    ? Date.parse(value) < Date.now()
+    : isPastDateOnly(value);
 }

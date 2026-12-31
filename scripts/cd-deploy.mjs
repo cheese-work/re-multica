@@ -3,6 +3,7 @@
 // Installation names (repository, owners, actors) come from repository variables. Host commands,
 // paths and the health URL come from a private host config file (KEY=VALUE lines), never from code.
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -350,15 +351,17 @@ function checkHoldHealth(cfg, run, podman, env) {
 // a later job checks that E5 still serves that baseline and recreates dead containers at most once.
 // `plan` (with dryRun) says before any build whether the candidate is worth one.
 export async function cutover(o, deps = {}) {
-  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, served = () => {} } = deps;
+  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, summary = (line) => {
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n");
+  }, served = () => {} } = deps;
   const cfg = Object.fromEntries(readFileSync(o.config, "utf8").split("\n").map((l) => l.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
   fail(HOST_KEYS.filter((k) => !cfg[k]).map((k) => `host config lacks ${k}`));
   const podman = cfg.PODMAN || "podman";
   // When a job ends, its runner kills every process whose environment holds the job's tracking id.
   // conmon and rootlessport inherit the environment of whatever starts a container.
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
-  const exec = (cmd, args, trim = true) => {
-    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, env });
+  const exec = (cmd, args, trim = true, timeout = 900_000) => {
+    const r = run(cmd, args, { encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, env });
     if (r.error || r.status !== 0) {
       const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").pop();
       throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${detail}`, { cause: r.error });
@@ -441,11 +444,79 @@ export async function cutover(o, deps = {}) {
     }
   };
   const override = join(cfg.STATE_DIR, "images.yml");
-  const up = (t) => {
-    // podman-compose starts neither container before both have stopped. The backend stops at once, but the
-    // web server waits for its open connections, by default until it is killed after 10 seconds.
+  const project = (container) => {
+    if (container) return exec(podman, ["inspect", container, "--format",
+      '{{index .Config.Labels "io.podman.compose.project"}}'], true, 5_000);
+    // Recovery may find both app containers missing. Match the Compose-generated names.
+    const name = cfg.BACKEND_CONTAINER.match(/^(.+)_backend_1$/)?.[1];
+    return cfg.WEB_CONTAINER === `${name}_frontend_1` ? name : "";
+  };
+  const postgres = (name) => {
+    fail(!name || name === "<no value>" ? ["cannot identify the Podman Compose project"] : []);
+    const id = exec(podman, ["ps", "-aq", "--filter", `label=io.podman.compose.project=${name}`,
+      "--filter", "label=com.docker.compose.service=postgres"], true, 5_000);
+    fail(!/^[a-f0-9]{12,64}$/.test(id) ? [`expected one Postgres container in Compose project ${name}`] : []);
+    return id;
+  };
+  const checkScheduler = async (name) => {
+    const id = postgres(name);
+    const image = exec(podman, ["inspect", id, "--format", "{{.Image}}"], true, 5_000);
+    const probeName = `cd-health-${randomUUID()}`;
+    let status = "unknown|0";
+    try {
+      exec(podman, ["run", "--detach", "--rm", "--name", probeName, "--pull=never", "--network=none",
+        "--image-volume=ignore", "--entrypoint", "/bin/sleep",
+        "--health-cmd=/bin/true", "--health-interval=2s", image, "30"], true, 15_000);
+      for (let i = 0; i < 4; i++) {
+        status = exec(podman, ["inspect", probeName, "--format",
+          "{{.State.Health.Status}}|{{len .State.Health.Log}}"], true, 5_000);
+        if (status.startsWith("healthy|")) break;
+        if (i < 3) await sleep(2_000);
+      }
+    } catch (err) {
+      if (!(err instanceof GateError)) throw err;
+      status = err.message;
+    } finally {
+      try {
+        // The probe's PID 1 can ignore SIGTERM. Skip the default stop grace period.
+        exec(podman, ["rm", "-f", "--time", "0", "--ignore", probeName], true, 10_000);
+      } catch (err) {
+        if (!(err instanceof GateError)) throw err;
+        const warning = `WARNING: Podman health scheduler probe cleanup failed (${probeName}): ${err.message}`;
+        log(warning);
+        summary(warning);
+      }
+    }
+    const line = status.startsWith("healthy|")
+      ? "Podman health scheduler preflight: automatic check passed."
+      : `WARNING: Podman health scheduler preflight did not pass (${status}); cutover will check Postgres directly.`;
+    log(line);
+    summary(line);
+  };
+  const up = async (t, name) => {
+    // Create with the original dependency graph. Start in order after checking Postgres ourselves,
+    // so Compose cannot enter its unbounded service_healthy wait.
     writeFileSync(override, `services:\n  backend:\n    image: ${t.backend}\n  frontend:\n    image: ${t.web}\n    stop_grace_period: 2s\n`);
-    exec(cfg.COMPOSE, ["-f", override, "up", "-d", "--no-build", "backend", "frontend"]);
+    exec(cfg.COMPOSE, ["-f", override, "up", "--no-start", "--no-build", "backend", "frontend"]);
+    const id = postgres(name);
+    exec(podman, ["start", id], true, 15_000);
+    const deadline = performance.now() + 60_000;
+    let reason = "no successful health check";
+    for (let attempt = 0; attempt < 20 && performance.now() < deadline; attempt++) {
+      const check = run(podman, ["healthcheck", "run", id], { encoding: "utf8", env,
+        timeout: Math.max(1, Math.min(5_000, Math.floor(deadline - performance.now()))) });
+      if (check.status === 0) {
+        exec(podman, ["start", cfg.BACKEND_CONTAINER]);
+        exec(podman, ["start", cfg.WEB_CONTAINER]);
+        return;
+      }
+      reason = check.error?.message || check.stderr?.trim() || check.stdout?.trim() || `health check exited ${check.status}`;
+      if (attempt < 19 && performance.now() < deadline) await sleep(Math.min(3_000, deadline - performance.now()));
+    }
+    const health = run(podman, ["inspect", id, "--format", "{{range .State.Health.Log}}{{.Output}}{{end}}"],
+      { encoding: "utf8", timeout: 3_000, env });
+    if (health.status === 0 && health.stdout?.trim()) reason += `: ${health.stdout.trim().split("\n").at(-1)}`;
+    fail([`Postgres did not pass its health check within the 60s budget: ${reason.replace(/\s+/g, " ")}`]);
   };
 
   // Frees the disk of releases other than these. Without --force podman keeps an image that a
@@ -497,8 +568,9 @@ export async function cutover(o, deps = {}) {
     // the entrypoint's migrate step has nothing to do. `up` alone keeps a container that looks Up, and
     // one without conmon cannot be restarted. The job fails either way, because E5 was down.
     const backendDead = !s.backendReady || s.backend !== m.backend;
+    const name = project(s.web ? cfg.WEB_CONTAINER : s.backend ? cfg.BACKEND_CONTAINER : "");
     for (const c of [cfg.WEB_CONTAINER, ...(backendDead ? [cfg.BACKEND_CONTAINER] : [])]) exec(podman, ["rm", "-f", "--ignore", c]);
-    up(m);
+    await up(m, name);
     const after = await settle(m);
     fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after, m)}`}`]);
   }
@@ -550,6 +622,8 @@ export async function cutover(o, deps = {}) {
       }
     }
   }
+  const name = project(cfg.BACKEND_CONTAINER);
+  await checkScheduler(name);
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
   const apply = async (t) => {
@@ -558,7 +632,7 @@ export async function cutover(o, deps = {}) {
       exec(podman, ["pull", t.backend]);
       exec(podman, ["pull", t.web]);
       hold();
-      up(t);
+      await up(t, name);
       s = await settle(t);
     } catch (err) {
       if (!(err instanceof GateError)) throw err;

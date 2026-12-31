@@ -1530,6 +1530,15 @@ type IssueChildEvent struct {
 	PreviousStatus pgtype.Text        `json:"previous_status"`
 }
 
+type IssueDeadline struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	DueTime     pgtype.Time `json:"due_time"`
+	Basis       string      `json:"basis"`
+	MemberSet   bool        `json:"member_set"`
+	WakeupID    pgtype.UUID `json:"wakeup_id"`
+}
+
 type IssueDependency struct {
 	ID               pgtype.UUID `json:"id"`
 	IssueID          pgtype.UUID `json:"issue_id"`

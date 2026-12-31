@@ -38,6 +38,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -3217,6 +3218,14 @@ func (h *Handler) finalizeClaimDelivery(
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
 		logUnresolvedRunRoom(ctx, *task)
+		if response != nil && task.IssueID.Valid {
+			if issue, issueErr := h.Queries.GetIssue(ctx, task.IssueID); issueErr == nil {
+				response.IssueDueDate, response.IssueDeadlineBasis, response.IssueDueDateLocked = h.claimIssueDeadline(ctx, issue, task.AgentID)
+				if response.IssueDueDate != "" {
+					h.armClaimIssueDeadline(ctx, issue, token.UserID)
+				}
+			}
+		}
 		if response != nil && response.observeDifficulty != nil {
 			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
 				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
@@ -4146,6 +4155,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		resp.WorkspaceID = uuidToString(issue.WorkspaceID)
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
+		}
+		if failure := h.checkReviewRuntime(r.Context(), issue, task); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
 		if failure := h.checkPRReviewClaim(r.Context(), issue, task, ""); failure != nil {
@@ -5408,6 +5420,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.ConfirmedAnswers = h.claimConfirmedAnswers(r.Context(), *task, parseUUID(resp.WorkspaceID), resp.TriggerCommentContent, resp.Repos)
 	}
 
+	// Standalone Qoder can load repository tokens locally without server minting.
+	standaloneQoder := runtime.Provider == qoderruntime.Provider && !isQoderManagedDaemonID(runtime.DaemonID.String)
 	// Workspace-level Context (workspace.context DB column) — the per-workspace
 	// system prompt that workspace owners set in Settings → General. Inject it
 	// into the brief regardless of task kind (issue / chat / autopilot /
@@ -5415,6 +5429,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// shared context. Empty string when the owner hasn't set one; the daemon
 	// skips rendering the heading in that case.
 	if ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(resp.WorkspaceID)); err == nil {
+		if standaloneQoder && githubReadGrantPolicy(ws.Settings).Enabled {
+			const message = "Standalone Qoder is unavailable when GitHub read grants are enabled"
+			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, message, taskfailure.ReasonRuntimeAccessDenied, "qoder_github_read_grant", http.StatusForbidden, message)
+		}
 		resp.WorkspaceSlug = ws.Slug
 		if issueNumber > 0 {
 			resp.IssueIdentifier = service.IssueIdentifier(ws.IssuePrefix, issueNumber)
@@ -5434,6 +5452,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentityCached()
 			}
 		}
+	} else if standaloneQoder {
+		return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "workspace", resp.WorkspaceID)
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),
@@ -5558,6 +5578,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 			resp.HandoffNote = service.EffectiveWakeupHandoffNote(rawHandoffNote, joined)
 		}
+	}
+
+	if readReviewRuntimeState(*task).Clean {
+		resp.HandoffNote = strings.TrimSpace(resp.HandoffNote + "\n\n" + reviewRuntimeCleanReason)
 	}
 
 	// Hydrate attribution only after every source/workspace/version gate has
@@ -6118,9 +6142,15 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	var review struct {
 		Head string `json:"review_ci_admitted"`
 	}
-	if !startTask.StartedAt.Valid && json.Unmarshal(startTask.Context, &review) == nil && review.Head != "" {
+	_ = json.Unmarshal(startTask.Context, &review)
+	if !startTask.StartedAt.Valid && startTask.IssueID.Valid &&
+		(review.Head != "" || startTask.TriggerCommentID.Valid || readReviewRuntimeState(startTask).Selected) {
 		issue, err := h.Queries.GetIssue(r.Context(), startTask.IssueID)
-		if err != nil || h.checkPRReviewClaim(r.Context(), issue, &startTask, review.Head) != nil {
+		if err != nil || h.checkReviewRuntime(r.Context(), issue, &startTask) != nil {
+			writeError(w, http.StatusConflict, "review is waiting for an eligible runtime")
+			return
+		}
+		if review.Head != "" && h.checkPRReviewClaim(r.Context(), issue, &startTask, review.Head) != nil {
 			writeError(w, http.StatusConflict, "pull request review is waiting for an eligible CI result")
 			return
 		}
