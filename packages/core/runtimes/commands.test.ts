@@ -17,19 +17,23 @@ describe("normalizeCommandURL", () => {
 });
 
 describe("daemonCommands", () => {
+  it.each(["", "bad id", "00000000-0000-0000-0000-000000000000"])("rejects invalid workspace %s", (id) => {
+    expect(daemonCommands(id, { status: "ready", target: "cloud" })).toEqual({ status: "incomplete" });
+  });
+
   it("only returns Cloud commands for a confirmed Cloud deployment", () => {
-    const result = daemonCommands({ status: "ready", target: "cloud" });
+    const result = daemonCommands("11111111-1111-4111-8111-111111111111", { status: "ready", target: "cloud" });
     expect(result.status).toBe("ready");
     if (result.status !== "ready") {
       throw new Error("expected confirmed Cloud commands");
     }
-    expect(result.setupCmd).toBe("multica setup");
+    expect(result.setupCmd).toBe("multica setup --workspace-id 11111111-1111-4111-8111-111111111111");
     expect(result.tokenCmd).toContain("server_url https://api.multica.ai");
     expect(result.tokenCmd).toContain("app_url https://multica.ai");
   });
 
   it("returns self-host commands with the configured URLs", () => {
-    const result = daemonCommands({
+    const result = daemonCommands("11111111-1111-4111-8111-111111111111", {
       status: "ready",
       target: "self_host",
       serverUrl: " https://api.example.com/// ",
@@ -40,7 +44,7 @@ describe("daemonCommands", () => {
       throw new Error("expected self-host commands");
     }
     expect(result.setupCmd).toBe(
-      "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com",
+      "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id 11111111-1111-4111-8111-111111111111",
     );
     expect(result.tokenCmd).toContain(
       "multica config set server_url https://api.example.com",
@@ -109,6 +113,6 @@ describe("daemonCommands", () => {
       status: "incomplete",
     },
   ])("offers no setup or token command for $name", ({ config, status }) => {
-    expect(daemonCommands(config)).toEqual({ status });
+    expect(daemonCommands("11111111-1111-4111-8111-111111111111", config)).toEqual({ status });
   });
 });

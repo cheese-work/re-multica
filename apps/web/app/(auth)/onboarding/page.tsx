@@ -86,7 +86,7 @@ export default function OnboardingPage() {
             router.push(paths.root());
           }
         }}
-        runtimeInstructions={<CliInstallInstructions />}
+        runtimeInstructions={CliInstallInstructions}
       />
     </div>
   );
