@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"github.com/jackc/pgx/v5/pgtype"
 	"log/slog"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestRuntimeCapacityObservation(t *testing.T) {
@@ -430,4 +432,101 @@ func TestCapacityPressure(t *testing.T) {
 	peer.Reason = ""
 	check(1)
 	check(1)
+}
+
+func TestCapacityContinuation(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	project := f.fx.Insert(t, "project", testutil.Cols{"workspace_id": f.fx.WorkspaceID, "title": "application"})
+	f.exec(`INSERT INTO project_resource (project_id,workspace_id,resource_type,resource_ref) VALUES ($1,$2,'github_repo','{"url":"https://github.com/sample/repo"}')`, project, f.fx.WorkspaceID)
+	issue := f.fx.Issue(t, "follow up")
+	f.exec("UPDATE issue SET project_id=$1 WHERE id=$2", project, issue)
+	f.queue("completed", testutil.Cols{"issue_id": issue, "session_id": "previous", "work_dir": "/ws/task/workdir"})
+	id := f.queue("queued", testutil.Cols{"issue_id": issue})
+	source := util.MustParseUUID(f.runtimes[0])
+	probe := NextCheckout(t.Context(), f.svc.Queries, source, pgtype.UUID{})
+	if probe == nil {
+		t.Fatal("missing checkout request")
+	}
+	var proof *protocol.CheckoutProof
+	check := func(want int) {
+		t.Helper()
+		err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+			if rt.ID == source {
+				return RuntimeSlotReport{Max: 2, Reason: protocol.LowMemory, PausedSeconds: 180, Checkouts: &protocol.CheckoutReports{f.runtimes[0]: {Proof: proof}}}
+			}
+			return RuntimeSlotReport{Max: 2}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(id))
+		if err != nil || util.UUIDToString(task.RuntimeID) != f.runtimes[want] || task.ForceFreshSession != (want == 1) {
+			t.Fatalf("want %d, got %v fresh %v err %v", want, task.RuntimeID, task.ForceFreshSession, err)
+		}
+		if want == 0 && !strings.Contains(string(task.Context), "checkout_unverified") {
+			t.Fatal("missing wait reason")
+		}
+		if want == 1 && !strings.Contains(string(task.Context), proof.SHA) {
+			t.Fatal("missing pushed commit")
+		}
+	}
+	check(0)
+	proof = &protocol.CheckoutProof{Key: "another task", SHA: strings.Repeat("a", 40), Branch: "topic"}
+	check(0)
+	proof.Key = probe.Key
+	check(0)
+	proof.RemoteVerified = true
+	check(1)
+}
+
+func TestCapacityDirtyOldest(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	project := f.fx.Insert(t, "project", testutil.Cols{"workspace_id": f.fx.WorkspaceID, "title": "app"})
+	f.exec(`INSERT INTO project_resource (project_id,workspace_id,resource_type,resource_ref) VALUES ($1,$2,'github_repo','{"url":"https://github.com/sample/repo"}')`, project, f.fx.WorkspaceID)
+	queue := func(name string) string {
+		issue := f.fx.Issue(t, name)
+		f.exec("UPDATE issue SET project_id=$1 WHERE id=$2", project, issue)
+		f.queue("completed", testutil.Cols{"issue_id": issue, "session_id": name, "work_dir": name})
+		return f.queue("queued", testutil.Cols{"issue_id": issue})
+	}
+	dirty, clean := queue("dirty"), queue("clean")
+	cleanTask, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(clean))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two prior sessions in the same workdir still need just one proof.
+	f.queue("completed", testutil.Cols{"issue_id": cleanTask.IssueID, "session_id": "earlier", "work_dir": "clean"})
+	source := util.MustParseUUID(f.runtimes[0])
+	var cursor pgtype.UUID
+	next := func() *protocol.CheckoutProbe {
+		return NextCheckout(t.Context(), f.svc.Queries, source, cursor)
+	}
+	first := next()
+	if first == nil || first.WorkDir != "dirty" {
+		t.Fatalf("first=%+v", first)
+	}
+	// No proof for the dirty checkout.
+	cursor = util.MustParseUUID(first.TaskID)
+	second := next()
+	if second == nil || second.WorkDir != "clean" {
+		t.Fatalf("dirty checkout starved later work: %+v", second)
+	}
+	proof := &protocol.CheckoutProof{Key: second.Key, Branch: "topic", SHA: strings.Repeat("a", 40), RemoteVerified: true}
+	err = f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+		if rt.ID == source {
+			return RuntimeSlotReport{Max: 2, Reason: protocol.LowDisk, PausedSeconds: 181, Checkouts: &protocol.CheckoutReports{f.runtimes[0]: {Proof: proof}}}
+		}
+		return RuntimeSlotReport{Max: 2}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{dirty: f.runtimes[0], clean: f.runtimes[1]} {
+		task, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(id))
+		if err != nil || util.UUIDToString(task.RuntimeID) != want {
+			t.Fatalf("task %s wanted %s: %v", id, want, err)
+		}
+	}
 }

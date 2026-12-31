@@ -1,11 +1,14 @@
 package service
 
 import (
+	"bytes"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +41,55 @@ func TestCapacityClaimPauseContract(t *testing.T) {
 	}
 	if len(policy) > 0 {
 		t.Fatalf("unreported gates: %v", policy)
+	}
+}
+
+// Any new pre-claim continue must be classified here and in the slot
+// report. Check the poller itself, even if no protocol code was added.
+func TestCapacityClaimGates(t *testing.T) {
+	files := token.NewFileSet()
+	f, err := parser.ParseFile(files, "../daemon/daemon.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gates := map[string]int{
+		"len(runtimeIDs) == 0": 1, // no registered runtime
+		"reason != \"\"":       1, // protocol.ClaimPause
+		"!acquired":            2, // slot count
+		"reserved := len(d.drainPeerTasks()); reserved > 0": 1, // draining
+		"!d.tryEnterClaim()": 1, // update barrier
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "runBatchPoller" {
+			continue
+		}
+		for _, stmt := range fn.Body.List {
+			loop, ok := stmt.(*ast.ForStmt)
+			if !ok {
+				continue
+			}
+			for _, step := range loop.Body.List {
+				var src bytes.Buffer
+				if err := format.Node(&src, files, step); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(src.String(), "d.claimUnheld(") {
+					break
+				}
+				ast.Inspect(step, func(n ast.Node) bool {
+					if jump, ok := n.(*ast.BranchStmt); ok && jump.Tok == token.CONTINUE {
+						gate, _, _ := strings.Cut(strings.TrimPrefix(src.String(), "if "), " {")
+						gates[gate]--
+					}
+					return true
+				})
+			}
+		}
+	}
+	for gate, count := range gates {
+		if count != 0 {
+			t.Errorf("classify claim gate %q in daemon slots and server policy", gate)
+		}
 	}
 }

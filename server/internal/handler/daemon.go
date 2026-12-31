@@ -1946,6 +1946,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 	rounds := h.runHeartbeatRedisRounds(ctx, authorizedIDs, beats...)
 	redisMs := time.Since(redisStart).Milliseconds()
 	payload := protocol.DaemonHeartbeatRequestPayload{
+		RestartInstance:      req.RestartInstance,
 		SupportsBatchImport:  req.SupportsBatchImport,
 		SupportsQueuedUpdate: req.SupportsQueuedUpdate,
 	}
@@ -2305,6 +2306,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1, protocol.DaemonCapabilityTaskCheckV1},
 	}
 
+	if inst := req.RestartInstance; inst != nil && (inst.Reason == protocol.LowDisk || inst.Reason == protocol.LowMemory) && inst.PausedSeconds >= 180 {
+		ack.CheckoutProbe = service.NextCheckout(ctx, h.Queries, parseUUID(runtimeID), parseUUIDOrInvalid(inst.Checkouts.For(runtimeID).After))
+	}
 	var pipelinedUpdate, pipelinedModel, pipelinedSkills, pipelinedImport *heartbeatProbe
 	if redisRound != nil {
 		pipelinedUpdate = &redisRound.Update
@@ -4368,6 +4372,21 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		if task.CapacitySpillFromRuntimeID.Valid && task.ForceFreshSession {
+			var c struct {
+				SHA    string `json:"capacity_checkout_sha"`
+				URL    string `json:"capacity_checkout_url"`
+				Branch string `json:"capacity_checkout_branch"`
+			}
+			_ = json.Unmarshal(task.Context, &c)
+			if c.SHA != "" {
+				if len(resp.Repos) != 1 || resp.Repos[0].URL != c.URL || resp.Repos[0].Ref != "" {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{outcome: "error_project_context", status: http.StatusConflict, message: "continuation repository changed"}
+				}
+				resp.Repos[0].Ref = c.SHA
+				resp.Repos[0].Description = "Continue pushed branch " + c.Branch + " from this commit using the issue history."
+			}
+		}
 		resp.ProjectWorkflow = projectWorkflow
 
 		// Load every planned input as one chronological, de-duplicated set.
