@@ -1,0 +1,126 @@
+package handler
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/middleware"
+)
+
+type settingsFiling struct {
+	Channel string `json:"channel"`
+	Name    string `json:"name"`
+}
+
+// CreateIssueContextProposal files a context-only proposal using an owner's token.
+func (h *Handler) CreateIssueContextProposal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	generation := configApprovalGeneration()
+	if generation == "" {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	credential, ok := middleware.PersonalAccessTokenFromContext(ctx)
+	if !ok {
+		writeError(w, http.StatusForbidden, "an owner token is required")
+		return
+	}
+	workspaceID := workspaceIDFromURL(r, "id")
+	filing := settingsFiling{Channel: "PAT", Name: credential.TokenName}
+	switch {
+	case r.Header.Get("X-Actor-Source") == "mcp":
+		if credential.WorkspaceID == "" || credential.WorkspaceID != workspaceID ||
+			!slices.Contains(auth.EffectivePATScopes(credential.Scopes), auth.PATScopeMCPWrite) {
+			writeError(w, http.StatusForbidden, "a workspace-bound mcp:write token is required")
+			return
+		}
+		filing.Channel = "MCP PAT"
+		if credential.AuthType == "oauth" {
+			filing.Channel = "MCP OAuth"
+			filing.Name = credential.ClientName
+		}
+	case credential.AuthType != "pat" || !auth.PATAllowsREST(credential.Scopes) ||
+		(credential.WorkspaceID != "" && credential.WorkspaceID != workspaceID):
+		writeError(w, http.StatusForbidden, "an owner PAT is required")
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" || uuidToString(member.UserID) != credential.UserID {
+		writeError(w, http.StatusForbidden, "only a workspace owner can file this proposal")
+		return
+	}
+	issue, ok := h.loadIssueForUserWithDescription(w, r, chi.URLParam(r, "issueRef"), false)
+	if !ok {
+		return
+	}
+	if issue.WorkspaceID != member.WorkspaceID {
+		http.NotFound(w, r)
+		return
+	}
+	patch, reason, requestKey, err := decodeWorkspaceConfigProposal(r, "context", "reason", "request_key")
+	if err != nil || patch.Context == nil {
+		writeError(w, http.StatusBadRequest, "provide context, reason and an optional request key")
+		return
+	}
+	ws, err := h.Queries.GetWorkspace(ctx, member.WorkspaceID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	digestInput, _ := json.Marshal([]any{generation, credential.UserID, reason, patch})
+	digest := sha256Hex(string(digestInput))
+	key := cmp.Or(requestKey, "auto:"+digest)
+	change, _, err := h.prepareWorkspaceConfigPatch(ctx, h.Queries, nil, ws, patch)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	preview, _ := json.Marshal(struct {
+		workspaceConfigChange
+		Filing settingsFiling `json:"filing"`
+	}{change, filing})
+
+	var id, status, storedDigest string
+	code := http.StatusCreated
+	err = h.DB.QueryRow(ctx, `
+INSERT INTO agent_config_proposal (workspace_id, source_kind, source_id, request_key,
+	input_digest, changes, reason, before_hash, operation, approval_generation, expires_at)
+VALUES ($1, 'issue', $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp() + interval '24 hours')
+ON CONFLICT (workspace_id, source_id, request_key) WHERE source_kind = 'issue' DO NOTHING
+RETURNING id::text, status, input_digest`, ws.ID, issue.ID, key, digest, preview, reason,
+		workspaceConfigRevision(ws), workspaceSettingsOperation, generation).Scan(&id, &status, &storedDigest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		code = http.StatusOK
+		err = h.DB.QueryRow(ctx, `
+SELECT id::text, status, input_digest FROM agent_config_proposal
+WHERE workspace_id = $1 AND source_kind = 'issue' AND source_id = $2 AND request_key = $3`,
+			ws.ID, issue.ID, key).Scan(&id, &status, &storedDigest)
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to file the context proposal")
+		return
+	}
+	if storedDigest != digest {
+		writeError(w, http.StatusConflict, "request key already binds a different proposal")
+		return
+	}
+	issueRef := uuidToString(issue.ID)
+	if prefix := issuePrefixForWorkspace(ws); prefix != "" && issue.Number > 0 {
+		issueRef = fmt.Sprintf("%s-%d", prefix, issue.Number)
+	}
+	link := fmt.Sprintf("/%s/issues/%s#config-approval-%s", url.PathEscape(ws.Slug), url.PathEscape(issueRef), id)
+	writeJSON(w, code, map[string]string{"id": id, "status": status, "url": link})
+}

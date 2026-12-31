@@ -72,7 +72,7 @@ func (h *Handler) createWorkspaceConfigProposal(w http.ResponseWriter, r *http.R
 	var reason, requestKey string
 	var err error
 	if operation == workspaceSettingsOperation {
-		patch, reason, requestKey, err = decodeWorkspaceConfigProposal(r)
+		patch, reason, requestKey, err = decodeWorkspaceConfigProposal(r, "context", "settings", "reason", "request_key")
 		change, _ = json.Marshal(patch)
 	} else {
 		input, change, err = decodeRepoAddProposal(r)

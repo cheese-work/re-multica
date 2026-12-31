@@ -1,5 +1,7 @@
 "use client";
 
+import { SourceApprovalCards } from "../../common/source-approval-cards";
+
 import { useShallow } from "zustand/react/shallow";
 import { subIssueCreateDefaults } from "@multica/core/issues";
 import {
@@ -5177,6 +5179,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   />
                 )}
 
+                <SourceApprovalCards conversation="issue_id" conversationId={issue.id} sourceId={issue.id} />
                 <div ref={descNoticeRef} className="contents">
                 {!guest && descStatus !== "conflict" && (
                   <AboveComposer active={descStatus !== "saved"} composerEl={stickyComposer ? composerEl : null}>

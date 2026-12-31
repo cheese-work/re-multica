@@ -1219,7 +1219,23 @@ const configApprovalOwnerFields = configApprovalStatus.extend({
   expires_at: z.string().optional(),
   applied_at: z.string().optional(),
 });
+const workspaceSettingsPreview = z.object({
+  context: z.string().optional(),
+  provider_limits: z.unknown().optional(),
+  run_preset_steps: z.boolean().optional(),
+  run_presets: z.record(z.string(), z.unknown()).optional(),
+});
 const configApprovalOwner = z.discriminatedUnion("operation", [
+  configApprovalOwnerFields.extend({
+    operation: z.literal("workspace.settings.patch.v1"),
+    can_decline: z.boolean(),
+    waiting_for_review: z.boolean(),
+    changes: z.object({
+      before: workspaceSettingsPreview,
+      after: workspaceSettingsPreview,
+      filing: z.object({ channel: z.string(), name: z.string() }).optional(),
+    }),
+  }),
   configApprovalOwnerFields.extend({
     operation: z.literal("agent.profile.update.v1"),
     changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),

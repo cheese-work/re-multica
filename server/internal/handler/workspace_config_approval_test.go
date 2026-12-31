@@ -12,11 +12,11 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-func TestWorkspaceConfigPasskeyApproval(t *testing.T) {
+func TestWorkspaceConfigWaitsForIndependentReview(t *testing.T) {
 	enablePasskeys(t)
 	owner, email := newTwoFactorUser(t)
 	dbfx.Member(t, testWorkspaceID, owner, "owner")
-	key, _ := enrollPasskey(t, owner, email)
+	enrollPasskey(t, owner, email)
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sid": "workspace-config-owner"}).SignedString(auth.JWTSecret())
 	if err != nil {
 		t.Fatal(err)
@@ -98,29 +98,17 @@ func TestWorkspaceConfigPasskeyApproval(t *testing.T) {
 			declined, _ := proposalChanges(t, propose(payload("gpt-5.5", "high", "declined"), true, http.StatusCreated))
 			call(testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, declined.ID, nil).Want(http.StatusOK)
 			call(testHandler.BeginConfigApproval, http.MethodPost, declined.ID, nil).Want(http.StatusConflict)
-			proof := func(id string) map[string]any {
-				t.Helper()
-				var ceremony passkeyCeremony
-				call(testHandler.BeginConfigApproval, http.MethodPost, id, nil).Want(http.StatusOK).JSON(&ceremony)
-				return map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
+			begin := call(testHandler.BeginConfigApproval, http.MethodPost, id, nil).Want(http.StatusConflict)
+			if !strings.Contains(begin.Body.String(), "independent review") {
+				t.Fatalf("unexpected begin refusal: %s", begin.Body)
 			}
-			validProof, staleProof := proof(id), proof(stale.ID)
-			t.Run("rollback", func(t *testing.T) {
-				original := testHandler.TxStarter
-				testHandler.TxStarter = rollbackOnCommitTxStarter{pool: testPool}
-				defer func() { testHandler.TxStarter = original }()
-				call(testHandler.ApplyConfigApproval, http.MethodPost, id, validProof).Want(http.StatusInternalServerError)
-				assertWorkspace("Old context", "", false)
-				call(testHandler.GetConfigApprovalReceipt, http.MethodGet, id, nil).Want(http.StatusNotFound)
-			})
-			call(testHandler.ApplyConfigApproval, http.MethodPost, id, validProof).Want(http.StatusOK)
-			assertWorkspace("New context", "gpt-5.5", true)
-			call(testHandler.ApplyConfigApproval, http.MethodPost, stale.ID, staleProof).Want(http.StatusConflict)
-			call(testHandler.ApplyConfigApproval, http.MethodPost, id, validProof).Want(http.StatusConflict)
-			receipt := call(testHandler.GetConfigApprovalReceipt, http.MethodGet, id, nil).Want(http.StatusOK).Map()
-			if receipt["applied_by"] != owner || receipt["continuation"].(map[string]any)["state"] != "scheduled" {
-				t.Fatalf("unexpected recovered receipt: %v", receipt)
+			apply := call(testHandler.ApplyConfigApproval, http.MethodPost, id, nil).Want(http.StatusConflict)
+			if !strings.Contains(apply.Body.String(), "independent review") {
+				t.Fatalf("unexpected apply refusal: %s", apply.Body)
 			}
+			call(testHandler.ApplyConfigApproval, http.MethodPost, stale.ID, nil).Want(http.StatusConflict)
+			call(testHandler.GetConfigApprovalReceipt, http.MethodGet, id, nil).Want(http.StatusNotFound)
+			assertWorkspace("Old context", "", false)
 		})
 	}
 }

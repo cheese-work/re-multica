@@ -112,7 +112,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.Queries.GetConfigApproval(r.Context(), db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
-	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation) {
+	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation && p.Operation.String != workspaceSettingsOperation) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
@@ -140,7 +140,11 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to read the repository registry")
 				return
 			}
-			if sha256Hex(string(workspace.Repos)) != p.BeforeHash {
+			revision := sha256Hex(string(workspace.Repos))
+			if p.Operation.String == workspaceSettingsOperation {
+				revision = workspaceConfigRevision(workspace)
+			}
+			if revision != p.BeforeHash {
 				status = "stale"
 				response["status"] = status
 			}
@@ -152,7 +156,12 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = json.RawMessage(p.Changes)
-		response["can_decide"] = generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
+		current := generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
+		response["can_decide"] = current && p.Operation.String != workspaceSettingsOperation
+		if p.Operation.String == workspaceSettingsOperation {
+			response["can_decline"] = current
+			response["waiting_for_review"] = current
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }

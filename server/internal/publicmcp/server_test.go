@@ -429,7 +429,7 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	}
 
 	// Calling a write tool directly must be denied before hitting backend.
-	for _, writeTool := range []string{toolCreateIssue, toolUpdateIssue, toolAddComment, toolCreateDoc, toolEditDoc} {
+	for _, writeTool := range []string{toolCreateIssue, toolUpdateIssue, toolAddComment, toolCreateDoc, toolEditDoc, toolProposeAgentContext} {
 		rec := postMCP(t, svc, "/w/acme/mcp", readOnlyPAT, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      2,
@@ -622,7 +622,7 @@ func TestCreateIssueDates(t *testing.T) {
 	}
 }
 
-func TestAll15ToolsHappyPathAndActorStamp(t *testing.T) {
+func TestToolsHappyPathAndActorStamp(t *testing.T) {
 	var calls []recordedCall
 	svc := New(Config{Backend: newFakeBackend(t, &calls), AppURL: "https://multica.ai"})
 	rwPAT := middleware.PATAuth{
@@ -631,7 +631,7 @@ func TestAll15ToolsHappyPathAndActorStamp(t *testing.T) {
 		Scopes:      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
 	}
 
-	// 1. tools/list returns all 15 tools
+	// 1. tools/list returns all 16 tools
 	rec := postMCP(t, svc, "/w/acme/mcp", rwPAT, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	var listResp struct {
 		Result struct {
@@ -639,8 +639,8 @@ func TestAll15ToolsHappyPathAndActorStamp(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 15 {
-		t.Fatalf("tools/list count = %d, want 15", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 16 {
+		t.Fatalf("tools/list count = %d, want 16", len(listResp.Result.Tools))
 	}
 
 	callTool := func(name string, args map[string]any) map[string]any {

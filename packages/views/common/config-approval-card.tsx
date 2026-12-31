@@ -57,7 +57,30 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
   </div>;
 }
 
+function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation: "workspace.settings.patch.v1" }> }) {
+  const { t } = useT("common");
+  const { before, after, filing } = data.changes;
+  return <div className="mt-3">
+    {filing && <p>{t(($) => $.config_approval.filed_via, { channel: filing.channel, name: filing.name })}</p>}
+    <div className="mt-2 grid gap-3 @sm:grid-cols-2">
+      {(["before", "after"] as const).map((side) => (
+        <section key={side} className="min-w-0 rounded-md border p-3">
+          <h4 className="mb-2 font-semibold">{side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after)}</h4>
+          {Object.keys(after).map((field) => {
+            const value = (side === "before" ? before : after)[field as keyof typeof after];
+            return <div key={field} className="mb-2">
+              <div className="text-caption font-medium">{field === "context" ? t(($) => $.config_approval.agent_context) : field}</div>
+              <p className="break-words whitespace-pre-wrap">{typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—"}</p>
+            </div>;
+          })}
+        </section>
+      ))}
+    </div>
+  </div>;
+}
+
 const renderers = {
+  "workspace.settings.patch.v1": (data) => data.operation === "workspace.settings.patch.v1" && <WorkspaceSettingsPreview data={data} />,
   "agent.profile.update.v1": (data) => data.operation === "agent.profile.update.v1" && <ProfilePreview data={data} />,
   "workspace.repo.add.v1": (data) => data.operation === "workspace.repo.add.v1" && <RepositoryPreview data={data} />,
 } satisfies Record<Preview["operation"], (data: Preview) => React.ReactNode>;
@@ -79,8 +102,10 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.configApprovalReceipt>>>();
   const [copied, setCopied] = useState<boolean>();
   const data = query.data;
+  const workspaceSettings = data?.operation === "workspace.settings.patch.v1" ? data : undefined;
+  const canDecline = workspaceSettings?.can_decline ?? (data?.operation ? data.can_decide : false);
   async function decide(action: "apply" | "decline") {
-    if (busy.current || !data?.operation || !data.can_decide) return;
+    if (busy.current || !data?.operation || !(action === "apply" ? data.can_decide : canDecline)) return;
     busy.current = true;
     setFailure(undefined);
     setStep(action === "apply" ? "passkey" : "saving");
@@ -113,12 +138,13 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   if (query.isError) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
   if (!data?.operation) return null;
   const status = result?.status ?? data.status;
-  const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
+  const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !canDecline);
   const pending = status === "pending" && !stale;
   const time = result?.applied_at ?? data.applied_at;
   return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
     <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
       ? t(($) => $.config_approval.add_repo)
+      : workspaceSettings ? t(($) => $.config_approval.workspace_settings)
       : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
     {pending && renderers[data.operation](data)}
     <div className="mt-3" aria-live="polite">
@@ -130,14 +156,15 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       {failure === "failed" && <p>{t(($) => $.config_approval.failed)}</p>}
       {failure === "setup" && <p>{t(($) => $.config_approval.setup)}{" "}
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
+      {pending && workspaceSettings?.waiting_for_review && <p>{t(($) => $.config_approval.waiting_for_review)}</p>}
       {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString() })}</p>}
     </div>
     {(stale || failure === "failed") && <Button type="button" className="mt-3 min-h-11" variant="outline" onClick={async () => {
       setCopied(await copyText(`Please file a fresh configuration approval for proposal ${proposalId}. Keep the proposed values inside the approval card.`));
     }}>{t(($) => $.config_approval.request_again)}</Button>}
     {copied !== undefined && <p role="status">{copied ? t(($) => $.config_approval.request_copied) : t(($) => $.config_approval.request_copy_failed)}</p>}
-    {pending && data.can_decide && <div className="mt-3 flex flex-wrap gap-2">
-      <Button type="button" className="min-h-11" disabled={!!step} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>
+    {pending && canDecline && <div className="mt-3 flex flex-wrap gap-2">
+      {data.can_decide && <Button type="button" className="min-h-11" disabled={!!step} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>}
       <Button type="button" className="min-h-11" variant="outline" disabled={!!step} onClick={() => void decide("decline")}>{t(($) => $.config_approval.decline)}</Button>
     </div>}
   </section>;

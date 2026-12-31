@@ -181,6 +181,10 @@
     "close": "Close"
   },
   "config_approval": {
+    "workspace_settings": "Update workspace settings",
+    "agent_context": "Agent context",
+    "waiting_for_review": "Waiting for independent review",
+    "filed_via": "Filed via {{channel}} · {{name}}",
     "sparse_paths": "Sparse paths",
     "add_repo": "Add a repository to this workspace",
     "update_profile": "Update {{agent}}’s profile",

@@ -2265,6 +2265,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/", h.GetWorkspace)
 					nonConfigWrite(r).Post("/repo-add-proposals", h.CreateRepoAddProposal)
 					nonConfigWrite(r).Post("/config-proposals", h.CreateWorkspaceConfigProposal)
+					nonConfigWrite(r).Post("/issues/{issueRef}/context-proposals", h.CreateIssueContextProposal)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/passkey-begin", h.BeginConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
@@ -3535,6 +3536,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries, readVolu
 	r := chi.NewRouter()
 	r.Use(readVolume.Reads)
 	r.Get("/api/workspaces", h.ListWorkspaces)
+	nonConfigWrite(r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id"))).Post("/api/workspaces/{id}/issues/{issueRef}/context-proposals", h.CreateIssueContextProposal)
 	r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/api/workspaces/{id}/members", h.ListMembersWithUser)
 
 	r.Group(func(r chi.Router) {

@@ -166,3 +166,29 @@ it("shows the exact SSH clone address and links it to the GitHub repository", as
   open();
   expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", "https://github.com/example/repository");
 });
+
+it("shows the issue-source context and token while independent review is pending", async () => {
+  list.mockResolvedValue([{ id: "proposal", source_id: "issue" }]);
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    changes: {
+      before: { context: "Old Agent context" },
+      after: { context: "New Agent context" },
+      filing: { channel: "MCP OAuth", name: "Local agent" },
+    },
+  });
+  decide.mockResolvedValueOnce({ status: "declined" });
+  open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="issue" />);
+  expect(await screen.findByText("Waiting for independent review")).toBeInTheDocument();
+  expect(screen.getByText("Old Agent context")).toBeInTheDocument();
+  expect(screen.getByText("New Agent context")).toBeInTheDocument();
+  expect(screen.getByText("Filed via MCP OAuth · Local agent")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  await waitFor(() => expect(decide).toHaveBeenCalledWith("workspace", "proposal", "decline"));
+  expect(begin).not.toHaveBeenCalled();
+});
