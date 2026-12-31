@@ -1171,6 +1171,51 @@ test("scheduled deploy plans the CLI enrollment migrations only with a reviewed 
   assert.equal(result.rollback, "by digest");
 });
 
+test("partial index in migration 990114 is additive", () => {
+  const path = "server/migrations/990114_runtime_capacity_spill_pending_index.up.sql";
+  assert.equal(mod.additiveSQL(readFileSync(repoFile(path), "utf8")), true);
+});
+
+test("partial indexes require simple predicates and non-unique keys", () => {
+  const index = "CREATE INDEX idx ON jobs(status) WHERE ";
+  for (const predicate of [
+    "NOT (ready OR value >= -2.5) AND status IN ('a', 'b''s')",
+    "a IS NULL OR (b IS NOT NULL AND c <> d)",
+    "x=1 AND y!=2 AND z<3 AND w<=4 AND t>0",
+    "status NOT IN ('done', 'failed')",
+  ]) assert.equal(mod.additiveSQL(index + predicate), true, predicate);
+  for (const predicate of [
+    "lower(status) = 'queued'", "x IN (f(y))", "x = now()", "x::text = 'a'",
+    "x IN (SELECT id FROM jobs)", "ready AND", "(ready", "x IN ()",
+    "x + 1 > 0", "x LIKE 'a'", "x = 1; DROP TABLE jobs", "CURRENT_DATE > created",
+    "status IS/**/NOTNULL", "x IN (1,)", "ready OR unknown_fn ()",
+  ]) assert.equal(mod.additiveSQL(index + predicate), false, predicate);
+  assert.equal(mod.additiveSQL("CREATE UNIQUE INDEX idx ON jobs(status) WHERE ready"), false);
+});
+
+test("PR migration check fails visibly for an unknown trigger and passes after review", () => {
+  const h = history();
+  const check = () => spawnSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain, "--strict"], { cwd: h.dir, encoding: "utf8" });
+  git(h.dir, "checkout", "-q", h.trigger);
+  const result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /::error::Scheduled deploy.*990600_trigger.up.sql/);
+  git(h.dir, "checkout", "-q", h.marked);
+  assert.equal(check().status, 0);
+  assert.match(result.stderr, /split out.*approval/i);
+});
+
+test("migration approval failure is isolated from required CI jobs", () => {
+  const ci = readFileSync(repoFile(".github/workflows/ci.yml"), "utf8");
+  const jobs = ci.split(/^  (?=[\w-]+:\s*$)/m);
+  const strict = jobs.filter(job => job.includes("cd-deploy.mjs migrations"));
+  assert.deepEqual(strict.map(job => job.split(":")[0]), ["migration-compatibility"]);
+  assert.match(strict[0], /^    if: github\.event_name == 'pull_request'$/m);
+  assert.match(strict[0], /fetch-depth: 2[\s\S]*node scripts\/cd-deploy\.mjs migrations HEAD\^1 --strict/);
+  // No direct or transitive dependency from changes, backend, frontend or their tests.
+  assert.equal(ci.match(/\bmigration-compatibility\b/g)?.length, 1);
+});
+
 test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {
   const h = history();
   const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
