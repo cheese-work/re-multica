@@ -8532,6 +8532,11 @@ func issueGCWire(status, category string) (wireStatus, wireCategory string) {
 	if !issuestatus.IsCategory(category) {
 		return status, ""
 	}
+	// The merged workflow status still has a started category. Apply the
+	// terminal retention policy only in the GC response.
+	if status == "merged" {
+		category = issuestatus.CategoryDone
+	}
 	return issuestatus.WireCategory(status, category), category
 }
 
