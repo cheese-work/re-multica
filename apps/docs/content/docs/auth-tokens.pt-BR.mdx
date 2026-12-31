@@ -39,6 +39,8 @@ Não coloque um PAT em repositórios, tarefas, comentários, capturas de tela ou
 
 ## A CLI e os PATs
 
+O login pelo navegador com `multica login` ou `multica setup` (inclusive com `--remote`) cria um token para um único espaço de trabalho. Se você tiver vários, adicione `--workspace-id <UUID>`. Se ainda não tiver nenhum, crie um no navegador. `--token` mantém as permissões do token fornecido.
+
 Quando você executa `multica login`, a CLI abre o navegador em uma etapa explícita de autorização, redireciona para um callback de loopback (`localhost`, `127.0.0.1` ou `[::1]` por padrão; endereços IPv4 de LAN RFC 1918 só são aceitos quando um servidor self-hosted define `ALLOW_PRIVATE_CLI_CALLBACK=true`), cria um PAT válido por 90 dias e o salva no arquivo de configuração do perfil atual:
 
 ```text

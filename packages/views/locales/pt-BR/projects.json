@@ -218,6 +218,16 @@
     }
   },
   "resources": {
+    "verify": "Verificar acesso",
+    "checking": "Verificando…",
+    "unknown": "Não foi possível verificar. Tente novamente.",
+    "pending": "A importação do repositório aguarda aprovação.",
+    "import_repo": "Peça ao administrador para adicionar o repositório pelo GitHub e escolher Importar.",
+    "configure": "O administrador do GitHub deve incluir o repositório no acesso do aplicativo instalado.",
+    "verified": "Leitura do GitHub verificada. Agente não testado.",
+    "unchecked": "Acesso não verificado.",
+    "admin": "Abrir configurações",
+    "unfiled": "Sem pasta. Consulte Projetos.",
     "section_header": "Recursos",
     "add": "Adicionar",
     "add_repo": "Repositório do GitHub",
