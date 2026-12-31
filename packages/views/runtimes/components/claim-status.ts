@@ -41,7 +41,13 @@ export function waitingMachine(runtimes: readonly AgentRuntime[], agents: readon
   const runtimeById = new Map(runtimes.map((runtime) => [runtime.id, runtime]));
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
   const { active } = claimWorkload(tasks);
-  const activeByAgent = Map.groupBy(tasks.filter(isActive), (task) => task.agent_id);
+  const activeByAgent = new Map<string, AgentTask[]>();
+  for (const task of tasks) {
+    if (!isActive(task)) continue;
+    const activeTasks = activeByAgent.get(task.agent_id) ?? [];
+    activeTasks.push(task);
+    activeByAgent.set(task.agent_id, activeTasks);
+  }
 
   for (const task of tasks) {
     if (task.status !== "queued" || task.provider_wait_reason || task.restricted) continue;
