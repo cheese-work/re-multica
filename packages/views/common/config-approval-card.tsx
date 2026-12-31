@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { KeyRound } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { getPasskey, isPasskeyPromptDismissed, passkeysUsable } from "../auth/passkey";
@@ -95,6 +96,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const args = [workspaceId, proposalId] as const;
   const query = useQuery({ queryKey: ["configApproval", ...args, userId], queryFn: () => api.configApproval(...args), gcTime: 0, retry: false });
   const busy = useRef(false);
+  const confirmationId = useId();
   const [step, setStep] = useState<"passkey" | "saving">();
   const [failure, setFailure] = useState<"stale" | "failed" | "setup" | "routes-changed">();
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.configApprovalReceipt>>>();
@@ -157,9 +159,9 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       <legend className="font-semibold">{t(($) => $.config_approval.no_provider_route)}</legend>
       {impacts.map((impact) => {
         const key = brakeImpactKey(impact);
-        return <label key={key} className="flex items-start gap-2 break-words">
-          <input type="checkbox" className="mt-1" checked={confirmed.includes(key)} onChange={(event) => {
-            const checked = event.currentTarget.checked;
+        const id = `${confirmationId}-${key}`;
+        return <label key={key} htmlFor={id} className="flex items-start gap-2 break-words">
+          <Checkbox id={id} className="mt-1" disabled={!!step} checked={confirmed.includes(key)} onCheckedChange={(checked) => {
             setConfirmed((previous) => checked ? [...previous, key] : previous.filter((id) => id !== key));
           }} />
           <span>

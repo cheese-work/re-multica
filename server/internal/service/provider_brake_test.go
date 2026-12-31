@@ -120,3 +120,42 @@ func TestProviderBrakeWaitsForQuotaReset(t *testing.T) {
 		t.Fatalf("resumed task %q, want %q", id, taskID)
 	}
 }
+
+func TestProviderBrakeResumesOnRecoveredSaver(t *testing.T) {
+	t.Setenv("MULTICA_CONFIG_WRITE_MODE", "off")
+	f := newFallbackFixture(t, true)
+	ctx, ws := t.Context(), util.MustParseUUID(f.fx.WorkspaceID)
+	urgent := f.queue("queued", testutil.Cols{"priority": 4})
+	ordinary := f.queue("queued", testutil.Cols{"priority": 2})
+	f.setOnline(2, false)
+	modes := map[string]string{"claude": "saver", "codex": "saver"}
+	plan, err := f.svc.PlanProviderBrake(ctx, f.svc.Queries, ws, modes, projectaccess.Hidden{})
+	if err != nil || len(plan.Impacts) != 1 || plan.Impacts[0].AgentID != f.agentID {
+		t.Fatalf("offline alternate should require confirmation: %+v, %v", plan, err)
+	}
+	for provider := range modes {
+		f.limit(provider, "saver", f.now.Add(time.Hour))
+	}
+	f.exec(`UPDATE workspace SET settings=jsonb_set(settings,ARRAY['provider_limits','claude','hold_agents'],to_jsonb($2::text[])) WHERE id=$1`,
+		ws, plan.HoldAgents["claude"])
+	f.sweep(time.Second)
+	f.wantAt(0, "alternate still offline")
+	if got := f.claimOn(0); got != "" {
+		t.Fatalf("held source claimed %s", got)
+	}
+	f.setOnline(2, true)
+	f.sweep(time.Second)
+	f.wantAt(2, "alternate saver recovered")
+	if got := f.claimOn(2); got != urgent {
+		t.Fatalf("recovered saver claimed %q, want %q", got, urgent)
+	}
+	f.sweep(time.Minute)
+	f.wantAt(2, "both providers still in saver")
+	if got := f.claimOn(2); got != "" {
+		t.Fatalf("ordinary work escaped saver: %s", got)
+	}
+	f.limit("codex", "saver", time.Now().Add(-time.Minute))
+	if got := f.claimOn(2); got != ordinary {
+		t.Fatalf("after expiry claimed %q, want %q", got, ordinary)
+	}
+}

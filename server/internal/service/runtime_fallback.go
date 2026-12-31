@@ -112,7 +112,7 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 			continue
 		}
 		if why := RuntimeFallbackBlocked(e); why != "" {
-			if why == "provider_saver" && saver < 0 && (blocked != "provider_stop" || e.Provider != from.Provider) {
+			if why == "provider_saver" && !e.BrakeHeld && saver < 0 && (from.LimitMode != "stop" || e.Provider != from.Provider) {
 				saver = i
 			}
 			continue
@@ -129,8 +129,8 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 		}
 	}
 	// A saver can serve priority work when the current runtime admits nothing.
-	// A running saver stays in place while every alternate is limited.
-	if saver >= 0 && blocked != "" && blocked != "provider_saver" {
+	// A saver already admitting priority work stays put while both are limited.
+	if saver >= 0 && blocked != "" && (blocked != "provider_saver" || from.BrakeHeld) {
 		return from, entries[saver], blocked, true
 	}
 	return from, to, "", false
