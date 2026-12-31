@@ -181,6 +181,10 @@
     "close": "閉じる"
   },
   "config_approval": {
+    "workspace_settings": "ワークスペース設定を更新",
+    "agent_context": "エージェントのコンテキスト",
+    "waiting_for_review": "独立レビュー待ち",
+    "filed_via": "提出元：{{channel}} · {{name}}",
     "sparse_paths": "部分チェックアウトのパス",
     "add_repo": "このワークスペースにリポジトリを追加",
     "update_profile": "{{agent}}のプロフィールを更新",

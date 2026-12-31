@@ -181,6 +181,10 @@
     "close": "关闭"
   },
   "config_approval": {
+    "workspace_settings": "更新工作区设置",
+    "agent_context": "智能体上下文",
+    "waiting_for_review": "等待独立审核",
+    "filed_via": "提交渠道：{{channel}} · {{name}}",
     "sparse_paths": "稀疏检出路径",
     "add_repo": "向此工作区添加仓库",
     "update_profile": "更新 {{agent}} 的资料",

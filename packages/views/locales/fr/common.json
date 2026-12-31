@@ -181,6 +181,10 @@
     "close": "Fermer"
   },
   "config_approval": {
+    "workspace_settings": "Modifier les paramètres de l’espace de travail",
+    "agent_context": "Contexte des agents",
+    "waiting_for_review": "En attente d’une revue indépendante",
+    "filed_via": "Soumise via {{channel}} · {{name}}",
     "sparse_paths": "Chemins de téléchargement partiel",
     "add_repo": "Ajouter un dépôt à cet espace de travail",
     "update_profile": "Modifier le profil de {{agent}}",

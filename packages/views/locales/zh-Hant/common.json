@@ -181,6 +181,10 @@
     "close": "關閉"
   },
   "config_approval": {
+    "workspace_settings": "更新工作區設定",
+    "agent_context": "代理程式的上下文",
+    "waiting_for_review": "等待獨立審查",
+    "filed_via": "提交管道：{{channel}} · {{name}}",
     "sparse_paths": "稀疏簽出路徑",
     "add_repo": "將儲存庫新增至此工作區",
     "update_profile": "更新 {{agent}} 的個人資料",
