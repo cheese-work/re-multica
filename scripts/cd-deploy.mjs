@@ -315,40 +315,43 @@ export async function candidate(env, fetchImpl = fetch) {
   if (env.GITHUB_RUN_ATTEMPT > 1) return { sha: best.head_sha, tried: false };
 
   const sha = best.head_sha;
-  const since = Math.min(start, Date.parse(best.created_at ?? best.updated_at));
   const end = start + SLOT_LENGTH;
-  const listRuns = (status, limit, from = since) => {
-    const created = encodeURIComponent(`>=${new Date(from).toISOString().replace(".000", "")}`);
+  // Only this slot's runs: older history never grows the reads. A closed commit
+  // from an earlier slot is found by its cd-closed artifact instead.
+  const listRuns = (status, limit) => {
+    const created = encodeURIComponent(`>=${new Date(start).toISOString().replace(".000", "")}`);
     return request(`actions/workflows/cd-deploy.yml/runs?branch=main&status=${status}&per_page=${limit}&created=${created}`);
   };
   const earlier = (r) => SLOT_EVENTS.includes(r.event) && r.id !== id && Date.parse(r.created_at) < end;
-  const read = async (r) => ({
-    record: slotRecord((await request(`actions/runs/${r.id}/jobs?per_page=100`)).jobs),
-    sameSlot: Date.parse(r.created_at) >= start,
-  });
+  const read = async (r) => slotRecord((await request(`actions/runs/${r.id}/jobs?per_page=100`)).jobs);
   const [failed, timedOut, cancelled, successful] = await Promise.all([
     listRuns("failure", FAILED_LOOKUP_LIMIT),
     listRuns("timed_out", FAILED_LOOKUP_LIMIT),
-    listRuns("cancelled", RECENT_LOOKUP_LIMIT, start),
+    listRuns("cancelled", RECENT_LOOKUP_LIMIT),
     listRuns("success", RECENT_LOOKUP_LIMIT),
   ]);
   const failures = [...failed.workflow_runs, ...timedOut.workflow_runs].filter(earlier);
+  // One red run per slot reports a stop. Later ticks end green, so they neither
+  // fill the failure history nor spend the lookup limit.
+  const stopped = (reason) => (failures.length
+    ? { sha, tried: true, notice: `${reason}. See the earlier failed run in this slot.` }
+    : { sha, tried: true, stop: reason });
   if (failed.total_count + timedOut.total_count > FAILED_LOOKUP_LIMIT || failures.length > FAILED_LOOKUP_LIMIT) {
-    return { sha, tried: true, stop: "too many failed runs to verify retry safety" };
+    return stopped("too many failed runs to verify retry safety");
   }
   // Cancelled ticks are often displaced while queued. Use a small recent sample;
   // the E5 plan also refuses to proceed if an interrupted cutover armed the host.
   const records = await Promise.all([...failures, ...cancelled.workflow_runs.filter(earlier)].map(read));
   let attempts = 0;
   let approval = false;
-  for (const { record, sameSlot } of records) {
+  const closed = (commit) => stopped(`deployment of ${commit} failed after cutover began or its outcome is unknown`);
+  const served = (record) => record?.state === "shipped" || (record?.state === "satisfied" && record.sha === sha);
+  for (const record of records) {
     if (!record) continue;
-    if (record.state === "closed" && (sameSlot || record.sha === sha)) {
-      return { sha, tried: true, stop: `deployment of ${record.sha} failed after cutover began or its outcome is unknown` };
-    }
-    if ((record.state === "shipped" && sameSlot) || (record.sha === sha && ["satisfied", "shipped"].includes(record.state))) return { sha, tried: true };
-    if (sameSlot && record.state === "retry") attempts++;
-    if (sameSlot && record.sha === sha && record.state === "approval") approval = true;
+    if (record.state === "closed") return closed(record.sha);
+    if (served(record)) return { sha, tried: true };
+    if (record.state === "retry") attempts++;
+    if (record.sha === sha && record.state === "approval") approval = true;
   }
 
   // The deployment record is independent of the number of successful no-op ticks.
@@ -360,14 +363,14 @@ export async function candidate(env, fetchImpl = fetch) {
     if (status?.state === "success") return { sha, tried: true };
   }
   const recent = await Promise.all(successful.workflow_runs.filter(earlier).map(read));
-  if (recent.some(({ record, sameSlot }) => record &&
-    ((record.state === "shipped" && sameSlot) || (record.sha === sha && ["satisfied", "shipped"].includes(record.state))))) {
-    return { sha, tried: true };
-  }
+  if (recent.some(served)) return { sha, tried: true };
   if (approval) {
     return { sha, tried: true, notice: "This candidate still needs approval. See the failed approval attempt for the authorized rerun." };
   }
-  if (attempts >= SLOT_LIMIT) return { sha, tried: true, stop: `the slot reached its ${SLOT_LIMIT}-attempt limit` };
+  if (attempts >= SLOT_LIMIT) return stopped(`the slot reached its ${SLOT_LIMIT}-attempt limit`);
+  // Any run of this repository may mark a commit closed; a fork's run may not.
+  const { artifacts } = await request(`actions/artifacts?per_page=100&name=cd-closed-${sha}`);
+  if (artifacts.some((a) => !a.expired && a.workflow_run?.repository_id === a.workflow_run?.head_repository_id)) return closed(sha);
   return { sha, tried: false };
 }
 
@@ -829,7 +832,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         throw new GateError(c.stop);
       }
       if (c.notice && env.GITHUB_STEP_SUMMARY) {
-        appendFileSync(env.GITHUB_STEP_SUMMARY, `### Awaiting approval: ${c.sha}\n\n${c.notice}\n`);
+        appendFileSync(env.GITHUB_STEP_SUMMARY, `### Not deployed: ${c.sha}\n\n${c.notice}\n`);
       }
       const r = authorize({ ...env, SLOT_SHA: c.sha }, isSlot ? await merger(env, c.sha) : "");
       if (c.tried && env.GITHUB_RUN_ATTEMPT === "1") return output({ sha: c.sha, deploy: "false", notice: "" });

@@ -121,7 +121,12 @@ test("a slot starts at 06:17, 14:17 and 22:17 ICT, however late the run is", () 
 
 const MAIN_CI = "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100";
 // Serves cd-deploy.yml runs by their `created` filter, like GitHub.
-const slotApi = (created_at, ci, earlier = [], jobs = {}) => async (url) => {
+const slotApi = (created_at, ci, earlier = [], jobs = {}, closed = []) => async (url) => {
+  if (url.includes("/actions/artifacts?")) {
+    const mark = { expired: false, workflow_run: { repository_id: 1, head_repository_id: 1 } };
+    const artifacts = closed.some((sha) => url.endsWith(`name=cd-closed-${sha}`)) ? [mark] : [];
+    return { ok: true, json: async () => ({ artifacts }) };
+  }
   const attempt = url.match(/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?per_page=100$/);
   const run = ci.find((entry) => entry.id === Number(attempt?.[1]));
   if (run) {
@@ -238,12 +243,64 @@ test("a pull failure can retry within the slot; health failure and rollback clos
     candidate(env, slotApi(created, ci, earlier, jobs));
   assert.equal((await take({ 50: [slotReport(SHA, "Safe to retry")] })).tried, false);
   assert.equal((await take({ 50: [slotReport(SHA)] })).tried, true);
-  assert.equal((await take({ 50: [{ name: `deploy ${SHA}`, conclusion: "failure" }] }, [run], "2026-12-24T15:40:00Z")).tried, true);
+  assert.match((await candidate(env, slotApi("2026-12-24T15:40:00Z", ci, [run], {}, [SHA]))).stop, /outcome is unknown/);
   const legacyVerifyFailure = [{ name: `deploy ${SHA}`, conclusion: "success" }, { name: "verify", conclusion: "failure" }];
-  assert.match((await take({ 50: legacyVerifyFailure })).stop, /outcome is unknown/);
+  assert.match((await take({ 50: legacyVerifyFailure })).notice, /outcome is unknown/);
   const exhausted = [run, { ...run, id: 51 }, { ...run, id: 52 }];
   const safe = Object.fromEntries(exhausted.map(({ id }) => [id, [slotReport(SHA, "Safe to retry")]]));
   assert.equal((await take(safe, exhausted)).tried, true);
+});
+
+// Feeds each tick's outcome back into the history: a stop or an attempt is a
+// red run, only an attempt has a slot record, and everything else is green.
+function ticker(ci, closed = []) {
+  const runs = [], jobs = {};
+  return async (at, step) => {
+    const result = await candidate({ ...ghEnv, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1" }, slotApi(at, ci, runs, jobs, closed));
+    const id = 100 + runs.length;
+    const conclusion = !result.tried || result.stop ? "failure" : "success";
+    runs.unshift({ id, event: "workflow_run", conclusion, created_at: at });
+    if (!result.tried) jobs[id] = [slotReport(result.sha, step)];
+    return result;
+  };
+}
+const tickTime = (n, i) => new Date(Date.parse("2026-12-24T07:20:00Z") + n * 8 * 3600e3 + i * 60e3).toISOString();
+
+test("repeat stop ticks stay green and never stop later slots from retrying a pull failure", async () => {
+  const tick = ticker([{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }]);
+  for (let n = 0; n < 8; n++) {
+    for (let i = 0; i < 3; i++) assert.deepEqual(await tick(tickTime(n, i), "Safe to retry"), { sha: SHA, tried: false }, `slot ${n}`);
+    for (let i = 3; i < 25; i++) {
+      const result = await tick(tickTime(n, i));
+      assert.equal(result.stop, undefined);
+      assert.match(result.notice, /3-attempt limit/);
+    }
+  }
+});
+
+test("a health failure closes its commit for every slot, with one red run each, and a repair ships", async () => {
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const closed = [];
+  const tick = ticker(ci, closed);
+  assert.equal((await tick(tickTime(0, 0))).tried, false);
+  closed.push(SHA);
+  for (let n = 0; n < 20; n++) {
+    const reds = [];
+    for (let i = 1; i < 22; i++) {
+      const result = await tick(tickTime(n, i));
+      assert.equal(result.tried, true, `slot ${n} retried a closed commit`);
+      if (result.stop) reds.push(i);
+    }
+    assert.deepEqual(reds, n ? [1] : [], `slot ${n}`);
+  }
+  const repair = "4".repeat(40);
+  ci.unshift({ id: 2, run_attempt: 1, run_number: 2, head_sha: repair, updated_at: tickTime(19, 30) });
+  assert.deepEqual(await tick(tickTime(20, 0)), { sha: repair, tried: false });
+});
+
+test("a closed slot result leaves the mark that later slots read", () => {
+  const workflow = readFileSync(repoFile(".github/workflows/cd-deploy.yml"), "utf8");
+  assert.match(workflow, /if: \$\{\{ steps\.result\.outputs\.state == 'closed' \}\}\n {8}uses: actions\/upload-artifact@\S+\n {8}with:\n {10}name: cd-closed-\$\{\{ needs\.authorize\.outputs\.sha \}\}/);
 });
 
 test("already current stays green and does not try the same SHA again", async () => {

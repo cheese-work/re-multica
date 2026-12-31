@@ -305,6 +305,20 @@ jobs:
       - name: Slot satisfied
         if: ${{ steps.result.outputs.state == 'satisfied' }}
         run: echo "No cutover needed."
+      # Later slots read only their own runs, so a closed commit needs a lasting mark.
+      - name: Mark the closed commit
+        if: ${{ steps.result.outputs.state == 'closed' }}
+        env:
+          SHA: ${{ needs.authorize.outputs.sha }}
+        run: echo "$SHA" > "$RUNNER_TEMP/cd-closed"
+      - name: Keep the commit closed for later slots
+        if: ${{ steps.result.outputs.state == 'closed' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cd-closed-${{ needs.authorize.outputs.sha }}
+          path: ${{ runner.temp }}/cd-closed
+          retention-days: 90
+          overwrite: true
       - name: Summarize the attempt
         env:
           SHA: ${{ needs.authorize.outputs.sha }}
