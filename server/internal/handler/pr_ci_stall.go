@@ -20,29 +20,34 @@ const draftCIStallSource = `
 	SELECT t.id FROM issue i
 	JOIN issue_pull_request l ON l.issue_id=i.id
 	JOIN github_pull_request p ON p.id=l.pull_request_id AND p.workspace_id=i.workspace_id
-	JOIN agent_task_queue t ON t.issue_id=i.id AND t.branch_name=p.branch
+	JOIN agent_task_queue t ON t.issue_id=i.id AND (t.branch_name=p.branch OR (t.id=$6 AND p.branch=$7))
 	WHERE i.id=$1 AND p.id=$2 AND p.head_sha=$3 AND p.snapshot_head_sha=$3
 		AND p.state='draft' AND p.checks_rollup_state='FAILURE'
 		AND i.status='in_progress' AND i.triage_state IS NULL
 		AND NOT EXISTS (SELECT 1 FROM comment q WHERE q.issue_id=i.id AND q.workspace_id=i.workspace_id
 			AND q.question IS NOT NULL AND q.question_answered_at IS NULL AND q.deleted_at IS NULL)
-		AND t.status IN ('completed','failed','cancelled') AND t.started_at IS NOT NULL
+		AND (t.status IN ('completed','failed','cancelled') OR (t.id=$6 AND t.status='running'))
+		AND ($6::uuid IS NULL OR t.id=$6) AND t.started_at IS NOT NULL
 		AND NOT issue_has_open_blockers(i.workspace_id, i.id)
-		AND NOT EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.issue_id=i.id
+		AND NOT EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.issue_id=i.id AND active.id IS DISTINCT FROM $6::uuid
 			AND active.status IN ('queued','dispatched','running','waiting_local_directory','deferred'))
 		AND NOT EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.issue_id=i.id AND w.workspace_id=i.workspace_id
 			AND w.enabled AND w.paused_reason IS NULL AND (w.expires_at IS NULL OR w.expires_at > now())
 			AND (w.max_fires IS NULL OR w.fire_count < w.max_fires)
 			AND w.condition @> '{"type":"pull_request","event":"checks_finished"}')
 		AND NOT EXISTS (SELECT 1 FROM agent_task_queue marked WHERE marked.issue_id=i.id
-			AND (marked.handoff_note=$5 OR (NOT $4::boolean AND marked.context->'draft_ci_stall_heads' ? $3)))
+			AND ((marked.handoff_note=$5 AND $6::uuid IS NULL) OR (NOT $4::boolean AND marked.context->'draft_ci_stall_heads' ? $3)))
 	ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1`
 
 func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, pr db.GithubPullRequest) error {
+	return h.checkDraftCIStall(ctx, issueID, pr, pgtype.UUID{}, "")
+}
+
+func (h *Handler) checkDraftCIStall(ctx context.Context, issueID pgtype.UUID, pr db.GithubPullRequest, completing pgtype.UUID, branch string) error {
 	active := os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
 	note := reviewCITimeoutNote(pr.PrNumber, pr.HeadSha)
 	var source pgtype.UUID
-	err := h.DB.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha, active, note).Scan(&source)
+	err := h.DB.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha, active, note, completing, branch).Scan(&source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -63,14 +68,22 @@ func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, 
 		if err != nil {
 			return err
 		}
-		return h.queuePRStallFollowup(ctx, issue, pr, author.AgentID, note, func(conn dbExecutor) (bool, error) {
+		eligible := func(conn dbExecutor) (bool, error) {
 			var currentSource pgtype.UUID
-			err := conn.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha, true, note).Scan(&currentSource)
+			err := conn.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha, true, note, completing, branch).Scan(&currentSource)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, nil
 			}
 			return currentSource == source, err
-		})
+		}
+		err = h.queuePRStallFollowup(ctx, issue, pr, author.AgentID, note, eligible)
+		if err != nil || !completing.Valid {
+			return err
+		}
+		if uncovered, err := eligible(h.DB); err != nil || uncovered {
+			return errors.Join(err, errors.New("draft required CI needs a follow-up run or checks wait"))
+		}
+		return nil
 	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
@@ -83,7 +96,7 @@ func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, 
 	tag, err := tx.Exec(ctx, `UPDATE agent_task_queue
 		SET context=COALESCE(context, '{}'::jsonb) || jsonb_build_object('draft_ci_stall_heads',
 			COALESCE(context->'draft_ci_stall_heads','{}'::jsonb) || jsonb_build_object($3::text,true))
-		WHERE id=(`+draftCIStallSource+`)`, issueID, pr.ID, pr.HeadSha, false, note)
+		WHERE id=(`+draftCIStallSource+`)`, issueID, pr.ID, pr.HeadSha, false, note, completing, branch)
 	if err != nil {
 		return err
 	}
@@ -93,6 +106,38 @@ func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, 
 	if tag.RowsAffected() == 1 {
 		slog.Info("draft required CI recovery candidate", "issue_id", uuidToString(issueID),
 			"pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha)
+	}
+	return nil
+}
+
+// Protect the handoff before acknowledging a successful terminal report. A CI
+// failure discovered after this point is handled by the snapshot callback.
+func (h *Handler) checkDraftCIBeforeCompletion(ctx context.Context, task db.AgentTaskQueue, branch string) error {
+	if os.Getenv("MULTICA_FLOW_RECOVERY") != "enabled" || !h.PRRefresh.Enabled() ||
+		task.Status != "running" || !task.IssueID.Valid {
+		return nil
+	}
+	if branch == "" {
+		branch = task.BranchName.String
+	}
+	if branch == "" {
+		return nil
+	}
+	prs, err := h.Queries.ListPullRequestsByIssue(ctx, task.IssueID)
+	if err != nil {
+		return err
+	}
+	for _, linked := range prs {
+		if linked.Branch.String != branch || linked.State != "draft" || linked.ChecksRollupState.String != "FAILURE" {
+			continue
+		}
+		pr, err := h.Queries.GetGitHubPullRequestByID(ctx, linked.ID)
+		if err != nil {
+			return err
+		}
+		if err := h.checkDraftCIStall(ctx, task.IssueID, pr, task.ID, branch); err != nil {
+			return err
+		}
 	}
 	return nil
 }

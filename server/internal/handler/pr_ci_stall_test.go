@@ -42,7 +42,7 @@ func TestDraftCIStallSource(t *testing.T) {
 	check := func(want bool) {
 		t.Helper()
 		var got pgtype.UUID
-		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head, false, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&got)
+		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head, false, reviewCITimeoutNote(pr.PrNumber, head), pgtype.UUID{}, "").Scan(&got)
 		if want && (err != nil || got != task) {
 			t.Fatalf("source = %v, %v, want %v", got, err, task)
 		}
@@ -91,6 +91,11 @@ func TestDraftCIStallSource(t *testing.T) {
 		check(false)
 	}
 	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task)
+	finished := completeTaskViaHandler(t, uuidToString(task), "Draft fix.")
+	if finished.Code != http.StatusOK {
+		t.Fatalf("completion with a queued CI follow-up = %d, want 200", finished.Code)
+	}
 	for range 2 {
 		if err := testHandler.observeDraftCIStall(ctx, parseUUID(issue), pr); err != nil {
 			t.Fatal(err)
@@ -101,5 +106,15 @@ func TestDraftCIStallSource(t *testing.T) {
 		issue, worker, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&dispatches)
 	if dispatches != 1 {
 		t.Fatalf("red draft started %d follow-ups, want 1", dispatches)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE issue_id=$1 AND handoff_note=$2",
+		issue, reviewCITimeoutNote(pr.PrNumber, head))
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task)
+	if reply := completeTaskViaHandler(t, uuidToString(task), "Still red."); reply.Code != http.StatusServiceUnavailable {
+		t.Fatalf("completion without a CI follow-up or checks wait = %d, want 503", reply.Code)
+	}
+	dbfx.Exec(t, `UPDATE issue_wakeup SET condition='{"type":"pull_request","event":"checks_finished"}' WHERE issue_id=$1`, issue)
+	if reply := completeTaskViaHandler(t, uuidToString(task), "Waiting for CI."); reply.Code != http.StatusOK {
+		t.Fatalf("completion with a checks wait = %d, want 200", reply.Code)
 	}
 }
