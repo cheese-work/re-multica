@@ -854,6 +854,7 @@ func init() {
 	// issue cancel-task
 	issueCancelTaskCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCancelTaskCmd.Flags().String("issue", "", "Issue ID/key to scope short run ID prefix resolution")
+	issueCancelTaskCmd.Flags().String("reason", "", "Why the run was stopped (include this when using a personal access token)")
 	// issue run-messages
 	issueRunMessagesCmd.Flags().String("output", "json", "Output format: table or json")
 	issueRunMessagesCmd.Flags().Int("since", 0, "Only return messages after this sequence number")
@@ -3962,7 +3963,8 @@ func runIssueCancelTask(cmd *cobra.Command, args []string) error {
 
 	var result map[string]any
 	path := "/api/tasks/" + url.PathEscape(taskRef.ID) + "/cancel"
-	if err := client.PostJSON(ctx, path, map[string]any{}, &result); err != nil {
+	reason, _ := cmd.Flags().GetString("reason")
+	if err := client.PostJSON(ctx, path, map[string]string{"reason": reason}, &result); err != nil {
 		return fmt.Errorf("cancel run: %w", err)
 	}
 
