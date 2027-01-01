@@ -577,6 +577,8 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 			body:   `{"reason":"  Scheduled maintenance  ","credential_type":"session_cookie","client_platform":"web"}`,
 			reason: "Scheduled maintenance"},
 		{name: "legacy token client", credential: middleware.CredentialPAT, platform: "cli", body: `{}`},
+		{name: "MCP token with reason", credential: middleware.CredentialMCPOAuth,
+			body: `{"reason":"Scheduled maintenance"}`, reason: "Scheduled maintenance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var taskID string
