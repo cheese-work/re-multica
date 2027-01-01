@@ -315,7 +315,8 @@ func (q *Queries) ListMergedIssueWaitCandidates(ctx context.Context, arg ListMer
 }
 
 const listOverdueIssueWaitCandidates = `-- name: ListOverdueIssueWaitCandidates :many
-SELECT i.id, i.assignee_id, i.due_date, (timer.last_task_id IS NOT NULL)::boolean AS second_miss
+SELECT i.id, i.assignee_id, i.due_date,
+    COALESCE(followup.status = 'completed' AND followup.completed_at IS NOT NULL, false)::boolean AS second_miss
 FROM issue i
 JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
@@ -330,8 +331,9 @@ WHERE i.workspace_id = $1
   AND i.status NOT IN ('backlog','todo','done','cancelled','cheese_decision')
   AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
   AND i.due_date < $2::date
-  AND (timer.last_task_id IS NULL
-       OR (followup.status = 'completed' AND followup.completed_at <= $3::timestamptz))
+  AND (followup.status IS DISTINCT FROM 'completed'
+       OR followup.completed_at IS NULL
+       OR followup.completed_at <= $3::timestamptz)
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
       AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
   AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
