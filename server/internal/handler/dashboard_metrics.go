@@ -104,7 +104,7 @@ func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	scope, source := "maker", ""
 	switch name {
-	case "usd_per_merged_pr", "runs_per_merged_pr", "hours_start_to_merge", "wasted_usd_pct", "reverted_or_reopened_pct":
+	case "usd_per_merged_pr", "runs_per_merged_pr", "hours_start_to_merge", "wasted_usd_pct", "reverted_or_reopened_pct", "merged_prs":
 	case "sub2api_quota_used_percent_5h", "sub2api_quota_used_percent_7d", "sub2api_quota_pace_5h", "sub2api_quota_pace_7d":
 		scope, source = "sub2api_account", "sub2api.get_account_quota"
 	default:

@@ -53,6 +53,8 @@ func serveGCOrigin(t *testing.T, origin string) string {
 func TestGCKeepsOnlyCopy(t *testing.T) {
 	const commit = "git -c commit.gpgsign=false commit -q --allow-empty -m only"
 	const branch = "git switch -qc work && " + commit
+	// Exercise ref namespaces through actual checkout removal. Include both
+	// unpublished history and refs whose commits are advertised by origin.
 	cases := []struct {
 		name, script string
 		remove       bool
@@ -66,12 +68,16 @@ func TestGCKeepsOnlyCopy(t *testing.T) {
 		{"annotated-tag", branch + " && git -c tag.gpgsign=false tag -am keep keep && git switch -q main && git branch -qD work && git reflog expire --expire=now HEAD", false},
 		{"non-commit-ref", "git tag blob HEAD:README.md", false},
 		{"other-ref", branch + " && git update-ref refs/backup/keep HEAD && git switch -q main && git branch -qD work && git reflog expire --expire=now HEAD", false},
+		{"notes-ref", "git notes add -m unpublished HEAD", false},
+		{"replace-ref", `git replace HEAD "$(git commit-tree HEAD^{tree} -p HEAD -m replacement)"`, false},
 		{"detached-reflog", "git switch -q --detach && " + commit + " && git switch -q main", false},
 		{"reset-reflog", commit + " && git reset -q --hard origin/main && git update-ref -d ORIG_HEAD", false},
 		{"orig-head", `git update-ref ORIG_HEAD "$(git commit-tree HEAD^{tree} -p HEAD -m only)"`, false},
 		{"other-worktree-safe", `git worktree add -q --detach "$1/../spare" HEAD`, true},
 		{"other-worktree-reflog", `git worktree add -q --detach "$1/../spare" HEAD && git -C "$1/../spare" -c commit.gpgsign=false commit -q --allow-empty -m only && git -C "$1/../spare" reset -q --hard origin/main && git -C "$1/../spare" update-ref -d ORIG_HEAD`, false},
 		{"stale-tracking-ref-only", branch + ` && git push -q origin work && git switch -q main && git branch -qD work && git reflog expire --expire=now HEAD && git -C "$1" update-ref -d refs/heads/work`, false},
+		{"non-origin-ref-only", branch + " && git remote add backup ../backup.git && git update-ref refs/remotes/backup/rescue HEAD && git switch -q main && git branch -qD work && git reflog expire --expire=now HEAD", false},
+		{"non-origin-ref-covered-by-origin", "git remote add upstream ../upstream.git && git update-ref refs/remotes/upstream/main HEAD", true},
 		{"deleted-branch-reflog", branch + " && git switch -q main && git branch -qD work", false},
 		{"deleted-same-name", branch + ` && git push -q origin work && git -C "$1" update-ref -d refs/heads/work`, false},
 		{"rewritten-same-name", branch + ` && git push -q origin work && git -C "$1" update-ref refs/heads/work refs/heads/main`, false},

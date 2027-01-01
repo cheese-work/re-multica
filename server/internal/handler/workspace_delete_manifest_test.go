@@ -23,6 +23,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"activity_log":                       workspaceDelete,
 	"agent":                              workspaceDelete,
 	"agent_builder_draft":                workspaceDelete,
+	"agent_instruction_change":           workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_config_proposal":              workspaceDelete,
 	"agent_review_pass":                  workspaceDelete,
@@ -44,6 +45,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_to_label":                     workspaceDelete,
 	"attachment":                         workspaceDelete,
 	"scheduled_autopilot_alert":          workspaceDelete,
+	"agent_queue_stall":                  workspaceDelete,
+	"issue_wait_preview":                 workspaceDelete,
 	"stuck_work_digest":                  workspaceDelete,
 	"autopilot":                          workspaceDelete,
 	"autopilot_collaborator":             workspaceDelete,
@@ -79,6 +82,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
 	"comment_code_verification":          workspaceDelete, // DeleteWorkspaceComments.
+	"owner_decision":                     workspaceDelete,
 	"confirmed_answer":                   workspaceDelete,
 	"preview_proof":                      workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
@@ -109,6 +113,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_pull_request":                workspaceDelete,
 	"github_pull_request_check_run":      workspaceDelete,
 	"github_pull_request_check_suite":    workspaceDelete,
+	"pr_ci_review_delay":                 workspaceDelete, // DeleteWorkspacePullRequests.
 	"inbox_item":                         workspaceDelete,
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,
@@ -217,14 +222,19 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"task_usage_hourly_dirty":            workspaceDelete,
 	"task_usage_hourly_rollup_state":     workspaceDeleteKeep,
 	"user":                               workspaceDeleteKeep,
-	"user_composio_connection":           workspaceDelete, // personal accounts made in the workspace; older rows have no workspace and stay
+	"user_acquisition":                   workspaceDeleteKeep, // Account-scoped first-touch signup attribution; account deletion removes it.
+	"user_composio_connection":           workspaceDelete,     // personal accounts made in the workspace; older rows have no workspace and stay
 	"vcs_commit_status":                  workspaceDelete,
 	"vcs_connection":                     workspaceDelete,
 	"vcs_pull_request":                   workspaceDelete,
 	"verification_code":                  workspaceDeleteKeep,
 	"account_deletion":                   workspaceDeleteKeep, // Account-scoped deletion audit, not workspace-owned.
 	"verification_code_lockout":          workspaceDeleteKeep,
+	"verification_code_send":             workspaceDeleteKeep,
 	"user_two_factor":                    workspaceDeleteKeep, // Account-scoped two-step verification; account deletion removes it.
+	"two_factor_policy":                  workspaceDeleteKeep, // Account-scoped: protects the owner's machine in every workspace.
+	"two_factor_policy_change":           workspaceDeleteKeep, // Account-scoped history of two_factor_policy; account deletion removes it.
+	"two_factor_grant":                   workspaceDeleteKeep, // Account-scoped verification of a machine; account deletion removes it.
 	"user_totp":                          workspaceDeleteKeep, // Account-scoped authenticator secret; account deletion removes it.
 	"user_recovery_code":                 workspaceDeleteKeep, // Account-scoped recovery codes; account deletion removes them.
 	"auth_login_challenge":               workspaceDeleteKeep, // Account-scoped pending sign-ins; account deletion removes them.

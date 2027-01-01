@@ -23,12 +23,12 @@ type dashboardPage struct {
 	UpdatedAt *string              `json:"updated_at"`
 }
 
-// Only the dashboard's seven names can enter a saved spec. The temporary
+// Only the dashboard's named queries can enter a saved spec. The temporary
 // authoring syntax names the dataset, while the metric bridge uses metric IDs.
 func dashboardCardMetric(query string) (name string, quota bool) {
 	switch query {
 	case "delivery.usd_per_merged_pr", "delivery.runs_per_merged_pr", "delivery.hours_start_to_merge",
-		"delivery.wasted_usd_pct", "delivery.reverted_or_reopened_pct":
+		"delivery.wasted_usd_pct", "delivery.reverted_or_reopened_pct", "delivery.merged_prs":
 		return strings.TrimPrefix(query, "delivery."), false
 	case "sub2api.quota_pace_5h", "sub2api.quota_pace_7d":
 		return strings.Replace(query, ".", "_", 1), true

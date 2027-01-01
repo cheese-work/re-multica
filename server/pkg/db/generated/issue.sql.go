@@ -537,6 +537,9 @@ const deleteIssueDependents = `-- name: DeleteIssueDependents :exec
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
 ),
+cleared_wait_previews AS (
+    DELETE FROM issue_wait_preview WHERE workspace_id = $2 AND issue_id IN (SELECT target.id FROM target)
+),
 cleared_wakeup_receipts AS (
     DELETE FROM issue_wakeup_receipt
     WHERE wakeup_id IN (SELECT issue_wakeup.id FROM issue_wakeup WHERE issue_wakeup.issue_id IN (SELECT target.id FROM target))
@@ -758,7 +761,11 @@ WHERE workspace_id = $1
   AND triage_state IS NULL
   AND project_id IS NOT DISTINCT FROM $3::uuid
   AND parent_issue_id IS NOT DISTINCT FROM $4::uuid
-  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = $5
+  -- The hash is the key of idx_issue_workspace_normalized_title and must match
+  -- its expression; without it this reads every issue in the workspace. The
+  -- title comparison still decides, so a hash collision is never a duplicate.
+  AND md5(lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))))::uuid = md5($5::text)::uuid
+  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = $5::text
 ORDER BY created_at ASC
 LIMIT 1
 `
@@ -1424,6 +1431,34 @@ func (q *Queries) IssueHasDuplicates(ctx context.Context, arg IssueHasDuplicates
 	var has_duplicates bool
 	err := row.Scan(&has_duplicates)
 	return has_duplicates, err
+}
+
+const issueParentWouldCycle = `-- name: IssueParentWouldCycle :one
+WITH RECURSIVE ancestors(id) AS (
+    SELECT $2::uuid
+    UNION
+    SELECT i.parent_issue_id FROM issue AS i
+    JOIN ancestors AS a ON i.id = a.id
+    WHERE i.workspace_id = $3 AND i.parent_issue_id IS NOT NULL
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = $1::uuid)::boolean
+`
+
+type IssueParentWouldCycleParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	ParentID    pgtype.UUID `json:"parent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Whether making parent_id the parent of issue_id would put issue_id under
+// itself. Walks the whole chain; UNION drops ids already visited, so the walk
+// ends even on a tree that already has a loop. A write checks this under
+// LockIssueBlockerGraph.
+func (q *Queries) IssueParentWouldCycle(ctx context.Context, arg IssueParentWouldCycleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issueParentWouldCycle, arg.IssueID, arg.ParentID, arg.WorkspaceID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listChildIssues = `-- name: ListChildIssues :many

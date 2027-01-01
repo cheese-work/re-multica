@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -31,7 +32,7 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 		r.Put("/page", testHandler.PutDashboardPage)
 	})
 	pagePath := "/api/dashboard/page"
-	good := `root = Column([Number("Cost", "delivery.usd_per_merged_pr"), Status("Pace", "sub2api.quota_pace_7d")])`
+	good := `root = Column([Number("Cost", "delivery.usd_per_merged_pr"), Bar("Merged PRs", "delivery.merged_prs"), Status("Pace", "sub2api.quota_pace_7d")])`
 	put := func(r *http.Request, code int) dashboardPage {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -96,6 +97,19 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 	if !strings.Contains(ownerView, "quota_pace_7d") || strings.Contains(ownerView, `"source"`) ||
 		!strings.Contains(memberView, "usd_per_merged_pr") || strings.Contains(memberView, "quota_pace_7d") {
 		t.Fatalf("unexpected plugin views: owner=%s member=%s", ownerView, memberView)
+	}
+	today := time.Now().In(time.FixedZone("ICT", 7*60*60)).Format(time.DateOnly)
+	dbfx.Cleanup(t, "DELETE FROM metric_point WHERE workspace_id = $1 AND scope_id = 'rc661-merged'", testWorkspaceID)
+	dbfx.Exec(t, `INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
+        VALUES ($1, 'merged_prs', 'maker', 'rc661-merged', $2, 4, 'v2-scorecard')`, testWorkspaceID, today)
+	metric := pluginActionRequest(http.MethodGet, "/api/plugin-bridge/v1/metrics/merged_prs", installation, nil, map[string]string{"name": "merged_prs"})
+	metric.Header.Set("X-User-ID", member)
+	metric = metric.WithContext(middleware.WithLoginSession(metric.Context()))
+	response := httptest.NewRecorder()
+	testHandler.GetPluginMetric(response, metric)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), today) ||
+		!strings.Contains(response.Body.String(), `"value":4,"source":"v2-scorecard"`) {
+		t.Fatalf("dated merged PR series: %d %s", response.Code, response.Body)
 	}
 	dbfx.Project(t, "Private dashboard project", testutil.Cols{"visibility": "private"})
 	put(save(member, `root = Column([Number("Cost", "delivery.usd_per_merged_pr")])`), http.StatusForbidden)

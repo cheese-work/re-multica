@@ -282,7 +282,8 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 		})
 	}
 	var notices inbox.Deferred
-	if err == nil && code == http.StatusCreated && (p.Operation.String == agentProfileOperation || p.Operation.String == workspaceRepoAddOperation) {
+	if err == nil && code == http.StatusCreated && (p.Operation.String == agentProfileOperation ||
+		p.Operation.String == workspaceRepoAddOperation || (p.Operation.String == workspaceSettingsOperation && providerBrakeOnly(p.Changes))) {
 		err = deliverConfigApproval(ctx, q, &notices, row, task)
 	}
 	if err != nil || tx.Commit(ctx) != nil {

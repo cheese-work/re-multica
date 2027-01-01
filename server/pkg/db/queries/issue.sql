@@ -422,6 +422,20 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
 ORDER BY i.id
 FOR UPDATE OF i;
 
+-- name: IssueParentWouldCycle :one
+-- Whether making parent_id the parent of issue_id would put issue_id under
+-- itself. Walks the whole chain; UNION drops ids already visited, so the walk
+-- ends even on a tree that already has a loop. A write checks this under
+-- LockIssueBlockerGraph.
+WITH RECURSIVE ancestors(id) AS (
+    SELECT sqlc.arg('parent_id')::uuid
+    UNION
+    SELECT i.parent_issue_id FROM issue AS i
+    JOIN ancestors AS a ON i.id = a.id
+    WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.parent_issue_id IS NOT NULL
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = sqlc.arg('issue_id')::uuid)::boolean;
+
 -- A mark only counts while the duplicate is cancelled and its original still
 -- exists. Writes keep that true, but a server predating this feature (after a
 -- rollback that kept the column) can reopen a duplicate or delete an original
@@ -502,7 +516,11 @@ WHERE workspace_id = $1
   AND triage_state IS NULL
   AND project_id IS NOT DISTINCT FROM sqlc.arg('project_id')::uuid
   AND parent_issue_id IS NOT DISTINCT FROM sqlc.arg('parent_issue_id')::uuid
-  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = sqlc.arg('normalized_title')
+  -- The hash is the key of idx_issue_workspace_normalized_title and must match
+  -- its expression; without it this reads every issue in the workspace. The
+  -- title comparison still decides, so a hash collision is never a duplicate.
+  AND md5(lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))))::uuid = md5(sqlc.arg('normalized_title')::text)::uuid
+  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = sqlc.arg('normalized_title')::text
 ORDER BY created_at ASC
 LIMIT 1;
 
@@ -556,6 +574,9 @@ LIMIT 1;
 -- wakeup left and record nothing for an issue that is going away.
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+),
+cleared_wait_previews AS (
+    DELETE FROM issue_wait_preview WHERE workspace_id = $2 AND issue_id IN (SELECT target.id FROM target)
 ),
 cleared_wakeup_receipts AS (
     DELETE FROM issue_wakeup_receipt

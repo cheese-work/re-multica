@@ -43,7 +43,7 @@ SELECT sqlc.embed(m), u.email, ARRAY(
 FROM member m
 JOIN "user" u ON u.id = m.user_id
 WHERE m.workspace_id = sqlc.arg('workspace_id') AND m.user_id = sqlc.arg('user_id')
-  AND u.deleted_at IS NULL;
+  AND u.deleted_at IS NULL AND u.suspended_at IS NULL;
 
 -- name: ListProjectMembers :many
 SELECT pm.workspace_id, pm.project_id, pm.user_id, pm.added_by, pm.created_at,

@@ -11,15 +11,44 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+const checkoutProofHold = 30 * time.Second
+const checkoutProofTTL = 35 * time.Second
+
+type checkoutObservation struct {
+	protocol.CheckoutProgress
+	since time.Time
+}
+
 // A busy runtime cannot suppress another runtime's heartbeat request.
 func (d *Daemon) verifyCheckout(runtime string, q protocol.CheckoutProbe) {
 	defer d.checkoutBusy.Delete(runtime)
+	previous, _ := d.checkoutReady.Load(runtime)
+	current, _ := previous.(*checkoutObservation)
+	sameTask := current != nil && current.After == q.TaskID
+	// Give each new proof a full sweep to be observed. Recheck the same
+	// checkout on every probe so its proof stays fresh or is revoked.
+	if current != nil && current.Proof != nil && !sameTask && time.Since(current.since) < checkoutProofHold {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result := &protocol.CheckoutProgress{After: q.TaskID, Proof: checkoutProof(ctx, d.cfg.WorkspacesRoot, q)}
+	proof := checkoutProof(ctx, d.cfg.WorkspacesRoot, q)
+	if proof == nil && current != nil && current.Proof != nil && !sameTask {
+		// A failed probe for a different checkout must not erase a proof
+		// that is still being reported. Its expiry will advance the cursor.
+		return
+	}
+	since := time.Now()
+	if sameTask && current.Proof != nil && proof != nil && current.Proof.Key == proof.Key {
+		since = current.since
+	}
+	result := &checkoutObservation{
+		CheckoutProgress: protocol.CheckoutProgress{After: q.TaskID, Proof: proof},
+		since:            since,
+	}
 	d.checkoutReady.Store(runtime, result)
-	time.AfterFunc(20*time.Second, func() {
-		cursor := &protocol.CheckoutProgress{After: q.TaskID}
+	time.AfterFunc(checkoutProofTTL, func() {
+		cursor := &checkoutObservation{CheckoutProgress: protocol.CheckoutProgress{After: q.TaskID}}
 		if d.checkoutReady.CompareAndSwap(runtime, result, cursor) {
 			time.AfterFunc(time.Minute, func() { d.checkoutReady.CompareAndDelete(runtime, cursor) })
 		}
@@ -32,7 +61,7 @@ func (d *Daemon) checkoutReports() *protocol.CheckoutReports {
 		if out == nil {
 			out = make(protocol.CheckoutReports)
 		}
-		out[k.(string)] = *v.(*protocol.CheckoutProgress)
+		out[k.(string)] = v.(*checkoutObservation).CheckoutProgress
 		return true
 	})
 	if out == nil {

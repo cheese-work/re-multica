@@ -1,0 +1,13 @@
+{
+  "commit": "88c2c27dfcafa429ed3a039a801a4921a18b630f",
+  "exceptions": [
+    {"screen": "runtimes-1440-light", "role": "button", "name": "Add runtime", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"},
+    {"screen": "runtimes-1440-light", "role": "columnheader", "name": "CLI", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"},
+    {"screen": "runtimes-1440-light", "role": "columnheader", "name": "Workload", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"},
+    {"screen": "runtimes-1440-dark", "role": "button", "name": "Add runtime", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"},
+    {"screen": "runtimes-1440-dark", "role": "columnheader", "name": "CLI", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"},
+    {"screen": "runtimes-1440-dark", "role": "columnheader", "name": "Workload", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"},
+    {"screen": "runtimes-390-light", "role": "button", "name": "Add runtime", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"},
+    {"screen": "runtimes-390-dark", "role": "button", "name": "Add runtime", "kind": "missing", "feature": "runtime-machines-ui.md", "design": "https://github.com/cheese-work/re-multica/tree/cf0809cb068cb7fc74a6d61fa219612aed8ee9ab/design/runtimes-machines/approved"}
+  ]
+}

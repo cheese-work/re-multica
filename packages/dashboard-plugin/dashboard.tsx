@@ -38,7 +38,11 @@ function CardBody({ card }: { card: Card }) {
   if (!card.points.length) return <p>No data</p>;
   const latest = [...new Map(card.points.map((point) => [point.scope_id, point])).values()];
   const maxAge = card.query.startsWith("sub2api.") ? 30 * 60_000 : 48 * 60 * 60_000;
-  const fresh = latest.every((point) => point.value !== null && point.updated_at && Date.now() - Date.parse(point.updated_at) < maxAge);
+  const fresh = latest.every((point) => {
+    const observed = card.query.startsWith("sub2api.") ? point.updated_at : `${point.at}T00:00:00+07:00`;
+    return point.value !== null && point.updated_at && observed &&
+      Date.now() - Math.min(Date.parse(observed), Date.parse(point.updated_at)) < maxAge;
+  });
   const rows = latest.map((point) => {
     const time = point.updated_at ?? point.at;
     const label = valueLabel(card.query, point.value);
@@ -46,18 +50,18 @@ function CardBody({ card }: { card: Card }) {
     const status = card.component === "Status" && point.value !== null
       ? card.query.includes("pace") ? point.value > 1 ? "Over pace" : "On pace" : "Reported"
       : null;
-    return { id: point.scope_id, time, series, label, status };
+    return { id: point.scope_id, time, series, label, status, date: point.at, source: point.source };
   });
   return <>
     <p>{fresh ? "Fresh" : "Stale"}</p>
     {(card.component === "Line" || card.component === "Bar") && <Trend card={card} series={latest} />}
     {card.component === "Table" ? (
       <table>
-        <thead><tr><th scope="col">Series</th><th scope="col">Value</th><th scope="col">Updated</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.id}><th scope="row">{row.series}</th><td>{row.label}</td><td><Age time={row.time} /></td></tr>)}</tbody>
+        <thead><tr><th scope="col">Series</th><th scope="col">Value</th><th scope="col">Source</th><th scope="col">Updated</th></tr></thead>
+        <tbody>{rows.map((row) => <tr key={row.id}><th scope="row">{row.series}</th><td>{row.label}</td><td>{row.source}</td><td><Age time={row.time} /></td></tr>)}</tbody>
       </table>
     ) : <ul>{rows.map((row) => (
-      <li key={row.id}>{row.series} <strong>{row.label}</strong> {row.status} <Age time={row.time} /></li>
+      <li key={row.id}>{row.series} <strong>{row.label}</strong> {row.status} · {row.source} · {row.date} · <Age time={row.time} /></li>
     ))}</ul>}
   </>;
 }
@@ -123,6 +127,7 @@ function Dashboard() {
     {busy && !cards && <p role="status">Loading dashboard…</p>}
     {failed && <p role="alert">Could not refresh the dashboard.</p>}
     {cards?.length === 0 && <p>Save cards with multica dashboard set.</p>}
+    {cards?.some((card) => card.query === "delivery.merged_prs") && <p>Review wait, deployments and acceptances: no verified RC-663 series.</p>}
     <div className="cards">{cards?.map((card) => (
       <section key={card.id} aria-label={card.title}><h2>{card.title}</h2><CardBody card={card} /></section>
     ))}</div>
