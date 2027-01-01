@@ -74,7 +74,6 @@ export function MachineRuns({
   const { t } = useT("runtimes");
   const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
-  const paths = useWorkspacePaths();
   const groupId = useId();
   const machines = buildRuntimeMachines(runtimes, { now: Date.now() });
 
@@ -163,9 +162,7 @@ export function MachineRuns({
                       {noBackup && agent && (
                         <div className="flex flex-wrap items-center gap-x-3">
                           {showSettings && (
-                            <AppLink href={`${paths.agentDetail(agent.id)}?view=runtime_order`} className="inline-flex min-h-11 items-center underline">
-                              {t(($) => $.machine.drain.backup_settings)}
-                            </AppLink>
+                            <BackupSettingsLink wsId={wsId} agent={agent} identityId={identityId} />
                           )}
                           {paused && (
                             <MoveRun wsId={wsId} runtimeId={runtimeId} taskId={run.task_id} agent={agent} runtimes={runtimes} nameOf={nameOf} effectId={effectId} identityId={identityId} />
@@ -181,6 +178,25 @@ export function MachineRuns({
         })}
       </div>
     </ObjectSectionCard>
+  );
+}
+
+function BackupSettingsLink({ wsId, agent, identityId }: { wsId: string; agent: Agent; identityId: string }) {
+  const { t } = useT("runtimes");
+  const paths = useWorkspacePaths();
+  const labelId = useId();
+  const canEdit = useAgentPermissions(agent, wsId).canEdit.allowed;
+  if (!canEdit || agent.archived_at) return null;
+
+  return (
+    <AppLink
+      id={labelId}
+      href={`${paths.agentDetail(agent.id)}?view=runtime_order`}
+      aria-labelledby={`${labelId} ${identityId}`}
+      className="inline-flex min-h-11 items-center underline"
+    >
+      {t(($) => $.machine.drain.backup_settings)}
+    </AppLink>
   );
 }
 

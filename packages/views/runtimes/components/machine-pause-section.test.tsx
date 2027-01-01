@@ -169,7 +169,7 @@ describe("MachinePauseSection", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(4);
     expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("ORC-118");
     expect(screen.getByText("3 runs affected")).toBeInTheDocument();
-    const rowFor = (issue: string) => screen.getByRole("link", { name: new RegExp(issue) }).closest("li")!;
+    const rowFor = (issue: string) => screen.getByRole("link", { name: new RegExp(`^${issue}`) }).closest("li")!;
     expect(await within(rowFor("ORC-119")).findByRole("button", { name: /Move.*ORC-119/ })).toBeEnabled();
     expect(within(rowFor("ORC-120")).getByRole("button", { name: /Move/ })).toBeEnabled();
     expect(screen.getAllByRole("link", { name: /Backup settings/ })).toHaveLength(2);
@@ -220,6 +220,7 @@ describe("MachinePauseSection", () => {
     if (pause === paused && owner === "u-1") await waitFor(() => expect(getAgentRuntimeOrder).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByRole("button", { name: move })).not.toBeInTheDocument();
+    if (owner === "u-2") expect(screen.queryByRole("link", { name: /Backup settings/ })).not.toBeInTheDocument();
   });
 
   it("says so and offers no drain when the runs are unreadable", async () => {
