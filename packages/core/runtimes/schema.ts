@@ -1,6 +1,16 @@
 import { z } from "zod";
 import type { AgentRuntime } from "../types";
 
+export const RuntimeQueueWaitSchema = z.object({
+  machine: z.string().min(1),
+  version: z.string().optional(),
+  reason: z.enum(["low_disk", "low_memory", "update_hold", "paused", "offline", "unknown", "old_daemon"]),
+  since: z.string().optional(),
+  last_claim: z.string().optional(),
+  waiting: z.number().int().nonnegative(),
+});
+export type RuntimeQueueWait = z.infer<typeof RuntimeQueueWaitSchema>;
+
 export const AgentRuntimeSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
@@ -31,6 +41,7 @@ export const AgentRuntimeSchema = z.object({
     })
     .optional()
     .catch(undefined),
+  machine_queue_wait: RuntimeQueueWaitSchema.optional().catch(undefined),
   last_seen_at: z.string().nullable().catch(null),
   created_at: z.string().catch(""),
   updated_at: z.string().catch(""),

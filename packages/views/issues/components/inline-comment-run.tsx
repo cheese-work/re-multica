@@ -38,7 +38,7 @@ import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { queuedClaimReason } from "../../runtimes/components/claim-status";
-import { useClaimText } from "../../runtimes/components/claim-warnings";
+import { useClaimText, useRunMachineQueueWait } from "../../runtimes/components/claim-warnings";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
@@ -459,6 +459,7 @@ const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waitin
 function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): string {
   const { t } = useT("issues");
   const claimText = useClaimText();
+  const machineWait = useRunMachineQueueWait(task);
   const isQueued = task.status === "queued";
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
   const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
@@ -467,6 +468,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
 
   return useMemo(() => {
     if (!isQueued) return t(($) => $.inline_run.queued);
+    if (machineWait) return machineWait;
     const agent = agents?.find((a) => a.id === task.agent_id);
     const runtime = runtimes?.find((r) => r.id === (task.runtime_id || agent?.runtime_id));
     const presence =
@@ -508,11 +510,9 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       case "agent_busy":
         return t(($) => $.inline_run.queued_agent_busy, { name });
       default:
-        return reason
-          ? claimText(($) => $.claim_pause.waiting, { reason: claimText(($) => $.claim_pause.reason[reason]) })
-          : t(($) => $.inline_run.queued);
+        return t(($) => $.inline_run.queued);
     }
-  }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t, claimText]);
+  }, [isQueued, machineWait, agents, runtimes, snapshot, issueTasks, task, name, t, claimText]);
 }
 
 const NO_STEERS: readonly DeliveredSteer[] = [];

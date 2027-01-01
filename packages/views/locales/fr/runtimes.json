@@ -26,8 +26,12 @@
       "offline": "Hors ligne",
       "busy": "Tous les créneaux sont occupés",
       "quota": "En attente du quota du fournisseur",
-      "unknown": "Motif non signalé"
+      "unknown": "Cause inconnue"
     },
+    "last_claim": "Dernière exécution prise en charge à {{when}}",
+    "no_last_claim": "Aucune prise en charge précédente enregistrée",
+    "update_daemon": "Le daemon {{version}} est trop ancien pour indiquer la cause. Mettez-le à jour.",
+    "affected_agents": "Agents concernés : {{agents}}",
     "resume": {
       "low_disk": "Reprend dès que de l’espace disque est disponible",
       "low_memory": "Reprend dès que de la mémoire est disponible",

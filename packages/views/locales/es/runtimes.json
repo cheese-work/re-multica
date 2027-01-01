@@ -26,8 +26,12 @@
       "offline": "Sin conexión",
       "busy": "Todas las plazas ocupadas",
       "quota": "En espera por la cuota del proveedor",
-      "unknown": "Motivo sin informar"
+      "unknown": "Causa desconocida"
     },
+    "last_claim": "Última ejecución aceptada: {{when}}",
+    "no_last_claim": "No hay ejecuciones aceptadas registradas",
+    "update_daemon": "El daemon {{version}} es demasiado antiguo para informar del motivo. Actualízalo.",
+    "affected_agents": "Agentes afectados: {{agents}}",
     "resume": {
       "low_disk": "Se reanuda al recuperarse el espacio en disco",
       "low_memory": "Se reanuda cuando haya memoria disponible",

@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"context"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func (f *fallbackFixture) watchdog(want int) {
@@ -67,13 +70,13 @@ func TestRuntimeWatchdogDelayedReviewQueueLifecycle(t *testing.T) {
 	f.exec(`UPDATE agent_task_queue SET not_before=$2,
 		context=context || '{"review_ci_unavailable":true}'::jsonb WHERE id=$1`, task, f.now.Add(time.Minute))
 	f.watchdog(1)
-	f.queueNotice("stalled", "fallback-agent's queue is stalled")
+	f.queueNotice("stalled", "machine-0 queue is stalled")
 	f.now = f.now.Add(time.Minute)
 	f.exec("UPDATE agent_task_queue SET not_before=$2 WHERE id=$1", task, f.now.Add(time.Minute))
 	f.watchdog(1)
 	f.exec("UPDATE agent_task_queue SET status='cancelled', completed_at=$2 WHERE id=$1", task, f.now)
 	f.watchdog(2)
-	f.queueNotice("recovered", "fallback-agent's queue stall cleared")
+	f.queueNotice("recovered", "Machine queue stall cleared")
 	f.watchdog(2)
 	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
 	f.watchdog(3)
@@ -226,7 +229,7 @@ func TestRuntimeWatchdogPrivateIssue(t *testing.T) {
 	if n := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND issue_id IS NOT NULL AND details ? 'runtime_stall'", f.fx.WorkspaceID, f.fx.UserID); n != 0 {
 		t.Fatalf("private issue notices for non-member owner = %d, want 0", n)
 	}
-	f.queueNotice("stalled", "fallback-agent's queue is stalled")
+	f.queueNotice("stalled", "machine-0 queue is stalled")
 	if n := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND issue_id=$3 AND details ? 'runtime_stall'", f.fx.WorkspaceID, admin, review); n != 1 {
 		t.Fatalf("issue-bound review notices for project member = %d, want 1", n)
 	}
@@ -266,7 +269,7 @@ func TestRuntimeWatchdogQueueIncidentSurvivesReviewRetryDelay(t *testing.T) {
 
 	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", task, f.now)
 	f.watchdog(2)
-	f.queueNotice("recovered", "fallback-agent's queue stall cleared")
+	f.queueNotice("recovered", "Machine queue stall cleared")
 	f.watchdog(2)
 }
 
@@ -311,4 +314,47 @@ func TestRuntimeWatchdogQueueIncidentReplayJanuary1(t *testing.T) {
 	f.exec("UPDATE agent_task_queue SET status='cancelled', completed_at=$2 WHERE id=$1", older, f.now)
 	f.watchdog(2)
 	f.watchdog(2)
+}
+
+func TestRuntimeWatchdogOldDaemon(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	f.exec(`UPDATE agent_runtime SET name='Example machine', runtime_mode='local', metadata='{"cli_version":"0.17.4","host_id":"shared-host"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
+	f.queue("completed", testutil.Cols{"started_at": f.now.Add(-30 * time.Minute)})
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	other := f.fx.Agent(t, "second agent", f.runtimes[1], testutil.Cols{"max_concurrent_tasks": 3})
+	f.fx.Task(t, other, testutil.Cols{"runtime_id": f.runtimes[1], "status": "queued", "created_at": f.now.Add(-11 * time.Minute)})
+	f.watchdog(1)
+	var body string
+	if err := f.pool.QueryRow(t.Context(), `SELECT body FROM inbox_item
+		WHERE workspace_id=$1 AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Example machine", "0.17.4", "Update it", "second agent", "Waiting runs: 2", "Last run taken at"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("notice missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "capacity is available") || strings.Contains(body, "Low disk") {
+		t.Fatalf("notice guesses the cause: %s", body)
+	}
+}
+
+func TestRuntimeWatchdogReportedPause(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	since := f.now.Add(-9 * time.Minute)
+	f.svc.ReadRuntimeQueueReport = func(context.Context, db.AgentRuntime) RuntimeQueueReport {
+		return RuntimeQueueReport{Reported: true, Reason: protocol.LowDisk, Since: &since}
+	}
+	f.watchdog(1)
+	var body, wait string
+	if err := f.pool.QueryRow(t.Context(), `SELECT body, details->>'machine_queue_wait' FROM inbox_item
+		WHERE workspace_id=$1 AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID).Scan(&body, &wait); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "capacity is available") || !strings.Contains(body, "Resumes when disk space recovers") ||
+		!strings.Contains(wait, `"reason":"low_disk"`) || !strings.Contains(wait, `"since":`) {
+		t.Fatalf("body=%q wait=%s", body, wait)
+	}
 }

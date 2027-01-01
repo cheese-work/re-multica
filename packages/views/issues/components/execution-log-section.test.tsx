@@ -2,7 +2,12 @@
 
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentTask } from "@multica/core/types";
+import type { AgentRuntime, AgentTask } from "@multica/core/types";
+import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
+import { runtimeKeys } from "@multica/core/runtimes/queries";
+import { AgentClaimWarning, MachineClaimWarnings } from "../../runtimes/components/claim-warnings";
+import { claimWorkload } from "../../runtimes/components/claim-status";
+import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockState = vi.hoisted(() => ({
@@ -340,6 +345,36 @@ describe("subtree execution log", () => {
 });
 
 describe("ActiveTaskRow", () => {
+  it("shows the same old-daemon facts on the agent, run and machine", () => {
+    const task = makeTask({ status: "queued", started_at: null });
+    const runtime: AgentRuntime = {
+      id: task.runtime_id, workspace_id: "workspace", name: "Example machine",
+      daemon_id: "sample-daemon", runtime_mode: "local", provider: "test", status: "online",
+      metadata: {}, device_info: "", owner_id: "user-1", visibility: "private", shared_with: [],
+      last_seen_at: null, created_at: "", updated_at: "",
+      machine_queue_wait: {
+        machine: "Example machine", version: "0.17.4", reason: "old_daemon" as const,
+        waiting: 2, last_claim: "2027-01-01T09:00:00Z",
+      },
+    };
+    const qc = new QueryClient();
+    qc.setQueryData(runtimeKeys.list(""), [runtime]);
+    qc.setQueryData(agentTaskSnapshotOptions("").queryKey, [task]);
+    const [machine] = buildRuntimeMachines([runtime], { now: Date.now() });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <AgentClaimWarning agentId={task.agent_id} runtimes={[runtime]} />
+        <ActiveTaskRow task={task} issueId="issue-1" />
+        <MachineClaimWarnings machine={machine!} workload={claimWorkload([task])} />
+      </QueryClientProvider>,
+    );
+    const explanations = screen.getAllByText(/Daemon 0\.17\.4 is too old to report why/);
+    expect(explanations).toHaveLength(3);
+    expect(new Set(explanations.map((item) => item.textContent)).size).toBe(1);
+    expect(explanations[0]).toHaveTextContent(/Example machine.*Cause unknown.*Last run taken.*2 queued.*Update it/);
+    expect(screen.queryByText(/capacity is available|low disk/i)).not.toBeInTheDocument();
+  });
+
   it("renders running status as elapsed time only", () => {
     renderWithI18n(
       <ActiveTaskRow

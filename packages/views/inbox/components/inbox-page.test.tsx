@@ -529,6 +529,23 @@ describe("InboxPage", () => {
     expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/acme/agents/reviewman");
   });
 
+  it("renders the saved machine facts on a queue stall notice", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=queue-stall");
+    listData.active = [item({
+      id: "queue-stall", issue_id: null, type: "runtime_queue_notice",
+      title: "Queue stall", body: "Legacy body",
+      details: {
+        affected_agents: "Agent A, Agent B",
+        machine_queue_wait: JSON.stringify({ machine: "Example machine", waiting: 2, reason: "old_daemon", version: "0.17.4" }),
+      },
+    })];
+    render(<InboxPage />);
+    expect(screen.getByText(/Example machine ·/)).toBeInTheDocument();
+    expect(screen.queryByText("Legacy body")).not.toBeInTheDocument();
+  });
+
   it("opens a notification the Work panel offered despite a type filter", () => {
     reset();
     layout.width = DESKTOP;

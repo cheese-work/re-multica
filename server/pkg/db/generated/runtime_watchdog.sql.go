@@ -11,9 +11,63 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listRuntimeQueueFacts = `-- name: ListRuntimeQueueFacts :many
+SELECT r.id AS runtime_id, waiting.total, waiting.over_five, waiting.oldest, claim.last_claim
+FROM agent_runtime r
+CROSS JOIN LATERAL (
+    SELECT count(*) AS total,
+           count(*) FILTER (WHERE t.created_at <= statement_timestamp() - interval '5 minutes') AS over_five,
+           min(t.created_at)::timestamptz AS oldest
+    FROM agent_task_queue t
+    WHERE t.runtime_id = r.id AND t.status IN ('queued', 'dispatched') AND t.started_at IS NULL AND t.completed_at IS NULL
+) waiting
+LEFT JOIN LATERAL (
+    SELECT coalesce(greatest(t.first_dispatched_at, t.dispatched_at), t.started_at)::timestamptz AS last_claim
+    FROM agent_task_queue t
+    WHERE t.runtime_id = r.id AND coalesce(greatest(t.first_dispatched_at, t.dispatched_at), t.started_at) IS NOT NULL
+    ORDER BY coalesce(greatest(t.first_dispatched_at, t.dispatched_at), t.started_at) DESC
+    LIMIT 1
+) claim ON true
+WHERE r.id = ANY($1::uuid[])
+`
+
+type ListRuntimeQueueFactsRow struct {
+	RuntimeID pgtype.UUID        `json:"runtime_id"`
+	Total     int64              `json:"total"`
+	OverFive  int64              `json:"over_five"`
+	Oldest    pgtype.Timestamptz `json:"oldest"`
+	LastClaim pgtype.Timestamptz `json:"last_claim"`
+}
+
+func (q *Queries) ListRuntimeQueueFacts(ctx context.Context, runtimeIds []pgtype.UUID) ([]ListRuntimeQueueFactsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeQueueFacts, runtimeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeQueueFactsRow{}
+	for rows.Next() {
+		var i ListRuntimeQueueFactsRow
+		if err := rows.Scan(
+			&i.RuntimeID,
+			&i.Total,
+			&i.OverFive,
+			&i.Oldest,
+			&i.LastClaim,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeStalls = `-- name: ListRuntimeStalls :many
 WITH queue_candidates AS (
-    SELECT a.workspace_id, a.id AS agent_id, t.created_at,
+    SELECT a.workspace_id, a.id AS agent_id, t.runtime_id, t.created_at,
            -- Retry timing affects opening and notice counts, but never closes an incident.
            (t.not_before IS NULL OR t.not_before <= $2::timestamptz
            OR (i.status = 'agent_review' AND t.context->'review_ci_delayed' = 'true'::jsonb)
@@ -63,17 +117,17 @@ WITH queue_candidates AS (
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
       AND ($1::uuid IS NULL OR a.workspace_id = $1)
 ), waiting AS (
-    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible) AS queued_count,
+    SELECT workspace_id, agent_id, runtime_id, count(*) FILTER (WHERE retry_eligible) AS queued_count,
            (min(created_at) FILTER (WHERE retry_eligible))::timestamptz AS oldest_queued_at,
            bool_or(can_open AND retry_eligible)::bool AS can_open
     FROM queue_candidates
-    GROUP BY workspace_id, agent_id
+    GROUP BY workspace_id, agent_id, runtime_id
     HAVING min(created_at) <= $2::timestamptz - interval '10 minutes'
 ), cancelled AS (
     -- Keep the same key while the window slides. A success or a gap
     -- longer than the window starts a new cancellation incident.
     SELECT a.workspace_id, a.id AS agent_id, NULL::uuid AS issue_id,
-           'cancel'::text AS cause, (
+           NULL::uuid AS runtime_id, 'cancel'::text AS cause, (
                SELECT history.id::text FROM (
                    SELECT h.id, h.completed_at,
                           lag(h.completed_at) OVER (ORDER BY h.completed_at, h.id) AS previous_at
@@ -106,12 +160,12 @@ WITH queue_candidates AS (
         OFFSET 2
     )
 ), stalls AS (
-    SELECT workspace_id, agent_id, issue_id, cause, incident FROM cancelled
+    SELECT workspace_id, agent_id, issue_id, runtime_id, cause, incident FROM cancelled
     UNION ALL
-    SELECT w.workspace_id, w.agent_id, NULL::uuid, 'queue', ''
+    SELECT w.workspace_id, w.agent_id, NULL::uuid, w.runtime_id, 'queue', ''
     FROM waiting w
     UNION ALL
-    SELECT i.workspace_id, i.assignee_id, i.id, 'issue_cancelled', latest.id::text
+    SELECT i.workspace_id, i.assignee_id, i.id, NULL::uuid, 'issue_cancelled', latest.id::text
     FROM issue i
     JOIN LATERAL (
         SELECT t.id, t.status, t.completed_at FROM agent_task_queue t
@@ -128,7 +182,7 @@ WITH queue_candidates AS (
           AND c.deleted_at IS NULL AND c.question IS NOT NULL AND c.question_answered_at IS NULL)
     UNION ALL
     -- One notice per visit to agent_review, even if a retry ends there.
-    SELECT i.workspace_id, i.assignee_id, i.id, 'review',
+    SELECT i.workspace_id, i.assignee_id, i.id, NULL::uuid, 'review',
            i.id::text || '/' || extract(epoch from i.status_changed_at)::text
     FROM issue i
     LEFT JOIN LATERAL (
@@ -143,7 +197,7 @@ WITH queue_candidates AS (
       AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.deleted_at IS NULL
           AND c.question IS NOT NULL AND c.question_answered_at IS NULL)
 )
-SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.incident::text AS incident,
+SELECT s.workspace_id, s.agent_id, s.issue_id, s.runtime_id, s.cause::text AS cause, s.incident::text AS incident,
        coalesce(a.name, '')::text AS agent_name,
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
        coalesce(q.can_open, false)::bool AS can_open,
@@ -151,7 +205,7 @@ SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.inciden
        q.oldest_queued_at
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
-LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id
+LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id AND q.runtime_id = s.runtime_id
 LEFT JOIN agent a ON a.id = s.agent_id AND a.workspace_id = w.id
 LEFT JOIN issue i ON i.id = s.issue_id AND i.workspace_id = w.id
 WHERE workspace_accepts_new_runs(w.id)
@@ -167,6 +221,7 @@ type ListRuntimeStallsRow struct {
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
 	AgentID        pgtype.UUID        `json:"agent_id"`
 	IssueID        pgtype.UUID        `json:"issue_id"`
+	RuntimeID      pgtype.UUID        `json:"runtime_id"`
 	Cause          string             `json:"cause"`
 	Incident       string             `json:"incident"`
 	AgentName      string             `json:"agent_name"`
@@ -191,6 +246,7 @@ func (q *Queries) ListRuntimeStalls(ctx context.Context, arg ListRuntimeStallsPa
 			&i.WorkspaceID,
 			&i.AgentID,
 			&i.IssueID,
+			&i.RuntimeID,
 			&i.Cause,
 			&i.Incident,
 			&i.AgentName,
@@ -213,49 +269,54 @@ const syncRuntimeQueueIncidents = `-- name: SyncRuntimeQueueIncidents :many
 WITH workspaces AS MATERIALIZED (
     SELECT w.id FROM workspace w
     WHERE ($1::uuid IS NULL OR w.id = $1)
-      AND (EXISTS (SELECT 1 FROM agent a
-                   WHERE a.workspace_id = w.id AND a.id = ANY($2::uuid[]))
+      AND (w.id = ANY($2::uuid[])
            OR EXISTS (SELECT 1 FROM agent_queue_stall s WHERE s.workspace_id = w.id))
     FOR KEY SHARE OF w
 ), opened AS (
-    INSERT INTO agent_queue_stall (workspace_id, agent_id)
-    SELECT a.workspace_id, a.id FROM agent a JOIN workspaces w ON w.id = a.workspace_id
-    WHERE a.id = ANY($2::uuid[])
-      AND a.archived_at IS NULL AND workspace_accepts_new_runs(w.id)
-    FOR KEY SHARE OF a
+    INSERT INTO agent_queue_stall (workspace_id, machine_key, agent_id)
+    SELECT candidate.workspace_id, candidate.machine_key, candidate.agent_id
+    FROM (SELECT unnest($2::uuid[]) AS workspace_id,
+                 unnest($3::text[]) AS machine_key,
+                 unnest($4::uuid[]) AS agent_id) candidate
+    JOIN workspaces w ON w.id = candidate.workspace_id
+    WHERE workspace_accepts_new_runs(w.id)
     ON CONFLICT DO NOTHING
-    RETURNING workspace_id, agent_id
+    RETURNING workspace_id, machine_key, agent_id
 ), cleared AS (
     DELETE FROM agent_queue_stall s USING workspaces w
-    WHERE s.workspace_id = w.id
-      AND NOT (s.agent_id = ANY($3::uuid[]))
-    RETURNING s.workspace_id, s.agent_id
-), changes AS (
-    SELECT workspace_id, agent_id, true AS opened FROM opened
-    UNION ALL
-    SELECT workspace_id, agent_id, false AS opened FROM cleared
+    WHERE s.workspace_id = w.id AND NOT (s.machine_key = ANY($5::text[]))
+    RETURNING s.workspace_id, s.machine_key, s.agent_id
 )
-SELECT c.workspace_id, a.name AS agent_name, c.agent_id, c.opened::bool AS opened
-FROM changes c
-JOIN agent a ON a.id = c.agent_id AND a.workspace_id = c.workspace_id
+SELECT workspace_id, machine_key, agent_id, true AS opened FROM opened
+UNION ALL
+SELECT workspace_id, machine_key, agent_id, false AS opened FROM cleared
 `
 
 type SyncRuntimeQueueIncidentsParams struct {
-	Scope           pgtype.UUID   `json:"scope"`
-	StalledAgentIds []pgtype.UUID `json:"stalled_agent_ids"`
-	WaitingAgentIds []pgtype.UUID `json:"waiting_agent_ids"`
+	Scope             pgtype.UUID   `json:"scope"`
+	OpeningWorkspaces []pgtype.UUID `json:"opening_workspaces"`
+	OpeningKeys       []string      `json:"opening_keys"`
+	OpeningAgents     []pgtype.UUID `json:"opening_agents"`
+	WaitingKeys       []string      `json:"waiting_keys"`
 }
 
 type SyncRuntimeQueueIncidentsRow struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	AgentName   string      `json:"agent_name"`
+	MachineKey  string      `json:"machine_key"`
 	AgentID     pgtype.UUID `json:"agent_id"`
 	Opened      bool        `json:"opened"`
 }
 
-// Take the workspace delete fence before touching its incident rows.
+// The watchdog serializes observations. The workspace delete fence also
+// protects new incident rows against a concurrent workspace deletion.
 func (q *Queries) SyncRuntimeQueueIncidents(ctx context.Context, arg SyncRuntimeQueueIncidentsParams) ([]SyncRuntimeQueueIncidentsRow, error) {
-	rows, err := q.db.Query(ctx, syncRuntimeQueueIncidents, arg.Scope, arg.StalledAgentIds, arg.WaitingAgentIds)
+	rows, err := q.db.Query(ctx, syncRuntimeQueueIncidents,
+		arg.Scope,
+		arg.OpeningWorkspaces,
+		arg.OpeningKeys,
+		arg.OpeningAgents,
+		arg.WaitingKeys,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +326,7 @@ func (q *Queries) SyncRuntimeQueueIncidents(ctx context.Context, arg SyncRuntime
 		var i SyncRuntimeQueueIncidentsRow
 		if err := rows.Scan(
 			&i.WorkspaceID,
-			&i.AgentName,
+			&i.MachineKey,
 			&i.AgentID,
 			&i.Opened,
 		); err != nil {

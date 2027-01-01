@@ -37,6 +37,7 @@ require (
 	github.com/tdewolff/parse/v2 v2.8.16
 	github.com/tidwall/pretty v1.2.1
 	github.com/yuin/goldmark v1.8.6
+	golang.org/x/mod v0.42.0
 	golang.org/x/image v0.47.0
 	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.36.0
@@ -87,7 +88,6 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261009151841-97e8ea77aa2a // indirect
 	golang.org/x/vuln v1.8.0 // indirect
 )

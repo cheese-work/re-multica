@@ -1,5 +1,7 @@
 "use client";
 
+import { RuntimeQueueWaitSchema } from "@multica/core/runtimes";
+import { useMachineQueueWaitText } from "../../runtimes/components/claim-warnings";
 import {
   useState,
   useEffect,
@@ -183,6 +185,30 @@ import { useT } from "../../i18n";
 
 /** The phone's Inbox list, apart from the Work panel section's. */
 const INBOX_PAGE_LIST = "page";
+
+function parseMachineQueueWait(raw?: string) {
+  if (!raw) return undefined;
+  try {
+    const parsed = RuntimeQueueWaitSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function MachineQueueNotice({ wait, agents }: {
+  wait: NonNullable<ReturnType<typeof parseMachineQueueWait>>;
+  agents?: string;
+}) {
+  const format = useMachineQueueWaitText();
+  const { t } = useT("runtimes");
+  return (
+    <div className="mt-4 space-y-2 text-body leading-relaxed text-foreground">
+      <p>{format(wait)}</p>
+      {agents && <p>{t(($) => $.claim_pause.affected_agents, { agents })}</p>}
+    </div>
+  );
+}
 
 export function InboxPage() {
   const queryClient = useQueryClient();
@@ -556,6 +582,9 @@ export function InboxPage() {
   const detailKey = useDeferredValue(selectedKey);
   const detailSwapping = detailKey !== selectedKey;
   const detailItem = resolveDetailItem(selectionItems, selectedKey, detailKey);
+  const machineWait = detailItem?.type === "runtime_queue_notice"
+    ? parseMachineQueueWait(detailItem.details?.machine_queue_wait)
+    : undefined;
 
   // The gap above is invisible to the navigation adapter — the inbox stays on
   // the same route and only rewrites `?issue=` — so report it explicitly and
@@ -1886,6 +1915,8 @@ export function InboxPage() {
         <div className="mt-4 text-body leading-relaxed text-foreground">
           {t(($) => $.detail.project_owner_joined_body, { name: detailItem.details.joined_by })}
         </div>
+      ) : machineWait ? (
+        <MachineQueueNotice wait={machineWait} agents={detailItem.details?.affected_agents} />
       ) : detailItem.body ? (
         <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
           {detailItem.body}

@@ -51,13 +51,14 @@ type TaskService struct {
 	// Now is the clock that stamps a deferred retry's fire_at. Nil is time.Now.
 	Now func() time.Time
 
-	Queries   *db.Queries
-	TxStarter TxStarter
-	Hub       *realtime.Hub
-	Bus       *events.Bus
-	Analytics analytics.Client
-	Metrics   *obsmetrics.BusinessMetrics
-	Wakeup    TaskWakeupNotifier
+	Queries                *db.Queries
+	TxStarter              TxStarter
+	Hub                    *realtime.Hub
+	Bus                    *events.Bus
+	Analytics              analytics.Client
+	Metrics                *obsmetrics.BusinessMetrics
+	ReadRuntimeQueueReport func(context.Context, db.AgentRuntime) RuntimeQueueReport
+	Wakeup                 TaskWakeupNotifier
 	// TerminalWakeup pushes daemon:task_terminal to the daemon holding a task
 	// once the server moves it to a terminal state. Nil skips the hint; the
 	// daemon's status poll remains the correctness path.

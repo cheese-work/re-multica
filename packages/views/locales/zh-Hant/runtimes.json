@@ -26,8 +26,12 @@
       "offline": "離線",
       "busy": "所有槽位均已占用",
       "quota": "等待供應商配額",
-      "unknown": "未回報原因"
+      "unknown": "原因未知"
     },
+    "last_claim": "上次接收執行：{{when}}",
+    "no_last_claim": "沒有先前的接收記錄",
+    "update_daemon": "常駐程式 {{version}} 版本過舊，無法回報原因。請更新。",
+    "affected_agents": "受影響的代理程式：{{agents}}",
     "resume": {
       "low_disk": "磁碟空間恢復後自動繼續",
       "low_memory": "有可用記憶體後自動繼續",

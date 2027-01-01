@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,22 +77,46 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		if err != nil {
 			return err
 		}
-		waiting := make([]pgtype.UUID, 0)
-		stalled := make([]pgtype.UUID, 0)
-		queueStats := make(map[pgtype.UUID]db.ListRuntimeStallsRow)
+		runtimeIDs := make([]pgtype.UUID, 0)
 		for _, row := range rows {
-			if row.Cause != "queue" {
-				continue
-			}
-			waiting = append(waiting, row.AgentID)
-			if row.CanOpen {
-				stalled = append(stalled, row.AgentID)
-				queueStats[row.AgentID] = row
+			if row.Cause == "queue" {
+				runtimeIDs = append(runtimeIDs, row.RuntimeID)
 			}
 		}
-		changes, err := q.SyncRuntimeQueueIncidents(ctx, db.SyncRuntimeQueueIncidentsParams{
-			Scope: scope, StalledAgentIds: stalled, WaitingAgentIds: waiting,
-		})
+		runtimes, err := q.GetAgentRuntimes(ctx, runtimeIDs)
+		if err != nil {
+			return err
+		}
+		keys := make(map[pgtype.UUID]string)
+		for _, rt := range runtimes {
+			keys[rt.ID] = runtimeQueueMachineKey(rt)
+		}
+		args := db.SyncRuntimeQueueIncidentsParams{Scope: scope}
+		machines := make(map[string]*queueStallMachine)
+		for _, row := range rows {
+			key := keys[row.RuntimeID]
+			if row.Cause != "queue" || key == "" {
+				continue
+			}
+			machine := machines[key]
+			if machine == nil {
+				machine = &queueStallMachine{runtime: row.RuntimeID, agents: make(map[pgtype.UUID]string)}
+				machines[key] = machine
+				args.WaitingKeys = append(args.WaitingKeys, key)
+			}
+			machine.agents[row.AgentID] = row.AgentName
+			if row.CanOpen && !machine.opening {
+				machine.opening = true
+				args.OpeningKeys = append(args.OpeningKeys, key)
+				args.OpeningAgents = append(args.OpeningAgents, row.AgentID)
+				args.OpeningWorkspaces = append(args.OpeningWorkspaces, row.WorkspaceID)
+			}
+		}
+		// A nil SQL array makes the "not waiting" predicate SQL NULL.
+		if args.WaitingKeys == nil {
+			args.WaitingKeys = []string{}
+		}
+		changes, err := q.SyncRuntimeQueueIncidents(ctx, args)
 		if err != nil || len(changes) == 0 {
 			return err
 		}
@@ -102,9 +128,49 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		for _, recipient := range recipients {
 			byWorkspace[recipient.WorkspaceID] = append(byWorkspace[recipient.WorkspaceID], recipient.UserID)
 		}
+		facts := make(map[pgtype.UUID]map[pgtype.UUID]*RuntimeQueueWait)
+		membersByMachine := make(map[string][]db.AgentRuntime)
 		for _, change := range changes {
+			if len(byWorkspace[change.WorkspaceID]) == 0 {
+				continue
+			}
+			var wait *RuntimeQueueWait
+			var names []string
+			if machine := machines[change.MachineKey]; change.Opened && machine != nil {
+				if facts[change.WorkspaceID] == nil {
+					members, err := q.ListAgentRuntimes(ctx, change.WorkspaceID)
+					if err != nil {
+						return err
+					}
+					for _, rt := range members {
+						key := runtimeQueueMachineKey(rt)
+						membersByMachine[key] = append(membersByMachine[key], rt)
+					}
+					facts[change.WorkspaceID], err = RuntimeQueueWaits(ctx, q, members, func(rt db.AgentRuntime) RuntimeQueueReport {
+						if s.ReadRuntimeQueueReport == nil {
+							return RuntimeQueueReport{}
+						}
+						return s.ReadRuntimeQueueReport(ctx, rt)
+					})
+					if err != nil {
+						return err
+					}
+				}
+				wait = facts[change.WorkspaceID][machine.runtime]
+				for _, name := range machine.agents {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+			}
 			for _, recipient := range byWorkspace[change.WorkspaceID] {
-				if err := deliverQueueStall(ctx, q, &pending, change, queueStats[change.AgentID], recipient); err != nil {
+				visibleWait := wait
+				for _, rt := range membersByMachine[change.MachineKey] {
+					if !RuntimeAllowsUser(rt, recipient) {
+						visibleWait = nil
+						break
+					}
+				}
+				if err := deliverQueueStall(ctx, q, &pending, change, visibleWait, names, recipient); err != nil {
 					return err
 				}
 			}
@@ -117,20 +183,65 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 	return rows, err
 }
 
-func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, queue db.ListRuntimeStallsRow, recipient pgtype.UUID) error {
-	title := change.AgentName + "'s queue stall cleared"
+type queueStallMachine struct {
+	runtime pgtype.UUID
+	agents  map[pgtype.UUID]string
+	opening bool
+}
+
+func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, wait *RuntimeQueueWait, agents []string, recipient pgtype.UUID) error {
+	title := "Machine queue stall cleared"
 	body := "No eligible run has been waiting for 10 minutes."
 	severity, phase := "info", "recovered"
+	details := map[string]string{"agent_id": util.UUIDToString(change.AgentID)}
 	if change.Opened {
-		title = change.AgentName + "'s queue is stalled"
-		body = fmt.Sprintf("Waiting runs: %d. Oldest queued since %s. Work has waited without a start while capacity is available.",
-			queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339))
+		title = "Machine queue is stalled"
+		body = "Check the machine and its daemon to see why runs are waiting."
 		severity, phase = "attention", "stalled"
 	}
-	details, _ := json.Marshal(map[string]string{"runtime_stall": "queue/" + phase, "agent_id": util.UUIDToString(change.AgentID)})
-	_, _, err := inbox.Deliver(ctx, q, pending, inbox.Notification{Params: db.CreateInboxItemParams{
+	if wait != nil {
+		title = wait.Machine + " queue is stalled"
+		body = fmt.Sprintf("%s. Waiting runs: %d.", wait.Machine, wait.Waiting)
+		if wait.Oldest != nil {
+			body += " Oldest queued since " + wait.Oldest.UTC().Format(time.RFC3339) + "."
+		}
+		if wait.LastClaim != nil {
+			body += " Last run taken at " + wait.LastClaim.UTC().Format(time.RFC3339) + "."
+		}
+		switch wait.Reason {
+		case "old_daemon":
+			body += " Cause unknown. Daemon " + wait.Version + " is too old to report why. Update it."
+		case "low_disk":
+			body += " Low disk space. Resumes when disk space recovers."
+		case "low_memory":
+			body += " Low memory. Resumes when memory is available."
+		case "update_hold":
+			body += " Update in progress. Resumes when the update settles."
+		case "offline":
+			body += " Offline. Resumes when the daemon reconnects."
+		case "paused":
+			body += " Paused by an operator. Resumes when an operator resumes dispatch."
+		default:
+			body += " Cause unknown. Check the daemon for its status."
+		}
+		details["affected_agents"] = strings.Join(agents, ", ")
+		if len(agents) > 0 {
+			body += " Affected agents: " + details["affected_agents"] + "."
+		}
+		data, err := json.Marshal(wait)
+		if err != nil {
+			return err
+		}
+		details["machine_queue_wait"] = string(data)
+	}
+	details["runtime_stall"] = "queue/" + phase
+	data, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	_, _, err = inbox.Deliver(ctx, q, pending, inbox.Notification{Params: db.CreateInboxItemParams{
 		ID: dbid.NewV7(), WorkspaceID: change.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: recipient,
-		Type: inbox.TypeRuntimeQueueNotice, Severity: severity, Title: title, Details: details,
+		Type: inbox.TypeRuntimeQueueNotice, Severity: severity, Title: title, Details: data,
 		Body: pgtype.Text{String: body, Valid: true}, ActorType: pgtype.Text{String: "system", Valid: true},
 	}})
 	return err

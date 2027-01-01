@@ -61,7 +61,8 @@ type AgentRuntimeResponse struct {
 	UpdatedAt   string  `json:"updated_at"`
 	// DaemonSlots is set on list and update responses while one daemon that
 	// can change its task limit live is heartbeating for this machine.
-	DaemonSlots *DaemonSlots `json:"daemon_slots,omitempty"`
+	DaemonSlots      *DaemonSlots              `json:"daemon_slots,omitempty"`
+	MachineQueueWait *service.RuntimeQueueWait `json:"machine_queue_wait,omitempty"`
 }
 
 // DaemonSlots is a daemon's machine-wide task limit and current use.
@@ -85,7 +86,7 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 		return nil
 	}
 	snap, _, err := h.Restarts.access(ctx, key, nil)
-	if err != nil || snap.Instance == nil || snap.Instance.MaxTasks == 0 {
+	if err != nil || snap.Instance == nil || (snap.Instance.MaxTasks == 0 && !snap.Instance.ClaimPauseReported && snap.Instance.Reason == "") {
 		return nil
 	}
 	var since *time.Time
@@ -94,6 +95,17 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 		since = &at
 	}
 	return &DaemonSlots{checkouts: snap.Instance.Checkouts, ClaimPauseReported: snap.Instance.ClaimPauseReported, PausedSince: since, Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
+}
+
+func (h *Handler) ReadRuntimeQueueReport(ctx context.Context, rt db.AgentRuntime) service.RuntimeQueueReport {
+	return runtimeQueueReport(h.daemonSlots(ctx, restartKey(rt)))
+}
+
+func runtimeQueueReport(slots *DaemonSlots) service.RuntimeQueueReport {
+	if slots == nil {
+		return service.RuntimeQueueReport{}
+	}
+	return service.RuntimeQueueReport{Reported: slots.ClaimPauseReported, Reason: slots.Reason, Since: slots.PausedSince}
 }
 
 // ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
@@ -1577,6 +1589,34 @@ func (h *Handler) ListAgentRuntimes(w http.ResponseWriter, r *http.Request) {
 				machines[key] = slots
 			}
 			resp[i].DaemonSlots = slots
+		}
+	}
+
+	visible := make([]db.AgentRuntime, 0, len(runtimes))
+	for _, rt := range runtimes {
+		if h.canUseRuntimeForAgent(r, member, rt) {
+			visible = append(visible, rt)
+		}
+	}
+	if len(visible) > 0 {
+		waits, err := service.RuntimeQueueWaits(r.Context(), h.Queries, visible, func(rt db.AgentRuntime) service.RuntimeQueueReport {
+			return runtimeQueueReport(machines[restartKey(rt)])
+		})
+		if err != nil {
+			slog.Warn("runtime queue facts unavailable", "error", err)
+		} else {
+			counted := make(map[*service.RuntimeQueueWait]bool)
+			for i, rt := range runtimes {
+				wait := waits[rt.ID]
+				resp[i].MachineQueueWait = wait
+				if wait == nil || counted[wait] {
+					continue
+				}
+				counted[wait] = true
+				if h.TaskService != nil && (wait.Reason == "unknown" || wait.Reason == "old_daemon") {
+					h.TaskService.Metrics.RecordUnexplainedQueueWaits(wait.OverFive)
+				}
+			}
 		}
 	}
 

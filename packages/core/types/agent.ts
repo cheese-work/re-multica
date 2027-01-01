@@ -106,6 +106,7 @@ export interface RuntimeDevice {
    * The daemon's machine-wide task limit and current use, shared by every
    * runtime on the machine. Absent when offline or the daemon cannot report it.
    */
+  machine_queue_wait?: import("../runtimes/schema").RuntimeQueueWait;
   daemon_slots?: {
     max: number;
     active: number;

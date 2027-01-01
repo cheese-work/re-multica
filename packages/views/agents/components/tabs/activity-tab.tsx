@@ -48,6 +48,7 @@ import {
 } from "../../../layout/object-page";
 import { HeldRunVerifyButton, useHeldRun } from "../../../run-verification/held-run";
 import { taskStatusConfig } from "../../config";
+import { useRunMachineQueueWait } from "../../../runtimes/components/claim-warnings";
 import { runTimelineSearch } from "../../run-timeline";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
 import { Sparkline } from "../sparkline";
@@ -674,6 +675,7 @@ function LiveTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
+  const machineWait = useRunMachineQueueWait(task);
   const [cancelling, setCancelling] = useState(false);
   const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel, held } =
     useTaskRowModel(task);
@@ -734,7 +736,7 @@ function LiveTaskRow({
         </div>
       </div>
       <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
-        {activeTaskTimeText(task, t, timeAgo)}
+        {machineWait ?? activeTaskTimeText(task, t, timeAgo)}
       </span>
       <div className={HOVER_ACTIONS_CLASS}>
         {hasIssue && task.started_at && <TimelineIconLink task={task} />}

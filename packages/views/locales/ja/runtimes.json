@@ -26,8 +26,12 @@
       "offline": "オフライン",
       "busy": "すべてのスロットが使用中",
       "quota": "プロバイダーの利用枠待ち",
-      "unknown": "理由の報告なし"
+      "unknown": "原因不明"
     },
+    "last_claim": "最後に受け付けた実行：{{when}}",
+    "no_last_claim": "過去の受け付け記録なし",
+    "update_daemon": "デーモン {{version}} は古いため原因を報告できません。更新してください。",
+    "affected_agents": "影響を受けたエージェント：{{agents}}",
     "resume": {
       "low_disk": "ディスクの空き容量が回復すると再開します",
       "low_memory": "メモリが空くと再開します",

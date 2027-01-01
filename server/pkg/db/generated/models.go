@@ -155,6 +155,7 @@ type AgentMcpServer struct {
 type AgentQueueStall struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	AgentID     pgtype.UUID `json:"agent_id"`
+	MachineKey  string      `json:"machine_key"`
 }
 
 type AgentReviewPass struct {
