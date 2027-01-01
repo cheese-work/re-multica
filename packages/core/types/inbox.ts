@@ -45,8 +45,11 @@ export type InboxItemType =
   | "agent_cache_alarm"
   | "account_security"
   | "stuck_work_digest"
+  | "runtime_queue_notice"
   | "scheduled_autopilot_failed"
   | "read_volume_alert"
+  // An upload was refused at the storage limit; sent to owners and admins.
+  | "storage_quota_exceeded"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).
   | "children_done"
@@ -64,6 +67,14 @@ export type InboxItemType =
   | "question_follow_up"
   | "app_action_reminder"
   | "app_connect_requested"
+  // Two-step verification for runs (MUL-12583): a run the recipient started
+  // waits for them to verify, or was cancelled because they did not in time.
+  | "run_verification_required"
+  | "run_verification_expired"
+  // An agent run changed an agent's instructions on a machine that asks for
+  // two-step verification (MUL-12583); the change waits for the recipient.
+  // Details carry change_id and agent_id, the agent it changes.
+  | "instruction_change_requested"
   | "app_action_result";
 
 /**

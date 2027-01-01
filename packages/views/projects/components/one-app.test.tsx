@@ -77,3 +77,46 @@ it("navigates crowded maps in batches and hides the list while offline", async (
     online.mockRestore();
   }
 });
+
+it("renders only the selected person's intersected map, retries offline and exits", async () => {
+  const user = userEvent.setup();
+  const normal = {
+    ...sample, can_view_as: true,
+    people: [...sample.people, { id: "niko", name: "Niko Ellis", kind: "person" }],
+  };
+  const preview = { ...normal, view_as: "niko", people: normal.people.filter((p) => p.kind === "person") };
+  let refused = false;
+  const fetch = vi.fn(async (url: string) => {
+    const target = new URL(url).searchParams.get("view_as");
+    return target ? (refused ? new Response(null, { status: 403 }) : Response.json(preview)) : Response.json(normal);
+  });
+  vi.stubGlobal("fetch", fetch);
+  show();
+  await user.click(screen.getByRole("button", { name: "One app" }));
+  await user.click(await screen.findByRole("button", { name: "View as" }));
+  const search = screen.getByRole("searchbox", { name: "Search people" });
+  expect(search).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Mira Chen (you)" })).toBeVisible();
+  await user.type(search, "Niko");
+  await user.keyboard("{Escape}");
+  expect(search).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "Niko Ellis" }));
+  await screen.findByText("Some access may be hidden.");
+  expect(screen.getByText(/Viewing as Niko Ellis/)).toHaveFocus();
+  expect(screen.queryByText(/Numbers|GA4|Patch/)).toBeNull();
+  expect(fetch.mock.calls.at(-1)?.[0]).toContain("view_as=niko");
+
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText("Mira Chen")).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  refused = true;
+  online.mockRestore();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText("Mira Chen")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Exit view" }));
+  expect(await screen.findByRole("button", { name: "View as" })).toHaveFocus();
+  expect(screen.getAllByText("Patch")).toHaveLength(2);
+});

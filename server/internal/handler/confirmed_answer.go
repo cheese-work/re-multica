@@ -27,7 +27,18 @@ func (h *Handler) RevokeConfirmedAnswer(w http.ResponseWriter, r *http.Request) 
 	if !h.requireIssueIDVisible(w, r, workspaceID, comment.IssueID, http.StatusNotFound, "comment not found") {
 		return
 	}
-	n, err := h.Queries.RevokeConfirmedAnswer(r.Context(), db.RevokeConfirmedAnswerParams{WorkspaceID: wsUUID, SourceCommentID: commentID})
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	source, _ := commentOrigin(r, actorType)
+	n, err := wakeupWrite(h, r, func(q *db.Queries) (int64, error) {
+		n, err := q.RevokeConfirmedAnswer(r.Context(), db.RevokeConfirmedAnswerParams{WorkspaceID: wsUUID, SourceCommentID: commentID})
+		if err != nil || source.String != commentSourceSession {
+			return n, err
+		}
+		revoked, err := q.RevokeOwnerDecision(r.Context(), db.RevokeOwnerDecisionParams{
+			WorkspaceID: wsUUID, AnswerID: commentID, OwnerID: parseUUIDOrInvalid(actorID),
+		})
+		return n + revoked, err
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to revoke the answer")
 		return

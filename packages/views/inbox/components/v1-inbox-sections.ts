@@ -104,6 +104,9 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
+  run_verification_required: "ask",
+  run_verification_expired: "ask",
+  instruction_change_requested: "ask",
   // Someone called the viewer by name.
   mentioned: "ask",
   doc_mentioned: "ask",
@@ -118,8 +121,10 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   agent_cache_alarm: "ask",
   account_security: "news",
   stuck_work_digest: "news",
+  runtime_queue_notice: "news",
   scheduled_autopilot_failed: "ask",
   read_volume_alert: "news",
+  storage_quota_exceeded: "ask",
   // The issue is the viewer's own, and it is their turn.
   question_follow_up: "ask",
   issue_assigned: "ask",

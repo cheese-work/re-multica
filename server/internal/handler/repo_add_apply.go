@@ -28,8 +28,11 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var proof SecondFactorRequest
-	raw, proofErr := decodeConfigProposalObject(r.Body, "ceremony", "credential")
+	var proof struct {
+		SecondFactorRequest
+		ProviderBrakeConfirmations []string `json:"provider_brake_confirmations"`
+	}
+	raw, proofErr := decodeConfigProposalObject(r.Body, "ceremony", "credential", "provider_brake_confirmations")
 	validProof := proofErr == nil && json.Unmarshal(raw, &proof) == nil && proof.Ceremony != "" && len(proof.Credential) != 0
 	ctx := r.Context()
 	locator, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
@@ -74,6 +77,14 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to lock agent settings")
+			return
+		}
+	}
+	if locator.Operation.String == workspaceSettingsOperation {
+		// Hold the same policy fence as the eventual write while taking
+		// the snapshot, so a fallback sweep cannot change bindings in between.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':provider_limits', 0))`, member.WorkspaceID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock provider policy")
 			return
 		}
 	}
@@ -143,6 +154,26 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		var change workspaceConfigChange
+		if json.Unmarshal(proposal.Changes, &change) != nil {
+			writeError(w, http.StatusConflict, "workspace settings proposal is no longer valid")
+			return
+		}
+		plan, err := h.planProviderBrake(ctx, q, member, change.After.Limits)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check provider routes")
+			return
+		}
+		if !confirmProviderBrake(w, plan.Impacts, proof.ProviderBrakeConfirmations) {
+			return
+		}
+		if len(plan.HoldAgents) > 0 {
+			workspaceSettings.Settings, err = recordProviderBrakeHolds(workspaceSettings.Settings, plan.HoldAgents)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to record provider brake confirmations")
+				return
+			}
+		}
 	} else {
 		if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
 			writeError(w, http.StatusConflict, "repository proposal is no longer current")
@@ -166,7 +197,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !h.requirePasskeysAvailable(w) {
 		return
 	}
-	accepted, err := h.acceptPasskeyWith(ctx, q, member.UserID, configApprovalScope(proposal, sessionID, period), proof)
+	accepted, err := h.acceptPasskeyWith(ctx, q, member.UserID, configApprovalScope(proposal, sessionID, period), proof.SecondFactorRequest)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to verify passkey assertion")
 		return

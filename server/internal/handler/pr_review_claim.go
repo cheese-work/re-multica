@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -86,11 +87,12 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
-		Delayed    bool   `json:"review_ci_delayed"`
-		Notified   bool   `json:"review_ci_timeout_notified"`
-		CheckedPR  string `json:"review_ci_checked_pr"`
-		PRVersion  int64  `json:"review_ci_pr_version"`
-		ValidUntil int64  `json:"review_ci_valid_until"`
+		Delayed     bool   `json:"review_ci_delayed"`
+		Unavailable bool   `json:"review_ci_unavailable"`
+		Notified    bool   `json:"review_ci_timeout_notified"`
+		CheckedPR   string `json:"review_ci_checked_pr"`
+		PRVersion   int64  `json:"review_ci_pr_version"`
+		ValidUntil  int64  `json:"review_ci_valid_until"`
 	}
 	_ = json.Unmarshal(task.Context, &input)
 	explicit := task.TriggerEvidenceKind.String == "rerun"
@@ -165,8 +167,10 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	} else if input.Notified {
 		delay = 10 * time.Minute
 	}
+	// An in-flight lookup has no availability result yet.
+	lastUnavailable := unavailable || (pending && input.Unavailable)
 	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, map[string]any{
-		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": unavailable,
+		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
 	})
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
@@ -374,7 +378,7 @@ func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr
 			return false
 		}
 	}
-	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), review.OriginatorUserID)
+	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), service.RunActor{UserID: review.OriginatorUserID})
 	return err == nil
 }
 
