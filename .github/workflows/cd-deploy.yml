@@ -74,6 +74,7 @@ jobs:
       deploy: ${{ steps.gate.outputs.deploy }}
       run: ${{ steps.find.outputs.run }}
       notice: ${{ steps.gate.outputs.notice }}
+      stopped: ${{ steps.gate.outputs.stopped }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -299,6 +300,23 @@ jobs:
       - name: Approval required
         if: ${{ steps.result.outputs.state == 'approval' }}
         run: echo "The candidate needs approval before cutover."
+      - name: Baseline blocked
+        if: ${{ steps.result.outputs.state == 'blocked' }}
+        run: echo "The plan stopped before cutover."
+      - name: Write closed candidate mark
+        if: ${{ steps.result.outputs.state == 'closed' }}
+        env:
+          SHA: ${{ needs.authorize.outputs.sha }}
+        run: printf '%s\n' "$SHA" > "$RUNNER_TEMP/cd-closed"
+      - name: Persist the closed candidate
+        if: ${{ steps.result.outputs.state == 'closed' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cd-closed-${{ needs.authorize.outputs.sha }}
+          path: ${{ runner.temp }}/cd-closed
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
       - name: Slot shipped
         if: ${{ steps.result.outputs.state == 'shipped' }}
         run: echo "Cutover verified."
@@ -318,7 +336,7 @@ jobs:
   # Use the runner host config, like plan: an environment here would record a false deployment.
   renew-policy:
     needs: [authorize, deploy, verify]
-    if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
+    if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.authorize.outputs.stopped != 'true' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     concurrency:
       group: cd-deploy-e5

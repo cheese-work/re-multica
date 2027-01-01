@@ -121,7 +121,7 @@ test("a slot starts at 06:17, 14:17 and 22:17 ICT, however late the run is", () 
 
 const MAIN_CI = "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100";
 // Serves cd-deploy.yml runs by their `created` filter, like GitHub.
-const slotApi = (created_at, ci, earlier = [], jobs = {}) => async (url) => {
+const slotApi = (created_at, ci, earlier = [], jobs = {}, routes = {}) => async (url) => {
   const attempt = url.match(/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?per_page=100$/);
   const run = ci.find((entry) => entry.id === Number(attempt?.[1]));
   if (run) {
@@ -137,15 +137,21 @@ const slotApi = (created_at, ci, earlier = [], jobs = {}) => async (url) => {
   const path = new URL(url);
   if (path.pathname.endsWith("/cd-deploy.yml/runs")) {
     const query = path.searchParams;
-    const start = Date.parse(query.get("created")?.replace(/^>=/, ""));
+    const [from, until] = query.get("created").replace(/^>=/, "").split("..");
+    const start = Date.parse(from);
+    const end = until ? Date.parse(until) : Infinity;
     const status = query.get("status");
-    const all = earlier.filter((r) => Date.parse(r.created_at) >= start && (!status || r.conclusion === status));
+    const all = earlier.filter((r) => Date.parse(r.created_at) >= start && Date.parse(r.created_at) <= end && (!status || r.conclusion === status));
     const size = Number(query.get("per_page"));
     const offset = (Number(query.get("page") ?? 1) - 1) * size;
     return { ok: true, json: async () => ({ total_count: all.length, workflow_runs: all.slice(offset, offset + size) }) };
   }
   return api({ "actions/runs/77": { created_at }, [MAIN_CI]: { workflow_runs: ci },
-    "deployments?environment=e5-production&per_page=4": [] })(url);
+    "deployments?environment=e5-production&per_page=4": [],
+    ...Object.fromEntries(ci.map(({ head_sha }) => [
+      `actions/artifacts?per_page=100&name=cd-closed-${head_sha}`, { artifacts: [] },
+    ])),
+    ...routes })(url);
 };
 test("a retry takes the newest main commit green when it starts", async () => {
   const run = { id: 50, event: "workflow_run", conclusion: "failure", created_at: "2026-12-24T07:18:00Z" };
@@ -160,7 +166,7 @@ test("a retry takes the newest main commit green when it starts", async () => {
 });
 
 const slotReport = (sha, step) => ({
-  name: `slot ${sha}`, conclusion: step === "Slot satisfied" ? "success" : "failure",
+  name: `slot ${sha}`, conclusion: ["Slot shipped", "Slot satisfied"].includes(step) ? "success" : "failure",
   steps: step ? [{ name: step, conclusion: "success" }] : [],
 });
 
@@ -188,15 +194,18 @@ test("more than 1000 old no-op runs stay green with bounded API reads", async ()
   // These ticks skipped authorization because there was nothing new to deploy.
   const request = slotApi("2026-12-24T07:40:00Z", ci, earlier);
   let calls = 0;
-  const take = async (deployments = [], state = "success") => {
+  const take = async (deployments = [], state = "success", runCreated = "2026-12-24T07:20:00Z") => {
     calls = 0;
     return candidate({ ...ghEnv, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1" }, (url) => {
-      assert.ok(++calls <= 15, `quiet main used ${calls} API reads`);
+      assert.ok(++calls <= 16, `quiet main used ${calls} API reads`);
       if (url.endsWith("deployments?environment=e5-production&per_page=4")) {
         return { ok: true, json: async () => deployments };
       }
       if (url.endsWith("deployments/1/statuses?per_page=1")) {
-        return { ok: true, json: async () => [{ state }] };
+        return { ok: true, json: async () => [{ state, log_url: "https://github.com/acme/fork/actions/runs/50/job/5" }] };
+      }
+      if (url.endsWith("actions/runs/50")) {
+        return { ok: true, json: async () => ({ created_at: runCreated }) };
       }
       return request(url);
     });
@@ -206,6 +215,7 @@ test("more than 1000 old no-op runs stay green with bounded API reads", async ()
   const inSlot = [{ id: 1, created_at: "2026-12-24T07:30:00Z" }];
   assert.deepEqual(await take(inSlot), { sha: SHA, tried: true });
   assert.deepEqual(await take(inSlot, "failure"), { sha: SHA, tried: false });
+  assert.deepEqual(await take(inSlot, "success", "2026-12-24T07:10:00Z"), { sha: SHA, tried: false });
 });
 
 test("a newer successful push with skipped gates is not green for deployment", async () => {
@@ -237,6 +247,7 @@ test("a pull failure can retry within the slot; health failure and rollback clos
   const take = (jobs, earlier = [run], created = "2026-12-24T07:40:00Z") =>
     candidate(env, slotApi(created, ci, earlier, jobs));
   assert.equal((await take({ 50: [slotReport(SHA, "Safe to retry")] })).tried, false);
+  assert.equal((await take({ 50: [slotReport(SHA, "Baseline blocked")] })).tried, false);
   assert.equal((await take({ 50: [slotReport(SHA)] })).tried, true);
   assert.equal((await take({ 50: [{ name: `deploy ${SHA}`, conclusion: "failure" }] }, [run], "2026-12-24T15:40:00Z")).tried, true);
   const legacyVerifyFailure = [{ name: `deploy ${SHA}`, conclusion: "success" }, { name: "verify", conclusion: "failure" }];
@@ -244,6 +255,48 @@ test("a pull failure can retry within the slot; health failure and rollback clos
   const exhausted = [run, { ...run, id: 51 }, { ...run, id: 52 }];
   const safe = Object.fromEntries(exhausted.map(({ id }) => [id, [slotReport(SHA, "Safe to retry")]]));
   assert.equal((await take(safe, exhausted)).tried, true);
+});
+
+test("25 stop ticks after three pull failures leave the next slot free to retry", async () => {
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const created_at = "2026-12-24T07:20:00Z";
+  const failures = [50, 51, 52].map((id) => ({ id, event: "schedule", conclusion: "failure", created_at }));
+  const jobs = Object.fromEntries(failures.map(({ id }) => [id, [slotReport(SHA, "Safe to retry")]]));
+  const env = { ...ghEnv, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1" };
+  const take = (time, history = failures) => candidate(env, slotApi(time, ci, history, jobs));
+  const ticks = [];
+  for (let i = 0; i < 25; i++) {
+    const result = await take("2026-12-24T07:40:00Z", [...ticks, ...failures]);
+    assert.equal(result.tried, true);
+    ticks.unshift({ id: 100 + i, event: "schedule", conclusion: result.stop && !result.reportedBy ? "failure" : "success", created_at });
+  }
+  assert.deepEqual(await take("2026-12-24T15:40:00Z", [...ticks, ...failures]), { sha: SHA, tried: false });
+  assert.ok(ticks.every(({ conclusion }) => conclusion === "success"));
+});
+
+test("a repair can ship in the next slot and the SHA that failed health stays closed", async () => {
+  const green = { id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" };
+  const repair = { ...green, id: 2, run_number: 2, head_sha: "4".repeat(40), updated_at: "2026-12-24T07:35:00Z" };
+  const failed = { id: 50, event: "schedule", conclusion: "failure", created_at: "2026-12-24T07:20:00Z" };
+  const jobs = { 50: [slotReport(SHA)] };
+  const marks = {
+    [`actions/artifacts?per_page=100&name=cd-closed-${SHA}`]: { artifacts: [{ name: `cd-closed-${SHA}`, expired: false,
+      workflow_run: { id: 50, head_branch: "main", repository_id: 9, head_repository_id: 9 } }] },
+    "actions/runs/50": { path: ".github/workflows/cd-deploy.yml", event: "schedule", head_branch: "main", repository: { full_name: "acme/fork" } },
+  };
+  const env = { ...ghEnv, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1" };
+  const take = (time, ci, history) => candidate(env, slotApi(time, ci, history, jobs, marks));
+  const ticks = [];
+  for (let i = 0; i < 25; i++) {
+    const result = await take("2026-12-24T07:40:00Z", [repair, green], [...ticks, failed]);
+    assert.equal(result.tried, true);
+    ticks.unshift({ ...failed, id: 100 + i, conclusion: result.stop && !result.reportedBy ? "failure" : "success" });
+  }
+  assert.deepEqual(await take("2026-12-24T15:40:00Z", [repair, green], [...ticks, failed]), { sha: repair.head_sha, tried: false });
+  const shipped = { ...failed, id: 51, conclusion: "success", created_at: "2026-12-24T15:45:00Z" };
+  jobs[51] = [slotReport(repair.head_sha, "Slot shipped")];
+  assert.deepEqual(await take("2026-12-24T15:50:00Z", [repair, green], [shipped]), { sha: repair.head_sha, tried: true });
+  assert.match((await take("2026-12-24T23:40:00Z", [green], [shipped])).stop, /failed after cutover began/);
 });
 
 test("already current stays green and does not try the same SHA again", async () => {
@@ -263,7 +316,7 @@ test("slot summary is red for pre-cutover stops and failed verification, green w
   assert.equal(outcome({ deploy: "failure", state: "pull-failed" }), "retry");
   assert.equal(outcome({ deploy: "failure", state: "registry-failed" }), "retry");
   assert.equal(outcome({ planResult: "failure", deploy: "skipped" }), "retry");
-  assert.equal(outcome({ plan: "blocked", planResult: "failure", deploy: "skipped" }), "closed");
+  assert.equal(outcome({ plan: "blocked", planResult: "failure", deploy: "skipped" }), "blocked");
   assert.equal(outcome({ deploy: "failure", cutoverStep: "skipped" }), "retry");
   assert.equal(outcome({ deploy: "failure", cutoverStep: "failure", verify: "failure" }), "closed");
   assert.equal(outcome({ state: "deployed", verify: "failure" }), "closed");
@@ -272,11 +325,12 @@ test("slot summary is red for pre-cutover stops and failed verification, green w
 
 test("the authorize command serves a slot once, asks for approval once, and rechecks a later job's candidate", async (t) => {
   let earlier = [];
+  let report = "Slot satisfied";
   const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
   const pulls = { [`commits/${SHA}/pulls`]: [{ number: 8, merged_at: "x", base: { ref: "main" }, merge_commit_sha: SHA }], "pulls/8": { merged_by: { login: "agent" } } };
   const server = createServer(async (req, res) => {
     const url = `https://api.test${req.url}`;
-    let r = await slotApi("2026-12-24T07:20:00Z", ci, earlier, { 50: [slotReport(SHA, "Slot satisfied")] })(url);
+    let r = await slotApi("2026-12-24T07:20:00Z", ci, earlier, { 50: [slotReport(SHA, report)] })(url);
     if (!r.ok) r = await api(pulls)(url);
     res.writeHead(r.ok ? 200 : 404).end(r.ok ? JSON.stringify(await r.json()) : "");
   }).listen(0, "127.0.0.1");
@@ -290,6 +344,8 @@ test("the authorize command serves a slot once, asks for approval once, and rech
   assert.equal((await authorizes({ GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: "ops" })).deploy, "true");
   assert.equal((await authorizes({ DEPLOY_OWNERS: "agent", CANDIDATE_SHA: SHA })).deploy, "true", "a later job of the same run is no second try");
   assert.match(await authorizes({ CANDIDATE_SHA: SHA }), /attempt 1 may not deploy/);
+  report = undefined;
+  assert.deepEqual(await authorizes(), { sha: SHA, deploy: "false", notice: "", stopped: "true" });
 });
 
 test("a slot without a successful build finds none, and a manual run reports it", async () => {

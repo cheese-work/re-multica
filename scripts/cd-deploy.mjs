@@ -276,6 +276,7 @@ function slotRecord(jobs) {
     const states = [
       ["Safe to retry", "retry"],
       ["Approval required", "approval"],
+      ["Baseline blocked", "blocked"],
       ["Slot shipped", "shipped"],
       ["Slot satisfied", "satisfied"],
     ];
@@ -290,6 +291,20 @@ function slotRecord(jobs) {
   }
 }
 
+async function hasClosedMark(request, sha, repository) {
+  const mark = `cd-closed-${sha}`;
+  const { artifacts } = await request(`actions/artifacts?per_page=100&name=${mark}`);
+  for (const artifact of artifacts) {
+    const source = artifact.workflow_run;
+    if (artifact.name !== mark || artifact.expired || !source?.id || source.head_branch !== "main" ||
+        source.repository_id !== source.head_repository_id) continue;
+    const run = await request(`actions/runs/${source.id}`);
+    if (run.path === DEPLOY && run.repository?.full_name === repository &&
+        run.head_branch === "main" && SLOT_EVENTS.includes(run.event)) return true;
+  }
+  return false;
+}
+
 // Automatic triggers share the slot concurrency group. Only explicit pre-cutover
 // stops can spend another attempt, even when a newer commit has become green.
 export async function candidate(env, fetchImpl = fetch) {
@@ -300,25 +315,28 @@ export async function candidate(env, fetchImpl = fetch) {
   if (env.GITHUB_RUN_ATTEMPT === "1" && Date.parse(run.run_started_at) >= start + SLOT_LENGTH) {
     return { tried: true, stop: "the queued attempt started after its slot ended" };
   }
+  const isClosed = (sha) => hasClosedMark(request, sha, env.GITHUB_REPOSITORY);
+  const approveRerun = async (sha, alreadyClosed = false) => {
+    fail(alreadyClosed || await isClosed(sha) ? [`the original attempt for ${sha} is closed after a deploy or unknown failure`] : []);
+    return { sha, tried: false };
+  };
   if (env.GITHUB_RUN_ATTEMPT > 1) {
     // An authorized rerun approves the originally selected SHA, not a later green commit.
     const { jobs } = await request(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
     const original = slotRecord(jobs);
-    if (original) {
-      fail(original.state === "closed" ? [`the original attempt for ${original.sha} is closed after a deploy or unknown failure`] : []);
-      return { sha: original.sha, tried: false };
-    }
+    if (original) return approveRerun(original.sha, original.state === "closed");
   }
   // The cutoff for legacy manual reruns is unchanged. New attempts re-resolve main.
   const best = await latestGreenMain(request, env.GITHUB_RUN_ATTEMPT > 1 ? start : start + SLOT_LENGTH - 1);
   if (!best) throw new GateError("no main commit had green CI for this slot");
-  if (env.GITHUB_RUN_ATTEMPT > 1) return { sha: best.head_sha, tried: false };
+  if (env.GITHUB_RUN_ATTEMPT > 1) return approveRerun(best.head_sha);
 
   const sha = best.head_sha;
   const since = Math.min(start, Date.parse(best.created_at ?? best.updated_at));
   const end = start + SLOT_LENGTH;
-  const listRuns = (status, limit, from = since) => {
-    const created = encodeURIComponent(`>=${new Date(from).toISOString().replace(".000", "")}`);
+  const iso = (ms) => new Date(ms).toISOString().replace(".000", "");
+  const listRuns = (status, limit, range = `${iso(start)}..${iso(end - 1000)}`) => {
+    const created = encodeURIComponent(range);
     return request(`actions/workflows/cd-deploy.yml/runs?branch=main&status=${status}&per_page=${limit}&created=${created}`);
   };
   const earlier = (r) => SLOT_EVENTS.includes(r.event) && r.id !== id && Date.parse(r.created_at) < end;
@@ -329,12 +347,17 @@ export async function candidate(env, fetchImpl = fetch) {
   const [failed, timedOut, cancelled, successful] = await Promise.all([
     listRuns("failure", FAILED_LOOKUP_LIMIT),
     listRuns("timed_out", FAILED_LOOKUP_LIMIT),
-    listRuns("cancelled", RECENT_LOOKUP_LIMIT, start),
+    listRuns("cancelled", RECENT_LOOKUP_LIMIT),
     listRuns("success", RECENT_LOOKUP_LIMIT),
   ]);
   const failures = [...failed.workflow_runs, ...timedOut.workflow_runs].filter(earlier);
+  const stop = (reason) => ({
+    sha, tried: true, stop: reason,
+    ...(failures.length && { reportedBy: failures[0].id }),
+  });
+  const closed = (target) => stop(`deployment of ${target} failed after cutover began or its outcome is unknown`);
   if (failed.total_count + timedOut.total_count > FAILED_LOOKUP_LIMIT || failures.length > FAILED_LOOKUP_LIMIT) {
-    return { sha, tried: true, stop: "too many failed runs to verify retry safety" };
+    return stop("too many failed runs to verify retry safety");
   }
   // Cancelled ticks are often displaced while queued. Use a small recent sample;
   // the E5 plan also refuses to proceed if an interrupted cutover armed the host.
@@ -344,10 +367,10 @@ export async function candidate(env, fetchImpl = fetch) {
   for (const { record, sameSlot } of records) {
     if (!record) continue;
     if (record.state === "closed" && (sameSlot || record.sha === sha)) {
-      return { sha, tried: true, stop: `deployment of ${record.sha} failed after cutover began or its outcome is unknown` };
+      return closed(record.sha);
     }
     if ((record.state === "shipped" && sameSlot) || (record.sha === sha && ["satisfied", "shipped"].includes(record.state))) return { sha, tried: true };
-    if (sameSlot && record.state === "retry") attempts++;
+    if (sameSlot && ["retry", "blocked"].includes(record.state)) attempts++;
     if (sameSlot && record.sha === sha && record.state === "approval") approval = true;
   }
 
@@ -357,17 +380,35 @@ export async function candidate(env, fetchImpl = fetch) {
     const created = Date.parse(deployment.created_at);
     if (created < start || created >= end) continue;
     const [status] = await request(`deployments/${deployment.id}/statuses?per_page=1`);
-    if (status?.state === "success") return { sha, tried: true };
+    if (status?.state !== "success") continue;
+    const runPrefix = `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${env.GITHUB_REPOSITORY}/actions/runs/`;
+    const publisher = status.log_url?.startsWith(runPrefix) && /^(\d+)(?:\/|$)/.exec(status.log_url.slice(runPrefix.length));
+    if (publisher) {
+      const source = await request(`actions/runs/${publisher[1]}`);
+      if (Date.parse(source.created_at) < start) continue;
+    }
+    return { sha, tried: true };
   }
   const recent = await Promise.all(successful.workflow_runs.filter(earlier).map(read));
   if (recent.some(({ record, sameSlot }) => record &&
     ((record.state === "shipped" && sameSlot) || (record.sha === sha && ["satisfied", "shipped"].includes(record.state))))) {
     return { sha, tried: true };
   }
+  if (await isClosed(sha)) return closed(sha);
+  // Check recent runs that may predate the artifact or have stopped before it was saved.
+  // Their failures must not consume this slot's history or retry budget.
+  if (since < start) {
+    const range = `${iso(since)}..${iso(start - 1000)}`;
+    const older = await Promise.all(["failure", "timed_out", "cancelled"].map(
+      (status) => listRuns(status, RECENT_LOOKUP_LIMIT, range),
+    ));
+    const records = await Promise.all(older.flatMap(({ workflow_runs }) => workflow_runs.filter(earlier)).map(read));
+    if (records.some(({ record }) => record?.sha === sha && record.state === "closed")) return closed(sha);
+  }
   if (approval) {
     return { sha, tried: true, notice: "This candidate still needs approval. See the failed approval attempt for the authorized rerun." };
   }
-  if (attempts >= SLOT_LIMIT) return { sha, tried: true, stop: `the slot reached its ${SLOT_LIMIT}-attempt limit` };
+  if (attempts >= SLOT_LIMIT) return stop(`the slot reached its ${SLOT_LIMIT}-attempt limit`);
   return { sha, tried: false };
 }
 
@@ -379,7 +420,7 @@ export function slotResult({ plan, planResult, deploy, cutoverStep, verify, cuto
   if (deploy === "skipped" && (build === "failure" || authorize === "failure")) {
     return { state: "retry", reason: "Qualification lookup or image build failed before deploy." };
   }
-  if (plan === "blocked") return { state: "closed", reason: "The E5 baseline is unhealthy or blocked. See the plan job." };
+  if (plan === "blocked") return { state: "blocked", reason: "The E5 baseline is unhealthy or blocked. See the plan job." };
   if ((deploy === "skipped" && planResult === "failure") || (deploy === "failure" && cutoverStep === "skipped")) {
     return { state: "retry", reason: "The deploy plan or artifact admission failed before cutover." };
   }
@@ -828,8 +869,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       const isSlot = SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME);
       const c = !isSlot ? {} : env.CANDIDATE_SHA ? { sha: env.CANDIDATE_SHA } : await candidate(env);
       if (c.stop) {
-        if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `### Not deployed${c.sha ? `: ${c.sha}` : ""}\n\n${c.stop}\n`);
-        throw new GateError(c.stop);
+        const prior = c.reportedBy && `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${c.reportedBy}`;
+        const message = prior ? `${c.stop}. See the [failed slot run](${prior}).` : c.stop;
+        if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `### Not deployed${c.sha ? `: ${c.sha}` : ""}\n\n${message}\n`);
+        if (!prior) throw new GateError(c.stop);
+        return output({ sha: c.sha, deploy: "false", notice: "", stopped: "true" });
       }
       if (c.notice && env.GITHUB_STEP_SUMMARY) {
         appendFileSync(env.GITHUB_STEP_SUMMARY, `### Awaiting approval: ${c.sha}\n\n${c.notice}\n`);
