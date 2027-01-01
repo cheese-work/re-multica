@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -97,7 +98,7 @@ func TestSquadLeaderReadFailureIsNotAFinalRefusal(t *testing.T) {
 	for _, query := range []string{"-- name: GetSquadInWorkspace ", "-- name: GetAgent "} {
 		h := *testHandler
 		h.Queries = db.New(failQueryDBTX{DBTX: testPool, failOn: query, err: errors.New("injected")})
-		_, reason := h.enqueueSquadLeaderTask(t.Context(), issue, "system", "", "", false)
+		_, reason := h.enqueueSquadLeaderTask(t.Context(), issue, "system", "", service.RunActor{}, "", false)
 		if reason != ReasonInternalError || finalDeliveryRefusal(reason) {
 			t.Fatalf("%s: reason = %q, want %q", query, reason, ReasonInternalError)
 		}

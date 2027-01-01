@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -140,16 +139,7 @@ func TestPluginVaultProjects(t *testing.T) {
 		wantNotFound(t, user)
 	})
 	t.Run("disabled", func(t *testing.T) {
-		// Use the existing denylist policy without copying an account identifier into the fixture.
-		source, err := os.ReadFile("../../internal/auth/temporary_disabled_users.go")
-		if err != nil {
-			t.Fatal(err)
-		}
-		id := regexp.MustCompile(`[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}`).FindString(string(source))
-		if !auth.IsTemporarilyDisabledUserID(id) {
-			t.Fatal("expected a disabled account ID in the temporary denylist")
-		}
-		user := f.db.User(t, "Disabled fixture", uuid.NewString()+"@allowed.example", dbfx.Cols{"id": id})
+		user := f.db.User(t, "Suspended fixture", uuid.NewString()+"@allowed.example", dbfx.Cols{"suspended_at": dbfx.Raw("now()")})
 		f.db.Member(t, f.db.WorkspaceID, user, "admin")
 		f.db.InsertNoID(t, "project_member", dbfx.Cols{
 			"workspace_id": f.db.WorkspaceID, "project_id": private, "user_id": user,

@@ -129,6 +129,18 @@ func TestRoleBaseline(t *testing.T) {
 // labels are free text. The realtime membership query projects the role
 // for the capability check in Go.
 var roleDataLines = map[string]string{
+	// These literals identify who authored an event or uploaded content.
+	"server/internal/handler/github_install_grant.go": `h.publish(protocol.EventGitHubInstallationCreated, workspaceID, "member", userID, map[string]any{`,
+	"server/internal/handler/account_suspension.go":   `h.publish(protocol.EventAccountSuspended, "", "member", userID, map[string]any{`,
+	"server/pkg/db/queries/storage_cleanup.sql":       `UNION SELECT a.uploader_id FROM attachment a WHERE a.id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND a.uploader_type = 'member'`,
+	"server/pkg/db/queries/supplement.sql":            `'member', c.author_id, c.author_id`,
+	"server/internal/handler/project_workbench.go":    `if row.Role == "assistant" {`,
+	// An invite carries the assigned role as data. The handler checks the already
+	// authorized actor's membership under its row lock before writing the link.
+	"server/pkg/db/queries/share_link.sql": `INSERT INTO workspace_share_link (workspace_id, code, code_sealed, code_hash, created_by, role, expires_at, max_uses)
+VALUES (@workspace_id, @code, @code_sealed, @code_hash, @created_by, @role, @expires_at, @max_uses)`,
+	"server/internal/handler/share_link.go": `if _, err := lockMemberRole(r.Context(), qtx, requester.ID, requester.Role); err != nil {
+if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errMemberRoleChanged) {`,
 	"server/internal/middleware/workspace.go":   "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
 	"server/internal/modelconnection/checks.go": "body := []byte(fmt.Sprintf(`{\"model\":%q,\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}`, model))",
 	"server/internal/modelconnection/proxy.go":  anthropicMessageField,
@@ -137,7 +149,9 @@ var roleDataLines = map[string]string{
 	"server/pkg/db/queries/stuck_work.sql": `WHERE role = ANY(sqlc.arg('workspace_grants')::text[])
 SELECT i.*, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
 (COALESCE(i.assignee_type = 'member', false) OR i.status = 'cheese_decision') AS human_wait`,
-	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
+	"server/pkg/db/queries/member.sql": `SELECT m.user_id, m.workspace_id, m.role
+INSERT INTO member (workspace_id, user_id, role, join_source, join_source_id, invited_by)
+SELECT target.id, sqlc.arg(user_id), sqlc.arg(role), sqlc.narg(join_source), sqlc.narg(join_source_id), sqlc.narg(invited_by) FROM target`,
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
 	// Storage and workspace cleanup carry role data without deciding access.
 	// Exempt only the exact SQL lines so authorization checks stay guarded.
@@ -193,6 +207,7 @@ facts.edit_any_agent ? t(($) => $.members.role_facts.edit_any) : showRestriction
 facts.manage_members ? t(($) => $.members.role_facts.manage_members) : showRestrictions && t(($) => $.members.role_facts.no_manage_members),
 facts.delete_any_project ? t(($) => $.members.role_facts.delete_any) : showRestrictions && t(($) => $.members.role_facts.delete_restricted),
 <RolePermissions facts={roleFacts[role]} />
+role: shareLinkRole,
 {(Object.keys(roleConfig) as MemberRole[]).filter((role) =>
 canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?.role,
 ).map((role) => (
@@ -201,6 +216,21 @@ canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?
 <RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
 <RolePermissions facts={roleFacts[role]} />
 <RolePermissions facts={roleFacts[shareLinkRole]} />`,
+	// These calls bind existing invocation policy to the same human actor
+	// and transaction. agentinvoke.Allowed enforces AgentRun.
+	"server/internal/handler/squad.go":     `if !canInvokeAgentWithQueries(r.Context(), q, agent, "member", uid, uid, workspaceID) {`,
+	"server/internal/handler/autopilot.go": `if !canInvokeAgentWithQueries(r.Context(), qtx, leadAgent, "member", actorID, actorID, workspaceID) {`,
+	// Publish and inbox fields use the member principal discriminator.
+	"server/internal/handler/run_verification.go": `h.publish(protocol.EventDaemonRegister, uuidToString(rt.WorkspaceID), "member", uuidToString(user.ID), map[string]any{"action": "update"})
+h.publish(protocol.EventInboxBatchArchived, uuidToString(member.WorkspaceID), "member", userID, map[string]any{`,
+	"server/internal/handler/instruction_change.go": `h.publish(protocol.EventAgentStatus, uuidToString(updated.WorkspaceID), "member", uuidToString(change.UserID),`,
+	"server/internal/service/run_verification.go":   `RecipientType: "member",`,
+	"server/internal/service/instruction_change.go": `RecipientType: "member",
+ActorType: "member",`,
+	// Client renderers display principals and role data supplied by the API.
+	"packages/views/run-verification/held-run.tsx": `: t(($) => $.held_runs.waiting_for, { name: getActorName("member", run.needs_verification_from) }),`,
+	"server/cmd/multica/cmd_workspace.go": `headers := []string{"ID", "EMAIL", "ROLE", "STATUS", "INVITED BY", "EXPIRES AT"}
+strVal(inv, "role"),`,
 	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),
 return canViewAgentSecrets(agent, uuidToString(member.UserID), member.Role)`,
 }

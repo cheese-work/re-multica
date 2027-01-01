@@ -161,10 +161,10 @@ func (s *Service) loadRunApps(ctx context.Context, task db.AgentTaskQueue, agent
 		return nil, ErrNoLongerAllowed
 	}
 	// The gateway authenticates with its own run token, not through the API
-	// auth middleware, so ACCESS_ALLOWED_EMAILS is applied to the person the
-	// run acts for here.
+	// auth middleware, so the account state and ACCESS_ALLOWED_EMAILS are
+	// checked here for the person the run acts for.
 	if task.OriginatorUserID.Valid {
-		if err := auth.CheckUserAccess(ctx, util.UUIDToString(task.OriginatorUserID), ""); err != nil {
+		if err := auth.CheckAccountAccess(ctx, util.UUIDToString(task.OriginatorUserID), ""); err != nil {
 			return nil, err
 		}
 	}
