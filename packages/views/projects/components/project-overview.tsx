@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, ChevronDown } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -68,7 +69,10 @@ export function ProjectTabs({
         <TabsTrigger value="overview" className={TAB_TRIGGER_CLASS}>
           {t(($) => $.detail.tab_overview)}
         </TabsTrigger>
-        <TabsTrigger value="issues" className={TAB_TRIGGER_CLASS}>
+        <TabsTrigger
+          value="issues"
+          className={cn(TAB_TRIGGER_CLASS, tab === "overview" && "max-sm:px-0.5")}
+        >
           {t(($) => $.detail.tab_issues)}
           <span className="tabular-nums text-muted-foreground">{issueCount}</span>
         </TabsTrigger>
@@ -87,15 +91,17 @@ export function ProjectOverviewHeader({
   menu,
   badge,
   trailing,
+  compact = false,
 }: {
   project: Project;
   tabs: ReactNode;
   menu: ReactNode;
   badge?: ReactNode;
   trailing: ReactNode;
+  compact?: boolean;
 }) {
   return (
-    <PageHeader>
+    <PageHeader className={compact ? "max-sm:gap-1" : undefined}>
       <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
         <DropdownMenu>
           <h1 className="flex min-w-20">
@@ -120,7 +126,7 @@ export function ProjectOverviewHeader({
         {badge}
         {tabs}
       </div>
-      <div className="flex shrink-0 items-center gap-1">{trailing}</div>
+      <div className={cn("flex shrink-0 items-center gap-1", compact && "max-sm:gap-0")}>{trailing}</div>
     </PageHeader>
   );
 }
