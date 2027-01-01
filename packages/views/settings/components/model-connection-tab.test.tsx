@@ -52,11 +52,7 @@ function button(name: string) {
 }
 
 function step(name: string) {
-  return within(screen.getByRole("list", { name: copy.setup })).getByRole("button", { name });
-}
-
-function action(name: string) {
-  return screen.getAllByRole<HTMLButtonElement>("button", { name }).at(-1)!;
+  return within(screen.getByRole("list", { name: copy.setup })).getByRole("button", { name: copy.open_step.replace("{{step}}", name) });
 }
 
 function show() {
@@ -95,10 +91,10 @@ it("saves a write-only key, tests it, enables the default and disables it", asyn
     enabled: false, runtime_id: "claude-fixture", credential: "key-fixture", revision: 0,
   }));
   await waitFor(() => expect((screen.getByLabelText(copy.key, { selector: "input" }) as HTMLInputElement).value).toBe(""));
-  expect(action(copy.enable).disabled).toBe(true);
-  await user.click(action(copy.test));
-  await waitFor(() => expect(action(copy.enable).disabled).toBe(false));
-  await user.click(action(copy.enable));
+  expect(button(copy.enable).disabled).toBe(true);
+  await user.click(button(copy.test));
+  await waitFor(() => expect(button(copy.enable).disabled).toBe(false));
+  await user.click(button(copy.enable));
   await screen.findByText(copy.on);
   await user.click(screen.getByRole("button", { name: copy.disable }));
   await user.click(button("Confirm disable"));
@@ -119,7 +115,7 @@ it("cannot submit the unchanged configuration or revoke its active lease from Se
   fireEvent.submit(save.closest("form")!);
   expect(fixture.save).not.toHaveBeenCalled();
   await user.click(step(copy.test));
-  expect(action(copy.test).disabled).toBe(false);
+  expect(button(copy.test).disabled).toBe(false);
 });
 
 it("keeps the unsaved draft after failure and tests only the saved configuration", async () => {
@@ -131,27 +127,27 @@ it("keeps the unsaved draft after failure and tests only the saved configuration
   const user = userEvent.setup();
   await screen.findByText(copy.on);
   const key = screen.getByLabelText(copy.key, { selector: "input" }) as HTMLInputElement;
-  await user.click(action(copy.test));
+  await user.click(button(copy.test));
   await screen.findByText(copy.check_models);
   await user.click(step(copy.key));
   await user.type(key, "new-fixture-key");
   await user.click(step(copy.test));
-  expect(action(copy.test).disabled).toBe(true);
-  await user.click(action(copy.test));
+  expect(button(copy.test).disabled).toBe(true);
+  await user.click(button(copy.test));
   expect(fixture.test).toHaveBeenCalledTimes(1);
   await user.click(step(copy.key));
   await user.click(button(copy.save));
   await screen.findByText(copy.save_failed);
   expect(key.value).toBe("new-fixture-key");
   await user.click(step(copy.test));
-  expect(action(copy.test).disabled).toBe(true);
+  expect(button(copy.test).disabled).toBe(true);
   await user.click(step(copy.key));
   await user.click(button(copy.save));
   await screen.findByText("Connection saved.");
   expect(key.value).toBe("");
   expect(screen.getByText(copy.key_saved)).toBeTruthy();
   await user.click(step(copy.test));
-  expect(action(copy.test).disabled).toBe(false);
+  expect(button(copy.test).disabled).toBe(false);
 });
 
 it("blocks a stale save after a 409 and retries with the refreshed revision after discard", async () => {
@@ -219,8 +215,8 @@ it("guides setup in four steps and keeps the connection off after a partial resu
     .toEqual([copy.runtime, copy.key, copy.test, copy.enable]);
   expect(within(steps).getByText(copy.test).getAttribute("aria-current")).toBe("step");
   expect(screen.getByText(copy.results.passed)).toBeTruthy();
-  expect(action(copy.enable).disabled).toBe(true);
-  await userEvent.setup().click(action(copy.enable));
+  expect(button(copy.enable).disabled).toBe(true);
+  await userEvent.setup().click(button(copy.enable));
   expect(fixture.save).not.toHaveBeenCalled();
 });
 
@@ -235,7 +231,7 @@ it.each(["rate_limited", "gateway_unreachable"] as const)("shows a %s retest whi
   show();
   const user = userEvent.setup();
   await screen.findByText(copy.on);
-  await user.click(action(copy.test));
+  await user.click(button(copy.test));
   await screen.findByText(copy.results[reason]);
   expect(screen.getByText(copy.on)).toBeTruthy();
   expect(screen.queryByText(copy.checks_needed)).toBeNull();
@@ -268,4 +264,27 @@ it("keeps the connector and controls out of the member view", async () => {
   expect(await screen.findByText("Read only")).toBeTruthy();
   expect(screen.queryByRole("button", { name: copy.test })).toBeNull();
   expect(fixture.list).not.toHaveBeenCalled();
+});
+
+it("explains why the saved machine blocks the Test action", async () => {
+  fixture.get.mockResolvedValue({ ...configured, eligible_runtime_ids: [] });
+  fixture.list.mockResolvedValue(runtimes);
+  show();
+
+  await screen.findByText(copy.check_models);
+  const testButton = button(copy.test);
+  expect(testButton.disabled).toBe(true);
+  expect(screen.getByRole("button", { name: copy.test, description: copy.machine_unavailable })).toBe(testButton);
+});
+
+it("gives the setup navigation and its actions distinct accessible names", async () => {
+  fixture.get.mockResolvedValue(configured);
+  fixture.list.mockResolvedValue(runtimes);
+  show();
+
+  await screen.findByText(copy.check_models);
+  expect(screen.getAllByRole("button", { name: copy.test })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: copy.enable })).toHaveLength(1);
+  expect(step(copy.test)).toBeTruthy();
+  expect(step(copy.enable)).toBeTruthy();
 });
