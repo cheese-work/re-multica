@@ -999,6 +999,10 @@ func measureDirFootprint(dir string, deadline time.Time, excludedRoots []string)
 }
 
 func measureDirFootprintContext(ctx context.Context, dir string, deadline time.Time, excludedRoots []string) (dirFootprint, error) {
+	return measureDirFootprintWithErrors(ctx, dir, deadline, excludedRoots, false)
+}
+
+func measureDirFootprintWithErrors(ctx context.Context, dir string, deadline time.Time, excludedRoots []string, strict bool) (dirFootprint, error) {
 	var out dirFootprint
 	if err := ctx.Err(); err != nil {
 		return out, err
@@ -1019,6 +1023,9 @@ func measureDirFootprintContext(ctx context.Context, dir string, deadline time.T
 	}
 
 	walkErr := filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if strict && walkErr != nil {
+			return walkErr
+		}
 		if walkErr != nil || path == absRoot {
 			return nil
 		}
@@ -1060,6 +1067,9 @@ func measureDirFootprintContext(ctx context.Context, dir string, deadline time.T
 			return nil
 		}
 		info, infoErr := entry.Info()
+		if strict && infoErr != nil {
+			return infoErr
+		}
 		if infoErr != nil || !info.Mode().IsRegular() {
 			return nil
 		}
