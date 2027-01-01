@@ -864,7 +864,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "doc not found")
 		return
 	}
-	if !h.requireDocDeletionFor(w, r, doc) {
+	if !h.requireDocDeletionFor(w, r, q, doc) {
 		return
 	}
 	if err = q.DeleteDoc(ctx, db.DeleteDocParams{ID: id, WorkspaceID: wsUUID}); err != nil {
@@ -1393,7 +1393,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
-	if !h.requireDocFolderDeletionFor(w, r, folder) {
+	if !h.requireDocFolderDeletionFor(w, r, qtx, folder) {
 		return
 	}
 	children, err := qtx.CountDocFolderChildren(ctx, db.CountDocFolderChildrenParams{WorkspaceID: wsUUID, FolderID: folderUUID})

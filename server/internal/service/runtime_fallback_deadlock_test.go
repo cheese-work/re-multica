@@ -116,12 +116,12 @@ func TestRuntimeFallbackDoesNotDeadlock(t *testing.T) {
 			},
 		},
 		"removal of the target": {
-			bound: 1, before: "ListUserAgentsByRuntimeForUpdate", waits: true, want: ErrSwitchRuntimeInvalid, at: -1,
+			bound: 1, before: "LockRuntimeTeardownAgents", waits: true, want: ErrSwitchRuntimeInvalid, at: -1,
 			other: func(f *fallbackFixture, svc *TaskService, _ pgtype.UUID) error { return f.removeRuntime(svc, 1) },
 		},
 		// The sweep holds no lock the removal needs, so it finishes first.
 		"removal of the runtime being left": {
-			before: "ListUserAgentsByRuntimeForUpdate", at: 1,
+			before: "LockRuntimeTeardownAgents", at: 1,
 			other: func(f *fallbackFixture, svc *TaskService, _ pgtype.UUID) error { return f.removeRuntime(svc, 0) },
 		},
 		// Pause locks runtimes only, so it cannot deadlock with a sweep that
@@ -212,7 +212,11 @@ func (f *fallbackFixture) bind(i int) {
 func (f *fallbackFixture) removeRuntime(svc *TaskService, i int) error {
 	return svc.runInTx(f.t.Context(), func(q *db.Queries) error {
 		id := util.MustParseUUID(f.runtimes[i])
-		if _, err := TeardownRuntime(f.t.Context(), q, id, RuntimeTeardownOptions{CancelNonTerminalTasks: true}); err != nil {
+		target, err := LockRuntimeTeardown(f.t.Context(), q, id)
+		if err != nil {
+			return err
+		}
+		if _, err := TeardownRuntime(f.t.Context(), q, target, RuntimeTeardownOptions{CancelNonTerminalTasks: true}); err != nil {
 			return err
 		}
 		return DeleteAgentRuntime(f.t.Context(), q, id)

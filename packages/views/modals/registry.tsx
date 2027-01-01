@@ -22,6 +22,7 @@ import { RunConfirmModal } from "./run-confirm";
 import { CancelIssueRunsDialog } from "../issues/components/cancel-issue-runs-dialog";
 import { InboxSnoozeDialog } from "../inbox/components/inbox-snooze-dialog";
 import { WorkflowHandoffModal } from "./workflow-handoff";
+import { HeldRunsModal, SecondFactorPromptHost } from "../run-verification";
 import { ThemeStoreModal } from "../settings/components/themes-dialog";
 
 type ActiveModalName = NonNullable<ReturnType<typeof useModalStore.getState>["modal"]>;
@@ -164,6 +165,17 @@ export function ModalRegistry() {
             open={isOpen}
             onClose={close}
             onOpenChangeComplete={handleOpenChangeComplete}
+          />
+        );
+        break;
+      case "held-runs":
+        activeModal = (
+          <HeldRunsModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
           />
         );
         break;
@@ -312,6 +324,7 @@ export function ModalRegistry() {
   return (
     <>
       {activeModal}
+      <SecondFactorPromptHost />
       {FoldersHost && <FoldersHost />}
       {SecretScanningHost && <SecretScanningHost />}
     </>
