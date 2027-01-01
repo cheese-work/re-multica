@@ -1181,21 +1181,20 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 }
 
 func taskCancellationActorToResponse(t db.AgentTaskQueue) *TaskCancellationActor {
-	if t.Status != "cancelled" || !t.CancelledByType.Valid || t.CancelledByType.String == "" {
-		return nil
-	}
-	actor := &TaskCancellationActor{
-		Type: t.CancelledByType.String,
-		ID:   uuidToString(t.CancelledByID),
-	}
-	if t.CancelledByName.Valid {
-		actor.Name = t.CancelledByName.String
-	}
 	var metadata struct {
 		CancellationSource service.RunActionSource `json:"cancellation_source"`
 	}
-	if json.Unmarshal(t.Context, &metadata) == nil {
-		actor.RunActionSource = metadata.CancellationSource
+	_ = json.Unmarshal(t.Context, &metadata)
+	return cancellationActor(t.Status, t.CancelledByType, t.CancelledByID, t.CancelledByName, metadata.CancellationSource)
+}
+
+func cancellationActor(status string, kind pgtype.Text, id pgtype.UUID, name pgtype.Text, source service.RunActionSource) *TaskCancellationActor {
+	if status != "cancelled" || !kind.Valid || kind.String == "" {
+		return nil
+	}
+	actor := &TaskCancellationActor{Type: kind.String, ID: uuidToString(id), RunActionSource: source}
+	if name.Valid {
+		actor.Name = name.String
 	}
 	return actor
 }

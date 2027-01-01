@@ -1323,6 +1323,15 @@ const ChatQuotedMessageSchema = z.object({
   unavailable: z.boolean().optional().catch(undefined),
 }).loose().optional().catch(undefined);
 
+export const TaskCancellationActorSchema = z.object({
+  type: z.string().default(""),
+  id: z.string().optional(),
+  name: z.string().optional(),
+  credential_type: z.string().optional().catch(undefined),
+  client_platform: z.string().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
+}).loose();
+
 export const ChatMessageSchema = z.object({
   id: z.string(),
   chat_session_id: z.string(),
@@ -1330,6 +1339,7 @@ export const ChatMessageSchema = z.object({
   content: z.string().default(""),
   task_id: z.string().nullable().default(null),
   input_task_id: z.string().nullish().catch(undefined),
+  cancelled_by: TaskCancellationActorSchema.optional().catch(undefined),
   created_at: z.string().default(""),
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
@@ -2919,15 +2929,6 @@ const TaskAttributionSchema = z.object({
   retry_of_task_id: z.string().optional(),
   rerun_of_task_id: z.string().optional(),
   requested_at: z.string().optional().catch(undefined),
-}).loose();
-
-export const TaskCancellationActorSchema = z.object({
-  type: z.string().default(""),
-  id: z.string().optional(),
-  name: z.string().optional(),
-  credential_type: z.string().optional().catch(undefined),
-  client_platform: z.string().optional().catch(undefined),
-  reason: z.string().optional().catch(undefined),
 }).loose();
 
 const OptionalStringArraySchema = z.preprocess(
