@@ -258,6 +258,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 		}
 
 		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 || stats.goCacheEntriesReclaimed > 0 {
+			d.invalidateStorageCache()
 			d.logger.Info("gc: cycle complete",
 				"cleaned", stats.cleaned,
 				"orphaned", stats.orphaned,
@@ -613,13 +614,18 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 	removedBefore := stats.artifactRemoved
 	switch action {
 	case gcActionClean, gcActionOrphan:
-		if action == gcActionClean && removal.verifyMergedBeforeClean {
-			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
+		safeToRemove := func() bool {
+			if action == gcActionClean && removal.verifyMergedBeforeClean {
+				return d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta)
+			}
+			repos := inspectTaskWorkdir(ctx, taskDir)
+			return repos.allCleanAndPushed() && repos.verifyForRemoval(ctx, taskDir)
+		}
+		if dryRun {
+			if !safeToRemove() {
 				stats.skipped++
 				return 0
 			}
-		}
-		if dryRun {
 			bytes, err := dirSizeContext(ctx, taskDir)
 			if err != nil {
 				stats.skipped++
@@ -638,7 +644,7 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 			})
 			return 1
 		}
-		bytes, removed := d.cleanTaskDir(taskDir)
+		bytes, removed := d.cleanTaskDirIf(taskDir, safeToRemove)
 		if !removed {
 			stats.skipped++
 			return 0
@@ -1560,12 +1566,19 @@ func (d *Daemon) gcTaskDirOwner(taskDir string) (*execenv.EnvRootOwner, error) {
 // reclaimed bytes for the removal log and cycle summary. A failed or
 // refused removal reports removed=false.
 func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
+	return d.cleanTaskDirIf(taskDir, nil)
+}
+
+func (d *Daemon) cleanTaskDirIf(taskDir string, safeToRemove func() bool) (bytes int64, removed bool) {
 	// Measure first, prove ownership second. dirSize walks the entire tree,
 	// which on a large task directory takes long enough for the validated
 	// directory to be replaced underneath us — checking before that walk would
 	// hand RemoveAll a path last proven ours tens of seconds earlier. This is
 	// the defense-in-depth check, so it sits immediately before the removal.
 	bytes = dirSize(taskDir)
+	if safeToRemove != nil && !safeToRemove() {
+		return 0, false
+	}
 	owner, ownerErr := d.gcTaskDirOwner(taskDir)
 	if ownerErr != nil {
 		d.logger.Warn("gc: refusing to remove unowned task directory", "dir", taskDir, "error", ownerErr)
@@ -2608,7 +2621,14 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 		timeout time.Duration
 	}{
 		{args: []string{"reflog", "expire", "--expire=" + pruneHorizon, "--all"}, timeout: gitCmdTimeout},
-		{args: []string{"gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
+		// Bare repositories default to repack.writeBitmaps=true. On partial-clone
+		// caches (--filter=blob:none), once a linked worktree creates any local
+		// commit, repacking non-promisor objects with bitmap generation enabled
+		// fails with "Packfile doesn't have full closure" / "fatal: failed to
+		// write bitmap index" (exit 128). Local bare caches never serve remote
+		// upload-pack clients, so disabling bitmaps avoids the crash without
+		// affecting checkout performance.
+		{args: []string{"-c", "repack.writeBitmaps=false", "gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
 	}
 	completed := true
 	for _, step := range maintenance {

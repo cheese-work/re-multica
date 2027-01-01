@@ -666,6 +666,20 @@ func requireAttachmentPreviewCSP(t *testing.T, header http.Header, extraAncestor
 	}
 }
 
+func TestAttachmentPreviewAllowsConfiguredCrossOriginFrame(t *testing.T) {
+	h := &Handler{}
+	h.cfg.AttachmentFrameAncestors = []string{"https://app.example.test"}
+	w := httptest.NewRecorder()
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	h.setAttachmentPreviewSecurityHeaders(w)
+	if w.Header().Get("X-Frame-Options") != "" {
+		t.Fatal("attachment preview still has X-Frame-Options")
+	}
+	if got := w.Header().Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'self' https://app.example.test;") {
+		t.Fatalf("attachment preview frame policy = %q", got)
+	}
+}
+
 func TestAttachmentPreviewCSPHeader_AllowsConfiguredFrontendOrigins(t *testing.T) {
 	csp := attachmentPreviewCSPHeader([]string{
 		"https://app.example.test",
