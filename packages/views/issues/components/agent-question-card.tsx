@@ -146,10 +146,16 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
     useQuestionDraftStore.getState().clearCard(draftKey);
   }, [closed, request, dataUpdatedAt, qc, issueId, draftKey]);
 
+  const prose = <ReadonlyContent content={question.text ?? ""} attachments={entry.attachments} />;
+
   return (
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
-      {(question.text || entry.attachments?.length) ? <ReadonlyContent content={question.text ?? ""} attachments={entry.attachments} /> : null}
+      {question.text || entry.attachments?.length ? (
+        entry.code_block_verifications?.length
+          ? <CommentVerificationProvider issueId={issueId} entry={entry}>{prose}</CommentVerificationProvider>
+          : prose
+      ) : null}
       {question.concept_decision_url ? (
         <ReadonlyContent content={`${t(($) => $.comment.question.appearance_review)} · [${t(($) => $.comment.question.owner_concept_decision)}](<${question.concept_decision_url}>)`} />
       ) : null}

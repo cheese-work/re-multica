@@ -23,6 +23,12 @@ describe("requested comment thread", () => {
     expect(mergeCommentThread([commentToTimelineEntry(comment)], [{ ...comment, revision: 4, content: "Updated chart" }])[0]?.content).toBe("Updated chart");
   });
 
+  it("carries verification records into a focused thread outside the timeline", () => {
+    const records = [{ block_index: 0, source: "```bash\npwd\n", code: "pwd\n", host: "", user: "", state: "unchecked" as const }];
+    const [entry] = mergeCommentThread([], [{ ...comment, code_block_verifications: records }]);
+    expect(entry?.code_block_verifications).toEqual(records);
+  });
+
   it("carries the pin into the timeline entry", () => {
     expect(commentToTimelineEntry({ ...comment, pinned_at: "2026-02-01T00:00:00Z", pinned_by_type: "agent", pinned_by_id: "a" }))
       .toMatchObject({ pinned_at: "2026-02-01T00:00:00Z", pinned_by_type: "agent", pinned_by_id: "a" });

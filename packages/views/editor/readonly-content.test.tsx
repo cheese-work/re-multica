@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { issueKeys } from "@multica/core/issues/queries";
 
-const { getAttachmentTextContentMock, resolveIssueIdentifierMock } = vi.hoisted(
+const { getAttachmentTextContentMock, resolveIssueIdentifierMock, requestCodeBlockVerificationMock } = vi.hoisted(
   () => ({
     getAttachmentTextContentMock: vi.fn(),
     resolveIssueIdentifierMock: vi.fn(),
+    requestCodeBlockVerificationMock: vi.fn(async () => undefined),
   }),
 );
 
@@ -28,7 +30,7 @@ vi.mock("../i18n", async () => {
 });
 
 vi.mock("@multica/core/api", () => ({
-  api: { getAttachmentTextContent: getAttachmentTextContentMock },
+  api: { getAttachmentTextContent: getAttachmentTextContentMock, requestCodeBlockVerification: requestCodeBlockVerificationMock },
   PreviewTooLargeError: class extends Error {},
   PreviewUnsupportedError: class extends Error {},
 }));
@@ -1029,6 +1031,24 @@ describe("issue comment shell verification", () => {
     );
     expect(screen.getByRole("status").textContent).toBe("Unchecked");
     expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
+  });
+
+  it("invalidates a focused thread when Check completes", async () => {
+    const client = new QueryClient();
+    const thread = issueKeys.commentThread("issue", "comment");
+    client.setQueryData(thread, []);
+    render(
+      <QueryClientProvider client={client}>
+        <CommentVerificationContext.Provider value={{
+          issueId: "issue", commentId: "comment", revision: 2, records: [{ ...record, state: "unchecked" }],
+        }}>
+          <ReadonlyContent content={markdown} />
+        </CommentVerificationContext.Provider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(client.getQueryState(thread)?.isInvalidated).toBe(true));
+    expect(requestCodeBlockVerificationMock).toHaveBeenCalledWith("comment", 0, 2);
   });
 
   it("keeps ordinary code rendering with the flag off and ignores forged HTML", () => {
