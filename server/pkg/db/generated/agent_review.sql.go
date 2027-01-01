@@ -143,42 +143,22 @@ WITH linked_issues AS (
         AND (input.author = a.name || ' (Multica)'
             OR (length(input.author) > length(a.name) + length(' () (Multica)')
                 AND right(input.author, length(a.name) + length(' () (Multica)')) = ' (' || a.name || ') (Multica)'))
-), linked_runs AS (
-    SELECT n.commit_index, t.id AS task_id
-    FROM names n
-    JOIN agent_task_queue t ON t.agent_id = n.id
-        AND t.issue_id IN (SELECT id FROM author_issues)
-        -- Git records whole seconds. A start later within the same second may match.
-        AND t.started_at IS NOT NULL
-        AND t.started_at < n.committed_at + interval '1 second'
-        AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
-    WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
-), author_runs AS (
-    SELECT commit_index, task_id FROM linked_runs
-    UNION ALL
-    -- An agent can commit from a run on another issue, such as a base merge.
-    -- Keep every run of that agent covering the commit: an ambiguous commit
-    -- gets more labs, never fewer.
-    SELECT n.commit_index, t.id
-    FROM names n
-    JOIN agent_task_queue t ON t.agent_id = n.id
-        AND t.started_at IS NOT NULL
-        AND t.started_at < n.committed_at + interval '1 second'
-        AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
-    WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
-        AND NOT EXISTS (SELECT 1 FROM linked_runs l WHERE l.commit_index = n.commit_index)
 )
 SELECT DISTINCT n.commit_index::bigint AS commit_index, n.canonical_author,
     -- A non-running task with no end time cannot establish a lab.
     CASE WHEN t.completed_at IS NOT NULL OR t.status = 'running'
          THEN COALESCE(r.provider, '') ELSE '' END::text AS provider,
     COALESCE(receipt.receipt->>'model', '')::text AS model
-FROM author_runs run
-JOIN names n ON n.commit_index = run.commit_index
-JOIN agent_task_queue t ON t.id = run.task_id
+FROM names n
+JOIN agent_task_queue t ON t.agent_id = n.id
+    AND t.issue_id IN (SELECT id FROM author_issues)
+    -- Git records whole seconds. A start later within the same second may match.
+    AND t.started_at IS NOT NULL
+    AND t.started_at < n.committed_at + interval '1 second'
+    AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
 LEFT JOIN task_context_receipt receipt ON receipt.task_id = t.id AND receipt.workspace_id = $2
-WHERE n.matches = 1
+WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
 `
 
 type ListPullRequestAuthorProvidersParams struct {

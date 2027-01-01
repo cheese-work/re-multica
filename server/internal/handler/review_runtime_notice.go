@@ -25,35 +25,44 @@ func (h *Handler) noticeReviewWithoutRuntime(ctx context.Context, issue db.Issue
 	}
 	// The wait starts when this head is first seen without a runtime, so a
 	// push during the wait does not cause an immediate second notice.
-	var due bool
+	var due, notified, returned bool
 	if err := h.DB.QueryRow(ctx, `WITH wait AS (
 			UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('review_runtime_wait',
 				CASE WHEN context->'review_runtime_wait'->>'subject'=$2 THEN context->'review_runtime_wait'
 				ELSE jsonb_build_object('subject',$2::text,'since',now()) END)
 			WHERE id=$1 AND status='queued' AND started_at IS NULL
 			RETURNING context->'review_runtime_wait' AS state)
-		SELECT (state->>'since')::timestamptz <= now()-make_interval(secs => $3::double precision)
-			AND NOT state ? 'notified' FROM wait`, task.ID, subject, reviewCIWait.Seconds()).Scan(&due); err != nil || !due {
+		SELECT (state->>'since')::timestamptz <= now()-make_interval(secs => $3::double precision),
+			state ? 'notified', state ? 'returned' FROM wait`, task.ID, subject, reviewCIWait.Seconds()).Scan(&due, &notified, &returned); err != nil || !due {
 		return err
 	}
 	note := fmt.Sprintf("Review has waited 30 minutes because no runtime is eligible to review %s. "+
 		"Either the lab that wrote a commit is unknown, both labs wrote commits and this change does not qualify for a same-lab clean session, or no runtime of an independent lab is available. "+
 		"Check the commit authors and the reviewer's runtime order. The review stays queued and starts when a runtime is eligible; do not push only to retry it.", subject)
-	var returned bool
-	if err := h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2)`,
-		issue.ID, note).Scan(&returned); err != nil {
+	// Each delivery has its own mark, so a failed one is retried alone.
+	mark := func(delivery string) error {
+		_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=jsonb_set(context,ARRAY['review_runtime_wait',$3::text],'true')
+			WHERE id=$1 AND context->'review_runtime_wait'->>'subject'=$2`, task.ID, subject, delivery)
 		return err
+	}
+	var noticeErr, authorErr error
+	if !notified {
+		id := pgtype.UUID{Bytes: uuid.NewSHA1(issue.ID.Bytes, []byte("review runtime\n"+subject)), Valid: true}
+		if noticeErr = errors.Join(h.noteIssueNotice(ctx, issue, note, pgtype.UUID{}, id),
+			h.TaskService.NoticeReviewWithoutRuntime(ctx, issue, subject, note)); noticeErr == nil {
+			noticeErr = mark("notified")
+		}
 	}
 	if !returned {
-		h.returnReviewToAuthor(ctx, issue, note, task) // best effort: a PR may have no agent author
+		var sent bool // by another review run on this head, or before a lost mark
+		authorErr = h.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2)`,
+			issue.ID, note).Scan(&sent)
+		if authorErr == nil && !sent {
+			authorErr = h.returnReviewToAuthor(ctx, issue, note, task)
+		}
+		if authorErr == nil || errors.Is(authorErr, errNoReviewAuthor) {
+			authorErr = mark("returned")
+		}
 	}
-	key := "review runtime\n" + subject
-	id := pgtype.UUID{Bytes: uuid.NewSHA1(issue.ID.Bytes, []byte(key)), Valid: true}
-	if err := errors.Join(h.noteIssueNotice(ctx, issue, note, pgtype.UUID{}, id),
-		h.TaskService.NoticeReviewWithoutRuntime(ctx, issue, subject, note)); err != nil {
-		return err
-	}
-	_, err = h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=jsonb_set(context,'{review_runtime_wait,notified}','true')
-		WHERE id=$1 AND context->'review_runtime_wait'->>'subject'=$2`, task.ID, subject)
-	return err
+	return errors.Join(noticeErr, authorErr)
 }

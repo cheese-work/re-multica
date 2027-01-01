@@ -228,7 +228,7 @@ func TestAgentReviewChildOnlyLink(t *testing.T) {
 		linkParent               bool
 	}{
 		{"direct parent", "success", "PASS by openai", true},
-		{"run on an unrelated issue", "success", "PASS by openai", false},
+		{"unrelated issue", "failure", "lab unknown", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")

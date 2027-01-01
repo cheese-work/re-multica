@@ -95,7 +95,9 @@ func (f reviewQueueFixture) route(t *testing.T) db.AgentTaskQueue {
 	return row
 }
 
-// Each case is one pull request that waited forever in the measured queue.
+// Each case is one pull request that waited with no message in the measured
+// queue. PRs by both labs now get a clean session. A commit with no run on the
+// linked issues still has no proven lab, so those PRs keep waiting, with a notice.
 func TestReviewRuntimeMeasuredQueue(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
@@ -115,11 +117,16 @@ func TestReviewRuntimeMeasuredQueue(t *testing.T) {
 			dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", f.review, f.codex)
 			row := f.route(t)
 			state := readReviewRuntimeState(row)
-			if !state.Selected || row.RuntimeID != parseUUID(f.claude) || state.Clean != tc.clean || row.ForceFreshSession != tc.clean {
-				t.Fatalf("route: runtime=%s state=%+v fresh=%v, want clean=%v", uuidToString(row.RuntimeID), state, row.ForceFreshSession, tc.clean)
-			}
 			if !tc.clean {
+				// The unlinked run is no proof, so the commit stays unknown and
+				// the review waits for the notice.
+				if state.Selected || row.RuntimeID != parseUUID(f.codex) || !strings.Contains(string(row.Context), "review_runtime_wait") {
+					t.Fatalf("unproven author: runtime=%s context=%s", uuidToString(row.RuntimeID), row.Context)
+				}
 				return
+			}
+			if !state.Selected || !state.Clean || !row.ForceFreshSession || row.RuntimeID != parseUUID(f.claude) {
+				t.Fatalf("route: runtime=%s state=%+v fresh=%v", uuidToString(row.RuntimeID), state, row.ForceFreshSession)
 			}
 			out := f.pass(t, http.StatusOK)
 			if !strings.Contains(out, "same lab, clean session") || !strings.Contains(out, `"state":"success"`) {
@@ -129,36 +136,34 @@ func TestReviewRuntimeMeasuredQueue(t *testing.T) {
 	}
 }
 
-func TestReviewRuntimeUnlinkedRunEvidence(t *testing.T) {
-	f := newReviewQueueFixture(t, 1, 0, 1)
-	labs := func(want ...string) {
-		t.Helper()
-		pr, err := testHandler.Queries.GetGitHubPullRequestInWorkspace(t.Context(), db.GetGitHubPullRequestInWorkspaceParams{
-			ID: parseUUID(f.prID), WorkspaceID: parseUUID(testWorkspaceID)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		live, err := testHandler.readAgentReviewPR(t.Context(), testHandler.PRRefresh.Client(), pr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		slices.Sort(live.AuthorLabs)
-		if !slices.Equal(live.AuthorLabs, want) {
-			t.Fatalf("author labs = %q, want %q", live.AuthorLabs, want)
-		}
+// A cherry-pick keeps the author time and sets a new committer time. A run that
+// only falls between them proves nothing about who wrote the commit.
+func TestReviewRuntimeRunBetweenCommitTimesGivesNoLab(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	authored := reviewCommitTime.Add(3 * time.Hour)
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.commits = append(g.commits, reviewAuthorCommit(f.authorName+" (Multica)", authored, authored.Add(2*time.Hour)))
+	})
+	run := dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "issue_id": f.otherIssue, "runtime_id": f.codex,
+		"started_at": authored.Add(30 * time.Minute), "completed_at": authored.Add(time.Hour)})
+	putQueueReceipt(t, run, f.otherIssue, queueAuthorCodex)
+	pr, err := testHandler.Queries.GetGitHubPullRequestInWorkspace(t.Context(), db.GetGitHubPullRequestInWorkspaceParams{
+		ID: parseUUID(f.prID), WorkspaceID: parseUUID(testWorkspaceID)})
+	if err != nil {
+		t.Fatal(err)
 	}
-	labs("openai", "openai")
-	// A second run elsewhere covers the same commit: keep both labs.
-	at := reviewCommitTime.Add(time.Hour + 2*time.Minute)
-	dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "issue_id": f.otherIssue, "runtime_id": f.claude,
-		"started_at": at.Add(-time.Minute), "completed_at": at.Add(time.Minute)})
-	labs("anthropic", "openai", "openai")
-	// No run covers the commit: the lab stays unknown and nothing is routed.
-	dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=$2, completed_at=$3 WHERE issue_id=$1", f.otherIssue, at.Add(time.Hour), at.Add(2*time.Hour))
-	labs("", "openai")
+	live, err := testHandler.readAgentReviewPR(t.Context(), testHandler.PRRefresh.Client(), pr)
+	if err != nil || !slices.Equal(live.AuthorLabs, []string{"openai", ""}) {
+		t.Fatalf("author labs = %q, err=%v, want the second unknown", live.AuthorLabs, err)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", f.review, f.codex)
 	if state := readReviewRuntimeState(f.route(t)); state.Selected {
 		t.Fatalf("unknown author got a route: %+v", state)
 	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now(), runtime_id=$2 WHERE id=$1", f.review, f.claude)
+	f.taskID = f.review
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "lab unknown")
 }
 
 // pass records a clean-session PASS from the queued review as if it ran.
@@ -234,4 +239,50 @@ func TestReviewRuntimeWaitNoticesOncePerHead(t *testing.T) {
 	f.gh.set(func(g *fakeReviewGitHub) { g.head = reviewHeadH2 })
 	f.route(t)
 	want("new head before 30 minutes", 1)
+}
+
+func TestReviewRuntimeWaitRetriesAuthorHandBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, lose, restore string
+		runs                int
+	}{
+		{"author runtime returns", "UPDATE agent SET runtime_id=NULL WHERE id=$1 AND $2::uuid IS NOT NULL", "UPDATE agent SET runtime_id=$2 WHERE id=$1", 1},
+		// Without an agent author the notice is complete and nothing is retried.
+		{"no agent author", "UPDATE agent_task_queue SET workflow_step=NULL WHERE agent_id=$1 AND $2::uuid IS NOT NULL", "UPDATE agent_task_queue SET workflow_step='in_progress' WHERE agent_id=$1 AND $2::uuid IS NOT NULL", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReviewQueueFixture(t, 1, 0, 1)
+			for _, table := range []string{"inbox_item", "comment", "agent_task_queue"} {
+				dbfx.Cleanup(t, "DELETE FROM "+table+" WHERE issue_id=$1", f.issueID)
+			}
+			want := func(when string, runs int) {
+				t.Helper()
+				var gotRuns, comments, inbox int
+				dbfx.QueryRow(t, `SELECT (SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE '%no runtime is eligible%'),
+					(SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='system' AND content LIKE '%no runtime is eligible%'),
+					(SELECT count(*) FROM inbox_item WHERE issue_id=$1 AND recipient_id=$3 AND details ? 'review_runtime_wait')`,
+					f.issueID, f.authorID, testUserID).Scan(&gotRuns, &comments, &inbox)
+				if gotRuns != runs || comments != 1 || inbox != 1 {
+					t.Fatalf("%s: author runs=%d comments=%d owner inbox=%d, want %d, 1, 1", when, gotRuns, comments, inbox, runs)
+				}
+			}
+			sweep := func() error { return testHandler.routeQueuedReview(t.Context(), parseUUID(f.review)) }
+			dbfx.Exec(t, tc.lose, f.authorID, f.codex)
+			f.route(t)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_set(context,'{review_runtime_wait,since}',to_jsonb(now()-interval '31 minutes')) WHERE id=$1`, f.review)
+			for range 2 {
+				if err := sweep(); (err != nil) != (tc.runs == 1) {
+					t.Fatalf("sweep without a deliverable author: %v", err)
+				}
+			}
+			want("before the author is back", 0)
+			dbfx.Exec(t, tc.restore, f.authorID, f.codex)
+			for range 2 {
+				if err := sweep(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want("after the author is back", tc.runs)
+		})
+	}
 }
