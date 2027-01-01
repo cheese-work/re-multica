@@ -2331,6 +2331,10 @@
     }
   },
   "environments": {
+    "view_screen": "View screen",
+    "screen_waiting": "Waiting for the device screen…",
+    "screen_unavailable": "The device screen is unavailable.",
+    "screen_atd": "ATD screen unavailable. Use a Google APIs AVD with graphics enabled.",
     "section_title": "Environments",
     "running_count_one": "{{count}} running",
     "running_count_other": "{{count}} running",

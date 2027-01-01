@@ -7630,6 +7630,11 @@ export class ApiClient {
     );
   }
 
+  async getIssueEnvironmentScreen(issueId: string, environmentId: string, signal: AbortSignal): Promise<Blob> {
+    const res = await this.fetchRaw(`/api/issues/${issueId}/environments/${environmentId}/screen`, { signal, cache: "no-store" });
+    return res.blob();
+  }
+
   /** Ask the environment's machine to stop it. Resolves once queued. */
   async stopIssueEnvironment(issueId: string, environmentId: string): Promise<IssueEnvironmentCommand> {
     return this.issueEnvironmentCommand(`/api/issues/${issueId}/environments/${environmentId}/stop`, "stop", { method: "POST" });

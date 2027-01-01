@@ -205,6 +205,7 @@ http	POST	/api/daemon/register	protocol	DaemonRegister
 http	POST	/api/daemon/runtimes/{runtimeId}/cli-tools	protocol	ReportDaemonCLITools
 http	POST	/api/daemon/runtimes/{runtimeId}/environment-commands/claim	protocol	ClaimEnvironmentCommands
 http	POST	/api/daemon/runtimes/{runtimeId}/environment-commands/{commandId}/result	protocol	ReportEnvironmentCommandResult
+http	POST	/api/daemon/runtimes/{runtimeId}/environment-screen/{requestId}	protocol	ReportEnvironmentScreen
 http	POST	/api/daemon/runtimes/{runtimeId}/github-star/claim	protocol	ClaimDaemonGithubStarRequest
 http	POST	/api/daemon/runtimes/{runtimeId}/github-star/{requestId}/complete	protocol	CompleteDaemonGithubStarRequest
 http	POST	/api/daemon/runtimes/{runtimeId}/local-skills/import/{requestId}/result	protocol	ReportLocalSkillImportResult

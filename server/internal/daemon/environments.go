@@ -76,7 +76,9 @@ type environmentService struct {
 	owned    map[localenv.Owned][]localenv.Listener // from the last detection
 	// sticky keeps a detected server on the task that first reported it when
 	// a later task reuses the same directory.
-	sticky map[string]string
+	sticky         map[string]string
+	screenCapture  map[string]time.Time
+	screenRequests sync.Map // active request key -> context.CancelFunc
 	// reported is owned by the report loop: task ID → the last snapshot sent.
 	reported map[string]reportedSnapshot
 	// changesOnly, also the report loop's, is the server's last answer on
@@ -405,6 +407,11 @@ func (s *environmentService) detect(ctx context.Context) bool {
 	}
 	s.mu.Lock()
 	s.detected, s.owned = found, s.detector.OwnedPorts()
+	for key, until := range s.screenCapture {
+		if !time.Now().Before(until) {
+			delete(s.screenCapture, key)
+		}
+	}
 	s.mu.Unlock()
 	return true
 }

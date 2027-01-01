@@ -74,6 +74,7 @@ vi.mock("@multica/core/issues/mutations", () => ({
 }));
 const apiMock = vi.hoisted(() => ({
   readIssueEnvironmentLogs: vi.fn(),
+  getIssueEnvironmentScreen: vi.fn(),
   getIssueEnvironmentCommand: vi.fn(),
 }));
 vi.mock("@multica/core/api", () => ({ api: apiMock }));
@@ -718,4 +719,17 @@ describe("IssueEnvironmentsSection", () => {
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: /Ask Lambda to start it/ })).toHaveAttribute("aria-disabled", "true");
   });
+});
+
+it("opens a detected device screen and aborts capture on close", async () => {
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  apiMock.getIssueEnvironmentScreen.mockImplementationOnce(() => new Promise(() => {}));
+  renderSection();
+
+  fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+  await waitFor(() => expect(apiMock.getIssueEnvironmentScreen).toHaveBeenCalledTimes(1));
+  const signal = apiMock.getIssueEnvironmentScreen.mock.calls[0]?.[2] as AbortSignal | undefined;
+  expect(signal?.aborted).toBe(false);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(signal?.aborted).toBe(true));
 });

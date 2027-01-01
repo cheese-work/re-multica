@@ -238,6 +238,7 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
+	EnvironmentScreens     EnvironmentScreens
 	browserPush            *browserPushConfig
 	InboxReads             *inboxread.Guard
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed

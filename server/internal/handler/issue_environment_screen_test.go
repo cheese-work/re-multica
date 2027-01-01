@@ -1,0 +1,69 @@
+package handler
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+type screenNotifier func(runtime, hint string)
+
+func (f screenNotifier) NotifyPendingWork(runtime, hint string) { f(runtime, hint) }
+
+func TestIssueEnvironmentScreenAuthorizationAndRelay(t *testing.T) {
+	issueID, taskID := issueEnvironmentFixture(t)
+	reportEnvironments(t, taskID, map[string]any{
+		"key": "detected:device", "kind": protocol.EnvironmentKindAndroidScreen,
+		"source": "detected", "name": "Pixel", "state": "running",
+	}).Want(http.StatusOK)
+	env := listEnvironments(t, issueID)["Pixel"]
+	if env.RuntimeID == nil {
+		t.Fatal("no runtime on screen environment")
+	}
+	h := &Handler{Queries: testHandler.Queries}
+	frame := []byte("\x89PNG\r\n\x1a\nfixture")
+	calls := 0
+	h.DaemonPendingWork = screenNotifier(func(runtime, hint string) {
+		calls++
+		fields := strings.Split(hint, "/")
+		if len(fields) != 6 || fields[2] != issueID || fields[3] != taskID || fields[4] != env.LocalKey || runtime != *env.RuntimeID {
+			t.Fatalf("bad screen target: %s %s", runtime, hint)
+		}
+		req := newOwnerDaemonRequest(http.MethodPost, "/", frame)
+		req = withURLParams(req, "runtimeId", runtime, "requestId", fields[1])
+		w := httptest.NewRecorder()
+		h.ReportEnvironmentScreen(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("report screen status %d: %s", w.Code, w.Body.String())
+		}
+	})
+	get := func(req *http.Request, issue string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.IssueEnvironmentScreen(w, withURLParams(req, "id", issue, "environmentId", env.ID))
+		return w
+	}
+	if w := get(httptest.NewRequest(http.MethodGet, "/", nil), issueID); w.Code != http.StatusUnauthorized || calls != 0 {
+		t.Fatalf("anonymous screen status = %d, wakeups = %d", w.Code, calls)
+	}
+	project := dbfx.Project(t, "Private screen project", testutil.Cols{"visibility": "private"})
+	dbfx.Exec(t, "UPDATE issue SET project_id = $1 WHERE id = $2", project, issueID)
+	reader := dbfx.User(t, "Outside screen reader", randomID()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, reader, "member")
+	if w := get(newRequestAs(reader, http.MethodGet, "/", nil), issueID); w.Code != http.StatusNotFound || calls != 0 {
+		t.Fatalf("outside member screen status = %d, wakeups = %d", w.Code, calls)
+	}
+	dbfx.Exec(t, "UPDATE issue SET project_id = NULL WHERE id = $1", issueID)
+	other := dbfx.Issue(t, "other screen issue")
+	if w := get(newRequest(http.MethodGet, "/", nil), other); w.Code != http.StatusNotFound || calls != 0 {
+		t.Fatalf("cross-issue screen status = %d, wakeups = %d", w.Code, calls)
+	}
+	w := get(newRequest(http.MethodGet, "/", nil), issueID)
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), frame) || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("screen status = %d, body = %q, headers = %v", w.Code, w.Body.Bytes(), w.Header())
+	}
+}
