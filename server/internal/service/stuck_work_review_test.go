@@ -153,10 +153,16 @@ func TestStuckWorkPreviewsOverdueWakeOnce(t *testing.T) {
 	f.fx.Task(t, f.agentID, testutil.Cols{"issue_id": active, "runtime_id": f.runtimes[0], "status": "running"})
 	human := newIssue("Decision", "in_progress", "2026-12-31")
 	f.fx.Comment(t, human, "Decision", testutil.Cols{"question": testutil.Raw(`'{"holds_step":"preview"}'::jsonb`)})
-	scheduled := newIssue("Has native wake", "in_progress", "2026-12-31")
-	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types,next_fire_at)
-		VALUES (gen_random_uuid(),$1,$2,$3,$4,'follow up','at','once','{}',$5)`,
-		ws, scheduled, f.agentID, f.fx.UserID, f.now.Add(time.Hour))
+	for _, kind := range []string{"at", "every", "cron"} {
+		scheduled := newIssue("Has native "+kind+" wake", "in_progress", "2026-12-31")
+		f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,
+			kind,mode,event_types,next_fire_at,interval_seconds,cron_expression)
+			VALUES (gen_random_uuid(),$1,$2,$3,$4,'follow up',$5,
+			CASE WHEN $5='at' THEN 'once' ELSE 'continuous' END,'{}',$6,
+			CASE WHEN $5='every' THEN 3600 END,
+			CASE WHEN $5='cron' THEN '0 * * * *' END)`,
+			ws, scheduled, f.agentID, f.fx.UserID, kind, f.now.Add(time.Hour))
+	}
 	// Two non-waking subscriptions must still yield one issue-date candidate.
 	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types)
 		SELECT gen_random_uuid(),$1,$2,$3,$4,'observe','event','once','{issue.updated}' FROM generate_series(1,2)`,

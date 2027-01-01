@@ -165,6 +165,6 @@ WHERE i.workspace_id = @workspace_id
       AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM issue_wakeup w
       WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
-        AND ((w.kind = 'at' AND w.next_fire_at IS NOT NULL)
+        AND ((w.kind IN ('at','every','cron') AND w.next_fire_at IS NOT NULL)
           OR (w.kind = 'event' AND w.expires_at IS NOT NULL AND w.on_timeout = 'wake')))
 ORDER BY i.id;
