@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -16,6 +19,25 @@ type screenNotifier func(runtime, hint string)
 func (f screenNotifier) NotifyPendingWork(runtime, hint string) { f(runtime, hint) }
 
 func TestIssueEnvironmentScreenAuthorizationAndRelay(t *testing.T) {
+	t.Run("single API replica", func(t *testing.T) {
+		testIssueEnvironmentScreen(t, &EnvironmentScreens{}, nil)
+	})
+	t.Run("separate API replicas through Redis", func(t *testing.T) {
+		url := os.Getenv("REDIS_URL")
+		if url == "" {
+			t.Skip("requires REDIS_URL")
+		}
+		opts, err := redis.ParseURL(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := redis.NewClient(opts)
+		defer client.Close()
+		testIssueEnvironmentScreen(t, &EnvironmentScreens{Redis: client}, &EnvironmentScreens{Redis: client})
+	})
+}
+
+func testIssueEnvironmentScreen(t *testing.T, viewer, reporter *EnvironmentScreens) {
 	issueID, taskID := issueEnvironmentFixture(t)
 	reportEnvironments(t, taskID, map[string]any{
 		"key": "detected:device", "kind": protocol.EnvironmentKindAndroidScreen,
@@ -25,7 +47,11 @@ func TestIssueEnvironmentScreenAuthorizationAndRelay(t *testing.T) {
 	if env.RuntimeID == nil {
 		t.Fatal("no runtime on screen environment")
 	}
-	h := &Handler{Queries: testHandler.Queries}
+	h := &Handler{Queries: testHandler.Queries, EnvironmentScreens: viewer}
+	if reporter == nil {
+		reporter = viewer
+	}
+	reportHandler := &Handler{Queries: testHandler.Queries, EnvironmentScreens: reporter}
 	frame := []byte("\x89PNG\r\n\x1a\nfixture")
 	calls := 0
 	h.DaemonPendingWork = screenNotifier(func(runtime, hint string) {
@@ -37,7 +63,7 @@ func TestIssueEnvironmentScreenAuthorizationAndRelay(t *testing.T) {
 		req := newOwnerDaemonRequest(http.MethodPost, "/", frame)
 		req = withURLParams(req, "runtimeId", runtime, "requestId", fields[1])
 		w := httptest.NewRecorder()
-		h.ReportEnvironmentScreen(w, req)
+		reportHandler.ReportEnvironmentScreen(w, req)
 		if w.Code != http.StatusNoContent {
 			t.Fatalf("report screen status %d: %s", w.Code, w.Body.String())
 		}

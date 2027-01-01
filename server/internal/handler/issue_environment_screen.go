@@ -47,7 +47,7 @@ func (h *Handler) IssueEnvironmentScreen(w http.ResponseWriter, r *http.Request)
 	requestID := uuid.NewString()
 	runtimeID := uuidToString(rt.ID)
 	topic := screenResponseTopic(runtimeID, requestID)
-	screens := &h.EnvironmentScreens
+	screens := h.EnvironmentScreens
 	var receive func() []byte
 	if screens.Redis != nil {
 		sub := screens.Redis.Subscribe(ctx, topic)
@@ -118,7 +118,7 @@ func (h *Handler) ReportEnvironmentScreen(w http.ResponseWriter, r *http.Request
 		return
 	}
 	topic := screenResponseTopic(uuidToString(rt.ID), uuidToString(id))
-	screens := &h.EnvironmentScreens
+	screens := h.EnvironmentScreens
 	if screens.Redis != nil {
 		if err := screens.Redis.Publish(r.Context(), topic, frame).Err(); err != nil {
 			writeError(w, http.StatusServiceUnavailable, "screen relay unavailable")

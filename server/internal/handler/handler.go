@@ -238,7 +238,7 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
-	EnvironmentScreens     EnvironmentScreens
+	EnvironmentScreens     *EnvironmentScreens
 	browserPush            *browserPushConfig
 	InboxReads             *inboxread.Guard
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
@@ -615,6 +615,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	taskSvc.QuickActions = llmClient
 	taskSvc.RollingSummary = llmClient
 	h := &Handler{
+		EnvironmentScreens:           &EnvironmentScreens{},
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),
 		DB:                           executor,
