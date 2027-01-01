@@ -3,6 +3,7 @@ import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
+import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 
@@ -25,7 +26,13 @@ export function RepoCheckout({ projectId, resourceId }: { projectId: string; res
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-      <span role="status" className="min-w-0 flex-1 text-right text-caption text-muted-foreground">
+      <span
+        role="status"
+        className={cn(
+          "min-w-0 text-right text-caption text-muted-foreground",
+          (settingsSection || verify.isError || status === "pending") && "w-full",
+        )}
+      >
         {verify.isPending ? t(($) => $.resources.checking)
           : verify.isError ? t(($) => $.resources.unknown)
           : status === "pending" ? t(($) => $.resources.pending)

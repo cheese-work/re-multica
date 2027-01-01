@@ -627,7 +627,10 @@ function ResourceRow({
       )}
     >
       <Icon className="size-4 shrink-0 text-muted-foreground" />
-      <div className="flex min-w-0 items-center gap-2">
+      <div className={cn(
+        "flex min-w-0 items-center gap-2",
+        checkout && "@max-[34rem]/resources:flex-col @max-[34rem]/resources:items-start @max-[34rem]/resources:gap-0.5",
+      )}>
         {name}
         {chip}
       </div>
@@ -761,7 +764,7 @@ function GithubRepoRow({
                 href={ref.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-w-0 truncate font-medium hover:underline"
+                className="min-w-0 max-w-full truncate font-medium hover:underline"
               >
                 {display}
               </a>
