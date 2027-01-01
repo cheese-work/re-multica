@@ -13,7 +13,14 @@
     "agent": "Agent",
     "access": "View access",
     "reach": "View reach",
-    "agents": "Agents you can call"
+    "agents": "Agents you can call",
+    "view_as": "View as",
+    "switch_person": "Switch person",
+    "exit_view": "Exit view",
+    "search_people": "Search people",
+    "you": "{{name}} (you)",
+    "viewing_as": "Viewing as {{name}} · Read-only",
+    "hidden_access": "Some access may be hidden."
   },
   "lead_reply": "New reply from lead",
   "lead_failed": "Lead run failed",

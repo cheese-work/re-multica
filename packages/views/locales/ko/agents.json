@@ -683,6 +683,8 @@
     "composio_switch_hint": "참고: 이 에이전트에는 연결된 앱이 활성화되어 있습니다. 공유하면 접근 권한이 있는 누구나 이 에이전트를 통해 해당 앱을 사용할 수 있습니다.",
     "trigger_members_count_other": "{{count}}명",
     "run_logs_title": "실행 로그",
+    "read_restricted_tool_details_label": "제한된 도구 세부 정보 읽기 허용",
+    "read_restricted_tool_details_desc": "사람이 이 에이전트의 실행을 시작하고 그 실행에 관여하는 모든 사람에게 이미 권한이 있으면, 다른 실행의 숨겨진 도구 입력과 출력을 읽을 수 있습니다.",
     "restrict_tool_details_label": "도구 세부 정보 제한",
     "restrict_tool_details_desc": "실행 중 도구의 입력과 출력은 에이전트 소유자와 워크스페이스 관리자만 볼 수 있습니다. 다른 멤버에게는 어떤 도구가 실행되었고 얼마나 걸렸는지만 표시됩니다."
   },
@@ -1191,6 +1193,7 @@
     "unrecorded_other": "사용 기록 없음 {{count}}개"
   },
   "run_timeline": {
+    "checkout_unverified": "이전 변경 사항의 푸시 여부를 확인할 수 없어 이 컴퓨터에서 대기 중입니다.",
     "spill_disk": "{{from}}의 디스크 공간 부족으로 실행을 {{to}}로 옮겼습니다.",
     "spill_memory": "{{from}}의 메모리 부족으로 실행을 {{to}}로 옮겼습니다.",
     "capacity_spill": "{{from}}에 빈 슬롯이 없어 실행을 {{to}}(으)로 옮겼습니다.",

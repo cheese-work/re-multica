@@ -113,6 +113,12 @@ func (q *Queries) DeleteUnlockedWorkspaceUsageRollups(ctx context.Context, works
 
 const deleteWorkspaceAdministration = `-- name: DeleteWorkspaceAdministration :exec
 WITH deleted_stuck_work AS (DELETE FROM stuck_work_digest WHERE workspace_id = $1),
+deleted_job_role_holders AS (
+    DELETE FROM job_role_holder WHERE role_id IN (SELECT id FROM job_role WHERE workspace_id = $1)
+),
+deleted_job_roles AS (
+    DELETE FROM job_role WHERE workspace_id = $1
+),
 deleted_members AS (
     DELETE FROM member WHERE member.workspace_id = $1
 ),
@@ -155,6 +161,7 @@ func (q *Queries) DeleteWorkspaceAdministration(ctx context.Context, workspaceID
 }
 
 const deleteWorkspaceAgents = `-- name: DeleteWorkspaceAgents :exec
+WITH deleted_queue_stalls AS (DELETE FROM agent_queue_stall WHERE workspace_id = $1)
 DELETE FROM agent WHERE agent.workspace_id = $1
 `
 
@@ -436,6 +443,9 @@ deleted_issue_view_preferences AS (
     DELETE FROM issue_view_preference
     WHERE issue_view_preference.workspace_id = $1
 ),
+deleted_owner_decisions AS (
+    DELETE FROM owner_decision WHERE owner_decision.workspace_id = $1
+),
 deleted_confirmed_answers AS (
     DELETE FROM confirmed_answer WHERE confirmed_answer.workspace_id = $1
 ),
@@ -601,6 +611,9 @@ deleted_agent_config_proposals AS (
 ),
 deleted_agent_review_passes AS (
     DELETE FROM agent_review_pass WHERE workspace_id = $1
+),
+deleted_host_samples AS (
+    DELETE FROM runtime_host_sample WHERE workspace_id = $1
 ),
 deleted_metric_points AS (
     DELETE FROM metric_point WHERE workspace_id = $1
@@ -933,6 +946,10 @@ const deleteWorkspacePullRequests = `-- name: DeleteWorkspacePullRequests :exec
 WITH deleted_github_prs AS (
     DELETE FROM github_pull_request
     WHERE github_pull_request.workspace_id = $1
+    RETURNING id
+), deleted_ci_review_delays AS (
+    DELETE FROM pr_ci_review_delay
+    WHERE pull_request_id IN (SELECT id FROM deleted_github_prs)
 )
 DELETE FROM vcs_pull_request WHERE vcs_pull_request.workspace_id = $1
 `
@@ -1560,6 +1577,16 @@ SELECT 1 FROM autopilot WHERE autopilot.workspace_id = $1 FOR UPDATE
 // autopilot_id foreign keys' cascade did (MUL-11571).
 func (q *Queries) LockWorkspaceAutopilotsForDelete(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockWorkspaceAutopilotsForDelete, workspaceID)
+	return err
+}
+
+const lockWorkspaceGitHubPullRequestsForDelete = `-- name: LockWorkspaceGitHubPullRequestsForDelete :exec
+SELECT 1 FROM github_pull_request WHERE workspace_id = $1 FOR UPDATE
+`
+
+// Wait for receipt writers before the DELETE takes its statement snapshot.
+func (q *Queries) LockWorkspaceGitHubPullRequestsForDelete(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockWorkspaceGitHubPullRequestsForDelete, workspaceID)
 	return err
 }
 

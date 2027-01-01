@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "ホストの指標",
+    "history": "ホストの履歴",
+    "no_sample": "ホストの測定データなし",
+    "empty": "この期間に測定データはありません",
+    "loading": "測定データを読み込み中...",
+    "usage": "{{name}} の使用率",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "オフライン",
+    "stale": "古いデータ",
+    "live": "ライブ",
+    "not_measured": "未計測"
+  },
   "claim_pause": {
     "since": "{{since}}から",
     "since_unknown": "開始時刻の報告なし",

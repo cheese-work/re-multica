@@ -13,7 +13,14 @@
     "agent": "エージェント",
     "access": "アクセス権",
     "reach": "範囲を表示",
-    "agents": "呼び出せるエージェント"
+    "agents": "呼び出せるエージェント",
+    "view_as": "別のユーザーとして表示",
+    "switch_person": "ユーザーを変更",
+    "exit_view": "表示を終了",
+    "search_people": "ユーザーを検索",
+    "you": "{{name}}（自分）",
+    "viewing_as": "{{name}} として表示中 · 読み取り専用",
+    "hidden_access": "一部のアクセス権は表示されない場合があります。"
   },
   "lead_reply": "リードから新しい返信",
   "lead_failed": "リードの実行に失敗しました",

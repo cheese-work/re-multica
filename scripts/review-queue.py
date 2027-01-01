@@ -2,9 +2,12 @@
 
 Use --day YYYY-MM-DD for a 24-hour ICT report or --cap 3 for an intake
 check. Exit 0 permits promotion, 3 means hold, and 1 means unverified.
-Green drafts count toward the cap even before review is requested.
-The check is read-only unless --promote ISSUE is explicitly passed.
-Run it for new implementation work, using the issue's target repository.
+The cap counts green open PRs with a recorded submission for the current
+head and no exact-head verdict.
+For new implementation work, the Pilot uses the issue's target repository:
+  python3 -B scripts/review-queue.py OWNER/REPO --cap 3 --reviewer-login LOGIN --promote ISSUE
+Omit --promote to preview the same queue. Review and repair continue through
+their normal workflows.
 
 Use --guard-project PROJECT to find recorded submissions waiting for their
 first review. Add --apply under a stable, authorized Multica CLI identity to
@@ -123,7 +126,7 @@ def github_login(author):
     return (author or {}).get("login", "").casefold()
 
 
-def summarize(prs, workflows, reviewer_logins, day=None, require_evidence=False):
+def summarize(prs, workflows, reviewer_logins, day=None, intake_repo=None):
     as_of = dt.datetime.now(dt.timezone.utc)
     start = dt.datetime.combine(day, dt.time(), ICT) if day else None
     candidates = []
@@ -134,12 +137,14 @@ def summarize(prs, workflows, reviewer_logins, day=None, require_evidence=False)
         labels = {label if isinstance(label, str) else label["name"] for label in pr["labels"]}
         labels = {label.casefold() for label in labels}
         draft_without_request = pr["isDraft"] and "codex-review" not in labels
-        if "hold" in labels or (draft_without_request and not require_evidence):
+        if "hold" in labels or (draft_without_request and not intake_repo):
             continue
         verdict = first_verdict(pr, reviewer_logins)
-        if require_evidence and verdict is not None:
+        if intake_repo and (
+            pr["state"] != "OPEN" or verdict is not None or not has_submission(intake_repo, pr)
+        ):
             continue
-        green = ci_green(pr, workflows, require_evidence and not draft_without_request)
+        green = ci_green(pr, workflows, require_evidence=bool(intake_repo))
         if green is None:
             continue
         entry = {"pr": pr["number"], "head": pr["headRefOid"], "green_at": green.isoformat()}
@@ -226,16 +231,44 @@ def configured_reviewer(project):
     return None
 
 
+def submission_links(issue_id, repo, submission_id):
+    for link in multica("issue", "pull-requests", issue_id)["pull_requests"]:
+        if f"{link['repo_owner']}/{link['repo_name']}".casefold() != repo.casefold():
+            continue
+        if submission_id.startswith("https://github.com/") and submission_id != link["html_url"]:
+            continue
+        yield link
+
+
+def has_submission(repo, pr):
+    head = pr["headRefOid"]
+    offset = 0
+    while True:
+        page = multica(
+            "issue", "list", "--metadata", f"submission_revision={head}",
+            "--fields", "id,metadata", "--sort", "created_at",
+            "--limit", "100", "--offset", str(offset),
+        )
+        for issue in page["issues"]:
+            meta = issue["metadata"]
+            submission_id = meta.get("submission_id")
+            if meta.get("submission_revision") != head or not isinstance(submission_id, str) or not submission_id:
+                continue
+            if any(link["number"] == pr["number"] for link in submission_links(issue["id"], repo, submission_id)):
+                return True
+        if not page["has_more"]:
+            return False
+        if not page["issues"]:
+            raise ValueError("submission page has no rows but reports more results")
+        offset += len(page["issues"])
+
+
 def current_submission(issue_id, repo, head, submission_id):
     # A submission UUID and a PR URL are both used as submission IDs. In either
     # case require a directly linked open PR at the exact recorded revision.
-    links = multica("issue", "pull-requests", issue_id)["pull_requests"]
     matches = []
-    for link in links:
-        if (f"{link['repo_owner']}/{link['repo_name']}".casefold() != repo.casefold()
-                or link["state"] not in {"open", "draft"}):
-            continue
-        if submission_id.startswith("https://github.com/") and submission_id != link["html_url"]:
+    for link in submission_links(issue_id, repo, submission_id):
+        if link["state"] not in {"open", "draft"}:
             continue
         pr = json.loads(subprocess.check_output([
             os.environ["MULTICA_GH_PATH"], "pr", "view", str(link["number"]), "--repo", repo,
@@ -412,15 +445,15 @@ def main():
     args = parser.parse_args()
     if args.cap is not None and args.cap <= 0:
         parser.error("--cap must be positive")
-    if args.promote and args.cap is None:
-        parser.error("--promote requires --cap")
+    logins = {login.strip().casefold() for login in args.reviewer_login if login.strip()}
+    if args.promote and (args.cap != 3 or not logins):
+        parser.error("--promote requires --cap 3 and --reviewer-login")
     if args.promote and args.export:
         parser.error("--promote cannot be combined with --export")
     if args.apply and not args.guard_project:
         parser.error("--apply requires --guard-project")
-    if args.guard_project and (not args.reviewer_login or args.export):
+    if args.guard_project and (not logins or args.export):
         parser.error("--guard-project requires --reviewer-login and writes the report to stdout")
-    logins = {login.casefold() for login in args.reviewer_login}
     try:
         if args.guard_project:
             if not args.apply:
@@ -440,7 +473,7 @@ def main():
         prs.update((pr["number"], pr) for pr in read_prs(args.repo, "open"))
         report = summarize(
             list(prs.values()), workflows, logins,
-            args.day, require_evidence=args.cap is not None,
+            args.day, intake_repo=args.repo if args.cap is not None else None,
         )
         full = args.cap is not None and len(report["open_waiting"]) >= args.cap
         report.update(repo=args.repo, cap=args.cap, stop_new_work=full if args.cap else None)

@@ -4,11 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@multica/core/api";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { useLocale, useT } from "../../i18n";
 import { SettingsCard, SettingsReadOnlyNotice, SettingsTab } from "./settings-layout";
+
+const setupSteps = ["runtime", "key", "test", "enable"] as const;
 
 export function ModelConnectionTab() {
   const workspace = useCurrentWorkspace();
@@ -39,6 +42,8 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   const [saving, setSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<"saved" | "changed" | "failed">();
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const [openStep, setOpenStep] = useState<(typeof setupSteps)[number]>();
+  const keyInput = useRef<HTMLInputElement>(null);
   const disableButton = useRef<HTMLButtonElement>(null);
   const cancelDisableButton = useRef<HTMLButtonElement>(null);
   const test = useMutation({
@@ -65,17 +70,19 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   const dateTime = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const date = (value?: string) => value && Number.isFinite(Date.parse(value)) ? dateTime.format(Date.parse(value)) : "";
   const machineName = (runtime: (typeof machines)[number]) => runtime.custom_name || runtime.name || runtime.id;
-  function machineLabel(runtime: (typeof machines)[number]) {
-    const label = t(($) => $.model_connections.machine_option, {
-      machine: machineName(runtime),
-      status: runtime.status === "online" ? t(($) => $.model_connections.online) : t(($) => $.model_connections.offline),
-    });
-    return eligible.has(runtime.id) ? label : `${label} · ${t(($) => $.model_connections.machine_unavailable)}`;
-  }
+  const currentStep = current?.enabled || (checked && !dirty) ? "enable"
+    : current?.configured && !dirty ? "test" : eligible.has(runtimeId) ? "key" : "runtime";
+  const visibleStep = openStep ?? currentStep;
+  const canTest = current?.available && current.configured && !busy && !dirty && eligible.has(runtimeId);
 
   useEffect(() => {
     if (confirmDisable) cancelDisableButton.current?.focus();
   }, [confirmDisable]);
+
+  function replaceKey() {
+    setOpenStep("key");
+    requestAnimationFrame(() => keyInput.current?.focus());
+  }
 
   function clearFeedback() {
     setSaveFeedback(undefined);
@@ -86,6 +93,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
     setKeyEntry("");
     setRuntimeChoice(undefined);
     setDraftRevision(undefined);
+    setOpenStep(undefined);
     clearFeedback();
   }
 
@@ -101,6 +109,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
       const saved = await api.saveModelConnection(workspace.id, { ...input, revision: current?.revision });
       queryClient.setQueryData(queryKey, saved);
       setConfirmDisable(false);
+      setOpenStep(undefined);
       if (saveDraft) {
         discardDraft();
         setSaveFeedback("saved");
@@ -131,7 +140,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
           {connection.isPending && <p role="status">{t(($) => $.model_connections.loading)}</p>}
           {connection.isError && <p role="alert">{t(($) => $.model_connections.load_failed)}</p>}
           {current && (
-            <form className="flex flex-col gap-3 p-4" onSubmit={(event) => {
+            <form className="flex flex-col gap-4 p-4" onSubmit={(event) => {
               event.preventDefault();
               if (canSave) void save({ enabled: current.enabled && !needsKey, runtime_id: runtimeId, credential }, true);
             }}>
@@ -142,6 +151,16 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                 <p>{current.enabled
                   ? t(($) => $.model_connections.enabled, { machine: selected ? machineName(selected) : t(($) => $.model_connections.selected_machine) })
                   : t(($) => $.model_connections.disabled)}</p>
+                <dl className="grid gap-2 rounded-md bg-muted p-3 text-caption sm:grid-cols-2">
+                  <div>
+                    <dt className="text-muted-foreground">{t(($) => $.model_connections.source)}</dt>
+                    <dd>{t(($) => $.model_connections[current.enabled ? "workspace_connection" : "machine_account"])}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">{t(($) => $.model_connections.runtime)}</dt>
+                    <dd className="break-words">{selected ? machineName(selected) : current.runtime_id || "—"}</dd>
+                  </div>
+                </dl>
                 <p className="text-caption text-muted-foreground">
                   {t(($) => $.model_connections.models_budget, { amount: currency.format(5) })}
                 </p>
@@ -152,92 +171,114 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
               {!current.available && <p>{t(($) => $.model_connections.unavailable)}</p>}
               {current.available && (
                 <>
-                  <Label htmlFor="model-connection-runtime">{t(($) => $.model_connections.runtime)}</Label>
-                  <select
-                    id="model-connection-runtime"
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-body"
-                    value={runtimeId}
-                    disabled={busy || current.enabled || runtimes.isPending || runtimes.isError}
-                    onChange={(event) => {
-                      setDraftRevision(draftRevision ?? current.revision);
-                      setRuntimeChoice(event.target.value);
-                      clearFeedback();
-                    }}
-                  >
-                    <option value="">{t(($) => $.model_connections.choose_runtime)}</option>
-                    {machines.map((runtime) => (
-                      <option key={runtime.id} value={runtime.id} disabled={!eligible.has(runtime.id)}>
-                        {machineLabel(runtime)}
-                      </option>
+                  <ol aria-label={t(($) => $.model_connections.setup)} className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
+                    {setupSteps.map((step) => (
+                      <li key={step}>
+                        <button type="button" aria-controls={`model-connection-step-${step}`}
+                          aria-current={currentStep === step ? "step" : undefined}
+                          aria-expanded={visibleStep === step || (step === "test" && visibleStep === "enable") || (step === "enable" && visibleStep === "test")}
+                          onClick={() => setOpenStep(step)}
+                          className="block w-full rounded-md border border-border px-2 py-1.5 text-start aria-[current=step]:border-primary aria-[current=step]:font-semibold">
+                          {t(($) => $.model_connections[step])}
+                        </button>
+                      </li>
                     ))}
-                  </select>
-                  {!current.enabled && machines.length > 0 && (
-                    <ul className="space-y-1 text-caption text-muted-foreground">
-                      {machines.map((runtime) => <li key={runtime.id}>{machineLabel(runtime)}</li>)}
-                    </ul>
-                  )}
-                  {runtimes.isError && <p role="alert">{t(($) => $.model_connections.load_failed)}</p>}
-                  {runtimes.isSuccess && eligible.size === 0 && <p>{t(($) => $.model_connections.no_machine)}</p>}
-                  <Label htmlFor="model-connection-key">{t(($) => $.model_connections.key)}</Label>
-                  <Input id="model-connection-key" type="password" autoComplete="new-password" maxLength={2048}
-                    aria-describedby={current.configured ? "model-connection-key-hint" : undefined}
-                    value={keyEntry} disabled={busy || !eligible.has(runtimeId)} onChange={(event) => {
-                      setDraftRevision(draftRevision ?? current.revision);
-                      setKeyEntry(event.target.value);
-                      clearFeedback();
-                    }} />
-                  {current.configured && (
-                    <div id="model-connection-key-hint" className="text-caption text-muted-foreground">
-                      <p>{date(current.key_saved_at)
-                        ? t(($) => $.model_connections.key_receipt, { time: date(current.key_saved_at), name: current.key_saved_by || t(($) => $.model_connections.unknown_author) })
-                        : t(($) => $.model_connections.key_saved)}</p>
-                      <p>{t(($) => $.model_connections.key_replacement, { count: current.active_runs })}</p>
-                    </div>
-                  )}
+                  </ol>
+                  <fieldset id="model-connection-step-runtime" hidden={visibleStep !== "runtime"} className="min-w-0 space-y-2" tabIndex={-1}
+                    disabled={busy || current.enabled || runtimes.isPending || runtimes.isError}>
+                    <legend className="font-medium">{t(($) => $.model_connections.runtime)}</legend>
+                    {!runtimeId && <p className="text-caption">{t(($) => $.model_connections.choose_runtime)}</p>}
+                    {machines.map((runtime) => (
+                      <label key={runtime.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
+                        <input type="radio" name="model-connection-runtime" value={runtime.id}
+                          checked={runtimeId === runtime.id} disabled={!eligible.has(runtime.id)}
+                          onChange={() => {
+                            setDraftRevision(draftRevision ?? current.revision);
+                            setRuntimeChoice(runtime.id);
+                            setOpenStep("runtime");
+                            clearFeedback();
+                          }} />
+                        <span className="min-w-0 break-words">{machineName(runtime)}</span>
+                        <Badge variant={runtime.status === "online" ? "success" : "neutral"}>
+                          {t(($) => $.model_connections[runtime.status === "online" ? "online" : "offline"])}
+                        </Badge>
+                        {!eligible.has(runtime.id) && <span className="text-caption text-muted-foreground">{t(($) => $.model_connections.machine_unavailable)}</span>}
+                      </label>
+                    ))}
+                    {!current.enabled && eligible.has(runtimeId) && <Button type="button" variant="outline" onClick={replaceKey}>{t(($) => $.model_connections.key)}</Button>}
+                    {runtimes.isError && <p role="alert">{t(($) => $.model_connections.load_failed)}</p>}
+                    {runtimes.isSuccess && eligible.size === 0 && <p>{t(($) => $.model_connections.no_machine)}</p>}
+                  </fieldset>
+                  <section id="model-connection-step-key" hidden={visibleStep !== "key"} tabIndex={-1} className="space-y-2 border-t border-border pt-4">
+                    <Label htmlFor="model-connection-key">{t(($) => $.model_connections.key)}</Label>
+                    <Input ref={keyInput} id="model-connection-key" type="password" autoComplete="new-password" maxLength={2048}
+                      aria-describedby={current.configured ? "model-connection-key-hint" : undefined}
+                      value={keyEntry} disabled={busy || !eligible.has(runtimeId)} onChange={(event) => {
+                        setDraftRevision(draftRevision ?? current.revision);
+                        setKeyEntry(event.target.value);
+                        clearFeedback();
+                      }} />
+                    {current.configured && (
+                      <div id="model-connection-key-hint" className="text-caption text-muted-foreground">
+                        <p>{date(current.key_saved_at)
+                          ? t(($) => $.model_connections.key_receipt, { time: date(current.key_saved_at), name: current.key_saved_by || t(($) => $.model_connections.unknown_author) })
+                          : t(($) => $.model_connections.key_saved)}</p>
+                        <p>{t(($) => $.model_connections.key_replacement, { count: current.active_runs })}</p>
+                      </div>
+                    )}
+                    <Button type="submit" disabled={!canSave}>{t(($) => $.model_connections.save)}</Button>
+                  </section>
                 </>
               )}
-              {current.available && current.configured && (
-                <section className="space-y-2 border-t border-border pt-4" aria-labelledby="model-connection-checks">
+              {current.available && (
+                <section id="model-connection-step-test" hidden={visibleStep !== "test" && visibleStep !== "enable"} tabIndex={-1} className="space-y-2 border-t border-border pt-4" aria-labelledby="model-connection-checks">
                   <h2 id="model-connection-checks" className="font-medium">{t(($) => $.model_connections.check_models)}</h2>
                   <ul aria-live="polite" className="space-y-1">
                     {([
                       ["Claude Sonnet 5.6", latestTest?.sonnet_check ?? current.sonnet_check],
                       ["Claude Opus 5.6", latestTest?.opus_check ?? current.opus_check],
                     ] as const).map(([model, result]) => (
-                      <li key={model}>
+                      <li key={model} className="space-y-1 rounded-md border border-border p-2">
                         <span className="font-medium">{model}</span>
                         {date(current.tested_at) && <time className="ms-2 text-caption text-muted-foreground" dateTime={current.tested_at}>{date(current.tested_at)}</time>}
-                        <p>{t(($) => $.model_connections.results[result || "untested"])}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant={result === "passed" ? "success" : result ? "warning" : "neutral"}>
+                            {t(($) => $.model_connections.results[result === "passed" ? "passed" : result ? "attention" : "untested"])}
+                          </Badge>
+                          {result && result !== "passed" && <p>{t(($) => $.model_connections.results[result])}</p>}
+                        </div>
+                        {(result === "key_rejected" || result === "key_unreadable" || result === "model_unavailable" || result === "quota_exhausted") && (
+                          <Button type="button" size="sm" variant="outline" disabled={busy || !eligible.has(runtimeId)}
+                            onClick={replaceKey}>{t(($) => $.model_connections.key)}</Button>
+                        )}
                       </li>
                     ))}
                   </ul>
                   <p className="text-caption text-muted-foreground">{t(($) => $.model_connections.test_cost)}</p>
-                  {!current.enabled && !checked && <p>{t(($) => $.model_connections.checks_needed)}</p>}
+                  <Button type="button" variant="outline" disabled={!canTest}
+                    onClick={() => {
+                      setSaveFeedback(undefined);
+                      setOpenStep(undefined);
+                      test.mutate();
+                    }}>
+                    {t(($) => $.model_connections.test)}
+                  </Button>
                 </section>
               )}
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={!canSave}>
-                  {t(($) => $.model_connections.save)}
-                </Button>
-                <Button type="button" variant="outline" disabled={!current.available || !current.configured || busy || dirty}
-                  onClick={() => {
-                    setSaveFeedback(undefined);
-                    test.mutate();
-                  }}>
-                  {t(($) => $.model_connections.test)}
-                </Button>
+              <section id="model-connection-step-enable" hidden={current.available && visibleStep !== "test" && visibleStep !== "enable"} tabIndex={-1} className="space-y-2 border-t border-border pt-4">
+                {current.available && !current.enabled && !checked && <p>{t(($) => $.model_connections.checks_needed)}</p>}
                 {current.enabled && (
                   <Button ref={disableButton} type="button" variant="outline" disabled={busy}
                     aria-expanded={confirmDisable} aria-controls={confirmDisable ? "model-connection-disable-confirmation" : undefined}
                     onClick={() => setConfirmDisable(true)}>{t(($) => $.model_connections.disable)}</Button>
                 )}
-                {current.available && current.configured && !current.enabled && (
-                  <Button type="button" variant="outline" disabled={busy || dirty || !checked || !eligible.has(current.runtime_id)}
+                {current.available && !current.enabled && (
+                  <Button type="button" variant="outline" disabled={busy || dirty || !current.configured || !checked || !eligible.has(current.runtime_id)}
                     onClick={() => void save({ enabled: true, runtime_id: current.runtime_id })}>
                     {t(($) => $.model_connections.enable)}
                   </Button>
                 )}
-              </div>
+              </section>
               {confirmDisable && current.enabled && (
                 <div id="model-connection-disable-confirmation" className="flex flex-col gap-2 rounded-md border border-input p-3"
                   role="group" aria-labelledby="model-connection-disable-impact"

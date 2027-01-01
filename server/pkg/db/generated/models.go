@@ -75,8 +75,9 @@ type Agent struct {
 	// AES-256-GCM sealed custom_args JSON (agentsecret v1). Authoritative when non-NULL; custom_args then holds '[]'.
 	CustomArgsSealed []byte `json:"custom_args_sealed"`
 	// AES-256-GCM sealed mcp_config JSON (agentsecret v1). Authoritative when non-NULL; mcp_config then holds NULL.
-	McpConfigSealed       []byte `json:"mcp_config_sealed"`
-	ToolDetailsVisibility string `json:"tool_details_visibility"`
+	McpConfigSealed              []byte `json:"mcp_config_sealed"`
+	ToolDetailsVisibility        string `json:"tool_details_visibility"`
+	MayReadRestrictedToolDetails bool   `json:"may_read_restricted_tool_details"`
 }
 
 type AgentApp struct {
@@ -137,6 +138,11 @@ type AgentMcpServer struct {
 	ServerID  pgtype.UUID        `json:"server_id"`
 	Enabled   bool               `json:"enabled"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgentQueueStall struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
 type AgentReviewPass struct {
@@ -1891,6 +1897,20 @@ type IssueWorkflow struct {
 	OwnerID          pgtype.UUID        `json:"owner_id"`
 }
 
+type JobRole struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Key         string      `json:"key"`
+	Name        string      `json:"name"`
+}
+
+type JobRoleHolder struct {
+	RoleID   pgtype.UUID `json:"role_id"`
+	MemberID pgtype.UUID `json:"member_id"`
+	Position int32       `json:"position"`
+	Source   string      `json:"source"`
+}
+
 type LarkAppConnection struct {
 	ID               pgtype.UUID        `json:"id"`
 	AppSlug          string             `json:"app_slug"`
@@ -2186,6 +2206,20 @@ type NotificationPreference struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type OwnerDecision struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	AnswerID         pgtype.UUID        `json:"answer_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	OwnerID          pgtype.UUID        `json:"owner_id"`
+	Gate             string             `json:"gate"`
+	Scope            []byte             `json:"scope"`
+	QuestionIdentity string             `json:"question_identity"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+}
+
 type PersonalAccessToken struct {
 	ID                     pgtype.UUID        `json:"id"`
 	UserID                 pgtype.UUID        `json:"user_id"`
@@ -2319,6 +2353,11 @@ type PluginStorage struct {
 	Value          string             `json:"value"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PrCiReviewDelay struct {
+	PullRequestID pgtype.UUID `json:"pull_request_id"`
+	HeadSha       string      `json:"head_sha"`
 }
 
 type PreviewProof struct {
@@ -2565,6 +2604,15 @@ type RollupUsageBucket struct {
 	UncostedCacheReadTokens  pgtype.Int8        `json:"uncosted_cache_read_tokens"`
 	UncostedCacheWriteTokens pgtype.Int8        `json:"uncosted_cache_write_tokens"`
 	TaskCount                int64              `json:"task_count"`
+}
+
+type RuntimeHostSample struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Machine     string             `json:"machine"`
+	Coarse      bool               `json:"coarse"`
+	Bucket      pgtype.Timestamptz `json:"bucket"`
+	SampledAt   pgtype.Timestamptz `json:"sampled_at"`
+	Gauges      []byte             `json:"gauges"`
 }
 
 type RuntimeProfile struct {

@@ -1935,6 +1935,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 
 	if len(authorizedIDs) > 0 {
 		h.Metrics.RecordDaemonResources(runtimes[authorizedIDs[0]].DaemonID.String, req.Resources)
+		h.storeHostMetrics(ctx, authorizedIDs, req.Resources)
 	}
 
 	redisStart := time.Now()
@@ -1945,6 +1946,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 	rounds := h.runHeartbeatRedisRounds(ctx, authorizedIDs, beats...)
 	redisMs := time.Since(redisStart).Milliseconds()
 	payload := protocol.DaemonHeartbeatRequestPayload{
+		RestartInstance:      req.RestartInstance,
 		SupportsBatchImport:  req.SupportsBatchImport,
 		SupportsQueuedUpdate: req.SupportsQueuedUpdate,
 	}
@@ -2014,24 +2016,44 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	if !identity.AllowsWorkspace(workspaceID) {
 		return nil, fmt.Errorf("runtime not in connection workspace")
 	}
-	// Ownership is fixed for the connection's life; membership is not. Member
-	// removal invalidates the runtime on the hub right away, and this re-check
-	// bounds how long a missed invalidation keeps the runtime alive.
-	if now := time.Now(); !lease.MembershipVerifiedWithin(now, daemonWSMembershipRecheckInterval) {
-		member, err := h.daemonConnectionPrincipalIsMember(ctx, identity, workspaceID)
-		if err != nil {
-			return nil, err
+	now := time.Now()
+	member, err := h.verifyDaemonWSMembership(ctx, identity, lease, workspaceID, now)
+	if err != nil {
+		return nil, err
+	}
+	if !member {
+		if h.DaemonRuntimeGone != nil {
+			h.NotifyRuntimeGone(runtimeID)
+			return nil, nil
 		}
-		if !member {
-			if h.DaemonRuntimeGone != nil {
-				h.NotifyRuntimeGone(runtimeID)
-				return nil, nil
-			}
-			return runtimeGoneHeartbeatAck(runtimeID), nil
-		}
-		lease.MarkMembershipVerified(now)
+		return runtimeGoneHeartbeatAck(runtimeID), nil
 	}
 	h.Metrics.RecordDaemonResources(lease.DaemonID, req.Resources)
+	if len(req.Resources) > 0 {
+		runtimeIDs := []string{runtimeID}
+		for _, id := range identity.RuntimeIDs {
+			if id == runtimeID {
+				continue
+			}
+			peer := identity.RuntimeLeases[id]
+			if peer == nil || peer.DaemonID != lease.DaemonID {
+				continue
+			}
+			peerWorkspace := peer.Snapshot().WorkspaceID
+			if !identity.AllowsWorkspace(peerWorkspace) {
+				continue
+			}
+			allowed, err := h.verifyDaemonWSMembership(ctx, identity, peer, peerWorkspace, now)
+			if err != nil {
+				slog.WarnContext(ctx, "could not verify host sample workspace membership", "runtime_id", id, "error", err)
+				continue
+			}
+			if allowed {
+				runtimeIDs = append(runtimeIDs, id)
+			}
+		}
+		h.storeHostMetrics(ctx, runtimeIDs, req.Resources)
+	}
 	// One pipelined Redis round trip covers the liveness write and every
 	// pending-work probe. It runs only after the membership check above so a
 	// revoked principal's runtime is never refreshed.
@@ -2062,6 +2084,19 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 // daemonWSMembershipRecheckInterval is how often a WebSocket heartbeat
 // re-confirms that the connection's principal is still a workspace member.
 const daemonWSMembershipRecheckInterval = time.Minute
+
+// Membership can change after upgrade. Hub invalidation removes the runtime
+// immediately, and the recheck bounds the lifetime of a missed invalidation.
+func (h *Handler) verifyDaemonWSMembership(ctx context.Context, identity daemonws.ClientIdentity, lease *daemonws.RuntimeLease, workspaceID string, now time.Time) (bool, error) {
+	if lease.MembershipVerifiedWithin(now, daemonWSMembershipRecheckInterval) {
+		return true, nil
+	}
+	member, err := h.daemonConnectionPrincipalIsMember(ctx, identity, workspaceID)
+	if member && err == nil {
+		lease.MarkMembershipVerified(now)
+	}
+	return member, err
+}
 
 // daemonConnectionPrincipalIsMember reports whether the human a daemon
 // connection acts for is still a non-guest member of workspaceID: the user
@@ -2271,6 +2306,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1, protocol.DaemonCapabilityTaskCheckV1},
 	}
 
+	if inst := req.RestartInstance; inst != nil && (inst.Reason == protocol.LowDisk || inst.Reason == protocol.LowMemory) && inst.PausedSeconds >= 180 {
+		ack.CheckoutProbe = service.NextCheckout(ctx, h.Queries, parseUUID(runtimeID), parseUUIDOrInvalid(inst.Checkouts.For(runtimeID).After))
+	}
 	var pipelinedUpdate, pipelinedModel, pipelinedSkills, pipelinedImport *heartbeatProbe
 	if redisRound != nil {
 		pipelinedUpdate = &redisRound.Update
@@ -2815,7 +2853,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			// Builder rejected this task (workspace isolation / chat-input);
 			// it has already settled the task where the failure requires it.
 			// Undelivered claims are recovered below with a separate budget.
-			if failure.awaitStaleReclaim {
+			if failure.settled || failure.awaitStaleReclaim {
 				awaitingReclaim[uuidToString(task.ID)] = true
 			}
 			continue
@@ -3297,9 +3335,8 @@ func (h *Handler) releaseUnavailableCapacitySpill(ctx context.Context, task *db.
 // The two failures settle differently:
 //
 //   - The read FAILED (transient: DB blip, timeout, reset). Preserve the
-//     just-dispatched task for redelivery. The batch endpoint requeues
-//     omitted claims within its response budget; the singular endpoint
-//     retains stale-dispatch recovery, as for chat-input reads (MUL-4351).
+//     just-dispatched task for redelivery with backoff so another run
+//     can take its slot.
 //   - The row is GONE (ErrNoRows). Cancel: the task can never run, and
 //     preserving it would spin in the reclaim loop forever. The delete paths
 //     keep every one of these states from arising — DeleteIssue deletes the
@@ -3320,6 +3357,16 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 			message: fmt.Sprintf("task is missing its %s", source),
 		}
 	}
+	failure := claimSourceLoadFailure(task, err, source, sourceID)
+	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, nil)
+	if retryErr != nil {
+		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
+	}
+	failure.settled = retryErr == nil
+	return failure
+}
+
+func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID string) *claimBuildFailure {
 	slog.Error("task claim: source load failed; preserving task for redelivery",
 		"task_id", uuidToString(task.ID), "source", source, "source_id", sourceID, "error", err)
 	return &claimBuildFailure{
@@ -3329,12 +3376,59 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 	}
 }
 
-// rejectClaimSquadLoad preserves a claim whose squad or roster could not be
-// read. It waits for stale reclaim on both endpoints: an immediate requeue wakes
-// the daemon at once, so a read that keeps failing would loop without a pause
-// and never reach the delivery window.
+// Commit the release and its delay together. The cleanup query matches the
+// exact dispatch and handles parked claims whose pending slot was taken.
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, fields map[string]any) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
+	defer cancel()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+
+	requeued, err := h.Queries.WithTx(tx).RequeueTaskForProcessCleanup(ctx, db.RequeueTaskForProcessCleanupParams{
+		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if backoff {
+		var previous struct {
+			Failures int `json:"claim_source_failures"`
+		}
+		_ = json.Unmarshal(requeued.Context, &previous)
+		attempt := min(max(previous.Failures, 0), 5) + 1
+		delay = min(delay*time.Duration(1<<(attempt-1)), 10*time.Minute)
+		if fields == nil {
+			fields = make(map[string]any, 1)
+		}
+		fields["claim_source_failures"] = attempt
+	}
+	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
+		SET not_before=GREATEST(not_before, now()+make_interval(secs => $2::double precision)),
+		    context=COALESCE(context, '{}'::jsonb) || $3::jsonb
+		WHERE id=$1 RETURNING not_before, context`, task.ID, delay.Seconds(), fields).Scan(&requeued.NotBefore, &requeued.Context)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	h.TaskService.PublishRequeuedClaim(ctx, requeued)
+	return true, nil
+}
+
+// A transient squad read already waits for stale reclaim. Keep the original
+// first dispatch so repeated failures cannot extend the roster delivery window.
 func (h *Handler) rejectClaimSquadLoad(ctx context.Context, task *db.AgentTaskQueue, err error, squadID string) *claimBuildFailure {
-	failure := h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	}
+	failure := claimSourceLoadFailure(task, err, "squad", squadID)
 	failure.awaitStaleReclaim = true
 	return failure
 }
@@ -4334,6 +4428,21 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		if task.CapacitySpillFromRuntimeID.Valid && task.ForceFreshSession {
+			var c struct {
+				SHA    string `json:"capacity_checkout_sha"`
+				URL    string `json:"capacity_checkout_url"`
+				Branch string `json:"capacity_checkout_branch"`
+			}
+			_ = json.Unmarshal(task.Context, &c)
+			if c.SHA != "" {
+				if len(resp.Repos) != 1 || resp.Repos[0].URL != c.URL || resp.Repos[0].Ref != "" {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{outcome: "error_project_context", status: http.StatusConflict, message: "continuation repository changed"}
+				}
+				resp.Repos[0].Ref = c.SHA
+				resp.Repos[0].Description = "Continue pushed branch " + c.Branch + " from this commit using the issue history."
+			}
+		}
 		resp.ProjectWorkflow = projectWorkflow
 
 		// Load every planned input as one chronological, de-duplicated set.
@@ -5409,6 +5518,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if !isQuickCreateClaim {
 			if ws.Context.Valid {
 				resp.WorkspaceContext = ws.Context.String
+			}
+			if h.FeatureFlags.IsEnabled(r.Context(), featureflags.JobRoleDirectory, false) {
+				resp.WorkspaceContext += h.jobRoleContext(r.Context(), ws.ID)
 			}
 			resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
 			if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
@@ -8322,8 +8434,8 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	reader := ""
-	if audience.restricted {
-		reader = h.toolDetailsReader(r, workspaceID)
+	if audience.restricted && access.output {
+		reader = h.toolDetailsReader(r, task, audience)
 	}
 
 	issueID := uuidToString(task.IssueID)
@@ -8413,6 +8525,11 @@ type batchIssueGCCheckItem struct {
 func issueGCWire(status, category string) (wireStatus, wireCategory string) {
 	if !issuestatus.IsCategory(category) {
 		return status, ""
+	}
+	// The merged workflow status still has a started category. Apply the
+	// terminal retention policy only in the GC response.
+	if status == "merged" {
+		category = issuestatus.CategoryDone
 	}
 	return issuestatus.WireCategory(status, category), category
 }
