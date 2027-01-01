@@ -156,7 +156,8 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 			if handbackErr != nil {
 				return h.rejectClaimSourceLoad(ctx, task, handbackErr, "red CI hand-back", uuidToString(issue.ID))
 			}
-		} else if time.Since(task.CreatedAt.Time) >= reviewCIWait {
+		}
+		if !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
 			input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
 		}
 	}

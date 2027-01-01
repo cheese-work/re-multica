@@ -346,6 +346,52 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		}
 		t.Fatal("claim CI lookup did not finish")
 	}
+	t.Run("aged red review without a branch match hands back", func(t *testing.T) {
+		t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+		id := dbfx.Issue(t, "Red review without a matching author branch", testutil.Cols{
+			"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
+		})
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
+		dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+		dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+		dbfx.Task(t, worker, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed",
+			"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": "agent/another-branch"})
+		dbfx.Exec(t, "UPDATE github_pull_request SET branch='agent/no-matching-author' WHERE id=$1", pr.ID)
+		t.Cleanup(func() {
+			dbfx.Exec(t, "UPDATE github_pull_request SET branch=NULL WHERE id=$1", pr.ID)
+		})
+		red := clean
+		red.conclusion = "failure"
+		state.Store(red)
+		refresh(newHead)
+		row, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := testHandler.TaskService.EnqueueTaskForWorkflowHandoff(ctx, row, "", service.RunActor{}); err != nil {
+			t.Fatal(err)
+		}
+		claimRedReview := func(age string) {
+			t.Helper()
+			dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-$3::interval, not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", id, reviewer, age)
+			waitForClaimCI(t, id)
+			if task, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); task != "" {
+				t.Fatal("red CI dispatched a reviewer")
+			}
+		}
+		for _, tc := range []struct {
+			age  string
+			want int
+		}{{"29 minutes", 0}, {"31 minutes", 1}} {
+			claimRedReview(tc.age)
+			var sent int
+			dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note=$3",
+				id, worker, reviewCITimeoutNote(pr.PrNumber, newHead)).Scan(&sent)
+			if sent != tc.want {
+				t.Fatalf("after %s queued %d author hand-backs, want %d", tc.age, sent, tc.want)
+			}
+		}
+	})
 	t.Run("manual transition waits", func(t *testing.T) {
 		red := clean
 		red.conclusion = "failure"

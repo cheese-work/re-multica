@@ -36,7 +36,7 @@ const draftCIStallSource = `
 			AND (w.max_fires IS NULL OR w.fire_count < w.max_fires)
 			AND w.condition @> '{"type":"pull_request","event":"checks_finished"}')
 		AND NOT EXISTS (SELECT 1 FROM agent_task_queue marked WHERE marked.issue_id=i.id
-			AND ((marked.handoff_note=$5 AND $6::uuid IS NULL) OR (NOT $4::boolean AND marked.context->'draft_ci_stall_heads' ? $3)))
+			AND (marked.handoff_note=$5 OR (NOT $4::boolean AND marked.context->'draft_ci_stall_heads' ? $3)))
 	ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1`
 
 func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, pr db.GithubPullRequest) error {
@@ -76,14 +76,9 @@ func (h *Handler) checkDraftCIStall(ctx context.Context, issueID pgtype.UUID, pr
 			}
 			return currentSource == source, err
 		}
-		err = h.queuePRStallFollowup(ctx, issue, pr, author.AgentID, note, eligible)
-		if err != nil || !completing.Valid {
-			return err
-		}
-		if uncovered, err := eligible(h.DB); err != nil || uncovered {
-			return errors.Join(err, errors.New("draft required CI needs a follow-up run or checks wait"))
-		}
-		return nil
+		// The task has already exited. Admission may decline or a concurrent
+		// callback may cover this head. Neither requires it to report again.
+		return h.queuePRStallFollowup(ctx, issue, pr, author.AgentID, note, eligible)
 	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {

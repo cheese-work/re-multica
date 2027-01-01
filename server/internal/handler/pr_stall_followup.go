@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -45,7 +46,12 @@ func (h *Handler) queuePRStallFollowup(ctx context.Context, issue db.Issue, pr d
 	current.AssigneeID = target
 	current.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 	task, err := h.TaskService.ForIssueHandoffTransaction(tx).EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{})
-	if _, declined := service.AdmissionReason(err); declined || errors.Is(err, service.ErrDuplicatePendingTask) {
+	if reason, declined := service.AdmissionReason(err); declined {
+		slog.Info("PR stall follow-up declined", "issue_id", uuidToString(issue.ID),
+			"pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha, "reason", reason)
+		return nil
+	}
+	if errors.Is(err, service.ErrDuplicatePendingTask) {
 		return nil
 	}
 	if err != nil {

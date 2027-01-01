@@ -107,12 +107,24 @@ func TestDraftCIStallSource(t *testing.T) {
 	if dispatches != 1 {
 		t.Fatalf("red draft started %d follow-ups, want 1", dispatches)
 	}
-	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE issue_id=$1 AND handoff_note=$2",
-		issue, reviewCITimeoutNote(pr.PrNumber, head))
+	var followup string
+	dbfx.QueryRow(t, "SELECT id FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2",
+		issue, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&followup)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now(), branch_name=$2 WHERE id=$1", followup, branch)
+	t.Run("follow-up completes while the same head is red", func(t *testing.T) {
+		if reply := completeTaskViaHandler(t, followup, "Still red."); reply.Code != http.StatusOK {
+			t.Fatalf("follow-up completion = %d, want 200", reply.Code)
+		}
+		var status string
+		dbfx.QueryRow(t, "SELECT status FROM agent_task_queue WHERE id=$1", followup).Scan(&status)
+		dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2",
+			issue, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&dispatches)
+		if status != "completed" || dispatches != 1 {
+			t.Fatalf("follow-up status = %s, total follow-ups = %d, want completed and 1", status, dispatches)
+		}
+	})
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", followup)
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task)
-	if reply := completeTaskViaHandler(t, uuidToString(task), "Still red."); reply.Code != http.StatusServiceUnavailable {
-		t.Fatalf("completion without a CI follow-up or checks wait = %d, want 503", reply.Code)
-	}
 	dbfx.Exec(t, `UPDATE issue_wakeup SET condition='{"type":"pull_request","event":"checks_finished"}' WHERE issue_id=$1`, issue)
 	if reply := completeTaskViaHandler(t, uuidToString(task), "Waiting for CI."); reply.Code != http.StatusOK {
 		t.Fatalf("completion with a checks wait = %d, want 200", reply.Code)
