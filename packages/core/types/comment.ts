@@ -1,3 +1,5 @@
+import type { CodeBlockVerification } from "../api/schemas";
+
 export type CommentType = "comment" | "status_change" | "progress_update" | "system";
 
 // `system` is used by platform-generated rows (e.g. the parent-issue
@@ -102,6 +104,7 @@ export interface CommentReplyActionFields {
 }
 
 export interface Comment extends AgentQuestionFields, CommentReplyActionFields {
+  code_block_verifications?: CodeBlockVerification[];
   id: string;
   issue_id: string;
   author_type: CommentAuthorType;

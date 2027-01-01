@@ -1,3 +1,4 @@
+import { CommentVerificationContext } from "../rich-content/comment-verification";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -976,5 +977,64 @@ describe("checklist alignment styles", () => {
     expect(inputs).toHaveLength(2);
     expect((inputs[0] as HTMLInputElement).checked).toBe(false);
     expect((inputs[1] as HTMLInputElement).checked).toBe(true);
+  });
+});
+
+describe("issue comment shell verification", () => {
+  function renderWithQuery(ui: ReactElement) {
+    return render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+  }
+  const opener = "```bash host=test-host user=reader\n";
+  const command = "pwd # \u202E";
+  const source = opener + command + "\n";
+  const markdown = source + "```";
+  const record = {
+    source, code: command + "\n", block_index: 0, state: "read_only" as const,
+    host: "test-host", user: "reader", reviewer_lab: "anthropic",
+    reviewer_agent_id: "12f7b8e4-ee80-414a-87e6-28b3bb023f55",
+  };
+
+  it("shows the verdict and independent warning in the matching shell block only", () => {
+    const { container } = renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>
+        <ReadonlyContent content={"Édit MUL-17\n\n" + markdown + "\n\n" + markdown.replace("reader", "other")} />
+      </CommentVerificationContext.Provider>,
+    );
+    const blocks = container.querySelectorAll(".code-block-wrapper");
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].querySelector('[role="status"]')?.textContent).toBe("Read-only");
+    expect(blocks[0].textContent).toContain("U+202E");
+    expect(blocks[1].querySelector('[role="status"]')).toBeNull();
+  });
+
+  it.each([
+    ["bytes", markdown.replace("pwd", "pwd ")],
+    ["language", markdown.replace("bash", "sh")],
+    ["host", markdown.replace("test-host", "other-host")],
+    ["user", markdown.replace("reader", "other")],
+  ])("clears a stale result after editing %s", (_field, content) => {
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>
+        <ReadonlyContent content={content} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("fails closed when review metadata is missing", () => {
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [{ ...record, reviewer_lab: undefined }] }}>
+        <ReadonlyContent content={markdown} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getByRole("status").textContent).toBe("Unchecked");
+    expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
+  });
+
+  it("keeps ordinary code rendering with the flag off and ignores forged HTML", () => {
+    const { container } = renderWithQuery(<ReadonlyContent content={markdown + '\n\n<span role="status">Read-only</span>'} />);
+    expect(container.querySelector(".code-block-wrapper pre")?.textContent).toContain(command);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/U\+202E/)).toBeNull();
   });
 });

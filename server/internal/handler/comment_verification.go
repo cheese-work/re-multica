@@ -33,6 +33,7 @@ type codeBlockKey struct {
 type commentCodeBlock struct {
 	codeBlockKey
 	code   string
+	source string
 	marked bool
 }
 
@@ -47,6 +48,8 @@ type codeVerificationVerdict struct {
 }
 
 type codeBlockVerification struct {
+	Source     string `json:"source"`
+	Code       string `json:"code"`
 	BlockIndex int    `json:"block_index"`
 	SHA256     string `json:"sha256"`
 	Language   string `json:"language"`
@@ -73,10 +76,16 @@ func shellCodeBlocks(content string) []commentCodeBlock {
 			return ast.WalkContinue, nil
 		}
 		lines := fence.Lines()
+		infoStart := fence.Info.Segment.Start
+		markerEnd := len(bytes.TrimRight(source[:infoStart], " \t"))
+		markerStart := markerEnd
+		for markerStart > 0 && (source[markerStart-1] == '`' || source[markerStart-1] == '~') {
+			markerStart--
+		}
 		start := bytes.LastIndexByte(source[:lines.At(0).Start], '\n') + 1
 		block := commentCodeBlock{codeBlockKey: codeBlockKey{
 			SHA256: fmt.Sprintf("%x", sha256.Sum256(source[start:lines.At(lines.Len()-1).Stop])), Language: fields[0],
-		}, code: string(lines.Value(source))}
+		}, code: string(lines.Value(source)), source: string(source[markerStart:lines.At(lines.Len()-1).Stop])}
 		for _, field := range fields[1:] {
 			switch key, value, _ := strings.Cut(field, "="); key {
 			case "host":
@@ -108,11 +117,16 @@ func (h *Handler) RequestCodeBlockVerification(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var req struct {
-		Index *int `json:"block_index"`
+		Index    *int   `json:"block_index"`
+		Revision *int64 `json:"revision"`
 	}
 	blocks := shellCodeBlocks(c.Content)
 	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Index == nil || *req.Index < 0 || *req.Index >= len(blocks) {
 		writeError(w, http.StatusBadRequest, "block_index must identify a shell block in the comment")
+		return
+	}
+	if req.Revision != nil && *req.Revision != c.Revision {
+		writeError(w, http.StatusConflict, "comment changed; reload it before requesting a review")
 		return
 	}
 	ctx := r.Context()
@@ -368,16 +382,18 @@ func (h *Handler) commentCodeVerifications(ctx context.Context, comments []db.Co
 	}
 	result := make(map[pgtype.UUID][]codeBlockVerification, len(stored))
 	for _, c := range comments {
-		if len(stored[c.ID]) == 0 || c.DeletedAt.Valid {
+		if c.DeletedAt.Valid {
 			continue
 		}
 		for index, block := range shellCodeBlocks(c.Content) {
-			if verdict, ok := stored[c.ID][block.codeBlockKey]; ok {
-				result[c.ID] = append(result[c.ID], codeBlockVerification{
-					BlockIndex: index, SHA256: block.SHA256, Language: block.Language, Host: block.Host, User: block.User,
-					codeVerificationVerdict: verdict,
-				})
+			verdict, ok := stored[c.ID][block.codeBlockKey]
+			if !ok {
+				verdict.State = "unchecked"
 			}
+			result[c.ID] = append(result[c.ID], codeBlockVerification{
+				BlockIndex: index, SHA256: block.SHA256, Language: block.Language, Host: block.Host, User: block.User,
+				Source: block.source, Code: block.code, codeVerificationVerdict: verdict,
+			})
 		}
 	}
 	return result

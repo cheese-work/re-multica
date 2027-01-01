@@ -1529,6 +1529,29 @@ const agentQuestionFields = {
   reply_actions_text: z.string().nullable().optional().catch(undefined),
 };
 
+const CodeBlockVerificationSchema = z.object({
+  block_index: z.number().int().nonnegative(),
+  source: z.string().min(1),
+  code: z.string(),
+  state: z.enum(["unchecked", "checking", "read_only", "writes", "unsafe"]),
+  host: z.string(),
+  user: z.string(),
+  reviewer_agent_id: z.string().uuid().optional().catch(undefined),
+  reviewer_lab: z.string().min(1).optional().catch(undefined),
+  reads: z.string().optional().catch(undefined),
+  writes: z.string().optional().catch(undefined),
+  network: z.string().optional().catch(undefined),
+  note: z.string().optional().catch(undefined),
+});
+
+export type CodeBlockVerification = z.infer<typeof CodeBlockVerificationSchema>;
+
+const codeBlockVerifications = z.array(z.unknown()).optional().catch(undefined)
+  .transform((records) => records?.flatMap((record) => {
+    const parsed = CodeBlockVerificationSchema.safeParse(record);
+    return parsed.success ? [parsed.data] : [];
+  }));
+
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1544,6 +1567,7 @@ const TimelineEntrySchema = z.object({
   updated_at: z.string().optional(),
   revision: z.number().int().positive().optional(),
   comment_type: z.string().optional(),
+  code_block_verifications: codeBlockVerifications,
   reactions: z.array(ReactionSchema).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   source_task_id: z.string().nullable().optional(),
@@ -1790,6 +1814,7 @@ export const EMPTY_CREATE_FEEDBACK_RESPONSE: CreateFeedbackResponse = {
 };
 
 export const CommentSchema = z.object({
+  code_block_verifications: codeBlockVerifications,
   id: z.string(),
   issue_id: z.string(),
   author_type: z.string(),

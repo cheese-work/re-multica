@@ -22,6 +22,9 @@ import {
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { EMPTY_REPLY_ANNOTATIONS, trimQuoteBlankLines } from "@multica/core/drafts/reply-annotation";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { CommentVerificationContext } from "../../rich-content/comment-verification";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -100,7 +103,24 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
   const question = commentQuestion(entry);
   if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
   if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
-  return <ReadonlyContent content={commentVisibleText(entry)} attachments={entry.attachments} />;
+  const body = <ReadonlyContent content={commentVisibleText(entry)} attachments={entry.attachments} />;
+  if (!entry.code_block_verifications?.length || isDeletedComment(entry)) return body;
+  return <CommentVerificationProvider issueId={issueId} entry={entry}>{body}</CommentVerificationProvider>;
+}
+
+function CommentVerificationProvider({
+  issueId, entry, children,
+}: { issueId: string; entry: TimelineEntry; children: ReactNode }) {
+  const workspace = useCurrentWorkspace();
+  const isGuest = useIsGuest(workspace?.id);
+  return (
+    <CommentVerificationContext.Provider value={{
+      issueId, commentId: entry.id, revision: isGuest ? undefined : entry.revision,
+      records: entry.code_block_verifications ?? [],
+    }}>
+      {children}
+    </CommentVerificationContext.Provider>
+  );
 }
 
 /**

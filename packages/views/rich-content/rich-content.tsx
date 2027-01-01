@@ -100,6 +100,7 @@ import {
   isRichFenceLanguage,
   resolveRichFenceMode,
 } from "./rich-code-block";
+import { CommentVerificationContext, matchCodeVerification } from "./comment-verification";
 import { RichTable, RichTableSourceContext } from "./rich-table";
 import { getTextContent } from "./rich-table-model";
 import { rendersAsPlainText } from "./markdown-limit";
@@ -553,6 +554,8 @@ function readFencedCodeChild(children: ReactNode): {
 function RichPre({ children }: RichPreProps) {
   const { language, offset } = readFencedCodeChild(children);
   const { fence, phase } = useFenceGate(offset);
+  const verification = useContext(CommentVerificationContext);
+  const { rendered } = useContext(RichTableSourceContext);
 
   // Closed rich fences and still-streaming open rich fences both escape the
   // <pre><code> envelope to render inside the shared DynamicBlock frame.
@@ -562,10 +565,15 @@ function RichPre({ children }: RichPreProps) {
     return <>{children}</>;
   }
 
+  const code = getTextContent(children).replace(/\n$/, "");
+  const record = verification && fence && offset != null
+    ? matchCodeVerification(verification.records, rendered, offset, code)
+    : undefined;
   return (
     <CodeBlockShell
       language={language}
-      code={getTextContent(children).replace(/\n$/, "")}
+      code={code}
+      verification={record && verification ? { ...verification, record } : undefined}
     >
       {children}
     </CodeBlockShell>
