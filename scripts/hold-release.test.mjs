@@ -81,3 +81,53 @@ gh() {
   const released = check([], "Hold-until: review-pass");
   assert.equal(released.status, 0, released.stderr);
 });
+
+test("hold audit reads the newest commit status from the trusted app", () => {
+  const result = spawnSync("python3", ["-B", "-"], {
+    cwd: new URL("..", import.meta.url),
+    encoding: "utf8",
+    input: `
+import os
+import runpy
+from types import SimpleNamespace
+from unittest.mock import patch
+
+audit = runpy.run_path("scripts/hold-release.py")["audit"]
+head = "a" * 40
+pr = {"state": "open", "head": {"sha": head}, "body": "Hold-until: review-pass",
+      "labels": [{"name": "hold"}], "updated_at": "2026-01-01T00:00:00Z"}
+event = {"event": "labeled", "id": 1, "label": {"name": "hold"}, "actor": {"login": "adder"}}
+passed = {"context": "agent-review", "state": "success", "target_url": None,
+          "creator": {"login": "review-app[bot]", "type": "Bot"}}
+pending = dict(passed, state="pending")
+spoofed = dict(passed, creator={"login": "another-app[bot]", "type": "Bot"})
+args = SimpleNamespace(pr="org/repo#1", owner_login="owner", review_bot="review-app[bot]")
+
+for statuses, expected in (
+    ([{"context": "other-check", "state": "pending"}, passed], "condition_met_log_only"),
+    ([pending, passed], "waiting_review"),
+    ([spoofed, passed], "waiting_review"),
+    ([], "waiting_review"),
+):
+    def read_json(command, *flags, **kwargs):
+        endpoint = flags[-1]
+        if endpoint == "repos/org/repo/pulls/1":
+            return pr
+        if endpoint.startswith("repos/org/repo/issues/1/events"):
+            return [[event]]
+        if endpoint == f"repos/org/repo/commits/{head}/status":
+            return {"sha": head, "statuses": [
+                {key: value for key, value in status.items() if key != "creator"} for status in statuses
+            ]}
+        assert endpoint == f"repos/org/repo/commits/{head}/statuses?per_page=100", endpoint
+        assert "--paginate" in flags and "--slurp" in flags
+        return [[status] for status in statuses]
+
+    with patch.dict(os.environ, MULTICA_GH_PATH="unused", MULTICA_CLI_PATH="unused"), \\
+         patch.dict(audit.__globals__, read_json=read_json):
+        report = audit(args)
+    assert report["result"] == expected, report
+`,
+  });
+  assert.equal(result.status, 0, result.stderr);
+});

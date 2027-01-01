@@ -137,15 +137,14 @@ def audit(args):
                 proof = {"card": target, "answer": accepted[0]}
                 review_needed = ci_needed = accepted[1]
     if review_needed:
-        status = read_json(gh, "api", f"repos/{repo}/commits/{head}/status", repo=repo)
-        pass_found = any(
-            entry["context"] == "agent-review" and entry["state"] == "success"
-            and entry["target_url"] == url
-            and (entry.get("creator") or {}).get("login") == args.review_bot
-            and entry["creator"]["type"] == "Bot"
-            for entry in status["statuses"]
-        ) and status["sha"] == head
-        if not pass_found:
+        pages = read_json(gh, "api", "--paginate", "--slurp",
+                          f"repos/{repo}/commits/{head}/statuses?per_page=100", repo=repo)
+        # GitHub returns newest first, including when a newer status supersedes a PASS.
+        latest = next((entry for page in pages for entry in page
+                       if entry["context"] == "agent-review"), {})
+        creator = latest.get("creator") or {}
+        if (latest.get("state") != "success" or creator.get("login") != args.review_bot
+                or creator.get("type") != "Bot"):
             return dict(report, result="waiting_review")
         proof = dict(proof or {}, review="agent-review")
     if ci_needed:
