@@ -1271,16 +1271,18 @@ func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
 	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
+	// Force the asynchronous ingest outcome to reach the fake before the
+	// run flush. Adapters only send ingested outcomes that carry an issue ID.
+	h.router.replyWg.Wait()
 	timers.fireArmed()
-	if !waitFor(time.Second, func() bool { return len(h.replier.calls()) > 0 }) {
-		t.Fatal("the sender was not told")
-	}
+
 	replies := h.replier.calls()
-	if len(replies) != 1 || replies[0].Outcome != OutcomeNeedsVerification {
-		t.Fatalf("replies = %+v, want one needs_verification", replies)
+	if len(replies) != 2 || replies[0].Outcome != OutcomeIngested || replies[0].IssueID.Valid ||
+		replies[1].Outcome != OutcomeNeedsVerification {
+		t.Fatalf("outcomes = %+v, want a silent ingest followed by one needs_verification", replies)
 	}
-	if !strings.Contains(replies[0].VerifyURL, "https://app.example/") || !strings.Contains(replies[0].VerifyURL, "/chat?session=") {
-		t.Fatalf("verify URL = %q", replies[0].VerifyURL)
+	if got, want := replies[1].VerifyURL, "https://app.example/demo-web/chat?session="+uuidString(h.binder.ensureID); got != want {
+		t.Fatalf("verify URL = %q, want %q", got, want)
 	}
 }
 
