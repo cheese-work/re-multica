@@ -46,6 +46,12 @@ var connectorFixtures = map[string]struct {
 		secrets: []string{firebaseTestToken, "private-value", "connector@example.test", "user@example.test"},
 		setup:   firebaseTestTransport,
 	},
+	sheetsSlug: {
+		env:     func(string) map[string]string { return sheetsTestEnv() },
+		answer:  sheetsTestAnswer,
+		secrets: []string{"fixture-sheet", "private-token", sheetsTestToken},
+		setup:   sheetsTestTransport,
+	},
 }
 
 // sub2apiTrend answers like Sub2API: start_date and end_date select days in the
