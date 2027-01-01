@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { CodeBlockVerification } from "@multica/core/api/schemas";
 import { issueKeys } from "@multica/core/issues/queries";
+import { useT } from "../i18n";
 import { Button } from "@multica/ui/components/ui/button";
 
 export const CommentVerificationContext = createContext<{
@@ -27,14 +28,6 @@ export function matchCodeVerification(
   );
 }
 
-const labels = {
-  unchecked: "Unchecked",
-  checking: "Checking…",
-  read_only: "Read-only",
-  writes: "Writes",
-  unsafe: "Unsafe",
-} as const;
-
 export function VerificationHeader({
   record, issueId, commentId, revision, code, copy, copyRef,
 }: {
@@ -46,6 +39,7 @@ export function VerificationHeader({
   copy: ReactNode;
   copyRef: RefObject<HTMLButtonElement | null>;
 }) {
+  const { t } = useT("editor");
   const qc = useQueryClient();
   const check = useMutation({
     mutationFn: async () => {
@@ -71,12 +65,12 @@ export function VerificationHeader({
   // eslint-disable-next-line no-control-regex -- the warning explicitly detects control characters
   const hidden = [...new Set(code.match(/[\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu))]
     .map((char) => "U+" + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"));
-  const target = [record.host && "Host " + record.host, record.user && "User " + record.user].filter(Boolean).join(" · ");
+  const target = [record.host && t(($) => $.code_verification.host) + " " + record.host, record.user && t(($) => $.code_verification.user) + " " + record.user].filter(Boolean).join(" · ");
   return (
     <div className="flex flex-col gap-1 border-b border-border px-3 py-2 text-caption [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-x-3">
         <span ref={verdictRef} tabIndex={-1} role="status" className="font-medium">
-          {labels[state]}{state === "unsafe" && " · Do not run this block."}
+          {t(($) => $.code_verification[state])}{state === "unsafe" && " · " + t(($) => $.code_verification.do_not_run)}
         </span>
         <div className="flex items-center gap-2">
           {canCheck && (
@@ -90,27 +84,28 @@ export function VerificationHeader({
               onBlur={() => { checkFocused.current = false; }}
               onClick={() => { if (state === "unchecked") check.mutate(); }}
             >
-              {check.isError ? "Retry" : "Check"}
+              {t(($) => check.isError ? $.code_verification.retry : $.code_verification.check)}
             </Button>
           )}
           {copy}
         </div>
       </div>
-      {check.isError && state === "unchecked" && <span role="alert">Could not request a check. Try again.</span>}
-      {hidden.length > 0 && <span className="font-medium">Hidden or bidirectional characters: {hidden.join(", ")}</span>}
+      {check.isError && state === "unchecked" && <span role="alert">{t(($) => $.code_verification.request_failed)}</span>}
+      {hidden.length > 0 && <span className="font-medium">{t(($) => $.code_verification.hidden_characters)}{": "}{hidden.join(", ")}</span>}
       {target && <span className="text-muted-foreground">{target}</span>}
     </div>
   );
 }
 
 export function VerificationDetails({ record }: { record: CodeBlockVerification }) {
+  const { t } = useT("editor");
   if (!record.reviewer_agent_id || !record.reviewer_lab ||
     record.state === "checking" || record.state === "unchecked") return null;
-  const summary = [record.reads && "Reads: " + record.reads, record.writes && "Writes: " + record.writes,
-    record.network && "Network: " + record.network, record.note].filter(Boolean).join(" · ");
+  const summary = [record.reads && t(($) => $.code_verification.reads) + ": " + record.reads, record.writes && t(($) => $.code_verification.writes_summary) + ": " + record.writes,
+    record.network && t(($) => $.code_verification.network) + ": " + record.network, record.note].filter(Boolean).join(" · ");
   return (
     <div className="px-3 py-2 text-caption text-muted-foreground [overflow-wrap:anywhere]">
-      Reviewer lab: {record.reviewer_lab}{summary && " · " + summary}
+      {t(($) => $.code_verification.reviewer_lab)}{": "}{record.reviewer_lab}{summary && " · " + summary}
     </div>
   );
 }

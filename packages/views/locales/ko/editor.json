@@ -153,6 +153,24 @@
     "project_badge": "프로젝트",
     "search_objects_hint": "입력하여 태스크, 프로젝트, 문서 검색"
   },
+  "code_verification": {
+    "unchecked": "미확인",
+    "checking": "확인 중…",
+    "read_only": "읽기 전용",
+    "writes": "쓰기 작업",
+    "unsafe": "위험",
+    "do_not_run": "이 블록을 실행하지 마세요.",
+    "check": "확인 요청",
+    "retry": "다시 시도",
+    "request_failed": "확인을 요청하지 못했습니다. 다시 시도하세요.",
+    "hidden_characters": "숨은 문자 또는 양방향 제어 문자",
+    "reviewer_lab": "검토 랩",
+    "host": "호스트",
+    "user": "사용자",
+    "reads": "읽기",
+    "writes_summary": "쓰기",
+    "network": "네트워크"
+  },
   "code_block": {
     "html_preview": "HTML 미리보기",
     "close_preview": "닫기",

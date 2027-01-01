@@ -169,6 +169,24 @@
     "group_quick_actions": "Quick actions",
     "group_commands": "Commands"
   },
+  "code_verification": {
+    "unchecked": "Unchecked",
+    "checking": "Checking…",
+    "read_only": "Read-only",
+    "writes": "Writes",
+    "unsafe": "Unsafe",
+    "do_not_run": "Do not run this block.",
+    "check": "Check",
+    "retry": "Retry",
+    "request_failed": "Could not request a check. Try again.",
+    "hidden_characters": "Hidden or bidirectional characters",
+    "reviewer_lab": "Reviewer lab",
+    "host": "Host",
+    "user": "User",
+    "reads": "Reads",
+    "writes_summary": "Writes",
+    "network": "Network"
+  },
   "code_block": {
     "html_preview": "HTML preview",
     "close_preview": "Close",
