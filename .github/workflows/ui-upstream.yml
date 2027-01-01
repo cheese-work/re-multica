@@ -17,6 +17,7 @@ on:
     paths:
       - 'e2e/fixtures/upstream-ui*'
       - 'scripts/capture-upstream-ui.mjs'
+      - 'scripts/ui-compare*'
       - 'pnpm-lock.yaml'
       - '.github/workflows/ui-upstream.yml'
   workflow_dispatch:
@@ -65,7 +66,11 @@ jobs:
           sha=$(node -p "require('./e2e/fixtures/upstream-ui-baseline.json').commit")
           if [[ "$HEAD_BRANCH" == upstream-sync/* ]]; then
             git fetch --no-tags --filter=blob:none https://github.com/multica-ai/multica.git HEAD
-            sha=$(git merge-base --all HEAD FETCH_HEAD)
+            merged=$(git merge-base --all HEAD FETCH_HEAD)
+            if [[ "$sha" != "$merged" ]]; then
+              echo "Update e2e/fixtures/upstream-ui-baseline.json to the merged upstream SHA: $merged (currently $sha)" >&2
+              exit 1
+            fi
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$sha" HEAD
@@ -81,11 +86,14 @@ jobs:
       - name: Install capture runner
         run: pnpm --filter multica install --frozen-lockfile
 
+      - name: Test below-the-fold detection
+        run: node --test scripts/ui-compare-scroll.browser.mjs
+
       - id: baseline-cache
         uses: actions/cache@v6.1.0
         with:
           path: ui-upstream-cache
-          key: upstream-ui-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.sha }}-${{ hashFiles('pnpm-lock.yaml', 'e2e/fixtures/upstream-ui.mjs', 'scripts/capture-upstream-ui.mjs') }}
+          key: upstream-ui-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.sha }}-${{ hashFiles('pnpm-lock.yaml', 'e2e/fixtures/upstream-ui.mjs', 'scripts/capture-upstream-ui.mjs', 'scripts/ui-compare-capture.mjs') }}
 
       - name: Compare in report-only mode
         continue-on-error: true
