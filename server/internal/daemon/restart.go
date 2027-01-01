@@ -67,6 +67,13 @@ func (d *Daemon) resourcePause() protocol.ClaimPause {
 	return ""
 }
 
+func (d *Daemon) reportedResourcePause(reason protocol.ClaimPause) protocol.ClaimPause {
+	if reason == "" && d.runDiskClaimPaused() {
+		return protocol.LowDisk
+	}
+	return reason
+}
+
 // Measure continuous pressure on this boot. A recovery or change of gate
 // starts a new interval even when it happens between two heartbeats.
 func (d *Daemon) trackPressure(reason protocol.ClaimPause, now time.Time) int64 {
@@ -94,7 +101,7 @@ func (d *Daemon) restartInstance() *protocol.RestartInstance {
 		return nil
 	}
 	now := time.Now()
-	reason := d.resourcePause()
+	reason := d.reportedResourcePause(d.resourcePause())
 	elapsed := d.trackPressure(reason, now)
 	d.claimMu.Lock()
 	barrier := d.pauseClaims
@@ -107,7 +114,7 @@ func (d *Daemon) restartInstance() *protocol.RestartInstance {
 	if hold != "" {
 		reason, elapsed = hold, holdElapsed
 	}
-	return &protocol.RestartInstance{ClaimPauseReported: true, Reason: reason, PausedSeconds: elapsed, ID: d.bootID, Profile: d.cfg.Profile, PID: os.Getpid(), ActiveTasks: d.activeTasks.Load(), MaxTasks: d.slotLimiter().currentLimit()}
+	return &protocol.RestartInstance{Checkouts: d.checkoutReports(), ClaimPauseReported: true, Reason: reason, PausedSeconds: elapsed, ID: d.bootID, Profile: d.cfg.Profile, PID: os.Getpid(), ActiveTasks: d.activeTasks.Load(), MaxTasks: d.slotLimiter().currentLimit()}
 }
 
 func (d *Daemon) RestartHandoff() *RestartHandoff {

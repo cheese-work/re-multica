@@ -212,7 +212,7 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 		if count != 1 || !safe {
 			t.Fatalf("reminders = %d, safe and issue-linked = %t", count, safe)
 		}
-		dbfx.Exec(t, "UPDATE config_approval_reminder SET next_at = now() - interval '1 second' WHERE proposal_id = $1", id)
+		dbfx.Exec(t, "UPDATE agent_config_proposal SET reminder_next_at = now() - interval '1 second' WHERE id = $1", id)
 		if next := call(admin, session, testHandler.RemindConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusOK).Map(); next["sent"] != true {
 			t.Fatalf("reminder after cooldown: %v", next)
 		}

@@ -1,24 +1,24 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
 import { ConfigApprovalCard } from "./config-approval-card";
 import { SourceApprovalCards } from "./source-approval-cards";
 
-const { get, decide, begin, passkey, receipt, copy, list, remind } = vi.hoisted(() => ({
-  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), remind: vi.fn(),
+const { get, decide, begin, passkey, receipt, copy, list, remind, canViewApprovals } = vi.hoisted(() => ({
+  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), remind: vi.fn(), canViewApprovals: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({
   api: { configApprovals: list, configApproval: get, remindConfigApproval: remind, configApprovalDecision: decide, beginConfigApproval: begin, configApprovalReceipt: receipt },
   ApiError: class extends Error { constructor(readonly status: number) { super("failure"); } },
-  errorCode: () => undefined,
+  errorCode: (error: { code?: string }) => error.code,
 }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: "owner" } }),
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "workspace" }),
+  useCurrentWorkspace: () => ({ id: "workspace", action_access: { view_config_approvals: canViewApprovals() } }),
   useWorkspacePaths: () => ({ settings: () => "/settings" }),
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copy }));
@@ -49,6 +49,13 @@ function open(card = <ConfigApprovalCard workspaceId="workspace" proposalId="pro
 
 beforeEach(() => {
   vi.resetAllMocks();
+  canViewApprovals.mockReturnValue(true);
+});
+
+it("skips approval discovery when the workspace denies access", () => {
+  canViewApprovals.mockReturnValue(false);
+  open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="comment" />);
+  expect(list).not.toHaveBeenCalled();
 });
 
 it("shows safe waiting details and retries a reminder from a shared issue", async () => {
@@ -182,4 +189,85 @@ it("shows the exact SSH clone address and links it to the GitHub repository", as
   });
   open();
   expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", "https://github.com/example/repository");
+});
+
+const brake = {
+  status: "pending", operation: "workspace.settings.patch.v1", can_decide: true,
+  changes: { after: { provider_limits: { enabled: true, claude: {
+    mode: "saver", reason: "Preserve capacity", until: "2099-01-01T00:00:00Z",
+  } } } },
+  provider_brake_impacts: [
+    { agent_id: "captain", provider: "claude", name: "Captain Lead", autopilots: [], private_autopilots: 0 },
+    { agent_id: "sysadmin", provider: "claude", name: "SysAdminus", autopilots: ["Host health"], private_autopilots: 1 },
+  ],
+};
+
+it("requires a separate confirmation for each agent without a provider route", async () => {
+  get.mockResolvedValue(brake);
+  begin.mockResolvedValue({ ceremony: "ticket", options: { challenge: "challenge" } });
+  passkey.mockResolvedValue({ id: "assertion" });
+  decide.mockResolvedValue({ status: "applied" });
+  open();
+  expect(await screen.findByText("Host health")).toBeInTheDocument();
+  const approve = screen.getByRole("button", { name: "Approve with passkey" });
+  expect(approve).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Captain Lead/ }));
+  expect(approve).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /SysAdminus/ }));
+  fireEvent.click(approve);
+  await waitFor(() => expect(decide).toHaveBeenCalledWith("workspace", "proposal", "apply", {
+    ceremony: "ticket", credential: { id: "assertion" },
+    provider_brake_confirmations: ["claude/captain", "claude/sysadmin"],
+  }));
+});
+
+it("locks approval after a stale refusal until a successful explicit recheck", async () => {
+  const updated = { ...brake, provider_brake_impacts: brake.provider_brake_impacts.slice(0, 1) };
+  get.mockResolvedValueOnce(brake).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(updated);
+  begin.mockResolvedValue({ ceremony: "ticket", options: { challenge: "challenge" } });
+  passkey.mockResolvedValue({ id: "assertion" });
+  receipt.mockRejectedValue(new Error("no receipt"));
+  decide.mockRejectedValueOnce({ code: "provider_brake_confirmation_required" }).mockResolvedValue({ status: "applied" });
+  open();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Captain Lead/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /SysAdminus/ }));
+  const approve = screen.getByRole("button", { name: "Approve with passkey" });
+  fireEvent.click(approve);
+  expect(await screen.findByText(/^Provider routes changed/)).toBeInTheDocument();
+  expect(get).toHaveBeenCalledOnce();
+  expect(approve).toBeDisabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Check routes again" }));
+  const retry = await screen.findByRole("button", { name: "Retry route check" });
+  expect(approve).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Decline" })).toBeEnabled();
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: /SysAdminus/ })).not.toBeInTheDocument());
+  const captain = screen.getByRole("checkbox", { name: /Captain Lead/ });
+  expect(captain).not.toBeChecked();
+  expect(approve).toBeDisabled();
+  fireEvent.click(captain);
+  fireEvent.click(approve);
+  expect(await screen.findByText("Applied and verified")).toBeInTheDocument();
+  expect(decide).toHaveBeenLastCalledWith("workspace", "proposal", "apply", {
+    ceremony: "ticket", credential: { id: "assertion" }, provider_brake_confirmations: ["claude/captain"],
+  });
+});
+
+it("shows the destination and resets confirmations when a proactive recheck changes the list", async () => {
+  const updated = { ...brake, provider_brake_impacts: brake.provider_brake_impacts.slice(0, 1) };
+  let finishCheck!: (value: typeof brake) => void;
+  get.mockResolvedValueOnce(brake).mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }));
+  open();
+  expect(await screen.findByText("Work with an available route moves to OpenAI.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Captain Lead/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /SysAdminus/ }));
+  const approve = screen.getByRole("button", { name: "Approve with passkey" });
+  expect(approve).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Check routes again" }));
+  expect(await screen.findByText("Checking routes...")).toBeInTheDocument();
+  expect(approve).toBeDisabled();
+  await act(async () => finishCheck(updated));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: /Captain Lead/ })).not.toBeChecked());
+  expect(approve).toBeDisabled();
 });

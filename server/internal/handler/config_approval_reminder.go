@@ -14,34 +14,35 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
-func configApprovalHasCard(p db.AgentConfigProposal) bool {
+func configApprovalSupportsWaiting(p db.AgentConfigProposal) bool {
 	return p.Operation.String == agentProfileOperation || p.Operation.String == workspaceRepoAddOperation
 }
 
-func configApprovalApprover(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, p db.AgentConfigProposal) (db.ListMembersWithUserRow, error) {
-	members, err := q.ListMembersWithUser(ctx, p.WorkspaceID)
+func configApprovalApprover(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, p db.AgentConfigProposal) (db.Member, error) {
+	members, err := q.ListMembers(ctx, p.WorkspaceID)
 	if err != nil {
-		return db.ListMembersWithUserRow{}, err
+		return db.Member{}, err
 	}
 	projects, err := projectaccess.TaskProjects(ctx, q, task)
 	if err != nil {
-		return db.ListMembersWithUserRow{}, err
+		return db.Member{}, err
 	}
 	for _, member := range members {
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
 			continue
 		}
-		hidden, err := projectaccess.ForMember(ctx, q, db.Member{ID: member.ID, WorkspaceID: p.WorkspaceID, UserID: member.UserID, Role: member.Role})
+		hidden, err := projectaccess.ForMember(ctx, q, member)
 		if err != nil {
-			return db.ListMembersWithUserRow{}, err
+			return db.Member{}, err
 		}
 		if hidden.CanSeeProjects(projects) {
 			return member, nil
 		}
 	}
-	return db.ListMembersWithUserRow{}, pgx.ErrNoRows
+	return db.Member{}, pgx.ErrNoRows
 }
 
 func (h *Handler) approvalWaiting(ctx context.Context, p db.AgentConfigProposal, task db.AgentTaskQueue) (map[string]any, error) {
@@ -49,15 +50,19 @@ func (h *Handler) approvalWaiting(ctx context.Context, p db.AgentConfigProposal,
 	if err != nil {
 		return nil, err
 	}
+	user, err := h.Queries.GetUser(ctx, owner.UserID)
+	if err != nil {
+		return nil, err
+	}
 	shared := p.SourceKind == "comment"
 	waiting := map[string]any{
-		"owner_name": owner.UserName, "can_remind": shared,
+		"owner_name": user.Name, "can_remind": shared,
 		"ask_in_issue": !shared && p.Operation.String == workspaceRepoAddOperation,
 	}
 	if shared {
 		var next time.Time
-		err = h.DB.QueryRow(ctx, `SELECT next_at FROM config_approval_reminder
-			WHERE proposal_id = $1 AND next_at > clock_timestamp()`, p.ID).Scan(&next)
+		err = h.DB.QueryRow(ctx, `SELECT reminder_next_at FROM agent_config_proposal
+			WHERE id = $1 AND reminder_next_at > clock_timestamp()`, p.ID).Scan(&next)
 		if err == nil {
 			waiting["next_at"] = next
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -106,7 +111,7 @@ func (h *Handler) RemindConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, failed)
 		return
 	}
-	if err != nil || !configApprovalHasCard(p) || p.SourceKind != "comment" {
+	if err != nil || !configApprovalSupportsWaiting(p) || p.SourceKind != "comment" {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
@@ -128,13 +133,12 @@ func (h *Handler) RemindConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var next time.Time
-	err = tx.QueryRow(ctx, `INSERT INTO config_approval_reminder (proposal_id, next_at)
-		VALUES ($1, clock_timestamp() + interval '24 hours')
-		ON CONFLICT (proposal_id) DO UPDATE SET next_at = EXCLUDED.next_at
-		WHERE config_approval_reminder.next_at <= clock_timestamp()
-		RETURNING next_at`, p.ID).Scan(&next)
+	err = tx.QueryRow(ctx, `UPDATE agent_config_proposal
+		SET reminder_next_at = clock_timestamp() + interval '24 hours'
+		WHERE id = $1 AND (reminder_next_at IS NULL OR reminder_next_at <= clock_timestamp())
+		RETURNING reminder_next_at`, p.ID).Scan(&next)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if err = tx.QueryRow(ctx, `SELECT next_at FROM config_approval_reminder WHERE proposal_id = $1`, p.ID).Scan(&next); err == nil {
+		if err = tx.QueryRow(ctx, `SELECT reminder_next_at FROM agent_config_proposal WHERE id = $1`, p.ID).Scan(&next); err == nil {
 			writeJSON(w, http.StatusOK, map[string]any{"sent": false, "next_at": next})
 			return
 		}
@@ -146,7 +150,7 @@ func (h *Handler) RemindConfigApproval(w http.ResponseWriter, r *http.Request) {
 	details, _ := json.Marshal(map[string]string{"proposal_id": uuidToString(p.ID), "comment_id": uuidToString(p.SourceID)})
 	var notices inbox.Deferred
 	_, inserted, err := inbox.Deliver(ctx, q, &notices, inbox.Notification{Params: db.CreateInboxItemParams{
-		WorkspaceID: p.WorkspaceID, RecipientType: "member", RecipientID: owner.UserID,
+		WorkspaceID: p.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: owner.UserID,
 		IssueID: task.IssueID, Type: inbox.TypeConfigApprovalRequested, Severity: "attention",
 		Title: "Configuration approval reminder", Details: details,
 	}})

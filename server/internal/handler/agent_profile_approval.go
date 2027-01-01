@@ -112,7 +112,11 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.Queries.GetConfigApproval(r.Context(), db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
-	if err != nil || !configApprovalHasCard(p) {
+	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation && p.Operation.String != workspaceSettingsOperation) {
+		writeError(w, http.StatusNotFound, missing)
+		return
+	}
+	if p.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(p.Changes) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
@@ -141,7 +145,22 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to read the repository registry")
 				return
 			}
-			if sha256Hex(string(workspace.Repos)) != p.BeforeHash {
+			revision := sha256Hex(string(workspace.Repos))
+			if p.Operation.String == workspaceSettingsOperation {
+				revision = workspaceConfigRevision(workspace)
+				var change workspaceConfigChange
+				if json.Unmarshal(p.Changes, &change) != nil {
+					writeError(w, http.StatusConflict, "workspace settings proposal is no longer valid")
+					return
+				}
+				plan, err := h.planProviderBrake(r.Context(), h.Queries, member, change.After.Limits)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to check provider routes")
+					return
+				}
+				response["provider_brake_impacts"] = plan.Impacts
+			}
+			if revision != p.BeforeHash {
 				status = "stale"
 				response["status"] = status
 			}
@@ -154,7 +173,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = json.RawMessage(p.Changes)
 		response["can_decide"] = generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
-	} else if status == "pending" && middleware.IsPrimaryLoginSession(r.Context()) {
+	} else if status == "pending" && configApprovalSupportsWaiting(p) && middleware.IsPrimaryLoginSession(r.Context()) {
 		waiting, err := h.approvalWaiting(r.Context(), p, task)
 		if err != nil && !isNotFound(err) {
 			writeError(w, http.StatusInternalServerError, "failed to read approval waiting state")
@@ -195,9 +214,11 @@ func deliverConfigApproval(ctx context.Context, q *db.Queries, notices *inbox.De
 	title := "Review an agent profile change"
 	if p.Operation.String == workspaceRepoAddOperation {
 		title = "Review a repository addition"
+	} else if p.Operation.String == workspaceSettingsOperation {
+		title = "Review provider limits"
 	}
 	for _, member := range members {
-		if p.Operation.String == workspaceRepoAddOperation && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
+		if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
 			continue
 		}
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {

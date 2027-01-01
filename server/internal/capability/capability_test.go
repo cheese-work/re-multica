@@ -5,6 +5,8 @@ import "testing"
 func TestBuiltInParity(t *testing.T) {
 	// These expected role sets are a frozen oracle, independent of grants.
 	expected := map[string]string{
+		"runtime.host_metrics.read": "OA",
+
 		"workspace.read.full":        "OAM",
 		"project.read.workspace":     "OAM",
 		"mcp.log.write":              "OAM",
@@ -137,5 +139,20 @@ func TestSeparateSetupReadAndSecretScopes(t *testing.T) {
 	}
 	if Can("owner", Capability("agent.secrets.read"), resource) {
 		t.Fatal("removed broad secret action still admitted")
+	}
+}
+
+func TestTeamConnectionGrantScope(t *testing.T) {
+	for _, role := range []string{"owner", "admin", "member", "guest", "unknown"} {
+		for action := range definitions {
+			for _, visible := range []bool{false, true} {
+				r := Resource{Visible: visible, Listed: true, Owned: true}
+				want := Can(role, action, r) || (visible && role == "member" && action == AppConnectionManage)
+				r.TeamConnectionGranted = true
+				if Can(role, action, r) != want {
+					t.Errorf("grant changed %s/%s visible=%v, want %v", role, action, visible, want)
+				}
+			}
+		}
 	}
 }
