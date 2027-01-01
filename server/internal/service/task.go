@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -4992,19 +4991,7 @@ func (s *TaskService) PublishRequeuedClaim(ctx context.Context, requeued db.Agen
 		// Clear a cached empty verdict; a held task is skipped by the claim.
 		s.notifyTaskAvailable(requeued)
 	}
-	var diagnostic struct {
-		Counts map[string]int `json:"claim_requeue_counts"`
-	}
-	if json.Unmarshal(requeued.Context, &diagnostic) == nil {
-		count := diagnostic.Counts[reason]
-		if count == 11 {
-			slog.Warn("claim requeue Inbox candidate", "task_id", util.UUIDToString(requeued.ID),
-				"issue_id", util.UUIDToString(requeued.IssueID), "reason", reason, "requeues", count)
-		}
-		if count >= 11 && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled" {
-			s.noticeRepeatedClaimRequeue(ctx, requeued, reason)
-		}
-	}
+	s.observeRepeatedClaimRequeue(ctx, requeued, reason)
 }
 
 // ClaimTasksForRuntimes is the machine-level (MUL-4257) batch counterpart of
