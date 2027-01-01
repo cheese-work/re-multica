@@ -131,10 +131,10 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	var candidates []candidate
 	for _, l := range listeners {
 		command := strings.ToLower(l.Command)
-		if command == "adb" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
+		if command == "adb" || command == "netsimd" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
 			noProbePorts[l.Port] = true
 		}
-		if l.Cwd == "" || d.ignore[command] {
+		if l.Cwd == "" || command == "netsimd" || d.ignore[command] {
 			continue
 		}
 		task, ok := resolve(l.Cwd)
@@ -172,6 +172,18 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 					Key: c.owner, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceConfig, Kind: KindApp,
 					Name: truncateName(proc.App), State: StateRunning, Dir: c.task.RootDir,
 					pid: c.PID, bundle: proc.Bundle,
+				}
+			}
+			continue
+		}
+		if name := androidEmulatorName(c.Command, proc.Args); name != "" {
+			id := fmt.Sprintf("android:%d:%d", c.PID, c.started)
+			key := detectedAppKey(c.task.RootDir, Process{App: id})
+			if prev, ok := found[key]; !ok || c.Port < prev.Port {
+				found[key] = Environment{
+					Key: key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected,
+					Kind: KindServer, Name: truncateName(name), Port: c.Port, State: StateRunning,
+					Dir: c.task.RootDir, pid: c.PID,
 				}
 			}
 			continue
@@ -341,6 +353,27 @@ func (d *Detector) speaksCDP(ctx context.Context, pid, port int) bool {
 	delete(d.probeChecks, k)
 	d.mu.Unlock()
 	return true
+}
+
+// Android's QEMU listens on separate console, ADB and gRPC ports.
+func androidEmulatorName(command, args string) string {
+	if !strings.HasPrefix(strings.ToLower(command), "qemu-system-") {
+		return ""
+	}
+	fields := strings.Fields(args)
+	for i := 1; i < len(fields); i++ {
+		if fields[i] == "-avd" && i+1 < len(fields) {
+			return fields[i+1]
+		}
+		if name, ok := strings.CutPrefix(fields[i], "@"); ok && name != "" {
+			return name
+		}
+	}
+	// Generic QEMU VMs should continue to appear as ordinary environments.
+	if executable, _, _ := strings.Cut(args, " "); strings.Contains(executable, "/emulator/qemu/") {
+		return "Android emulator"
+	}
+	return ""
 }
 
 func truncateName(name string) string {
