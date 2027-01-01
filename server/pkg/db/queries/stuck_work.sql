@@ -168,3 +168,34 @@ WHERE i.workspace_id = @workspace_id
         AND ((w.kind IN ('at','every','cron') AND w.next_fire_at IS NOT NULL)
           OR (w.kind = 'event' AND w.expires_at IS NOT NULL AND w.on_timeout = 'wake')))
 ORDER BY i.id;
+
+-- name: ListMergedIssueWaitCandidates :many
+-- Several dependent waits can refer to the same acceptance step.
+SELECT target.id, extract(epoch FROM target.status_changed_at)::text AS episode
+FROM issue target
+LEFT JOIN issue_status status ON status.workspace_id = target.workspace_id AND status.key = target.status
+WHERE target.workspace_id = @workspace_id AND target.status = 'merged'
+  AND COALESCE(status.category, 'started') NOT IN ('done','closed')
+  AND EXISTS (
+      SELECT 1 FROM issue_wakeup w
+      JOIN issue waiter ON waiter.workspace_id = w.workspace_id AND waiter.id = w.issue_id
+      LEFT JOIN issue_status ws ON ws.workspace_id = waiter.workspace_id AND ws.key = waiter.status
+      WHERE w.workspace_id = target.workspace_id AND w.enabled AND w.kind = 'event'
+        AND (w.expires_at IS NULL OR w.expires_at > @as_of::timestamptz)
+        AND w.condition->>'type' = 'other_issue' AND w.condition->>'state' = 'done'
+        AND w.condition->>'issue_id' = target.id::text
+        AND waiter.status NOT IN ('done','cancelled')
+        AND COALESCE(ws.category, 'started') NOT IN ('done','closed')
+  )
+ORDER BY target.id;
+
+-- name: ClaimIssueWaitPreview :one
+-- The unique key prevents two sweeps from logging the same episode.
+INSERT INTO issue_wait_preview (workspace_id, issue_id, reason, episode)
+SELECT i.workspace_id, i.id, @reason, @episode
+FROM issue i
+WHERE i.workspace_id = @workspace_id AND i.id = @issue_id
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = i.workspace_id FOR KEY SHARE)
+FOR KEY SHARE OF i
+ON CONFLICT DO NOTHING
+RETURNING issue_id;

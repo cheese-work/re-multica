@@ -992,6 +992,7 @@ DELETE FROM project WHERE project.workspace_id = $1;
 
 -- name: DeleteWorkspaceAdministration :exec
 WITH deleted_stuck_work AS (DELETE FROM stuck_work_digest WHERE workspace_id = $1),
+deleted_wait_previews AS (DELETE FROM issue_wait_preview WHERE workspace_id = $1),
 deleted_job_role_holders AS (
     DELETE FROM job_role_holder WHERE role_id IN (SELECT id FROM job_role WHERE workspace_id = $1)
 ),

@@ -41,6 +41,7 @@ func (s *IssueWakeupService) noticeStuckWork(ctx context.Context, workspaceID pg
 		if owner.WorkspaceID != lastWorkspace {
 			lastWorkspace = owner.WorkspaceID
 			s.logOverdueIssueWaitCandidates(ctx, lastWorkspace, day)
+			s.logMergedIssueWaitCandidates(ctx, lastWorkspace, plan)
 		}
 		if err := s.noticeStuckWorkOwner(ctx, owner, day, plan); err != nil {
 			errs = append(errs, err)
@@ -60,10 +61,39 @@ func (s *IssueWakeupService) logOverdueIssueWaitCandidates(ctx context.Context, 
 		return
 	}
 	for _, row := range rows {
-		slog.InfoContext(ctx, "overdue issue wait would wake assignee",
-			"workspace_id", workspaceID, "issue_id", row.ID, "agent_id", row.AssigneeID,
-			"due_date", row.DueDate.Time.Format(time.DateOnly))
+		dueDate := row.DueDate.Time.Format(time.DateOnly)
+		if s.claimIssueWaitPreview(ctx, workspaceID, row.ID, "overdue", dueDate) {
+			slog.InfoContext(ctx, "overdue issue wait would wake assignee",
+				"workspace_id", workspaceID, "issue_id", row.ID, "agent_id", row.AssigneeID, "due_date", dueDate)
+		}
 	}
+}
+
+func (s *IssueWakeupService) logMergedIssueWaitCandidates(ctx context.Context, workspaceID pgtype.UUID, plan time.Time) {
+	rows, err := s.Tasks.Queries.ListMergedIssueWaitCandidates(ctx, db.ListMergedIssueWaitCandidatesParams{
+		WorkspaceID: workspaceID, AsOf: pgtype.Timestamptz{Time: plan, Valid: true},
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "merged issue wait audit failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	for _, row := range rows {
+		if s.claimIssueWaitPreview(ctx, workspaceID, row.ID, "merged", row.Episode) {
+			slog.InfoContext(ctx, "merged issue is still awaited for done",
+				"workspace_id", workspaceID, "issue_id", row.ID, "recipient", "unresolved")
+		}
+	}
+}
+
+func (s *IssueWakeupService) claimIssueWaitPreview(ctx context.Context, workspaceID, issueID pgtype.UUID, reason, episode string) bool {
+	_, err := s.Tasks.Queries.ClaimIssueWaitPreview(ctx, db.ClaimIssueWaitPreviewParams{
+		WorkspaceID: workspaceID, IssueID: issueID, Reason: reason, Episode: episode,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		slog.WarnContext(ctx, "issue wait preview claim failed",
+			"workspace_id", workspaceID, "issue_id", issueID, "reason", reason, "error", err)
+	}
+	return err == nil
 }
 
 func (s *IssueWakeupService) noticeStuckWorkOwner(ctx context.Context, owner db.ListStuckWorkOwnersRow, day, plan time.Time) error {
