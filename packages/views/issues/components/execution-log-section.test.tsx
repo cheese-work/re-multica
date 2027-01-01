@@ -349,7 +349,7 @@ describe("ActiveTaskRow", () => {
     const task = makeTask({ status: "queued", started_at: null });
     const runtime: AgentRuntime = {
       id: task.runtime_id, workspace_id: "workspace", name: "Example machine",
-      daemon_id: "sample-daemon", runtime_mode: "local", provider: "test", status: "online",
+      daemon_id: "sample-daemon", runtime_mode: "local", provider: "test", launch_header: "", status: "online",
       metadata: {}, device_info: "", owner_id: "user-1", visibility: "private", shared_with: [],
       last_seen_at: null, created_at: "", updated_at: "",
       machine_queue_wait: {
