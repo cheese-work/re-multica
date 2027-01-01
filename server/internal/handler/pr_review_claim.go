@@ -370,6 +370,10 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 }
 
 func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) bool {
+	return h.returnReviewToAuthor(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), review)
+}
+
+func (h *Handler) returnReviewToAuthor(ctx context.Context, issue db.Issue, note string, review db.AgentTaskQueue) bool {
 	if issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid || issue.AssigneeID == review.AgentID {
 		if err := h.DB.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue
 			WHERE issue_id=$1 AND workflow_step='in_progress' AND started_at IS NOT NULL AND agent_id<>$2
@@ -377,7 +381,7 @@ func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr
 			return false
 		}
 	}
-	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), review.OriginatorUserID)
+	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, review.OriginatorUserID)
 	return err == nil
 }
 

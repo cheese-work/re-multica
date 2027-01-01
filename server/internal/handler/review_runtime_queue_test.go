@@ -1,0 +1,237 @@
+package handler
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+const (
+	queueAuthorClaude = "claude-opus-5-5"
+	queueAuthorCodex  = "gpt-6"
+	queueReviewClaude = "claude-sonnet-5-6"
+)
+
+type reviewQueueFixture struct {
+	agentReviewFixture
+	claude, codex, review string
+}
+
+// newReviewQueueFixture queues a review of a PR with the given commits by one
+// agent. Runs on the linked issue cover the codex and claude commits; a Codex
+// run on another issue covers the elsewhere commits.
+func newReviewQueueFixture(t *testing.T, codex, claude, elsewhere int) reviewQueueFixture {
+	t.Helper()
+	f := reviewQueueFixture{agentReviewFixture: newAgentReviewFixture(t, "claude")}
+	dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE id IN ($1,$2)", f.taskID, f.authorTaskID)
+	useReviewRouting(t, "codex", "saver")
+	step := createTestCustomStatus(t, "agent_review", "started").Key
+	project := createWorkflowTestProject(t, "Review queue "+workflowTestSuffix())
+	wf := createTestWorkflow(t, "Review queue "+workflowTestSuffix(), "in_progress", step)
+	setProjectWorkflow(t, project, map[string]any{"workflow_id": wf.ID}).Want(200)
+	setWorkflowHandoff(t, wf.ID, step, handToAgent(f.reviewerID, "Review this PR")).Want(200)
+	dbfx.Exec(t, "UPDATE issue SET project_id=$2,status=$3,assignee_type='agent',assignee_id=$4 WHERE id=$1", f.issueID, project, step, f.reviewerID)
+	f.claude = f.reviewerRuntime
+	f.codex = dbfx.Runtime(t, "queue-codex", testutil.Cols{"provider": "codex"})
+	for i, runtime := range []string{f.claude, f.codex} {
+		dbfx.Exec(t, `INSERT INTO agent_runtime_pool_member (workspace_id,agent_id,runtime_id,position,authorized_by,model)
+			VALUES ($1,$2,$3,$4,$5,$6)`, testWorkspaceID, f.reviewerID, runtime, i+1, testUserID, []string{queueReviewClaude, queueAuthorCodex}[i])
+		dbfx.Cleanup(t, "DELETE FROM agent_runtime_pool_member WHERE agent_id=$1 AND runtime_id=$2", f.reviewerID, runtime)
+	}
+	var commits []any
+	at := reviewCommitTime
+	for _, group := range []struct {
+		count                 int
+		issue, runtime, model string
+	}{
+		{codex, f.issueID, f.codex, queueAuthorCodex},
+		{claude, f.issueID, f.claude, queueAuthorClaude},
+		{elsewhere, f.otherIssue, f.codex, queueAuthorCodex},
+	} {
+		if group.count == 0 {
+			continue
+		}
+		start := at
+		for range group.count {
+			at = at.Add(time.Minute)
+			commits = append(commits, reviewAuthorCommit(f.authorName+" (Multica)", at, at))
+		}
+		run := dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "issue_id": group.issue, "runtime_id": group.runtime,
+			"started_at": start.Add(time.Second), "completed_at": at.Add(time.Second), "workflow_step": "in_progress"})
+		putQueueReceipt(t, run, group.issue, group.model)
+		at = at.Add(time.Hour)
+	}
+	f.gh.set(func(g *fakeReviewGitHub) { g.commits = commits })
+	f.review = dbfx.Task(t, f.reviewerID, testutil.Cols{"issue_id": f.issueID, "runtime_id": f.claude, "workflow_step": step})
+	return f
+}
+
+func putQueueReceipt(t *testing.T, task, issue, model string) {
+	t.Helper()
+	if err := testHandler.Queries.UpsertTaskContextReceipt(t.Context(), db.UpsertTaskContextReceiptParams{
+		TaskID: parseUUID(task), WorkspaceID: parseUUID(testWorkspaceID), IssueID: parseUUID(issue),
+		Receipt: fmt.Appendf(nil, `{"schema_version":1,"resumed_session":false,"model":%q}`, model),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM task_context_receipt WHERE task_id=$1", task)
+}
+
+func (f reviewQueueFixture) route(t *testing.T) db.AgentTaskQueue {
+	t.Helper()
+	if err := testHandler.routeQueuedReview(t.Context(), parseUUID(f.review)); err != nil {
+		t.Fatal(err)
+	}
+	row, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(f.review))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// Each case is one pull request that waited forever in the measured queue.
+func TestReviewRuntimeMeasuredQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		codex, claude, elsewhere int
+		clean                    bool
+	}{
+		{"PR 693", 5, 0, 1, false},
+		{"PR 694", 5, 0, 1, false},
+		{"PR 662", 8, 0, 1, false},
+		{"PR 485", 21, 0, 1, false},
+		{"PR in another repository", 1, 0, 1, false},
+		{"PR 701", 3, 1, 0, true},
+		{"PR 235", 21, 9, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReviewQueueFixture(t, tc.codex, tc.claude, tc.elsewhere)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", f.review, f.codex)
+			row := f.route(t)
+			state := readReviewRuntimeState(row)
+			if !state.Selected || row.RuntimeID != parseUUID(f.claude) || state.Clean != tc.clean || row.ForceFreshSession != tc.clean {
+				t.Fatalf("route: runtime=%s state=%+v fresh=%v, want clean=%v", uuidToString(row.RuntimeID), state, row.ForceFreshSession, tc.clean)
+			}
+			if !tc.clean {
+				return
+			}
+			out := f.pass(t, http.StatusOK)
+			if !strings.Contains(out, "same lab, clean session") || !strings.Contains(out, `"state":"success"`) {
+				t.Fatalf("clean PASS: %s", out)
+			}
+		})
+	}
+}
+
+func TestReviewRuntimeUnlinkedRunEvidence(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 1)
+	labs := func(want ...string) {
+		t.Helper()
+		pr, err := testHandler.Queries.GetGitHubPullRequestInWorkspace(t.Context(), db.GetGitHubPullRequestInWorkspaceParams{
+			ID: parseUUID(f.prID), WorkspaceID: parseUUID(testWorkspaceID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, err := testHandler.readAgentReviewPR(t.Context(), testHandler.PRRefresh.Client(), pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(live.AuthorLabs)
+		if !slices.Equal(live.AuthorLabs, want) {
+			t.Fatalf("author labs = %q, want %q", live.AuthorLabs, want)
+		}
+	}
+	labs("openai", "openai")
+	// A second run elsewhere covers the same commit: keep both labs.
+	at := reviewCommitTime.Add(time.Hour + 2*time.Minute)
+	dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "issue_id": f.otherIssue, "runtime_id": f.claude,
+		"started_at": at.Add(-time.Minute), "completed_at": at.Add(time.Minute)})
+	labs("anthropic", "openai", "openai")
+	// No run covers the commit: the lab stays unknown and nothing is routed.
+	dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=$2, completed_at=$3 WHERE issue_id=$1", f.otherIssue, at.Add(time.Hour), at.Add(2*time.Hour))
+	labs("", "openai")
+	if state := readReviewRuntimeState(f.route(t)); state.Selected {
+		t.Fatalf("unknown author got a route: %+v", state)
+	}
+}
+
+// pass records a clean-session PASS from the queued review as if it ran.
+func (f reviewQueueFixture) pass(t *testing.T, want int) string {
+	t.Helper()
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1", f.review)
+	putQueueReceipt(t, f.review, f.issueID, queueReviewClaude)
+	f.taskID = f.review
+	body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[],"same_lab_clean_session_reason":"both labs wrote commits"}`, reviewHeadH, reviewBaseB)
+	return testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(want).Body.String()
+}
+
+func TestReviewRuntimeHigherRiskMixedLabsGetNoSameLabPass(t *testing.T) {
+	f := newReviewQueueFixture(t, 3, 1, 0)
+	f.gh.set(func(g *fakeReviewGitHub) { g.files = []string{"server/migrations/1_change.up.sql"} })
+	if state := readReviewRuntimeState(f.route(t)); state.Selected {
+		t.Fatalf("higher-risk mixed-lab PR got a route: %+v", state)
+	}
+	f.pass(t, http.StatusBadRequest)
+	// Even a run already routed as clean cannot turn the status green.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET context=COALESCE(context,'{}') || '{"review_runtime_selected":true,"review_runtime_clean":true}' WHERE id=$1`, f.review)
+	if out := f.pass(t, http.StatusOK); !strings.Contains(out, `"state":"failure"`) {
+		t.Fatalf("higher-risk same-lab PASS: %s", out)
+	}
+}
+
+func TestReviewRuntimeWaitNoticesOncePerHead(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.commits = append(g.commits, reviewAuthorCommit("Some Human", reviewCommitTime, reviewCommitTime))
+	})
+	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
+	dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id=$1", f.issueID)
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", f.issueID)
+	want := func(when string, each int) {
+		t.Helper()
+		var runs, comments, inbox int
+		dbfx.QueryRow(t, `SELECT (SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE '%no runtime is eligible%'),
+			(SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='system' AND content LIKE '%no runtime is eligible%'),
+			(SELECT count(*) FROM inbox_item WHERE issue_id=$1 AND recipient_id=$3 AND details ? 'review_runtime_wait')`,
+			f.issueID, f.authorID, testUserID).Scan(&runs, &comments, &inbox)
+		if runs != each || comments != each || inbox != each {
+			t.Fatalf("%s: author runs=%d comments=%d owner inbox=%d, want %d each", when, runs, comments, inbox, each)
+		}
+	}
+	age := func() {
+		dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_set(context,'{review_runtime_wait,since}',to_jsonb(now()-interval '31 minutes')) WHERE id=$1`, f.review)
+	}
+	f.route(t)
+	want("before 30 minutes", 0)
+	age()
+	f.route(t)
+	f.route(t)
+	want("after 30 minutes", 1)
+	// A rerun on the same head has its own context and still adds no notice.
+	dbfx.Exec(t, "UPDATE agent_task_queue SET context=context-'review_runtime_wait' WHERE id=$1", f.review)
+	f.route(t)
+	age()
+	f.route(t)
+	want("another run on the same head", 1)
+
+	// The claim returns to the queue with a delay and keeps the wait record.
+	if claimed, _, _, _ := claimAgentInstructionsForTest(t, f.claude); claimed == f.review {
+		t.Fatal("review started without an eligible runtime")
+	}
+	row, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(f.review))
+	if err != nil || row.Status != "queued" || !row.NotBefore.Time.After(time.Now()) || !strings.Contains(string(row.Context), "notified") {
+		t.Fatalf("held claim: status=%s not_before=%v context=%s err=%v", row.Status, row.NotBefore.Time, row.Context, err)
+	}
+
+	// A new head starts its own wait.
+	dbfx.Exec(t, "UPDATE github_pull_request SET head_sha=$2 WHERE id=$1", f.prID, reviewHeadH2)
+	f.gh.set(func(g *fakeReviewGitHub) { g.head = reviewHeadH2 })
+	f.route(t)
+	want("new head before 30 minutes", 1)
+}

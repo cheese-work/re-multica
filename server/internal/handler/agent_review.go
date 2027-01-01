@@ -116,19 +116,16 @@ func agentReviewSessionIsFresh(ctx context.Context, q *db.Queries, task db.Agent
 		receipt.ResumedSession != nil && !*receipt.ResumedSession
 }
 
-func reviewUsedDifferentModel(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, workspaceID pgtype.UUID, pr agentreview.PR, lab string) bool {
+// cleanReviewModel is the model of a proven fresh session, or "" without proof.
+func cleanReviewModel(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, workspaceID pgtype.UUID) string {
 	row, err := q.GetTaskContextReceipt(ctx, task.ID)
 	var receipt struct {
 		Model string `json:"model"`
 	}
 	if err != nil || json.Unmarshal(row.Receipt, &receipt) != nil || !agentReviewSessionIsFresh(ctx, q, task, uuidToString(workspaceID)) {
-		return false
+		return ""
 	}
-	model := strings.TrimSpace(receipt.Model)
-	return agentreview.LabForModel(model) == lab && len(pr.AuthorModels) != 0 &&
-		!slices.ContainsFunc(pr.AuthorModels, func(author string) bool {
-			return strings.TrimSpace(author) == "" || strings.EqualFold(model, strings.TrimSpace(author))
-		})
+	return strings.TrimSpace(receipt.Model)
 }
 
 // evaluateAgentReview handles a new event: it saves the retry intent, then posts the status; callers check the flag.
@@ -182,19 +179,18 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 		if rerr != nil {
 			break
 		}
+		var model string
+		var routed bool
 		if pass.CleanSessionReason != "" {
 			task, err := q.GetAgentTask(ctx, pass.TaskID)
 			if err != nil {
 				break
 			}
-			if readReviewRuntimeState(task).Clean && !reviewUsedDifferentModel(ctx, q, task, pr.WorkspaceID, state, pass.ReviewerLab) {
-				d.State, head = agentreview.StateFailure, state.HeadSHA
-				d.Description = "Same-lab review requires a receipt with a different model"
-				break
-			}
+			routed, model = readReviewRuntimeState(task).Clean, cleanReviewModel(ctx, q, task, pr.WorkspaceID)
 		}
 		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, Labels: append([]string{}, pass.Labels...), // nil means empty
-			ReviewerLab: pass.ReviewerLab, ReviewerName: reviewer.Name + " (Multica)", SameLabCleanSession: pass.CleanSessionReason != ""}), state.HeadSHA
+			ReviewerLab: pass.ReviewerLab, ReviewerName: reviewer.Name + " (Multica)", SameLabCleanSession: pass.CleanSessionReason != "",
+			ReviewerModel: model, RoutedCleanSession: routed}), state.HeadSHA
 	}
 	if !agentReviewSHA.MatchString(head) {
 		return d, false
