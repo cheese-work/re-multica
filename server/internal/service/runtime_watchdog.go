@@ -133,6 +133,13 @@ func (s *TaskService) NoticeReviewWithoutRuntime(ctx context.Context, issue db.I
 		util.UUIDToString(issue.ID)+"/"+subject, "Review has no eligible runtime", body)
 }
 
+// NoticeReviewClaimFailing tells workspace managers once per review run that it
+// keeps failing before it can start, and why.
+func (s *TaskService) NoticeReviewClaimFailing(ctx context.Context, issue db.Issue, taskID pgtype.UUID, reason string) error {
+	return s.noticeRuntimeManagers(ctx, issue.WorkspaceID, issue.ID, "task_failed", "review_claim_failing", util.UUIDToString(taskID),
+		"Review cannot start", "A queued review failed at least 3 times before it could start. It stays queued and retries. Last reason: "+reason)
+}
+
 func checksIssueWait(cause string) bool {
 	return cause == "review" || cause == "issue_cancelled"
 }
