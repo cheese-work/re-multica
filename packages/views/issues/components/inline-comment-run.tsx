@@ -234,6 +234,11 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
   const needsAction = failureNeedsAction(task);
+  const memoryRecovery = task.failure_reason === "resource_exhausted.memory"
+    ? run.memoryRetried
+      ? tAgents(($) => $.task_failure.memory_retried)
+      : tAgents(($) => $.task_failure.memory_retry_stopped)
+    : null;
   // Without a reply, how the run ended is the block's content, not metadata.
   const outcomeIsContent = showIdentity && ended;
   const active = isActiveCommentRun(task);
@@ -421,7 +426,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
         {held?.mine && <HeldRunVerifyButton taskId={task.id} />}
         {hasTranscript && fullLogButton}
         {stopButton}
-        {(!hasReply || replacesFailureNotice) && ended && <Button
+        {(!hasReply || replacesFailureNotice) && ended && !run.memoryRetried && <Button
           size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
           onClick={() => retry.mutate(task.id, { onError: (error) => toast.error(
             dispatchReasonCode(error) === "invocation_not_allowed" ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed),
@@ -431,6 +436,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
       </div>
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}
+        {memoryRecovery && <p className="text-label text-muted-foreground">{memoryRecovery}</p>}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
         {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
           <p

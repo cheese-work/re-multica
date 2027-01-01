@@ -221,7 +221,9 @@ An Antigravity `NOT_FOUND (code 404)` provider error counts as a tool network in
 
 A Codex `workspace routing discovery timed out` error counts as a tool network interruption only if no tool call started in the turn. If one did, the run is not retried automatically; check the execution log before retrying manually.
 
-Automatic retry covers only the transient faults below, and only applies to runs attached to an issue or a chat (excluding the Autopilot **run only** mode):
+When an issue run hits its memory limit on its first attempt, the runtime can retry once if no work was already handed off. The retry asks the agent to run memory-heavy steps one at a time. A second memory kill ends automatic retries and records the failure on the issue.
+
+The following transient faults can trigger an automatic retry for runs attached to an issue or chat (excluding Autopilot **run only** mode):
 
 | Auto-retryable failure reason | Attempt ceiling |
 | --- | --- |

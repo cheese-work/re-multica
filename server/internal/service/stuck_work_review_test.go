@@ -193,6 +193,100 @@ func TestStuckWorkPreviewsOverdueWakeOnce(t *testing.T) {
 	}
 }
 
+func overdueIssueWithDeadlineFollowup(t *testing.T, f *fallbackFixture, status string, completed time.Time) string {
+	t.Helper()
+	ws := util.MustParseUUID(f.fx.WorkspaceID)
+	issue := f.fx.Issue(t, "Still overdue after deadline follow-up", testutil.Cols{
+		"status": "in_progress", "assignee_type": "agent", "assignee_id": f.agentID,
+		"due_date": "2026-12-31",
+	})
+	task := f.fx.Task(t, f.agentID, testutil.Cols{
+		"issue_id": issue, "runtime_id": f.runtimes[0], "status": status, "completed_at": completed,
+	})
+	f.exec(`WITH timer AS (
+		INSERT INTO issue_wakeup (id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,enabled,last_task_id)
+		VALUES (gen_random_uuid(),$1,$2,$3,$4,'deadline','at','once',false,$5) RETURNING id
+	)
+	INSERT INTO issue_deadline (workspace_id,issue_id,basis,member_set,wakeup_id)
+	SELECT $1,$2,'',true,id FROM timer`, ws, issue, f.agentID, f.fx.UserID, task)
+	return issue
+}
+
+func TestStuckWorkPreviewsSecondDeadlineMiss(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	ws := util.MustParseUUID(f.fx.WorkspaceID)
+	completed := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	issue := overdueIssueWithDeadlineFollowup(t, f, "completed", completed)
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	svc := IssueWakeupService{Tasks: f.svc}
+	scan := func(plan time.Time) {
+		t.Helper()
+		if err := svc.noticeStuckWork(t.Context(), ws, plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const escalation = "overdue issue wait would notify Inbox"
+	secondMiss := completed.Add(24 * time.Hour)
+	scan(secondMiss.Add(-time.Second))
+	if strings.Contains(logs.String(), escalation) {
+		t.Fatalf("escalated before the second deadline: %s", logs.String())
+	}
+	scan(secondMiss)
+	scan(secondMiss)
+	if strings.Count(logs.String(), escalation) != 1 ||
+		!strings.Contains(logs.String(), "cause=deadline_still_overdue_after_followup") ||
+		!strings.Contains(logs.String(), "next_review_at=2027-01-03T12:00:00") {
+		t.Fatalf("want one Inbox preview with cause and next review time: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), "overdue issue wait would wake assignee") {
+		t.Fatal("already delivered a deadline follow-up")
+	}
+	if got := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE issue_id=$1", issue); got != 0 {
+		t.Fatalf("log-only escalation created %d Inbox items", got)
+	}
+}
+
+func TestStuckWorkPreviewsWakeAfterUnusableDeadlineFollowup(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		reassign     bool
+	}{
+		{name: "failed", status: "failed"},
+		{name: "cancelled", status: "cancelled"},
+		{name: "reassigned", status: "completed", reassign: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFallbackFixture(t, false)
+			ws := util.MustParseUUID(f.fx.WorkspaceID)
+			now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+			issue := overdueIssueWithDeadlineFollowup(t, f, tc.status, now.Add(-48*time.Hour))
+			assignee := f.agentID
+			if tc.reassign {
+				assignee = f.fx.Agent(t, "New assignee", f.runtimes[0])
+				f.exec("UPDATE issue SET assignee_id=$2 WHERE id=$1", issue, assignee)
+			}
+			var logs bytes.Buffer
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(old)
+			svc := IssueWakeupService{Tasks: f.svc}
+			for range 2 {
+				if err := svc.noticeStuckWork(t.Context(), ws, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.Count(logs.String(), "overdue issue wait would wake assignee") != 1 ||
+				!strings.Contains(logs.String(), "issue_id="+issue+" agent_id="+assignee) ||
+				strings.Contains(logs.String(), "overdue issue wait would notify Inbox") {
+				t.Fatalf("want one wake preview for current assignee %s, got %s", assignee, logs.String())
+			}
+		})
+	}
+}
+
 func TestStuckWorkPreviewsMergedDependencyOnce(t *testing.T) {
 	f := newFallbackFixture(t, false)
 	ws := util.MustParseUUID(f.fx.WorkspaceID)

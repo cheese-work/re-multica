@@ -892,6 +892,8 @@
       "not_answered": "Sans réponse",
       "answered_by": "Répondu par {{name}}",
       "answered_question_of": "A répondu à la question de {{name}}",
+      "appearance_review": "Revue visuelle",
+      "owner_concept_decision": "Décision du propriétaire sur le concept",
       "list_separator": ", ",
       "dock_single": "{{name}} a une question sans réponse",
       "dock_count_one": "{{count}} question sans réponse",

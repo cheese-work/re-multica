@@ -6391,8 +6391,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	)
 	// Restoring a Trae session replays history, but the next prompt can still
 	// execute the same tool again. Older reporters cannot certify this turn.
+	memoryLimit := failureReason == taskfailure.ReasonMemoryLimit.String()
 	transientProvider := taskfailure.IsTransientProviderError(failureReason, diagnostic)
-	if !safetyRefusal && (retryableReasons[failureReason] || transientProvider) && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
+	if !safetyRefusal && (retryableReasons[failureReason] || transientProvider || memoryLimit) && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
 				"task_id", util.UUIDToString(taskID), "error", perr)
@@ -6587,6 +6588,15 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// can never abort this transaction — which also carries the parent's
 		// failed status.
 		createRetry := wantRetry
+		if createRetry && memoryLimit {
+			commented, err := qtx.HasRunCommented(ctx, db.HasRunCommentedParams{
+				IssueID: t.IssueID, AuthorID: t.AgentID, TaskID: t.ID, Since: t.StartedAt,
+			})
+			if err != nil {
+				return fmt.Errorf("check memory retry for existing handoff: %w", err)
+			}
+			createRetry = !commented
+		}
 		if createRetry && t.ChatSessionID.Valid {
 			allow, rerr := s.chatSessionAllowsAgentRetry(ctx, qtx, t)
 			if rerr != nil {
@@ -6846,6 +6856,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// both sides of a cross-issue handoff.
 	if errMsg != "" && task.IssueID.Valid && retried == nil {
 		body := redact.Text(errMsg)
+		if memoryLimit {
+			message := "The run hit its memory limit. No automatic retry was queued."
+			if task.Attempt > 1 {
+				message = "The retry hit the memory limit. Automatic retries stopped."
+			}
+			body = message + "\n\n" + body
+		}
 		if transientProvider && task.MaxAttempts > 1 && task.Attempt >= providerCooldownMaxAttempts {
 			body += fmt.Sprintf("\n\nAutomatic retries exhausted after %d attempts.", task.Attempt)
 		}
@@ -6962,8 +6979,8 @@ func retrySchedule(reason, errMsg string) string {
 }
 
 // retryAttemptCeiling reports how many attempts the auto-retry path allows for
-// a failure reason. It only ever WIDENS the task's generic max_attempts, and
-// only for reasons with a bespoke schedule; everything else keeps the column's
+// a failure reason. Bespoke schedules can adjust the task's generic
+// max_attempts; everything else keeps the column's
 // value (default 2 = first run + one retry).
 //
 // max_attempts <= 1 explicitly disables auto-retry (055_task_lease_and_retry.up
@@ -6975,6 +6992,9 @@ func retrySchedule(reason, errMsg string) string {
 func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	if taskMaxAttempts <= 1 {
 		return taskMaxAttempts
+	}
+	if reason == taskfailure.ReasonMemoryLimit.String() {
+		return 2
 	}
 	if reason == providerCooldownSchedule {
 		return max(taskMaxAttempts, providerCooldownMaxAttempts)
@@ -7089,6 +7109,12 @@ func IsProjectKickoffTask(t db.AgentTaskQueue) bool {
 }
 
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
+	if failureReason == taskfailure.ReasonMemoryLimit.String() {
+		// This retry needs an issue to check for handoffs and deliver recovery guidance.
+		return t.IssueID.Valid && t.StartedAt.Valid && !t.AutopilotRunID.Valid &&
+			t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
+			!IsTriageTask(t) && !IsProjectKickoffTask(t)
+	}
 	schedule := retrySchedule(failureReason, t.Error.String)
 	return (retryableReasons[failureReason] || schedule == providerCooldownSchedule) &&
 		t.Attempt < retryAttemptCeiling(schedule, t.MaxAttempts) &&

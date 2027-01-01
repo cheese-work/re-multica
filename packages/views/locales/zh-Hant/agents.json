@@ -1004,6 +1004,10 @@
     "details_source": "觸發方式"
   },
   "task_failure": {
+    "memory_limit_gb": "記憶體不足 (上限 {{limit, number}} GB)",
+    "memory_limit_mb": "記憶體不足 (上限 {{limit, number}} MB)",
+    "memory_retried": "已安排一次低記憶體重試。",
+    "memory_retry_stopped": "自動重試已停止。",
     "cancelled_by_system": "已由系統取消",
     "cancelled_by_actor": "已由 {{name}} 取消",
     "stopped_by_script": "使用 {{name}} 的權杖的指令碼已停止執行 · {{reason}}",
@@ -1037,6 +1041,7 @@
       "agent_error_provider_network": "連線提供商時網路出錯",
       "agent_error_provider_content_filter": "被提供商內容過濾攔截",
       "agent_error_process_failure": "AI 代理程序崩潰",
+      "resource_exhausted_memory": "記憶體不足",
       "agent_error_empty_or_unparseable_output": "AI 代理未返回可用輸出",
       "agent_error_agent_timeout": "AI 代理執行超時",
       "agent_error_context_overflow": "上下文視窗已超限",

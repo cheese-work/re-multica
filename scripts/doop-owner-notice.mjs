@@ -58,6 +58,13 @@ function available(readyAt, now) {
   return minute >= readyMinute;
 }
 
+export function findReviewWait(prototype, waits) {
+  const legacyId = UUID.test(prototype.review_wait ?? "") ? prototype.review_wait : null;
+  const marker = `doop-ux-review:${prototype.version}`;
+  // The native issue wakeup list sorts by creation time, oldest first.
+  return waits.findLast(wait => wait.id === legacyId || wait.instruction?.split("\n", 1)[0] === marker);
+}
+
 export function ownerNotices({ issue, owner, prototype, wait, run, runs = [], now, host = "doop.design" }) {
   if (!prototype || !UUID.test(issue) || !UUID.test(owner) ||
       !VERSION.test(prototype.version ?? "") || !UUID.test(prototype.screenshot ?? "") ||
@@ -141,21 +148,24 @@ async function main() {
     const now = new Date();
     for (const [key, raw] of Object.entries(issue.metadata ?? {})) {
       if (!key.startsWith("doop_draft_")) continue;
-      const prototype = JSON.parse(raw);
-      const context = { issue: issue.id, owner, prototype, now, host: process.env.MULTICA_DOOP_HOST };
-      const draft = ownerNotices(context);
-      if (!draft.length) continue;
-      await recordNotices(directory, draft);
-      if (!UUID.test(prototype.review_wait ?? "")) continue;
-
-      waits ??= read("wakeup", "list", issue.id);
-      const wait = waits.find(rule => rule.id === prototype.review_wait);
-      if (!wait?.filter_task_id) continue;
-      runs ??= read("runs", issue.id);
-      const run = runs.find(task => task.id === wait.filter_task_id);
-      const interrupted = ownerNotices({ ...context, wait, run, runs })
-        .filter(notice => notice.kind === "review-interrupted");
-      if (interrupted.length) await recordNotices(directory, interrupted);
+      try {
+        const prototype = JSON.parse(raw);
+        const context = { issue: issue.id, owner, prototype, now, host: process.env.MULTICA_DOOP_HOST };
+        const draft = ownerNotices(context);
+        if (!draft.length) continue;
+        await recordNotices(directory, draft);
+        waits ??= read("wakeup", "list", issue.id);
+        const wait = findReviewWait(prototype, waits);
+        if (!wait?.filter_task_id) continue;
+        runs ??= read("runs", issue.id);
+        const run = runs.find(task => task.id === wait.filter_task_id);
+        const interrupted = ownerNotices({ ...context, wait, run, runs })
+          .filter(notice => notice.kind === "review-interrupted");
+        if (interrupted.length) await recordNotices(directory, interrupted);
+      } catch (error) {
+        console.error(`Cannot preview notices for ${issue.id} (${key}): ${error.message}`);
+        process.exitCode = 1;
+      }
     }
   }
 
