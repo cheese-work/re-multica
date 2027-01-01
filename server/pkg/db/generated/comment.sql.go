@@ -250,30 +250,6 @@ func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewComment
 	return count, err
 }
 
-const countOpenQuestionsOnIssue = `-- name: CountOpenQuestionsOnIssue :one
-SELECT count(*) FROM comment
-WHERE issue_id = $1
-  AND workspace_id = $2
-  AND question IS NOT NULL
-  AND COALESCE(question->>'holds_step', '') = ''
-  AND question_answered_at IS NULL
-  AND deleted_at IS NULL
-`
-
-type CountOpenQuestionsOnIssueParams struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-}
-
-// Questions on the issue still waiting for an answer (RC-345): the issue
-// leaves cheese_decision only when this reaches zero.
-func (q *Queries) CountOpenQuestionsOnIssue(ctx context.Context, arg CountOpenQuestionsOnIssueParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenQuestionsOnIssue, arg.IssueID, arg.WorkspaceID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createComment = `-- name: CreateComment :one
 WITH touched_issue AS (
     UPDATE issue SET
@@ -3148,6 +3124,51 @@ func (q *Queries) PinComment(ctx context.Context, arg PinCommentParams) (Comment
 		&i.ReplyActions,
 	)
 	return i, err
+}
+
+const questionReleaseBlocked = `-- name: QuestionReleaseBlocked :one
+WITH cards AS (
+    SELECT card.created_at, card.question, card.question_answered_at, reply.question_answer
+    FROM comment card
+    LEFT JOIN comment reply ON reply.id = card.question_answer_comment_id
+        AND reply.issue_id = card.issue_id AND reply.workspace_id = card.workspace_id
+        AND reply.deleted_at IS NULL
+    WHERE card.issue_id = $1
+      AND card.workspace_id = $2
+      AND card.question IS NOT NULL
+      AND COALESCE(card.question->>'holds_step', '') = ''
+      AND card.deleted_at IS NULL
+),
+latest_rejection AS (
+    SELECT max(question_answered_at) AS answered_at FROM cards
+    WHERE question_answer @> '{"decision_scope":"appearance","answers":[{"option_ids":["wrong_concept"]}]}'::jsonb
+      AND question_answered_at >= COALESCE($3::timestamptz, '-infinity'::timestamptz)
+)
+SELECT EXISTS (SELECT 1 FROM cards WHERE question_answered_at IS NULL)
+    OR EXISTS (
+        SELECT 1 FROM latest_rejection
+        WHERE answered_at IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM cards
+            WHERE created_at > latest_rejection.answered_at
+              AND (question->>'gate' = 'design' OR question->>'decision_kind' = 'gate1_design')
+              AND NOT (question_answer @> '{"decision_scope":"appearance"}'::jsonb)
+        )
+    ) AS blocked
+`
+
+type QuestionReleaseBlockedParams struct {
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	StatusChangedAt pgtype.Timestamptz `json:"status_changed_at"`
+}
+
+// In addition to any open unscoped card, a preview rejection during this
+// status visit holds the issue until a concept card asked after it is answered.
+func (q *Queries) QuestionReleaseBlocked(ctx context.Context, arg QuestionReleaseBlockedParams) (pgtype.Bool, error) {
+	row := q.db.QueryRow(ctx, questionReleaseBlocked, arg.IssueID, arg.WorkspaceID, arg.StatusChangedAt)
+	var blocked pgtype.Bool
+	err := row.Scan(&blocked)
+	return blocked, err
 }
 
 const reopenCommentQuestion = `-- name: ReopenCommentQuestion :many
