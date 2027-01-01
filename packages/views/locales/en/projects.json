@@ -226,6 +226,7 @@
     }
   },
   "resources": {
+    "folder": "Folder",
     "verify": "Verify checkout",
     "checking": "Checking repository...",
     "unknown": "Could not verify checkout. Try again.",

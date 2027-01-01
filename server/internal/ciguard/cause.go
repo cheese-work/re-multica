@@ -50,11 +50,27 @@ var (
 	toolPrefix    = regexp.MustCompile(`^[\w.-]+: `)
 )
 
-func (p causePolicy) prose(text string) string {
-	var lines []string
+func (p causePolicy) splitText(text string) (prose, fenced string) {
+	var lines, code []string
 	fence := ""
 	raw := false
 	for line := range strings.SplitSeq(norm.NFC.String(text), "\n") {
+		if m := causeFence.FindStringSubmatch(line); m != nil {
+			if fence == "" {
+				raw = false
+				fence = m[1]
+			} else if strings.HasPrefix(m[1], fence) && strings.TrimSpace(line[len(m[0]):]) == "" {
+				fence = ""
+				code = append(code, "")
+			} else {
+				code = append(code, line)
+			}
+			continue
+		}
+		if fence != "" {
+			code = append(code, line)
+			continue
+		}
 		if p["raw_failure"].MatchString(line) {
 			raw = true
 			continue
@@ -63,30 +79,23 @@ func (p causePolicy) prose(text string) string {
 			continue
 		}
 		raw = false
-		if m := causeFence.FindStringSubmatch(line); m != nil {
-			if fence == "" {
-				fence = m[1]
-			} else if strings.HasPrefix(m[1], fence) && strings.TrimSpace(line[len(m[0]):]) == "" {
-				fence = ""
-			}
-			continue
-		}
-		if trimmed := strings.TrimSpace(line); fence == "" && !strings.HasPrefix(trimmed, ">") {
+		if trimmed := strings.TrimSpace(line); !strings.HasPrefix(trimmed, ">") {
 			lines = append(lines, trimmed)
 		}
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), strings.Join(code, "\n")
 }
 
 func (p causePolicy) finding(text string) bool {
 	if p == nil {
 		return false
 	}
-	body := p.prose(text)
+	body, fenced := p.splitText(text)
 	if !p["guess"].MatchString(body) {
 		return false
 	}
-	cited := p["evidence"].MatchString(body) || p["file_line"].MatchString(p["link"].ReplaceAllString(body, ""))
+	evidence := body + "\n\n" + fenced
+	cited := p["evidence"].MatchString(evidence) || p["file_line"].MatchString(p["link"].ReplaceAllString(evidence, ""))
 	if cited && (!p["product_number"].MatchString(body) || (p["period"].MatchString(body) && p["version"].MatchString(body))) {
 		return false
 	}

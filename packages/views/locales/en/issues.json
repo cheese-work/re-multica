@@ -885,6 +885,8 @@
       "not_answered": "Not answered",
       "answered_by": "Answered by {{name}}",
       "answered_question_of": "Answered {{name}}'s question",
+      "appearance_review": "Appearance review",
+      "owner_concept_decision": "Owner concept decision",
       "list_separator": ", ",
       "dock_single": "{{name}} has an unanswered question",
       "dock_count_one": "{{count}} unanswered question",

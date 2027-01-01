@@ -7,7 +7,8 @@ self.addEventListener("push", (event) => {
   // A push must be visible even when a tab gained focus in transit.
   let data = {};
   try { data = event.data.json() ?? {}; } catch { /* show a generic alert */ }
-  event.waitUntil(self.registration.showNotification("Multica · " + self.location.host, {
+  event.waitUntil(self.registration.showNotification("Multica", {
+    body: "Action requested",
     tag: data.tag,
     icon: "/icons/icon-192.png",
     data: { path: data.path },
@@ -45,7 +46,7 @@ self.addEventListener("notificationclick", (event) => {
   if (!data.path.startsWith("/") || data.path.startsWith("//")) return;
   const target = new URL(data.path, self.location.origin);
   if (target.origin !== self.location.origin ||
-      !/^\/[^/]+\/(inbox|chat|projects\/[^/]+)$/.test(target.pathname)) return;
+      !/^\/[^/]+\/(inbox|chat|(?:issues|projects)\/[^/]+)$/.test(target.pathname)) return;
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const windows = clients.filter((tab) => tab.frameType !== "nested");

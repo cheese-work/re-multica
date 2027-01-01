@@ -948,6 +948,7 @@ type Daemon struct {
 	diskSpaceProbe func(path string) (free, total int64, err error)
 	claimPressure  atomic.Pointer[claimPressure]
 	diskClaimPause atomic.Pointer[string]
+	runDisk        runDiskAdmission
 
 	claimUpdateHold atomic.Pointer[claimPressure]
 
@@ -6585,7 +6586,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		// Low memory is the same: see memory_gate.go.
 		d.claimsPausedForMemory()
 		reason := d.resourcePause()
-		d.trackPressure(reason, time.Now())
+		d.trackPressure(d.reportedResourcePause(reason), time.Now())
 		if reason != "" {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
@@ -6638,6 +6639,18 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 			continue
 		}
 
+		leases := d.reserveRunDisk(runDiskMode("MULTICA_DAEMON_DISK_RESERVATION"), len(slots))
+		releaseSlots(slots[len(leases):])
+		slots = slots[:len(leases)]
+		if len(slots) == 0 {
+			d.trackPressure(d.reportedResourcePause(""), time.Now())
+			d.exitClaim()
+			if err := sleepWithContext(pollerCtx, d.cfg.PollInterval); err != nil {
+				return
+			}
+			continue
+		}
+
 		// Drain the runtimes woken since the last claim and force a server-side
 		// re-check for them so a stale cached "empty" verdict cannot strand their
 		// queued task until the TTL (#7452). Intersect with the live runtime set
@@ -6645,6 +6658,9 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		forceRecheck := d.filterLiveRuntimes(d.drainWokenRuntimes())
 		claimResult, err := d.claimUnheld(pollerCtx, runtimeIDs, len(slots), forceRecheck)
 		if err != nil {
+			for _, lease := range leases {
+				d.releaseRunDisk(lease)
+			}
 			d.exitClaim()
 			releaseSlots(slots)
 			// Preserve the force signal across a transient claim failure so the
@@ -6708,7 +6724,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 				// direct Git operations cannot overlap it.
 				cache.CancelMaintenance()
 			}
-			go func(t Task, slot int) {
+			go func(t Task, slot int, lease *runDiskReservation) {
 				defer releasePendingEnvMark()
 				defer d.releaseHeldTask(t.ID)
 				defer d.breaker.release(scope, t.ID)
@@ -6716,12 +6732,17 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)
 				defer executionSlot.release()
-				d.handleTaskWithPendingEnvMark(parentCtx, t, executionSlot, releasePendingEnvMark)
-			}(t, slot)
+				defer d.releaseRunDisk(lease)
+				taskCtx := context.WithValue(parentCtx, runDiskContextKey{}, runDiskWatch{lease: lease})
+				d.handleTaskWithPendingEnvMark(taskCtx, t, executionSlot, releasePendingEnvMark)
+			}(t, slot, leases[i])
 			dispatched++
 		}
 		d.exitClaim()
 		if dispatched < len(slots) {
+			for _, lease := range leases[dispatched:] {
+				d.releaseRunDisk(lease)
+			}
 			releaseSlots(slots[dispatched:])
 		}
 
@@ -7194,8 +7215,17 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// when the server signals the task should stop — either the task reached
 	// a terminal state (completed/failed/cancelled) or the task row is
 	// deleted (404).
-	runCtx, runCancel := context.WithCancel(ctx)
+	runCtx, cancelRun := context.WithCancelCause(ctx)
+	runCancel := func() { cancelRun(nil) }
 	defer runCancel()
+	watch, _ := ctx.Value(runDiskContextKey{}).(runDiskWatch)
+	watch.cancel = cancelRun
+	if resolvedEnvRoot != "" {
+		if _, err := os.Lstat(resolvedEnvRoot); errors.Is(err, os.ErrNotExist) {
+			watch.newRoot = resolvedEnvRoot
+		}
+	}
+	runCtx = context.WithValue(runCtx, runDiskContextKey{}, watch)
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
 	// via direct field override; watchTaskCancellation stretches it while the
@@ -7285,6 +7315,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	default:
 	}
 
+	if limit := runDiskLimitCause(runCtx); limit != nil && !errors.Is(err, limit) {
+		err = limit
+	}
 	if err != nil {
 		terminalSummaryPhase = "failed"
 		taskLog.Error("task failed", "error", err)
@@ -10780,6 +10813,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if taskResult.EnvRoot == "" {
 				taskResult.EnvRoot = env.RootDir
 			}
+			if limit := runDiskLimitCause(ctx); limit != nil {
+				taskResult.BranchName = env.LocalWorktree.Branch
+				returnErr = &worktreePreservedError{err: fmt.Errorf("%w; worktree %q, branch %q", limit, env.LocalWorktree.Path, env.LocalWorktree.Branch)}
+				return
+			}
 			outcome, finalizeErr := env.LocalWorktree.Finalize(taskLog)
 			if outcome.Branch != "" {
 				taskResult.BranchName = outcome.Branch
@@ -10816,6 +10854,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}()
 	}
+	defer d.watchRunDisk(ctx, env.RootDir, runDiskLimit, taskLog)()
 	// Workdir is preserved for reuse by future tasks on the same (agent,
 	// issue) pair in cloud mode; the work_dir path is stored in DB on task
 	// completion and passed back via PriorWorkDir on the next claim, so

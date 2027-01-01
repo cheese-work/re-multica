@@ -1271,7 +1271,7 @@ export function ProjectWorkbench({
                       data-testid="project-workbench-new-issue-btn"
                       aria-label={t(($) => $.workbench.new_issue)}
                       onClick={() => openModal("create-issue", { project_id: project.id })}
-                      className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
+                      className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       <Plus className="size-3.5" />
                       <span

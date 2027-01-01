@@ -855,6 +855,8 @@
       "not_answered": "답변 안 함",
       "answered_by": "{{name}} 님이 답변함",
       "answered_question_of": "{{name}}의 질문에 답변함",
+      "appearance_review": "외관 검토",
+      "owner_concept_decision": "소유자의 콘셉트 결정",
       "list_separator": ", ",
       "dock_single": "{{name}}의 미답변 질문",
       "dock_count_other": "미답변 질문 {{count}}개",

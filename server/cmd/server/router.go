@@ -2793,6 +2793,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/labels", h.ListLabelsForIssue)
 					nonConfigWrite(r).Post("/labels", h.AttachLabel)
 					nonConfigWrite(r).Delete("/labels/{labelId}", h.DetachLabel)
+					r.Get("/experience-card", h.GetIssueExperienceCard)
+					nonConfigWrite(r).Put("/experience-card", h.PutIssueExperienceCard)
 					r.Get("/metadata", h.ListIssueMetadata)
 					nonConfigWrite(r).Put("/metadata/{key}", h.SetIssueMetadataKey)
 					nonConfigWrite(r).Delete("/metadata/{key}", h.DeleteIssueMetadataKey)

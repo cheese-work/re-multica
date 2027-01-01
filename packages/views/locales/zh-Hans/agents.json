@@ -1004,6 +1004,10 @@
     "details_source": "触发方式"
   },
   "task_failure": {
+    "memory_limit_gb": "内存不足 (上限 {{limit, number}} GB)",
+    "memory_limit_mb": "内存不足 (上限 {{limit, number}} MB)",
+    "memory_retried": "已安排一次低内存重试。",
+    "memory_retry_stopped": "自动重试已停止。",
     "cancelled_by_system": "已由系统取消",
     "cancelled_by_actor": "已由 {{name}} 取消",
     "reasons": {
@@ -1034,6 +1038,7 @@
       "agent_error_provider_network": "提供方网络错误",
       "agent_error_provider_content_filter": "被提供方内容过滤拦截",
       "agent_error_process_failure": "智能体进程崩溃",
+      "resource_exhausted_memory": "内存不足",
       "agent_error_empty_or_unparseable_output": "智能体未返回可用输出",
       "agent_error_agent_timeout": "智能体运行超时",
       "agent_error_context_overflow": "上下文窗口已超限",

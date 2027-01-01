@@ -1,6 +1,6 @@
 # RC-1310 · Runs on this machine
 
-Cheese chose B, **Group by reason**, on 1 January 2027 in RC-1310 (decision `01a2cfaf-6ed7-7667-9ecc-d124415f394a`). The design source is [Doop v3](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=OnNMWl_v5Y), canvas `mRAnnjvGod`, page `P0OXVacgRU`, index `OnNMWl_v5Y`, revision `2026-12-30T10:04:13.138Z`.
+Cheese chose B, **Group by reason**, on 1 January 2027 in RC-1310 (decision `01a2cfaf-6ed7-7667-9ecc-d124415f394a`). The design source is Doop v3, canvas `mRAnnjvGod`, page `P0OXVacgRU`, index `OnNMWl_v5Y`, revision `2026-12-30T10:04:13.138Z`.
 
 SysAdminus independently rechecked the two P1 findings on this version (verdict `01a2ce6d-88b7-7203-918d-c8fb2f40583a`). The sandbox replay passed 298 clicks and 298 Enter interactions. Cloudflare Access prevented a replay in the live Doop player.
 
