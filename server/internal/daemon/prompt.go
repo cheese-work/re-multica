@@ -81,7 +81,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	if task.PriorSessionResumeUnavailable {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
-	resuming := task.PriorSessionID != "" && !opts.forFreshFallback
+	resuming := task.PriorSessionID != ""
 	var prior *sessionContextSnapshot
 	if resuming && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
 		prior = opts.priorContext
@@ -257,9 +257,9 @@ type promptOpts struct {
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
 	priorContext                *sessionContextSnapshot
-	forFreshFallback            bool
 	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
 	confirmedAnswers            string
+	minimalBrief                bool
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -321,14 +321,6 @@ func WithWorktreeCommitsAllLeftovers() PromptOption {
 // (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
 func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
 	return func(o *promptOpts) { o.priorContext = snap }
-}
-
-// WithFreshFallbackContext marks a prompt built specifically as
-// ExecOptions.FreshFallbackPrompt for a brand-new thread created after a live
-// resume RPC fails. It emits non-empty Turn-1 baselines without emitting
-// resumed-session "no longer active" clear notices for empty fields.
-func WithFreshFallbackContext() PromptOption {
-	return func(o *promptOpts) { o.forFreshFallback = true }
 }
 
 // WithGitHubCLIAuthMode records the turn's effective GitHub CLI authentication
@@ -484,6 +476,9 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	for _, apply := range options {
 		apply(&opts)
 	}
+	if minimalPromptApplies(task, opts) {
+		return buildMinimalIssuePrompt(task, opts)
+	}
 	body := buildPromptBodyWithOptions(task, provider, opts)
 	if isFreshOpeningGuidanceEligible(task, opts) {
 		if len(task.Repos) > 0 {
@@ -578,7 +573,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 	if task.CodeVerification {
 		return task.QuickCreatePrompt
 	}
-	if !usableFirstTurnPack(task, opts) {
+	if !usableFirstTurnPack(task) {
 		task.FirstTurnIssue = nil
 	}
 	if task.WakeupID != "" {
@@ -749,7 +744,7 @@ func buildCommentPrompt(task Task, provider string) string {
 }
 
 func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) string {
-	if !usableFirstTurnPack(task, opts) {
+	if !usableFirstTurnPack(task) {
 		task.FirstTurnIssue = nil
 	}
 	var b strings.Builder
@@ -1448,16 +1443,21 @@ func firstTurnPackPrompt(task Task) string {
 	return "The server assembled this issue start pack at claim time. It answers workflow steps 1 and 2 for the included content.\n\n```json\n" + string(task.FirstTurnIssue) + "\n```\n\nStart at step 3. Do not repeat issue, comment, PR-list, wakeup-list or active-run reads unless new activity arrives or dropped_comments is nonzero and the omitted discussion is needed. PR snapshots are observations, not merge authorization: verify the live head, labels, checks and exact-head review before any PR mutation. Unknown snapshot fields are not PASS.\n"
 }
 
+func freshFallbackTask(task Task) Task {
+	task.PriorSessionID = ""
+	if isExpandedFirstTurnPack(task) {
+		task.FirstTurnIssue = nil
+	}
+	return task
+}
+
 // A delta is only complete together with the adopted provider conversation.
-func usableFirstTurnPack(task Task, opts promptOpts) bool {
+func usableFirstTurnPack(task Task) bool {
 	if len(task.FirstTurnIssue) == 0 {
 		return false
 	}
 	if !isExpandedFirstTurnPack(task) {
 		return true
-	}
-	if opts.forFreshFallback {
-		return false
 	}
 	var p struct {
 		CommentsSince string `json:"comments_since"`

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -233,6 +234,23 @@ func (h *Handler) BatchUpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		agentUUIDs[i] = u
 	}
 
+	if !req.DryRun && h.runVerificationEnabled(r) {
+		// One verification covers the batch.
+		var runtimeIDs []pgtype.UUID
+		for _, agentUUID := range agentUUIDs {
+			agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: agentUUID, WorkspaceID: wsUUID})
+			if err == nil && agent.RuntimeID.Valid && canManageAgentEnv(agent, member) {
+				runtimeIDs = append(runtimeIDs, agent.RuntimeID)
+			} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				h.runVerificationReadFailed(w, r, err)
+				return
+			}
+		}
+		if !h.requireMachineGrant(w, r, runtimeIDs...) {
+			return
+		}
+	}
+
 	results := make([]BatchAgentEnvResult, len(agentUUIDs))
 	for i, agentUUID := range agentUUIDs {
 		if err := r.Context().Err(); err != nil {
@@ -287,7 +305,11 @@ func (h *Handler) batchUpdateOneAgentEnv(r *http.Request, wsUUID pgtype.UUID, me
 		if err != nil {
 			return fail("read env failed", err)
 		}
-		return h.finishBatchEnvPlan(r, agent, planBatchAgentEnv(existing, req.Set, req.Unset), result)
+		planned, err := finishBatchEnvPlan(ctx, h.Queries, agent, planBatchAgentEnv(existing, req.Set, req.Unset), result)
+		if err != nil {
+			return fail("resolve runtime failed", err)
+		}
+		return planned
 	}
 
 	tx, err := h.TxStarter.Begin(ctx)
@@ -317,7 +339,12 @@ func (h *Handler) batchUpdateOneAgentEnv(r *http.Request, wsUUID pgtype.UUID, me
 		return fail("read env failed", err)
 	}
 	plan := planBatchAgentEnv(existing, req.Set, req.Unset)
-	result = h.finishBatchEnvPlan(r, locked, plan, result)
+	// Keep the runtime lookup on the transaction's connection while holding the row lock.
+	planned, err := finishBatchEnvPlan(ctx, qtx, locked, plan, result)
+	if err != nil {
+		return fail("resolve runtime failed", err)
+	}
+	result = planned
 	if result.Status != batchEnvStatusUpdated {
 		return result
 	}
@@ -371,8 +398,9 @@ func (h *Handler) batchUpdateOneAgentEnv(r *http.Request, wsUUID pgtype.UUID, me
 
 // finishBatchEnvPlan copies the plan into the result and decides the status.
 // A Qoder agent takes its credentials from the Qoder Agent and refuses custom
-// env at run time, so a change that would leave it with any is skipped.
-func (h *Handler) finishBatchEnvPlan(r *http.Request, agent db.Agent, plan batchEnvPlan, result BatchAgentEnvResult) BatchAgentEnvResult {
+// env at run time, so a change that would leave it with any is skipped. When
+// the runtime cannot be looked up there is no outcome to report, only the error.
+func finishBatchEnvPlan(ctx context.Context, q *db.Queries, agent db.Agent, plan batchEnvPlan, result BatchAgentEnvResult) (BatchAgentEnvResult, error) {
 	result.Added = plan.added
 	result.Overwritten = plan.overwritten
 	result.Removed = plan.removed
@@ -387,18 +415,22 @@ func (h *Handler) finishBatchEnvPlan(r *http.Request, agent db.Agent, plan batch
 	}
 	if plan.empty() {
 		result.Status = batchEnvStatusUnchanged
-		return result
+		return result, nil
 	}
 	if len(plan.merged) > 0 {
-		if provider, ok := h.resolveAgentProvider(r, agent.WorkspaceID, agent.RuntimeID); ok && provider == "qoder_cloud" {
+		onQoder, err := agentRunsOnQoder(ctx, q, agent)
+		if err != nil {
+			return BatchAgentEnvResult{}, err
+		}
+		if onQoder {
 			result.Status = batchEnvStatusSkipped
 			result.Reason = batchEnvReasonUnsupportedRuntime
 			result.Added, result.Overwritten, result.Removed = []string{}, []string{}, []string{}
-			return result
+			return result, nil
 		}
 	}
 	result.Status = batchEnvStatusUpdated
-	return result
+	return result, nil
 }
 
 // broadcastAgentEnvChange signals clients to refresh the configured variable count.

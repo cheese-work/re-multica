@@ -24,6 +24,29 @@ func drainTick(t *testing.T, s *IssueWakeupService, ws pgtype.UUID) {
 	}
 }
 
+func TestWakeupTickCleansUpDueRuleWhoseIssueWasDeleted(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	orphan := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "at", AfterSeconds: 600, Instruction: "old issue"})
+	active := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "at", AfterSeconds: 600, Instruction: "current issue"})
+	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE id=$1", orphan.ID)
+	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id=$1", orphan.ID)
+	f.Exec(t, "UPDATE issue_wakeup SET issue_id=$2, agent_id=$3 WHERE id=$1", orphan.ID, dbid.NewV7(), dbid.NewV7())
+	f.Exec(t, `INSERT INTO issue_wakeup_receipt (id, wakeup_id, revision, event_key, event_type, payload)
+		VALUES (gen_random_uuid(), $1, $2, 'old-input', 'comment.created', '{}')`, orphan.ID, orphan.Revision)
+	f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id IN ($1,$2)", orphan.ID, active.ID)
+
+	drainTick(t, s, parseTestUUID(t, f.WorkspaceID))
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup WHERE id=$1", orphan.ID); n != 0 {
+		t.Fatal("scheduler retained a wakeup for the deleted issue")
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id=$1", orphan.ID); n != 0 {
+		t.Fatal("scheduler retained inputs for the deleted issue")
+	}
+	if n := wakeRuns(t, f, active.ID); n != 1 {
+		t.Fatalf("runs for the active wakeup = %d, want 1", n)
+	}
+}
+
 // idleConditionRules adds n enabled condition rules whose condition never
 // holds, all due and ordered ahead of everything else, the way a busy
 // production scan looks to a freshly hinted rule. They are spread over issues
@@ -429,7 +452,7 @@ func TestPendingWakeupInputsSystemRuleHeldOnlyByItsTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runAs, err := s.childDoneRunAs(ctx, issueRow, targetAgent)
+	runAs, err := childDoneRunAs(ctx, f.q, issueRow, targetAgent)
 	if err != nil || !runAs.UserID.Valid {
 		t.Fatalf("run-as for the target: %+v %v", runAs, err)
 	}
