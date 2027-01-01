@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -86,11 +87,12 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
-		Delayed    bool   `json:"review_ci_delayed"`
-		Notified   bool   `json:"review_ci_timeout_notified"`
-		CheckedPR  string `json:"review_ci_checked_pr"`
-		PRVersion  int64  `json:"review_ci_pr_version"`
-		ValidUntil int64  `json:"review_ci_valid_until"`
+		Delayed     bool   `json:"review_ci_delayed"`
+		Unavailable bool   `json:"review_ci_unavailable"`
+		Notified    bool   `json:"review_ci_timeout_notified"`
+		CheckedPR   string `json:"review_ci_checked_pr"`
+		PRVersion   int64  `json:"review_ci_pr_version"`
+		ValidUntil  int64  `json:"review_ci_valid_until"`
 	}
 	_ = json.Unmarshal(task.Context, &input)
 	explicit := task.TriggerEvidenceKind.String == "rerun"
@@ -119,7 +121,9 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 			jsonb_build_object('head_sha',$3::text,'review_ci_admitted',$3::text,'review_ci_started_red',$4::bool)
 			WHERE id=$1 AND dispatched_at=$2 AND status IN ('dispatched','waiting_local_directory')`, task.ID, task.DispatchedAt, pr.HeadSha, red)
 		if err != nil {
-			slog.Warn("record review override", "task_id", uuidToString(task.ID), "error", err)
+			// The start confirms a marked review again. Without the mark, a run
+			// with no comment would start on the evidence of this claim alone.
+			return h.rejectClaimSourceLoad(ctx, task, err, "review admission", uuidToString(issue.ID))
 		}
 		return nil
 	}
@@ -165,9 +169,15 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	} else if input.Notified {
 		delay = 10 * time.Minute
 	}
-	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, map[string]any{
-		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": unavailable,
-	})
+	// An in-flight lookup has no availability result yet.
+	lastUnavailable := unavailable || (pending && input.Unavailable)
+	fields := map[string]any{
+		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
+	}
+	if unavailable {
+		fields["claim_source_error"] = fmt.Sprintf("load review CI: %v", err)
+	}
+	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, fields)
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
 	}
@@ -367,15 +377,27 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 }
 
 func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) bool {
+	return h.returnReviewToAuthor(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), review) == nil
+}
+
+// errNoReviewAuthor means no agent can take the hand-back, so a retry is useless.
+var errNoReviewAuthor = errors.New("review has no agent author")
+
+func (h *Handler) returnReviewToAuthor(ctx context.Context, issue db.Issue, note string, review db.AgentTaskQueue) error {
 	if issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid || issue.AssigneeID == review.AgentID {
 		if err := h.DB.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue
 			WHERE issue_id=$1 AND workflow_step='in_progress' AND started_at IS NOT NULL AND agent_id<>$2
-			ORDER BY started_at DESC LIMIT 1`, issue.ID, review.AgentID).Scan(&issue.AssigneeID); err != nil {
-			return false
+			ORDER BY started_at DESC LIMIT 1`, issue.ID, review.AgentID).Scan(&issue.AssigneeID); errors.Is(err, pgx.ErrNoRows) {
+			return errNoReviewAuthor
+		} else if err != nil {
+			return err
 		}
 	}
-	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), review.OriginatorUserID)
-	return err == nil
+	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID})
+	if errors.Is(err, service.ErrAgentArchived) {
+		return errNoReviewAuthor
+	}
+	return err
 }
 
 func reviewCITimeoutNote(number int32, head string) string {

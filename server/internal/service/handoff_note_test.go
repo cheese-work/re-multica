@@ -32,7 +32,7 @@ func TestEnqueueWithHandoffStoresBoundedNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := svc.EnqueueTaskForIssueWithHandoff(t.Context(), issue, strings.Repeat("é", 5000), util.MustParseUUID(f.userID))
+	task, err := svc.EnqueueTaskForIssueWithHandoff(t.Context(), issue, strings.Repeat("é", 5000), RunActor{UserID: util.MustParseUUID(f.userID)})
 	if err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}

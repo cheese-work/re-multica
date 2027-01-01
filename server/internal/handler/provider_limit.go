@@ -1,8 +1,15 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"slices"
+
 	"errors"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"strings"
 	"time"
 )
@@ -30,4 +37,83 @@ func validateProviderLimits(raw json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+func (h *Handler) planProviderBrake(ctx context.Context, q *db.Queries, member db.Member, raw json.RawMessage) (service.ProviderBrakePlan, error) {
+	if len(raw) == 0 {
+		return service.ProviderBrakePlan{Impacts: []service.ProviderBrakeImpact{}}, nil
+	}
+	var cfg struct {
+		Enabled bool                `json:"enabled"`
+		Claude  providerBrakePolicy `json:"claude"`
+		Codex   providerBrakePolicy `json:"codex"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return service.ProviderBrakePlan{}, err
+	}
+	modes := map[string]string{}
+	if cfg.Enabled {
+		for provider, p := range map[string]providerBrakePolicy{"claude": cfg.Claude, "codex": cfg.Codex} {
+			if p.Until.After(time.Now()) && (p.Mode == "stop" || p.Mode == "saver") {
+				modes[provider] = p.Mode
+			}
+		}
+	}
+	if len(modes) == 0 {
+		return service.ProviderBrakePlan{Impacts: []service.ProviderBrakeImpact{}}, nil
+	}
+	hidden, err := projectaccess.ForMember(ctx, q, member)
+	if err != nil {
+		return service.ProviderBrakePlan{}, err
+	}
+	return h.TaskService.PlanProviderBrake(ctx, q, member.WorkspaceID, modes, hidden)
+}
+
+type providerBrakePolicy struct {
+	Mode  string    `json:"mode"`
+	Until time.Time `json:"until"`
+}
+
+// Acknowledgements are supplied by the applying owner, never by the proposal.
+func confirmProviderBrake(w http.ResponseWriter, impacts []service.ProviderBrakeImpact, confirmed []string) bool {
+	if len(confirmed) == len(impacts) {
+		if !slices.ContainsFunc(impacts, func(i service.ProviderBrakeImpact) bool {
+			return !slices.Contains(confirmed, i.Provider+"/"+i.AgentID)
+		}) {
+			return true
+		}
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":                  "Confirm each agent that has no alternate provider route.",
+		"code":                   "provider_brake_confirmation_required",
+		"provider_brake_impacts": impacts,
+	})
+	return false
+}
+
+func providerBrakeOnly(raw json.RawMessage) bool {
+	var change workspaceConfigChange
+	return json.Unmarshal(raw, &change) == nil && len(change.After.Limits) != 0 &&
+		len(change.After.Presets) == 0 && len(change.After.Steps) == 0 && change.After.Context == nil
+}
+
+func recordProviderBrakeHolds(settings []byte, byProvider map[string][]string) ([]byte, error) {
+	var full map[string]json.RawMessage
+	if err := json.Unmarshal(settings, &full); err != nil {
+		return nil, err
+	}
+	var limits map[string]json.RawMessage
+	if err := json.Unmarshal(full["provider_limits"], &limits); err != nil {
+		return nil, err
+	}
+	for provider, ids := range byProvider {
+		var policy map[string]json.RawMessage
+		if err := json.Unmarshal(limits[provider], &policy); err != nil {
+			return nil, err
+		}
+		policy["hold_agents"], _ = json.Marshal(ids)
+		limits[provider], _ = json.Marshal(policy)
+	}
+	full["provider_limits"], _ = json.Marshal(limits)
+	return json.Marshal(full)
 }

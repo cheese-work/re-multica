@@ -46,14 +46,21 @@ For example, with a future RFC3339 deadline, use this settings value.
 ```
 
 Keys are runtime providers (`claude` and `codex`). Omitted providers,
-`normal` and expired entries are unrestricted. Both limited modes prefer
-an unrestricted runtime from the saved order when fallback is enabled.
-With no alternative, `saver` admits urgent and high priority, direct human
-requests and assigned agent reviews. `stop` parks all new starts.
-Running work continues. A later poll admits queued work after expiry.
-Approve `{"provider_limits":{"enabled":false}}` to clear both limits.
-Replay `TestProviderLimitMove`, `TestProviderLimitRace` and
-`TestProviderLimitMixed` against a migrated test database.
+`normal` and expired entries are unrestricted. The owner's approval card
+lists agents without another route and their affected autopilots. The apply
+endpoint returns HTTP 409 with `provider_brake_impacts` until the owner sends
+`provider_brake_confirmations` with one `<provider>/<agent_id>` for each impact.
+The server recalculates the list before writing the policy.
+
+The fallback sweep moves queued work to the agent's next usable unrestricted
+entry. If both providers are limited and a saver route exists, the usual
+priority admission applies. An explicitly confirmed hold or `stop` parks
+new starts on that provider. Running work can finish. The queue is polled
+again when a route becomes usable or the limit expires. Approve
+`{"provider_limits":{"enabled":false}}` to lift both limits.
+
+Replay `TestProviderBrakeDecemberReplay`, `TestProviderBrakeRequiresOwnerConfirmation`
+and `TestProviderLimitRace` against a migrated test database.
 
 ## Manager inbox watchdog (RC-1423)
 

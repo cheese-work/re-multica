@@ -191,12 +191,17 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "answer at least one question, or add an annotation or a note")
 		return
 	}
+	actorSource, actorSourceLabel := commentOrigin(r, actorType)
 	answerPayload := agentquestion.AnswerPayload{
 		QuestionCommentID: uuidToString(question.ID),
 		Answers:           answers,
 		Annotations:       annotations,
 		Note:              note,
 	}
+	if payload.IsPreview() {
+		answerPayload.DecisionScope = "appearance"
+	}
+	decision := h.ownerDecisionForAnswer(r, issue, payload, actorID, actorSource, &answerPayload)
 	content := agentquestion.RenderAnswer(payload, answerPayload)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return
@@ -226,7 +231,6 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	// other comment write uses. When the question was answered or deleted in
 	// the meantime the update matches nothing and the insert rolls back with
 	// it.
-	actorSource, actorSourceLabel := commentOrigin(r, actorType)
 	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
 		created, err := q.CreateComment(r.Context(), db.CreateCommentParams{
 			ID:             answerID,
@@ -253,7 +257,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return written{}, err
 		}
-		if payload.Scope != nil && len(answers) > 0 {
+		if payload.Scope != nil && len(answers) > 0 && !payload.IsPreview() {
 			if err := q.CreateConfirmedAnswer(r.Context(), db.CreateConfirmedAnswerParams{
 				WorkspaceID:     issue.WorkspaceID,
 				ScopeRepo:       payload.Scope.Repo,
@@ -264,6 +268,12 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			}); err != nil {
 				return written{}, err
 			}
+		}
+		if payload.RejectsConcept(answers) {
+			// Keep a parked preview out of its former delivery step. The
+			// existing answer trigger sends the redesign to the asker.
+			current, err := q.GetIssue(r.Context(), issue.ID)
+			return written{question: marked, answer: created, issue: current}, err
 		}
 		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, issue, marked, true)
 		if err != nil {
@@ -292,11 +302,8 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 
 	answer := result.answer.Comment()
 	prevIssue := issue
-	if result.moved {
-		// The agent starts against the status it resumes in, not the one that
-		// parked it.
-		issue = result.issue
-	}
+	// The agent starts against the status the answer transaction left.
+	issue = result.issue
 
 	// The answer is committed. From here the work must finish even if the
 	// client goes away, so it runs on contexts detached from the request.
@@ -353,6 +360,15 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			// did not start, and a reply under the answered question starts it.
 			slog.Error("answer question: withdraw failed; the answer stands", append(logger.RequestAttrs(r),
 				"question_comment_id", uuidToString(question.ID), "answer_comment_id", uuidToString(answer.ID), "error", err)...)
+		}
+	}
+	if started && decision != nil {
+		// Index only committed answers that a run took. The index survives
+		// deletion, while a failed start never enters it.
+		decision.AnswerID = answer.ID
+		decision.CreatedAt = answer.CreatedAt
+		if err := h.Queries.CreateOwnerDecision(ctx, *decision); err != nil {
+			slog.Warn("index owner decision failed", append(logger.RequestAttrs(r), "error", err)...)
 		}
 	}
 	if started {

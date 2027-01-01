@@ -5,7 +5,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@multica/ui/components/ui/chart";
-import { useT, useTimeAgo } from "../../i18n";
+import { useLocale, useT, useTimeAgo } from "../../i18n";
 
 type Point = Awaited<ReturnType<typeof api.getRuntimeHostMetrics>>[number];
 type Range = "1h" | "24h" | "7d";
@@ -35,10 +35,11 @@ function readings(gauges: Point["gauges"]) {
   ];
 }
 
-const gib = (bytes: number) => (bytes / 2 ** 30).toLocaleString(undefined, { maximumFractionDigits: 1 });
+const gib = (bytes: number, locale: string) => (bytes / 2 ** 30).toLocaleString(locale, { maximumFractionDigits: 1 });
 export function HostReadings({ sample, online, now }: { sample?: Point; online: boolean; now: number }) {
   const timeAgo = useTimeAgo();
   const { t } = useT("runtimes");
+  const locale = useLocale();
   if (!sample) return <span className="text-caption text-muted-foreground">{t(($) => $.host.no_sample)}</span>;
   const status = !online ? t(($) => $.host.offline) : now - Date.parse(sample.at) > 150_000 ? t(($) => $.host.stale) : t(($) => $.host.live);
   return (
@@ -49,7 +50,7 @@ export function HostReadings({ sample, online, now }: { sample?: Point; online: 
           <div key={name}>
             <div>{name} {value === null ? t(($) => $.host.not_measured) : `${Math.round(value)}%`}</div>
             {value !== null && <meter min={0} max={100} value={value} aria-label={t(($) => $.host.usage, { name })} className="block h-2 w-16" />}
-            {value !== null && used !== undefined && total !== undefined && <div>{t(($) => $.host.capacity, { used: gib(used), total: gib(total) })}</div>}
+            {value !== null && used !== undefined && total !== undefined && <div>{t(($) => $.host.capacity, { used: gib(used, locale), total: gib(total, locale) })}</div>}
             {temperature !== undefined && <div>{t(($) => $.host.temperature, { value: temperature })}</div>}
           </div>
         ))}
@@ -62,6 +63,7 @@ const metrics = ["CPU", "RAM", "Disk", "GPU", "VRAM", "GPU °C"] as const;
 
 export function HostHistory({ workspace, machine }: { workspace: string; machine: string }) {
   const { t } = useT("runtimes");
+  const locale = useLocale();
   const [range, setRange] = useState<Range>("1h");
   const [metric, setMetric] = useState<(typeof metrics)[number]>("CPU");
   const points = useHostMetrics(workspace, true, machine, range);
@@ -81,8 +83,8 @@ export function HostHistory({ workspace, machine }: { workspace: string; machine
   const thermal = selected === "GPU °C";
   const withUnit = (value: number) => `${Math.round(value)}${thermal ? "°C" : "%"}`;
   const tickLabel = (value: number) => range === "7d"
-    ? new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" })
-    : new Date(value).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    ? new Date(value).toLocaleDateString(locale, { month: "short", day: "numeric" })
+    : new Date(value).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 
   return (
     <section aria-label={t(($) => $.host.history)} className="space-y-3">
@@ -104,7 +106,7 @@ export function HostHistory({ workspace, machine }: { workspace: string; machine
               <CartesianGrid vertical={false} />
               <XAxis dataKey="timestamp" type="number" domain={["dataMin", "dataMax"]} tickFormatter={tickLabel} tick={{ fill: "var(--muted-foreground)" }} minTickGap={26} axisLine={false} tickLine={false} tickMargin={10} />
               <YAxis domain={[0, thermal ? "auto" : 100]} tickFormatter={withUnit} tick={{ fill: "var(--muted-foreground)" }} tickCount={5} width={45} axisLine={false} tickLine={false} />
-              <ChartTooltip content={({ active, payload, label }) => <ChartTooltipContent active={active} payload={payload} labelFormatter={() => new Date(Number(label)).toLocaleString()} formatter={(value) => <span className="font-medium tabular-nums">{selected} · {withUnit(Number(value))}</span>} />} />
+              <ChartTooltip content={({ active, payload, label }) => <ChartTooltipContent active={active} payload={payload} labelFormatter={() => new Date(Number(label)).toLocaleString(locale)} formatter={(value) => <span className="font-medium tabular-nums">{selected} · {withUnit(Number(value))}</span>} />} />
               <Area dataKey="value" name={selected} stroke="var(--color-value)" strokeWidth={2} fill="var(--color-value)" fillOpacity={0.13} dot={data.filter(({ value }) => value !== null).length === 1} isAnimationActive={false} />
             </AreaChart>
           </ChartContainer>

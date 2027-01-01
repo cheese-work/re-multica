@@ -160,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "并发",
+    "minimal_brief_label": "精简运行说明",
+    "minimal_brief_desc": "处理任务时，运行说明只保留一句使用 Multica CLI 的说明、智能体指令和仓库列表，不再包含 Multica 的工作流程指引。",
     "prop_owner": "所有者",
     "prop_created": "创建时间",
     "avatar_label": "头像",
@@ -826,6 +828,8 @@
     "composio_switch_hint": "注意：该智能体已启用已连接应用。共享后，所有有权限运行该智能体的成员都可以通过它使用这些应用。",
     "trigger_members_count_other": "{{count}} 人",
     "run_logs_title": "运行日志",
+    "read_restricted_tool_details_label": "可以读取受限的工具详情",
+    "read_restricted_tool_details_desc": "当此智能体的运行由人发起，且所有相关人员已有访问权限时，此智能体可以读取其他运行中隐藏的工具输入和输出。",
     "restrict_tool_details_label": "限制查看工具详情",
     "restrict_tool_details_desc": "开启后，只有智能体的所有者和工作区管理员能查看其运行中的工具输入与输出，其他成员只能看到调用了哪些工具及耗时。"
   },
@@ -923,6 +927,7 @@
     "kind_tool": "工具",
     "kind_thinking": "思考",
     "kind_error": "错误",
+    "kind_notice": "提示",
     "kind_steer": "追加的消息",
     "group_calls_other": "{{count}} 次调用",
     "step_running": "进行中",
@@ -999,6 +1004,10 @@
     "details_source": "触发方式"
   },
   "task_failure": {
+    "memory_limit_gb": "内存不足 (上限 {{limit, number}} GB)",
+    "memory_limit_mb": "内存不足 (上限 {{limit, number}} MB)",
+    "memory_retried": "已安排一次低内存重试。",
+    "memory_retry_stopped": "自动重试已停止。",
     "cancelled_by_system": "已由系统取消",
     "cancelled_by_actor": "已由 {{name}} 取消",
     "reasons": {
@@ -1008,6 +1017,8 @@
       "runtime_recovery": "守护进程已重启",
       "runtime_access_revoked": "运行时访问已撤销",
       "project_access_revoked": "已失去项目访问权限",
+      "verification_expired": "未及时完成两步验证",
+      "verification_unattributed": "找不到可以验证的人",
       "timeout": "运行超时",
       "cleanup_unconfirmed": "未能确认智能体进程已退出",
       "cleanup_blocked": "上次运行可能未结束，需手动重跑",
@@ -1027,6 +1038,7 @@
       "agent_error_provider_network": "提供方网络错误",
       "agent_error_provider_content_filter": "被提供方内容过滤拦截",
       "agent_error_process_failure": "智能体进程崩溃",
+      "resource_exhausted_memory": "内存不足",
       "agent_error_empty_or_unparseable_output": "智能体未返回可用输出",
       "agent_error_agent_timeout": "智能体运行超时",
       "agent_error_context_overflow": "上下文窗口已超限",
@@ -1048,6 +1060,23 @@
       "manual": "用户取消",
       "user_cancelled": "用户取消"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "验证并开始",
+    "start_other": "开始 {{count}} 次运行",
+    "expiry": "24 小时内没有开始的运行会被取消。",
+    "chat": "聊天",
+    "doc": "文档",
+    "autopilot": "自动化",
+    "untitled": "运行",
+    "start_failed": "无法开始运行",
+    "empty": "没有等待中的运行了。",
+    "load_failed": "无法加载运行。",
+    "retry": "重试",
+    "close": "关闭",
+    "waiting": "等待两步验证",
+    "waiting_for": "等待 {{name}} 验证",
+    "verify": "验证"
   },
   "last_active": {
     "today": "今天",
