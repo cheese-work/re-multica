@@ -158,7 +158,7 @@ LEFT JOIN issue_deadline deadline ON deadline.workspace_id = i.workspace_id AND 
 LEFT JOIN issue_wakeup timer ON timer.id = deadline.wakeup_id
     AND timer.workspace_id = i.workspace_id AND timer.issue_id = i.id
 LEFT JOIN agent_task_queue followup ON followup.id = timer.last_task_id
-    AND followup.workspace_id = i.workspace_id AND followup.issue_id = i.id
+    AND followup.issue_id = i.id
     AND followup.agent_id = i.assignee_id
 WHERE i.workspace_id = @workspace_id
   AND i.assignee_type = 'agent' AND a.archived_at IS NULL
