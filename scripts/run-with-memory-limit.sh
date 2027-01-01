@@ -57,17 +57,55 @@ has_uid_memory_headroom "/sys/fs/cgroup${user_group%/*}" "$memory" ||
 daemon_unit=${cgroup##*/}
 IFS= read -r scope_id </proc/sys/kernel/random/uuid
 scope="multica-run-$scope_id.scope"
+scope_cgroup="/sys/fs/cgroup$user_group/app.slice/$scope"
+peak=unavailable
+largest_rss=0
+largest_pid=unavailable
+largest_name=unavailable
+
+# Sample outside the capped scope so the observer survives an OOM. The scope
+# can disappear between reads. Report the last observed cgroup peak and the
+# largest sampled RSS, with no command-line arguments or environment values.
+sample_memory() {
+  local bytes pid key value unit name
+  if { read -r bytes <"$scope_cgroup/memory.peak"; } 2>/dev/null &&
+      [[ $bytes =~ ^[1-9][0-9]*$ ]] && (( bytes > ${peak/unavailable/0} )); then
+    peak=$bytes
+  fi
+  while read -r pid; do
+    name=unknown
+    while read -r key value unit; do
+      case "$key" in
+        Name:) name=$value ;;
+        VmRSS:)
+          if [[ $value =~ ^[0-9]+$ ]] && (( value > largest_rss )); then
+            largest_rss=$value
+            largest_pid=$pid
+            largest_name=${name//[^a-zA-Z0-9._-]/_}
+          fi
+          break
+          ;;
+      esac
+    done 2>/dev/null <"/proc/$pid/status" || true
+  done 2>/dev/null <"$scope_cgroup/cgroup.procs" || true
+  return 0
+}
 
 cleanup() {
   local status=$?
   # A finished scope is collected automatically. A scope with detached tools
   # must be stopped before returning ownership to the daemon.
   if ! /usr/bin/systemctl --user --quiet stop "$scope" 2>/dev/null; then
-    if [[ $(/usr/bin/systemctl --user show "$scope" -P LoadState) != not-found ]]; then
+    local remaining
+    if ! remaining=$(/usr/bin/systemctl --user list-units --all --plain --no-legend "$scope" 2>/dev/null) ||
+        [[ -n $remaining ]]; then
       printf 'multica memory scope: could not stop %s\n' "$scope" >&2
       status=1
     fi
   fi
+  /usr/bin/systemctl --user --quiet reset-failed "$scope" 2>/dev/null || true
+  /usr/bin/logger -t multica-memory-scope -- \
+    "task=${MULTICA_TASK_ID:-unknown} scope=$scope limit_bytes=$memory sampled_peak_bytes=$peak largest_pid=$largest_pid largest_comm=$largest_name largest_rss_kib=$largest_rss" || true
   exit "$status"
 }
 
@@ -84,7 +122,7 @@ trap 'cancel 129' HUP
 trap 'cancel 130' INT
 trap 'cancel 143' TERM
 exec 3<&0
-/usr/bin/systemd-run --user --scope --quiet --collect --expand-environment=no --unit="$scope" \
+/usr/bin/systemd-run --user --scope --quiet --expand-environment=no --unit="$scope" \
   --description="Multica provider process" --slice=app.slice -p "BindsTo=$daemon_unit" -p "After=$daemon_unit" \
   -p "MemoryMax=$memory" -p MemorySwapMax=0 -p OOMPolicy=kill -p TimeoutStopSec=5s \
   -- /usr/bin/bash -c '
@@ -103,9 +141,19 @@ exec 3<&0
   ' bash "$scope" "$memory" "$shm" "$cli" "$@" <&3 3<&- &
 runner=$!
 exec 3<&-
+while kill -0 "$runner" 2>/dev/null; do
+  sample_memory
+  if [[ $peak == unavailable ]]; then
+    sleep 0.02
+  else
+    sleep 0.25
+  fi
+done 2>/dev/null
 status=0
 wait "$runner" 2>/dev/null || status=$?
-if (( status == 137 )); then
+sample_memory
+# Keep failed units until this read. A plain exit 137 is ambiguous.
+if (( status == 137 )) && [[ $(/usr/bin/systemctl --user show "$scope" -P Result 2>/dev/null) == oom-kill ]]; then
   printf 'multica memory scope: %s was killed (memory limit %s bytes)\n' "$scope" "$memory" >&2
 fi
 exit "$status"
