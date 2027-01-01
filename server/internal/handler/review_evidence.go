@@ -112,11 +112,6 @@ func (s *reviewEvidenceStore) keep(prID pgtype.UUID, source agentReviewSource) {
 			delete(s.sources, id)
 		}
 	}
-	for key, proof := range s.merges {
-		if now.Sub(proof.readAt) >= reviewEvidenceUnused {
-			delete(s.merges, key)
-		}
-	}
 	s.sources[prID] = keptReviewSource{source, now, now}
 }
 
@@ -130,13 +125,21 @@ func (s *reviewEvidenceStore) merge(key reviewMergeKey) (clean, known bool) {
 	return proof.clean, known && (proof.clean || time.Since(proof.readAt) < reviewEvidenceRefused)
 }
 
+// keepMerge also drops expired proofs, because the read that adds this one may
+// still fail and never reach keep.
 func (s *reviewEvidenceStore) keepMerge(key reviewMergeKey, clean bool) {
 	if s == nil || !agentReviewSHA.MatchString(key.commit) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.merges[key] = reviewMergeProof{clean, time.Now()}
+	now := time.Now()
+	for key, proof := range s.merges {
+		if now.Sub(proof.readAt) >= reviewEvidenceUnused {
+			delete(s.merges, key)
+		}
+	}
+	s.merges[key] = reviewMergeProof{clean, now}
 }
 
 // prepareOnce reports whether the caller may read evidence for this review in

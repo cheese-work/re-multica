@@ -89,7 +89,7 @@ func (h *Handler) recordReviewRuntimeFailure(ctx context.Context, issue db.Issue
 		WHERE id=$1 AND status='queued' AND started_at IS NULL
 		RETURNING (context->>'review_runtime_failures')::int`, task.ID, cause.Error()).Scan(&failures)
 	if err == nil && failures >= reviewClaimFailureLimit {
-		err = h.noticeReviewClaimFailing(ctx, issue, task.ID, cause.Error())
+		err = h.TaskService.NoticeReviewClaimFailing(ctx, issue, task.ID, cause.Error())
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Warn("record review runtime failure", "task_id", uuidToString(task.ID), "err", err)
@@ -107,24 +107,7 @@ func (h *Handler) noticeReviewClaimLoadFailures(ctx context.Context, issue db.Is
 	if previous.Failures < reviewClaimFailureLimit || previous.Error == "" {
 		return
 	}
-	if err := h.noticeReviewClaimFailing(ctx, issue, task.ID, previous.Error); err != nil {
+	if err := h.TaskService.NoticeReviewClaimFailing(ctx, issue, task.ID, previous.Error); err != nil {
 		slog.Warn("review claim failure notice failed", "task_id", uuidToString(task.ID), "err", err)
 	}
-}
-
-// noticeReviewClaimFailing sends one notice for each run. The mark stays on the
-// run, so a manager who deletes the notice does not get it again. It holds the
-// run ID because a retry copies the context of its parent.
-func (h *Handler) noticeReviewClaimFailing(ctx context.Context, issue db.Issue, taskID pgtype.UUID, reason string) error {
-	var notified bool
-	if err := h.DB.QueryRow(ctx, `SELECT COALESCE(context->>'review_claim_notified'=id::text,false)
-		FROM agent_task_queue WHERE id=$1`, taskID).Scan(&notified); err != nil || notified {
-		return err
-	}
-	if err := h.TaskService.NoticeReviewClaimFailing(ctx, issue, taskID, reason); err != nil {
-		return err
-	}
-	_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue
-		SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('review_claim_notified',id) WHERE id=$1`, taskID)
-	return err
 }

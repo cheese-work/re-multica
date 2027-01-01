@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -179,6 +182,23 @@ func TestReviewEvidenceDropsOldMergeProofs(t *testing.T) {
 	}
 }
 
+// Each read proves the first merge, then fails on the second one.
+func TestReviewEvidenceFailedReadsDropOldMergeProofs(t *testing.T) {
+	f := newReviewEvidenceFixture(t, 2)
+	f.gh.set(func(g *fakeReviewGitHub) {
+		second := g.commits[2].(map[string]any)["parents"].([]any)[1].(map[string]string)["sha"]
+		delete(g.objects, "compare/"+second+"..."+reviewBaseB)
+	})
+	old := reviewMergeKey{f.pr.ID, reviewHeadH, reviewBaseC}
+	f.store.merges[old] = reviewMergeProof{clean: true, readAt: time.Now().Add(-reviewEvidenceUnused)}
+	if _, _, err := f.read(t, f.store); err == nil {
+		t.Fatal("the read did not fail")
+	}
+	if _, ok := f.store.merges[old]; ok || len(f.store.merges) != 1 {
+		t.Fatalf("old proof kept=%v, %d proofs, want only the new one", ok, len(f.store.merges))
+	}
+}
+
 func TestReviewEvidenceConcurrentReadsShareOne(t *testing.T) {
 	f := newReviewEvidenceFixture(t, 1)
 	_, full, err := f.read(t, nil)
@@ -332,6 +352,60 @@ func (f reviewQueueFixture) wantFailureNotices(t *testing.T, when string, notice
 	}
 }
 
+// failReviewMark makes every write that first sets key on this review fail, until
+// the returned function runs.
+func (f reviewQueueFixture) failReviewMark(t *testing.T, key string) func() {
+	t.Helper()
+	name := "rc1459_fail_mark_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	ddl := func(sql string) {
+		t.Helper()
+		if err := testutil.ExecDDL(context.Background(), testPool, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drop := func() {
+		ddl("DROP TRIGGER IF EXISTS " + name + " ON agent_task_queue")
+		ddl("DROP FUNCTION IF EXISTS " + name + "()")
+	}
+	t.Cleanup(drop)
+	ddl("CREATE FUNCTION " + name + "() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'injected mark failure'; END $f$")
+	ddl(fmt.Sprintf(`CREATE TRIGGER %s BEFORE UPDATE ON agent_task_queue FOR EACH ROW
+		WHEN (NEW.id='%s'::uuid AND NEW.context ? '%s' AND NOT COALESCE(OLD.context ? '%s',false)) EXECUTE FUNCTION %s()`,
+		name, f.review, key, key, name))
+	return drop
+}
+
+// The kept evidence is of the old base, as after a late write. On the new base
+// the bound runtime's lab is an author, so this runtime may not review.
+func TestReviewRuntimeFailedAdmissionMarkDoesNotStartWrongReviewer(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 1, 0)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET trigger_evidence_kind='rerun' WHERE id=$1", f.review)
+	var both []any
+	f.gh.set(func(g *fakeReviewGitHub) { both, g.commits = g.commits, g.commits[:1] })
+	if task := f.route(t); task.RuntimeID != parseUUID(f.claude) || readReviewRuntimeState(task).Selected || task.TriggerCommentID.Valid {
+		t.Fatalf("the review is not on its bound runtime without a mark: %s", task.Context)
+	}
+	f.gh.set(func(g *fakeReviewGitHub) { g.base, g.commits = reviewBaseC, both })
+	restore := f.failReviewMark(t, "review_ci_admitted")
+	if claimed, _, _, _ := claimAgentInstructionsForTest(t, f.claude); claimed == f.review {
+		t.Fatal("claimed without the admission mark")
+	}
+	if task := f.task(t); task.Status != "queued" || !task.NotBefore.Time.After(time.Now()) || !strings.Contains(string(task.Context), "load review admission: ") {
+		t.Fatalf("failed mark: status=%s not_before=%v context=%s", task.Status, task.NotBefore.Time, task.Context)
+	}
+	restore()
+	dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=NULL WHERE id=$1", f.review)
+	if claimed, _, _, raw := claimAgentInstructionsForTest(t, f.claude); claimed != f.review {
+		t.Fatalf("not claimed after the mark works again: %s", raw)
+	}
+	t.Cleanup(func() { waitPrepared(t) })
+	start := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+f.review+"/start", nil), "taskId", f.review)
+	testutil.Call(t, testHandler.StartTask, start).Want(http.StatusConflict)
+	if task := f.task(t); task.StartedAt.Valid || task.Status != "queued" {
+		t.Fatalf("the wrong reviewer started: status=%s", task.Status)
+	}
+}
+
 func TestReviewRuntimeNoticesThreeFailures(t *testing.T) {
 	f := newReviewQueueFixture(t, 1, 0, 0)
 	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
@@ -343,9 +417,13 @@ func TestReviewRuntimeNoticesThreeFailures(t *testing.T) {
 		f.wantFailureNotices(t, when, notices, "502")
 	}
 	f.gh.set(func(g *fakeReviewGitHub) { g.failFiles = true })
-	for i, notices := range []int{0, 0, 1, 1} {
-		fail("failure "+string(rune('1'+i)), notices)
+	restore := f.failReviewMark(t, "review_claim_notified")
+	for i := range 3 {
+		fail("failure "+string(rune('1'+i)), 0) // the third notice has no mark
 	}
+	restore()
+	fail("after the mark works again", 1)
+	fail("next failure", 1)
 	dbfx.Exec(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
 	fail("after the notice was deleted", 0)
 	f.gh.set(func(g *fakeReviewGitHub) { g.failFiles = false })
