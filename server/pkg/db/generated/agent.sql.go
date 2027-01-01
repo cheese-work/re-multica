@@ -8187,7 +8187,7 @@ SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
        CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
             THEN jsonb_build_object('comment', atq.result->'comment')
        END::jsonb AS result,
-       atq.error, atq.created_at, atq.context, atq.runtime_id, capacity_spill_from_runtime_id, atq.work_dir,
+       atq.error, atq.created_at, atq.context, atq.not_before, atq.runtime_id, capacity_spill_from_runtime_id, atq.work_dir,
        atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
        atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
        atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
@@ -8228,6 +8228,7 @@ type ListIssueTimelineTasksRow struct {
 	Error                      pgtype.Text        `json:"error"`
 	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
 	Context                    []byte             `json:"context"`
+	NotBefore                  pgtype.Timestamptz `json:"not_before"`
 	RuntimeID                  pgtype.UUID        `json:"runtime_id"`
 	CapacitySpillFromRuntimeID pgtype.UUID        `json:"capacity_spill_from_runtime_id"`
 	WorkDir                    pgtype.Text        `json:"work_dir"`
@@ -8300,6 +8301,7 @@ func (q *Queries) ListIssueTimelineTasks(ctx context.Context, arg ListIssueTimel
 			&i.Error,
 			&i.CreatedAt,
 			&i.Context,
+			&i.NotBefore,
 			&i.RuntimeID,
 			&i.CapacitySpillFromRuntimeID,
 			&i.WorkDir,
