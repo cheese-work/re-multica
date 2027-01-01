@@ -66,3 +66,82 @@ SELECT a.id, sqlc.arg(incident)::text FROM autopilot a WHERE a.id = sqlc.arg(aut
 ON CONFLICT (autopilot_id) DO UPDATE SET incident = EXCLUDED.incident
 WHERE scheduled_autopilot_alert.incident <> EXCLUDED.incident
 RETURNING autopilot_id;
+
+-- name: ListIncompleteIssueWaits :many
+-- One row per idle issue, even when multiple rules lack the same field.
+-- For a status change, select a single issue regardless of age.
+-- Queued work and unscheduled backlog are outside the wait audit.
+WITH candidates AS (
+    SELECT i.*, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
+           (COALESCE(i.assignee_type = 'member', false) OR i.status = 'cheese_decision') AS human_wait
+    FROM issue i
+    LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+    WHERE i.workspace_id = @workspace_id
+      AND i.status NOT IN ('backlog','todo','done','cancelled')
+      AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
+      AND ((sqlc.narg('issue_id')::uuid IS NOT NULL AND i.id = sqlc.narg('issue_id'))
+           OR (sqlc.narg('issue_id')::uuid IS NULL
+               AND greatest(i.updated_at, i.last_activity_at) < sqlc.narg('idle_before')::timestamptz))
+      AND (sqlc.narg('hidden')::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY(sqlc.narg('hidden'))))
+      AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+          AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+), fields AS (
+    SELECT i.id, i.revision,
+        CASE WHEN i.human_wait THEN
+            COALESCE(card.has_event, false)
+        ELSE
+            COALESCE(w.has_event, false)
+            OR issue_has_open_blockers(i.workspace_id, i.id)
+            OR (EXISTS (SELECT 1 FROM issue_wakeup rule
+                WHERE rule.workspace_id = i.workspace_id AND rule.issue_id = i.id
+                  AND rule.enabled AND rule.system_rule = 'child_done')
+              AND EXISTS (SELECT 1 FROM issue child
+                WHERE child.workspace_id = i.workspace_id AND child.parent_issue_id = i.id
+                  AND child.status NOT IN ('done','cancelled')
+                  AND NOT EXISTS (SELECT 1 FROM issue_status cs
+                      WHERE cs.workspace_id = child.workspace_id AND cs.key = child.status
+                        AND cs.category IN ('done','closed'))))
+        END AS has_event,
+        CASE WHEN i.human_wait THEN
+            COALESCE(card.has_recipient, false)
+            OR EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = i.workspace_id
+                AND m.user_id = i.member_assignee_id)
+        ELSE
+            COALESCE(w.has_event, false)
+            OR EXISTS (SELECT 1 FROM agent a WHERE a.workspace_id = i.workspace_id
+                AND a.id = i.assignee_id AND i.assignee_type = 'agent')
+        END AS has_owner,
+        i.due_date IS NOT NULL OR (
+            NOT i.human_wait
+            AND COALESCE(w.has_deadline, false)
+        ) AS has_deadline
+    FROM candidates i
+    LEFT JOIN LATERAL (
+        SELECT bool_or(true) AS has_event, bool_or(m.user_id IS NOT NULL) AS has_recipient
+        FROM comment c
+        LEFT JOIN inbox_item n ON n.workspace_id = c.workspace_id AND n.issue_id = c.issue_id
+          AND n.type = 'agent_question' AND n.recipient_type = 'member'
+          AND n.details->>'comment_id' = c.id::text
+        LEFT JOIN member m ON m.workspace_id = c.workspace_id AND m.user_id = n.recipient_id
+        WHERE i.human_wait
+          AND c.workspace_id = i.workspace_id AND c.issue_id = i.id
+          AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL
+    ) card ON true
+    LEFT JOIN LATERAL (
+        SELECT bool_or(true) AS has_event,
+               bool_or(w.expires_at IS NOT NULL OR w.kind = 'at') AS has_deadline
+        FROM issue_wakeup w
+        JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
+        WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+          AND w.system_rule IS NULL AND w.mode = 'once'
+          AND (w.kind = 'at' AND w.next_fire_at IS NOT NULL
+               OR w.condition->>'type' IS NOT NULL
+                   AND (w.condition->>'type', COALESCE(w.condition->>'event', ''))
+                       <> ('pull_request', 'conflicts'))
+    ) w ON true
+)
+SELECT id, revision, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
+       NOT has_deadline AS missing_deadline
+FROM fields
+WHERE NOT (has_event AND has_owner AND has_deadline)
+ORDER BY id;
