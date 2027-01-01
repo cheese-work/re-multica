@@ -271,6 +271,9 @@
       "move": "移到 {{name}}",
       "move_effect": "移动运行后，目标机器将成为该智能体的备用机器，此次运行会在那里继续。",
       "backup_settings": "备用机器设置",
+      "group_backup_or_settled": "已有备用机器、正在转移或已结束",
+      "group_other_staying": "留在此机器上的其他运行",
+      "run_count_other": "{{count}} 个运行",
       "affected_other": "{{count}} 个运行受影响",
       "move_failed": "无法移动运行。请重试。"
     },

@@ -271,6 +271,9 @@
       "move": "移到 {{name}}",
       "move_effect": "移動執行後，目標機器將成為該代理程式的備用機器，這次執行會在那裡繼續。",
       "backup_settings": "備用機器設定",
+      "group_backup_or_settled": "已有備用機器、正在轉移或已結束",
+      "group_other_staying": "留在此機器上的其他執行",
+      "run_count_other": "{{count}} 次執行",
       "affected_other": "{{count}} 次執行受影響",
       "move_failed": "無法移動執行。請再試一次。"
     },

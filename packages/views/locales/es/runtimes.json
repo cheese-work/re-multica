@@ -270,6 +270,10 @@
       "move": "Pasarla a {{name}}",
       "move_effect": "Al mover una ejecución, su destino se convierte en el respaldo del agente y la ejecución continúa allí.",
       "backup_settings": "Configuración de respaldo",
+      "group_backup_or_settled": "Con respaldo o con resultado",
+      "group_other_staying": "Otras ejecuciones que se quedan aquí",
+      "run_count_one": "{{count}} ejecución",
+      "run_count_other": "{{count}} ejecuciones",
       "affected_one": "{{count}} ejecución afectada",
       "affected_other": "{{count}} ejecuciones afectadas",
       "move_failed": "No se pudo mover la ejecución. Inténtalo de nuevo."

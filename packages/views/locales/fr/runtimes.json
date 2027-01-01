@@ -272,6 +272,10 @@
       "move": "Déplacer vers {{name}}",
       "move_effect": "Déplacer une exécution définit sa destination comme machine de secours de l’agent et poursuit l’exécution sur cette machine.",
       "backup_settings": "Paramètres de secours",
+      "group_backup_or_settled": "Avec une machine de secours ou une issue connue",
+      "group_other_staying": "Autres exécutions qui restent ici",
+      "run_count_one": "{{count}} exécution",
+      "run_count_other": "{{count}} exécutions",
       "affected_one": "{{count}} exécution concernée",
       "affected_other": "{{count}} exécutions concernées",
       "move_failed": "Impossible de déplacer l'exécution. Réessayez."

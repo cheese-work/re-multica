@@ -159,6 +159,35 @@ describe("MachinePauseSection", () => {
     ]);
   });
 
+  it("labels missing-backup and settled runs as separate lists", async () => {
+    getMachineRuns.mockResolvedValue([
+      stuck,
+      run({ task_id: "t-2", state: "moved", stays_reason: "no_backup" }),
+    ]);
+    renderSection([runtime("rt-1", paused)]);
+    const missing = await screen.findByRole("list", { name: drain.stays_no_backup });
+    const settled = screen.getByRole("list", { name: "With a backup or settled" });
+    expect(screen.getAllByRole("list")).toHaveLength(2);
+    expect(within(missing).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(missing).getByText(drain.finishing)).toBeInTheDocument();
+    expect(within(settled).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(settled).getByText("Moved to maple-01")).toBeInTheDocument();
+    expect(screen.getByText("1 run")).toBeInTheDocument();
+  });
+
+  it("keeps one-off stay reasons in their rows and names shared reasons once", async () => {
+    getMachineRuns.mockResolvedValue([
+      run({ task_id: "t-1", stays_reason: "project_folder" }),
+      run({ task_id: "t-2", stays_reason: "no_access" }),
+      run({ task_id: "t-3", stays_reason: "no_access" }),
+    ]);
+    renderSection([runtime("rt-1", paused)]);
+    const other = await screen.findByRole("list", { name: "Other runs staying here" });
+    expect(within(within(other).getByRole("listitem")).getByText(drain.stays_project_folder)).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: drain.stays_no_access })).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getAllByText(drain.stays_no_access)).toHaveLength(1);
+  });
+
   it("groups missing backups and retains distinct Move actions through Move and Drain", async () => {
     const second = { ...stuck, task_id: "t-2", agent_id: "a-2", issue_number: 119, issue_title: "Check the preview" };
     const third = { ...second, task_id: "t-3", issue_number: 120, issue_title: "Check the logs" };

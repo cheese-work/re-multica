@@ -271,6 +271,9 @@
       "move": "{{name}} に移す",
       "move_effect": "実行を移動すると、移動先がエージェントの予備マシンになり、その実行はそこで続きます。",
       "backup_settings": "予備マシンの設定",
+      "group_backup_or_settled": "予備マシンあり、または移動中・完了",
+      "group_other_staying": "このマシンに残るその他の実行",
+      "run_count_other": "{{count}} 件",
       "affected_other": "対象の実行：{{count}} 件",
       "move_failed": "実行を移せませんでした。もう一度お試しください。"
     },

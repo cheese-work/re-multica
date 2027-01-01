@@ -119,35 +119,53 @@ export function MachineRuns({
     if (group) group.push(run);
     else byReason.set(reason, [run]);
   }
-  const otherRuns = byReason.get("");
-  byReason.delete("");
-  if (otherRuns) byReason.set("", otherRuns);
+  const oneOff: MachineRun[] = [];
+  const shared: [string, MachineRun[]][] = [];
+  for (const [reason, group] of byReason) {
+    if (!reason || reason === "no_backup") continue;
+    if (group.length === 1) oneOff.push(...group);
+    else shared.push([reason, group]);
+  }
+  const groups: [string | null, MachineRun[]][] = [
+    ["no_backup", byReason.get("no_backup") ?? []],
+    [null, oneOff],
+    ...shared,
+    ["", byReason.get("") ?? []],
+  ];
 
   return (
     <ObjectSectionCard className="@container">
       <div aria-label={t(($) => daemon ? $.sandbox.daemon_runs : $.machine.drain.runs_label)} role="region" className="divide-y">
-        {[...byReason].map(([reason, group]) => {
+        {groups.map(([reason, group]) => {
           if (!group.length) return null;
           const noBackup = reason === "no_backup";
-          const headingId = `${groupId}-${reason}`;
+          const groupKey = reason == null ? "other" : `reason-${reason}`;
+          const headingId = `${groupId}-${groupKey}`;
+          const title = reason
+            ? reasonOf(reason)
+            : reason == null
+              ? t(($) => $.machine.drain.group_other_staying)
+              : t(($) => $.machine.drain.group_backup_or_settled);
+          const count = reason
+            ? t(($) => $.machine.drain.affected, { count: group.length })
+            : t(($) => $.machine.drain.run_count, { count: group.length });
           const effectId = `${headingId}-move`;
           const settingsShown = new Set<string>();
           return (
-            <div key={reason} className="group">
-              {reason && (
-                <div className="bg-muted px-3 py-2 text-caption">
-                  <h3 id={headingId} className="font-medium">{reasonOf(reason)}</h3>
-                  <p className="text-muted-foreground">{t(($) => $.machine.drain.affected, { count: group.length })}</p>
-                  {noBackup && (
-                    <p id={effectId} className="hidden text-muted-foreground group-has-[[data-move-run]]:block">
-                      {t(($) => $.machine.drain.move_effect)}
-                    </p>
-                  )}
-                </div>
-              )}
-              <ul aria-labelledby={reason ? headingId : undefined} className="divide-y">
+            <div key={groupKey} className="group">
+              <div className="bg-muted px-3 py-2 text-caption">
+                <h3 id={headingId} className="font-medium">{title}</h3>
+                <p className="text-muted-foreground">{count}</p>
+                {noBackup && (
+                  <p id={effectId} className="hidden text-muted-foreground group-has-[[data-move-run]]:block">
+                    {t(($) => $.machine.drain.move_effect)}
+                  </p>
+                )}
+              </div>
+              <ul aria-labelledby={headingId} className="divide-y">
                 {group.map((run) => {
                   const [status, detail] = statusOf(run);
+                  const rowDetail = reason == null ? reasonOf(run.stays_reason) : detail;
                   const agent = agents.find(({ id }) => id === run.agent_id);
                   const showSettings = noBackup && !!agent && !settingsShown.has(run.agent_id);
                   if (showSettings) settingsShown.add(run.agent_id);
@@ -157,7 +175,7 @@ export function MachineRuns({
                       <RunName id={identityId} run={run} agentName={agent?.name} />
                       <div className="min-w-0">
                         <p>{status}</p>
-                        {detail && <p className="text-muted-foreground">{detail}</p>}
+                        {rowDetail && <p className="text-muted-foreground">{rowDetail}</p>}
                       </div>
                       {noBackup && agent && (
                         <div className="flex flex-wrap items-center gap-x-3">

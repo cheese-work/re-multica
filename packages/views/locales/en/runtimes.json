@@ -272,6 +272,10 @@
       "move": "Move it to {{name}}",
       "move_effect": "Moving a run makes its destination the agent’s backup and continues that run there.",
       "backup_settings": "Backup settings",
+      "group_backup_or_settled": "With a backup or settled",
+      "group_other_staying": "Other runs staying here",
+      "run_count_one": "{{count}} run",
+      "run_count_other": "{{count}} runs",
       "affected_one": "{{count}} run affected",
       "affected_other": "{{count}} runs affected",
       "move_failed": "Could not move the run. Try again."
