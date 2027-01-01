@@ -1,31 +1,66 @@
 {
   "model_connections": {
     "key_saved": "已儲存金鑰。",
-    "key_replacement": "更換金鑰後，執行中的任務將無法存取模型。",
+    "key_replacement": "更換金鑰會使 {{count}} 個進行中的執行失去存取權限。請測試新金鑰以恢復後續執行的存取。",
     "save_before_test": "請儲存變更後再測試。",
     "saved": "連線已儲存。",
-    "runtime_changed_off": "執行環境已儲存。Multica 已停用，請重新啟用連線。",
-    "disable_impact": "執行中的任務將無法存取 Multica 模型連線。",
+    "disable_impact": "{{count}} 個進行中的執行將失去模型存取權限。新啟動的 Claude 執行將使用所在機器的帳號。",
     "keep_enabled": "維持啟用",
     "confirm_disable": "確認停用",
     "title": "模型連線",
     "loading": "正在載入模型連線...",
     "load_failed": "無法載入模型連線設定。",
-    "enabled": "Multica 是所選 Claude 執行環境的預設來源。",
-    "disabled": "Claude 使用執行環境中的憑證。",
-    "unavailable": "此伺服器不支援模型連線。",
-    "runtime": "Claude 執行環境",
-    "choose_runtime": "選擇已註冊的執行環境",
+    "enabled": "{{machine}} 上新啟動的 Claude 執行使用此連線。其他機器使用各自的帳號。",
+    "disabled": "新啟動的 Claude 執行使用所在機器的帳號。",
+    "unavailable": "缺少閘道設定或加密金鑰。請聯絡伺服器管理員完成設定。",
+    "runtime": "機器",
+    "choose_runtime": "選擇機器",
     "key": "Sub2API 金鑰",
-    "save": "儲存",
-    "enable": "設為預設",
-    "test": "測試",
-    "disable": "停用",
-    "save_failed": "無法儲存。請檢查金鑰和執行環境的註冊狀態。",
+    "save": "儲存金鑰",
+    "enable": "開啟連線",
+    "test": "測試模型",
+    "disable": "關閉連線",
+    "save_failed": "無法儲存連線。請檢查金鑰並重試。",
     "testing": "正在測試已儲存的金鑰...",
-    "test_failed": "無法存取已設定的 Claude 模型。",
-    "test_passed": "此連線可以存取已設定的 Claude 模型。",
-    "run_source": "模型來源：Multica"
+    "test_failed": "無法測試金鑰。請重新整理設定並重試。",
+    "run_source": "模型來源：Multica",
+    "on": "工作區連線已開啟",
+    "off": "工作區連線已關閉",
+    "models_budget": "Sonnet 5.6 和 Opus 5.6 · 每次執行的固定上限為 {{amount}}",
+    "selected_machine": "所選機器",
+    "on_since": "於 {{time}} 開啟",
+    "machine_offline": "所選機器已離線。讓它重新上線後即可在該機器上執行 Claude。",
+    "checks_needed": "使用此連線前，請用已儲存的金鑰測試兩個模型。",
+    "online": "線上",
+    "offline": "離線",
+    "machine_unavailable": "需要為此連線設定機器",
+    "no_machine": "沒有可用的機器。請聯絡伺服器管理員設定一台機器。",
+    "key_receipt": "{{name}} 於 {{time}} 儲存了金鑰。",
+    "unknown_author": "未知使用者",
+    "check_models": "連線檢查",
+    "test_cost": "每次檢查會向每個模型傳送一次小型請求，可能消耗 Sub2API 配額。",
+    "changed": "設定可能已變更。請檢查目前的機器和測試結果後重試。",
+    "discard": "捨棄變更",
+    "setup": "設定連線",
+    "source": "模型來源",
+    "workspace_connection": "工作區連線",
+    "machine_account": "機器帳號",
+    "results": {
+      "attention": "需要處理",
+      "untested": "未測試",
+      "passed": "已通過",
+      "server_unconfigured": "請聯絡伺服器管理員完成設定。",
+      "key_missing": "儲存金鑰後可測試此模型。",
+      "key_unreadable": "伺服器無法讀取此金鑰。請更換金鑰後重試。",
+      "key_rejected": "閘道拒絕了此金鑰。請更換金鑰後重試。",
+      "model_unavailable": "請使用可存取此模型的金鑰。",
+      "quota_exhausted": "金鑰的配額已用完。請增加配額或更換金鑰。",
+      "rate_limited": "閘道正在限制請求。請稍後重試。",
+      "gateway_unreachable": "閘道未傳回有效結果。請檢查閘道後重試。"
+    },
+    "run_limit": "下一次模型請求超過了每次執行的固定上限。已使用 {{spent}}，剩餘 {{remaining}}，需要 {{required}}。請縮小任務範圍後啟動新的執行。重試共用此上限。",
+    "run_connection_failed": "此次執行無法使用工作區連線。",
+    "run_contact_admin": "請聯絡工作區管理員檢查連線。"
   },
   "issue_statuses": {
     "title": "任務狀態",
@@ -1034,10 +1069,11 @@
         "blocker": {
           "sole_owner": "你是工作區 {{workspace}} 唯一的所有者，且其中還有其他成員。請先把其他成員設為所有者，或刪除這個工作區。",
           "billing_payer": "你是工作區 {{workspace}} 訂閱的付款人，且訂閱仍會自動續訂。請先取消訂閱。",
-          "billing_payer_unavailable": "你還在為一個已無法開啟的工作區付費。請把它的工作區 ID 寄到 support@multica.ai，由客服協助取消訂閱。",
+          "workspace_owner": "你的工作區擁有者",
+          "billing_payer_unavailable": "你還在為一個已無法開啟的工作區付費。請聯絡{{contact}}並提供工作區 ID，以取消訂閱。",
           "workspace_id": "工作區 ID",
           "subscription_active": "工作區 {{workspace}} 會隨帳號一起刪除，但它的訂閱仍會續訂。請先取消訂閱。",
-          "billing_check_failed": "沒能確認你的工作區訂閱是否還會自動續訂，而有會續訂的訂閱時帳號不能刪除。如果有，請先到該工作區的\"設定 → 帳單與套餐\"取消（已安排取消的不用管），再點\"重新檢查\"；如果一直檢查失敗，請寄信到 support@multica.ai。",
+          "billing_check_failed": "沒能確認你的工作區訂閱是否還會自動續訂，而有會續訂的訂閱時帳號不能刪除。如果有，請先到該工作區的\"設定 → 帳單與套餐\"取消（已安排取消的不用管），再點\"重新檢查\"；如果一直檢查失敗，請聯絡{{contact}}。",
           "check_again": "重新檢查",
           "unknown": "有其他原因阻止刪除帳號，請稍後再試。",
           "open_members": "成員",
@@ -1202,6 +1238,22 @@
       "toast_not_configured": "目前部署未設定 GitHub 整合",
       "toast_save_failed": "儲存 Git 身分失敗"
     },
+    "linked_chats": {
+      "title": "已綁定的聊天帳號",
+      "description": "這些帳號傳給機器人的訊息會以你的身分執行。",
+      "empty": "尚未綁定聊天帳號。",
+      "load_failed": "無法載入已綁定的聊天帳號。",
+      "retry": "重試",
+      "linked_at": "{{date}} 綁定",
+      "unlink": "解除綁定",
+      "unlink_aria": "解除綁定 {{name}}",
+      "dialog_title": "解除綁定這個聊天帳號？",
+      "dialog_description": "{{account}} 傳送的訊息將不再以你的身分在 {{workspace}} 中執行。",
+      "dialog_slack": "對該工作區的所有 Slack 機器人生效。",
+      "cancel": "取消",
+      "toast_unlinked": "已解除綁定聊天帳號",
+      "toast_failed": "無法解除綁定聊天帳號"
+    },
     "email_label": "電子郵件"
   },
   "notifications": {
@@ -1324,7 +1376,7 @@
   "tokens": {
     "title": "API Token",
     "description": "個人訪問 token 讓 CLI 和外部整合可以代表你的帳號進行身份驗證。可透過 multica login --token 使用，或在呼叫 API 時作為 Bearer token 傳送。",
-    "security_note": "Token 擁有你帳號的完整訪問權限，請像密碼一樣妥善保管。",
+    "security_note": "請像保管密碼一樣妥善保管 API Token。",
     "empty": "暫無 API token。",
     "load_failed": "無法載入 API token，請重新整理頁面重試。",
     "name_placeholder": "Token 名稱（例如：我的 CLI）",
@@ -1364,7 +1416,25 @@
       "done": "完成"
     },
     "purpose": "用於 CLI 和 API 身份驗證。",
-    "usage_help": "使用方法"
+    "usage_help": "使用方法",
+    "workspace_limit": {
+      "count_other": "{{count}} 個 API Token 未限制工作區",
+      "unlimited": "未限制工作區",
+      "single_workspace": "已限制到一個工作區",
+      "limit": "限制",
+      "limit_named": "限制 {{name}}",
+      "limit_all": "全部限制",
+      "undo": "撤銷限制",
+      "undo_named": "撤銷 {{name}} 的限制",
+      "undo_all": "撤銷所有限制",
+      "limit_title": "限制 API Token 的存取範圍？",
+      "undo_title": "撤銷工作區限制？",
+      "confirm_limit_other": "{{count}} 個 API Token 將只能在「{{workspace}}」中使用。",
+      "confirm_undo_other": "限制在「{{workspace}}」的 {{count}} 個 API Token 將恢復對你所有工作區的存取。",
+      "limited": "已限制 API Token 的存取範圍",
+      "undone": "已撤銷工作區限制",
+      "failed": "無法更新 API Token 的存取範圍"
+    }
   },
   "workspace": {
     "section_general": "工作區資訊",
@@ -1464,7 +1534,8 @@
       "incomplete_callback": "GitHub 傳回的連線資訊不完整。請從設定 → 程式碼重新連線。",
       "bad_workspace": "找不到此次連線的工作區。請開啟目標工作區，從設定 → 程式碼重試。",
       "verification_failed": "無法驗證你對 GitHub 安裝的管理權限。請重新連線；若仍失敗，請聯絡 Multica 維運人員檢查 GitHub App 設定。",
-      "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。"
+      "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。",
+      "admin_required": "只有工作區所有者或管理員可以連線 GitHub。請讓他們從設定 → 程式碼發起連線。"
     },
     "feature_co_author_bot_description": "託管 Bot 模式下，此開關僅套用於非託管儲存庫（未連接 GitHub App 或自託管 Git）；已連接 GitHub 儲存庫獨立使用成員在設定 → 個人資料中設定的觸發者身分。",
     "permissions_update_needed": "待更新權限",
@@ -1481,7 +1552,12 @@
       "statuses": "Commit statuses 唯讀"
     },
     "connect_existing": "綁定已有安裝",
-    "install_new": "安裝到其他帳號或組織"
+    "install_new": "安裝到其他帳號或組織",
+    "connect_confirm_title": "把 GitHub 帳號 {{login}} 連線到 {{workspace}}？",
+    "connect_choose_title": "選擇要連線到 {{workspace}} 的 GitHub 帳號",
+    "connect_confirm_description": "連線後，此工作區的 AI 代理可以使用該 GitHub App 安裝有權存取的倉庫。",
+    "connect_confirm_action": "連線",
+    "connect_confirming": "連線中..."
   },
   "vcs": {
     "section_title": "自託管 Git",
@@ -1719,6 +1795,15 @@
     "description_placeholder": "描述（例如：Go 後端 + Next.js 前端）",
     "add": "新增倉庫",
     "connect_github": "連線 GitHub",
+    "choose_from_vcs": "從 {{host}} 選擇",
+    "vcs_picker_title": "從 {{host}} 選擇儲存庫",
+    "vcs_picker_description": "新增後，工作區成員都能看到這些儲存庫。執行環境仍使用自己的 Git 憑證。",
+    "vcs_load_failed": "無法載入儲存庫。請檢查連線是否有讀取權限。",
+    "vcs_access_denied": "存取遭拒。請檢查連線權杖是否同時具備 read:user 和 read:repository 權限。",
+    "vcs_url_mismatch": "已略過 {{count}} 個儲存庫，複製網址的主機、通訊協定或連接埠與執行個體網址不符。請檢查執行個體網址，或透過網址新增這些儲存庫。",
+    "vcs_url_mismatch_other": "已略過 {{count}} 個儲存庫，複製網址的主機、通訊協定或連接埠與執行個體網址不符。請檢查執行個體網址，或透過網址新增這些儲存庫。",
+    "vcs_empty": "此連線沒有可用的儲存庫。",
+    "retry": "重試",
     "choose_from_github": "從 GitHub 選擇",
     "github_browse_not_configured": "瀏覽倉庫需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
     "github_connect_failed": "無法連線 GitHub，請重試。",
@@ -1925,6 +2010,8 @@
       "load_failed": "无法读取存储信息",
       "error_daemon_unavailable": "本地守護程序未執行，啟動後可查看儲存空間占用。",
       "error_reveal_failed": "無法開啟此資料夾。",
+      "error_scan_timeout": "儲存空間掃描逾時，請稍後重試。",
+      "scanning_progress": "正在計算儲存空間占用 ({{scanned}}/{{total}})...",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
@@ -1986,22 +2073,29 @@
     "change_role": "更改角色",
     "remove_action": "從工作區移除",
     "cannot_demote_last_owner_title": "請先把另一位成員升級為所有者——工作區必須至少保留一位所有者。",
+    "role_facts": {
+      "open_any": "可查看任何智慧體的密鑰",
+      "open_own": "只能查看自己擁有的智慧體的密鑰",
+      "open_none": "無法查看智慧體的密鑰",
+      "edit_any": "可管理任何智慧體的資料與生命週期",
+      "edit_restricted": "無法編輯他人的智慧體",
+      "manage_members": "可管理成員",
+      "no_manage_members": "無法管理成員",
+      "delete_any": "可刪除任何專案",
+      "delete_restricted": "無法刪除他人建立的專案"
+    },
     "roles": {
       "owner": {
-        "label": "所有者",
-        "description": "完全訪問權限，可管理所有設定"
+        "label": "所有者"
       },
       "admin": {
-        "label": "管理員",
-        "description": "管理成員與設定"
+        "label": "管理員"
       },
       "member": {
-        "label": "成員",
-        "description": "建立並處理任務"
+        "label": "成員"
       },
       "guest": {
-        "label": "訪客",
-        "description": "只能查看和評論分享給他的專案，不能執行智慧體。"
+        "label": "訪客"
       }
     },
     "share_links_create_title": "建立通用連結",
@@ -2019,11 +2113,10 @@
     "expiry_24h": "24 小時",
     "expiry_7d": "7 天",
     "expiry_30d": "30 天",
-    "expiry_never": "永久有效",
     "members_label": "成員",
     "pending_label": "待接受邀請",
     "share_links_label": "通用連結",
-    "share_links_description": "拿到連結的人都可以以所選角色加入，直到連結過期或被撤銷。",
+    "share_links_description": "拿到連結的人都可以以所選角色加入，直到連結過期、加入滿 {{max}} 人或被撤銷。",
     "search_placeholder": "搜尋姓名或信箱",
     "no_results": "沒有匹配的成員。",
     "no_invitations": "沒有待接受的邀請。",
@@ -2140,7 +2233,7 @@
       "bot_label_named": "託管 Bot 身分（{{bot}}）",
       "bot_fallback_name": "GitHub App Bot",
       "bot_badge": "推薦",
-      "bot_description": "已連接儲存庫的日常程式碼、PR 與 CI 統一由 {{bot}} 執行並自動寫入 Co-authored-by；本人本機上的建倉、儲存庫設定與外部儲存庫操作自動回退本機 gh。",
+      "bot_description": "已連接儲存庫的程式碼、PR 與 CI 操作均由 {{bot}} 執行，並自動寫入 Co-authored-by。託管 Bot 會封鎖管理操作及對 GitHub App 授權範圍外儲存庫的存取。請使用連接器或聯絡有權限的人員。",
       "host_label": "沿用執行節點本機身分",
       "host_badge": "相容模式",
       "host_description": "維持既有行為，使用執行任務的本機 Git 設定與憑證。適合尚未調整儲存庫 CLA 或審查規則的團隊平滑過渡。",
@@ -2231,6 +2324,10 @@
     "activity": "呼叫紀錄",
     "disconnect": "中斷連線",
     "toast_connected": "帳號已連線",
+    "connector_key_rejected": "服務拒絕了金鑰。",
+    "connector_read_failed": "應用程式無法完成讀取。請重新連線。",
+    "connector_last_read": "上次成功讀取：",
+    "connector_no_read": "無紀錄",
     "toast_connect_failed": "連線未完成，請重試。",
     "toast_disconnected": "已中斷連線",
     "toast_failed": "操作失敗，請重試。",
@@ -2886,6 +2983,29 @@
       "skill_labels": "技能標籤",
       "properties": "自訂屬性"
     }
+  },
+  "workspace_stop": {
+    "title": "停止新的執行和連接器讀取",
+    "off": "停止開關已關閉",
+    "on": "停止開關已開啟",
+    "blocked": "新的執行和連接器讀取已被阻止。已送到執行環境的執行可以繼續完成。",
+    "read_only": "只有工作區擁有者和管理員可以變更停止開關。",
+    "turn_on": "開啟停止開關",
+    "turn_off": "關閉停止開關",
+    "confirm_on": "{{workspace}} 中新的執行和連接器讀取將被阻止。已送到執行環境的執行可以繼續完成。",
+    "confirm_off": "{{workspace}} 將重新允許新的執行和連接器讀取。工作區的其他控制仍然有效。",
+    "passkey": "使用通行密鑰確認",
+    "verifying": "正在等待通行密鑰確認...",
+    "loading": "正在檢查停止開關狀態...",
+    "offline": "目前處於離線狀態。重新連線後即可重新整理停止開關狀態。",
+    "load_failed": "無法重新整理停止開關狀態。",
+    "save_failed": "無法確認變更。請重新整理停止開關狀態後再試一次。",
+    "passkey_required": "請先在帳號設定中新增通行密鑰，再變更停止開關。",
+    "passkey_unavailable": "請使用支援通行密鑰的瀏覽器變更停止開關。",
+    "retry": "重試",
+    "refresh": "重新整理狀態",
+    "ending": "仍在結束中的執行",
+    "empty": "你可檢視的執行中沒有仍在結束的執行。"
   },
   "dispatch_pause": {
     "title": "暫停智慧體執行",

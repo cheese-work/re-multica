@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -47,8 +48,26 @@ func (w *rpcResponseCapture) Write(b []byte) (int, error) {
 // with a synthetic in-process request carrying the WS connection's identity.
 // The connection is already authenticated and pinned to its daemon + runtime
 // set at connect, so the reused handler's per-runtime daemon/workspace checks
-// see the same scope as the HTTP path.
+// see the same scope as the HTTP path. The account behind it can be deleted or
+// suspended while the connection is open, so that is checked on every call, as
+// the auth middleware does on every HTTP request.
 func (h *Handler) DaemonRPCHandler(ctx context.Context, identity daemonws.ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
+	if err := auth.CheckAccountState(ctx, daemonConnectionPrincipal(identity)); err != nil {
+		if errors.Is(err, auth.ErrAccountDeleted) || errors.Is(err, auth.ErrAccountSuspended) {
+			return http.StatusForbidden, nil, err
+		}
+		slog.Error("daemon rpc: account state check failed", "method", method, "error", err)
+		return http.StatusServiceUnavailable, nil, errors.New("failed to verify account access")
+	}
+	if p := identity.Pilot; p != nil {
+		if _, err := h.Queries.LockPilotAccess(ctx, *p); err != nil {
+			return http.StatusForbidden, nil, errors.New("pilot access denied")
+		}
+		ctx = middleware.WithPilot(ctx, p)
+		if method != "tasks.claim" && method != "tasks.check" {
+			return http.StatusNotFound, nil, errors.New("unknown pilot RPC")
+		}
+	}
 	switch method {
 	case "tasks.claim":
 		return h.rpcClaimTasks(ctx, identity, body)
@@ -157,6 +176,9 @@ func (h *Handler) rpcCheckTasks(ctx context.Context, identity daemonws.ClientIde
 	resp := protocol.TaskCheckResponse{Tasks: make([]protocol.TaskCheckResult, 0, len(rows))}
 	workspaceAllowed := map[string]bool{}
 	for _, row := range rows {
+		if !h.pilotAllowsTask(ctx, row.ID) {
+			continue
+		}
 		workspaceID := uuidToString(row.WorkspaceID)
 		allowed, checked := workspaceAllowed[workspaceID]
 		if !checked {

@@ -27,8 +27,8 @@ import type {
   StorageCleanRequest,
   StorageCleanResponse,
   StorageCleanResult,
+  StorageFetchOptions,
   StorageFetchResult,
-  StorageReport,
   StorageRevealResult,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
@@ -72,6 +72,11 @@ import {
 } from "./daemon-auth-probe";
 import { daemonSpawnEnv } from "./daemon-spawn-env";
 import { focusEnvironmentAt, type FocusEnvironmentResult } from "./environment-focus";
+import {
+  classifyCliStorageError,
+  fetchStorageReportAt,
+  parseStorageReport,
+} from "./storage-client";
 
 const POLL_INTERVAL_MS = 5_000;
 const PREFS_PATH = join(homedir(), ".multica", "desktop_prefs.json");
@@ -364,13 +369,22 @@ async function focusEnvironment(key: unknown): Promise<FocusEnvironmentResult> {
     return payload ? { ...payload, port } : null;
   });
   if (!health || health.status !== "running") return { ok: false, reason: "unavailable" };
-  return focusEnvironmentAt(health.port, key);
+  return focusEnvironmentAt(health.port, key, fetch, await daemonControlHeaders(active.name, health.port));
 }
 
 let lastObservedWorkspacesRoot: string | null = null;
 
-async function resolveRunningDaemonPort(): Promise<number | null> {
-  const active = await ensureActiveProfile();
+async function daemonControlHeaders(profile: string, port: number): Promise<Record<string, string>> {
+  try {
+    const token = (await readFile(join(profileDir(profile), `daemon-control-${port}.token`), "utf8")).trim();
+    return { Authorization: `Bearer ${token}` };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    return {};
+  }
+}
+
+async function resolveRunningDaemonPort(active: ActiveProfile | null): Promise<number | null> {
   if (!active) return null;
   const health = await probeProfileHealth(active.name, async (port) => {
     const payload = await fetchHealthAtPort(port);
@@ -380,38 +394,21 @@ async function resolveRunningDaemonPort(): Promise<number | null> {
   return health.port;
 }
 
-async function fetchStorageReport(opts?: {
-  includeGit?: boolean;
-  refresh?: boolean;
-}): Promise<StorageFetchResult> {
-  const includeGit = opts?.includeGit !== false;
-  const refresh = opts?.refresh === true;
-
-  const port = await resolveRunningDaemonPort();
-  if (port !== null) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    try {
-      const qs = new URLSearchParams({
-        include_git: includeGit ? "true" : "false",
-        refresh: refresh ? "true" : "false",
-      });
-      const res = await fetch(`http://127.0.0.1:${port}/disk-usage?${qs.toString()}`, {
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
-      }
-      const report = (await res.json()) as StorageReport;
-      if (report.workspaces_root) {
-        lastObservedWorkspacesRoot = report.workspaces_root;
-      }
-      return { ok: true, report, source: "daemon" };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    } finally {
-      clearTimeout(timer);
+async function fetchStorageReport(opts?: StorageFetchOptions): Promise<StorageFetchResult> {
+  const profile = await ensureActiveProfile();
+  const port = await resolveRunningDaemonPort(profile);
+  if (profile && port !== null) {
+    const result = await fetchStorageReportAt(port, opts, async (url, init) =>
+      fetch(url, {
+        ...init,
+        headers: await daemonControlHeaders(profile.name, port),
+        redirect: "error",
+      }),
+    );
+    if (result.ok && result.report.workspaces_root) {
+      lastObservedWorkspacesRoot = result.report.workspaces_root;
     }
+    return result;
   }
 
   // Fallback when the daemon is stopped: run bundled CLI read-only disk-usage scan.
@@ -433,19 +430,27 @@ async function fetchStorageReport(opts?: {
         (err, out) => (err ? rej(err) : res(out)),
       );
     });
-    const report = JSON.parse(stdout) as StorageReport;
+    const report = parseStorageReport(JSON.parse(stdout), "CLI daemon disk-usage");
+    if (!report) {
+      return {
+        ok: false,
+        source: "cli",
+        error: "Invalid storage report response from CLI.",
+      };
+    }
     if (report.workspaces_root) {
       lastObservedWorkspacesRoot = report.workspaces_root;
     }
     return { ok: true, report, source: "cli" };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return classifyCliStorageError(err);
   }
 }
 
 async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanResult> {
-  const port = await resolveRunningDaemonPort();
-  if (port === null) {
+  const profile = await ensureActiveProfile();
+  const port = await resolveRunningDaemonPort(profile);
+  if (profile === null || port === null) {
     return {
       ok: false,
       code: "daemon_stopped",
@@ -457,7 +462,8 @@ async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanRe
   try {
     const res = await fetch(`http://127.0.0.1:${port}/storage/clean`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(await daemonControlHeaders(profile.name, port)) },
+      redirect: "error",
       body: JSON.stringify(req),
       signal: controller.signal,
     });
@@ -1890,7 +1896,7 @@ export function setupDaemonManager(
   );
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => focusEnvironment(key));
-  ipcMain.handle("daemon:get-storage", (_e, opts?: { includeGit?: boolean; refresh?: boolean }) =>
+  ipcMain.handle("daemon:get-storage", (_e, opts?: StorageFetchOptions) =>
     fetchStorageReport(opts),
   );
   ipcMain.handle("daemon:clean-storage", (_e, req: StorageCleanRequest) => runStorageClean(req));
@@ -2024,16 +2030,17 @@ export function setupDaemonManager(
     }
     hiddenQuitWindows = [];
   };
-  const show = (options: MessageBoxOptions) => {
+  const confirm = async (options: MessageBoxOptions) => {
     const window = getMainWindow();
-    return window && !window.isDestroyed() && window.isVisible()
-      ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+    const { response, checkboxChecked } = await (window && !window.isDestroyed() && window.isVisible()
+      ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+    return { confirmed: response !== options.cancelId, checkboxChecked };
   };
   const handleQuit = createDaemonQuitHandler({
     loadPrefs,
     activity: quitActivity,
     update: () => options.updater?.quitUpdate(),
-    confirm: (activity, stopping) => show(quitConfirmationOptions(currentLanguage(), activity, stopping)),
+    confirm: (activity, stopping) => confirm(quitConfirmationOptions(currentLanguage(), activity, stopping)),
     skipIdleConfirmation: async () => {
       try {
         await savePrefs({ ...await loadPrefs(), confirmQuitWhenIdle: false });
@@ -2094,7 +2101,7 @@ export function setupDaemonManager(
       const health = active ? await fetchProfileHealth(active) : null;
       const daemonStopped = Boolean(active && !daemonStatusAlive(health?.status)
         && await daemonProcessIsConfirmedAbsent(active.name));
-      return (await show(quitFailureOptions(currentLanguage(), daemonStopped))).response === 1;
+      return (await confirm(quitFailureOptions(currentLanguage(), daemonStopped))).confirmed;
     },
     quit: (install) => {
       stopLogTail();

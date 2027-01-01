@@ -137,6 +137,8 @@ vi.mock("@multica/core/paths", () => ({
   },
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
+    settings: () => "/acme/settings",
+    agentDetail: (id: string) => `/acme/agents/${id}`,
     issues: () => "/acme/issues",
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
@@ -242,6 +244,7 @@ const push = vi.fn();
 let searchParams = new URLSearchParams();
 
 vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children }: React.PropsWithChildren<{ href: string }>) => <a href={href}>{children}</a>,
   useNavigation: () => ({ searchParams, replace, push }),
   useOptionalNavigation: () => ({ searchParams, replace, push, getShareableUrl: (href: string) => href }),
   resolveClickIntent: () => "push",
@@ -494,6 +497,36 @@ describe("InboxPage", () => {
 
     expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-9");
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("offers account security settings from a private account notice", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=security");
+    listData.active = [item({
+      id: "security", issue_id: null, type: "account_security",
+      title: "Recovery code used", body: "Recovery codes remaining: 3.",
+    })];
+    render(<InboxPage />);
+    expect(screen.getByText("Recovery codes remaining: 3.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
+      "href", "/acme/settings?tab=profile&section=two-step-verification",
+    );
+  });
+
+  it("shows the wait and links to the agent from a queue stall notice", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=queue-stall");
+    const body = "Waiting runs: 2. Oldest queued since 2026-12-31T17:07:00Z.";
+    listData.active = [item({
+      id: "queue-stall", issue_id: null, type: "runtime_queue_notice",
+      title: "ReviewMan's queue is stalled", body,
+      details: { agent_id: "reviewman", runtime_stall: "queue/stalled" },
+    })];
+    render(<InboxPage />);
+    expect(screen.getByText(body)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/acme/agents/reviewman");
   });
 
   it("opens a notification the Work panel offered despite a type filter", () => {

@@ -213,13 +213,15 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 	// person's membership TODAY. Re-checking here means revoking someone's
 	// access takes effect on a token already in flight.
 	if memberUserID.Valid {
-		// Plugin bearer tokens skip the API auth middleware, so the
-		// ACCESS_ALLOWED_EMAILS gate it applies is repeated here.
-		if err := auth.CheckUserAccess(r.Context(), uuidToString(memberUserID), ""); err != nil {
+		// Plugin bearer tokens skip the API auth middleware, so the account
+		// state and ACCESS_ALLOWED_EMAILS gates it applies are repeated here.
+		if err := auth.CheckAccountAccess(r.Context(), uuidToString(memberUserID), ""); err != nil {
 			if errors.Is(err, auth.ErrAccessNotAllowed) {
 				publicapiv1.WriteProblem(w, r, http.StatusForbidden, auth.AccessNotAllowedCode, auth.AccessNotAllowedError)
+			} else if errors.Is(err, auth.ErrAccountSuspended) || errors.Is(err, auth.ErrAccountDeleted) {
+				publicapiv1.WriteProblem(w, r, http.StatusForbidden, "actor_account_disabled", "the account this callback acts for can no longer be used")
 			} else {
-				slog.Error("plugin callback: access allowlist check failed", "user_id", uuidToString(memberUserID), "error", err)
+				slog.Error("plugin callback: account access check failed", "user_id", uuidToString(memberUserID), "error", err)
 				publicapiv1.WriteProblem(w, r, http.StatusServiceUnavailable, "access_check_failed", "failed to verify account access")
 			}
 			return service.PluginActionCaller{}, pluginActor{}, false
@@ -761,7 +763,6 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var parentID pgtype.UUID
-	var rootComment *db.Comment
 	if req.ParentID != nil && *req.ParentID != "" {
 		parsed, err := util.ParseUUID(*req.ParentID)
 		if err != nil {
@@ -774,7 +775,6 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		parentID = parsed
-		rootComment = &parent
 	}
 
 	// Authorship follows the actor, and the actor was decided by how the caller
@@ -825,9 +825,7 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
 		"issue_status":        issue.Status,
 	})
-	if rootComment != nil {
-		h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(caller.WorkspaceID), authorType, uuidToString(authorID), pgtype.UUID{})
-	}
+	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), comment, uuidToString(caller.WorkspaceID), authorType, uuidToString(authorID), pgtype.UUID{})
 
 	writeJSON(w, http.StatusCreated, publicPluginComment(comment))
 }

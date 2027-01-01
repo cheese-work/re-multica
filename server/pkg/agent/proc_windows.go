@@ -294,3 +294,6 @@ func waitProcessGroupGone(cmd *exec.Cmd, timeout time.Duration) bool {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// The sweep also rejects entries on Windows because it cannot verify ownership.
+func warmWorkerGroupGone(_ int) bool { return false }

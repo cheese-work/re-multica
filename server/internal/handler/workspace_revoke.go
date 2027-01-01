@@ -401,6 +401,13 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	}); err != nil {
 		return empty, err
 	}
+	if err := qtx.LockJobRoles(ctx, workspaceID); err != nil {
+		return empty, err
+	}
+	result.EmptyJobRoles, err = qtx.RemoveMemberFromJobRoles(ctx, db.RemoveMemberFromJobRolesParams{WorkspaceID: workspaceID, MemberID: memberID})
+	if err != nil {
+		return empty, err
+	}
 	if demote {
 		if _, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: memberID, Role: projectaccess.RoleGuest}); err != nil {
 			return empty, err
@@ -423,6 +430,17 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		if err := qtx.DeleteLegacyLarkUserBindingsByMember(ctx, db.DeleteLegacyLarkUserBindingsByMemberParams{
 			UserID: userID, WorkspaceID: workspaceID,
 		}); err != nil {
+			return empty, err
+		}
+	}
+
+	// A link the person has seen would let them straight back in, or up from
+	// guest, with the role it grants. Someone who leaves on their own (or whose
+	// account is deleted) is not being kept out, so the link stays for the
+	// others. After the member row write, in the order CreateShareLink takes
+	// the two.
+	if demote || archivedBy != userID {
+		if err := qtx.DeactivateWorkspaceShareLinks(ctx, workspaceID); err != nil {
 			return empty, err
 		}
 	}
@@ -462,6 +480,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 // Publishing inside the transaction would let subscribers observe a state the
 // tx might still roll back (see TaskService.BroadcastCancelledTasks docstring).
 type revocationResult struct {
+	EmptyJobRoles      []string
 	Runtimes           []db.AgentRuntime
 	ArchivedAgents     []db.Agent
 	CancelledTasks     []db.AgentTaskQueue

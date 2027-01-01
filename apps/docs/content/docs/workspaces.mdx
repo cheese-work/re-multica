@@ -38,6 +38,12 @@ The creator automatically becomes an `owner`.
 After the issue prefix changes, every issue immediately switches to the new number (`MUL-5` becomes `NEW-5`), but the old numbers in PRs, branch names, and chat history do not update.
 </Callout>
 
+## Stop new runs and connector reads [#workspace-stop]
+
+In **Settings → Workspace**, owners and admins can turn Stop on or off with a passkey. While Stop is on, the workspace refuses new manual and automatic runs and connector reads. Runs already sent to their runtime can finish. Owners and admins can see which of those runs they have access to are still ending. Other members can see the status.
+
+Turning Stop off lets new runs and reads start again, subject to other workspace controls.
+
 ## Pause agent runs [#pause-agent-runs]
 
 `owner` and `admin` can pause agent runs in **Settings → Workspace**, with an optional reason and an end: until resumed, 1 hour, 4 hours, or tomorrow 09:00 (their local time). Everyone in the workspace (except guests) sees a banner while the pause is active.
@@ -52,6 +58,8 @@ multica workspace resume
 ## Switch and leave
 
 One account can join multiple workspaces. Switching only changes what you are currently viewing; it moves no data.
+
+Open the workspace switcher to compare unread Inbox counts. Workspaces with no unread items show no number. Counts above 99 appear as **99+**.
 
 After leaving a workspace, you need a new invitation to return. Leaving also deactivates the runtimes you own, archives the agents bound to them, and cancels their unfinished runs.
 

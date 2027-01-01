@@ -95,3 +95,22 @@ func TestRestartInstanceReportsDaemonSlots(t *testing.T) {
 		t.Fatalf("heartbeat instance = %s, want active 3 of 12", raw)
 	}
 }
+
+func TestClaimPressure(t *testing.T) {
+	d := &Daemon{cfg: Config{MaxConcurrentTasks: 2}, bootID: "boot"}
+	disk := "low"
+	d.diskClaimPause.Store(&disk)
+	d.trackPressure("low_disk", time.Now().Add(-3*time.Minute))
+	if got := d.restartInstance(); got.Reason != "low_disk" || got.PausedSeconds < 180 {
+		t.Fatal(got)
+	}
+	d.diskClaimPause.Store(nil)
+	d.memoryGate.Store(memoryGatePaused)
+	if got := d.restartInstance(); got.Reason != "low_memory" || got.PausedSeconds != 0 {
+		t.Fatal(got)
+	}
+	d.memoryGate.Store(memoryGateOpen)
+	if got := d.restartInstance(); got.Reason != "" || got.PausedSeconds != 0 {
+		t.Fatal(got)
+	}
+}

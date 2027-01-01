@@ -18,6 +18,32 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
+func TestLoadConfig_DefaultDiskCriticalWatermark(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	t.Setenv("MULTICA_GC_DISK_CRITICAL_WATERMARK", "")
+
+	cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		total, want int64
+	}{
+		{"large volume", 1000 * testGiB, 20 * testGiB},
+		{"100 GiB volume", 100 * testGiB, 10 * testGiB},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := effectiveDiskCriticalWatermark(cfg.GCDiskCriticalWatermark, cfg.GCDiskCriticalWatermarkSet, tc.total)
+			if got != tc.want {
+				t.Fatalf("critical watermark = %s, want %s", formatGiB(got), formatGiB(tc.want))
+			}
+		})
+	}
+}
+
 func TestResolveAgentExecutablePath_PreservesDispatchShimName(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks requires elevated privileges on Windows")
@@ -620,6 +646,26 @@ func TestLoadConfig_AutoUpdateDefault_SelfHostOff(t *testing.T) {
 	}
 	if cfg.AutoUpdateEnabled {
 		t.Fatalf("AutoUpdateEnabled = true for self-host (localhost) server, want false")
+	}
+}
+
+func TestLoadConfig_EnvPublicHostUsedByLocalEnv(t *testing.T) {
+	stageFakeAgent(t)
+	overrides := Overrides{ServerURL: "http://localhost:8080", WorkspacesRoot: t.TempDir()}
+
+	t.Setenv("MULTICA_ENV_PUBLIC_HOST", "devbox.lan")
+	cfg, err := LoadConfig(overrides)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	s := newEnvironmentService(cfg, nil, nil, slog.Default())
+	if s.manager.PublicHost != "devbox.lan" || s.detector.PublicHost != "devbox.lan" {
+		t.Fatalf("public host = %q declared, %q detected; want devbox.lan", s.manager.PublicHost, s.detector.PublicHost)
+	}
+
+	t.Setenv("MULTICA_ENV_PUBLIC_HOST", "http://devbox.lan:3000")
+	if _, err := LoadConfig(overrides); err == nil || !strings.Contains(err.Error(), "MULTICA_ENV_PUBLIC_HOST") {
+		t.Fatalf("LoadConfig with a URL = %v, want an error naming the variable", err)
 	}
 }
 
@@ -1489,7 +1535,7 @@ func TestLoadConfig_UsesNestedChatGPTCodexCLIPath(t *testing.T) {
 // registering it would advertise a healthy runtime whose every task fails.
 func TestProbeAgentCLIsIgnoresNonExecutableCodexBundle(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the Codex Desktop app bundle fallback is macOS-only")
+		t.Skip("Unix execute-bit rejection does not apply to Windows executable detection")
 	}
 
 	pathDir := t.TempDir()
@@ -1555,7 +1601,7 @@ func TestLoadConfig_PrefersNestedChatGPTCodexCLIPath(t *testing.T) {
 }
 
 func TestCodexDesktopAppBundlePaths_IncludesChatGPTAndLegacy(t *testing.T) {
-	paths := codexDesktopAppBundlePaths()
+	paths := codexDesktopBundlePathsFor("darwin", envFrom(nil), "/fixtures/codex")
 	const (
 		nestedSuffix = "ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
 		flatSuffix   = "ChatGPT.app/Contents/Resources/codex"

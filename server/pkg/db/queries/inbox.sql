@@ -16,8 +16,9 @@ SELECT i.*,
        iss.title AS issue_title
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
-WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+WHERE i.workspace_id = $1 AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean)) AND i.recipient_id = $3 AND i.archived = false
   AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
@@ -71,9 +72,10 @@ WITH active_issue AS MATERIALIZED (
     FROM inbox_item i
     WHERE i.workspace_id = $1
       AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
-      AND i.recipient_type = $2
+      AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
       AND i.recipient_id = $3
       AND i.archived = true
       -- MUL-8472: private projects the caller cannot see.
@@ -128,6 +130,7 @@ ORDER BY i.created_at DESC, i.id DESC;
 -- name: GetInboxItemInWorkspace :one
 SELECT i.* FROM inbox_item i
 WHERE i.id = $1 AND i.workspace_id = $2
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id));
 
@@ -300,24 +303,34 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
 -- The actor auto-archive (acting on an issue clears your own notifications
 -- for it) without the agent_question rows: acting on the issue, even
 -- answering one question, does not answer another agent's question. Those
--- rows are archived when their own question is answered (MUL-7067).
+-- rows are archived when their own question is answered (MUL-7067). Likewise a
+-- run that still waits for the actor's two-step verification keeps its row.
 -- With arrived_before set, rows that arrived since are kept too: the action
 -- could not have been about them. A handoff that became a result arrived when it
 -- did (result_at).
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND type <> 'agent_question'
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND (sqlc.narg('arrived_before')::timestamptz IS NULL OR GREATEST(created_at, result_at) < sqlc.narg('arrived_before')::timestamptz);
 
 -- name: SettleInboxByIssue :execrows
 -- The recipient put an agent to work on the issue at acted_at: what its active
 -- rows asked of them by then is dealt with. An open question is only when
 -- include_questions says so: then the recipient set it aside, and it can still
--- be answered. A row settled before is left alone unless a snooze brings it back
+-- be answered. A run that still waits for their two-step verification is not
+-- dealt with either. A row settled before is left alone unless a snooze brings it back
 -- after that.
 UPDATE inbox_item SET settled_at = sqlc.arg('acted_at')::timestamptz
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND (type <> 'agent_question' OR sqlc.arg('include_questions')::bool)
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND GREATEST(created_at, result_at) < sqlc.arg('acted_at')::timestamptz
   AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < sqlc.arg('acted_at')::timestamptz));
 
@@ -425,9 +438,10 @@ RETURNING recipient_type, recipient_id;
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
-  AND i.recipient_type = sqlc.arg('recipient_type')
+  AND (i.recipient_type = sqlc.arg('recipient_type') OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
   AND i.recipient_id = sqlc.arg('recipient_id')
   AND i.read = false
   AND i.archived = false
@@ -465,7 +479,8 @@ FROM (
     FROM inbox_item i
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
-    WHERE i.recipient_type = 'member'
+    WHERE (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
@@ -501,7 +516,7 @@ GROUP BY newest.workspace_id;
 -- The batch actions act on what the inbox lists, so they skip snoozed issues
 -- (MUL-9333).
 UPDATE inbox_item SET read = true
-WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false AND read = false
+WHERE workspace_id = $1 AND (recipient_type = 'member' OR (recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean)) AND recipient_id = $2 AND archived = false AND read = false
   AND (type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now());
 
@@ -526,7 +541,7 @@ WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2
 -- Every archive clears returned_at: a row restored later earns its rank anew
 -- (UnarchiveInboxItem), so old return times never outrank the inbox again.
 UPDATE inbox_item SET archived = true, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false
+WHERE workspace_id = $1 AND (recipient_type = 'member' OR (recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean)) AND recipient_id = $2 AND archived = false
   AND (type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now());
 
@@ -542,7 +557,7 @@ WITH newest_groups AS (
            i.read
     FROM inbox_item i
     WHERE i.workspace_id = $1
-      AND i.recipient_type = 'member'
+      AND (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
       AND i.recipient_id = $2
       AND i.archived = false
       AND (i.type <> 'read_volume_alert' OR sqlc.arg('include_read_volume_alerts')::boolean)
@@ -556,7 +571,7 @@ WITH newest_groups AS (
 UPDATE inbox_item i SET archived = true, returned_at = NULL
 FROM read_groups selected
 WHERE i.workspace_id = $1
-  AND i.recipient_type = 'member'
+  AND (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND sqlc.arg('include_account_security')::boolean))
   AND i.recipient_id = $2
   AND i.archived = false
   AND COALESCE(i.issue_id, i.id) = selected.group_id;
@@ -989,3 +1004,35 @@ WHERE item.id = ANY (ARRAY(SELECT candidates.id FROM candidates));
 
 -- name: HasDocInbox :one
 SELECT EXISTS (SELECT 1 FROM inbox_item WHERE recipient_id = $1 AND recipient_type = 'member' AND type IN ('doc_comment', 'doc_mentioned'));
+
+-- name: CreateAccountSecurityInboxItem :one
+-- Store one copy in the oldest full workspace. Accounts without one keep
+-- the item pending until they can open Inbox in a full workspace.
+WITH target AS (
+    SELECT w.id
+    FROM workspace w JOIN member m ON m.workspace_id = w.id
+    WHERE m.user_id = sqlc.arg(user_id) AND m.role = ANY(sqlc.arg(workspace_grants)::text[])
+    ORDER BY w.created_at, w.id
+    LIMIT 1 FOR KEY SHARE OF w
+), claimed_address AS (
+    UPDATE user_two_factor t
+    SET notified_passkey_addresses = array_append(t.notified_passkey_addresses, sqlc.arg(address)::text)
+    WHERE t.user_id = sqlc.arg(user_id)
+      AND sqlc.arg(address)::text <> ''
+      AND NOT (sqlc.arg(address)::text = ANY(t.notified_passkey_addresses))
+    RETURNING t.user_id
+)
+INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, type, severity, title, body)
+SELECT COALESCE((SELECT id FROM target), '00000000-0000-0000-0000-000000000000'::uuid),
+       'account_security', sqlc.arg(user_id), 'account_security', 'attention', sqlc.arg(title), sqlc.arg(body)
+WHERE sqlc.arg(address)::text = '' OR EXISTS (SELECT 1 FROM claimed_address)
+RETURNING workspace_id;
+
+-- name: PlacePendingAccountSecurityInbox :execrows
+UPDATE inbox_item
+SET workspace_id = sqlc.arg(target_workspace)::uuid
+WHERE workspace_id = '00000000-0000-0000-0000-000000000000'
+  AND recipient_type = 'account_security' AND recipient_id = sqlc.arg(user_id)
+  AND EXISTS (SELECT 1 FROM workspace w JOIN member m ON m.workspace_id = w.id
+              WHERE m.user_id = sqlc.arg(user_id) AND m.workspace_id = sqlc.arg(target_workspace)::uuid
+                AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);

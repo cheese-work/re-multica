@@ -36,10 +36,32 @@ type runRoomRead struct {
 	private []pgtype.UUID
 }
 
+type runRoomReadOnlyKey struct{}
+
+// withRunRoomReadOnly classifies reads that use a non-GET transport.
+func withRunRoomReadOnly(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), runRoomReadOnlyKey{}, true))
+}
+
+// runRoomProjectObserver observes each project at most once per request.
+func (h *Handler) runRoomProjectObserver(r *http.Request, workspaceID string) func(pgtype.UUID) {
+	if !runRoomTaskID(r).Valid {
+		return func(pgtype.UUID) {}
+	}
+	seen := make(map[pgtype.UUID]bool)
+	return func(projectID pgtype.UUID) {
+		if !seen[projectID] {
+			seen[projectID] = true
+			h.observeRunRoom(r, workspaceID, projectID)
+		}
+	}
+}
+
 // observeRunRoom records a decision at an existing resource lookup. Its
 // result is independent of the caller's existing authorization decision.
 func (h *Handler) observeRunRoom(r *http.Request, workspaceID string, target pgtype.UUID) {
-	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	readOnly, _ := r.Context().Value(runRoomReadOnlyKey{}).(bool)
+	read := readOnly || r.Method == http.MethodGet || r.Method == http.MethodHead
 	taskID := runRoomTaskID(r)
 	if !taskID.Valid || (read && !target.Valid) {
 		return

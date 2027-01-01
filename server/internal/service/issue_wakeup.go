@@ -713,13 +713,13 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 }
 
 // authorizeRun is authorize plus the private-project rule every issue run
-// obeys (guardRunProjectAccess): the rule's creator and the agent's owner must
+// obeys (guardRunProjectsAccess): the rule's creator and the agent's owner must
 // both still see the issue's project.
 func (s *IssueWakeupService) authorizeRun(ctx context.Context, q *db.Queries, issue db.Issue, member pgtype.UUID, a db.Agent) error {
 	if err := s.authorize(ctx, q, issue.WorkspaceID, member, a); err != nil {
 		return err
 	}
-	if err := s.Tasks.guardRunProjectAccess(ctx, issue, a, member, member); err != nil {
+	if err := guardRunProjectsAccess(ctx, q, issue.WorkspaceID, a, member, member, issue.ProjectID); err != nil {
 		if errors.Is(err, ErrProjectAccessDenied) {
 			return ErrWakeupForbidden
 		}
@@ -1095,7 +1095,7 @@ func (s *IssueWakeupService) systemRuleRunWaiting(ctx context.Context, q *db.Que
 	if err != nil || !target.Agent.ID.Valid {
 		return false, err
 	}
-	runAs, err := s.childDoneRunAs(ctx, issue, target.Agent)
+	runAs, err := childDoneRunAs(ctx, q, issue, target.Agent)
 	if err != nil {
 		return false, err
 	}
@@ -1144,6 +1144,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 	}
 	if err = lockRunAdmission(ctx, q, prev.IssueID, prev.AgentID); err != nil {
+		// A deleted issue has no admission facts. Clean up its pending wakeup.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return qCleanupMissingWakeup(ctx, tx, prev.ID)
+		}
 		return err
 	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
@@ -1171,6 +1175,17 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if agent.ID.Valid && agent.RuntimeID != candidate.RuntimeID {
 		return tx.Commit(ctx)
 	}
+	// Deadline timers follow the issue's assignment and lifecycle at delivery.
+	// An obsolete deadline write disables the old revision in its transaction.
+	var deadlineTimer bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM issue_deadline WHERE issue_id=$1 AND workspace_id=$2 AND wakeup_id=$3)", issue.ID, issue.WorkspaceID, w.ID).Scan(&deadlineTimer); err != nil {
+		return err
+	}
+	if deadlineTimer {
+		status := issuestatus.Category(ctx, q, issue.WorkspaceID, issue.Status)
+		active = active && status == issuestatus.CategoryStarted &&
+			issue.AssigneeType.String == "agent" && issue.AssigneeID == w.AgentID
+	}
 	authErr := s.authorizeRun(ctx, q, issue, w.CreatedBy, agent)
 	policyRefused, err := issueWakeupPolicyRefusal(ctx, q, w)
 	if err != nil {
@@ -1183,6 +1198,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		message := "Wakeup disabled: issue closed or permission unavailable"
 		if policyRefused {
 			message = ErrProviderPolicyReplay.Error()
+		} else if deadlineTimer && !active && !w.DisabledAt.Valid && authErr == nil {
+			message = "deadline_issue_inactive"
 		}
 		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, message)
 		if err != nil {
@@ -1545,7 +1562,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				}
 			}
 		}
-		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain}
+		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_mode": w.Mode, "wakeup_evidence": evidence, "wakeup_chain": chain}
 		if fingerprint != "" {
 			wakeupContext["input_fingerprint"] = fingerprint // compared by the next clock firing (RC-329)
 		}

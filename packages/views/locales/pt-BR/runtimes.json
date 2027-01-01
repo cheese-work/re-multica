@@ -1,5 +1,46 @@
 {
+  "host": {
+    "title": "Métricas da máquina",
+    "history": "Histórico da máquina",
+    "no_sample": "Sem amostra da máquina",
+    "empty": "Sem amostras neste período",
+    "loading": "Carregando amostras...",
+    "usage": "Uso de {{name}}",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "Offline",
+    "stale": "Desatualizado",
+    "live": "Ao vivo",
+    "not_measured": "Não medido"
+  },
+  "claim_pause": {
+    "since": "Desde {{since}}",
+    "since_unknown": "Horário de início não informado",
+    "waiting": "Em espera · {{reason}}",
+    "banner": "Execuções aguardando {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "Pouco espaço em disco",
+      "low_memory": "Memória insuficiente",
+      "update_hold": "Atualização em andamento",
+      "paused": "Pausa manual",
+      "offline": "Offline",
+      "busy": "Todas as vagas ocupadas",
+      "quota": "Em espera pela cota do provedor",
+      "unknown": "Motivo não informado"
+    },
+    "resume": {
+      "low_disk": "Retoma quando houver espaço em disco",
+      "low_memory": "Retoma quando houver memória disponível",
+      "update_hold": "Retoma ao fim da atualização",
+      "paused": "Retoma quando um operador reativar o envio",
+      "offline": "Retoma quando o daemon se reconectar",
+      "busy": "Retoma quando uma vaga for liberada",
+      "quota": "Retoma quando o provedor aceitar mais trabalho",
+      "unknown": "Consulte o estado do daemon"
+    }
+  },
   "sandbox": {
+    "blocked": "Sandbox obrigatório · Execuções bloqueadas",
     "daemon_sandbox": "Sandbox",
     "daemon_maintenance": "Fora da sandbox · SysAdminus",
     "unknown_recovery": "Sem relatório recente. Verifique a versão do daemon e a configuração da sandbox.",
@@ -222,13 +263,20 @@
       "agent": "Agente",
       "no_issue": "Execução sem tarefa",
       "stays_not_an_issue": "Não pertence a uma tarefa, então não pode ser movida.",
-      "stays_no_backup": "Nenhuma máquina reserva está pronta. Defina uma na página do agente.",
+      "stays_no_backup": "Nenhuma máquina reserva está pronta.",
       "stays_cannot_steer": "Não é possível pedir que termine antes.",
       "stays_follow_up": "A próxima execução nesta tarefa já está na fila.",
       "stays_no_access": "Você não pode iniciar execuções deste agente.",
       "stays_project_folder": "Ela trabalha em uma pasta do projeto nesta máquina.",
       "move": "Mover para {{name}}",
-      "move_effect": "Nenhuma máquina reserva está pronta. {{name}} passa a ser uma máquina reserva do agente e a execução continua lá.",
+      "move_effect": "Ao mover uma execução, o destino passa a ser a máquina reserva do agente e a execução continua lá.",
+      "backup_settings": "Configurações de reserva",
+      "group_backup_or_settled": "Com máquina reserva ou encaminhadas",
+      "group_other_staying": "Outras execuções que ficam aqui",
+      "run_count_one": "{{count}} execução",
+      "run_count_other": "{{count}} execuções",
+      "affected_one": "{{count}} execução afetada",
+      "affected_other": "{{count}} execuções afetadas",
       "move_failed": "Não foi possível mover a execução. Tente novamente."
     },
     "shutdown": {
@@ -252,6 +300,20 @@
       "toast_cleared": "Nome da máquina limpo",
       "toast_failed": "Falha ao renomear a máquina"
     }
+  },
+  "run_verification": {
+    "title": "Verificação em duas etapas",
+    "require": "Verificar antes de iniciar execuções",
+    "scope": "Cada pessoa verifica as próprias execuções, em todos os espaços de trabalho.",
+    "window": "Pedir novamente após",
+    "custom": "Personalizado...",
+    "custom_label": "Minutos ({{min}}-{{max}})",
+    "required": "Obrigatória antes de iniciar execuções",
+    "verified_until": "Sua verificação vale até {{time}}.",
+    "end_now": "Encerrar agora",
+    "save_failed": "Não foi possível salvar a verificação em duas etapas",
+    "end_failed": "Não foi possível encerrar sua verificação",
+    "agent_note": "Nesta máquina, as execuções começam após a verificação em duas etapas."
   },
   "health": {
     "online": {

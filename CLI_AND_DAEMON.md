@@ -96,7 +96,7 @@ multica daemon start
 # 3. Done — agents in your watched workspaces can now execute tasks on your machine
 ```
 
-`multica login` automatically discovers all workspaces you belong to and adds them to the daemon watch list.
+Browser sign-in with `multica login` or `multica setup` (including `--remote`) creates a token for one workspace. If you belong to several, add `--workspace-id <UUID>`. If you have none, create one in the browser first. `--token` keeps the access of the supplied token.
 
 ## Authentication
 
@@ -106,7 +106,9 @@ multica daemon start
 multica login
 ```
 
-For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication, creates a 90-day personal access token, and discovers your workspaces.
+For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication and creates a 90-day personal access token for your selected workspace.
+
+To override the callback host that the browser redirects back to, pass `--callback-host <host>` (also supported by `multica setup`): `localhost` or `127.0.0.1` by default, or an RFC 1918 LAN IPv4 address when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`. Over SSH on a self-hosted server machine whose app URL is a private LAN IPv4 and where `ALLOW_PRIVATE_CLI_CALLBACK=true` is enabled, `multica login` automatically calls back on the server's LAN IPv4 without needing `--callback-host`, an SSH tunnel, or `--remote`.
 
 ### Remote Login (no browser on this machine)
 
@@ -263,6 +265,10 @@ that daemon's lifecycle through its own app-start daemon preference.
 multica daemon stop
 ```
 
+If a local process holds the profile lock and the health endpoint is unavailable,
+`multica daemon stop` exits with an error. After a shutdown request, the CLI
+checks that the lock has been released before reporting that the daemon stopped.
+
 If the daemon is unresponsive, `multica daemon stop --force` waits for a graceful
 shutdown before forcing it to exit. On macOS and Linux, after a forced exit the
 CLI tries to stop the agent process groups recorded for that daemon. If it cannot
@@ -290,6 +296,8 @@ multica daemon status --output json
 ```
 
 Shows PID, uptime, detected agents (including why any detected agent was skipped), and watched workspaces.
+
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts.
 
 ### Logs
 
@@ -422,6 +430,8 @@ start = "pnpm dev --port $MULTICA_PORT"
 ttl = "24h"                                         # 1m to 7d, default 24h
 ```
 
+A daemon using the shipped run sandbox refuses declared environment starts and restarts, including starts from the issue sidebar. Stopping an existing declared environment signals its process without running its repository stop command. These daemons also refuse on-demand CLI app activation. The same restriction can be enabled for another run sandbox with `MULTICA_DAEMON_BLOCK_HOST_COMMANDS=true`.
+
 Each environment gets ten ports, `MULTICA_PORT` through `MULTICA_PORT+9`. Parallel runs therefore never collide. `start` runs with `/bin/sh -c` from the directory that holds `.multica/`, with the caller's `PATH`. The daemon's `MULTICA_*` credentials are not passed to it. Output goes to a log under `<workspaces root>/.environments/v1/`, and `multica env start` prints its path. The full log file stays on the machine; the daemon can send portions of it to the server for the sidebar, as described below.
 
 ```bash
@@ -434,6 +444,12 @@ multica env stop web
 A declared environment's own servers are not listed a second time as detected ones. That includes servers its `start` command detaches into process groups of their own, as long as they stay in the session `start` runs in. When two environments from the same checkout share a server, such as one API, and the one that started it ends, the server passes to the other while it runs. When such an environment has no URL and one of its processes is a desktop app, the sidebar shows the environment as that app, and Desktop on the same machine can bring its window forward.
 
 These commands use the running task's credential, so they work only inside a run. Environments belong to the issue, which means a later run on the same issue can list and stop what an earlier one started. Neither detected nor declared environments are supported on Windows yet.
+
+#### Links other machines can open
+
+Set `MULTICA_ENV_PUBLIC_HOST` in the daemon's environment to a hostname or IP address that members can reach over a LAN or VPN, and restart the daemon. Detected servers and declared URLs on `localhost` then link to that host; a declared URL on any other host, `127.0.0.1` included, stays as written. `start` and `stop` receive the host as `MULTICA_HOST`, and `url` and `ready` can use it as `$MULTICA_HOST`. Without `ready`, readiness is still checked on `localhost`.
+
+These links bypass Multica, which checks neither sign-in nor issue access: anyone who can reach the machine can open the server. Use this only on a trusted network. It does not change what a server listens on, and the link of a server that listens only on localhost opens nowhere.
 
 #### Sidebar controls
 
@@ -481,6 +497,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Daemon ID | `--daemon-id` | `MULTICA_DAEMON_ID` | Persistent UUID stored in `~/.multica/daemon.id` and shared across profiles |
 | Device name | `--device-name` | `MULTICA_DAEMON_DEVICE_NAME` | hostname |
 | Runtime name | `--runtime-name` | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` |
+| [Environment link host](#links-other-machines-can-open) | — | `MULTICA_ENV_PUBLIC_HOST` | `localhost` |
 | Workspaces root | `--workspaces-root` | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` (dedicated directory used only by the daemon; once started, `multica` commands under this root are refused) |
 | GC enabled | — | `MULTICA_GC_ENABLED` | `true` (set `false`/`0` to disable) |
 | GC scan interval | — | `MULTICA_GC_INTERVAL` | `2h` |
@@ -494,7 +511,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | GC disk quota ceiling (`WorkspacesRoot`) | — | `MULTICA_GC_MAX_BYTES` | `50GiB` (accepts bytes or `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`; `0` disables) |
 | GC shared Go build cache cap (`~/.multica/cache/go-build`) | — | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` (`0` leaves runs on your own `GOCACHE`) |
 | GC low-disk cleanup watermark | — | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` (capped at 15% of volume, never below `MULTICA_GC_DISK_CRITICAL_WATERMARK`; `0` disables) |
-| GC critical-disk claim pause watermark | — | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` (default capped at 10% of volume; explicit values apply as set; `0` disables) |
+| GC critical-disk claim pause watermark | — | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `20GiB` (default capped at 10% of volume; explicit values apply as set; `0` disables; resuming requires up to 10 GiB above the pause watermark) |
 | GC repo cache TTL (`.repos`) | — | `MULTICA_GC_REPO_TTL` | `720h` (30d; set `0` to disable) |
 | GC repo maintenance | — | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` (set `false`/`0` to disable heavy Git maintenance only) |
 | GC repo maintenance prune age | — | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` |
@@ -517,7 +534,9 @@ The daemon periodically scans `MULTICA_WORKSPACES_ROOT` for cleanup. The active-
   - The default is `14d` on both Multica Cloud and self-hosted servers. Set `0` to disable only this time limit. The other cleanup rules still apply.
   - Removing an environment discards work an agent left uncommitted or unpushed on its branch, along with that task's `output/` and `logs/`. The per-conversation Codex session store (isolated per comment thread, issue assignment lane, chat, or doc) lives outside `MULTICA_WORKSPACES_ROOT` under its own TTL, so a later rerun still resumes the agent's prior session — it just starts from a fresh checkout. Size the TTL against that trade, and keep it comfortably above `MULTICA_GC_INTERVAL`: the active-root guard protects a task that is currently running, not one whose follow-up run is queued but unclaimed.
 - **Orphan cleanup** — task directories with no `.gc_meta.json` (e.g. left over from a daemon crash) are removed once they exceed `MULTICA_GC_ORPHAN_TTL`.
-- **Artifact-only cleanup** — when a task has been completed for at least `MULTICA_GC_ARTIFACT_TTL` but the issue is still open, regenerable build outputs beneath `workdir/` whose directory basename matches `MULTICA_GC_ARTIFACT_PATTERNS` are removed. When enabled in the same list, `.pnpm-store` also matches at the task root. Tracked files, nested `.git` directories, and symlinks/junctions are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require positive `.gitignore` confirmation inside a Git checkout. The daemon also reclaims the exact managed paths under `codex-home` (`.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog`); old task metadata without `completed_at` becomes eligible for this managed-only cleanup after its `.gc_meta.json` file has been idle for `MULTICA_GC_ORPHAN_TTL`. The rest of the task (source, `.git`, `output/`, `logs/`, `.gc_meta.json`, Codex auth/config/session state) is preserved so the agent can resume it. The same basename patterns apply to unarchived chats that use a daemon-managed work directory once the chat status check succeeds and the last run has been complete for `MULTICA_GC_ARTIFACT_TTL`. After a successful cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay.
+- **Artifact-only cleanup** — when a task has been completed for at least `MULTICA_GC_ARTIFACT_TTL` but the issue is still open, regenerable build outputs beneath `workdir/` whose directory basename matches `MULTICA_GC_ARTIFACT_PATTERNS` are removed. When enabled in the same list, `.pnpm-store` also matches at the task root. Tracked files, nested Git checkouts and their ancestor paths, and linked directory targets are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require positive `.gitignore` confirmation inside a Git checkout. The daemon also reclaims the exact managed paths under `codex-home` (`.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog`); old task metadata without `completed_at` becomes eligible for this managed-only cleanup after its `.gc_meta.json` file has been idle for `MULTICA_GC_ORPHAN_TTL`. The rest of the task (source, `.git`, `output/`, `logs/`, `.gc_meta.json`, Codex auth/config/session state) is preserved so the agent can resume it. The same basename patterns apply to unarchived chats that use a daemon-managed work directory once the chat status check succeeds and the last run has been complete for `MULTICA_GC_ARTIFACT_TTL`. After a successful cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay.
+
+  When a matched cache contains a nested Git checkout, cleanup can still remove its sibling cache directories. Generic artifact names keep their existing checks. Direct children of `workdir/` outside Git checkouts can also match issue-prefixed cache names such as `rc123-pnpm-store`, `rc123-go-build`, `rc123-modcache`, `rc123-gradle`, and `rc123-bun-cache`. These matches follow the enabled `.pnpm-store`, `.gradle`, and `.cache` patterns.
 - **Managed-cache reclamation** — the exact managed paths above are reclaimed for *every* task kind once the task has been completed for `MULTICA_GC_ARTIFACT_TTL`, not just for issue tasks whose issue is still open. It applies even while the parent record says the directory itself must stay — an active chat session, a still-running autopilot run — and even when the parent record could not be reached this cycle, because the contents are regenerable and the next run re-provisions them on demand. A task currently running on the directory is never touched. Set `MULTICA_GC_ARTIFACT_TTL=0` to disable this along with the rest of artifact cleanup.
 - **Disk quota LRU eviction** — when `MULTICA_WORKSPACES_ROOT` exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` default; `0` disables), the daemon evicts inactive entries oldest-first in strict safety priority order: (1) terminal task directories, (2) regenerable artifacts across inactive tasks, (3) clean unchanged/merged worktrees, and (4) oldest-idle inactive clean pushed worktrees. Quota eviction skips running tasks, active local environments, and `local_directory` record directories.
 
@@ -695,7 +714,7 @@ multica daemon status --profile staging
 multica daemon status
 ```
 
-Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If the OS refuses that port, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. The record is valid only while its daemon is alive; do not edit it to configure a port.
+Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If that port is unavailable, for example because another user on the same machine runs a daemon for a profile of the same name, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. Those commands act only on a daemon whose PID is in your own `daemon.port` or `daemon.pid`, never on another user's. The record is valid only while its daemon is alive; do not edit it to configure a port.
 
 ## Workspaces
 

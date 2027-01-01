@@ -80,6 +80,7 @@ func (q *Queries) ListStoppedIssueCheckWorkspaces(ctx context.Context, labelName
 
 const listStoppedIssues = `-- name: ListStoppedIssues :many
 SELECT i.id, i.status, i.assignee_type, i.assignee_id,
+    COALESCE(latest.status = 'cancelled', false)::bool AS cancelled_run,
     (COALESCE((SELECT starts_with(t.handoff_note, $1::text) FROM agent_task_queue t
                WHERE t.issue_id = i.id AND t.retry_of_task_id IS NULL
                  AND t.created_at >= COALESCE(decision.closed_at, '-infinity'::timestamptz)
@@ -95,20 +96,27 @@ LEFT JOIN LATERAL (
     WHERE i.status = 'cheese_decision' AND c.issue_id = i.id AND c.workspace_id = i.workspace_id
       AND c.question IS NOT NULL AND c.deleted_at IS NULL
 ) decision ON true
+LEFT JOIN LATERAL (
+    SELECT t.status FROM agent_task_queue t
+    WHERE t.issue_id = i.id
+    ORDER BY t.created_at DESC, t.id DESC LIMIT 1
+) latest ON i.status = 'in_progress' AND i.assignee_type = 'agent' AND i.assignee_id IS NOT NULL
 WHERE i.workspace_id = $2
   AND i.status IN ('in_progress', 'cheese_decision')
   AND i.triage_state IS NULL
   AND i.assignee_type IS DISTINCT FROM 'member'
-  AND i.updated_at < $3::timestamptz
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue t
                   WHERE t.issue_id = i.id
-                    AND (t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
-                         OR t.created_at >= $3::timestamptz
-                         OR t.completed_at >= $3::timestamptz))
+                    AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory'))
+  AND (latest.status = 'cancelled' OR (
+      i.updated_at < $3::timestamptz
+      AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+          AND (t.created_at >= $3::timestamptz OR t.completed_at >= $3::timestamptz))))
   AND NOT issue_has_open_blockers(i.workspace_id, i.id)
   AND NOT EXISTS (SELECT 1 FROM comment c
                   WHERE c.issue_id = i.id AND c.workspace_id = i.workspace_id AND c.deleted_at IS NULL
-                    AND (GREATEST(c.created_at, c.question_answered_at) >= $3::timestamptz
+                    AND ((latest.status IS DISTINCT FROM 'cancelled'
+                          AND GREATEST(c.created_at, c.question_answered_at) >= $3::timestamptz)
                          OR (c.question IS NOT NULL AND c.question_answered_at IS NULL)))
 ORDER BY i.id
 `
@@ -124,11 +132,14 @@ type ListStoppedIssuesRow struct {
 	Status       string      `json:"status"`
 	AssigneeType pgtype.Text `json:"assignee_type"`
 	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	CancelledRun bool        `json:"cancelled_run"`
 	Signalled    bool        `json:"signalled"`
 }
 
 // In progress or Cheese Decision, quiet since quiet_since, with no unfinished run, no open blocker,
-// and no open question card. The service evaluates armed wakeups. Like
+// and no open question card. An agent issue whose latest run was cancelled
+// skips the quiet window and gets marked instead of restarted. The service
+// evaluates armed wakeups. Like
 // ListStrandedWaitIssues, but quiet is read from updated_at because attaching
 // the mark bumps last_activity_at. A member assignee is a person
 // the issue waits on. signalled: the latest run is already this check's, or it
@@ -149,6 +160,7 @@ func (q *Queries) ListStoppedIssues(ctx context.Context, arg ListStoppedIssuesPa
 			&i.Status,
 			&i.AssigneeType,
 			&i.AssigneeID,
+			&i.CancelledRun,
 			&i.Signalled,
 		); err != nil {
 			return nil, err

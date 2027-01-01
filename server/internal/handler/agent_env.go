@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/capability"
@@ -43,6 +46,46 @@ const (
 type AgentEnvResponse struct {
 	AgentID   string            `json:"agent_id"`
 	CustomEnv map[string]string `json:"custom_env"`
+}
+
+type agentEnvReveal struct {
+	ActorName string   `json:"actor_name"`
+	CreatedAt string   `json:"created_at"`
+	Keys      []string `json:"keys"`
+}
+
+type agentEnvAccess struct {
+	WorkspaceRoles []string        `json:"workspace_roles"`
+	CanReveal      bool            `json:"can_reveal"`
+	LastReveal     *agentEnvReveal `json:"last_reveal"`
+}
+
+func (h *Handler) agentEnvAccessFor(ctx context.Context, agent db.Agent, member db.Member) *agentEnvAccess {
+	access := &agentEnvAccess{
+		WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),
+		CanReveal:      canManageAgentEnv(agent, member),
+	}
+	if !access.CanReveal {
+		return access
+	}
+	var reveal agentEnvReveal
+	var createdAt pgtype.Timestamptz
+	err := h.DB.QueryRow(ctx, `
+		SELECT COALESCE(u.name, ''), al.created_at, al.details->'revealed_keys'
+		FROM activity_log al
+		LEFT JOIN "user" u ON u.id = al.actor_id AND u.deleted_at IS NULL
+		WHERE al.workspace_id = $1 AND al.issue_id IS NULL
+		  AND al.action = $2 AND al.actor_type = 'member'
+		  AND al.details->>'agent_id' = $3
+		ORDER BY al.created_at DESC, al.id DESC LIMIT 1
+	`, agent.WorkspaceID, agentEnvActivityRevealed, uuidToString(agent.ID)).Scan(&reveal.ActorName, &createdAt, &reveal.Keys)
+	if err == nil {
+		reveal.CreatedAt = timestampToString(createdAt)
+		access.LastReveal = &reveal
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return access
 }
 
 // UpdateAgentEnvRequest is the wire shape for `PUT
@@ -100,31 +143,16 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 		return db.Agent{}, db.Member{}, false
 	}
 	if !canManageAgentEnv(agent, member) {
-		writeError(w, http.StatusForbidden, "only the agent owner or a workspace owner/admin can manage this agent's env")
+		writeError(w, http.StatusForbidden, "only the agent owner or the workspace owner can manage this agent's env")
 		return db.Agent{}, db.Member{}, false
 	}
 
 	return agent, member, true
 }
 
-// canManageAgentEnv is the pure half of the env authorization rule:
-// a workspace owner/admin, or the human who owns the agent. Mirrors
-// canManageAgent (update/archive) so a member who can manage an agent
-// can also rotate its secrets.
-//
-// The owner comparison deliberately runs against member.UserID rather
-// than requestUserID(r). agent.owner_id is nullable (migration 001) and
-// uuidToString renders a NULL UUID as "", so comparing against a raw
-// header — which can also be empty — would make every NULL-owner agent
-// readable by anyone. member.UserID only exists after the membership
-// lookup succeeded, and the empty-owner guard below closes the case
-// from the other side as well.
+// Single and batch env requests apply the same rule as MCP secret reads.
 func canManageAgentEnv(agent db.Agent, member db.Member) bool {
-	if capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true}) {
-		return true
-	}
-	ownerID := uuidToString(agent.OwnerID)
-	return ownerID != "" && ownerID == uuidToString(member.UserID)
+	return canViewAgentSecrets(agent, uuidToString(member.UserID), member.Role)
 }
 
 // GetAgentEnv returns the plaintext custom_env map for a single agent
@@ -219,6 +247,10 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 	}
 	merged, audit := mergeAgentEnv(existing, req.CustomEnv)
 	if len(merged) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{customEnv: len(merged)}) {
+		return
+	}
+
+	if len(audit.added)+len(audit.removed)+len(audit.changed) > 0 && !h.requireMachineGrant(w, r, agent.RuntimeID) {
 		return
 	}
 

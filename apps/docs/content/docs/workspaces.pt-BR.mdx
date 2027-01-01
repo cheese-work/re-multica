@@ -38,6 +38,12 @@ Quem cria o espaço de trabalho se torna automaticamente um `owner` (Proprietár
 Depois que o prefixo de tarefas muda, todas as tarefas passam imediatamente a usar o novo número (`MUL-5` vira `NEW-5`), mas os números antigos em PRs, nomes de branches e histórico de chat não são atualizados.
 </Callout>
 
+## Parar novas execuções e leituras de conectores [#workspace-stop]
+
+Em **Configurações → Workspace**, proprietários e administradores podem ativar ou desativar a parada com uma chave de acesso. Enquanto a parada está ativa, o workspace recusa novas execuções manuais e automáticas e leituras de conectores. Execuções já enviadas ao runtime podem terminar. Proprietários e administradores podem ver quais execuções ainda estão terminando entre aquelas a que têm acesso. Outros membros podem ver o status.
+
+Desativar a parada permite novas execuções e leituras, conforme os demais controles do workspace.
+
 ## Pausar execuções de agentes [#pause-agent-runs]
 
 `owner` e `admin` podem pausar as execuções em **Configurações → Workspace**, com um motivo opcional e um fim: até retomar, 1 hora, 4 horas ou amanhã às 09:00 (horário local). Todos no workspace (exceto convidados) veem um aviso enquanto a pausa estiver ativa.
@@ -52,6 +58,8 @@ multica workspace resume
 ## Alternar e sair
 
 Uma mesma conta pode participar de vários espaços de trabalho. Alternar entre eles muda apenas o que você está visualizando no momento; nenhum dado é movido.
+
+Abra o menu **Trocar espaço de trabalho** para comparar o número de notificações não lidas na Caixa de entrada de cada espaço de trabalho. Espaços de trabalho sem notificações não lidas aparecem sem número. Contagens acima de 99 aparecem como **99+**.
 
 Depois de sair de um espaço de trabalho, você precisa de um novo convite para voltar. Sair também desativa os runtimes dos quais você é proprietário, arquiva os agentes vinculados a eles e cancela suas execuções inacabadas.
 

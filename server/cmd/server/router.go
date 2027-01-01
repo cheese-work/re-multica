@@ -49,6 +49,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/modelconnection"
+	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -94,6 +95,8 @@ var corsAllowedHeaders = []string{
 	"X-Client-Version",
 	"X-Client-OS",
 	"X-Client-Capabilities",
+	// The second factor of a request that needs one (MUL-12583).
+	handler.SecondFactorHeader,
 	// Sent by the host page when it relays a plugin surface's Action API call.
 	"X-Multica-Plugin-Installation",
 }
@@ -645,7 +648,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// is the single shared inbound handler injected into every Channel.
 	channelRegistry := channel.NewRegistry()
 	channelRouter := engine.NewRouter(h.IssueService, h.TaskService, queries, engine.RouterConfig{
-		Logger: slog.Default(), Lifecycle: h,
+		Logger: slog.Default(), Lifecycle: h, AppURL: appURLFromEnv(),
 	})
 	// Debounce the per-session run trigger so a burst of messages collapses
 	// into one agent run instead of one per message (MUL-2968).
@@ -1475,7 +1478,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				Logger: slog.Default(),
 			})
 			channelRouter.Register(discord.TypeDiscord, discord.NewDiscordResolverSet(queries, pool, discordReplier))
-			discord.NewOutbound(queries, box.Open, "", slog.Default()).Register(bus)
+			h.DiscordOutbound = discord.NewOutbound(queries, outboundguard.Gate{}, box.Open, "", slog.Default())
+			h.DiscordOutbound.Reviews = &outboundguard.Reviews{Pool: pool, Bus: bus}
+			h.DiscordOutbound.Register(bus)
 
 			// Per-installation inbound: the Supervisor builds + supervises one
 			// Gateway connection per active Discord installation.
@@ -1580,6 +1585,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
 			if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
 				appsCfg.SecretBox, appsCfg.DB = box, pool
+				h.GA4 = connectedapps.GA4FromEnv()
 			} else {
 				slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
 			}
@@ -1750,6 +1756,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.Use(chimw.Recoverer)
 	r.Use(h.PluginSurfaceHostBoundary)
 	r.Use(middleware.ContentSecurityPolicy)
+	r.Use(middleware.SecurityHeaders)
 
 	// Share allowed origins with WebSocket origin checker.
 	realtime.SetAllowedOrigins(origins)
@@ -1912,7 +1919,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// HMAC-SHA256 signature in the handler) and post-install setup callback.
 	r.Post("/api/webhooks/github", h.HandleGitHubWebhook)
 	r.Get("/api/github/setup", h.GitHubSetupCallback)
-	r.Post("/api/github/setup/bind", h.GitHubBindExistingConfirm)
 	// Slack OAuth callback (no Multica auth in the path — it is hit by Slack's
 	// browser redirect; the workspace/agent/initiator are recovered from the
 	// sealed state). It exchanges the code, upserts the install, then bounces
@@ -1954,7 +1960,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	// Daemon API routes (require daemon token or valid user token)
 	r.Route("/api/daemon", func(r chi.Router) {
-		r.Use(middleware.DaemonAuth(queries, patCache, daemonTokenCache))
+		r.Use(middleware.DaemonAuth(queries, patCache, daemonTokenCache, h.PilotRoutes()))
 
 		r.Post("/register", h.DaemonRegister)
 		r.Post("/deregister", h.DaemonDeregister)
@@ -2023,6 +2029,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
+		r.Post("/workspaces/{workspaceId}/github/repo-read/{quotaBucket}", h.AdmitDaemonGitHubRepoRead)
 		r.Post("/workspaces/{workspaceId}/github/repo-token", h.IssueDaemonGitHubRepoToken)
 		r.Get("/workspaces/{workspaceId}/github/app-scope-policy", h.GetDaemonAppScopePolicy)
 		r.Post("/workspaces/{workspaceId}/github/sync-prs", h.SyncDaemonGitHubPRs)
@@ -2158,6 +2165,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
 		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
+		r.Get("/api/github/rate-limit", h.GetGitHubRateLimit)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
@@ -2258,10 +2266,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
 					nonConfigWrite(r).Post("/repo-add-proposals", h.CreateRepoAddProposal)
+					nonConfigWrite(r).Post("/config-proposals", h.CreateWorkspaceConfigProposal)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/passkey-begin", h.BeginConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
-					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineRepoAddApproval)
+					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineWorkspaceConfigApproval)
+					r.Get("/confirmations", h.ListConfigApprovals)
+					r.Get("/confirmations/{proposalId}", h.GetConfigApproval)
+					r.With(handler.RequireHumanActor).Get("/outbound-reviews/{taskID}/{reviewID}", h.ReviewOutbound)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/outbound-reviews/{taskID}/{reviewID}/send", h.ReviewOutbound)
 					r.Get("/confirmations/{proposalId}/receipt", h.GetConfigApprovalReceipt)
 					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
@@ -2270,6 +2283,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					nonConfigWrite(r).With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
+					r.Get("/roles", h.ReadJobRoles)
+					r.Get("/roles/{roleKey}", h.ReadJobRoles)
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
 					r.Get("/features", h.GetWorkspaceFeatures)
@@ -2325,6 +2340,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Post("/stop/confirm", h.ConfirmWorkspaceStop)
+					r.With(handler.RequireHumanActor).Put("/roles/{roleKey}", h.PutJobRole)
+					r.With(handler.RequireLoginSession).Get("/github/read-grants", h.GetWorkspaceGitHubReadGrants)
+					r.With(handler.RequireLoginSession).Put("/github/read-grants", h.UpdateWorkspaceGitHubReadGrants)
 					// Drains merges stranded before or despite the delivery gate (RC-308).
 					r.With(handler.RequireHumanActor).Post("/delivery/reconcile", h.ReconcileDelivery)
 					// Who belongs to the workspace, and with what role, is decided by a
@@ -2398,10 +2416,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// and webhooks; only a human does that.
 					r.Use(handler.RequireHumanActor)
 					r.With(configWrites.requireConfirmation).Get("/github/connect", h.GitHubConnect)
+					r.With(configWrites.requireConfirmation).Post("/github/installations", h.BindGitHubInstallation)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
-					// VCS connect / disconnect / webhook regeneration (admin-only).
+					// VCS management and repository discovery (admin-only).
 					r.Post("/vcs/connections", h.ConnectVCS)
+					r.Get("/vcs/connections/{connectionId}/repositories", h.ListVCSConnectionRepositories)
 					r.Put("/qoder", h.SaveQoderConnection)
 					nonConfigWrite(r).Post("/qoder/check", h.CheckQoderConnection)
 					nonConfigWrite(r).With(readVolume.BulkRead).Post("/qoder/environments", h.ListQoderEnvironments)
@@ -2516,6 +2536,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 		})
 
+		// The caller's own chat-account links. Like two-step verification, the
+		// handlers also refuse personal access tokens.
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/channel-binding/preview", h.PreviewChannelBinding)
+		r.With(handler.RequireHumanActor).Get("/api/me/channel-bindings", h.ListMyChannelBindings)
+		r.With(handler.RequireHumanActor).Delete("/api/me/channel-bindings/{bindingId}", h.DeleteMyChannelBinding)
+
 		// Binding redemption ties a chat-platform account to the caller, so only
 		// the person may redeem; an agent run would bind it to its runtime owner.
 		//
@@ -2578,6 +2604,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Use(handler.RequireHumanActor)
 			r.With(handler.RequireLoginSession).Get("/", h.ListPersonalAccessTokens)
 			r.Post("/", h.CreatePersonalAccessToken)
+			r.Post("/workspace-limit", h.ChangePersonalAccessTokenWorkspaceLimit)
 			nonConfigWrite(r).Post("/current/renew", h.RenewCurrentPersonalAccessToken)
 			nonConfigWrite(r).With(handler.RequireLoginSession).Delete("/{id}", h.RevokePersonalAccessToken)
 		})
@@ -2764,6 +2791,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/labels", h.ListLabelsForIssue)
 					nonConfigWrite(r).Post("/labels", h.AttachLabel)
 					nonConfigWrite(r).Delete("/labels/{labelId}", h.DetachLabel)
+					r.Get("/experience-card", h.GetIssueExperienceCard)
+					nonConfigWrite(r).Put("/experience-card", h.PutIssueExperienceCard)
 					r.Get("/metadata", h.ListIssueMetadata)
 					nonConfigWrite(r).Put("/metadata/{key}", h.SetIssueMetadataKey)
 					nonConfigWrite(r).Delete("/metadata/{key}", h.DeleteIssueMetadataKey)
@@ -2907,6 +2936,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.With(handler.RequireHumanActor).Get("/private", h.ListPrivateProjectsForOwner)
 				r.Get("/", h.ListProjects)
 				r.Post("/", h.CreateProject)
+				r.With(handler.RequireHumanActor).Get("/from-repo", h.RepositoryProjects)
+				r.With(handler.RequireHumanActor).Post("/from-repo", h.CreateProjectFromRepo)
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetProject)
 					r.Get("/progress", h.GetProjectProgress)
@@ -2922,6 +2953,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/archive", h.ArchiveProject)
 					r.Post("/restore", h.RestoreProject)
 					r.Post("/workflow", h.SetProjectWorkflow)
+					r.Get("/access-map", h.GetProjectAccessMap)
 					r.Get("/members", h.ListProjectMembers)
 					r.Post("/members", h.AddProjectMembers)
 					r.Delete("/members/{userId}", h.RemoveProjectMember)
@@ -2929,6 +2961,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Put("/subscription", h.SubscribeToProject)
 					nonConfigWrite(r).Delete("/subscription", h.UnsubscribeFromProject)
 					r.Get("/resources", h.ListProjectResources)
+					r.With(handler.RequireHumanActor).Get("/resources/{resourceId}/checkout", h.RepositoryCheckout)
 					r.Post("/resources", h.CreateProjectResource)
 					r.Put("/resources/{resourceId}", h.UpdateProjectResource)
 					r.Delete("/resources/{resourceId}", h.DeleteProjectResource)
@@ -3027,6 +3060,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Comments
 			r.Route("/api/comments/{commentId}", func(r chi.Router) {
+				nonConfigWrite(r).With(handler.RequireHumanActor).Post("/code-block-verifications", h.RequestCodeBlockVerification)
 				r.With(handler.RequireHumanActor).Get("/sub-issue-preview", h.PreviewCommentSubIssue)
 				nonConfigWrite(r).With(handler.RequireHumanActor).Post("/sub-issues", h.CreateCommentSubIssue)
 				nonConfigWrite(r).Put("/", h.UpdateComment)
@@ -3052,6 +3086,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Agents
 			r.Get("/api/agent-avatars/suggestion", h.SuggestAgentAvatar)
+			// Names of agents the caller cannot list but meets in content. Not
+			// under /api/agents/{id}, where an older server reads it as an id.
+			r.Get("/api/agent-names", h.ListAgentNames)
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
 				r.With(handler.RequireWorkspaceAction(capability.AgentCreate)).Post("/", h.CreateAgent)
@@ -3149,13 +3186,22 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/dashboard", h.MountDashboardRoutes)
 
 			// Runtimes
+			r.With(handler.RequireHumanActor).Get("/api/run-verification", h.GetRunVerification)
+			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/run-verification/release", h.ReleaseHeldRuns)
+			r.With(handler.RequireHumanActor).Get("/api/instruction-changes/{id}", h.GetInstructionChange)
+			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/instruction-changes/{id}/confirm", h.ConfirmInstructionChange)
+			r.With(handler.RequireHumanActor).Post("/api/instruction-changes/{id}/reject", h.RejectInstructionChange)
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
 				// Read-only mirror summary for members (RC-231); the manifest stays daemon-only.
 				r.Get("/mirror", daemonmirror.New(os.Getenv("MULTICA_DAEMON_RELEASE_MIRROR_DIR"), os.Getenv("MULTICA_DAEMON_RELEASE_SOURCE")).ServeSummary)
 				r.Get("/rate-limits", h.ListRuntimeRateLimits)
+				r.Get("/host-metrics", h.GetHostMetrics)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)
+					// Two-step verification for runs on the machine (MUL-12583).
+					r.With(authVerifyRL).Put("/run-verification", h.SetRunVerification)
+					r.Delete("/run-verification/grant", h.EndRunVerification)
 					r.Get("/usage", h.GetRuntimeUsage)
 					r.Get("/usage/by-agent", h.GetRuntimeUsageByAgent)
 					r.Get("/usage/by-hour", h.GetRuntimeUsageByHour)
@@ -3298,6 +3344,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/catalog", h.ListAppCatalog)
 				r.Put("/settings", h.UpdateAppSettings)
 				r.Post("/team/connect", h.ConnectTeamApp)
+				r.Get("/team/ga4/access", h.CheckGA4Access)
 				r.Get("/team/impact", h.GetTeamAppImpact)
 				r.Delete("/team/connections/{id}", h.DisconnectTeamApp)
 				r.Post("/team/requests", h.RequestTeamApp)

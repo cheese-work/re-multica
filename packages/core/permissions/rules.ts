@@ -207,12 +207,20 @@ export function canUpdateWorkspaceSettings(ctx: PermissionContext): Decision {
   );
 }
 
-export function canDeleteWorkspace(ctx: PermissionContext): Decision {
+function requireWorkspaceOwner(ctx: PermissionContext, message: string): Decision {
   if (ctx.role === "owner") return ALLOW;
   return deny(
     "not_owner_role",
-    "Only the workspace owner can delete this workspace.",
+    message,
   );
+}
+
+export function canManageSharedExecution(ctx: PermissionContext): Decision {
+  return requireWorkspaceOwner(ctx, "Only the workspace owner can change shared execution settings.");
+}
+
+export function canDeleteWorkspace(ctx: PermissionContext): Decision {
+  return requireWorkspaceOwner(ctx, "Only the workspace owner can delete this workspace.");
 }
 
 /**

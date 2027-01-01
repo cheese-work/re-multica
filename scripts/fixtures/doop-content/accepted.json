@@ -1,0 +1,16 @@
+{
+  "revision": "2026-12-30T10:04:13.138Z",
+  "frames": [
+    {
+      "file": "../../../design/rc-1310/approved/KHJpKFpmhn.html",
+      "width": 1440,
+      "height": 1067,
+      "items": ".mrl",
+      "expectedItems": 8,
+      "minVisible": 6,
+      "content": ".machinebar, .grouphead, .mrl",
+      "heading": ".runhead h2",
+      "startHeading": "Runs on this machine"
+    }
+  ]
+}

@@ -386,7 +386,7 @@ func (s *stubOverlayDB) QueryRow(_ context.Context, sql string, args ...any) pgx
 		return stubOverlayRow{row: []any{
 			c.ID, c.AppSlug, c.Scope, c.OwnerID, c.ConnectedBy, c.OauthClientID,
 			c.AccessToken, c.RefreshToken, c.ExpiresAt, c.Status,
-			c.ConnectedAt, c.LastUsedAt, c.CreatedAt, c.UpdatedAt, c.WorkspaceID,
+			c.ConnectedAt, c.LastUsedAt, c.CreatedAt, c.UpdatedAt, c.WorkspaceID, c.LastReadAt,
 		}}
 	default:
 		return stubOverlayRow{err: pgx.ErrNoRows}

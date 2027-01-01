@@ -17,7 +17,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { MoreHorizontal, Pencil, ShieldOff, Trash2, TriangleAlert } from "@multica/ui/icons";
 import { TWO_FACTOR_METHOD_ICONS } from "../../auth/two-factor-code-entry";
-import { usePasskeysUsable } from "../../auth/two-factor-proof";
+import { usePasskeysUsable, verificationMethods } from "../../auth/two-factor-proof";
 import { useLocale, useT } from "../../i18n";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 import {
@@ -121,6 +121,7 @@ export function TwoFactorSection() {
   const userId = useAuthStore((s) => s.user?.id ?? "");
   const { data: status } = useQuery({ ...twoFactorStatusOptions(userId), enabled: !!userId });
   const passkeysHere = usePasskeysUsable();
+  const { t: tAuth } = useT("auth");
   const [dialog, setDialog] = useState<DialogState>({
     target: { kind: "setup_totp" },
     open: false,
@@ -153,11 +154,7 @@ export function TwoFactorSection() {
       open: true,
       session: d.session + 1,
       enabled,
-      proofMethods: [
-        ...(passkeysHere && passkeysAvailable && passkeys.length > 0 ? (["passkey"] as const) : []),
-        ...(totpUsable ? (["totp"] as const) : []),
-        "recovery_code",
-      ],
+      proofMethods: [...verificationMethods(status, passkeysHere), "recovery_code"],
     }));
   const confirm = (action: TwoFactorConfirmAction) => openDialog({ kind: "confirm", action });
 
@@ -213,6 +210,11 @@ export function TwoFactorSection() {
             ) : undefined
           }
         >
+          {status.passkey_replacement_host && (
+            <p className="text-body text-muted-foreground">
+              {tAuth(($) => $.two_factor.passkey_other_address, { host: status.passkey_replacement_host })}
+            </p>
+          )}
           <SettingsCard>
             {enabled ? (
               <>

@@ -132,6 +132,9 @@
     "toast_member_add_failed": "添加 {{name}} 失败：{{error}}"
   },
   "create_project": {
+    "lookup_failed": "无法查看关联项目。请检查网络和工作区权限。",
+    "name_taken": "名称已被使用。请打开现有项目或更改名称。",
+    "unfiled": "文件夹不可用。请在项目列表中查找。",
     "title": "新建项目",
     "title_breadcrumb": "新建项目",
     "icon_tooltip": "选择图标",

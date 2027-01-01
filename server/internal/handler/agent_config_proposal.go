@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -55,6 +55,7 @@ type proposedAgentConfig struct {
 
 type agentConfigProposalRequest struct {
 	proposedAgentConfig
+	agentProfileInput
 	Operation          string    `json:"operation"`
 	MaxConcurrentTasks *int32    `json:"max_concurrent_tasks"`
 	RuntimeOrder       *[]string `json:"runtime_order"`
@@ -69,7 +70,7 @@ type AgentConfigProposalResponse struct {
 	TaskID     string          `json:"task_id"`
 	SourceKind string          `json:"source_kind"`
 	SourceID   string          `json:"source_id"`
-	Changes    json.RawMessage `json:"changes"`
+	Changes    json.RawMessage `json:"changes,omitempty"`
 }
 
 // CreateAgentConfigProposal records a run's proposal; it changes no setting or run.
@@ -109,8 +110,9 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 	inputValues := []any{uuidToString(target.ID), json.RawMessage(changes), req.Reason}
 	var generation string
 	var requestedOrder []pgtype.UUID
+	var profile agentProfile
 	if isAgentSettingsApproval(req.Operation) {
-		generation = strings.TrimSpace(os.Getenv("MULTICA_CONFIG_APPROVAL_GENERATION"))
+		generation = configApprovalGeneration()
 		if generation == "" {
 			http.NotFound(w, r)
 			return
@@ -135,6 +137,18 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 				return
 			}
 			requested = requestedOrder
+		}
+		if req.Operation == agentProfileOperation {
+			profile, err = req.agentProfileInput.normalize()
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if profile.includesCredential() {
+				writeError(w, http.StatusBadRequest, "proposals must not contain credentials")
+				return
+			}
+			requested = profile
 		}
 		inputValues = []any{req.Operation, uuidToString(target.ID), requested, req.Reason}
 	}
@@ -164,6 +178,14 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		}
 		if req.Operation == agentTaskCapOperation {
 			p.BeforeHash = agentTaskCapRevision(target)
+		} else if req.Operation == agentProfileOperation {
+			before, err := readAgentProfile(target)
+			if err != nil || before.includesCredential() {
+				writeError(w, http.StatusConflict, "the current agent profile cannot be included in a proposal")
+				return
+			}
+			p.Changes, _ = json.Marshal(agentProfileChange{Before: before, After: profile})
+			p.BeforeHash = agentProfileRevision(target, before)
 		} else if req.Operation == agentRuntimeOrderOperation {
 			preview, current, err := h.runtimeOrderApprovalState(r.Context(), h.Queries, target, requestedOrder, task.OriginatorUserID, pgtype.UUID{})
 			if err != nil {
@@ -209,6 +231,9 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "request_key was already used for a different proposal in this run")
 		return
 	}
+	if row.Operation.String == agentProfileOperation {
+		row.Changes = nil
+	}
 	writeJSON(w, code, AgentConfigProposalResponse{ID: uuidToString(row.ID), Status: row.Status, TaskID: uuidToString(row.TaskID),
 		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes})
 }
@@ -239,8 +264,14 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 	} else if kind != p.SourceKind || id != p.SourceID {
 		return row, 0, http.StatusConflict, "this run's source changed; propose again"
 	}
-	if p.Operation.String == workspaceRepoAddOperation && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+	if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
 		return row, 0, http.StatusForbidden, "the run originator cannot read workspace repositories"
+	}
+	if p.Operation.String == agentProfileOperation {
+		target, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: p.TargetAgentID, WorkspaceID: p.WorkspaceID})
+		if err != nil || !canProposeAgentSettings(ctx, q, target, task.OriginatorUserID) {
+			return row, 0, http.StatusForbidden, "the run originator cannot manage this agent"
+		}
 	}
 	code := http.StatusCreated
 	row, err = q.CreateAgentConfigProposal(ctx, p)
@@ -250,16 +281,22 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 			WorkspaceID: p.WorkspaceID, TaskID: p.TaskID, RequestKey: p.RequestKey,
 		})
 	}
+	var notices inbox.Deferred
+	if err == nil && code == http.StatusCreated && (p.Operation.String == agentProfileOperation ||
+		p.Operation.String == workspaceRepoAddOperation || (p.Operation.String == workspaceSettingsOperation && providerBrakeOnly(p.Changes))) {
+		err = deliverConfigApproval(ctx, q, &notices, row, task)
+	}
 	if err != nil || tx.Commit(ctx) != nil {
 		return row, 0, http.StatusInternalServerError, "failed to save proposal"
 	}
+	notices.Flush(h.Bus)
 	return row, code, 0, ""
 }
 
 // decodeAgentConfigProposal accepts one object of exact, unique, non-null fields.
 func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, error) {
 	var req agentConfigProposalRequest
-	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key", "operation", "max_concurrent_tasks", "runtime_order")
+	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key", "operation", "max_concurrent_tasks", "runtime_order", "description", "conversation_starters")
 	if err != nil {
 		return req, err
 	}
@@ -269,6 +306,9 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 	c := req.proposedAgentConfig
 	req.Reason = strings.TrimSpace(req.Reason)
 	switch {
+	case (req.Operation == agentProfileOperation || req.agentProfileInput.hasFields()) &&
+		(req.Operation != agentProfileOperation || c != (proposedAgentConfig{}) || req.MaxConcurrentTasks != nil || req.RuntimeOrder != nil):
+		return req, errors.New("the profile operation accepts only description and conversation_starters")
 	case (req.Operation == agentRuntimeOrderOperation || req.RuntimeOrder != nil) &&
 		(req.Operation != agentRuntimeOrderOperation || req.RuntimeOrder == nil || c != (proposedAgentConfig{}) || req.MaxConcurrentTasks != nil):
 		return req, errors.New("the runtime order operation accepts only runtime_order")

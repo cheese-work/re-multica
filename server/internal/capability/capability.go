@@ -55,6 +55,8 @@ const (
 	WorkspaceRead         Capability = "workspace.read"
 	WorkspaceUpdate       Capability = "workspace.update"
 	WorkspaceDelete       Capability = "workspace.delete"
+	GitHubReadGrantManage Capability = "github.read_grant.manage"
+	StuckWorkNotice       Capability = "stuck_work.notice"
 	MemberRead            Capability = "member.read"
 	MemberInvite          Capability = "member.invite"
 	MemberManage          Capability = "member.manage"
@@ -80,6 +82,7 @@ const (
 	AgentInstructionsRead Capability = "agent.instructions.read"
 	AgentSecretsReadOwn   Capability = "agent.secrets.read.own"
 	AgentSecretsReadAny   Capability = "agent.secrets.read.any"
+	SkillImportHosted     Capability = "skill.import.hosted"
 	SkillRead             Capability = "skill.read"
 	SkillManageAny        Capability = "skill.manage.any"
 	SquadCreate           Capability = "squad.create"
@@ -101,6 +104,8 @@ const (
 	AuditRead             Capability = "audit.read"
 )
 
+const RuntimeHostMetricsRead Capability = "runtime.host_metrics.read"
+
 type definition struct {
 	roles  string
 	listed bool
@@ -114,6 +119,8 @@ type definition struct {
 type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	RuntimeHostMetricsRead: {"OA", false},
+
 	WorkspaceConfigApprove: {"O", false},
 
 	WorkspaceReadFull:    {"OAM", true},
@@ -161,6 +168,8 @@ var definitions = map[Capability]definition{
 	WorkspaceRead:         {"OAMG", false},
 	WorkspaceUpdate:       {"OA", false},
 	WorkspaceDelete:       {"O", false},
+	GitHubReadGrantManage: {"O", false},
+	StuckWorkNotice:       {"O", false},
 	MemberRead:            {"OAMG", false},
 	MemberInvite:          {"OA", false},
 	MemberManage:          {"OA", false},
@@ -185,7 +194,8 @@ var definitions = map[Capability]definition{
 	AgentManageAny:        {"OA", true},
 	AgentInstructionsRead: {"OAM", true},
 	AgentSecretsReadOwn:   {"OAM", true},
-	AgentSecretsReadAny:   {"OA", true},
+	AgentSecretsReadAny:   {"O", true},
+	SkillImportHosted:     {"O", false},
 	SkillRead:             {"OAM", true},
 	SkillManageAny:        {"OA", true},
 	SquadCreate:           {"OA", false},

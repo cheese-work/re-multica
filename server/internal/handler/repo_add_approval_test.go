@@ -75,6 +75,27 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 			map[string]any{"ceremony": proof.Ceremony, "credential": proof.Credential})
 	}
 
+	locate := func(userID string) *testutil.Response {
+		r := request(userID, "browser", true, nil)
+		r.URL.RawQuery = "issue_id=" + issue
+		return testutil.Call(t, testHandler.ListConfigApprovals, r)
+	}
+	var locators []configApprovalLocator
+	locate(owner).Want(http.StatusOK).JSON(&locators)
+	if len(locators) != 1 || locators[0].ID != id || locators[0].SourceID != comment {
+		t.Fatalf("owner repository locators = %+v", locators)
+	}
+	locate(admin).Want(http.StatusForbidden)
+	if preview := call(testHandler.GetConfigApproval, admin, "admin-browser", true, nil).Want(http.StatusOK).Map(); len(preview) != 2 || preview["status"] != "pending" || preview["id"] != id {
+		t.Fatalf("admin preview should only expose id and status: %+v", preview)
+	}
+	preview := func() map[string]any {
+		return call(testHandler.GetConfigApproval, owner, "owner-browser", true, nil).Want(http.StatusOK).Map()
+	}
+	if got := preview(); got["operation"] != workspaceRepoAddOperation || got["can_decide"] != true || got["expires_at"] == nil {
+		t.Fatalf("unexpected repository preview: %+v", got)
+	}
+
 	begin(owner, "owner-browser", false).Want(http.StatusForbidden)
 	begin(admin, "admin-browser", true).Want(http.StatusForbidden)
 	var ceremony passkeyCeremony
@@ -114,6 +135,10 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 	if _, err := testPool.Exec(ctx, `UPDATE workspace SET repos = '[{"url":"https://github.com/example/existing"}]' WHERE id = $1`, workspace); err != nil {
 		t.Fatal(err)
 	}
+	if got := preview(); got["status"] != "stale" || got["can_decide"] != false {
+		t.Fatalf("repository revision moved but preview still allows approval: %+v", got)
+	}
+
 	begin(owner, "owner-browser", true).Want(http.StatusConflict)
 	apply(owner, "owner-browser", true, proof).Want(http.StatusConflict)
 	if _, err := testPool.Exec(ctx, `UPDATE workspace SET repos = '[{"url":"https://github.com/example/existing",
@@ -290,7 +315,7 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 			var ceremony passkeyCeremony
 			call(testHandler.BeginConfigApproval, http.MethodPost, owner, id, nil).Want(http.StatusOK).JSON(&ceremony)
 			proof := map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
-			call(testHandler.DeclineRepoAddApproval, http.MethodPost, outsider, id, nil).Want(http.StatusNotFound)
+			call(testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, outsider, id, nil).Want(http.StatusNotFound)
 			call(testHandler.ApplyConfigApproval, http.MethodPost, outsider, id, proof).Want(http.StatusNotFound)
 			if tc.full {
 				_, err := testPool.Exec(t.Context(), `INSERT INTO issue_wakeup
@@ -316,7 +341,7 @@ func TestRepoAddApprovalContinuationSources(t *testing.T) {
 			}
 			var immediate repoAddReceipt
 			call(testHandler.ApplyConfigApproval, http.MethodPost, owner, id, proof).Want(http.StatusOK).JSON(&immediate)
-			call(testHandler.DeclineRepoAddApproval, http.MethodPost, owner, id, nil).Want(http.StatusConflict)
+			call(testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, owner, id, nil).Want(http.StatusConflict)
 			if tc.issueStatus == "done" && (immediate.Continuation.State != "unavailable" || immediate.Continuation.WakeupID != "") {
 				t.Fatalf("apply on a done issue: %+v", immediate.Continuation)
 			}

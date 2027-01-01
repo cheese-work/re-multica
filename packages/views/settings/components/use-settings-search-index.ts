@@ -199,6 +199,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "profile",
+        anchor: "linked-chat-accounts",
+        title: tr(($) => $.account.linked_chats.title),
+        description: tr(($) => $.account.linked_chats.description),
+      },
+      {
+        tab: "profile",
         anchor: "delete-account",
         title: tr(($) => $.account.delete.title),
         description: tr(($) => $.account.delete.description),
@@ -449,6 +455,7 @@ export function useSettingsSearchIndex(
         keywords: [enSettings.access.tabs.tokens, "personal access tokens"],
       },
       // Workspace
+      { tab: "workspace", anchor: "workspace-stop", title: tr(($) => $.workspace_stop.title) },
       { tab: "workspace", anchor: "name", title: tr(($) => $.workspace.name_label) },
       { tab: "workspace", anchor: "description", title: tr(($) => $.workspace.description_label) },
       {

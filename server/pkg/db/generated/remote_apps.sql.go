@@ -23,7 +23,7 @@ func (q *Queries) DeleteRemoteAppOAuthClient(ctx context.Context, id pgtype.UUID
 }
 
 const getActiveRemoteAppConnection = `-- name: GetActiveRemoteAppConnection :one
-SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id FROM remote_app_connection
+SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id, last_read_at FROM remote_app_connection
 WHERE app_slug = $1 AND scope = $2 AND owner_id = $3 AND status = 'active'
   AND (workspace_id = $4::uuid OR workspace_id IS NULL)
 ORDER BY (workspace_id IS NULL)
@@ -61,12 +61,13 @@ func (q *Queries) GetActiveRemoteAppConnection(ctx context.Context, arg GetActiv
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceID,
+		&i.LastReadAt,
 	)
 	return i, err
 }
 
 const getRemoteAppConnection = `-- name: GetRemoteAppConnection :one
-SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id FROM remote_app_connection
+SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id, last_read_at FROM remote_app_connection
 WHERE id = $1
 `
 
@@ -89,12 +90,13 @@ func (q *Queries) GetRemoteAppConnection(ctx context.Context, id pgtype.UUID) (R
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceID,
+		&i.LastReadAt,
 	)
 	return i, err
 }
 
 const getRemoteAppConnectionForOwner = `-- name: GetRemoteAppConnectionForOwner :one
-SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id FROM remote_app_connection
+SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id, last_read_at FROM remote_app_connection
 WHERE id = $1 AND scope = $2 AND owner_id = $3
 `
 
@@ -124,6 +126,7 @@ func (q *Queries) GetRemoteAppConnectionForOwner(ctx context.Context, arg GetRem
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceID,
+		&i.LastReadAt,
 	)
 	return i, err
 }
@@ -235,7 +238,7 @@ func (q *Queries) InsertRemoteAppOAuthClient(ctx context.Context, arg InsertRemo
 }
 
 const listRemoteAppConnectionsForOwner = `-- name: ListRemoteAppConnectionsForOwner :many
-SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id FROM remote_app_connection
+SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id, last_read_at FROM remote_app_connection
 WHERE scope = $1 AND owner_id = $2 AND status <> 'revoked'
   AND (workspace_id = $3::uuid OR workspace_id IS NULL)
 ORDER BY (workspace_id IS NULL), connected_at DESC
@@ -275,6 +278,7 @@ func (q *Queries) ListRemoteAppConnectionsForOwner(ctx context.Context, arg List
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.WorkspaceID,
+			&i.LastReadAt,
 		); err != nil {
 			return nil, err
 		}
@@ -287,7 +291,7 @@ func (q *Queries) ListRemoteAppConnectionsForOwner(ctx context.Context, arg List
 }
 
 const lockRemoteAppConnection = `-- name: LockRemoteAppConnection :one
-SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id FROM remote_app_connection
+SELECT id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id, last_read_at FROM remote_app_connection
 WHERE id = $1
 FOR UPDATE
 `
@@ -313,8 +317,25 @@ func (q *Queries) LockRemoteAppConnection(ctx context.Context, id pgtype.UUID) (
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceID,
+		&i.LastReadAt,
 	)
 	return i, err
+}
+
+const recordConnectorRead = `-- name: RecordConnectorRead :exec
+UPDATE remote_app_connection
+SET last_read_at = GREATEST(last_read_at, now())
+WHERE id = $1 AND connected_at = $2 AND status = 'active'
+`
+
+type RecordConnectorReadParams struct {
+	ID          pgtype.UUID        `json:"id"`
+	ConnectedAt pgtype.Timestamptz `json:"connected_at"`
+}
+
+func (q *Queries) RecordConnectorRead(ctx context.Context, arg RecordConnectorReadParams) error {
+	_, err := q.db.Exec(ctx, recordConnectorRead, arg.ID, arg.ConnectedAt)
+	return err
 }
 
 const setRemoteAppConnectionStatus = `-- name: SetRemoteAppConnectionStatus :exec
@@ -376,9 +397,9 @@ const upsertRemoteAppConnection = `-- name: UpsertRemoteAppConnection :one
 
 INSERT INTO remote_app_connection (
     app_slug, scope, owner_id, connected_by, oauth_client_id,
-    access_token, refresh_token, expires_at, status, workspace_id
+    access_token, refresh_token, expires_at, status, workspace_id, last_read_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, 'active', $9
+    $1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10
 )
 ON CONFLICT (scope, owner_id, app_slug, workspace_id) DO UPDATE SET
     connected_by    = EXCLUDED.connected_by,
@@ -386,10 +407,11 @@ ON CONFLICT (scope, owner_id, app_slug, workspace_id) DO UPDATE SET
     access_token    = EXCLUDED.access_token,
     refresh_token   = EXCLUDED.refresh_token,
     expires_at      = EXCLUDED.expires_at,
+    last_read_at = EXCLUDED.last_read_at,
     status          = 'active',
     connected_at    = now(),
     updated_at      = now()
-RETURNING id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id
+RETURNING id, app_slug, scope, owner_id, connected_by, oauth_client_id, access_token, refresh_token, expires_at, status, connected_at, last_used_at, created_at, updated_at, workspace_id, last_read_at
 `
 
 type UpsertRemoteAppConnectionParams struct {
@@ -402,6 +424,7 @@ type UpsertRemoteAppConnectionParams struct {
 	RefreshToken  []byte             `json:"refresh_token"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	LastReadAt    pgtype.Timestamptz `json:"last_read_at"`
 }
 
 // =====================
@@ -418,6 +441,7 @@ func (q *Queries) UpsertRemoteAppConnection(ctx context.Context, arg UpsertRemot
 		arg.RefreshToken,
 		arg.ExpiresAt,
 		arg.WorkspaceID,
+		arg.LastReadAt,
 	)
 	var i RemoteAppConnection
 	err := row.Scan(
@@ -436,6 +460,7 @@ func (q *Queries) UpsertRemoteAppConnection(ctx context.Context, arg UpsertRemot
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceID,
+		&i.LastReadAt,
 	)
 	return i, err
 }

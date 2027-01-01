@@ -76,6 +76,13 @@ func TestRepoAddProposalUsesTaskSourceWithoutWritingRepos(t *testing.T) {
 				view.Changes[0].URL != strings.TrimSpace(input["url"].(string)) {
 				t.Fatal("proposal does not match the run's source and normalized repository")
 			}
+
+			var notices int
+			var safe bool
+			if err := testPool.QueryRow(t.Context(), `SELECT count(*), COALESCE(bool_and(recipient_id = $2 AND details = jsonb_build_object('proposal_id', $1::text)), false)
+				FROM inbox_item WHERE type = 'config_approval_requested' AND details->>'proposal_id' = $1`, view.ID, testUserID).Scan(&notices, &safe); err != nil || notices != 1 || !safe {
+				t.Fatalf("expected one value-free owner notice after retry, got %d, safe=%v, err=%v", notices, safe, err)
+			}
 			apply := dbfx.JSONRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/confirmations/"+view.ID+"/apply", nil)
 			apply.Header.Set("Authorization", "Bearer "+token)
 			apply.Header.Set("X-Workspace-ID", testWorkspaceID)

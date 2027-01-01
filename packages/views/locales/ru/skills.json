@@ -156,7 +156,6 @@
     "toast_delete_failed": "Не удалось удалить навык",
     "refresh": {
       "source_github": "GitHub",
-      "source_skills_sh": "Skills.sh",
       "source_clawhub": "ClawHub",
       "toast_success": "Навык обновлён из {{source}}",
       "toast_failed": "Не удалось обновить навык",
@@ -373,7 +372,6 @@
       "import": "Импортировать",
       "importing": "Импорт…",
       "importing_clawhub": "Импорт из ClawHub…",
-      "importing_skills_sh": "Импорт из Skills.sh…",
       "importing_github": "Импорт из GitHub…",
       "name_conflict_hint": " Название импортируемого навыка уже существует — удалите существующий и повторите попытку.",
       "fallback_error": "Ошибка импорта",

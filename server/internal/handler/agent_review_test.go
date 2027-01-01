@@ -36,6 +36,20 @@ const (
 	reviewBaseC  = "cccccccccccccccccccccccccccccccccccccccc"
 )
 
+var reviewCommitTime = time.Date(2025, time.January, 2, 12, 0, 0, 0, time.UTC)
+
+func reviewAuthorCommit(name string, authoredAt, committedAt time.Time) map[string]any {
+	author := map[string]any{"name": name}
+	if !authoredAt.IsZero() {
+		author["date"] = authoredAt
+	}
+	committer := map[string]any{}
+	if !committedAt.IsZero() {
+		committer["date"] = committedAt
+	}
+	return map[string]any{"commit": map[string]any{"author": author, "committer": committer}}
+}
+
 type postedReviewStatus struct{ SHA, State, Context, Description string }
 
 // AgentReviewPassResponse is the PASS endpoint's reply.
@@ -150,7 +164,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		defer g.mu.Unlock()
 		out := []any{}
 		for _, a := range g.authors {
-			out = append(out, map[string]any{"commit": map[string]any{"author": map[string]string{"name": a}}})
+			out = append(out, reviewAuthorCommit(a, reviewCommitTime, reviewCommitTime))
 		}
 		if g.commits != nil {
 			out = g.commits
@@ -247,7 +261,8 @@ func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFix
 	f.otherIssue = dbfx.Issue(t, "agent review other "+suffix)
 	f.taskID = dbfx.Task(t, f.reviewerID, testutil.Cols{"status": "running", "issue_id": f.issueID, "runtime_id": f.reviewerRuntime,
 		"originator_user_id": testUserID, "accountable_user_id": testUserID})
-	f.authorTaskID = dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": time.Now(), "issue_id": f.issueID, "runtime_id": authorRuntime,
+	f.authorTaskID = dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": reviewCommitTime.Add(-time.Minute), "completed_at": reviewCommitTime.Add(time.Minute),
+		"issue_id": f.issueID, "runtime_id": authorRuntime,
 		"originator_user_id": testUserID, "accountable_user_id": testUserID})
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{WorkspaceID: parseUUID(testWorkspaceID),
 		InstallationID: f.installationID, AccountLogin: "acme-" + suffix, AccountType: "Organization"}); err != nil {
@@ -638,7 +653,7 @@ func TestAgentReviewRetryAndCleanSession(t *testing.T) {
 	f := newAgentReviewFixture(t, "claude")
 	body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[],"same_lab_clean_session_reason":"other lab unavailable"}`, reviewHeadH, reviewBaseB)
 	testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusBadRequest)
-	dbfx.Exec(t, `UPDATE agent_task_queue SET force_fresh_session = true, started_at = now() WHERE id = $1`, f.taskID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET force_fresh_session = true, started_at = $2 WHERE id = $1`, f.taskID, reviewCommitTime.Add(-time.Minute))
 	if err := testHandler.Queries.UpsertTaskContextReceipt(context.Background(), db.UpsertTaskContextReceiptParams{
 		TaskID: parseUUID(f.taskID), WorkspaceID: parseUUID(testWorkspaceID), IssueID: parseUUID(f.issueID),
 		Receipt: []byte(`{"schema_version":1,"runtime":"claude","resumed_session":false}`),
@@ -777,7 +792,7 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 			}
 			f.gh.set(func(g *fakeReviewGitHub) {
 				g.commits = []any{
-					map[string]any{"commit": map[string]any{"author": map[string]string{"name": f.authorName + " (Multica)"}}},
+					reviewAuthorCommit(f.authorName+" (Multica)", reviewCommitTime, reviewCommitTime),
 					map[string]any{
 						"sha": reviewHeadH, "author": map[string]string{"login": "acme-app[bot]", "type": "Bot"},
 						"committer": map[string]string{"login": "web-flow"},
@@ -808,5 +823,13 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 				t.Fatalf("status = %+v, want %s", got, tc.state)
 			}
 		})
+	}
+}
+
+func TestProviderLimitCancelledRunAddsNoAuthor(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	dbfx.Task(t, f.authorID, testutil.Cols{"status": "cancelled", "started_at": nil, "completed_at": reviewCommitTime.Add(time.Minute), "issue_id": f.issueID, "runtime_id": f.reviewerRuntime})
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "success" {
+		t.Fatalf("unstarted author: %+v", out)
 	}
 }

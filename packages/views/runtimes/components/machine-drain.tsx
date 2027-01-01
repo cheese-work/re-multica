@@ -13,7 +13,6 @@ import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
-import { cn } from "@multica/ui/lib/utils";
 import { backupCandidates, backupEntry } from "../../agents/backup-machines";
 import { useT } from "../../i18n";
 import { ObjectSectionCard } from "../../layout/object-page";
@@ -75,6 +74,7 @@ export function MachineRuns({
   const { t } = useT("runtimes");
   const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const groupId = useId();
   const machines = buildRuntimeMachines(runtimes, { now: Date.now() });
 
   const nameOf = (runtimeId: string | null) =>
@@ -92,59 +92,135 @@ export function MachineRuns({
         return [t(($) => $.machine.drain.finished)];
     }
     const here = paused ? t(($) => $.machine.drain.finishing) : t(($) => $.machine.drain.running);
-    switch (run.stays_reason) {
-      case "":
-        return [here, t(($) => $.machine.drain.backup, { name })];
-      case "not_an_issue":
-        return [here, t(($) => $.machine.drain.stays_not_an_issue)];
+    return [here, run.stays_reason ? undefined : t(($) => $.machine.drain.backup, { name })];
+  };
+
+  const reasonOf = (reason: string) => {
+    switch (reason) {
       case "no_backup":
-        return [here, t(($) => $.machine.drain.stays_no_backup)];
+        return t(($) => $.machine.drain.stays_no_backup);
+      case "not_an_issue":
+        return t(($) => $.machine.drain.stays_not_an_issue);
       case "follow_up":
-        return [here, t(($) => $.machine.drain.stays_follow_up)];
+        return t(($) => $.machine.drain.stays_follow_up);
       case "no_access":
-        return [here, t(($) => $.machine.drain.stays_no_access)];
+        return t(($) => $.machine.drain.stays_no_access);
       case "project_folder":
-        return [here, t(($) => $.machine.drain.stays_project_folder)];
+        return t(($) => $.machine.drain.stays_project_folder);
       default:
-        return [here, t(($) => $.machine.drain.stays_cannot_steer)];
+        return t(($) => $.machine.drain.stays_cannot_steer);
     }
   };
 
+  const byReason = new Map<string, MachineRun[]>([["no_backup", []]]);
+  for (const run of runs) {
+    const reason = run.state === "running" ? run.stays_reason : "";
+    const group = byReason.get(reason);
+    if (group) group.push(run);
+    else byReason.set(reason, [run]);
+  }
+  const oneOff: MachineRun[] = [];
+  const shared: [string, MachineRun[]][] = [];
+  for (const [reason, group] of byReason) {
+    if (!reason || reason === "no_backup") continue;
+    if (group.length === 1) oneOff.push(...group);
+    else shared.push([reason, group]);
+  }
+  const groups: [string | null, MachineRun[]][] = [
+    ["no_backup", byReason.get("no_backup") ?? []],
+    [null, oneOff],
+    ...shared,
+    ["", byReason.get("") ?? []],
+  ];
+
   return (
     <ObjectSectionCard className="@container">
-      <ul aria-label={t(($) => daemon ? $.sandbox.daemon_runs : $.machine.drain.runs_label)} className="divide-y">
-        {runs.map((run) => {
-          const [status, detail] = statusOf(run);
-          const agent = agents.find(({ id }) => id === run.agent_id);
-          const text = detail && <p className="text-muted-foreground">{detail}</p>;
+      <div aria-label={t(($) => daemon ? $.sandbox.daemon_runs : $.machine.drain.runs_label)} role="region" className="divide-y">
+        {groups.map(([reason, group]) => {
+          if (!group.length) return null;
+          const noBackup = reason === "no_backup";
+          const groupKey = reason == null ? "other" : `reason-${reason}`;
+          const headingId = `${groupId}-${groupKey}`;
+          const title = reason
+            ? reasonOf(reason)
+            : reason == null
+              ? t(($) => $.machine.drain.group_other_staying)
+              : t(($) => $.machine.drain.group_backup_or_settled);
+          const count = reason
+            ? t(($) => $.machine.drain.affected, { count: group.length })
+            : t(($) => $.machine.drain.run_count, { count: group.length });
+          const effectId = `${headingId}-move`;
+          const settingsShown = new Set<string>();
           return (
-            <li
-              key={run.task_id}
-              className="grid gap-x-6 gap-y-1.5 px-3 py-2 text-caption @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1fr)] @2xl:items-center"
-            >
-              <RunName run={run} agentName={agent?.name} />
-              <Track state={run.state} movable={run.state !== "finished" && !run.stays_reason} />
-              <div className="min-w-0">
-                <p>{status}</p>
-                {paused && agent && run.state === "running" && run.stays_reason === "no_backup" ? (
-                  <MoveRun wsId={wsId} runtimeId={runtimeId} taskId={run.task_id} agent={agent} runtimes={runtimes} nameOf={nameOf}>
-                    {text}
-                  </MoveRun>
-                ) : (
-                  text
+            <div key={groupKey} className="group">
+              <div className="bg-muted px-3 py-2 text-caption">
+                <h3 id={headingId} className="font-medium">{title}</h3>
+                <p className="text-muted-foreground">{count}</p>
+                {noBackup && (
+                  <p id={effectId} className="hidden text-muted-foreground group-has-[[data-move-run]]:block">
+                    {t(($) => $.machine.drain.move_effect)}
+                  </p>
                 )}
               </div>
-            </li>
+              <ul aria-labelledby={headingId} className="divide-y">
+                {group.map((run) => {
+                  const [status, detail] = statusOf(run);
+                  const rowDetail = reason == null ? reasonOf(run.stays_reason) : detail;
+                  const agent = agents.find(({ id }) => id === run.agent_id);
+                  const showSettings = noBackup && !!agent && !settingsShown.has(run.agent_id);
+                  if (showSettings) settingsShown.add(run.agent_id);
+                  const identityId = `${groupId}-run-${run.task_id}`;
+                  return (
+                    <li key={run.task_id} className="grid gap-x-4 gap-y-1.5 px-3 py-2 text-caption @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] @2xl:items-center">
+                      <RunName id={identityId} run={run} agentName={agent?.name} />
+                      <div className="min-w-0">
+                        <p>{status}</p>
+                        {rowDetail && <p className="text-muted-foreground">{rowDetail}</p>}
+                      </div>
+                      {noBackup && agent && (
+                        <div className="flex flex-wrap items-center gap-x-3">
+                          {showSettings && (
+                            <BackupSettingsLink wsId={wsId} agent={agent} identityId={identityId} />
+                          )}
+                          {paused && (
+                            <MoveRun wsId={wsId} runtimeId={runtimeId} taskId={run.task_id} agent={agent} runtimes={runtimes} nameOf={nameOf} effectId={effectId} identityId={identityId} />
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           );
         })}
-      </ul>
+      </div>
     </ObjectSectionCard>
+  );
+}
+
+function BackupSettingsLink({ wsId, agent, identityId }: { wsId: string; agent: Agent; identityId: string }) {
+  const { t } = useT("runtimes");
+  const paths = useWorkspacePaths();
+  const labelId = useId();
+  const canEdit = useAgentPermissions(agent, wsId).canEdit.allowed;
+  if (!canEdit || agent.archived_at) return null;
+
+  return (
+    <AppLink
+      id={labelId}
+      href={`${paths.agentDetail(agent.id)}?view=runtime_order`}
+      aria-labelledby={`${labelId} ${identityId}`}
+      className="inline-flex min-h-11 items-center underline"
+    >
+      {t(($) => $.machine.drain.backup_settings)}
+    </AppLink>
   );
 }
 
 /**
  * Give the agent of a run its first backup machine and move the run there, in
- * one click. Shows `children` while there is no machine to offer.
+ * one click.
  */
 function MoveRun({
   wsId,
@@ -153,7 +229,8 @@ function MoveRun({
   agent,
   runtimes,
   nameOf,
-  children,
+  effectId,
+  identityId,
 }: {
   wsId: string;
   runtimeId: string;
@@ -161,7 +238,8 @@ function MoveRun({
   agent: Agent;
   runtimes: AgentRuntime[];
   nameOf: (runtimeId: string) => string;
-  children: React.ReactNode;
+  effectId: string;
+  identityId: string;
 }) {
   const { t } = useT("runtimes");
   const userId = useAuthStore((state) => state.user?.id ?? null);
@@ -169,7 +247,7 @@ function MoveRun({
   const { data: order } = useQuery({ ...runtimeOrderOptions(wsId, agent.id), enabled: canEdit });
   const save = useSaveRuntimeOrder(agent.id);
   const drain = useDrainMachine(wsId);
-  const effectId = useId();
+  const buttonId = useId();
   const current = runtimes.find(({ id }) => id === agent.runtime_id);
   // While moves are off or held, a new backup would not take the run.
   const backup =
@@ -178,7 +256,7 @@ function MoveRun({
           ({ id }) => !order.entries.some((entry) => entry.runtime_id === id),
         )
       : undefined;
-  if (!order || !backup) return children;
+  if (!order || !backup) return null;
 
   const name = nameOf(backup.id);
   const move = async () => {
@@ -190,55 +268,42 @@ function MoveRun({
     }
   };
   return (
-    <>
-      <p id={effectId} className="text-muted-foreground">{t(($) => $.machine.drain.move_effect, { name })}</p>
-      <Button
-        size="sm"
-        variant="outline"
-        className="mt-1.5"
-        aria-describedby={effectId}
-        disabled={save.isPending || drain.isPending}
-        onClick={() => void move()}
-      >
-        {t(($) => $.machine.drain.move, { name })}
-      </Button>
-    </>
+    <Button
+      id={buttonId}
+      data-move-run=""
+      size="sm"
+      variant="outline"
+      className="min-h-11 whitespace-normal"
+      aria-labelledby={`${buttonId} ${identityId}`}
+      aria-describedby={effectId}
+      disabled={save.isPending || drain.isPending}
+      onClick={() => void move()}
+    >
+      {t(($) => $.machine.drain.move, { name })}
+    </Button>
   );
 }
 
-function RunName({ run, agentName }: { run: MachineRun; agentName?: string }) {
+function RunName({ id, run, agentName }: { id: string; run: MachineRun; agentName?: string }) {
   const { t } = useT("runtimes");
   const paths = useWorkspacePaths();
   const prefix = useCurrentWorkspace()?.issue_prefix;
   const identifier = prefix && run.issue_number ? `${prefix}-${run.issue_number}` : null;
   return (
-    <div className="min-w-0">
-      <AppLink href={paths.agentDetail(run.agent_id)} className="block truncate font-medium hover:underline">
+    <div id={id} className="min-w-0 break-words">
+      <AppLink href={paths.agentDetail(run.agent_id)} className="block font-medium hover:underline">
         {agentName ?? t(($) => $.machine.drain.agent)}
       </AppLink>
       {run.issue_id ? (
         <AppLink
           href={paths.issueDetail(issueRouteRef({ id: run.issue_id, identifier }))}
-          className="block truncate text-muted-foreground hover:underline"
+          className="block text-muted-foreground hover:underline"
         >
           {[identifier, run.issue_title].filter(Boolean).join(" ")}
         </AppLink>
       ) : (
-        <p className="truncate text-muted-foreground">{t(($) => $.machine.drain.no_issue)}</p>
+        <p className="text-muted-foreground">{t(($) => $.machine.drain.no_issue)}</p>
       )}
-    </div>
-  );
-}
-
-/** From this machine (left) to its backup (right). The status says the same in words. */
-function Track({ state, movable }: { state: string; movable: boolean }) {
-  const at = state === "moved" ? "100%" : state === "moving" ? "60%" : "0%";
-  const color = movable ? "bg-brand" : "bg-muted-foreground";
-  return (
-    <div aria-hidden="true" className="relative mx-1 h-2">
-      <div className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-border" />
-      <div className={cn("absolute left-0 top-1/2 h-0.5 -translate-y-1/2 rounded-full", color)} style={{ width: at }} />
-      <div className={cn("absolute top-0 size-2 -translate-x-1/2 rounded-full", color)} style={{ left: at }} />
     </div>
   );
 }

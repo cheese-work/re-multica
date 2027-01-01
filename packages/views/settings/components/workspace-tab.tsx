@@ -50,6 +50,7 @@ import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
 import { DaemonMirrorSection } from "./daemon-mirror-section";
+import { WorkspaceStopSection } from "./workspace-stop-section";
 import { DispatchPauseSection } from "./dispatch-pause-section";
 import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { daemonMirrorOptions } from "@multica/core/runtimes";
@@ -360,6 +361,10 @@ export function WorkspaceTab() {
         />
       }
     >
+      {membersFetched && user?.id ? (
+        <WorkspaceStopSection key={`${workspace.id}:${user.id}:${canManageWorkspace}`}
+          workspace={workspace} viewerId={user.id} canManage={canManageWorkspace} />
+      ) : null}
       {readOnly ? <SettingsReadOnlyNotice wsId={workspace.id} /> : null}
       <SettingsSection>
         <SettingsCard>
@@ -473,7 +478,7 @@ export function WorkspaceTab() {
               example: `${workspace.issue_prefix}-123`,
             })}
           >
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-2">
               <code className="rounded-md bg-muted px-2 py-1 font-mono text-caption font-medium text-foreground">
                 {workspace.issue_prefix}
               </code>

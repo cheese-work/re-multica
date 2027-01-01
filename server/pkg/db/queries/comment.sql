@@ -525,28 +525,33 @@ SELECT c.* FROM comment c
 WHERE c.issue_id = @issue_id
   AND (c.id = ANY(@planned_comment_ids::uuid[])
        OR comment_thread_root_id(c.id) = sqlc.narg('comment_thread_id')::uuid
-       -- An agent comment that steered this run but was never read took the
-       -- place of the follow-up its mention would have queued; replay it.
-       OR (c.author_type = 'agent' AND EXISTS (
+       -- A comment that steered this run but was never read took the place of
+       -- the follow-up its trigger would have queued; replay it, whichever
+       -- thread it is in. A member comment needs a confirmed miss.
+       OR EXISTS (
            SELECT 1 FROM task_supplement steered
            WHERE steered.comment_id = c.id AND steered.task_id = sqlc.narg('task_id')::uuid
-             AND steered.status <> 'delivered'
-       )))
+             AND ((c.author_type = 'agent' AND steered.status <> 'delivered')
+                  OR (c.author_type = 'member' AND steered.status = 'failed' AND steered.failure_reason = 'turn_missed'))
+       ))
   -- A deleted comment is no longer input, even when replies keep its row.
   AND c.deleted_at IS NULL
   -- A member comment that steered this agent's running turn belongs to that
-  -- turn, regardless of delivery status: failed delivery must not become an
-  -- automatic new run, because the member sees the failure and can retry or
-  -- send it as a new run. No one watches an agent's steering receipt, so an
-  -- agent comment belongs to the turn only once delivered; otherwise it is
-  -- replayed like any other mention. The same comment still reconciles
-  -- normally for any other agent it addressed without steering.
+  -- turn unless this completing run provably missed it (turn_missed). Any
+  -- other failed delivery is ambiguous and must not become an automatic new
+  -- run: the member sees the failure and can retry or send it as a new run.
+  -- No one watches an agent's steering receipt, so an agent comment belongs to
+  -- the turn only once delivered; otherwise it is replayed like any other
+  -- mention. The same comment still reconciles normally for any other agent
+  -- it addressed without steering.
   AND NOT EXISTS (
       SELECT 1 FROM task_supplement s
       JOIN agent_task_queue bound ON bound.id = s.task_id
       WHERE s.comment_id = c.id AND s.workspace_id = c.workspace_id
         AND bound.agent_id = @agent_id
         AND (c.author_type <> 'agent' OR s.status = 'delivered')
+        AND NOT (s.task_id IS NOT DISTINCT FROM sqlc.narg('task_id')::uuid
+                 AND s.status = 'failed' AND s.failure_reason IS NOT DISTINCT FROM 'turn_missed')
   )
   -- An explicit member/agent cancellation acknowledges the planned input for
   -- this agent only for completing tasks already in flight at cancellation;
@@ -1134,6 +1139,11 @@ UPDATE comment SET
     updated_at = now()
 WHERE comment.id IN (SELECT id FROM descendants)
   AND comment.id <> @target_id
+  -- A manual resolution made after a reply must survive its post-commit
+  -- cleanup. Done may have locked the issue before the reply was inserted.
+  AND (sqlc.narg(reply_created_at)::timestamptz IS NULL
+       OR comment.resolved_at <= sqlc.narg(reply_created_at)::timestamptz
+       OR comment.resolved_by_type = 'system')
   AND comment.resolved_at IS NOT NULL
 RETURNING *;
 
@@ -1327,3 +1337,10 @@ WHERE issue_id = @issue_id
   AND deleted_at IS NULL
 ORDER BY created_at, id
 LIMIT 1;
+
+-- name: SaveCommentCodeVerification :exec
+UPDATE comment_code_verification SET verdict = @verdict
+WHERE task_id = @task_id AND verdict IS NULL AND author_lab <> @author_lab;
+
+-- name: DeleteCommentCodeVerifications :exec
+DELETE FROM comment_code_verification WHERE comment_id = $1;

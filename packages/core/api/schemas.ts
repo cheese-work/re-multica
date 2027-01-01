@@ -83,6 +83,8 @@ import type {
   DiscordInstallation,
   ListDiscordInstallationsResponse,
   RedeemDiscordBindingTokenResponse,
+  ChannelBindingPreview,
+  ListMyChannelBindingsResponse,
   GitHubConnectResponse,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
@@ -108,6 +110,8 @@ import type {
   ListIssuesResponse,
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
+  ListVCSConnectionsResponse,
+  ListVCSRepositoriesResponse,
   ListLabelsResponse,
   ListWebhookDeliveriesResponse,
   IssueStatusEntry,
@@ -138,6 +142,8 @@ import type {
   AccountDeletionBlocker,
   AccountDeletionPreflight,
   TwoFactorChallenge,
+  InstructionChange,
+  RunVerification,
   TwoFactorStatus,
 } from "../types";
 import type { CreateFeedbackResponse } from "../feedback/types";
@@ -437,6 +443,44 @@ export const EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE: ListGitHubRepositoriesResp
   repositories: [],
   total_count: 0,
   next_page: null,
+};
+
+export const ListVCSConnectionsResponseSchema = z.object({
+  connections: lenientArray(z.object({
+    id: z.string(),
+    workspace_id: z.string(),
+    provider: z.enum(["forgejo", "gitea", "gitlab"]),
+    instance_url: z.string(),
+    account_login: z.string(),
+    webhook_url: z.string().default(""),
+    webhook_path: z.string().default(""),
+    created_at: z.string(),
+    repository_browse_configured: z.boolean().catch(false),
+  }).loose()),
+  available: z.boolean().optional(),
+  configured: z.boolean().catch(false),
+  can_manage: z.boolean().catch(false),
+}).loose();
+
+export const EMPTY_LIST_VCS_CONNECTIONS_RESPONSE: ListVCSConnectionsResponse = {
+  connections: [], configured: false, can_manage: false,
+};
+
+export const ListVCSRepositoriesResponseSchema = z.object({
+  repositories: lenientArray(z.object({
+    id: z.number().int().positive(),
+    full_name: z.string(),
+    clone_url: z.string(),
+    description: z.string().nullable().default(null),
+    private: z.boolean(),
+    archived: z.boolean(),
+  }).loose()),
+  next_page: z.number().int().positive().nullable().catch(null),
+  url_mismatch_count: z.number().int().nonnegative().catch(0),
+}).loose();
+
+export const EMPTY_LIST_VCS_REPOSITORIES_RESPONSE: ListVCSRepositoriesResponse = {
+  repositories: [], next_page: null, url_mismatch_count: 0,
 };
 
 export const GitHubPullRequestSchema = z.object({
@@ -1164,6 +1208,7 @@ export interface AppConfigResponse {
   cdn_signed?: boolean;
   allow_signup: boolean;
   google_client_id?: string;
+  support_email?: string;
   /** Whether this deployment explicitly opts in to RFC 1918 IPv4 CLI callbacks
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
@@ -1607,6 +1652,7 @@ export const AppConfigSchema = z.object({
   cdn_signed: BooleanWithDefaultSchema(false),
   allow_signup: BooleanWithDefaultSchema(true),
   google_client_id: OptionalStringSchema,
+  support_email: OptionalStringSchema,
   allow_private_cli_callback: BooleanWithDefaultSchema(false).optional(),
   posthog_key: OptionalStringSchema,
   posthog_host: OptionalStringSchema,
@@ -1826,6 +1872,7 @@ export const CommentTriggerOutcomeSchema = z.object({
   target_id: z.string(),
   status: z.string().default(""),
   reason_code: z.string().default(""),
+  source: z.string().optional().catch(undefined),
 }).loose();
 
 export const CommentTriggerPreviewSchema = z.object({
@@ -2910,6 +2957,9 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  provider_wait_reason: z.string().optional().catch(undefined),
+  capacity_spill_from_runtime_id: z.string().optional(),
+  capacity_spill_reason: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
   reassigned_to_task_id: z.string().optional().catch(undefined),
@@ -2922,6 +2972,7 @@ export const AgentTaskSchema = z.object({
   issue_identifier: z.string().optional().catch(undefined),
   issue_title: z.string().optional().catch(undefined),
   status: z.string().default("cancelled"),
+  needs_verification_from: z.string().optional().catch(undefined),
   priority: z.number().default(0),
   dispatched_at: z.string().nullable().default(null),
   started_at: z.string().nullable().default(null),
@@ -3000,6 +3051,16 @@ export const WorkspaceWorkingAgentSchema = z.object({
 
 export const WorkspaceWorkingAgentListSchema = z.array(WorkspaceWorkingAgentSchema);
 
+// Agents the caller meets in content but cannot list (`/api/agent-names` GET).
+// Also parsed by mobile.
+export const AgentNameListSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    avatar_url: z.string().nullable().optional().transform((v) => v ?? null).catch(null),
+  }).loose(),
+);
+
 export const ReassignTaskResponseSchema = z.object({
   cancelled_task: AgentTaskSchema,
   task: AgentTaskSchema,
@@ -3027,7 +3088,7 @@ export const TaskMessagePayloadSchema = z.object({
   issue_id: z.string().default(""),
   chat_session_id: z.string().optional(),
   seq: z.number().default(0),
-  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error"]).catch("text"),
+  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"]).catch("text"),
   tool: z.string().optional(),
   content: z.string().optional(),
   input: z.record(z.string(), z.unknown()).optional(),
@@ -3234,6 +3295,7 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   task_id: z.string().optional(),
   status: z.string().optional(),
   created_at: z.string().optional(),
+  needs_verification_from: z.string().optional().catch(undefined),
   supports_queue: z.boolean().optional(),
   can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
@@ -4003,6 +4065,7 @@ export const TwoFactorStatusSchema = z
     totp_enabled: z.boolean().optional(),
     totp_enabled_at: z.string().nullable().optional(),
     passkeys_available: z.boolean().catch(false).default(false),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     // One unreadable passkey leaves the list empty rather than partly shown:
     // which methods remain decides what may be removed.
     passkeys: z.array(TwoFactorPasskeySchema).catch([]).default([]),
@@ -4090,6 +4153,68 @@ export const TwoFactorLoginResponseSchema = z
   })
   .loose();
 
+// Two-step verification for runs on a machine (MUL-12583).
+
+export const RUN_VERIFICATION_UNAVAILABLE: RunVerification = {
+  available: false,
+  machines: [],
+  held_runs: [],
+};
+
+export const RunVerificationSchema = z
+  .object({
+    available: z.boolean().catch(false),
+    machines: lenientArray(
+      z
+        .object({
+          runtime_id: z.string().min(1),
+          window_seconds: z.number().positive(),
+          verified_until: z.string().nullable().catch(null),
+        })
+        .loose(),
+    ),
+    held_runs: lenientArray(
+      z
+        .object({
+          task_id: z.string().min(1),
+          agent_id: z.string().catch(""),
+          runtime_id: z.string().catch(""),
+          issue_id: z.string().nullable().catch(null),
+          issue_identifier: z.string().catch(""),
+          issue_title: z.string().catch(""),
+          chat_session_id: z.string().nullable().catch(null),
+          doc_id: z.string().nullable().catch(null),
+          autopilot: z.boolean().catch(false),
+          summary: z.string().catch(""),
+          created_at: z.string().catch(""),
+          expires_at: z.string().catch(""),
+        })
+        .loose(),
+    ),
+  })
+  .loose();
+
+// Both texts are required: what is on screen has to be what a confirmation
+// puts into effect, so a change without them is never shown.
+export const InstructionChangeSchema: z.ZodType<InstructionChange> = z
+  .object({
+    id: z.string().min(1),
+    agent_id: z.string().min(1),
+    agent_name: z.string().catch(""),
+    submitted_by_agent_id: z.string().catch(""),
+    before: z.string(),
+    after: z.string(),
+    outdated: z.boolean().catch(false),
+  })
+  .loose();
+
+const SecondFactorRequiredBodySchema = z.object({ code: z.literal("second_factor_required") }).loose();
+
+/** Whether a refusal says the same request goes through with a second step. */
+export function isSecondFactorRequiredBody(body: unknown): boolean {
+  return SecondFactorRequiredBodySchema.safeParse(body).success;
+}
+
 const TWO_FACTOR_DEFAULT_METHODS = ["totp", "recovery_code"];
 
 const TwoFactorRequiredBodySchema = z
@@ -4100,6 +4225,7 @@ const TwoFactorRequiredBodySchema = z
     // than none. An empty or unknown-only list is kept as sent: the server
     // did say what it accepts, and this client cannot provide it.
     methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),
+    passkey_replacement_host: z.string().optional().catch(undefined),
     expires_in: z.number().positive().nullable().catch(null),
   })
   .loose();
@@ -4112,8 +4238,11 @@ const TwoFactorRequiredBodySchema = z
 export function parseTwoFactorRequired(body: unknown): TwoFactorChallenge | null {
   const result = TwoFactorRequiredBodySchema.safeParse(body);
   if (!result.success) return null;
-  const { challenge, methods, expires_in } = result.data;
-  return { challenge, methods, expiresIn: expires_in };
+  const { challenge, methods, expires_in, passkey_replacement_host } = result.data;
+  return {
+    challenge, methods, expiresIn: expires_in,
+    ...(passkey_replacement_host ? { passkeyReplacementHost: passkey_replacement_host } : {}),
+  };
 }
 
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).
@@ -4821,6 +4950,7 @@ const BatchIssueResultSchema = z
     outcome: z.string(),
     code: z.string().optional().catch(undefined),
     message: z.string().optional().catch(undefined),
+    run_ids: z.array(z.string()).optional().catch(undefined),
   })
   .loose()
   .transform(
@@ -4830,6 +4960,7 @@ const BatchIssueResultSchema = z
       outcome: BATCH_ISSUE_OUTCOMES.includes(value.outcome) ? (value.outcome as BatchIssueOutcome) : "skipped",
       code: value.code,
       message: value.message,
+      ...(value.run_ids && { run_ids: value.run_ids }),
     }),
   );
 
@@ -5179,6 +5310,8 @@ const StorageCleanupOptionSchema = z
     older_than_days: z.number().int().nonnegative().catch(0).default(0),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
+    // Missing from servers that clean up closed issues only.
+    unused_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
@@ -5187,6 +5320,7 @@ const StorageCleanupOptionSchema = z
       olderThanDays: value.older_than_days,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
+      unusedCount: value.unused_count,
       totalBytes: value.total_bytes,
     }),
   );
@@ -5196,12 +5330,15 @@ export const StorageCleanupPreviewSchema = z
   .object({
     preview_id: z.string().catch("").default(""),
     options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+    // Missing from servers that clean up closed issues only.
+    unused_check_failed: z.boolean().catch(false).default(false),
   })
   .loose()
   .transform(
     (value): StorageCleanupPreview => ({
       previewId: value.preview_id,
       options: value.options,
+      unusedCheckFailed: value.unused_check_failed,
     }),
   );
 
@@ -5791,6 +5928,39 @@ export const EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE: RedeemDiscordBindingTo
   discord_user_id: "",
 };
 
+export const ChannelBindingPreviewSchema = z.object({
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  workspace_name: z.string().default(""),
+  agent_name: z.string().default(""),
+}).loose();
+
+export const EMPTY_CHANNEL_BINDING_PREVIEW: ChannelBindingPreview = {
+  channel_user_id: "",
+  channel_user_name: "",
+  workspace_name: "",
+  agent_name: "",
+};
+
+const MyChannelBindingSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  workspace_name: z.string().default(""),
+  channel_type: z.string().default(""),
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  agent_name: z.string().default(""),
+  bound_at: z.string().default(""),
+}).loose();
+
+export const ListMyChannelBindingsResponseSchema = z.object({
+  bindings: z.array(MyChannelBindingSchema),
+}).loose();
+
+export const EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE: ListMyChannelBindingsResponse = {
+  bindings: [],
+};
+
 // Skills. Introduced for `POST /api/skills/:id/refresh` (update a skill from
 // its imported source). `config` stays a loose record: the server owns the
 // `origin` provenance shape and may extend it freely.
@@ -6280,6 +6450,7 @@ const AppConnectionSchema = z.object({
   connected_by: appNullableString,
   connected_at: z.string().default(""),
   last_used_at: appNullableString,
+  last_successful_read_at: z.iso.datetime({ offset: true }).optional().catch(undefined),
   actions_blocked: z.boolean().default(false).catch(false),
   metadata: AppConnectionMetadataSchema.optional().catch(undefined),
 }).loose();
@@ -6328,6 +6499,7 @@ const AppCatalogEntrySchema = z.object({
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
   team_only: z.boolean().default(false).catch(false),
+  server_configured: z.boolean().optional().catch(undefined),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
   provider: z.string().optional().catch(undefined),
@@ -6531,8 +6703,22 @@ export const WorkspaceListItemSchema = z.object({
     bulk_export: z.boolean().optional().catch(undefined),
     connect_app: z.boolean().optional().catch(undefined),
     create_token: z.boolean().optional().catch(undefined),
+    import_hosted_skill: z.boolean().optional().catch(undefined),
+    approve_config: z.boolean().optional().catch(undefined),
   }).optional().catch(undefined),
 }).loose();
+
+export const WorkspaceStopSchema = z.object({
+  stopped: z.boolean(),
+  revision: z.number().int().nonnegative(),
+  runs: z.array(z.object({
+    id: z.string(),
+    title: z.string(),
+    agent: z.string(),
+  })),
+});
+
+export type WorkspaceStopStatus = z.infer<typeof WorkspaceStopSchema>;
 
 export const WorkspacePinnedSchema = z.object({
   pinned_at: z.iso.datetime({ offset: true }).nullable().catch(null),

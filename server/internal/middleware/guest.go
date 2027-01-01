@@ -75,6 +75,7 @@ var guestRoutes = compileGuestRoutes([]string{
 	"GET /api/projects/*/progress",
 	"GET /api/projects/*/activity",
 	"GET /api/projects/*/resources",
+	"GET /api/projects/*/access-map",
 	"GET /api/projects/*/subscription",
 	"PUT /api/projects/*/subscription",
 	"DELETE /api/projects/*/subscription",
@@ -123,6 +124,8 @@ var guestEmptyReads = []struct {
 	route guestRoute
 	body  string
 }{
+	// A guest's GET /api/agents already names the agents it meets.
+	{compileGuestRoutes([]string{"GET /api/agent-names"})[0], `[]`},
 	{compileGuestRoutes([]string{"GET /api/agent-task-snapshot"})[0], `[]`},
 	{compileGuestRoutes([]string{"GET /api/assignee-frequency"})[0], `[]`},
 	{compileGuestRoutes([]string{"GET /api/chat/sessions"})[0], `[]`},

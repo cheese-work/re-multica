@@ -103,8 +103,13 @@ deleted_lark_outbound_card_message AS (
     DELETE FROM lark_outbound_card_message
     WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id IN (SELECT id FROM doomed))
 ),
+deleted_job_role_holder AS (DELETE FROM job_role_holder WHERE role_id IN (
+    SELECT id FROM job_role WHERE workspace_id IN (SELECT id FROM doomed)
+)),
+deleted_job_role AS (DELETE FROM job_role WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_member AS (DELETE FROM member WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_notification_preference AS (DELETE FROM notification_preference WHERE workspace_id IN (SELECT id FROM doomed)),
+deleted_workspace_custom_role AS (DELETE FROM workspace_custom_role WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_pinned_item AS (DELETE FROM pinned_item WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_project AS (DELETE FROM project WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_project_resource AS (DELETE FROM project_resource WHERE workspace_id IN (SELECT id FROM doomed)),

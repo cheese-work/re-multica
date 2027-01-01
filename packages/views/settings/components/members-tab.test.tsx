@@ -11,6 +11,7 @@ import { formatExpectedDate } from "../../test/expected-date";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockCreateMember = vi.hoisted(() => vi.fn());
+const mockCreateShareLink = vi.hoisted(() => vi.fn());
 const refetchMembers = vi.hoisted(() => vi.fn());
 const refetchInvitations = vi.hoisted(() => vi.fn());
 const refetchShareLinks = vi.hoisted(() => vi.fn());
@@ -125,6 +126,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
     createMember: mockCreateMember,
+    createShareLink: mockCreateShareLink,
     revokeInvitation: mockRevokeInvitation,
     updateMember: mockUpdateMember,
   },
@@ -162,6 +164,7 @@ import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { readUpgradeInvite, saveUpgradeInvite } from "@multica/core/billing";
 import { MembersTab } from "./members-tab";
+import roleFacts from "../../locales/role-facts.generated.json";
 
 const member = (id: string, name: string, role: string) => ({
   id: `m-${id}`,
@@ -179,6 +182,7 @@ beforeEach(() => {
   // clearAllMocks keeps implementations; a rejection set by one test must not
   // leak into the next.
   mockCreateMember.mockReset();
+  mockCreateShareLink.mockReset();
   mockRevokeInvitation.mockReset();
   mockUpdateMember.mockReset();
   mockStartTrial.mockReset();
@@ -241,6 +245,37 @@ describe("MembersTab", () => {
     expect(screen.getByRole("button", { name: "Actions for Grace Hopper" })).toBeInTheDocument();
     // Nobody manages their own membership from this list.
     expect(screen.queryByRole("button", { name: "Actions for Ada Lovelace" })).toBeNull();
+  });
+
+  it.each([
+    { role: "member", ownPermission: true },
+    { role: "guest", ownPermission: false },
+  ])("shows only permitted actions for a $role viewer", ({ role, ownPermission }) => {
+    data.members[0] = member("user-1", "Ada Lovelace", role);
+    configStore.getState().setFeatureFlags({ [WORKSPACE_GUESTS_FLAG]: true });
+    renderWithI18n(<MembersTab />);
+
+    expect(screen.queryByText("Can open secrets on any agent")).toBeNull();
+    expect(screen.queryByText("Cannot manage members")).toBeNull();
+    expect(screen.queryByText("Cannot open agent secrets")).toBeNull();
+    expect(Boolean(screen.queryByText("Can open secrets only on their own agents"))).toBe(ownPermission);
+  });
+
+  it("discloses the generated Admin secret grant where the role is chosen", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Invite member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invite member" });
+    const admin = within(dialog).getByRole("radio", { name: /^Admin/ }).closest("label");
+    const adminSecrets = roleFacts.admin.open_any_agent_secrets
+      ? "Can open secrets on any agent"
+      : "Can open secrets only on their own agents";
+    expect(admin).toHaveTextContent(adminSecrets);
+    const member = within(dialog).getByRole("radio", { name: /^Member/ }).closest("label");
+    expect(member).toHaveTextContent("Can open secrets only on their own agents");
+    expect(admin).toHaveTextContent("Can manage any agent’s profile and lifecycle");
+    expect(admin).toHaveTextContent("Can manage members");
+    expect(admin).toHaveTextContent("Can delete any project");
   });
 
   it("filters members by name or email", () => {
@@ -391,6 +426,33 @@ describe("MembersTab", () => {
     await user.click(screen.getByRole("button", { name: "Replace general link" }));
     expect(await screen.findByText(/old general link will stop working/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
+  });
+
+  it("creates general links with the limits the dialog shows", async () => {
+    url.set("tab=members&section=links");
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Create general link" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create general link" });
+    expect(dialog).toHaveTextContent("until it expires, 100 people have joined, or you revoke it");
+
+    const expiry = within(dialog).getByRole("combobox", { name: "Expires after" });
+    expect(expiry).toHaveTextContent("7 days");
+    await user.click(expiry);
+    // Every link ends, so there is no "never" to pick.
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "24 hours",
+      "7 days",
+      "30 days",
+    ]);
+    await user.click(screen.getByRole("option", { name: "7 days" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Generate" }));
+    expect(mockCreateShareLink).toHaveBeenCalledWith("ws-1", {
+      role: "member",
+      expires_in: 168,
+      max_uses: 100,
+    });
   });
 
   it("keeps the invite dialog open when sending fails", async () => {
@@ -559,7 +621,7 @@ describe("MembersTab", () => {
 
       const dialog = await openInvite(user);
       expect(within(dialog).queryByRole("alert")).toBeNull();
-      expect(within(dialog).queryByText(/members$/)).toBeNull();
+      expect(within(dialog).queryByText(/^\d.* members$/)).toBeNull();
       await user.click(within(dialog).getByRole("button", { name: "Invite" }));
       await waitFor(() => expect(mockCreateMember).toHaveBeenCalled());
     });

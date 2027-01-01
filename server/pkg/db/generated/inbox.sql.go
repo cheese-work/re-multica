@@ -13,21 +13,27 @@ import (
 
 const archiveAllInbox = `-- name: ArchiveAllInbox :execrows
 UPDATE inbox_item SET archived = true, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false
-  AND (type <> 'read_volume_alert' OR $3::boolean)
+WHERE workspace_id = $1 AND (recipient_type = 'member' OR (recipient_type = 'account_security' AND $3::boolean)) AND recipient_id = $2 AND archived = false
+  AND (type <> 'read_volume_alert' OR $4::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now())
 `
 
 type ArchiveAllInboxParams struct {
 	WorkspaceID             pgtype.UUID `json:"workspace_id"`
 	RecipientID             pgtype.UUID `json:"recipient_id"`
+	IncludeAccountSecurity  bool        `json:"include_account_security"`
 	IncludeReadVolumeAlerts bool        `json:"include_read_volume_alerts"`
 }
 
 // Every archive clears returned_at: a row restored later earns its rank anew
 // (UnarchiveInboxItem), so old return times never outrank the inbox again.
 func (q *Queries) ArchiveAllInbox(ctx context.Context, arg ArchiveAllInboxParams) (int64, error) {
-	result, err := q.db.Exec(ctx, archiveAllInbox, arg.WorkspaceID, arg.RecipientID, arg.IncludeReadVolumeAlerts)
+	result, err := q.db.Exec(ctx, archiveAllInbox,
+		arg.WorkspaceID,
+		arg.RecipientID,
+		arg.IncludeAccountSecurity,
+		arg.IncludeReadVolumeAlerts,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -41,10 +47,10 @@ WITH newest_groups AS (
            i.read
     FROM inbox_item i
     WHERE i.workspace_id = $1
-      AND i.recipient_type = 'member'
+      AND (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND $3::boolean))
       AND i.recipient_id = $2
       AND i.archived = false
-      AND (i.type <> 'read_volume_alert' OR $3::boolean)
+      AND (i.type <> 'read_volume_alert' OR $4::boolean)
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
     ORDER BY COALESCE(i.issue_id, i.id), i.created_at DESC, i.id DESC
 ), read_groups AS (
@@ -55,7 +61,7 @@ WITH newest_groups AS (
 UPDATE inbox_item i SET archived = true, returned_at = NULL
 FROM read_groups selected
 WHERE i.workspace_id = $1
-  AND i.recipient_type = 'member'
+  AND (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND $3::boolean))
   AND i.recipient_id = $2
   AND i.archived = false
   AND COALESCE(i.issue_id, i.id) = selected.group_id
@@ -64,6 +70,7 @@ WHERE i.workspace_id = $1
 type ArchiveAllReadInboxParams struct {
 	WorkspaceID             pgtype.UUID `json:"workspace_id"`
 	RecipientID             pgtype.UUID `json:"recipient_id"`
+	IncludeAccountSecurity  bool        `json:"include_account_security"`
 	IncludeReadVolumeAlerts bool        `json:"include_read_volume_alerts"`
 }
 
@@ -73,7 +80,12 @@ type ArchiveAllReadInboxParams struct {
 // read rows instead makes an older unread sibling reappear after the newest
 // row is archived (and can archive an older read sibling under an unread row).
 func (q *Queries) ArchiveAllReadInbox(ctx context.Context, arg ArchiveAllReadInboxParams) (int64, error) {
-	result, err := q.db.Exec(ctx, archiveAllReadInbox, arg.WorkspaceID, arg.RecipientID, arg.IncludeReadVolumeAlerts)
+	result, err := q.db.Exec(ctx, archiveAllReadInbox,
+		arg.WorkspaceID,
+		arg.RecipientID,
+		arg.IncludeAccountSecurity,
+		arg.IncludeReadVolumeAlerts,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -169,8 +181,12 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 
 const archiveInboxByIssueKeepingQuestions = `-- name: ArchiveInboxByIssueKeepingQuestions :execrows
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND type <> 'agent_question'
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND ($5::timestamptz IS NULL OR GREATEST(created_at, result_at) < $5::timestamptz)
 `
 
@@ -185,7 +201,8 @@ type ArchiveInboxByIssueKeepingQuestionsParams struct {
 // The actor auto-archive (acting on an issue clears your own notifications
 // for it) without the agent_question rows: acting on the issue, even
 // answering one question, does not answer another agent's question. Those
-// rows are archived when their own question is answered (MUL-7067).
+// rows are archived when their own question is answered (MUL-7067). Likewise a
+// run that still waits for the actor's two-step verification keeps its row.
 // With arrived_before set, rows that arrived since are kept too: the action
 // could not have been about them. A handoff that became a result arrived when it
 // did (result_at).
@@ -411,24 +428,26 @@ const countUnreadInbox = `-- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = $1
   AND (i.type <> 'read_volume_alert' OR $2::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
-  AND i.recipient_type = $3
-  AND i.recipient_id = $4
+  AND (i.recipient_type = $3 OR (i.recipient_type = 'account_security' AND $4::boolean))
+  AND i.recipient_id = $5
   AND i.read = false
   AND i.archived = false
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   -- MUL-8472: private projects the caller cannot see.
   -- A row without an issue counts as outside any project (see ListInboxItems).
-  AND ($5::uuid[] IS NULL OR NOT (COALESCE(
+  AND ($6::uuid[] IS NULL OR NOT (COALESCE(
       (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
-      '00000000-0000-0000-0000-000000000000'::uuid) = ANY($5::uuid[])))
+      '00000000-0000-0000-0000-000000000000'::uuid) = ANY($6::uuid[])))
 `
 
 type CountUnreadInboxParams struct {
 	WorkspaceID             pgtype.UUID   `json:"workspace_id"`
 	IncludeReadVolumeAlerts bool          `json:"include_read_volume_alerts"`
 	RecipientType           string        `json:"recipient_type"`
+	IncludeAccountSecurity  bool          `json:"include_account_security"`
 	RecipientID             pgtype.UUID   `json:"recipient_id"`
 	HiddenProjectIds        []pgtype.UUID `json:"hidden_project_ids"`
 }
@@ -438,6 +457,7 @@ func (q *Queries) CountUnreadInbox(ctx context.Context, arg CountUnreadInboxPara
 		arg.WorkspaceID,
 		arg.IncludeReadVolumeAlerts,
 		arg.RecipientType,
+		arg.IncludeAccountSecurity,
 		arg.RecipientID,
 		arg.HiddenProjectIds,
 	)
@@ -454,11 +474,12 @@ FROM (
     FROM inbox_item i
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
-    WHERE i.recipient_type = 'member'
+    WHERE (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND $2::boolean))
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
-      AND (i.type <> 'read_volume_alert' OR m.role = ANY($2::text[]))
+      AND (i.type <> 'read_volume_alert' OR m.role = ANY($3::text[]))
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
@@ -488,8 +509,9 @@ GROUP BY newest.workspace_id
 `
 
 type CountUnreadInboxByWorkspaceParams struct {
-	RecipientID         pgtype.UUID `json:"recipient_id"`
-	SecurityAlertGrants []string    `json:"security_alert_grants"`
+	RecipientID            pgtype.UUID `json:"recipient_id"`
+	IncludeAccountSecurity bool        `json:"include_account_security"`
+	SecurityAlertGrants    []string    `json:"security_alert_grants"`
 }
 
 type CountUnreadInboxByWorkspaceRow struct {
@@ -517,7 +539,7 @@ type CountUnreadInboxByWorkspaceRow struct {
 // workspace and user). A future check on a per-row column, such as the item's
 // type, has to filter inside the subquery, before DISTINCT ON picks a row.
 func (q *Queries) CountUnreadInboxByWorkspace(ctx context.Context, arg CountUnreadInboxByWorkspaceParams) ([]CountUnreadInboxByWorkspaceRow, error) {
-	rows, err := q.db.Query(ctx, countUnreadInboxByWorkspace, arg.RecipientID, arg.SecurityAlertGrants)
+	rows, err := q.db.Query(ctx, countUnreadInboxByWorkspace, arg.RecipientID, arg.IncludeAccountSecurity, arg.SecurityAlertGrants)
 	if err != nil {
 		return nil, err
 	}
@@ -534,6 +556,51 @@ func (q *Queries) CountUnreadInboxByWorkspace(ctx context.Context, arg CountUnre
 		return nil, err
 	}
 	return items, nil
+}
+
+const createAccountSecurityInboxItem = `-- name: CreateAccountSecurityInboxItem :one
+WITH target AS (
+    SELECT w.id
+    FROM workspace w JOIN member m ON m.workspace_id = w.id
+    WHERE m.user_id = $1 AND m.role = ANY($5::text[])
+    ORDER BY w.created_at, w.id
+    LIMIT 1 FOR KEY SHARE OF w
+), claimed_address AS (
+    UPDATE user_two_factor t
+    SET notified_passkey_addresses = array_append(t.notified_passkey_addresses, $4::text)
+    WHERE t.user_id = $1
+      AND $4::text <> ''
+      AND NOT ($4::text = ANY(t.notified_passkey_addresses))
+    RETURNING t.user_id
+)
+INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, type, severity, title, body)
+SELECT COALESCE((SELECT id FROM target), '00000000-0000-0000-0000-000000000000'::uuid),
+       'account_security', $1, 'account_security', 'attention', $2, $3
+WHERE $4::text = '' OR EXISTS (SELECT 1 FROM claimed_address)
+RETURNING workspace_id
+`
+
+type CreateAccountSecurityInboxItemParams struct {
+	UserID          pgtype.UUID `json:"user_id"`
+	Title           string      `json:"title"`
+	Body            pgtype.Text `json:"body"`
+	Address         string      `json:"address"`
+	WorkspaceGrants []string    `json:"workspace_grants"`
+}
+
+// Store one copy in the oldest full workspace. Accounts without one keep
+// the item pending until they can open Inbox in a full workspace.
+func (q *Queries) CreateAccountSecurityInboxItem(ctx context.Context, arg CreateAccountSecurityInboxItemParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, createAccountSecurityInboxItem,
+		arg.UserID,
+		arg.Title,
+		arg.Body,
+		arg.Address,
+		arg.WorkspaceGrants,
+	)
+	var workspace_id pgtype.UUID
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
 const createInboxItem = `-- name: CreateInboxItem :one
@@ -927,6 +994,7 @@ func (q *Queries) FollowUpQuestionAfterAnswerRemovalOnClosedIssue(ctx context.Co
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at FROM inbox_item i
 WHERE i.id = $1 AND i.workspace_id = $2
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
 `
@@ -1144,17 +1212,18 @@ WITH active_issue AS MATERIALIZED (
     FROM inbox_item i
     WHERE i.workspace_id = $1
       AND (i.type <> 'read_volume_alert' OR $4::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
-      AND i.recipient_type = $2
+      AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND $5::boolean))
       AND i.recipient_id = $3
       AND i.archived = true
       -- MUL-8472: private projects the caller cannot see.
       -- A row without an issue counts as outside any project, which a guest's
       -- hidden set holds (projectaccess.NoProject), as ListInboxItems does.
-      AND ($5::uuid[] IS NULL OR NOT (COALESCE(
+      AND ($6::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
-          '00000000-0000-0000-0000-000000000000'::uuid) = ANY($5::uuid[])))
+          '00000000-0000-0000-0000-000000000000'::uuid) = ANY($6::uuid[])))
       AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
 ), newest_groups AS (
     SELECT DISTINCT ON (group_id)
@@ -1204,6 +1273,7 @@ type ListArchivedInboxItemsParams struct {
 	RecipientType           string        `json:"recipient_type"`
 	RecipientID             pgtype.UUID   `json:"recipient_id"`
 	IncludeReadVolumeAlerts bool          `json:"include_read_volume_alerts"`
+	IncludeAccountSecurity  bool          `json:"include_account_security"`
 	HiddenProjectIds        []pgtype.UUID `json:"hidden_project_ids"`
 }
 
@@ -1267,6 +1337,7 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 		arg.RecipientType,
 		arg.RecipientID,
 		arg.IncludeReadVolumeAlerts,
+		arg.IncludeAccountSecurity,
 		arg.HiddenProjectIds,
 	)
 	if err != nil {
@@ -1333,23 +1404,25 @@ SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severit
        iss.title AS issue_title
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
-WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
-  AND (i.type <> 'read_volume_alert' OR $4::boolean)
+WHERE i.workspace_id = $1 AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND $4::boolean)) AND i.recipient_id = $3 AND i.archived = false
+  AND (i.type <> 'read_volume_alert' OR $5::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-  AND ($5::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($5::uuid[])))
+  AND ($6::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($6::uuid[])))
 ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type ListInboxItemsParams struct {
 	WorkspaceID             pgtype.UUID   `json:"workspace_id"`
 	RecipientType           string        `json:"recipient_type"`
 	RecipientID             pgtype.UUID   `json:"recipient_id"`
+	IncludeAccountSecurity  bool          `json:"include_account_security"`
 	IncludeReadVolumeAlerts bool          `json:"include_read_volume_alerts"`
 	HiddenProjectIds        []pgtype.UUID `json:"hidden_project_ids"`
 	RowLimit                int32         `json:"row_limit"`
@@ -1400,6 +1473,7 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 		arg.WorkspaceID,
 		arg.RecipientType,
 		arg.RecipientID,
+		arg.IncludeAccountSecurity,
 		arg.IncludeReadVolumeAlerts,
 		arg.HiddenProjectIds,
 		arg.RowLimit,
@@ -1577,21 +1651,27 @@ func (q *Queries) LockInboxIssueSnooze(ctx context.Context, arg LockInboxIssueSn
 
 const markAllInboxRead = `-- name: MarkAllInboxRead :execrows
 UPDATE inbox_item SET read = true
-WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false AND read = false
-  AND (type <> 'read_volume_alert' OR $3::boolean)
+WHERE workspace_id = $1 AND (recipient_type = 'member' OR (recipient_type = 'account_security' AND $3::boolean)) AND recipient_id = $2 AND archived = false AND read = false
+  AND (type <> 'read_volume_alert' OR $4::boolean)
   AND (snoozed_until IS NULL OR snoozed_until <= now())
 `
 
 type MarkAllInboxReadParams struct {
 	WorkspaceID             pgtype.UUID `json:"workspace_id"`
 	RecipientID             pgtype.UUID `json:"recipient_id"`
+	IncludeAccountSecurity  bool        `json:"include_account_security"`
 	IncludeReadVolumeAlerts bool        `json:"include_read_volume_alerts"`
 }
 
 // The batch actions act on what the inbox lists, so they skip snoozed issues
 // (MUL-9333).
 func (q *Queries) MarkAllInboxRead(ctx context.Context, arg MarkAllInboxReadParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markAllInboxRead, arg.WorkspaceID, arg.RecipientID, arg.IncludeReadVolumeAlerts)
+	result, err := q.db.Exec(ctx, markAllInboxRead,
+		arg.WorkspaceID,
+		arg.RecipientID,
+		arg.IncludeAccountSecurity,
+		arg.IncludeReadVolumeAlerts,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1831,6 +1911,30 @@ func (q *Queries) NormalizeInboxReturns(ctx context.Context, arg NormalizeInboxR
 	return result.RowsAffected(), nil
 }
 
+const placePendingAccountSecurityInbox = `-- name: PlacePendingAccountSecurityInbox :execrows
+UPDATE inbox_item
+SET workspace_id = $1::uuid
+WHERE workspace_id = '00000000-0000-0000-0000-000000000000'
+  AND recipient_type = 'account_security' AND recipient_id = $2
+  AND EXISTS (SELECT 1 FROM workspace w JOIN member m ON m.workspace_id = w.id
+              WHERE m.user_id = $2 AND m.workspace_id = $1::uuid
+                AND m.role = ANY($3::text[]) FOR KEY SHARE OF w)
+`
+
+type PlacePendingAccountSecurityInboxParams struct {
+	TargetWorkspace pgtype.UUID `json:"target_workspace"`
+	UserID          pgtype.UUID `json:"user_id"`
+	WorkspaceGrants []string    `json:"workspace_grants"`
+}
+
+func (q *Queries) PlacePendingAccountSecurityInbox(ctx context.Context, arg PlacePendingAccountSecurityInboxParams) (int64, error) {
+	result, err := q.db.Exec(ctx, placePendingAccountSecurityInbox, arg.TargetWorkspace, arg.UserID, arg.WorkspaceGrants)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const restoreQuestionCardsClosedByAnswer = `-- name: RestoreQuestionCardsClosedByAnswer :many
 UPDATE inbox_item SET archived = false, returned_at = now()
 WHERE workspace_id = $1 AND issue_id = $2 AND type = 'agent_question' AND archived = true
@@ -1898,8 +2002,12 @@ func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg Re
 
 const settleInboxByIssue = `-- name: SettleInboxByIssue :execrows
 UPDATE inbox_item SET settled_at = $5::timestamptz
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND (type <> 'agent_question' OR $6::bool)
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND GREATEST(created_at, result_at) < $5::timestamptz
   AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < $5::timestamptz))
 `
@@ -1916,7 +2024,8 @@ type SettleInboxByIssueParams struct {
 // The recipient put an agent to work on the issue at acted_at: what its active
 // rows asked of them by then is dealt with. An open question is only when
 // include_questions says so: then the recipient set it aside, and it can still
-// be answered. A row settled before is left alone unless a snooze brings it back
+// be answered. A run that still waits for their two-step verification is not
+// dealt with either. A row settled before is left alone unless a snooze brings it back
 // after that.
 func (q *Queries) SettleInboxByIssue(ctx context.Context, arg SettleInboxByIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, settleInboxByIssue,

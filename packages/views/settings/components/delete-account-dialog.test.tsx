@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { ApiError } from "@multica/core/api/client";
@@ -116,11 +116,6 @@ describe("DeleteAccountDialog", () => {
     vi.mocked(api.listWorkspaces).mockResolvedValue([]);
   });
   afterEach(() => vi.useRealTimers());
-  // input-otp re-syncs its selection on 0, 10 and 50 ms timers after every
-  // value or focus change and never clears them. Let the last test's timers
-  // fire before the jsdom environment is torn down; otherwise they run without
-  // a `window` and fail the run with an unhandled error.
-  afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
 
   it("lists what goes and what stays, then deletes with the confirmed list and signs out", async () => {
     const user = userEvent.setup();
@@ -204,7 +199,7 @@ describe("DeleteAccountDialog", () => {
     expect(screen.getByRole("link", { name: "Billing" })).toHaveAttribute("href", "/solo/settings?tab=billing");
     expect(
       screen.getByText(
-        "Couldn't check whether any of your workspace subscriptions still renews, and your account can't be deleted while one does. Cancel any that does in that workspace's Settings \u2192 Billing (one already set to cancel is fine), then check again. If the check keeps failing, email support@multica.ai.",
+        "Couldn't check whether any of your workspace subscriptions still renews, and your account can't be deleted while one does. Cancel any that does in that workspace's Settings \u2192 Billing (one already set to cancel is fine), then check again. If the check keeps failing, contact the owner of your workspace.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Something is blocking the deletion. Try again later.")).toBeInTheDocument();
@@ -414,7 +409,7 @@ describe("DeleteAccountDialog", () => {
     renderDialog();
 
     const texts = await screen.findAllByText(
-      "You pay for the subscription of a workspace you can't open anymore. Email support@multica.ai with its ID to cancel the subscription.",
+      "You pay for the subscription of a workspace you can't open anymore. Contact the owner of your workspace with its ID to cancel the subscription.",
     );
     expect(texts).toHaveLength(2);
     expect(screen.getByText("ws-gone")).toBeInTheDocument();

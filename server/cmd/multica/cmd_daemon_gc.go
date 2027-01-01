@@ -18,6 +18,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
 )
 
 var daemonGCCmd = &cobra.Command{
@@ -89,7 +90,7 @@ func runDaemonGC(cmd *cobra.Command, _ []string) error {
 			}
 		}
 		if forwardToDaemon {
-			report, statusCode, err := requestDaemonGC(cmd.Context(), healthPort, opts)
+			report, statusCode, err := requestDaemonGC(cmd.Context(), profile, healthPort, opts)
 			if err == nil {
 				return renderDaemonGCReport(os.Stdout, report, output)
 			}
@@ -111,7 +112,7 @@ func runDaemonGC(cmd *cobra.Command, _ []string) error {
 	return renderDaemonGCReport(os.Stdout, report, output)
 }
 
-func requestDaemonGC(ctx context.Context, port int, opts daemon.ManualGCOptions) (daemon.ManualGCReport, int, error) {
+func requestDaemonGC(ctx context.Context, profile string, port int, opts daemon.ManualGCOptions) (daemon.ManualGCReport, int, error) {
 	body, err := json.Marshal(opts)
 	if err != nil {
 		return daemon.ManualGCReport{}, 0, err
@@ -125,7 +126,11 @@ func requestDaemonGC(ctx context.Context, port int, opts daemon.ManualGCOptions)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	if err := authorizeDaemonControl(req, profile); err != nil {
+		return daemon.ManualGCReport{}, 0, err
+	}
+	client := controlauth.Client()
+	resp, err := client.Do(req)
 	if err != nil {
 		return daemon.ManualGCReport{}, 0, err
 	}
@@ -168,6 +173,9 @@ func runStandaloneDaemonGC(cmd *cobra.Command, profile, rootOverride string, opt
 		d.SetClientToken(cliCfg.Token)
 	} else {
 		d.SetClientToken("")
+	}
+	if err := d.LoadLocalEnvironmentsReadOnly(); err != nil {
+		return daemon.ManualGCReport{}, fmt.Errorf("load active local environments: %w", err)
 	}
 
 	return d.RunManualGC(cmd.Context(), opts), nil

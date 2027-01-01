@@ -312,6 +312,7 @@ func TestSendCodeAndVerify(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		var userID string
 		err := testPool.QueryRow(ctx, `SELECT id FROM "user" WHERE email = $1`, email).Scan(&userID)
 		if err == nil {
@@ -402,6 +403,7 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
@@ -512,16 +514,28 @@ func TestAuthRoutesFailClosedWhenRedisUnavailable(t *testing.T) {
 }
 
 func TestProtectedRoutesRequireAuth(t *testing.T) {
-	paths := []string{"/api/me", "/api/issues", "/api/agents", "/api/inbox", "/api/workspaces"}
+	routes := []struct{ method, path string }{
+		{http.MethodGet, "/api/me"},
+		{http.MethodGet, "/api/issues"},
+		{http.MethodGet, "/api/agents"},
+		{http.MethodGet, "/api/inbox"},
+		{http.MethodGet, "/api/workspaces"},
+		{http.MethodGet, "/api/github/rate-limit"},
+		{http.MethodPost, "/api/me/browser-push"},
+	}
 
-	for _, path := range paths {
-		resp, err := http.Get(testServer.URL + path)
+	for _, route := range routes {
+		req, err := http.NewRequestWithContext(t.Context(), route.method, testServer.URL+route.path, nil)
 		if err != nil {
-			t.Fatalf("request to %s failed: %v", path, err)
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", route.method, route.path, err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != 401 {
-			t.Fatalf("%s: expected 401, got %d", path, resp.StatusCode)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s %s: expected 401, got %d", route.method, route.path, resp.StatusCode)
 		}
 	}
 }

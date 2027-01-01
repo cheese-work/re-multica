@@ -38,7 +38,7 @@ import { StepPlatformFork } from "./step-platform-fork";
 function makeRuntime(overrides: Partial<AgentRuntime> = {}): AgentRuntime {
   return {
     id: "rt_test",
-    workspace_id: "ws_test",
+    workspace_id: "11111111-1111-4111-8111-111111111111",
     name: "Claude Code",
     provider: "claude",
     status: "online",
@@ -67,7 +67,7 @@ function renderFork(
     <QueryClientProvider client={qc}>
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <StepPlatformFork
-        wsId="ws_test"
+        wsId="11111111-1111-4111-8111-111111111111"
         onNext={onNext}
         cliInstructions={<div data-testid="cli-instructions">install me</div>}
         {...overrides}
@@ -140,7 +140,7 @@ describe("StepPlatformFork", () => {
     renderFork();
     fireEvent.click(screen.getByRole("button", { name: /show steps/i }));
     const dialog = screen.getByRole("dialog");
-    const command = "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com";
+    const command = "multica setup self-host --server-url https://api.example.com --app-url https://app.example.com --workspace-id 11111111-1111-4111-8111-111111111111";
     expect(within(dialog).getByText(command)).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(15_000));
     expect(within(dialog).getByText(command)).toBeInTheDocument();

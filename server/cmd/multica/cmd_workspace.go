@@ -77,6 +77,17 @@ var workspaceMemberInviteCmd = &cobra.Command{
 	RunE: runWorkspaceMemberInvite,
 }
 
+var workspaceMemberInvitationsCmd = &cobra.Command{
+	Use:   "invitations [workspace-id|slug|prefix]",
+	Short: "List pending workspace invitations",
+	Long: "Lists pending invitations for a workspace that have not yet been accepted. " +
+		"The optional workspace argument accepts a full UUID, a slug, or a short UUID " +
+		"prefix (≥4 hex chars) as shown in 'workspace list'; if omitted the current " +
+		"default workspace is used (--workspace-id / MULTICA_WORKSPACE_ID / profile default).",
+	Args: cobra.MaximumNArgs(1),
+	RunE: runWorkspaceMemberInvitations,
+}
+
 var workspaceUpdateCmd = &cobra.Command{
 	Use:   "update [workspace-id|slug|prefix]",
 	Short: "Update workspace metadata (admin/owner only)",
@@ -133,7 +144,7 @@ var workspaceMcpAddCmd = &cobra.Command{
 		"--server-config-stdin: MCP entries routinely carry API tokens, and an " +
 		"inline value ends up in shell history and 'ps'.",
 	Example: "  multica workspace mcp add linear --server-config-file ./linear.json\n" +
-		"  echo '{\"url\":\"https://mcp.example\"}' | multica workspace mcp add example --server-config-stdin",
+		"  echo '{\"type\":\"http\",\"url\":\"https://mcp.example\"}' | multica workspace mcp add example --server-config-stdin",
 	Args: cobra.RangeArgs(1, 2),
 	RunE: runWorkspaceMcpAdd,
 }
@@ -160,7 +171,7 @@ var workspaceMcpRemoveCmd = &cobra.Command{
 func init() {
 	workspaceCmd.AddCommand(workspaceListCmd, workspaceCreateCmd, workspaceGetCmd, workspaceMemberCmd,
 		workspaceUpdateCmd, workspaceSwitchCmd, workspaceMcpCmd)
-	workspaceMemberCmd.AddCommand(workspaceMemberListCmd, workspaceMemberInviteCmd)
+	workspaceMemberCmd.AddCommand(workspaceMemberListCmd, workspaceMemberInviteCmd, workspaceMemberInvitationsCmd)
 	workspaceMcpCmd.AddCommand(workspaceMcpListCmd, workspaceMcpAddCmd, workspaceMcpUpdateCmd, workspaceMcpRemoveCmd)
 
 	workspaceListCmd.Flags().String("output", "table", "Output format: table or json")
@@ -175,6 +186,7 @@ func init() {
 	workspaceMemberListCmd.Flags().String("output", "table", "Output format: table or json")
 	workspaceMemberInviteCmd.Flags().String("role", "member", "Member role to grant: member or admin (owner is not allowed)")
 	workspaceMemberInviteCmd.Flags().String("output", "table", "Output format: table or json")
+	workspaceMemberInvitationsCmd.Flags().String("output", "table", "Output format: table or json")
 
 	workspaceUpdateCmd.Flags().String("name", "", "New workspace name")
 	workspaceUpdateCmd.Flags().String("description", "", "New description (preserves literal text. Use --description-stdin for multi-line input)")
@@ -182,6 +194,7 @@ func init() {
 	workspaceUpdateCmd.Flags().String("context", "", "New workspace context (preserves literal text. Use --context-stdin for multi-line input)")
 	workspaceUpdateCmd.Flags().Bool("context-stdin", false, "Read context from stdin (preserves multi-line content verbatim)")
 	workspaceUpdateCmd.Flags().String("issue-prefix", "", "New issue prefix (uppercased server-side)")
+	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-enabled", false, "Move eligible queued runs when a machine is full")
 	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-observe", false, "Record queued waits on full machines in server logs")
 	workspaceUpdateCmd.Flags().String("transition-evidence-gate", "", "Enable the evidence gate for one GitHub owner/repo, or turn it off with 'off'")
 
@@ -533,9 +546,11 @@ func buildWorkspaceUpdateBody(cmd *cobra.Command) (map[string]any, error) {
 		}
 		body["issue_prefix"] = v
 	}
-	if cmd.Flags().Changed("runtime-capacity-spill-observe") {
-		enabled, _ := cmd.Flags().GetBool("runtime-capacity-spill-observe")
-		body["runtime_capacity_spill_observe"] = enabled
+	for _, flag := range []string{"runtime-capacity-spill-observe", "runtime-capacity-spill-enabled"} {
+		if cmd.Flags().Changed(flag) {
+			enabled, _ := cmd.Flags().GetBool(flag)
+			body[strings.ReplaceAll(flag, "-", "_")] = enabled
+		}
 	}
 	if cmd.Flags().Changed("transition-evidence-gate") {
 		value, _ := cmd.Flags().GetString("transition-evidence-gate")
@@ -580,8 +595,10 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	settings, _ := ws["settings"].(map[string]any)
-	if enabled, sent := body["runtime_capacity_spill_observe"]; sent && settings["runtime_capacity_spill_observe"] != enabled {
-		return fmt.Errorf("server did not confirm runtime capacity observation setting")
+	for _, setting := range []string{"runtime_capacity_spill_observe", "runtime_capacity_spill_enabled"} {
+		if enabled, sent := body[setting]; sent && settings[setting] != enabled {
+			return fmt.Errorf("server did not confirm %s", setting)
+		}
 	}
 	if gate, sent := body[transitiongate.SettingKey].(transitiongate.Switch); sent {
 		saved, _ := settings[transitiongate.SettingKey].(map[string]any)
@@ -836,5 +853,72 @@ func runWorkspaceMemberInvite(cmd *cobra.Command, args []string) error {
 
 	fmt.Fprintf(os.Stdout, "Invitation sent to %s (role: %s, status: %s)\n",
 		strVal(inv, "invitee_email"), strVal(inv, "role"), strVal(inv, "status"))
+	return nil
+}
+
+func runWorkspaceMemberInvitations(cmd *cobra.Command, args []string) error {
+	output, _ := cmd.Flags().GetString("output")
+	output = strings.ToLower(strings.TrimSpace(output))
+	if output == "" {
+		output = "table"
+	}
+	if output != "table" && output != "json" {
+		return fmt.Errorf("invalid --output %q; expected table or json", output)
+	}
+
+	wsID, err := resolveWorkspaceArg(cmd, args)
+	if err != nil {
+		return err
+	}
+	if wsID == "" {
+		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
+	}
+
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	client.WorkspaceID = wsID
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	var invitations []map[string]any
+	if err := client.GetJSON(ctx, "/api/workspaces/"+url.PathEscape(wsID)+"/invitations", &invitations); err != nil {
+		return fmt.Errorf("list invitations: %w", err)
+	}
+	if invitations == nil {
+		invitations = []map[string]any{}
+	}
+
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, invitations)
+	}
+
+	if len(invitations) == 0 {
+		fmt.Fprintln(os.Stdout, "no pending invitations")
+		return nil
+	}
+
+	headers := []string{"ID", "EMAIL", "ROLE", "STATUS", "INVITED BY", "EXPIRES AT"}
+	rows := make([][]string, 0, len(invitations))
+	for _, inv := range invitations {
+		invitedBy := strVal(inv, "inviter_name")
+		if invitedBy == "" {
+			invitedBy = strVal(inv, "inviter_email")
+		}
+		if invitedBy == "" {
+			invitedBy = strVal(inv, "inviter_id")
+		}
+		rows = append(rows, []string{
+			strVal(inv, "id"),
+			strVal(inv, "invitee_email"),
+			strVal(inv, "role"),
+			strVal(inv, "status"),
+			invitedBy,
+			strVal(inv, "expires_at"),
+		})
+	}
+	cli.PrintTable(os.Stdout, headers, rows)
 	return nil
 }

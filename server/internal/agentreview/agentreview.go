@@ -249,6 +249,7 @@ type PR struct {
 	Files            []string // changed files; both paths for a rename
 	AuthorNames      []string // commit author names
 	AuthorLabs       []string // lab of every agent that authored a commit
+	AuthorModels     []string // aligned with AuthorLabs; empty when no model was recorded
 }
 
 // Pass is a recorded independent PASS and the PR state it covered.
@@ -257,7 +258,9 @@ type Pass struct {
 	Labels              []string // nil means unknown; an empty slice means no labels
 	ReviewerLab         string
 	ReviewerName        string
+	ReviewerModel       string // from a fresh-session receipt; empty when unproven
 	SameLabCleanSession bool
+	RoutedCleanSession  bool // the runtime route chose this clean session
 }
 
 // Decision is the status to post on the PR head.
@@ -265,6 +268,27 @@ type Decision struct {
 	State          string
 	Description    string // fits GitHub's 140-character limit
 	Classification Classification
+}
+
+// CleanSessionAllowed is the single rule for a same-lab clean session, used by
+// the runtime route and by Decide. The PR must be ordinary (Tier 0-1), every
+// author lab and model known, and the reviewer model not an author model.
+// Mixed authors qualify only when they leave no independent lab to route to.
+func CleanSessionAllowed(ordinary bool, authorLabs, authorModels []string, reviewerLab, reviewerModel string) bool {
+	model := strings.TrimSpace(reviewerModel)
+	if !ordinary || len(authorLabs) == 0 || len(authorModels) != len(authorLabs) || reviewerLab == "" || LabForModel(model) != reviewerLab {
+		return false
+	}
+	for i, author := range authorModels {
+		if author = strings.TrimSpace(author); author == "" || strings.EqualFold(author, model) || authorLabs[i] == "" {
+			return false
+		}
+	}
+	return !mixedLabs(authorLabs) || slices.Contains(authorLabs, "openai") && slices.Contains(authorLabs, "anthropic")
+}
+
+func mixedLabs(authorLabs []string) bool {
+	return slices.ContainsFunc(authorLabs, func(lab string) bool { return lab != authorLabs[0] })
 }
 
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -309,6 +333,10 @@ func Decide(pr PR, pass *Pass) Decision {
 	}
 	if pass.SameLabCleanSession && pass.ReviewerName == "" {
 		return d(StateFailure, "Clean session reviewer identity unknown")
+	}
+	if pass.SameLabCleanSession && (pass.RoutedCleanSession || mixedLabs(pr.AuthorLabs)) &&
+		!CleanSessionAllowed(c.Tier == Tier01, pr.AuthorLabs, pr.AuthorModels, pass.ReviewerLab, pass.ReviewerModel) {
+		return d(StateFailure, "Same-lab review requires an ordinary PR and a receipt with a different model")
 	}
 	if pass.SameLabCleanSession {
 		return d(StateSuccess, "Tier %s · PASS by %s at %s · same lab, clean session", c.Tier, pass.ReviewerLab, head)

@@ -27,6 +27,8 @@ const (
 	TwoFactorPasskeyRemoved       TwoFactorEvent = "passkey_removed"
 	TwoFactorAuthenticatorAdded   TwoFactorEvent = "authenticator_added"
 	TwoFactorAuthenticatorRemoved TwoFactorEvent = "authenticator_removed"
+	// Runs on one of the account's machines no longer ask for a second step.
+	TwoFactorRunsDisabled TwoFactorEvent = "runs_disabled"
 )
 
 // TwoFactorCodeEmail is the input of SendTwoFactorSetupCode.
@@ -53,16 +55,16 @@ type TwoFactorNoticeEmail struct {
 // before two-step verification is turned on. Like the sign-in code, it is
 // printed to stdout only when no email backend is configured.
 func (s *EmailService) SendTwoFactorSetupCode(msg TwoFactorCodeEmail) error {
-	subject, body := buildTwoFactorSetupCodeEmail(msg)
-	return s.deliverAccountEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body, Code: msg.Code},
+	subject, body := buildTwoFactorSetupCodeEmail(msg, s.appURL)
+	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body, Code: msg.Code},
 		fmt.Sprintf("[DEV] Two-step verification setup code for %s: %s", msg.To, msg.Code))
 }
 
 // SendTwoFactorNotice tells the account owner that their two-step
 // verification changed or that a recovery code was used.
 func (s *EmailService) SendTwoFactorNotice(msg TwoFactorNoticeEmail) error {
-	subject, body := buildTwoFactorNoticeEmail(msg)
-	return s.deliverAccountEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
+	subject, body := buildTwoFactorNoticeEmail(msg, s.appURL)
+	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
 		fmt.Sprintf("[DEV] Two-step verification notice (%s) to %s", msg.Event, msg.To))
 }
 
@@ -81,7 +83,7 @@ type twoFactorEmailCopy struct {
 	codeIntro       string // %s: email
 	codeHint        string // %d: minutes
 	codeNotYouTitle string
-	codeNotYouBody  string // %s: support email
+	codeNotYouBody  string
 	codeFooter      string
 
 	notices map[TwoFactorEvent]twoFactorNoticeCopy
@@ -92,7 +94,7 @@ type twoFactorEmailCopy struct {
 	codesLeftNone  string
 	when           string // %s: time
 	noticeNotYou   string
-	noticeNotYouDo string // %s: support email
+	securityAction string
 	noticeFooter   string // %s: email
 	timeLayout     string
 }
@@ -119,7 +121,7 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 	codeIntro:       "Enter this code in Multica to keep setting up two-step verification for <strong>%s</strong>:",
 	codeHint:        "This code expires in %d minutes.",
 	codeNotYouTitle: "Didn't ask for this?",
-	codeNotYouBody:  "Don't enter or share this code. The request came from a device signed in to your account, so sign out of devices you don't recognize and contact <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>.",
+	codeNotYouBody:  "Don't enter or share this code.",
 	codeFooter:      "Multica will never ask you for this code.",
 
 	notices: map[TwoFactorEvent]twoFactorNoticeCopy{
@@ -163,13 +165,18 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 			title:   "The authenticator app was removed",
 			body:    "Codes from the authenticator app for %s no longer work.",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "Two-step verification for runs was turned off on a machine",
+			title:   "Two-step verification for runs was turned off",
+			body:    "Agents can now run on one of the machines of %s without two-step verification.",
+		},
 	},
 	codesLeft:      "You have %d recovery codes left.",
 	codesLeftOne:   "You have 1 recovery code left. Generate a new set in Settings.",
 	codesLeftNone:  "You have no recovery codes left. Generate a new set in Settings.",
 	when:           "This happened on %s.",
 	noticeNotYou:   "Wasn't you?",
-	noticeNotYouDo: "Someone else may have access to your account. Sign out of devices you don't recognize and contact <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a> right away.",
+	securityAction: "Review sign-in settings",
 	noticeFooter:   "You received this email because the sign-in settings of %s changed.",
 	timeLayout:     "January 2, 2006 at 15:04 UTC",
 }
@@ -182,7 +189,7 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 	codeIntro:       "在 Multica 中输入以下验证码，继续为 <strong>%s</strong> 设置两步验证：",
 	codeHint:        "验证码 %d 分钟内有效。",
 	codeNotYouTitle: "不是你本人操作？",
-	codeNotYouBody:  "请不要输入或把验证码告诉任何人。这个请求来自一台登录了你账号的设备，请退出你不认识的设备，并联系 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	codeNotYouBody:  "请不要输入或分享这个验证码。",
 	codeFooter:      "Multica 不会向你索要这个验证码。",
 
 	notices: map[TwoFactorEvent]twoFactorNoticeCopy{
@@ -226,12 +233,17 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 			title:   "已移除身份验证器应用",
 			body:    "%s 的身份验证器应用验证码已失效。",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "你的一台机器已关闭运行前的两步验证",
+			title:   "运行前的两步验证已关闭",
+			body:    "Agent 现在可以在 %s 的一台机器上直接运行，不再需要两步验证。",
+		},
 	},
 	codesLeft:      "你还剩 %d 个恢复码。",
 	codesLeftNone:  "你的恢复码已用完，请在设置中重新生成。",
 	when:           "操作时间：%s。",
 	noticeNotYou:   "不是你本人操作？",
-	noticeNotYouDo: "可能有其他人能访问你的账号。请退出你不认识的设备，并立即联系 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	securityAction: "检查登录设置",
 	noticeFooter:   "你收到这封邮件，是因为 %s 的登录设置发生了变化。",
 	timeLayout:     "2006年1月2日 15:04 (UTC)",
 }
@@ -244,7 +256,7 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 	codeIntro:       "在 Multica 中輸入以下驗證碼，繼續為 <strong>%s</strong> 設定兩步驟驗證：",
 	codeHint:        "驗證碼 %d 分鐘內有效。",
 	codeNotYouTitle: "不是你本人操作？",
-	codeNotYouBody:  "請不要輸入或把驗證碼告訴任何人。這個請求來自一台登入了你帳號的裝置，請登出你不認識的裝置，並聯絡 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	codeNotYouBody:  "請不要輸入或分享這個驗證碼。",
 	codeFooter:      "Multica 不會向你索取這個驗證碼。",
 
 	notices: map[TwoFactorEvent]twoFactorNoticeCopy{
@@ -288,17 +300,22 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 			title:   "已移除驗證器應用",
 			body:    "%s 的驗證器應用驗證碼已失效。",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "你的一台機器已關閉執行前的兩步驟驗證",
+			title:   "執行前的兩步驟驗證已關閉",
+			body:    "Agent 現在可以在 %s 的一台機器上直接執行，不再需要兩步驟驗證。",
+		},
 	},
 	codesLeft:      "你還剩 %d 個復原碼。",
 	codesLeftNone:  "你的復原碼已用完，請在設定中重新產生。",
 	when:           "操作時間：%s。",
 	noticeNotYou:   "不是你本人操作？",
-	noticeNotYouDo: "可能有其他人能存取你的帳號。請登出你不認識的裝置，並立即聯絡 <a href=\"mailto:%[1]s\" style=\"color:#b91c1c;\">%[1]s</a>。",
+	securityAction: "檢查登入設定",
 	noticeFooter:   "你收到這封郵件，是因為 %s 的登入設定發生了變化。",
 	timeLayout:     "2006年1月2日 15:04 (UTC)",
 }
 
-func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail) (subject, body string) {
+func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string) (subject, body string) {
 	c := twoFactorEmailLocale(msg.Language)
 	minutes := int(msg.ExpiresIn.Round(time.Minute) / time.Minute)
 	if minutes < 1 {
@@ -314,12 +331,12 @@ func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail) (subject, body string)
 		emailBorder, emailCanvas, emailText, html.EscapeString(msg.Code))
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 28px 0;font-size:13px;line-height:20px;color:%s;text-align:center;">%s</td></tr>`,
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.codeHint, minutes)))
-	writeTwoFactorNotYou(&b, c.codeNotYouTitle, fmt.Sprintf(c.codeNotYouBody, accountSupportEmail))
+	writeTwoFactorNotYou(&b, c.codeNotYouTitle, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(appURL, c.securityAction))
 
 	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), html.EscapeString(c.codeFooter))
 }
 
-func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail) (subject, body string) {
+func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string) (subject, body string) {
 	c := twoFactorEmailLocale(msg.Language)
 	notice, ok := c.notices[msg.Event]
 	if !ok {
@@ -341,7 +358,7 @@ func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail) (subject, body string) 
 	}
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 24px 0;font-size:14px;line-height:22px;color:%s;">%s</td></tr>`,
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.when, at.UTC().Format(c.timeLayout))))
-	writeTwoFactorNotYou(&b, c.noticeNotYou, fmt.Sprintf(c.noticeNotYouDo, accountSupportEmail))
+	writeTwoFactorNotYou(&b, c.noticeNotYou, emailSecurityButton(appURL, c.securityAction))
 
 	footer := html.EscapeString(fmt.Sprintf(c.noticeFooter, msg.To))
 	return notice.subject, accountEmailLayout(c.lang, notice.title, b.String(), footer)

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -15,6 +16,10 @@ type threadTransport func(*http.Request) (*http.Response, error)
 func (f threadTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestGHAuthReviewThreads(t *testing.T) {
+	const app = "https://github.com/acme/app"
+	const unrelated = "https://github.com/acme/unrelated"
+	const otherTaskRepo = "https://github.com/acme/other-task"
+	var outOfScopeAttempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/github/repo-token") {
 			http.NotFound(w, r)
@@ -24,7 +29,12 @@ func TestGHAuthReviewThreads(t *testing.T) {
 			RepoURL string `json:"repo_url"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: req.RepoURL == "https://github.com/acme/app", Token: "scoped-token"})
+		if req.RepoURL != app {
+			outOfScopeAttempts.Add(1)
+			http.Error(w, "outside run scope", http.StatusForbidden)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "scoped-token"})
 	}))
 	defer srv.Close()
 	old := http.DefaultTransport
@@ -32,13 +42,15 @@ func TestGHAuthReviewThreads(t *testing.T) {
 	d := New(Config{ServerBaseURL: srv.URL}, discardLogger())
 	d.client = NewClient(srv.URL)
 	d.workspaces["ws"] = newWorkspaceState("ws", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
-	d.workspaces["ws"].allowedRepoURLs = map[string]struct{}{"https://github.com/acme/app": {}}
+	d.workspaces["ws"].allowedRepoURLs = map[string]struct{}{app: {}, unrelated: {}}
+	d.registerTaskRepos("ws", "task", []RepoData{{URL: app}})
+	d.registerTaskRepos("ws", "another-task", []RepoData{{URL: otherTaskRepo}})
 	task := activeRepoCheckoutTask{WorkspaceID: "ws", TaskID: "task", AgentGitIdentityMode: "bot", RuntimeMode: "local", RuntimeOwnerID: "u", InitiatorID: "u"}
 	d.registerActiveRepoCheckoutTask("run-token", task)
 	handler := d.ghAuthHandler()
 	for _, tc := range []struct{ name, repo, mode string }{
-		{"covered", "acme/app", "bot"}, {"unknown", "", "host_fallback"}, {"uncovered", "other/repo", "host_fallback"}, {"mixed", "mixed", "host_fallback"},
-		{"GraphQL errors", "errors", "host_fallback"}, {"wrong type", "wrong-type", "host_fallback"}, {"short result", "short", "host_fallback"}, {"unmanaged", "unmanaged", "host"},
+		{"covered", "acme/app", "bot"}, {"unknown", "", "blocked"}, {"uncovered", "other/repo", "blocked"}, {"mixed", "mixed", "blocked"},
+		{"GraphQL errors", "errors", "blocked"}, {"wrong type", "wrong-type", "blocked"}, {"short result", "short", "blocked"}, {"claimed bot stays isolated after settings change", "unmanaged", "blocked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			http.DefaultTransport = threadTransport(func(r *http.Request) (*http.Response, error) {
@@ -94,6 +106,9 @@ func TestGHAuthReviewThreads(t *testing.T) {
 				t.Fatalf("mode=%s want=%s body=%s", got.Mode, tc.mode, w.Body.String())
 			}
 		})
+	}
+	if got := outOfScopeAttempts.Load(); got != 0 {
+		t.Errorf("review-thread discovery attempted %d token mints outside the current run's repositories", got)
 	}
 	// A stale task must never receive even a cached repository token.
 	d.clearActiveRepoCheckoutTask("run-token")

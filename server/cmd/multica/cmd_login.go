@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
@@ -31,7 +32,7 @@ func tryResolveAppURL(cmd *cobra.Command) string {
 var loginCmd = &cobra.Command{
 	Use:   "login",
 	Short: "Authenticate and set up workspaces",
-	Long:  "Log in to Multica, then automatically discover and watch all your workspaces.",
+	Long:  "Sign in through the browser for one workspace. If you belong to several, use --workspace-id <UUID>. With --token, keep the supplied token’s access.",
 	// Up to one positional is accepted so `--token mul_...`
 	// (space form) can recover the token in runAuthLogin even though pflag
 	// won't bind it.
@@ -62,18 +63,22 @@ func init() {
 	loginCmd.Flags().Lookup("token").NoOptDefVal = tokenPromptSentinel
 	loginCmd.Flags().String(callbackHostFlag, "", callbackHostFlagHelp)
 	addRemoteLoginFlag(loginCmd)
+	addEnrollmentLoginFlag(loginCmd)
 }
 
 func runLogin(cmd *cobra.Command, args []string) error {
 	if err := requireHumanLocalCommand("login"); err != nil {
 		return err
 	}
+	if enroll, _ := cmd.Flags().GetBool(enrollmentFlag); enroll {
+		return runEnrollmentLogin(cmd, args)
+	}
 	// Run the standard auth login flow.
 	if err := runAuthLogin(cmd, args); err != nil {
 		return err
 	}
 
-	// Auto-discover and watch all workspaces.
+	// Discover workspaces visible to the saved credential.
 	if err := autoWatchWorkspaces(cmd); err != nil {
 		fmt.Fprintf(os.Stderr, "\nCould not auto-configure workspaces: %v\n", err)
 		fmt.Fprintf(os.Stderr, "Run 'multica workspace list' and 'multica workspace watch <id>' to set up manually.\n")
@@ -102,27 +107,9 @@ func autoWatchWorkspaces(cmd *cobra.Command) error {
 	}
 
 	client := cli.NewAPIClient(normalizeAPIBaseURL(cfg.ServerURL), "", cfg.Token)
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
-
-	var workspaces []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	if err := client.GetJSON(ctx, "/api/workspaces", &workspaces); err != nil {
-		return fmt.Errorf("list workspaces: %w", err)
-	}
-
-	if len(workspaces) == 0 {
-		var err error
-		workspaces, err = waitForWorkspaceCreation(cmd, client)
-		if err != nil {
-			return err
-		}
-		if len(workspaces) == 0 {
-			fmt.Fprintln(os.Stderr, "\nNo workspaces found.")
-			return nil
-		}
+	workspaces, err := loginWorkspaces(cmd, client)
+	if err != nil || len(workspaces) == 0 {
+		return err
 	}
 
 	// Set default workspace if not set.
@@ -149,12 +136,43 @@ func autoWatchWorkspaces(cmd *cobra.Command) error {
 	return nil
 }
 
-// waitForWorkspaceCreation opens the web workspace-creation page and polls
-// until the user creates a workspace, returning the new workspace list.
-func waitForWorkspaceCreation(cmd *cobra.Command, client *cli.APIClient) ([]struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}, error) {
+func browserLoginWorkspace(cmd *cobra.Command, client *cli.APIClient, savedWorkspace string) (string, error) {
+	workspaces, err := loginWorkspaces(cmd, client)
+	if err != nil {
+		return "", err
+	}
+	if len(workspaces) == 0 {
+		return "", fmt.Errorf("create a workspace before signing in")
+	}
+	selected := strings.TrimSpace(cli.FlagOrEnv(cmd, "workspace-id", "MULTICA_WORKSPACE_ID", savedWorkspace))
+	if selected == "" && len(workspaces) == 1 && !cmd.Flags().Changed("workspace-id") {
+		selected = workspaces[0].ID
+	}
+	var options strings.Builder
+	for _, ws := range workspaces {
+		id, err := uuid.Parse(ws.ID)
+		if err != nil || id == uuid.Nil {
+			return "", fmt.Errorf("server returned an invalid workspace ID")
+		}
+		if strings.EqualFold(selected, ws.ID) {
+			return id.String(), nil
+		}
+		fmt.Fprintf(&options, "\n  %s  %q", id.String(), ws.Name)
+	}
+	return "", fmt.Errorf("choose a workspace and repeat the same command with --workspace-id <UUID>:%s", options.String())
+}
+
+// Use the browser session during onboarding, before a profile exists.
+func loginWorkspaces(cmd *cobra.Command, client *cli.APIClient) ([]workspaceSummary, error) {
+	ctx, cancel := cli.APIContext(cmd.Context())
+	defer cancel()
+	var workspaces []workspaceSummary
+	if err := client.GetJSON(ctx, "/api/workspaces", &workspaces); err != nil {
+		return nil, fmt.Errorf("list workspaces: %w", err)
+	}
+	if len(workspaces) > 0 {
+		return workspaces, nil
+	}
 	appURL := tryResolveAppURL(cmd)
 	if appURL == "" {
 		// No app URL available (e.g. token login without prior setup).
@@ -189,10 +207,7 @@ func waitForWorkspaceCreation(cmd *cobra.Command, client *cli.APIClient) ([]stru
 		time.Sleep(pollInterval)
 
 		ctx, cancel := context.WithTimeout(context.Background(), pollRequestTimeout)
-		var workspaces []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		}
+		var workspaces []workspaceSummary
 		err := client.GetJSON(ctx, "/api/workspaces", &workspaces)
 		cancel()
 

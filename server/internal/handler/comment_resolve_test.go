@@ -77,8 +77,9 @@ func captureCommentEvents(t *testing.T, issueID string) *commentEventCapture {
 		if !ok {
 			return
 		}
-		c, ok := m["comment"].(CommentResponse)
-		if !ok || c.IssueID != issueID {
+		var c CommentResponse
+		data, err := json.Marshal(m["comment"])
+		if err != nil || json.Unmarshal(data, &c) != nil || c.IssueID != issueID {
 			return
 		}
 		cap.mu.Lock()
@@ -251,5 +252,35 @@ func TestResolveComment_ReResolveIsIdempotent(t *testing.T) {
 	}
 	if got := cap.countFor(protocol.EventCommentResolved, fx.A1); got != 1 {
 		t.Fatalf("re-resolve no-op must not emit a second comment:resolved (got %d)", got)
+	}
+}
+
+func TestReplyReopensResolvedThread(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, target := range []string{"reply", "root"} {
+		t.Run(target, func(t *testing.T) {
+			fx := newResolveTestFixture(t)
+			mark := fx.A1
+			if target == "root" {
+				mark = fx.Root1
+			}
+			resolveCommentHTTP(t, mark)
+			resolveCommentHTTP(t, fx.A2)
+			events := captureCommentEvents(t, fx.IssueID)
+			reply := doneTestReply(t, fx.IssueID, fx.B1)
+			_, rows := listComments(t, fx.IssueID, "fold=true")
+			if _, ok := byID(rows)[reply.ID]; !ok {
+				t.Error("folded list hid the new reply")
+			}
+			if commentResolved(t, mark) || !commentResolved(t, fx.A2) {
+				t.Error("only the thread receiving the reply should reopen")
+			}
+			doneTestReply(t, fx.IssueID, fx.Root1)
+			if got := events.countFor(protocol.EventCommentUnresolved, mark); got != 1 {
+				t.Errorf("got %d reopen events for the resolution, want one", got)
+			}
+		})
 	}
 }

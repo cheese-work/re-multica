@@ -191,12 +191,14 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "answer at least one question, or add an annotation or a note")
 		return
 	}
+	actorSource, actorSourceLabel := commentOrigin(r, actorType)
 	answerPayload := agentquestion.AnswerPayload{
 		QuestionCommentID: uuidToString(question.ID),
 		Answers:           answers,
 		Annotations:       annotations,
 		Note:              note,
 	}
+	decision := h.ownerDecisionForAnswer(r, issue, payload, actorID, actorSource, &answerPayload)
 	content := agentquestion.RenderAnswer(payload, answerPayload)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return
@@ -226,7 +228,6 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	// other comment write uses. When the question was answered or deleted in
 	// the meantime the update matches nothing and the insert rolls back with
 	// it.
-	actorSource, actorSourceLabel := commentOrigin(r, actorType)
 	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
 		created, err := q.CreateComment(r.Context(), db.CreateCommentParams{
 			ID:             answerID,
@@ -355,6 +356,15 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 				"question_comment_id", uuidToString(question.ID), "answer_comment_id", uuidToString(answer.ID), "error", err)...)
 		}
 	}
+	if started && decision != nil {
+		// Index only committed answers that a run took. The index survives
+		// deletion, while a failed start never enters it.
+		decision.AnswerID = answer.ID
+		decision.CreatedAt = answer.CreatedAt
+		if err := h.Queries.CreateOwnerDecision(ctx, *decision); err != nil {
+			slog.Warn("index owner decision failed", append(logger.RequestAttrs(r), "error", err)...)
+		}
+	}
 	if started {
 		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID, answer.CreatedAt)
 	}
@@ -381,14 +391,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		h.publishQuestionStatus(ctx, prevIssue, issue, actorType, actorID)
 	}
 
-	var root *db.Comment
-	if rootRow, err := h.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
-		CommentID:   question.ID,
-		WorkspaceID: issue.WorkspaceID,
-	}); err == nil {
-		root = &rootRow
-	}
-	h.TaskService.AutoUnresolveThreadOnReply(ctx, root, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
+	h.TaskService.AutoUnresolveThreadOnReply(ctx, answer, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
 
 	slog.Info("question answered", append(logger.RequestAttrs(r),
 		"question_comment_id", uuidToString(question.ID),

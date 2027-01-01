@@ -129,16 +129,46 @@ func TestRoleBaseline(t *testing.T) {
 // labels are free text. The realtime membership query projects the role
 // for the capability check in Go.
 var roleDataLines = map[string]string{
-	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
-	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
-	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
+	// These literals identify who authored an event or uploaded content.
+	"server/internal/handler/github_install_grant.go": `h.publish(protocol.EventGitHubInstallationCreated, workspaceID, "member", userID, map[string]any{`,
+	"server/internal/handler/account_suspension.go":   `h.publish(protocol.EventAccountSuspended, "", "member", userID, map[string]any{`,
+	"server/pkg/db/queries/storage_cleanup.sql":       `UNION SELECT a.uploader_id FROM attachment a WHERE a.id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND a.uploader_type = 'member'`,
+	"server/pkg/db/queries/supplement.sql":            `'member', c.author_id, c.author_id`,
+	"server/internal/handler/project_workbench.go":    `if row.Role == "assistant" {`,
+	// An invite carries the assigned role as data. The handler checks the already
+	// authorized actor's membership under its row lock before writing the link.
+	"server/pkg/db/queries/share_link.sql": `INSERT INTO workspace_share_link (workspace_id, code, code_sealed, code_hash, created_by, role, expires_at, max_uses)
+VALUES (@workspace_id, @code, @code_sealed, @code_hash, @created_by, @role, @expires_at, @max_uses)`,
+	"server/internal/handler/share_link.go": `if _, err := lockMemberRole(r.Context(), qtx, requester.ID, requester.Role); err != nil {
+if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errMemberRoleChanged) {`,
+	"server/internal/middleware/workspace.go":   "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
+	"server/internal/modelconnection/checks.go": "body := []byte(fmt.Sprintf(`{\"model\":%q,\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}`, model))",
+	"server/internal/modelconnection/proxy.go":  anthropicMessageField,
+	// These rows project the kind of wait and its assignee. Digest visibility
+	// still uses the recipient's capability and project access.
+	"server/pkg/db/queries/stuck_work.sql": `WHERE role = ANY(sqlc.arg('workspace_grants')::text[])
+SELECT i.*, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
+(COALESCE(i.assignee_type = 'member', false) OR i.status = 'cheese_decision') AS human_wait`,
+	"server/pkg/db/queries/member.sql": `SELECT m.user_id, m.workspace_id, m.role
+INSERT INTO member (workspace_id, user_id, role, join_source, join_source_id, invited_by)
+SELECT target.id, sqlc.arg(user_id), sqlc.arg(role), sqlc.narg(join_source), sqlc.narg(join_source_id), sqlc.narg(invited_by) FROM target`,
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// Storage and workspace cleanup carry role data without deciding access.
+	// Exempt only the exact SQL lines so authorization checks stay guarded.
+	"server/migrations/990115_workspace_custom_role.up.sql": `CREATE TABLE IF NOT EXISTS workspace_custom_role (
+ALTER TABLE member ADD COLUMN IF NOT EXISTS custom_role_id UUID;`,
+	"server/migrations/990115_workspace_custom_role.down.sql": `ALTER TABLE member DROP COLUMN IF EXISTS custom_role_id;
+DROP TABLE IF EXISTS workspace_custom_role;`,
+	"server/pkg/db/queries/workspace_delete.sql": `deleted_custom_roles AS (
+DELETE FROM workspace_custom_role WHERE workspace_id = $1`,
+	"server/internal/testutil/workspaces.go": `deleted_workspace_custom_role AS (DELETE FROM workspace_custom_role WHERE workspace_id IN (SELECT id FROM doomed)),`,
 	// The transcript target query returns membership data. These call sites
 	// pass it into taskRunAccessForRole, whose decisions use capability.Can.
 	"server/pkg/db/queries/task_message.sql": `SELECT jsonb_object_agg(m.user_id::text, m.role)
 ) END)::jsonb AS transcript_member_roles`,
-	"server/internal/handler/daemon.go":        `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
-	"server/internal/handler/agent.go":         `taskRunAccessForRole(member.Role).projectRuns(resp)`,
+	"server/internal/handler/daemon.go": `readers := taskTranscriptReaders(task.TranscriptMemberRoles)`,
+	"server/internal/handler/agent.go": `taskRunAccessForRole(member.Role).projectRuns(resp)
+if actsAsAgent(r, actorType) || alwaysRedact || !canViewAgentSecrets(agent, userID, member.Role) {`,
 	"server/internal/handler/plugin_action.go": `access = taskRunAccessForRole(actor.Member.Role)`,
 	"server/internal/handler/task_run_projection.go": `func taskRunAccessForRole(role string) taskRunAccess {
 return taskRunAccessForRole(member.Role)
@@ -153,20 +183,157 @@ access := taskRunAccessForRole(role)`,
 	// snapshot. The bound sets come from Go's policy, including after demotion.
 	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
 AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
-AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))
+WHERE m.user_id = sqlc.arg(user_id) AND m.role = ANY(sqlc.arg(workspace_grants)::text[])
+AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);`,
 	// This is the inbox recipient discriminator, which is separate from its grants.
-	"server/cmd/server/read_volume_inbox.go":      `RecipientType: "member",`,
-	"server/internal/service/provider_refusal.go": `RecipientType: "member",`,
+	"server/internal/handler/inbox.go":                         `return "member"`,
+	"server/migrations/990111_account_security_inbox.up.sql":   `CHECK ((recipient_type IN ('member', 'agent') AND type <> 'account_security') OR (recipient_type = 'account_security' AND type = 'account_security')) NOT VALID;`,
+	"server/migrations/990111_account_security_inbox.down.sql": `ADD CONSTRAINT inbox_item_recipient_type_check CHECK (recipient_type IN ('member', 'agent')) NOT VALID;`,
+	"server/cmd/server/read_volume_inbox.go":                   `RecipientType: "member",`,
+	"server/internal/service/provider_refusal.go":              `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
+	// These projections format built-in permission facts and the server's reveal decision for display.
+	"packages/views/agents/components/tabs/env-tab.tsx": `workspace_roles: string[];
+const revealRule = access?.workspace_roles?.includes("admin")
+<p>{access?.workspace_roles ? revealRule : t(($) => $.tab_body.env.reveal_history_unavailable)}</p>`,
+	"packages/views/settings/components/members-tab.tsx": `import roleFacts from "../../locales/role-facts.generated.json";
+function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
+facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
+: facts.open_own_agent_secrets ? t(($) => $.members.role_facts.open_own)
+: showRestrictions && t(($) => $.members.role_facts.open_none),
+facts.edit_any_agent ? t(($) => $.members.role_facts.edit_any) : showRestrictions && t(($) => $.members.role_facts.edit_restricted),
+facts.manage_members ? t(($) => $.members.role_facts.manage_members) : showRestrictions && t(($) => $.members.role_facts.no_manage_members),
+facts.delete_any_project ? t(($) => $.members.role_facts.delete_any) : showRestrictions && t(($) => $.members.role_facts.delete_restricted),
+<RolePermissions facts={roleFacts[role]} />
+role: shareLinkRole,
+{(Object.keys(roleConfig) as MemberRole[]).filter((role) =>
+canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?.role,
+).map((role) => (
+<div key={role} className="text-body font-medium">
+{roleConfig[role].label}
+<RolePermissions facts={roleFacts[role]} showRestrictions={canManageWorkspace} />
+<RolePermissions facts={roleFacts[role]} />
+<RolePermissions facts={roleFacts[shareLinkRole]} />`,
+	// These calls bind existing invocation policy to the same human actor
+	// and transaction. agentinvoke.Allowed enforces AgentRun.
+	"server/internal/handler/squad.go":     `if !canInvokeAgentWithQueries(r.Context(), q, agent, "member", uid, uid, workspaceID) {`,
+	"server/internal/handler/autopilot.go": `if !canInvokeAgentWithQueries(r.Context(), qtx, leadAgent, "member", actorID, actorID, workspaceID) {`,
+	// Publish and inbox fields use the member principal discriminator.
+	"server/internal/handler/run_verification.go": `h.publish(protocol.EventDaemonRegister, uuidToString(rt.WorkspaceID), "member", uuidToString(user.ID), map[string]any{"action": "update"})
+h.publish(protocol.EventInboxBatchArchived, uuidToString(member.WorkspaceID), "member", userID, map[string]any{`,
+	"server/internal/handler/instruction_change.go": `h.publish(protocol.EventAgentStatus, uuidToString(updated.WorkspaceID), "member", uuidToString(change.UserID),`,
+	"server/internal/service/run_verification.go":   `RecipientType: "member",`,
+	"server/internal/service/instruction_change.go": `RecipientType: "member",
+ActorType: "member",`,
+	// Client renderers display principals and role data supplied by the API.
+	"packages/views/run-verification/held-run.tsx": `: t(($) => $.held_runs.waiting_for, { name: getActorName("member", run.needs_verification_from) }),`,
+	"server/cmd/multica/cmd_workspace.go": `headers := []string{"ID", "EMAIL", "ROLE", "STATUS", "INVITED BY", "EXPIRES AT"}
+strVal(inv, "role"),`,
+	"server/internal/handler/agent_env.go": "WorkspaceRoles []string        `json:\"workspace_roles\"`\n" + `WorkspaceRoles: capability.BuiltInGrantees(capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}),
+return canViewAgentSecrets(agent, uuidToString(member.UserID), member.Role)`,
 }
 
 // Anthropic's message field is input to protocol validation, independent of workspace authorization.
 const anthropicMessageField = `"messages": {"role", "content"},`
 
+// Exact job-role directory declarations and data operations. The SQL role
+// predicates select job-role recipients. Route access still goes through
+// the workspace capability and human-actor middleware.
+var jobRoleDataLines = map[string]string{
+	"server/cmd/multica/cmd_role.go": `func newRoleCommand() *cobra.Command {
+root := &cobra.Command{Use: "role", GroupID: groupCore, Short: "Look up or edit workspace job roles (JSON output)"}
+&cobra.Command{Use: "list", Short: "List job roles and their holders", Args: cobra.NoArgs, RunE: runRole},
+&cobra.Command{Use: "resolve <key> <ask|notify|handover|approve>", Short: "Resolve recipients for an action", Args: cobra.ExactArgs(2), RunE: runRole},
+&cobra.Command{Use: "set <key> <file>", Short: "Save a role from JSON with name, holder_ids and optional backup_id", Args: cobra.ExactArgs(2), RunE: runRole},
+func runRole(cmd *cobra.Command, args []string) error {
+path := "/api/workspaces/" + url.PathEscape(ws) + "/roles"`,
+	"server/cmd/multica/main.go": `rootCmd.AddCommand(newRoleCommand())`,
+	"server/cmd/server/router.go": `r.Get("/roles", h.ReadJobRoles)
+r.Get("/roles/{roleKey}", h.ReadJobRoles)
+r.With(handler.RequireHumanActor).Put("/roles/{roleKey}", h.PutJobRole)`,
+	"server/internal/featureflags/keys.go": `JobRoleDirectory = "job_role_directory"`,
+	"server/internal/handler/daemon.go": `if h.FeatureFlags.IsEnabled(r.Context(), featureflags.JobRoleDirectory, false) {
+resp.WorkspaceContext += h.jobRoleContext(r.Context(), ws.ID)`,
+	"server/internal/handler/job_roles.go": `var jobRoleKey = regexp.MustCompile(` + "`" + `^[a-z][a-z0-9-]{0,63}$` + "`" + `)
+type jobRoleHolder struct {
+func (h *Handler) ReadJobRoles(w http.ResponseWriter, r *http.Request) {
+key := chi.URLParam(r, "roleKey")
+if key != "" && !roleAllowed(action, "ask", "notify", "handover", "approve") {
+roles, err := h.Queries.ListJobRoles(ctx, db.ListJobRolesParams{WorkspaceID: member.WorkspaceID, Key: key})
+writeError(w, http.StatusInternalServerError, "failed to read job roles")
+directory := make([]map[string]any, 0, len(roles))
+for _, role := range roles {
+directory = append(directory, map[string]any{"id": role.ID, "key": role.Key, "name": role.Name, "holders": json.RawMessage(role.Holders)})
+if len(roles) == 0 {
+writeError(w, http.StatusNotFound, "job role not found")
+var holders []jobRoleHolder
+if err := json.Unmarshal(roles[0].Holders, &holders); err != nil {
+writeError(w, http.StatusInternalServerError, "failed to read job role holders")
+writeError(w, http.StatusConflict, "no job role holder or backup can be resolved for approval")
+owner, err := h.Queries.JobRoleFallbackOwner(ctx, member.WorkspaceID)
+writeError(w, http.StatusConflict, "job role is empty and no workspace owner could be resolved")
+holders, via = []jobRoleHolder{{MemberID: owner.MemberID, UserID: owner.UserID, Name: owner.Name}}, "owner"
+func (h *Handler) PutJobRole(w http.ResponseWriter, r *http.Request) {
+key := chi.URLParam(r, "roleKey")
+if json.NewDecoder(r.Body).Decode(&req) != nil || !jobRoleKey.MatchString(key) || strings.TrimSpace(req.Name) == "" || len(req.Name) > 128 {
+writeError(w, http.StatusBadRequest, "a valid job role key and name are required")
+id, status := h.saveJobRole(ctx, member.WorkspaceID, key, strings.TrimSpace(req.Name), req.HolderIDs, req.BackupID)
+writeError(w, status, "failed to save job role")
+func (h *Handler) saveJobRole(ctx context.Context, ws pgtype.UUID, key, name string, ids []pgtype.UUID, backup pgtype.UUID) (pgtype.UUID, int) {
+if err := q.LockJobRoles(ctx, ws); err != nil {
+id, err := q.PutJobRole(ctx, db.PutJobRoleParams{WorkspaceID: ws, Key: key, Name: name})
+count, err := q.InsertJobRoleHolders(ctx, db.InsertJobRoleHoldersParams{RoleID: id, WorkspaceID: ws, MemberIds: ids, BackupID: backup})
+func (h *Handler) jobRoleContext(ctx context.Context, workspaceID pgtype.UUID) string {
+roles, err := h.Queries.ListJobRoles(ctx, db.ListJobRolesParams{WorkspaceID: workspaceID})
+if err != nil || len(roles) == 0 {
+directory.WriteString("\n\nJob role directory:")
+for _, role := range roles {
+fmt.Fprintf(&directory, "\n- %q (%s)", role.Name, role.Key)
+var holders []jobRoleHolder
+if json.Unmarshal(role.Holders, &holders) == nil {`,
+	"server/internal/handler/workspace.go": `w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
+w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles`,
+	"server/internal/handler/workspace_revoke.go": `if err := qtx.LockJobRoles(ctx, workspaceID); err != nil {
+result.EmptyJobRoles, err = qtx.RemoveMemberFromJobRoles(ctx, db.RemoveMemberFromJobRolesParams{WorkspaceID: workspaceID, MemberID: memberID})
+EmptyJobRoles      []string`,
+	"server/internal/testutil/workspaces.go": `deleted_job_role_holder AS (DELETE FROM job_role_holder WHERE role_id IN (
+SELECT id FROM job_role WHERE workspace_id IN (SELECT id FROM doomed)
+deleted_job_role AS (DELETE FROM job_role WHERE workspace_id IN (SELECT id FROM doomed)),`,
+	"server/migrations/990128_job_roles.down.sql": `DROP TABLE job_role_holder;
+DROP TABLE job_role;`,
+	"server/migrations/990128_job_roles.up.sql": `CREATE TABLE job_role (
+CREATE TABLE job_role_holder (
+role_id uuid NOT NULL,
+PRIMARY KEY (role_id, member_id),
+UNIQUE (role_id, position)`,
+	"server/pkg/db/queries/job_roles.sql": `SELECT pg_advisory_xact_lock(hashtextextended('job-role/' || sqlc.arg(workspace_id)::uuid::text, 0));
+FROM job_role_holder h JOIN member m ON m.id = h.member_id
+WHERE h.role_id = r.id AND m.workspace_id = r.workspace_id
+AND m.role IN ('owner', 'admin', 'member')
+FROM job_role r
+WHERE m.workspace_id = $1 AND m.role = 'owner' ORDER BY m.created_at, m.id LIMIT 1;
+INSERT INTO job_role (workspace_id, key, name)
+DELETE FROM job_role_holder WHERE role_id IN (SELECT id FROM saved)
+INSERT INTO job_role_holder (role_id, member_id, position, source)
+SELECT sqlc.arg(role_id), m.id, CASE WHEN m.id = sqlc.narg(backup_id)::uuid THEN 0 ELSE requested.position END, 'manual'
+WHERE m.workspace_id = sqlc.arg(workspace_id) AND m.role IN ('owner', 'admin', 'member')
+DELETE FROM job_role_holder h USING job_role r
+WHERE r.workspace_id = sqlc.arg(workspace_id) AND h.role_id = r.id
+RETURNING h.role_id
+SELECT r.key FROM removed JOIN job_role r ON r.id = removed.role_id
+WHERE NOT EXISTS (SELECT 1 FROM job_role_holder h
+WHERE h.role_id = removed.role_id AND h.member_id <> sqlc.arg(member_id))`,
+	"server/pkg/db/queries/workspace_delete.sql": `deleted_job_role_holders AS (
+DELETE FROM job_role_holder WHERE role_id IN (SELECT id FROM job_role WHERE workspace_id = $1)
+deleted_job_roles AS (
+DELETE FROM job_role WHERE workspace_id = $1`,
+}
+
 func rolePolicyLines(path, data string) map[string]int {
 	lines := roleLines(data)
-	for hash, count := range roleLines(roleDataLines[path]) {
+	for hash, count := range roleLines(roleDataLines[path] + "\n" + jobRoleDataLines[path]) {
 		if lines[hash] <= count {
 			delete(lines, hash)
 		} else {
@@ -363,23 +530,38 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 		mintURL = "/access_tokens"
 	)
 	allow := map[site]policy{
-		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:       {purpose: "Daemon credential boundary"},
-		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}: {purpose: "Plugin installation credential boundary"},
-		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
+		{router, "NewRouterWithOptions", "IssueDaemonGitHubRepoToken"}:                                     {purpose: "Daemon credential boundary"},
+		{router, "NewRouterWithOptions", "AdmitDaemonGitHubRepoRead"}:                                      {purpose: "Daemon GitHub quota admission boundary"},
+		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "handleDaemonGitHubRepoToken"}: {purpose: "Daemon credential boundary"},
+		{handler + "github_user_identity.go", "AdmitDaemonGitHubRepoRead", "handleDaemonGitHubRepoToken"}:  {purpose: "Admission-only path with a fixed read quota bucket"},
+		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}:                               {purpose: "Plugin installation credential boundary"},
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
 			purpose: "Managed Bot write grant for a live task and its workspace-approved repositories",
 			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
 		},
-		{handler + "github_user_identity.go", "IssueDaemonGitHubRepoToken", "issuePackageRunToken"}: {
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issuePackageRunToken"}: {
 			purpose: "Package-run dispatch with a resolved workspace caller",
 			checks:  []string{"managedRepoTokenUser", "requireDaemonWorkspaceAccess", "daemonCredentialSeesWorkspaceConfig"},
 		},
 		{router, "NewRouterWithOptions", "GetDaemonAppScopePolicy"}: {purpose: "Daemon policy document read boundary"},
-		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "readAppScopePolicy"}: {
-			purpose: "Read the configured workspace-approved policy for an authorized running task",
-			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		{handler + "app_scope_policy.go", "GetDaemonAppScopePolicy", "workspaceAppScopePolicy"}: {
+			purpose: "Read app scope for an authorized running task",
+			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope"},
 		},
-		{handler + "app_scope_policy.go", "readAppScopePolicy", "requestRepositoriesInstallationToken"}: {
-			purpose: "Server-only Contents read on the policy repository through a linked workspace installation",
+		{handler + "release_candidate.go", "releaseCandidateRepos", "workspaceAppScopePolicy"}: {
+			purpose: "Resolve app scope for release candidate enforcement in the issue workspace",
+			checks:  []string{"GetWorkspace", "githubFeaturesEnabled"},
+		},
+		{handler + "app_scope_policy.go", "workspaceAppScopePolicy", "readRepositoryJSON"}: {
+			purpose: "Read the configured policy from the workspace-approved repository",
+			checks:  []string{"parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "repository_checkout.go", "RepositoryCheckout", "readRepositoryJSON"}: {
+			purpose: "Read-only check for one visible project resource listed in this member's workspace",
+			checks:  []string{"loadProjectForResource", "canProposeWorkspaceRepo", "GetProjectResourceInWorkspace", "parseWorkspaceRepos", "managedRepoTokenAllows"},
+		},
+		{handler + "app_scope_policy.go", "readRepositoryJSON", "requestRepositoriesInstallationToken"}: {
+			purpose: "Server-only Contents read on one approved repository through a linked workspace installation",
 			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold"},
 		},
 		{handler + "package_run_token.go", "issuePackageRunToken", "requestRepositoriesInstallationToken"}: {

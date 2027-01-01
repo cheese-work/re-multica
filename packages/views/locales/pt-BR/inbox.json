@@ -48,7 +48,6 @@
   "list": {
     "loading_selection": "Carregando notificação...",
     "empty": "Nenhuma notificação",
-    "archive_tooltip": "Arquivar",
     "time": {
       "just_now": "agora mesmo",
       "minutes": "{{count}} min",
@@ -59,7 +58,6 @@
     "waiting_title": "Aguardando",
     "snoozed_title": "Adiados",
     "archived_empty": "Nenhuma notificação arquivada",
-    "unarchive_tooltip": "Desarquivar",
     "actions_aria": "Ações da notificação",
     "load_more": "Carregar mais",
     "loading_more": "Carregando...",
@@ -86,6 +84,7 @@
     "open_questions_other": "{{count}} perguntas sem resposta"
   },
   "detail": {
+    "open_security_settings": "Abrir configurações de segurança",
     "select_prompt": "Selecione uma notificação para ver os detalhes",
     "restore": "Mover de volta para a caixa de entrada",
     "more_actions": "Mais ações da notificação",
@@ -98,6 +97,8 @@
     "resubmit": "Enviar novamente",
     "app_tool_calls_quota_exceeded_body": "Este espaço de trabalho usou todas as suas {{limit}} chamadas de apps. Os agentes não podem executar ferramentas de apps até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou adicione licenças.",
     "app_tool_calls_quota_action": "Gerenciar faturamento",
+    "storage_quota_exceeded_body": "Este espaço de trabalho usou {{used}} dos seus {{limit}} de armazenamento de anexos. Novos arquivos que não cabem não podem ser enviados até que você libere espaço, atualize o plano ou adicione licenças. Os anexos existentes não são afetados.",
+    "storage_quota_action": "Gerenciar faturamento",
     "project_owner_joined_body": "{{name}} é proprietário do espaço de trabalho e adicionou a si mesmo a este projeto privado. Agora pode ver suas tarefas, comentários e anexos.",
     "open_project": "Abrir projeto",
     "open_app": "Abrir app",
@@ -106,6 +107,10 @@
     "open_doc": "Abrir documento"
   },
   "types": {
+    "account_security": "Segurança da conta",
+    "stuck_work_digest": "Trabalho parado do dia",
+    "runtime_queue_notice": "Fila do agente",
+    "scheduled_autopilot_failed": "O piloto automático agendado falhou duas vezes",
     "read_volume_alert": "Volume de leitura incomum",
     "issue_assigned": "Atribuída",
     "issue_subscribed": "Inscrito",
@@ -133,17 +138,35 @@
     "autopilot_quota_exceeded": "Limite de execuções de automação atingido",
     "app_tool_calls_quota_exceeded": "Limite de chamadas de apps atingido",
     "agent_cache_alarm": "Cache de prompt perdido",
+    "storage_quota_exceeded": "Limite de armazenamento de anexos atingido",
+    "config_approval_requested": "Aprovação de alteração na configuração solicitada",
     "managed_github_revocation_failed": "Falha ao revogar a credencial do GitHub",
     "app_action_requested": "Precisa da sua confirmação",
     "agent_question": "Aguarda sua resposta",
     "question_follow_up": "Acompanhar",
     "app_action_reminder": "Confirmação expirando em breve",
     "app_connect_requested": "Conectar um app",
+    "run_verification_required": "Verificação em duas etapas necessária",
+    "run_verification_expired": "Execução cancelada: não verificada a tempo",
+    "instruction_change_requested": "Confirme as novas instruções",
     "app_action_result": "Resultado da ação do app",
     "doc_comment": "Novo comentário em um documento",
     "doc_mentioned": "Mencionado em um documento",
     "blockers_done": "Tarefas aguardadas concluídas",
     "issue_snoozed": "Lembrete adiado"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} quer alterar as instruções de {{agent}}.",
+    "asks_self": "{{agent}} quer alterar as próprias instruções.",
+    "until": "As atuais continuam em uso até você confirmar. Sem resposta em 24 horas, a alteração é descartada.",
+    "confirm": "Confirmar",
+    "reject": "Recusar",
+    "confirmed": "Confirmado. {{agent}} usará as novas instruções a partir da próxima execução.",
+    "rejected": "Recusado. {{agent}} mantém as instruções atuais.",
+    "outdated": "As instruções mudaram desde então, por isso esta alteração não pode mais ser confirmada. Peça a {{submitter}} para enviá-la de novo.",
+    "gone": "Esta alteração não espera mais sua resposta. Ela já foi respondida, substituída por uma mais recente ou descartada após 24 horas.",
+    "load_failed": "Não foi possível carregar a alteração.",
+    "failed": "Não foi possível salvar sua resposta. Tente novamente."
   },
   "labels": {
     "question_suggested": "Sugestão: {{option}}",
@@ -160,6 +183,7 @@
     "created_with_agent": "Criada com agente: {{identifier}}",
     "autopilot_quota_blocked": "Execução bloqueada porque o limite foi atingido",
     "app_tool_calls_quota_blocked": "Os agentes não podem executar ferramentas de apps até a cota ser redefinida",
+    "storage_quota_blocked": "Não há espaço suficiente para enviar novos arquivos",
     "children_done_stage": "Subtarefas da etapa {{stage}} concluídas",
     "children_delivered": "Subtarefas entregues",
     "children_stopped": "Subtarefas paradas, {{undelivered}} sem entregar",

@@ -59,6 +59,7 @@ export type CreateCommentSubIssueRequest =
   | CreateCommentSubIssueAgentRequest;
 
 export interface UpdateIssueRequest {
+  cancel_runs?: "stop" | "keep";
   confirm_audience_expansion?: boolean;
  blocked_by?: string[];
  remove_blocked_by?: string[];
@@ -138,6 +139,7 @@ export interface BatchIssueResult {
   outcome: BatchIssueOutcome;
   code?: string;
   message?: string;
+  run_ids?: string[];
 }
 
 export interface BatchUpdateIssuesResponse {
@@ -171,6 +173,7 @@ export interface MoveIssueRequest
     | "assignee_id"
     | "parent_issue_id"
     | "project_id"
+    | "cancel_runs"
     | "confirm_audience_expansion"
     | "stop_previous_assignee_runs"
   > {
@@ -701,6 +704,7 @@ export interface PersonalAccessToken {
   workspace_id?: string | null;
   workspace_slug?: string | null;
   workspace_name?: string | null;
+  workspace_limit_undoable?: boolean;
   expires_at: string | null;
   last_used_at: string | null;
   created_at: string;
