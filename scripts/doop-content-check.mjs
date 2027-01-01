@@ -16,17 +16,19 @@ function measure({ heading, items, content, graph, width, height }) {
     return box.top < height && box.bottom > 0 && box.left < width && box.right > 0;
   };
   const entries = rendered(items);
-  const ranges = rendered(content).filter(onScreen).map(el => {
-    const { top, bottom } = el.getBoundingClientRect();
-    return [Math.max(0, top), Math.min(height, bottom)];
-  }).sort((a, b) => a[0] - b[0]);
-  let previous = 0;
-  let gap = 0;
-  for (const [start, end] of ranges) {
-    gap = Math.max(gap, start - previous);
-    previous = Math.max(previous, end);
+  const blocks = rendered(content).filter(onScreen).map(el => el.getBoundingClientRect());
+  function emptyBand(from, to, extent) {
+    const ranges = blocks.map(box => [Math.max(0, box[from]), Math.min(extent, box[to])])
+      .sort((a, b) => a[0] - b[0]);
+    let previous = 0;
+    let gap = 0;
+    for (const [start, end] of ranges) {
+      gap = Math.max(gap, start - previous);
+      previous = Math.max(previous, end);
+    }
+    return Math.max(gap, extent - previous) / extent;
   }
-  gap = Math.max(gap, height - previous);
+  const emptyShare = Math.max(emptyBand("top", "bottom", height), emptyBand("left", "right", width));
 
   const nodes = graph ? rendered(graph.nodes).filter(onScreen) : [];
   const edges = graph ? [...document.querySelectorAll(graph.edges)] : [];
@@ -48,7 +50,7 @@ function measure({ heading, items, content, graph, width, height }) {
   }).length;
 
   return { heading: top, testerIndex, items: entries.length, visible: entries.filter(onScreen).length,
-    emptyShare: gap / height, nodes: nodes.length, edges: edges.length, detached };
+    emptyShare, nodes: nodes.length, edges: edges.length, detached };
 }
 
 export function findings(frame, actual) {
@@ -58,7 +60,7 @@ export function findings(frame, actual) {
   }
   if (actual.items < frame.expectedItems) issues.push(`main data: ${actual.items}/${frame.expectedItems} items`);
   if (actual.visible < frame.minVisible) issues.push(`visible items: ${actual.visible}/${frame.minVisible}`);
-  if (actual.emptyShare > 0.4) issues.push("an empty vertical band exceeds 40% of the viewport");
+  if (actual.emptyShare > 0.4) issues.push("an empty band exceeds 40% of the viewport");
   if (frame.graph && (actual.nodes < frame.graph.minNodes || !actual.edges || actual.detached)) {
     issues.push(`graph: ${actual.nodes}/${frame.graph.minNodes} visible nodes, ${actual.detached}/${actual.edges} detached edges`);
   }
