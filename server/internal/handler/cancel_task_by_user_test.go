@@ -3,11 +3,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -554,7 +557,7 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 
 	agentID := createHandlerTestAgent(t, "CancelIssueTaskAgent", []byte("[]"))
 
-	var issueID, taskID string
+	var issueID string
 	dbfx.QueryRow(t, `
 		INSERT INTO issue (workspace_id, title, status, priority, creator_id, creator_type, number, position)
 		VALUES ($1, 'cancel-byid-issue', 'todo', 'medium', $2, 'member', 92001, 0)
@@ -562,20 +565,60 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID)
 	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
-	dbfx.QueryRow(t, `
+	for _, tc := range []struct {
+		name       string
+		credential middleware.CredentialType
+		platform   string
+		body       string
+		reason     string
+	}{
+		{name: "web click", credential: middleware.CredentialSessionCookie, platform: "web"},
+		{name: "token with reason", credential: middleware.CredentialPAT, platform: "cli",
+			body:   `{"reason":"  Scheduled maintenance  ","credential_type":"session_cookie","client_platform":"web"}`,
+			reason: "Scheduled maintenance"},
+		{name: "legacy token client", credential: middleware.CredentialPAT, platform: "cli", body: `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var taskID string
+			dbfx.QueryRow(t, `
 		INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, issue_id)
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'queued', 0, $2)
 		RETURNING id
 	`, agentID, issueID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
+			t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
-	w := httptest.NewRecorder()
-	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, taskID))
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	if got := taskStatus(t, taskID); got != "cancelled" {
-		t.Fatalf("task not cancelled: status = %q", got)
+			req := cancelTaskByUserRequest(t, testUserID, taskID)
+			req = req.WithContext(middleware.WithPrincipal(req.Context(), middleware.Principal{
+				CredentialType: tc.credential, UserID: testUserID,
+			}))
+			req = req.WithContext(middleware.SetClientMetadata(req.Context(), tc.platform, "", ""))
+			if tc.body != "" {
+				req.Body = io.NopCloser(strings.NewReader(tc.body))
+			}
+
+			w := httptest.NewRecorder()
+			testHandler.CancelTaskByUser(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+			}
+			task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(taskID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			actor := taskCancellationActorToResponse(task)
+			if actor == nil || actor.CredentialType != string(tc.credential) || actor.ClientPlatform != tc.platform || actor.Reason != tc.reason {
+				t.Fatalf("unexpected persisted cancellation actor: %#v", actor)
+			}
+
+			var details map[string]string
+			dbfx.QueryRow(t, `
+                SELECT details FROM activity_log
+                WHERE issue_id = $1 AND action = 'task_cancelled' AND details->>'task_id' = $2
+            `, issueID, taskID).Scan(&details)
+			if details["credential_type"] != string(tc.credential) || details["client_platform"] != tc.platform || details["reason"] != tc.reason {
+				t.Fatalf("unexpected cancellation activity details: %v", details)
+			}
+		})
 	}
 }
 

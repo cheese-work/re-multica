@@ -1037,6 +1037,9 @@
   "task_failure": {
     "cancelled_by_system": "Annulée par le système",
     "cancelled_by_actor": "Annulée par {{name}}",
+    "stopped_by_script": "Arrêtée par un script utilisant le jeton de {{name}} · {{reason}}",
+    "stopped_with_account": "Arrêtée avec le compte de {{name}}",
+    "no_stop_reason": "aucun motif indiqué",
     "reasons": {
       "queued_expired": "Délai d'attente dans la file expiré",
       "runtime_offline": "Daemon hors ligne",

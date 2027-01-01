@@ -460,6 +460,7 @@ type TaskCancellationActor struct {
 	Type string `json:"type"`
 	ID   string `json:"id,omitempty"`
 	Name string `json:"name,omitempty"`
+	service.RunActionSource
 }
 
 type AgentTaskResponse struct {
@@ -1189,6 +1190,12 @@ func taskCancellationActorToResponse(t db.AgentTaskQueue) *TaskCancellationActor
 	}
 	if t.CancelledByName.Valid {
 		actor.Name = t.CancelledByName.String
+	}
+	var metadata struct {
+		CancellationSource service.RunActionSource `json:"cancellation_source"`
+	}
+	if json.Unmarshal(t.Context, &metadata) == nil {
+		actor.RunActionSource = metadata.CancellationSource
 	}
 	return actor
 }

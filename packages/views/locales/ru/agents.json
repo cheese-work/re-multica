@@ -1099,6 +1099,9 @@
   "task_failure": {
     "cancelled_by_system": "Отменено системой",
     "cancelled_by_actor": "Отменено пользователем {{name}}",
+    "stopped_by_script": "Остановлено скриптом с токеном пользователя {{name}} · {{reason}}",
+    "stopped_with_account": "Остановлено с аккаунта пользователя {{name}}",
+    "no_stop_reason": "причина не указана",
     "reasons": {
       "queued_expired": "Истёк срок ожидания в очереди",
       "runtime_offline": "Демон не в сети",

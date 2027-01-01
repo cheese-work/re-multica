@@ -805,6 +805,8 @@ const RecentTaskRow = memo(function RecentTaskRow({
     useTaskRowModel(task);
   const Icon = cfg.icon;
 
+  const tokenStop = task.status === "cancelled" && task.cancelled_by?.credential_type === "pat";
+
   let durationText: string | null = null;
   if (task.started_at && task.completed_at) {
     const dur =
@@ -823,31 +825,33 @@ const RecentTaskRow = memo(function RecentTaskRow({
       ) : (
         <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
       )}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {issueLoading ? (
-          <Skeleton className="h-3.5 w-3/5" />
-        ) : (
-          <TaskTitle task={task} title={title} />
-        )}
-        {/* The localized reason is the whole user-facing explanation here;
-            the raw `task.error` (untranslated, with absolute paths, #7411)
-            lives in the transcript's Run details instead. */}
-        {failureLabel && (
-          <span
-            className="hidden min-w-0 max-w-[50%] truncate text-caption text-destructive sm:inline"
-            title={failureLabel}
-          >
-            {failureLabel}
-          </span>
-        )}
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          {issueLoading ? (
+            <Skeleton className="h-3.5 w-3/5" />
+          ) : (
+            <TaskTitle task={task} title={title} />
+          )}
+          {/* The localized reason is the whole user-facing explanation here;
+              the raw `task.error` (untranslated, with absolute paths, #7411)
+              lives in the transcript's Run details instead. */}
+          {failureLabel && (
+            <span
+              className="hidden min-w-0 max-w-[50%] truncate text-caption text-destructive sm:inline"
+              title={failureLabel}
+            >
+              {failureLabel}
+            </span>
+          )}
+        </div>
+        {tokenStop && <p className={cn("text-caption wrap-anywhere", cfg.color)}>{statusLabel}</p>}
       </div>
       {/* Accountable member (MUL-4302 §9): whose behalf this run is on. */}
       {task.attribution?.initiator && (
         <AttributionBadge attribution={task.attribution} variant="avatar" />
       )}
       <span className="shrink-0 text-caption text-muted-foreground">
-        <span className={cfg.color}>{statusLabel}</span>
-        <Sep />
+        {!tokenStop && <><span className={cfg.color}>{statusLabel}</span><Sep /></>}
         {task.completed_at ? timeAgo(task.completed_at) : "—"}
         {durationText && (
           <span className="hidden sm:inline">

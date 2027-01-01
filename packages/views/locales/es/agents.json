@@ -1004,6 +1004,9 @@
   "task_failure": {
     "cancelled_by_system": "Cancelada por el sistema",
     "cancelled_by_actor": "Cancelada por {{name}}",
+    "stopped_by_script": "Detenida por un script con el token de {{name}} · {{reason}}",
+    "stopped_with_account": "Detenida con la cuenta de {{name}}",
+    "no_stop_reason": "sin motivo indicado",
     "reasons": {
       "queued_expired": "Caducó en cola",
       "runtime_offline": "Daemon desconectado",

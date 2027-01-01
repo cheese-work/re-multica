@@ -863,6 +863,9 @@
   "task_failure": {
     "cancelled_by_system": "システムによってキャンセルされました",
     "cancelled_by_actor": "{{name}} がキャンセル",
+    "stopped_by_script": "{{name}} のトークンを使うスクリプトが停止 · {{reason}}",
+    "stopped_with_account": "{{name}} のアカウントで停止",
+    "no_stop_reason": "理由の記載なし",
     "reasons": {
       "queued_expired": "キュー内で期限切れになりました",
       "runtime_offline": "デーモンがオフライン",

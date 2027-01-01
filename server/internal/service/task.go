@@ -3590,9 +3590,18 @@ var ErrTaskNoLongerQueued = errors.New("task is no longer queued")
 // an authenticated member or agent explicitly stops it. Automatic paths leave
 // this empty and the SQL transition records the system actor instead.
 type TaskCancellationActor struct {
-	Type string
-	ID   pgtype.UUID
-	Name string
+	Type   string
+	ID     pgtype.UUID
+	Name   string
+	Source RunActionSource
+}
+
+// RunActionSource is the authenticated request provenance of a manual run action.
+// The platform is informational; only the credential identifies how it authenticated.
+type RunActionSource struct {
+	CredentialType string `json:"credential_type,omitempty"`
+	ClientPlatform string `json:"client_platform,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 }
 
 // CancelTaskOptions carries what the caller knows about the client that asked
@@ -3740,6 +3749,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	if opts.UserInitiated && !opts.CancelledBy.ID.Valid {
 		return nil, errors.New("user-initiated cancellation requires an actor id")
 	}
+	var cancellationSource []byte
+	if opts.UserInitiated {
+		// RunActionSource contains only strings, so marshaling cannot fail.
+		cancellationSource, _ = json.Marshal(opts.CancelledBy.Source)
+	}
 	var (
 		task                 db.AgentTaskQueue
 		cancelledChatMessage *CancelledChatMessageResult
@@ -3755,11 +3769,12 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 				return fmt.Errorf("lock queued chat session: %w", err)
 			}
 			task, err = qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
-				ID:              taskID,
-				ChatSessionID:   opts.ExpectedChatSession,
-				CancelledByType: pgtype.Text{String: opts.CancelledBy.Type, Valid: opts.CancelledBy.Type != ""},
-				CancelledByID:   opts.CancelledBy.ID,
-				CancelledByName: pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+				ID:                 taskID,
+				ChatSessionID:      opts.ExpectedChatSession,
+				CancelledByType:    pgtype.Text{String: opts.CancelledBy.Type, Valid: opts.CancelledBy.Type != ""},
+				CancelledByID:      opts.CancelledBy.ID,
+				CancelledByName:    pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+				CancellationSource: cancellationSource,
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrTaskNoLongerQueued
@@ -3791,10 +3806,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			)
 			if opts.UserInitiated {
 				cancelled, err = qtx.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
-					ID:              taskID,
-					CancelledByType: pgtype.Text{String: opts.CancelledBy.Type, Valid: true},
-					CancelledByID:   opts.CancelledBy.ID,
-					CancelledByName: pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+					ID:                 taskID,
+					CancelledByType:    pgtype.Text{String: opts.CancelledBy.Type, Valid: true},
+					CancelledByID:      opts.CancelledBy.ID,
+					CancelledByName:    pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+					CancellationSource: cancellationSource,
 				})
 			} else if opts.ErrorMessage != "" || opts.FailureReason != "" {
 				cancelled, err = qtx.CancelAgentTaskWithReason(ctx, db.CancelAgentTaskWithReasonParams{
