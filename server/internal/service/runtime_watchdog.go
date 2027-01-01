@@ -91,7 +91,7 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		for _, rt := range runtimes {
 			keys[rt.ID] = runtimeQueueMachineKey(rt)
 		}
-		args := db.SyncRuntimeQueueIncidentsParams{Scope: scope}
+		args := db.SyncRuntimeQueueIncidentsParams{Scope: scope, WaitingKeys: []string{}}
 		machines := make(map[string]*queueStallMachine)
 		for _, row := range rows {
 			key := keys[row.RuntimeID]
@@ -111,10 +111,6 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 				args.OpeningAgents = append(args.OpeningAgents, row.AgentID)
 				args.OpeningWorkspaces = append(args.OpeningWorkspaces, row.WorkspaceID)
 			}
-		}
-		// A nil SQL array makes the "not waiting" predicate SQL NULL.
-		if args.WaitingKeys == nil {
-			args.WaitingKeys = []string{}
 		}
 		changes, err := q.SyncRuntimeQueueIncidents(ctx, args)
 		if err != nil || len(changes) == 0 {
