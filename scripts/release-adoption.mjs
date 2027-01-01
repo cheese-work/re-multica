@@ -9,7 +9,6 @@ const sha = /^[0-9a-f]{40}$/;
 const numericId = /^[1-9][0-9]{0,19}$/;
 const repository = "cheese-work/re-multica";
 const notesPath = "apps/web/features/landing/i18n/en.ts";
-const maxFeatures = 100;
 
 function git(cwd, source, ...args) {
   try {
@@ -66,7 +65,7 @@ function noteFeatures(cwd, previous, served, repoUrl) {
   return features;
 }
 
-function mergedFeatures(cwd, previous, served, repoUrl, pulls) {
+function mergedFeatures(cwd, previous, served, repoUrl, pulls, missingSources) {
   const fields = git(cwd, "Merged changes", "log", "-z",
     "--format=%H%x00%s%x00%b", `${previous}..${served}`).split("\0");
   fields.pop();
@@ -75,13 +74,15 @@ function mergedFeatures(cwd, previous, served, repoUrl, pulls) {
   for (let i = 0; i < fields.length; i += 3) {
     const [commit, title, body] = fields.slice(i, i + 3);
     const pr = bySha.get(commit);
+    const ref = `${repoUrl}/commit/${commit}`;
     const changelog = parseChangelogLine(pr?.body ?? body);
     if (changelog.status === "parse-error") {
-      throw new Error(`Invalid merged changelog metadata in ${commit}`);
+      missingSources.push({ source: "Merged changelog metadata", problem: "Invalid Changelog line.", ref });
+      continue;
     }
     if (sectionFor((pr?.title ?? title).replace(/^MUL-\d+\s+/i, ""), changelog.override) === "New Features") {
       features.push({
-        id: `commit:${commit}`, ref: `${repoUrl}/commit/${commit}`,
+        id: `commit:${commit}`, ref,
         ...(pr && { pull: `https://github.com/${pr.repository}/pull/${pr.number}` }),
       });
     }
@@ -136,9 +137,8 @@ export function eligibilityReport(input, { cwd = process.cwd() } = {}) {
     }
     const features = [
       ...load("Release notes", () => noteFeatures(cwd, previous.sha, served.sha, repoUrl)),
-      ...load("Merged history", () => mergedFeatures(cwd, previous.sha, served.sha, repoUrl, references)),
+      ...load("Merged history", () => mergedFeatures(cwd, previous.sha, served.sha, repoUrl, references, missingSources)),
     ];
-    if (features.length > maxFeatures) throw new Error(`Feature inventory exceeds ${maxFeatures}`);
     features.sort((a, b) => a.id.localeCompare(b.id));
     for (const feature of features) {
       const observation = observations[feature.id];

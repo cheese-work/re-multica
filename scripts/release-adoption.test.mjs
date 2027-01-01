@@ -34,17 +34,19 @@ function history(t) {
   }).trim();
   git("init");
   const path = "apps/web/features/landing/i18n/en.ts";
-  mkdirSync(dirname(join(cwd, path)), { recursive: true });
-  const notes = (contents = "") => writeFileSync(join(cwd, path), `{
+  const notes = (contents = "") => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), `{
   version: "1.0.0",
   features: [
 ${contents}
   ],
 },
 `);
-  const add = (title) => {
+  };
+  const add = (title, body = "") => {
     git("add", ".");
-    git("commit", "--allow-empty", "-m", title);
+    git("commit", "--allow-empty", "-m", title, "-m", body);
     return git("rev-parse", "HEAD");
   };
   notes();
@@ -55,7 +57,7 @@ ${contents}
   const feature = add("Add a project timeline");
   git("rm", path);
   const missingNotes = add("fix: remove release notes");
-  return { cwd, previous, fixed, feature, missingNotes };
+  return { cwd, previous, fixed, feature, missingNotes, notes, add };
 }
 
 test("only eligible evidence reaches the trial offer boundary", (t) => {
@@ -111,6 +113,39 @@ test("invalid receipts fail, rollback and same SHA are silent, missing source is
   assert.equal(result.state, "unknown");
   assert.deepEqual(result.eligible, []);
   assert.equal(result.missingSources[0].source, "Release notes");
+});
+
+test("a large inventory keeps every entry and still checks the release close line", (t) => {
+  const { cwd, feature, notes, add } = history(t);
+  notes(Array.from({ length: 101 }, (_, i) => `    "Feature ${i + 1}",`).join("\n"));
+  const served = add("feat: add another feature alongside the notes");
+  const input = {
+    ...snapshot(feature, served),
+    observations: { [`commit:${served}`]: observation(served) },
+    closingLine: "trial: RC-1171",
+  };
+  const report = eligibilityReport(input, { cwd });
+  assert.equal(report.unknown.length, 101);
+  assert.deepEqual(report.eligible.map(({ id }) => id), [`commit:${served}`]);
+  assert.equal(report.mayClose, true);
+  assert.equal(eligibilityReport({ ...input, closingLine: undefined }, { cwd }).mayClose, false);
+});
+
+test("one invalid changelog is reported without losing other commits", (t) => {
+  const { cwd, feature, add, notes } = history(t);
+  notes();
+  const first = add("feat: first valid change");
+  const invalid = add("feat: change with invalid metadata", "Changelog(feat): See RC-1526.");
+  const last = add("feat: last valid change");
+  const report = eligibilityReport(snapshot(feature, last), { cwd });
+  assert.equal(report.state, "unknown");
+  assert.deepEqual(report.unknown.map(({ ref }) => ref).sort(),
+    [`${repoUrl}/commit/${first}`, `${repoUrl}/commit/${last}`].sort());
+  assert.deepEqual(report.missingSources, [{
+    source: "Merged changelog metadata",
+    problem: "Invalid Changelog line.",
+    ref: `${repoUrl}/commit/${invalid}`,
+  }]);
 });
 
 test("real served range, actual receipt IDs, unknown stays separate from eligible", {
