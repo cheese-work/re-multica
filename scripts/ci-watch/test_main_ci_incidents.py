@@ -101,6 +101,38 @@ class MainCI(unittest.TestCase):
         self.assertEqual(len(cli.comments), 2)
         self.assertEqual(len(cli.issues), 2)
 
+    def test_real_cause_names_keep_identity_across_attempts(self):
+        names = [
+            "lint:packages/views/card.tsx:@typescript-eslint/no-explicit-any",
+            "lint:app/[workspaceSlug]/(dashboard)/page.tsx:no-restricted-syntax",
+            "vitest:card.test.tsx:renders the card",
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                cli = FakeMultica()
+                triage = [product(1, name), product(2, BACKEND)]
+                first = apply(fixture_report(fixture_jobs()[:2]), triage, cli)
+                self.assertEqual([row["result"]["action"] for row in first["incidents"]], ["created", "created"])
+                retry = apply(fixture_report(fixture_jobs(2)[:2], 2), triage, cli)
+                self.assertEqual([row["result"]["action"] for row in retry["incidents"]], ["updated", "updated"])
+                self.assertEqual(len(cli.issues), 2)
+
+    def test_malformed_cause_leaves_valid_sibling_eligible(self):
+        cli = FakeMultica()
+        triage = [product(1, "invalid\nline"), product(2, BACKEND)]
+        result = apply(fixture_report(fixture_jobs()[:2]), triage, cli)
+        self.assertTrue(result["unresolved_jobs"])
+        self.assertEqual([row["cause"] for row in result["incidents"]], [BACKEND])
+        self.assertEqual(len(cli.issues), 1)
+
+    def test_aggregate_only_is_unresolved(self):
+        cli = FakeMultica()
+        result = apply(fixture_report(fixture_jobs()[2:]), [
+            {"job": 3, "kind": "aggregate"}, {"job": 4, "kind": "aggregate"},
+        ], cli)
+        self.assertEqual(result["unresolved_jobs"], [3, 4])
+        self.assertFalse(cli.issues)
+
     def test_single_job_reports_all_failed_steps(self):
         jobs = fixture_jobs()[:1]
         jobs[0]["steps"].append({"number": 2, "name": "Verify", "conclusion": "failure"})

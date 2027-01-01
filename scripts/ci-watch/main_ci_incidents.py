@@ -83,6 +83,7 @@ def incident_plan(report, triage):
         raise ValueError("Provide exactly one triage decision for each failed job")
     incidents = {}
     unresolved = [] if jobs else ["attempt has no failed job records"]
+    aggregate_only = bool(jobs) and all(item["kind"] == "aggregate" for item in triage)
     for job_id, job in jobs.items():
         decision = decisions[job_id]
         kind = decision["kind"]
@@ -91,19 +92,25 @@ def incident_plan(report, triage):
             raise ValueError(f"Unknown triage decision for job {job_id}")
         if bool(causes) != (kind == "product"):
             raise ValueError(f"Only product failures have actionable causes ({job_id})")
-        if kind == "unresolved":
+        if kind == "unresolved" or aggregate_only:
             unresolved.append(job_id)
         for cause in causes:
             # Cause comes from verified logs. It excludes attempt, line numbers and log timestamps.
             fingerprint = cause["fingerprint"]
-            if not re.fullmatch(r"[a-zA-Z0-9_./:#-]{1,240}", fingerprint):
-                raise ValueError("Expected a stable test or lint fingerprint")
+            if (
+                not isinstance(fingerprint, str) or not 1 <= len(fingerprint) <= 240
+                or fingerprint.strip() != fingerprint or not fingerprint.isprintable()
+            ):
+                unresolved.append(f"job {job_id}: expected a single-line cause of 1–240 characters")
+                continue
             if not cause["evidence"].strip():
-                raise ValueError("Verified cause evidence is required")
+                unresolved.append(f"job {job_id}: verified cause evidence is required")
+                continue
             digest = hashlib.sha256(fingerprint.encode()).hexdigest()[:24]
             issue = cause.get("issue")
             if issue and not re.fullmatch(r"RC-[1-9][0-9]*", issue):
-                raise ValueError("Expected an existing RC issue key")
+                unresolved.append(f"job {job_id}: expected an existing RC issue key")
+                continue
             item = incidents.setdefault(digest, {"fingerprint": fingerprint, "issue": issue, "evidence": []})
             if item["issue"] != issue:
                 raise ValueError(f"Conflicting owners for {fingerprint}")
@@ -126,8 +133,8 @@ def apply(report, triage, multica):
 
 def find_incident(title, marker, multica):
     digest = marker.removeprefix("main-ci-")
-    found = multica("issue", "search", digest, "--project", PROJECT, "--limit", "100", "--output", "json")
-    if len(found["issues"]) >= 100:
+    found = multica("issue", "search", digest, "--project", PROJECT, "--limit", "50", "--output", "json")
+    if len(found["issues"]) >= 50:
         raise ValueError(f"Search results truncated for {marker}")
     matches = [
         issue for issue in found["issues"]
