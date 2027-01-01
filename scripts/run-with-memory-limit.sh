@@ -141,9 +141,12 @@ exec 3<&0
   ' bash "$scope" "$memory" "$shm" "$cli" "$@" <&3 3<&- &
 runner=$!
 exec 3<&-
+# Sample quickly during registration, then back off even without memory.peak.
+startup_samples=0
 while kill -0 "$runner" 2>/dev/null; do
   sample_memory
-  if [[ $peak == unavailable ]]; then
+  if [[ $peak == unavailable ]] && (( startup_samples < 12 )); then
+    startup_samples=$((startup_samples + 1))
     sleep 0.02
   else
     sleep 0.25
