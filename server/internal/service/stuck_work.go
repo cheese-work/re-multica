@@ -42,6 +42,8 @@ func (s *IssueWakeupService) noticeStuckWork(ctx context.Context, workspaceID pg
 			lastWorkspace = owner.WorkspaceID
 			s.logOverdueIssueWaitCandidates(ctx, lastWorkspace, day)
 			s.logMergedIssueWaitCandidates(ctx, lastWorkspace, plan)
+			s.logWaitingBoardCandidates(ctx, lastWorkspace, plan)
+			s.logAgentIdleIntakeCandidates(ctx, lastWorkspace, plan)
 		}
 		if err := s.noticeStuckWorkOwner(ctx, owner, day, plan); err != nil {
 			errs = append(errs, err)
@@ -94,6 +96,39 @@ func (s *IssueWakeupService) claimIssueWaitPreview(ctx context.Context, workspac
 			"workspace_id", workspaceID, "issue_id", issueID, "reason", reason, "error", err)
 	}
 	return err == nil
+}
+
+func (s *IssueWakeupService) logWaitingBoardCandidates(ctx context.Context, workspaceID pgtype.UUID, plan time.Time) {
+	rows, err := s.Tasks.Queries.ListWaitingBoardCandidates(ctx, db.ListWaitingBoardCandidatesParams{
+		WorkspaceID: workspaceID, AsOf: pgtype.Timestamptz{Time: plan, Valid: true},
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "Waiting board audit failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	for _, row := range rows {
+		if s.claimIssueWaitPreview(ctx, workspaceID, row.ID, "board_waiting", row.Episode) {
+			slog.InfoContext(ctx, "issue would appear in Waiting",
+				"workspace_id", workspaceID, "issue_id", row.ID, "reason", row.Reason)
+		}
+	}
+}
+
+func (s *IssueWakeupService) logAgentIdleIntakeCandidates(ctx context.Context, workspaceID pgtype.UUID, plan time.Time) {
+	const observedIdleThreshold = 20
+	rows, err := s.Tasks.Queries.ListAgentIdleIntakeCandidates(ctx, db.ListAgentIdleIntakeCandidatesParams{
+		WorkspaceID: workspaceID, IdleThreshold: observedIdleThreshold,
+		IdleBefore: pgtype.Timestamptz{Time: plan.Add(-stoppedIssueQuiet), Valid: true},
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "idle issue intake audit failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	for _, row := range rows {
+		slog.InfoContext(ctx, "agent idle issue count above intake threshold",
+			"workspace_id", workspaceID, "agent_id", row.AgentID, "idle_count", row.IdleCount,
+			"observed_threshold", observedIdleThreshold)
+	}
 }
 
 func (s *IssueWakeupService) noticeStuckWorkOwner(ctx context.Context, owner db.ListStuckWorkOwnersRow, day, plan time.Time) error {
