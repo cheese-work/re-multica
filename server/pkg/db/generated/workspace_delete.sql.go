@@ -943,6 +943,10 @@ const deleteWorkspacePullRequests = `-- name: DeleteWorkspacePullRequests :exec
 WITH deleted_github_prs AS (
     DELETE FROM github_pull_request
     WHERE github_pull_request.workspace_id = $1
+    RETURNING id
+), deleted_ci_review_delays AS (
+    DELETE FROM pr_ci_review_delay
+    WHERE pull_request_id IN (SELECT id FROM deleted_github_prs)
 )
 DELETE FROM vcs_pull_request WHERE vcs_pull_request.workspace_id = $1
 `
@@ -1570,6 +1574,16 @@ SELECT 1 FROM autopilot WHERE autopilot.workspace_id = $1 FOR UPDATE
 // autopilot_id foreign keys' cascade did (MUL-11571).
 func (q *Queries) LockWorkspaceAutopilotsForDelete(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockWorkspaceAutopilotsForDelete, workspaceID)
+	return err
+}
+
+const lockWorkspaceGitHubPullRequestsForDelete = `-- name: LockWorkspaceGitHubPullRequestsForDelete :exec
+SELECT 1 FROM github_pull_request WHERE workspace_id = $1 FOR UPDATE
+`
+
+// Wait for receipt writers before the DELETE takes its statement snapshot.
+func (q *Queries) LockWorkspaceGitHubPullRequestsForDelete(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockWorkspaceGitHubPullRequestsForDelete, workspaceID)
 	return err
 }
 
