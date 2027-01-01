@@ -9,7 +9,7 @@ Start with the [1440 px screen](KHJpKFpmhn.html), the [390 px screen](jd92O2mogE
 ## Implementation acceptance
 
 - Show the missing-backup group first, with one reason and affected count. Each run has its own row, state and issue link, including runs by the same agent.
-- Keep Move on every run that remains eligible after Move or Drain. Keep the shared explanation while the group has affected runs and update the count from the resulting state. This implements the review correction recorded with the choice.
+- Keep Move on every run that remains eligible after Move or Drain. Keep the shared explanation while the group has affected runs and update the count from the resulting state. This supersedes the post-action Move omissions in `h-_S5AB3As`, `QWwVk-fv7Y`, `2d3u_YmKv2`, `0UnFUrEuGm`, and `Ae5a3RECmg`.
 - Backup settings opens the agent's **Where it runs** settings directly. Preserve Pause, Resume, Drain, agent and issue links, and server behavior.
 - Exercise the paths above in regression tests, cover all nine locales, and provide before/after evidence at 1440 and 390 px and preview details for review.
 
