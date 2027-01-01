@@ -12,14 +12,15 @@ import (
 )
 
 const createOwnerDecision = `-- name: CreateOwnerDecision :exec
-INSERT INTO owner_decision (workspace_id, issue_id, answer_id, owner_id, gate, scope, question_identity, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+INSERT INTO owner_decision (workspace_id, issue_id, project_id, answer_id, owner_id, gate, scope, question_identity, created_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
 ON CONFLICT (workspace_id, answer_id) DO NOTHING
 `
 
 type CreateOwnerDecisionParams struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	IssueID          pgtype.UUID        `json:"issue_id"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
 	AnswerID         pgtype.UUID        `json:"answer_id"`
 	OwnerID          pgtype.UUID        `json:"owner_id"`
 	Gate             string             `json:"gate"`
@@ -33,6 +34,7 @@ func (q *Queries) CreateOwnerDecision(ctx context.Context, arg CreateOwnerDecisi
 	_, err := q.db.Exec(ctx, createOwnerDecision,
 		arg.WorkspaceID,
 		arg.IssueID,
+		arg.ProjectID,
 		arg.AnswerID,
 		arg.OwnerID,
 		arg.Gate,
@@ -46,16 +48,18 @@ func (q *Queries) CreateOwnerDecision(ctx context.Context, arg CreateOwnerDecisi
 
 const listOwnerDecisionCandidates = `-- name: ListOwnerDecisionCandidates :many
 WITH newest AS (
-    SELECT DISTINCT ON (d.question_identity) d.workspace_id, d.answer_id, d.issue_id, d.owner_id, d.gate, d.scope, d.question_identity, d.created_at, d.expires_at, d.revoked_at
+    SELECT DISTINCT ON (d.question_identity) d.workspace_id, d.answer_id, d.issue_id, d.owner_id, d.gate, d.scope, d.question_identity, d.created_at, d.expires_at, d.revoked_at, d.project_id
     FROM owner_decision d
-    JOIN issue i ON i.id = d.issue_id AND i.workspace_id = d.workspace_id
-    WHERE d.workspace_id = $1 AND i.project_id = $2
+    LEFT JOIN issue i ON i.id = d.issue_id AND i.workspace_id = d.workspace_id
+    WHERE d.workspace_id = $2 AND COALESCE(d.project_id, i.project_id) = $1
       AND d.owner_id = $3 AND d.gate = $4 AND d.scope = $5::jsonb
       AND ($5::jsonb = 'null'::jsonb OR d.question_identity = $6)
     ORDER BY d.question_identity, d.created_at DESC, d.answer_id DESC
 )
 SELECT newest.answer_id, count(*) OVER () AS candidate_count
 FROM newest
+JOIN issue i ON i.id = newest.issue_id AND i.workspace_id = newest.workspace_id
+  AND i.project_id = $1
 JOIN comment c ON c.id = newest.answer_id AND c.workspace_id = newest.workspace_id
   AND c.issue_id = newest.issue_id
 JOIN comment question ON question.id = c.parent_id AND question.issue_id = c.issue_id
@@ -69,8 +73,8 @@ LIMIT 10
 `
 
 type ListOwnerDecisionCandidatesParams struct {
-	WorkspaceID      pgtype.UUID `json:"workspace_id"`
 	ProjectID        pgtype.UUID `json:"project_id"`
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
 	OwnerID          pgtype.UUID `json:"owner_id"`
 	Gate             string      `json:"gate"`
 	Scope            []byte      `json:"scope"`
@@ -86,8 +90,8 @@ type ListOwnerDecisionCandidatesRow struct {
 // answers so these records prevent reuse of the older decision.
 func (q *Queries) ListOwnerDecisionCandidates(ctx context.Context, arg ListOwnerDecisionCandidatesParams) ([]ListOwnerDecisionCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listOwnerDecisionCandidates,
-		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.WorkspaceID,
 		arg.OwnerID,
 		arg.Gate,
 		arg.Scope,

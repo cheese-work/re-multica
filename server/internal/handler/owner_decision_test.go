@@ -27,11 +27,12 @@ func TestOwnerDecisionCandidateLog(t *testing.T) {
 		jsonb_build_object('owner_decision', jsonb_build_object('owner_user_id', $2::text, 'enabled', true))
 		WHERE id = $1`, testWorkspaceID, testUserID)
 
-	ask := func() CommentResponse {
+	askOn := func(f supplementFixture) CommentResponse {
 		body := exportQuestionBody(f.triggerID)
 		body["question"].(map[string]any)["gate"] = "unclear_request"
 		return postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
 	}
+	ask := func() CommentResponse { return askOn(f) }
 	answer := func(question CommentResponse, session bool, wantStatus int) string {
 		req := newRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-answer", map[string]any{
 			"answers": []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}},
@@ -99,6 +100,18 @@ func TestOwnerDecisionCandidateLog(t *testing.T) {
 
 	current := answer(ask(), true, http.StatusCreated)
 	assertCandidate(current)
+	newerIssue := newSupplementFixture(t, "gemini", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), newerIssue.issueID)
+	dbfx.Cleanup(t, `DELETE FROM owner_decision WHERE issue_id = $1`, newerIssue.issueID)
+	dbfx.Exec(t, `UPDATE issue SET project_id = $2 WHERE id = $1`, newerIssue.issueID, projectID)
+	newest := answer(askOn(newerIssue), true, http.StatusCreated)
+	assertCandidate(newest)
+	req = newRequest(http.MethodDelete, "/api/issues/"+newerIssue.issueID, nil)
+	testutil.Call(t, testHandler.DeleteIssue, withURLParam(req, "id", newerIssue.issueID)).Want(http.StatusNoContent)
+	assertCandidate("")
+	current = answer(ask(), true, http.StatusCreated)
+	assertCandidate(current)
+
 	otherProject := uuidToString(dbid.NewV7())
 	dbfx.Exec(t, `INSERT INTO project (id, workspace_id, title) VALUES ($1, $2, 'Other project')`, otherProject, testWorkspaceID)
 	dbfx.Cleanup(t, `DELETE FROM project WHERE id = $1`, otherProject)
