@@ -96,8 +96,8 @@ func (f reviewQueueFixture) route(t *testing.T) db.AgentTaskQueue {
 }
 
 // Each case is one pull request that waited with no message in the measured
-// queue. PRs by both labs now get a clean session. A commit with no run on the
-// linked issues still has no proven lab, so those PRs keep waiting, with a notice.
+// queue. Unlinked runs can prove a lab for cross-lab review. PRs by both
+// labs with linked model evidence can still get a clean session.
 func TestReviewRuntimeMeasuredQueue(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
@@ -118,10 +118,8 @@ func TestReviewRuntimeMeasuredQueue(t *testing.T) {
 			row := f.route(t)
 			state := readReviewRuntimeState(row)
 			if !tc.clean {
-				// The unlinked run is no proof, so the commit stays unknown and
-				// the review waits for the notice.
-				if state.Selected || row.RuntimeID != parseUUID(f.codex) || !strings.Contains(string(row.Context), "review_runtime_wait") {
-					t.Fatalf("unproven author: runtime=%s context=%s", uuidToString(row.RuntimeID), row.Context)
+				if !state.Selected || state.Clean || row.RuntimeID != parseUUID(f.claude) {
+					t.Fatalf("unlinked author did not get independent review: runtime=%s context=%s", uuidToString(row.RuntimeID), row.Context)
 				}
 				return
 			}
@@ -131,6 +129,59 @@ func TestReviewRuntimeMeasuredQueue(t *testing.T) {
 			out := f.pass(t, http.StatusOK)
 			if !strings.Contains(out, "same lab, clean session") || !strings.Contains(out, `"state":"success"`) {
 				t.Fatalf("clean PASS: %s", out)
+			}
+		})
+	}
+}
+
+func TestReviewAuthorWorkspaceFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, extra, lab, model string
+		linked                  bool
+	}{
+		{name: "unlinked", lab: "openai"},
+		{name: "overlapping same lab", extra: "same", lab: "openai"},
+		{name: "overlapping labs", extra: "mixed"},
+		{name: "unknown runtime", extra: "unknown"},
+		{name: "foreign issue", extra: "foreign"},
+		{name: "no run", extra: "none"},
+		{name: "linked evidence wins", extra: "mixed", lab: "openai", model: queueAuthorCodex, linked: true},
+		{name: "linked unknown wins", extra: "linked_unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReviewQueueFixture(t, 0, 0, 1)
+			at := reviewCommitTime.Add(time.Minute)
+			run := func(issue string, runtime any) {
+				dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "issue_id": issue,
+					"runtime_id": runtime, "started_at": at.Add(-time.Second), "completed_at": at.Add(time.Second)})
+			}
+			if tc.linked {
+				dbfx.Exec(t, "UPDATE agent_task_queue SET issue_id=$1 WHERE agent_id=$2 AND issue_id=$3", f.issueID, f.authorID, f.otherIssue)
+			}
+			switch tc.extra {
+			case "same":
+				run(f.otherIssue, f.codex)
+			case "mixed":
+				run(f.otherIssue, f.claude)
+			case "unknown":
+				run(f.otherIssue, nil)
+			case "foreign":
+				foreign := dbfx.Workspace(t, "Foreign review workspace", "")
+				issue := dbfx.Issue(t, "Foreign run", testutil.Cols{"workspace_id": foreign})
+				dbfx.Exec(t, "UPDATE agent_task_queue SET issue_id=$1 WHERE agent_id=$2", issue, f.authorID)
+			case "none":
+				dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=NULL WHERE agent_id=$1", f.authorID)
+			case "linked_unknown":
+				run(f.issueID, nil)
+			}
+			pr, err := testHandler.Queries.GetGitHubPullRequestInWorkspace(t.Context(), db.GetGitHubPullRequestInWorkspaceParams{
+				ID: parseUUID(f.prID), WorkspaceID: parseUUID(testWorkspaceID)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			live, err := testHandler.readAgentReviewPR(t.Context(), testHandler.PRRefresh.Client(), pr)
+			if err != nil || !slices.Equal(live.AuthorLabs, []string{tc.lab}) || !slices.Equal(live.AuthorModels, []string{tc.model}) {
+				t.Fatalf("author labs = %q, models = %q, err=%v, want %q/%q", live.AuthorLabs, live.AuthorModels, err, tc.lab, tc.model)
 			}
 		})
 	}

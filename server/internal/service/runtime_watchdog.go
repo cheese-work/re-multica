@@ -123,8 +123,8 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 	severity, phase := "info", "recovered"
 	if change.Opened {
 		title = change.AgentName + "'s queue is stalled"
-		body = fmt.Sprintf("Waiting runs: %d. Oldest queued since %s. Work has waited without a start while capacity is available.",
-			queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339))
+		body = fmt.Sprintf("Waiting runs: %d. Oldest queued since %s. Work has waited without a start while capacity is available. Queued reviews with an unknown author lab: %d.",
+			queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339), queue.UnknownAuthorReviewCount)
 		severity, phase = "attention", "stalled"
 	}
 	details, _ := json.Marshal(map[string]string{"runtime_stall": "queue/" + phase, "agent_id": util.UUIDToString(change.AgentID)})

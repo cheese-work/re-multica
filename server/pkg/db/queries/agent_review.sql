@@ -37,22 +37,31 @@ WITH linked_issues AS (
         AND (input.author = a.name || ' (Multica)'
             OR (length(input.author) > length(a.name) + length(' () (Multica)')
                 AND right(input.author, length(a.name) + length(' () (Multica)')) = ' (' || a.name || ') (Multica)'))
+), candidates AS (
+    SELECT n.commit_index, n.canonical_author, t.id, t.runtime_id,
+        COALESCE(t.issue_id IN (SELECT id FROM author_issues), false) AS linked,
+        t.completed_at IS NOT NULL OR t.status = 'running' AS established,
+        bool_or(t.issue_id IN (SELECT id FROM author_issues)) OVER (PARTITION BY n.commit_index) AS has_linked
+    FROM names n
+    JOIN agent_task_queue t ON t.agent_id = n.id
+        -- Git records whole seconds. A start later within the same second may match.
+        AND t.started_at < n.committed_at + interval '1 second'
+        AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
+    LEFT JOIN issue run_issue ON run_issue.id = t.issue_id AND run_issue.workspace_id = $2
+    WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
+        AND (t.issue_id IS NULL OR run_issue.id IS NOT NULL)
+        AND (t.issue_id IN (SELECT id FROM author_issues)
+            OR t.completed_at IS NULL OR t.completed_at >= n.committed_at)
 )
-SELECT DISTINCT n.commit_index::bigint AS commit_index, n.canonical_author,
+SELECT DISTINCT c.commit_index::bigint AS commit_index, c.canonical_author,
     -- A non-running task with no end time cannot establish a lab.
-    CASE WHEN t.completed_at IS NOT NULL OR t.status = 'running'
-         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider,
-    COALESCE(receipt.receipt->>'model', '')::text AS model
-FROM names n
-JOIN agent_task_queue t ON t.agent_id = n.id
-    AND t.issue_id IN (SELECT id FROM author_issues)
-    -- Git records whole seconds. A start later within the same second may match.
-    AND t.started_at IS NOT NULL
-    AND t.started_at < n.committed_at + interval '1 second'
-    AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
-LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-LEFT JOIN task_context_receipt receipt ON receipt.task_id = t.id AND receipt.workspace_id = $2
-WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now();
+    CASE WHEN c.established THEN COALESCE(r.provider, '') ELSE '' END::text AS provider,
+    CASE WHEN c.linked THEN COALESCE(receipt.receipt->>'model', '') ELSE '' END::text AS model,
+    (NOT c.linked)::bool AS workspace_fallback
+FROM candidates c
+LEFT JOIN agent_runtime r ON r.id = c.runtime_id AND r.workspace_id = $2
+LEFT JOIN task_context_receipt receipt ON c.linked AND receipt.task_id = c.id AND receipt.workspace_id = $2
+WHERE c.linked OR c.has_linked IS NOT TRUE;
 
 -- name: ListAgentReviewRetries :many
 SELECT p.* FROM github_pull_request p
