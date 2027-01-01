@@ -110,7 +110,7 @@ export function ProjectOverviewHeader({
     <PageHeader className={compact ? "max-sm:gap-0" : undefined}>
       <div className={cn("flex min-w-0 flex-1 items-center gap-1 self-stretch", compact && "max-sm:ml-1")}>
         <DropdownMenu>
-          <h1 className={cn("flex min-w-20", compact && "max-sm:max-w-[6.75rem]")}>
+          <h1 className={cn("flex min-w-20", compact && "max-[420px]:max-w-[6.75rem]")}>
             <DropdownMenuTrigger
               render={
                 <Button
