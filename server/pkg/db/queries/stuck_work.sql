@@ -219,6 +219,11 @@ WITH candidates AS (
             SELECT 1 FROM issue_wakeup w
             WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
               AND w.kind = 'at' AND w.mode = 'once' AND w.next_fire_at > @as_of::timestamptz
+              AND w.system_rule IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM issue_deadline d
+                  WHERE d.issue_id = i.id AND d.workspace_id = i.workspace_id AND d.wakeup_id = w.id
+              )
         ) AND NOT EXISTS (
             SELECT 1 FROM issue_wakeup w
             WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
