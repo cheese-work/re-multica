@@ -164,7 +164,7 @@
   },
   "code_verification": {
     "unchecked": "未检查",
-    "checking": "检查中…",
+    "checking": "检查中...",
     "read_only": "只读",
     "writes": "有写入",
     "unsafe": "不安全",
