@@ -2,17 +2,20 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -58,29 +61,6 @@ func TestBrowserPushDestination(t *testing.T) {
 	}
 }
 
-func TestBrowserPushChatAudience(t *testing.T) {
-	e := events.Event{Type: protocol.EventChatDone, WorkspaceID: "w", ChatSessionOwnerID: "owner", ChatSessionID: "s"}
-	p := protocol.ChatDonePayload{MessageID: "m", ChatSessionID: "s"}
-	e.Payload = p
-	if _, ok := browserAlertFor(e); ok {
-		t.Fatal("completion without personal alert")
-	}
-	p.Notification = &protocol.ChatReplyNotification{WorkspaceID: "w"}
-	e.Payload = p
-	if a, ok := browserAlertFor(e); !ok || a.user != "owner" || a.id != "m" || a.chat != "s" {
-		t.Fatal(a)
-	}
-	e.Type = protocol.EventProjectChatActivity
-	e.Payload = protocol.ProjectChatActivityPayload{WorkspaceID: "w", ChatSessionID: "s", MessageID: "m"}
-	if a, ok := browserAlertFor(e); !ok || !a.project {
-		t.Fatal(a)
-	}
-	e.WorkspaceID = "other"
-	if _, ok := browserAlertFor(e); ok {
-		t.Fatal("mixed workspaces")
-	}
-}
-
 type pushClient func(*http.Request) (*http.Response, error)
 
 func (f pushClient) Do(r *http.Request) (*http.Response, error) { return f(r) }
@@ -110,19 +90,15 @@ func TestBrowserPushDeliveryAccess(t *testing.T) {
 	ws := testWorkspaceID
 	user := dbfx.User(t, "Push recipient", randomID()+"@example.test")
 	member := dbfx.Member(t, ws, user, "member")
-	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"owner_id": user})
-	session := dbfx.ChatSession(t, agent, testutil.Cols{"creator_id": user})
 	project := dbfx.Project(t, "Private", testutil.Cols{"visibility": "private"})
 	issue := dbfx.Issue(t, "Private issue", testutil.Cols{"project_id": project})
-	inboxAlert := func(issueID any) browserAlert {
-		id := dbfx.Insert(t, "inbox_item", testutil.Cols{
-			"workspace_id": ws, "recipient_type": "member", "recipient_id": user,
-			"type": "mentioned", "title": "Alert", "issue_id": issueID,
-		})
-		return browserAlert{workspace: ws, user: user, id: id}
-	}
-	chat := browserAlert{workspace: ws, user: user, chat: session, id: randomID()}
-	standalone, private := inboxAlert(nil), inboxAlert(issue)
+	question := dbfx.Comment(t, issue, "Private question", testutil.Cols{"question": `{}`})
+	id := dbfx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id": ws, "recipient_type": "member", "recipient_id": user,
+		"type": "agent_question", "title": "Alert", "issue_id": issue,
+		"details": `{"comment_id":"` + question + `"}`,
+	})
+	private := browserAlert{workspace: ws, user: user, id: id}
 
 	priv, pub, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
@@ -153,13 +129,9 @@ func TestBrowserPushDeliveryAccess(t *testing.T) {
 			t.Errorf("%s: got %d deliveries, want %d", name, calls, want)
 		}
 	}
-	check("member chat", chat, 1)
-	check("member standalone inbox", standalone, 1)
 	check("nonparticipant private issue", private, 0)
 	// Reuse the same queued alerts and subscription after a role change.
 	dbfx.Exec(t, "UPDATE member SET role = 'guest' WHERE id = $1", member)
-	check("guest chat", chat, 0)
-	check("guest standalone inbox", standalone, 0)
 	check("guest outside project", private, 0)
 	dbfx.InsertNoID(t, "project_member", testutil.Cols{
 		"workspace_id": ws, "project_id": project, "user_id": user,
@@ -237,7 +209,12 @@ func TestBrowserPushSessionDelivery(t *testing.T) {
 	bus := events.New()
 	var a browserAlert
 	bus.Subscribe(protocol.EventInboxNew, func(e events.Event) { a, _ = browserAlertFor(e) })
-	_, added, err := inbox.Deliver(ctx, q, bus, inbox.Notification{Params: db.CreateInboxItemParams{WorkspaceID: ws, RecipientType: "member", RecipientID: uid, Type: "mentioned", Title: "private", Severity: "info", Details: []byte("{}")}})
+	issue := dbfx.Issue(t, "Push issue")
+	question := dbfx.Comment(t, issue, "Private question", testutil.Cols{"question": `{}`})
+	_, added, err := inbox.Deliver(ctx, q, bus, inbox.Notification{Params: db.CreateInboxItemParams{
+		WorkspaceID: ws, RecipientType: "member", RecipientID: uid, Type: "agent_question",
+		IssueID: parseUUID(issue), Title: "private", Severity: "action_required", Details: []byte(`{"comment_id":"` + question + `"}`),
+	}})
 	if err != nil || !added || a.id == "" {
 		t.Fatalf("inbox %v %v", added, err)
 	}
@@ -245,7 +222,7 @@ func TestBrowserPushSessionDelivery(t *testing.T) {
 	cfg.client = pushClient(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.String() != sub.Endpoint || r.Header.Get("Authorization") == "" || r.Header.Get("Content-Encoding") != "aes128gcm" {
-			t.Fatal("invalid push request")
+			t.Error("invalid push request")
 		}
 		return &http.Response{StatusCode: 410, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
@@ -270,5 +247,113 @@ func TestBrowserPushSessionDelivery(t *testing.T) {
 	h.Logout(httptest.NewRecorder(), req)
 	if call(token, "check", "") {
 		t.Fatal("logout did not revoke")
+	}
+}
+
+func TestBrowserPushRequestCards(t *testing.T) {
+	ctx := t.Context()
+	ws := parseUUID(testWorkspaceID)
+	user := dbfx.User(t, "Push recipient", randomID()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, user, "member")
+	uid := parseUUID(user)
+	issue := parseUUID(dbfx.Issue(t, "Private issue title"))
+	priv, pub, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints := []string{"https://web.push.apple.com/" + randomID(), "https://fcm.googleapis.com/wp/" + randomID()}
+	for i, endpoint := range endpoints {
+		dbfx.InsertNoID(t, "browser_push", testutil.Cols{
+			"endpoint": endpoint, "user_id": user, "login_id": randomID(), "application_key": pub,
+			"p256dh": key, "auth_secret": "AAAAAAAAAAAAAAAAAAAAAA", "expires_at": time.Now().Add(time.Hour),
+			"classic": i == 1,
+		}, "endpoint = $1", endpoint)
+	}
+	var mu sync.Mutex
+	calls := make(map[string]int)
+	h := &Handler{Queries: testHandler.Queries, browserPush: &browserPushConfig{
+		private: priv, public: pub, contact: "admin@example.org",
+		client: pushClient(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls[r.URL.String()]++
+			return &http.Response{StatusCode: http.StatusCreated, Body: http.NoBody}, nil
+		}),
+	}}
+	withFeatureFlag(t, h, featureflags.MulticaV1, true)
+	publish := func(e events.Event) {
+		if a, ok := browserAlertFor(e); ok {
+			h.deliverBrowserAlert(ctx, a)
+		}
+	}
+	bus := events.New()
+	bus.SubscribeAll(publish)
+	announce := func(kind, details string) db.InboxItem {
+		t.Helper()
+		item, added, err := inbox.Deliver(ctx, h.Queries, bus, inbox.Notification{
+			Params: db.CreateInboxItemParams{
+				WorkspaceID: ws, RecipientType: "member", RecipientID: uid, IssueID: issue,
+				Type: kind, Severity: "action_required", Details: []byte(details), Title: "Private request",
+			},
+			IgnorePreferences: true,
+		})
+		if err != nil || !added {
+			t.Fatalf("deliver %s: added=%v err=%v", kind, added, err)
+		}
+		return item
+	}
+	agent := dbfx.Agent(t, "Asking agent", "", testutil.Cols{"owner_id": user})
+	session := dbfx.ChatSession(t, agent, testutil.Cols{"creator_id": user})
+	publish(events.Event{Type: protocol.EventChatDone, WorkspaceID: testWorkspaceID, ChatSessionOwnerID: user, ChatSessionID: session,
+		Payload: protocol.ChatDonePayload{Notification: &protocol.ChatReplyNotification{WorkspaceID: testWorkspaceID}, ChatSessionID: session, MessageID: randomID()}})
+	publish(events.Event{Type: protocol.EventProjectChatActivity, WorkspaceID: testWorkspaceID, ChatSessionOwnerID: user, ChatSessionID: session,
+		Payload: protocol.ProjectChatActivityPayload{WorkspaceID: testWorkspaceID, ChatSessionID: session, MessageID: randomID()}})
+	announce("status_changed", `{"to":"cheese_decision"}`)
+	announce("new_comment", `{"request_waiting":"true"}`)
+	announce("app_action_reminder", `{"request_id":"`+randomID()+`"}`)
+	if len(calls) != 0 {
+		t.Errorf("updates and reminders generated push deliveries: %v", calls)
+	}
+	clear(calls)
+
+	card := dbfx.Comment(t, uuidToString(issue), "Private question", testutil.Cols{"author_type": "agent", "author_id": agent, "question": `{}`})
+	details := `{"comment_id":"` + card + `","request_waiting":"true"}`
+	question := announce("agent_question", details)
+	inbox.Announce(bus, question, nil)
+	announce("agent_question", details) // Same card, different Inbox row.
+	request := dbfx.Insert(t, "app_action_request", testutil.Cols{
+		"workspace_id": ws, "issue_id": issue, "task_id": randomID(), "agent_id": agent,
+		"approver_user_id": uid, "account_scope": "personal", "toolkit_slug": "test",
+		"expires_at": time.Now().Add(time.Hour),
+	})
+	approval := announce("app_action_requested", `{"request_id":"`+request+`"}`)
+	inbox.Announce(bus, approval, nil)
+
+	issueRow, err := h.Queries.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{WorkspaceID: ws, ID: issue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := fmt.Sprintf("/%s/issues/HAN-%d", handlerTestWorkspaceSlug, issueRow.Number)
+	for _, tc := range []struct {
+		item db.InboxItem
+		card string
+		path string
+	}{
+		{question, card, root + "#comment-" + card},
+		{approval, request, root + "#app-request-" + request},
+	} {
+		msg, _, ok := h.browserCardMessage(ctx, tc.item, handlerTestWorkspaceSlug)
+		if !ok || msg != (pushMessage{Tag: tc.card, Path: tc.path}) {
+			t.Errorf("message for %s: got %+v, want card %s at %s", tc.item.Type, msg, tc.card, tc.path)
+		}
+	}
+	for _, endpoint := range endpoints {
+		if got := calls[endpoint]; got != 2 {
+			t.Errorf("got %d deliveries to %s, want one per card", got, endpoint)
+		}
 	}
 }
