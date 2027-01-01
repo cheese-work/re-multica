@@ -121,7 +121,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
 		write(w, map[string]any{})
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		labels := []map[string]string{}
@@ -147,7 +147,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 			g.labels, g.labelLater = append(g.labels, "tier-2"), false
 		}
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}/files", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{n}/files", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if g.failFiles {
@@ -164,7 +164,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		}
 		write(w, out)
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}/commits", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{n}/commits", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		out := []any{}
@@ -179,7 +179,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		}
 		write(w, out)
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/{tail...}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/{tail...}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if object, ok := g.objects[r.PathValue("tail")]; ok {
@@ -188,7 +188,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		}
 		http.NotFound(w, r)
 	})
-	mux.HandleFunc("POST /repos/acme/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /repos/{owner}/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		g.mu.Lock()
@@ -253,6 +253,11 @@ type agentReviewFixture struct {
 // a Claude agent ran and authored its commit, and starts a reviewer run on that issue.
 func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFixture {
 	t.Helper()
+	return newAgentReviewFixtureForOwner(t, reviewerProvider, "acme")
+}
+
+func newAgentReviewFixtureForOwner(t *testing.T, reviewerProvider, owner string) agentReviewFixture {
+	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -288,8 +293,8 @@ func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFix
 	dbfx.Cleanup(t, `DELETE FROM github_installation WHERE installation_id = $1`, f.installationID)
 	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{WorkspaceID: parseUUID(testWorkspaceID),
-		InstallationID: f.installationID, RepoOwner: "acme", RepoName: f.repo, PrNumber: 7, Title: "docs", State: "open",
-		HtmlUrl: "https://github.com/acme/" + f.repo + "/pull/7", HeadSha: reviewHeadH, PrCreatedAt: now, PrUpdatedAt: now})
+		InstallationID: f.installationID, RepoOwner: owner, RepoName: f.repo, PrNumber: 7, Title: "docs", State: "open",
+		HtmlUrl: "https://github.com/" + owner + "/" + f.repo + "/pull/7", HeadSha: reviewHeadH, PrCreatedAt: now, PrUpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,6 +362,29 @@ func wantReviewStatus(t *testing.T, got postedReviewStatus, sha, state, descPart
 	if got.SHA != sha || got.State != state || got.Context != "agent-review" || !strings.Contains(got.Description, descPart) ||
 		!strings.HasPrefix(got.Description, "v1.1.0 ") || len([]rune(got.Description)) > 140 {
 		t.Fatalf("status = %+v, want %s on %s containing %q", got, state, sha[:7], descPart)
+	}
+}
+
+func TestAgentReviewTevoStatusDescription(t *testing.T) {
+	for _, tc := range []struct {
+		name, head, base, provider, state, description string
+	}{
+		{"current PASS", reviewHeadH, reviewBaseB, "codex", "success", "Review passed"},
+		{"stale base", reviewHeadH, reviewBaseC, "codex", "pending", "Review pending"},
+		{"same lab", reviewHeadH, reviewBaseB, "claude", "failure", "Review blocked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixtureForOwner(t, tc.provider, "tevo-studio")
+			out := f.recordPass(t, tc.head, tc.base)
+			status := f.gh.last(t)
+			if !out.Posted || out.State != tc.state || status.State != tc.state ||
+				status.SHA != reviewHeadH || status.Context != "agent-review" || status.Description != tc.description {
+				t.Fatalf("GitHub status = %+v (response %+v), want %s with description %q", status, out, tc.state, tc.description)
+			}
+			if out.ReviewerLab == "" || out.Description == status.Description {
+				t.Fatalf("board response lost review details: %+v", out)
+			}
+		})
 	}
 }
 

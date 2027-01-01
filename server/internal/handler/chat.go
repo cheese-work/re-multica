@@ -2488,12 +2488,18 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	source, ok := cancellationSource(w, r)
+	if !ok {
+		return
+	}
+	actor := h.taskCancellationActor(r.Context(), actorType, actorID)
+	actor.Source = source
 	cancelled, err := h.TaskService.CancelTaskWithResult(r.Context(), taskUUID, service.CancelTaskOptions{
 		ClientSupportsDraftRestore: requestHasClientCapability(r, protocol.AppCapabilityChatDraftRestoreV1),
 		QueuedOnly:                 queuedOnly,
 		ExpectedChatSession:        expectedSession,
 		QueueAction:                queueAction,
-		CancelledBy:                h.taskCancellationActor(r.Context(), actorType, actorID),
+		CancelledBy:                actor,
 		UserInitiated:              true,
 	})
 	if errors.Is(err, service.ErrTaskNoLongerQueued) {
@@ -2506,10 +2512,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if cancelled.Task.IssueID.Valid {
-		h.recordIssueActivity(r.Context(), wsUUID, cancelled.Task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
-			"task_id":  uuidToString(cancelled.Task.ID),
-			"agent_id": uuidToString(cancelled.Task.AgentID),
-		})
+		h.recordIssueActivity(r.Context(), wsUUID, cancelled.Task.IssueID, actorType, actorID, "task_cancelled", runActionDetails(source, cancelled.Task))
 	}
 
 	resp := CancelTaskByUserResponse{

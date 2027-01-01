@@ -53,6 +53,14 @@ func reassignTaskRequest(userID, taskID, targetAgentID string) *http.Request {
 }
 
 func TestReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.T) {
+	for _, source := range stopRequestSources {
+		t.Run(string(source.credential), func(t *testing.T) {
+			ReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t, source)
+		})
+	}
+}
+
+func ReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.T, source stopRequestSource) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -78,8 +86,10 @@ func TestReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.
 	})
 
 	var resp ReassignTaskResponse
-	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID))).
+	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, source.request(reassignTaskRequest(testUserID, sourceTaskID, targetAgentID)))).
 		Want(http.StatusOK).JSON(&resp)
+
+	source.assertCancelled(t, sourceTaskID)
 
 	if resp.Coalesced {
 		t.Fatalf("expected fresh replacement task, got coalesced=true")
