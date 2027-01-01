@@ -5,7 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestCommentDispatchArmsFollowup(t *testing.T) {
@@ -34,8 +38,9 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := commentDeliverySourceForTest(t, parseUUID(commentID))
+			h := New(db.New(testPool), testPool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{DispatchFollowupEnabled: true})
 			dispatch := func() DispatchStatus {
-				status, _ := testHandler.resolveCommentTriggerEnqueue(t.Context(), issue,
+				status, _ := h.resolveCommentTriggerEnqueue(t.Context(), issue,
 					commentAgentTrigger{Agent: agent, Source: commentTriggerSourceMentionAgent}, source)
 				return status
 			}
@@ -48,7 +53,8 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				t.Helper()
 				var n int
 				dbfx.QueryRow(t, `SELECT count(*) FROM issue_wakeup
-					WHERE issue_id=$1 AND enabled AND expires_at > clock_timestamp() AND instruction <> ''`, issueID).Scan(&n)
+					WHERE issue_id=$1 AND agent_id=$2 AND parent_comment_id=$3
+					AND enabled AND next_fire_at > clock_timestamp() AND instruction <> ''`, issueID, agentID, commentID).Scan(&n)
 				if n != 1 {
 					t.Fatalf("active follow-up waits = %d, want 1", n)
 				}
@@ -98,10 +104,10 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				requireActiveWait()
 				var originalTaskID string
 				dbfx.QueryRow(t, "SELECT id::text FROM agent_task_queue WHERE issue_id=$1 AND trigger_comment_id=$2", issueID, commentID).Scan(&originalTaskID)
-				dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', started_at=now(), completed_at=now(),
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', dispatched_at=now(), started_at=now(), completed_at=now(),
 					delivered_comment_ids=ARRAY[trigger_comment_id] WHERE id=$1`, originalTaskID)
 				// Cross the database deadline without turning off the original rule.
-				dbfx.Exec(t, "UPDATE issue_wakeup SET expires_at=clock_timestamp() WHERE issue_id=$1", issueID)
+				dbfx.Exec(t, "UPDATE issue_wakeup SET next_fire_at=clock_timestamp() WHERE issue_id=$1", issueID)
 				dispatch()
 				var retained bool
 				dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE id=$1 AND trigger_comment_id=$2)", originalTaskID, commentID).Scan(&retained)

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
@@ -390,15 +391,29 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 // Enable reads the configuration under Save's locks; clients never round-trip
 // instructions or filters. The revision fences stale toggles and duplicate rearm.
 func (s *IssueWakeupService) Enable(ctx context.Context, issueID, member, source, id pgtype.UUID, in WakeupEnableInput) (db.IssueWakeup, error) {
-	return s.save(ctx, issueID, member, source, id, WakeupInput{}, &in)
+	return s.save(ctx, issueID, member, source, id, WakeupInput{}, &in, pgtype.UUID{})
 }
 
 // Save replaces a subscription explicitly; revisions fence obsolete queued work.
 func (s *IssueWakeupService) Save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput) (db.IssueWakeup, error) {
-	return s.save(ctx, issueID, member, source, existingID, in, nil)
+	return s.save(ctx, issueID, member, source, existingID, in, nil, pgtype.UUID{})
 }
 
-func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput, enable *WakeupEnableInput) (db.IssueWakeup, error) {
+// ArmCommentDispatchFollowup persists one native deadline for this delivery
+// revision. The caller holds the comment delivery claim during this write.
+func (s *IssueWakeupService) ArmCommentDispatchFollowup(ctx context.Context, delivery db.CommentDeliveryObligation, member pgtype.UUID) error {
+	key := fmt.Sprintf("comment-dispatch:%s:%s:%d", util.UUIDToString(delivery.CommentID), util.UUIDToString(delivery.AgentID), delivery.CommentRevision)
+	id := pgtype.UUID{Bytes: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)), Valid: true}
+	in := WakeupInput{
+		AgentID: util.UUIDToString(delivery.AgentID), ParentCommentID: util.UUIDToString(delivery.CommentID),
+		Kind: "at", Mode: "once", AfterSeconds: 86400,
+		Instruction: "Check the linked delegation comment and record the evidence that its requested outcome is verified. For live work, verify the revision actually serving before marking delivery complete.",
+	}
+	_, err := s.save(ctx, delivery.IssueID, member, delivery.AuthoringTaskID, pgtype.UUID{}, in, nil, id)
+	return err
+}
+
+func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput, enable *WakeupEnableInput, dispatchID pgtype.UUID) (db.IssueWakeup, error) {
 	var out db.IssueWakeup
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
@@ -418,12 +433,31 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if err != nil {
 		return out, err
 	}
+	if dispatchID.Valid && (!active || issue.Status == issuestatus.Backlog) {
+		return out, nil
+	}
 	if !active {
 		return out, fmt.Errorf("%w: issue is closed", ErrWakeupInput)
 	}
 	var now time.Time
 	if err = tx.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {
 		return out, err
+	}
+
+	if dispatchID.Valid {
+		old, e := q.LockIssueWakeup(ctx, dispatchID)
+		switch {
+		case errors.Is(e, pgx.ErrNoRows):
+		case e != nil:
+			return out, e
+		case old.IssueID != issueID || old.WorkspaceID != issue.WorkspaceID:
+			return out, ErrWakeupConflict
+		case !old.Enabled || old.LastTaskID.Valid || old.NextFireAt.Time.After(now):
+			// Preserve explicit cancellation and a deadline that already queued a check.
+			return old, tx.Commit(ctx)
+		default:
+			existingID = dispatchID
+		}
 	}
 
 	if enable != nil {
@@ -616,6 +650,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		}
 	}
 	params := db.CreateIssueWakeupParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agent.ID, CreatedBy: member, SourceTaskID: source, ParentCommentID: parent, Instruction: in.Instruction, Kind: in.Kind, Mode: in.Mode, EventTypes: append([]string{}, in.EventTypes...), FilterAgentID: filterAgent, FilterTaskID: filterTask, FilterActorType: pgtype.Text{String: in.FilterActorType, Valid: in.FilterActorType != ""}, FilterActorID: filterActor, IntervalSeconds: pgtype.Int8{Int64: in.IntervalSeconds, Valid: in.IntervalSeconds > 0}, CronExpression: pgtype.Text{String: in.CronExpression, Valid: in.CronExpression != ""}, Timezone: in.Timezone, NextFireAt: next, ExpiresAt: expiresAt, ExpirySeconds: expirySeconds, OnTimeout: onTimeout, Condition: condition, MaxFires: maxFires}
+	if dispatchID.Valid {
+		params.ID = dispatchID
+	}
 	if existingID.Valid {
 		_, err = tx.Exec(ctx, `UPDATE issue_wakeup SET agent_id=$2,created_by=$3,source_task_id=$4,parent_comment_id=$5,instruction=$6,kind=$7,mode=$8,event_types=$9,filter_agent_id=$10,filter_task_id=$11,interval_seconds=$12,cron_expression=$13,timezone=$14,next_fire_at=$15,filter_actor_type=$16,filter_actor_id=$17,expires_at=$18,expiry_seconds=$19,on_timeout=$20,timed_out_at=NULL,condition=$21,max_fires=$22,condition_state='',fire_count=0,paused_reason=NULL,enabled=true,disabled_at=NULL,revision=revision+1,last_task_id=NULL,last_error=NULL,updated_at=now() WHERE id=$1`, existingID, params.AgentID, member, source, parent, in.Instruction, in.Kind, in.Mode, params.EventTypes, filterAgent, filterTask, params.IntervalSeconds, params.CronExpression, in.Timezone, next, params.FilterActorType, filterActor, expiresAt, expirySeconds, onTimeout, condition, maxFires)
 		if err == nil {

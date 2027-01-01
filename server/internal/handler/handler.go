@@ -79,6 +79,9 @@ type dbExecutor interface {
 }
 
 type Config struct {
+	// DispatchFollowupEnabled arms a deadline for explicit comment delegations.
+	DispatchFollowupEnabled bool
+
 	AllowSignup         bool
 	AllowedEmails       []string
 	AllowedEmailDomains []string

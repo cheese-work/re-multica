@@ -2895,7 +2895,19 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	if err != nil {
 		return DispatchDeferred, ReasonDeferred
 	}
-	if coverage.Settled.Valid && coverage.Settled.Bool {
+	settled := coverage.Settled.Valid && coverage.Settled.Bool
+	if (settled || coverage.Planned) && h.cfg.DispatchFollowupEnabled && trigger.Source == commentTriggerSourceMentionAgent {
+		allowed, err := h.commentDeliveryActorAllowed(ctx, obligation, trigger.Agent)
+		if err != nil {
+			return DispatchDeferred, ReasonDeferred
+		}
+		if allowed {
+			if err := h.armCommentDispatchFollowup(ctx, obligation, trigger); err != nil {
+				return DispatchDeferred, ReasonDeferred
+			}
+		}
+	}
+	if settled {
 		if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
 			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, CommentRevision: obligation.CommentRevision,
 		}); err != nil {

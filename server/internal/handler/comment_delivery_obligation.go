@@ -312,6 +312,26 @@ func (h *Handler) commentDeliveryActorAllowed(ctx context.Context, obligation db
 	return h.canInvokeAgent(ctx, target, obligation.ActorType, uuidToString(obligation.ActorID), uuidToString(obligation.OriginatorUserID), uuidToString(obligation.WorkspaceID)), nil
 }
 
+func (h *Handler) armCommentDispatchFollowup(ctx context.Context, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {
+	if !h.cfg.DispatchFollowupEnabled || trigger.Source != commentTriggerSourceMentionAgent {
+		return nil
+	}
+	member := obligation.OriginatorUserID
+	if obligation.ActorType == "member" {
+		member = obligation.ActorID
+	}
+	if !member.Valid {
+		// Native wakeups need a verifiable member sponsor.
+		return nil
+	}
+	svc := service.IssueWakeupService{Tasks: h.TaskService}
+	if err := svc.ArmCommentDispatchFollowup(ctx, obligation, member); err != nil {
+		slog.Warn("arm comment dispatch follow-up", "comment_id", uuidToString(obligation.CommentID), "error", err)
+		return err
+	}
+	return nil
+}
+
 func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation db.CommentDeliveryObligation, issue db.Issue, trigger commentAgentTrigger) (DispatchStatus, DispatchReasonCode) {
 	current, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
 		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID,
@@ -340,6 +360,9 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 		}
 		if allowed {
 			trigger.Agent = target
+			if err := h.armCommentDispatchFollowup(ctx, obligation, trigger); err != nil {
+				return DispatchDeferred, ReasonDeferred
+			}
 			status, reason, retry = h.resolveCommentTriggerEnqueueNow(ctx, issue, trigger, obligation)
 		}
 	}
