@@ -20,7 +20,10 @@ function measure({ heading, items, content, graph, cardGrid, width, height }) {
   if (contentElements.some(el => el.matches("html, body, main, [role=main]"))) {
     throw new Error("Content selectors must point to visible UI inside the page");
   }
-  const blocks = contentElements.filter(onScreen).map(el => el.getBoundingClientRect())
+  const onScreenContent = contentElements.filter(onScreen);
+  const blocks = onScreenContent.filter(el =>
+    !onScreenContent.some(child => child !== el && el.contains(child)))
+    .map(el => el.getBoundingClientRect())
     .filter(box => {
       // Wrappers covering the viewport, including small gutters, cannot prove density.
       const coveredWidth = Math.min(width, box.right) - Math.max(0, box.left);
@@ -130,8 +133,13 @@ export async function checkFrames(browser, manifest, base) {
         throw new Error(`Invalid ${name} for ${frame.file}`);
       }
     }
+    if ((frame.startHeading || frame.cardGrid !== undefined) &&
+        frame.cardGrid !== false &&
+        (typeof frame.cardGrid?.cards !== "string" || !frame.cardGrid.cards.trim() ||
+         typeof frame.cardGrid?.actionLabels !== "string" || !frame.cardGrid.actionLabels.trim())) {
+      throw new Error(`Declare cardGrid selectors or cardGrid: false for ${frame.file}`);
+    }
     if (!frame.items || !frame.content || (frame.startHeading && !frame.heading) ||
-        (frame.cardGrid && (!frame.cardGrid.cards || !frame.cardGrid.actionLabels)) ||
         (frame.graph && (!frame.graph.nodes || !frame.graph.edges ||
         !Number.isInteger(frame.graph.minNodes) || frame.graph.minNodes < 2))) {
       throw new Error(`Missing measurement selectors for ${frame.file}`);
