@@ -226,6 +226,7 @@
     }
   },
   "resources": {
+    "folder": "Dossier",
     "verify": "Vérifier l’accès",
     "checking": "Vérification…",
     "unknown": "Vérification impossible. Réessayez.",
