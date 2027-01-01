@@ -1753,6 +1753,7 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 	}
 
 	complete = true
+	scratchPath := filepath.Join(absRoot, "workdir", taskScratchRelPath)
 	splitPaths := make(map[string]struct{})
 	protectedGitPaths := make(map[string]struct{})
 	walkErr := filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, err error) error {
@@ -1794,11 +1795,25 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 			return filepath.SkipDir
 		}
 		pattern, ok := matcher.matchDirectory(absRoot, path, entry)
-		if !ok && splitParent && filepath.Base(parent) == ".cache" {
-			// Box stores use these exact directory names under .cache.
-			switch entry.Name() {
-			case "pnpm-store", "go-build", "go-mod":
+		if !ok && splitParent {
+			switch {
+			case path == scratchPath:
+				// The split .cache scan already checked Git dependencies.
+				// Inspect scratch children without making scratch itself removable.
+				if _, protected := protectedGitPaths[path]; protected {
+					stats.keep(path, "nested_checkout")
+					return filepath.SkipDir
+				}
+				splitPaths[path] = struct{}{}
+				return nil
+			case parent == scratchPath && entry.Name() == "chrome":
 				pattern, ok = entry.Name(), true
+			case filepath.Base(parent) == ".cache":
+				// Box stores use these exact directory names under .cache.
+				switch entry.Name() {
+				case "pnpm-store", "go-build", "go-mod":
+					pattern, ok = entry.Name(), true
+				}
 			}
 		}
 		if !ok {
