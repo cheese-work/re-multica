@@ -17,7 +17,7 @@ export function releaseSummary(github, repo, now, processLinks) {
   const pulls = github(`repos/${repo}/pulls?state=open&per_page=100`, true);
   const lines = [];
   for (const pr of pulls.toSorted((a, b) => a.number - b.number)) {
-    const version = /^Release (\d+\.\d+\.\d+)$/.exec(pr.title)?.[1];
+    const version = /^Release (\d+\.\d+\.\d+)(?: \[[^\[\]\r\n]+\])?$/.exec(pr.title)?.[1];
     if (!version || pr.head.ref !== `release/${version}` ||
         pr.head.repo?.full_name.toLowerCase() !== repo.toLowerCase()) continue;
 
@@ -145,6 +145,10 @@ function main() {
   const allowed = repositories.map((name) => name.toLowerCase())
     .filter((name) => !values.project || name === values.project.toLowerCase());
   const projects = multica("project", "list").filter(({ title }) => allowed.includes(title.toLowerCase()));
+  const matched = new Set(projects.map(({ title }) => title.toLowerCase()));
+  for (const name of new Set(allowed)) {
+    if (!matched.has(name)) console.warn(`${owner}/${name}: no matching project`);
+  }
   if (values.project && projects.length !== 1) throw new Error("expected one matching configured project");
   const now = new Date();
   for (const { id, title } of projects) {

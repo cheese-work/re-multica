@@ -18,7 +18,7 @@ const release = (number, version, updated = "2026-12-31T00:00:00Z") => ({
 test("two open tracks, a dormant track, incoming PRs and holds", () => {
   const pulls = [
     release(1, "1.0.0", "2026-12-17T12:00:00Z"),
-    release(2, "1.1.0"),
+    { ...release(2, "1.0.19"), title: "Release 1.0.19 [squash]" },
     {
       number: 3, title: "fix", base: { ref: "release/1.0.0" },
       labels: [{ name: "hold" }],
@@ -28,13 +28,13 @@ test("two open tracks, a dormant track, incoming PRs and holds", () => {
   const github = (route, paginated) => {
     if (paginated) return pulls;
     if (route.includes("/tags/1.0.0")) return ["9", "10", "11-debug"].map((n) => ({ ref: `refs/tags/1.0.0-rc${n}` }));
-    if (route.includes("/tags/1.1.0")) return [];
+    if (route.includes("/tags/1.0.19")) return [];
     assert.match(route, /compare\/1\.0\.0-rc10\.\.\.1\?/);
     return { ahead_by: 3, behind_by: 0 };
   };
   const summary = releaseSummary(github, repo, now, "Process links");
   assert.match(summary, /1\.0\.0\*\* .*dormant.*1\.0\.0-rc10.*3 commits after RC.*holds: \[#3\]/);
-  assert.match(summary, /1\.1\.0\*\* .*last RC none.*open PRs into track: none/);
+  assert.match(summary, /1\.0\.19\*\* .*last RC none.*open PRs into track: none/);
   assert.doesNotMatch(summary, /2\.0\.0/);
 });
 
