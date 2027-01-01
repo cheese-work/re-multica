@@ -2895,7 +2895,13 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	if err != nil {
 		return DispatchDeferred, ReasonDeferred
 	}
-	if coverage.Settled.Valid && coverage.Settled.Bool {
+	settled := coverage.Settled.Valid && coverage.Settled.Bool
+	if settled || coverage.Planned {
+		if err := h.ensureCoveredCommentFollowup(ctx, obligation, trigger); err != nil {
+			return DispatchDeferred, ReasonDeferred
+		}
+	}
+	if settled {
 		if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
 			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, CommentRevision: obligation.CommentRevision,
 		}); err != nil {
@@ -4509,6 +4515,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		// Last, after the attachments checked out: the runs built from the old
 		// body are cancelled in the same transaction, so any failure above
 		// rolls back with them still queued.
+		if err == nil && issueRevision > 0 && oldContent != req.Content {
+			err = service.RetireCommentDispatchFollowups(r.Context(), tx, existing)
+		}
 		if err == nil && oldContent != req.Content {
 			cancelled, err = qtx.CancelAgentTasksByTriggerComment(r.Context(), db.CancelAgentTasksByTriggerCommentParams{
 				IssueID:   existing.IssueID,
@@ -5025,6 +5034,9 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 	}
 	// A deleted or withdrawn answer is no longer kept for its file.
 	if err := qtx.DeleteConfirmedAnswer(ctx, db.DeleteConfirmedAnswerParams{WorkspaceID: workspaceID, SourceCommentID: target.ID}); err != nil {
+		return out, err
+	}
+	if err := service.RetireCommentDispatchFollowups(ctx, tx, target); err != nil {
 		return out, err
 	}
 	if err := qtx.DeleteCommentDeliveryObligationsForComment(ctx, target.ID); err != nil {
