@@ -82,6 +82,9 @@ func (q *Queries) DeleteLegacyLarkUserBindingsByMember(ctx context.Context, arg 
 }
 
 const deleteMember = `-- name: DeleteMember :exec
+WITH deleted_access AS (
+    DELETE FROM team_connection_access WHERE member_id = $1
+)
 DELETE FROM member WHERE id = $1
 `
 

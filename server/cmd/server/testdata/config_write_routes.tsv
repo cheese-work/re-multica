@@ -488,6 +488,7 @@ http	PUT	/api/agents/{id}/skills	gated	SetAgentSkills
 http	PUT	/api/agents/{id}/skills/{skillId}/enabled	gated	SetAgentSkillEnabled
 http	PUT	/api/apps/rules	gated	UpdateAppRules
 http	PUT	/api/apps/settings	gated	UpdateAppSettings
+http	PUT	/api/apps/team/access/{memberId}	gated	TeamConnectionAccess
 http	PUT	/api/apps/tools/class	gated	UpdateAppToolClass
 http	PUT	/api/autopilots/{id}/triggers/{triggerId}/signing-secret	gated	SetAutopilotTriggerSigningSecret
 http	PUT	/api/chat/wakeups/{wakeupId}	non-config	UpdateChatTurnWakeup
