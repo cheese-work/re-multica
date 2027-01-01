@@ -3,6 +3,9 @@ description: Shared UI checks using the caller's installed dependencies
 runs:
   using: composite
   steps:
+    - name: Install Chromium for prototype content replay
+      shell: bash
+      run: pnpm exec playwright install chromium --only-shell
     # Runs every read-only quality check (script tests, UI token/AST guards,
     # test cache input check, dependency catalog check, and knip) in parallel
     # with buffered per-check output so all failures are reported together.

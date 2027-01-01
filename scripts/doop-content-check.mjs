@@ -16,7 +16,11 @@ function measure({ heading, items, content, graph, cardGrid, width, height }) {
     return box.top < height && box.bottom > 0 && box.left < width && box.right > 0;
   };
   const entries = rendered(items);
-  const blocks = rendered(content).filter(onScreen).map(el => el.getBoundingClientRect());
+  const contentElements = rendered(content);
+  if (contentElements.some(el => el === document.body || el === document.documentElement)) {
+    throw new Error("Content selectors must point to visible UI inside the page");
+  }
+  const blocks = contentElements.filter(onScreen).map(el => el.getBoundingClientRect());
   function emptyBand(from, to, extent) {
     const ranges = blocks.map(box => [Math.max(0, box[from]), Math.min(extent, box[to])])
       .sort((a, b) => a[0] - b[0]);
