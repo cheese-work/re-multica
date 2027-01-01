@@ -38,3 +38,26 @@ func TestStopPreviewRequiresCurrentPage(t *testing.T) {
 		t.Fatal("accepted a mobile capture for the desktop design")
 	}
 }
+
+func TestExistingPagePreviewsWithoutNewControl(t *testing.T) {
+	for _, route := range []string{
+		"/settings", "/settings?tab=appearance", "/settings?tab=workspace",
+		"/issues/TST-1", "/issues", "/inbox", "/chat", "/docs", "/agents", "/runtimes",
+	} {
+		t.Run(route, func(t *testing.T) {
+			surface := UISurface{Route: route, Role: "owner", Width: 390}
+			card, err := Normalize(Payload{
+				Gate: "preview", ConceptDecisionURL: "https://example.test/issues/design",
+				UIComparison: &UIComparison{
+					UISurface: surface, DraftScreenshot: "draft.png",
+					CurrentPage: &CurrentPage{UISurface: surface,
+						Commit: "8cc7b73b9f7273fc6933dbc0de8b209816604976", Screenshot: "current.png", Controls: []string{}},
+				},
+				Questions: []Question{{ID: "q", Title: "Approve?", Options: []Option{{ID: "approve", Label: "Approve"}, {ID: "revise", Label: "Revise"}}}},
+			})
+			if err != nil || len(card.Questions) != 1 {
+				t.Fatalf("ordinary preview should remain a single question, got %+v (%v)", card, err)
+			}
+		})
+	}
+}

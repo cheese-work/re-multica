@@ -176,3 +176,44 @@ func addNewPageComparison(t *testing.T, body map[string]any, issueID, agentID st
 		"content_type": "image/png", "size_bytes": 1, "width": 1440,
 	})}
 }
+
+func TestStopPreviewEvidenceAtCreate(t *testing.T) {
+	defineCheeseDecision(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	body := exportQuestionBody(f.triggerID)
+	q := body["question"].(map[string]any)
+	q["concept_decision_url"] = "https://example.test/issues/design#owner"
+	q["decision_kind"] = "gate2_preview"
+	post := func() *testutil.Response {
+		req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+		return testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID))
+	}
+	post().Want(http.StatusBadRequest)
+	addNewPageComparison(t, body, f.issueID, f.agentID)
+	comparison := q["ui_comparison"].(map[string]any)
+	comparison["route"] = "/settings?tab=workspace"
+	delete(comparison, "new_page")
+	comparison["adds_control"] = true
+	comparison["current_page"] = map[string]any{
+		"route": comparison["route"], "role": "owner", "width": 1440,
+		"commit":     "8cc7b73b9f7273fc6933dbc0de8b209816604976",
+		"screenshot": "current.png", "controls": []string{"Reason", "Ends", "Pause"},
+	}
+	post().Want(http.StatusBadRequest)
+	current := dbfx.Insert(t, "attachment", testutil.Cols{
+		"workspace_id": testWorkspaceID, "uploader_type": "agent", "uploader_id": f.agentID,
+		"filename": "current.png", "url": "https://example.test/current.png",
+		"content_type": "image/png", "size_bytes": 1, "width": 1440,
+	})
+	body["attachment_ids"] = append(body["attachment_ids"].([]string), current)
+	var card CommentResponse
+	post().Want(http.StatusCreated).JSON(&card)
+	for _, expected := range []string{"control_placement", "current.png", "Pause", "8cc7b73b9"} {
+		if !strings.Contains(string(card.Question), expected) {
+			t.Fatalf("expected %q in the persisted comparison", expected)
+		}
+	}
+	if len(card.Attachments) != 2 {
+		t.Fatalf("expected both captures on the card, got %d", len(card.Attachments))
+	}
+}
