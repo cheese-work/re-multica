@@ -135,7 +135,7 @@ func TestRefreshSkill_GitHubBundleIsAtomic(t *testing.T) {
 			http.DefaultTransport = client.Transport
 			t.Cleanup(func() { http.DefaultTransport = previous })
 			request := func(id string) *http.Request {
-				return testutil.WithURLParams(newRequestAsUser(userID, "POST", "/api/skills/"+id+"/refresh", nil), "id", id)
+				return testutil.WithURLParams(browserSkillRequest(newRequestAsUser(testUserID, "POST", "/api/skills/"+id+"/refresh", nil)), "id", id)
 			}
 			if tc.want != http.StatusOK {
 				testutil.Call(t, testHandler.RefreshSkill, request(skill)).Want(tc.want)
@@ -156,7 +156,7 @@ func TestRefreshSkill_GitHubBundleIsAtomic(t *testing.T) {
 			}
 			foreign := dbfx.Insert(t, "skill", testutil.Cols{"workspace_id": testWorkspaceID, "created_by": testUserID, "name": "foreign", "content": "foreign original"})
 			requestCount := len(*requests)
-			testutil.Call(t, testHandler.RefreshSkill, request(foreign)).Want(403)
+			testutil.Call(t, testHandler.RefreshSkill, testutil.WithURLParams(browserSkillRequest(newRequestAsUser(userID, "POST", "/api/skills/"+foreign+"/refresh", nil)), "id", foreign)).Want(403)
 			if len(*requests) != requestCount {
 				t.Fatal("unauthorized refresh contacted upstream")
 			}
@@ -196,7 +196,7 @@ func TestRefreshSkill_ClawHubDownloadFailurePreservesBundle(t *testing.T) {
 			previous := clawHubAPIBase
 			clawHubAPIBase = srv.URL
 			t.Cleanup(func() { clawHubAPIBase = previous })
-			testutil.Call(t, testHandler.RefreshSkill, testutil.WithURLParams(newRequestAsUser(userID, "POST", "/api/skills/"+skill+"/refresh", nil), "id", skill)).Want(502)
+			testutil.Call(t, testHandler.RefreshSkill, testutil.WithURLParams(browserSkillRequest(newRequestAsUser(testUserID, "POST", "/api/skills/"+skill+"/refresh", nil)), "id", skill)).Want(502)
 			var after, guide string
 			dbfx.QueryRow(t, "SELECT to_jsonb(s)::text FROM skill s WHERE id=$1", skill).Scan(&after)
 			dbfx.QueryRow(t, "SELECT content FROM skill_file WHERE skill_id=$1 AND path='old.md'", skill).Scan(&guide)

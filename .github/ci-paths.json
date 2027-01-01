@@ -56,8 +56,10 @@
     "packages/core/agents/mcp-support.ts",
     "packages/core/runtimes/cli-version.ts",
     "packages/core/types/inbox.ts",
+    "packages/views/common/config-approval-card.tsx",
     "packages/views/agents/components/tabs/env-tab.tsx",
     "packages/views/locales/role-facts.generated.json",
+    "packages/views/run-verification/held-run.tsx",
     "packages/views/settings/components/members-tab.tsx",
     ".multica/environments.toml",
     "examples/plugins/**",
@@ -144,6 +146,8 @@
     ".github/ci-paths.json"
   ],
   "scripts": [
+    "scripts/hold-release.py",
+    "scripts/hold-release.test.mjs",
     "scripts/human-preflight*",
     "scripts/preflight-trial*",
     ".goreleaser.yml",
@@ -169,6 +173,7 @@
     "scripts/composio-spec.mjs",
     "scripts/fake-composio.mjs",
     "scripts/fake-composio.test.mjs",
+    "scripts/ci-watch/**",
     "scripts/metrics/**",
     "server/pkg/composio/composiotest/openapi-v3.1.json",
     "scripts/selfhost-wait.sh",

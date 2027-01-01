@@ -250,30 +250,6 @@ func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewComment
 	return count, err
 }
 
-const countOpenQuestionsOnIssue = `-- name: CountOpenQuestionsOnIssue :one
-SELECT count(*) FROM comment
-WHERE issue_id = $1
-  AND workspace_id = $2
-  AND question IS NOT NULL
-  AND COALESCE(question->>'holds_step', '') = ''
-  AND question_answered_at IS NULL
-  AND deleted_at IS NULL
-`
-
-type CountOpenQuestionsOnIssueParams struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-}
-
-// Questions on the issue still waiting for an answer (RC-345): the issue
-// leaves cheese_decision only when this reaches zero.
-func (q *Queries) CountOpenQuestionsOnIssue(ctx context.Context, arg CountOpenQuestionsOnIssueParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenQuestionsOnIssue, arg.IssueID, arg.WorkspaceID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createComment = `-- name: CreateComment :one
 WITH touched_issue AS (
     UPDATE issue SET
@@ -456,6 +432,15 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 		&i.IssueLastActivityAt,
 	)
 	return i, err
+}
+
+const deleteCommentCodeVerifications = `-- name: DeleteCommentCodeVerifications :exec
+DELETE FROM comment_code_verification WHERE comment_id = $1
+`
+
+func (q *Queries) DeleteCommentCodeVerifications(ctx context.Context, commentID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCommentCodeVerifications, commentID)
+	return err
 }
 
 const deleteLeafComment = `-- name: DeleteLeafComment :one
@@ -2179,28 +2164,33 @@ SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.create
 WHERE c.issue_id = $1
   AND (c.id = ANY($2::uuid[])
        OR comment_thread_root_id(c.id) = $3::uuid
-       -- An agent comment that steered this run but was never read took the
-       -- place of the follow-up its mention would have queued; replay it.
-       OR (c.author_type = 'agent' AND EXISTS (
+       -- A comment that steered this run but was never read took the place of
+       -- the follow-up its trigger would have queued; replay it, whichever
+       -- thread it is in. A member comment needs a confirmed miss.
+       OR EXISTS (
            SELECT 1 FROM task_supplement steered
            WHERE steered.comment_id = c.id AND steered.task_id = $4::uuid
-             AND steered.status <> 'delivered'
-       )))
+             AND ((c.author_type = 'agent' AND steered.status <> 'delivered')
+                  OR (c.author_type = 'member' AND steered.status = 'failed' AND steered.failure_reason = 'turn_missed'))
+       ))
   -- A deleted comment is no longer input, even when replies keep its row.
   AND c.deleted_at IS NULL
   -- A member comment that steered this agent's running turn belongs to that
-  -- turn, regardless of delivery status: failed delivery must not become an
-  -- automatic new run, because the member sees the failure and can retry or
-  -- send it as a new run. No one watches an agent's steering receipt, so an
-  -- agent comment belongs to the turn only once delivered; otherwise it is
-  -- replayed like any other mention. The same comment still reconciles
-  -- normally for any other agent it addressed without steering.
+  -- turn unless this completing run provably missed it (turn_missed). Any
+  -- other failed delivery is ambiguous and must not become an automatic new
+  -- run: the member sees the failure and can retry or send it as a new run.
+  -- No one watches an agent's steering receipt, so an agent comment belongs to
+  -- the turn only once delivered; otherwise it is replayed like any other
+  -- mention. The same comment still reconciles normally for any other agent
+  -- it addressed without steering.
   AND NOT EXISTS (
       SELECT 1 FROM task_supplement s
       JOIN agent_task_queue bound ON bound.id = s.task_id
       WHERE s.comment_id = c.id AND s.workspace_id = c.workspace_id
         AND bound.agent_id = $5
         AND (c.author_type <> 'agent' OR s.status = 'delivered')
+        AND NOT (s.task_id IS NOT DISTINCT FROM $4::uuid
+                 AND s.status = 'failed' AND s.failure_reason IS NOT DISTINCT FROM 'turn_missed')
   )
   -- An explicit member/agent cancellation acknowledges the planned input for
   -- this agent only for completing tasks already in flight at cancellation;
@@ -3136,6 +3126,51 @@ func (q *Queries) PinComment(ctx context.Context, arg PinCommentParams) (Comment
 	return i, err
 }
 
+const questionReleaseBlocked = `-- name: QuestionReleaseBlocked :one
+WITH cards AS (
+    SELECT card.created_at, card.question, card.question_answered_at, reply.question_answer
+    FROM comment card
+    LEFT JOIN comment reply ON reply.id = card.question_answer_comment_id
+        AND reply.issue_id = card.issue_id AND reply.workspace_id = card.workspace_id
+        AND reply.deleted_at IS NULL
+    WHERE card.issue_id = $1
+      AND card.workspace_id = $2
+      AND card.question IS NOT NULL
+      AND COALESCE(card.question->>'holds_step', '') = ''
+      AND card.deleted_at IS NULL
+),
+latest_rejection AS (
+    SELECT max(question_answered_at) AS answered_at FROM cards
+    WHERE question_answer @> '{"decision_scope":"appearance","answers":[{"option_ids":["wrong_concept"]}]}'::jsonb
+      AND question_answered_at >= COALESCE($3::timestamptz, '-infinity'::timestamptz)
+)
+SELECT EXISTS (SELECT 1 FROM cards WHERE question_answered_at IS NULL)
+    OR EXISTS (
+        SELECT 1 FROM latest_rejection
+        WHERE answered_at IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM cards
+            WHERE created_at > latest_rejection.answered_at
+              AND (question->>'gate' = 'design' OR question->>'decision_kind' = 'gate1_design')
+              AND NOT (question_answer @> '{"decision_scope":"appearance"}'::jsonb)
+        )
+    ) AS blocked
+`
+
+type QuestionReleaseBlockedParams struct {
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	StatusChangedAt pgtype.Timestamptz `json:"status_changed_at"`
+}
+
+// In addition to any open unscoped card, a preview rejection during this
+// status visit holds the issue until a concept card asked after it is answered.
+func (q *Queries) QuestionReleaseBlocked(ctx context.Context, arg QuestionReleaseBlockedParams) (pgtype.Bool, error) {
+	row := q.db.QueryRow(ctx, questionReleaseBlocked, arg.IssueID, arg.WorkspaceID, arg.StatusChangedAt)
+	var blocked pgtype.Bool
+	err := row.Scan(&blocked)
+	return blocked, err
+}
+
 const reopenCommentQuestion = `-- name: ReopenCommentQuestion :many
 WITH owner AS (
     SELECT issue_effective_status(workspace_id, status) IN ('done', 'cancelled') AS closed
@@ -3429,6 +3464,22 @@ func (q *Queries) RewriteComment(ctx context.Context, arg RewriteCommentParams) 
 		&i.IssueLastActivityAt,
 	)
 	return i, err
+}
+
+const saveCommentCodeVerification = `-- name: SaveCommentCodeVerification :exec
+UPDATE comment_code_verification SET verdict = $1
+WHERE task_id = $2 AND verdict IS NULL AND author_lab <> $3
+`
+
+type SaveCommentCodeVerificationParams struct {
+	Verdict   []byte      `json:"verdict"`
+	TaskID    pgtype.UUID `json:"task_id"`
+	AuthorLab string      `json:"author_lab"`
+}
+
+func (q *Queries) SaveCommentCodeVerification(ctx context.Context, arg SaveCommentCodeVerificationParams) error {
+	_, err := q.db.Exec(ctx, saveCommentCodeVerification, arg.Verdict, arg.TaskID, arg.AuthorLab)
+	return err
 }
 
 const setCommentQuestionReleasedStatus = `-- name: SetCommentQuestionReleasedStatus :exec

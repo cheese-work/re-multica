@@ -61,9 +61,9 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(user string, credential middleware.CredentialType, endpoint http.HandlerFunc, method, id string, body any) *testutil.Response {
+	call := func(user string, credential middleware.CredentialType, endpoint http.HandlerFunc, method, path, id string, body any) *testutil.Response {
 		t.Helper()
-		r := withURLParams(sessionRequest(user, method, "/", body), "id", testWorkspaceID, "proposalId", id)
+		r := withURLParams(sessionRequest(user, method, path, body), "id", testWorkspaceID, "proposalId", id)
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("X-Workspace-ID", testWorkspaceID)
 		ctx := middleware.WithPrincipal(r.Context(), middleware.Principal{CredentialType: credential, UserID: user, Client: auth.SessionClientLogin})
@@ -73,6 +73,14 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 		return testutil.Call(t, endpoint, r.WithContext(ctx))
 	}
 	session := middleware.CredentialSessionBearer
+	for _, user := range []string{owner, admin, member} {
+		var workspaces []WorkspaceResponse
+		call(user, session, testHandler.ListWorkspaces, http.MethodGet, "/", "", nil).Want(http.StatusOK).JSON(&workspaces)
+		index := slices.IndexFunc(workspaces, func(ws WorkspaceResponse) bool { return ws.ID == testWorkspaceID })
+		if index < 0 || workspaces[index].ActionAccess == nil || workspaces[index].ActionAccess.Approve != (user == owner) {
+			t.Fatalf("wrong workspace approval access for %s", user)
+		}
+	}
 	chat := dbfx.ChatSession(t, f.requesterID, testutil.Cols{"creator_id": admin})
 	chatRun, _ := f.chatRun(t, chat, testutil.Cols{"originator_user_id": admin})
 	chatProposal := propose(admin, chatRun, strings.Replace(proposal, "New profile", "Chat profile", 1), http.StatusCreated).Map()["id"].(string)
@@ -88,8 +96,25 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	}
 	checkNotice(id)
 	checkNotice(chatProposal)
+	var locators []configApprovalLocator
+	list := "/?issue_id=" + f.issueID
+	call(owner, session, testHandler.ListConfigApprovals, http.MethodGet, list, "", nil).Want(http.StatusOK).JSON(&locators)
+	if !slices.ContainsFunc(locators, func(row configApprovalLocator) bool {
+		return row.ID == id && row.SourceID == f.commentID
+	}) || slices.ContainsFunc(locators, func(row configApprovalLocator) bool { return row.ID == chatProposal }) {
+		t.Fatalf("invalid source locators: %v", locators)
+	}
+	call(owner, session, testHandler.ListConfigApprovals, http.MethodGet, "/?chat_session_id="+chat, "", nil).Want(http.StatusForbidden)
+	ownerChat := dbfx.ChatSession(t, f.requesterID, testutil.Cols{"creator_id": owner})
+	ownerChatRun, ownerChatMessage := f.chatRun(t, ownerChat, testutil.Cols{"originator_user_id": owner})
+	ownerChatProposal := propose(owner, ownerChatRun, proposal, http.StatusCreated).Map()["id"].(string)
+	locators = nil
+	call(owner, session, testHandler.ListConfigApprovals, http.MethodGet, "/?chat_session_id="+ownerChat, "", nil).Want(http.StatusOK).JSON(&locators)
+	if len(locators) != 1 || locators[0].ID != ownerChatProposal || locators[0].SourceID != ownerChatMessage {
+		t.Fatalf("invalid owner chat locators: %v", locators)
+	}
 	for _, proposalID := range []string{id, chatProposal} {
-		card := call(owner, session, testHandler.GetConfigApproval, http.MethodGet, proposalID, nil).Want(http.StatusOK).Map()
+		card := call(owner, session, testHandler.GetConfigApproval, http.MethodGet, "/", proposalID, nil).Want(http.StatusOK).Map()
 		if card["changes"] == nil || card["can_decide"] != true || card["source_id"] != nil {
 			t.Fatalf("owner's card is missing the preview or includes the private source: %v", card)
 		}
@@ -107,39 +132,44 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 			if name == "agent run" {
 				credential = middleware.CredentialTaskToken
 			}
-			card := call(user, credential, testHandler.GetConfigApproval, http.MethodGet, id, nil).Want(http.StatusOK).Map()
+			call(user, credential, testHandler.ListConfigApprovals, http.MethodGet, list, "", nil).Want(http.StatusForbidden)
+			card := call(user, credential, testHandler.GetConfigApproval, http.MethodGet, "/", id, nil).Want(http.StatusOK).Map()
 			if len(card) != 2 || card["id"] != id || card["status"] != "pending" {
 				t.Fatalf("non-owner saw more than the status: %v", card)
 			}
 			for _, endpoint := range []http.HandlerFunc{testHandler.BeginConfigApproval, testHandler.ApplyConfigApproval, testHandler.DeclineWorkspaceConfigApproval, testHandler.GetConfigApprovalReceipt} {
-				call(user, credential, endpoint, http.MethodPost, id, nil).Want(http.StatusForbidden)
+				call(user, credential, endpoint, http.MethodPost, "/", id, nil).Want(http.StatusForbidden)
 			}
 		})
 	}
 	begin := func(id string) map[string]any {
 		t.Helper()
 		var ceremony passkeyCeremony
-		call(owner, session, testHandler.BeginConfigApproval, http.MethodPost, id, nil).Want(http.StatusOK).JSON(&ceremony)
+		call(owner, session, testHandler.BeginConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusOK).JSON(&ceremony)
 		return map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
 	}
 	staleProof := begin(stale)
 	_ = begin(chatProposal)
-	chatCard := call(admin, session, testHandler.GetConfigApproval, http.MethodGet, chatProposal, nil).Want(http.StatusOK).Map()
+	chatCard := call(admin, session, testHandler.GetConfigApproval, http.MethodGet, "/", chatProposal, nil).Want(http.StatusOK).Map()
 	if len(chatCard) != 2 || chatCard["status"] != "pending" {
 		t.Fatalf("chat originator saw more than the status: %v", chatCard)
 	}
-	call(member, session, testHandler.GetConfigApproval, http.MethodGet, chatProposal, nil).Want(http.StatusNotFound)
+	call(member, session, testHandler.GetConfigApproval, http.MethodGet, "/", chatProposal, nil).Want(http.StatusNotFound)
 	proof := begin(id)
-	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, nil).Want(http.StatusBadRequest)
-	call(owner, session, testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, declined, nil).Want(http.StatusOK)
-	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, proof).Want(http.StatusOK)
-	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, stale, staleProof).Want(http.StatusConflict)
-	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, id, proof).Want(http.StatusConflict)
-	applied := call(admin, session, testHandler.GetConfigApproval, http.MethodGet, id, nil).Want(http.StatusOK).Map()
+	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusBadRequest)
+	call(owner, session, testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, "/", declined, nil).Want(http.StatusOK)
+	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, "/", id, proof).Want(http.StatusOK)
+	staleCard := call(owner, session, testHandler.GetConfigApproval, http.MethodGet, "/", stale, nil).Want(http.StatusOK).Map()
+	if staleCard["status"] != "stale" || staleCard["can_decide"] != false {
+		t.Fatalf("stale proposal still shows decision actions: %v", staleCard)
+	}
+	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, "/", stale, staleProof).Want(http.StatusConflict)
+	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, "/", id, proof).Want(http.StatusConflict)
+	applied := call(admin, session, testHandler.GetConfigApproval, http.MethodGet, "/", id, nil).Want(http.StatusOK).Map()
 	if len(applied) != 2 || applied["status"] != "applied" {
 		t.Fatalf("non-owner saw more than the outcome: %v", applied)
 	}
-	readback := call(owner, session, testHandler.GetConfigApprovalReceipt, http.MethodGet, id, nil).Want(http.StatusOK).Map()
+	readback := call(owner, session, testHandler.GetConfigApprovalReceipt, http.MethodGet, "/", id, nil).Want(http.StatusOK).Map()
 	if readback["status"] != "applied" || readback["applied_by"] != owner {
 		t.Fatalf("bad receipt: %v", readback)
 	}

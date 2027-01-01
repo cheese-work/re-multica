@@ -668,6 +668,7 @@ type account struct {
 	connectedAccountID string
 	composioUserID     string
 	connectionID       pgtype.UUID
+	connectedAt        pgtype.Timestamptz
 	// owner is the member whose personal account it is; invalid for team.
 	owner pgtype.UUID
 	// remote marks a remote MCP app account; connectionID is then a

@@ -124,7 +124,7 @@ func (h *Handler) ListWorkspaceMcpServers(w http.ResponseWriter, r *http.Request
 // restricts these routes to owner/admin, but an agent actor running under an
 // owner's PAT would satisfy that gate: adding a shared MCP server has to stay a
 // human admin action.
-func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Request, workspaceID string) bool {
+func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Request, workspaceID string, sharedChange bool) bool {
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
 		return false
@@ -137,7 +137,7 @@ func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return false
 	}
-	return true
+	return !sharedChange || requireSharedAgentExecutionWriter(w, member)
 }
 
 // WorkspaceMcpServerRequest carries one server entry. `config` is the object
@@ -156,7 +156,7 @@ func (h *Handler) CreateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requireWorkspaceMcpWriter(w, r, workspaceID) {
+	if !h.requireWorkspaceMcpWriter(w, r, workspaceID, false) {
 		return
 	}
 
@@ -231,7 +231,7 @@ func (h *Handler) UpdateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requireWorkspaceMcpWriter(w, r, workspaceID) {
+	if !h.requireWorkspaceMcpWriter(w, r, workspaceID, true) {
 		return
 	}
 	serverUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "serverId"), "server id")
@@ -266,6 +266,19 @@ func (h *Handler) UpdateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 		params.Config, params.ConfigSealed = config, configSealed
 	}
 
+	if params.SetConfig.Bool && h.runVerificationEnabled(r) {
+		runtimeIDs, err := h.Queries.ListRuntimeIDsForMcpServer(r.Context(), db.ListRuntimeIDsForMcpServerParams{
+			ServerID: serverUUID, WorkspaceID: idUUID,
+		})
+		if err != nil {
+			h.runVerificationReadFailed(w, r, err)
+			return
+		}
+		if !h.requireMachineGrant(w, r, runtimeIDs...) {
+			return
+		}
+	}
+
 	server, err := h.Queries.UpdateWorkspaceMcpServer(r.Context(), params)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -289,7 +302,7 @@ func (h *Handler) DeleteWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requireWorkspaceMcpWriter(w, r, workspaceID) {
+	if !h.requireWorkspaceMcpWriter(w, r, workspaceID, true) {
 		return
 	}
 	serverUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "serverId"), "server id")
@@ -374,7 +387,7 @@ func (h *Handler) ListAgentMcpServers(w http.ResponseWriter, r *http.Request) {
 }
 
 // requireAgentMcpWriter resolves the agent and enforces who may change its
-// bindings. The agent owner or a workspace owner/admin can assign existing
+// bindings. The agent owner or workspace owner can assign existing
 // library entries. Agent actors cannot modify assignments.
 func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) (db.Agent, bool) {
 	agent, ok := h.loadAgentForUser(w, r, chi.URLParam(r, "id"))
@@ -390,8 +403,8 @@ func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return db.Agent{}, false
 	}
-	if !canViewAgentSecrets(agent, requestUserID(r), member.Role) {
-		writeError(w, http.StatusForbidden, "insufficient permissions")
+	if !canManageAgentEnv(agent, member) {
+		writeError(w, http.StatusForbidden, "only the agent owner or workspace owner can change MCP server assignments")
 		return db.Agent{}, false
 	}
 	return agent, true
@@ -416,6 +429,9 @@ func (h *Handler) AddAgentMcpServer(w http.ResponseWriter, r *http.Request) {
 	}
 	serverUUID, ok := parseUUIDOrBadRequest(w, strings.TrimSpace(req.ServerID), "server_id")
 	if !ok {
+		return
+	}
+	if !h.requireMachineGrant(w, r, agent.RuntimeID) {
 		return
 	}
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -484,6 +500,9 @@ func (h *Handler) SetAgentMcpServerEnabled(w http.ResponseWriter, r *http.Reques
 	}
 	if req.Enabled == nil {
 		writeError(w, http.StatusBadRequest, "enabled is required")
+		return
+	}
+	if *req.Enabled && !h.requireMachineGrant(w, r, agent.RuntimeID) {
 		return
 	}
 	rows, err := h.Queries.SetAgentMcpServerEnabled(r.Context(), db.SetAgentMcpServerEnabledParams{

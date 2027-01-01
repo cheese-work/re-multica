@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CancelledError, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
@@ -91,6 +91,16 @@ describe("useIssueTargetWriter", () => {
     mockUpdateIssue.mockReset();
     mockToast.error.mockReset();
     mockOpenModal.mockReset();
+  });
+
+  it("dismisses cancellation silently after the palette unmounts", async () => {
+    mockUpdateIssue.mockRejectedValueOnce(new CancelledError({ silent: true }));
+    const { result, unmount } = renderWriter({ kind: "single", issue });
+    result.current.apply({ status: "cancelled" });
+    unmount();
+
+    await waitFor(() => expect(mockUpdateIssue).toHaveBeenCalledWith(issue.id, { status: "cancelled" }));
+    expect(mockToast.error).not.toHaveBeenCalled();
   });
 
   // The palette closes — unmounting the writer — as soon as a value is picked,

@@ -88,12 +88,14 @@ describe("duplicate marking after the picker unmounts", () => {
     await select();
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.error).not.toHaveBeenCalled();
-    expect(client.getQueryData<Issue>(issueKeys.detail("ws-1", source.id))?.status).toBe("cancelled");
+    expect(client.getQueryData<Issue>(issueKeys.detail("ws-1", source.id))?.status).toBe("todo");
     const saved = { ...source, status: "cancelled", revision: 2, duplicate_of: target };
     await act(async () => request.resolve(saved));
     await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith("Marked as a duplicate of MUL-2"));
     expect(mocks.toast.error).not.toHaveBeenCalled();
-    expect(client.getQueryData<Issue>(issueKeys.detail("ws-1", source.id))?.duplicate_of?.id).toBe(target.id);
+    expect(client.getQueryData<Issue>(issueKeys.detail("ws-1", source.id))).toMatchObject({
+      status: "cancelled", duplicate_of: { id: target.id },
+    });
   });
 
   it.each([

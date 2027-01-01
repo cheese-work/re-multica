@@ -756,7 +756,7 @@ func init() {
 	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. Later stages wait for all earlier stages. Use todo for automatic start; for a parent checkpoint, use a parked status or leave the child unassigned in a status with no workflow handoff.")
 	issueCreateCmd.Flags().String("project", "", "Project ID. In an agent run pass this or --parent; \"\" means no project")
 	issueCreateCmd.Flags().String("start-date", "", "Start date (calendar day, YYYY-MM-DD)")
-	issueCreateCmd.Flags().String("due-date", "", "Due date (calendar day, YYYY-MM-DD)")
+	issueCreateCmd.Flags().String("due-date", "", "Due date (YYYY-MM-DD or RFC3339)")
 	issueCreateCmd.Flags().Bool("allow-duplicate", false, "Allow creating an issue even when an active duplicate exists")
 	issueCreateCmd.Flags().Bool("no-start", false, "Suppress starting an agent or squad run for this create write only (does not park the issue or stop later stage/blocker unblocks)")
 	issueCreateCmd.Flags().String("output", "json", "Output format: table or json")
@@ -765,6 +765,7 @@ func init() {
 	issueCreateCmd.Flags().StringArray("property", nil, `Set a custom property atomically with creation as "Name=Value" (repeatable, one distinct property per flag). Multi-value properties use comma-separated values; multi_text/multi_url also accept JSON arrays (required for commas in entries or values starting with "["). Property and option/member names are case-insensitive; UUIDs are accepted. Filter-only __none__, >=, <=, and != forms are rejected.`)
 
 	// issue update
+	issueUpdateCmd.Flags().String("cancel-runs", "", "When cancelling an issue with active runs: stop or keep")
 	issueUpdateCmd.Flags().String("title", "", "New title")
 	issueUpdateCmd.Flags().String("description", "", "New description (preserves literal text. Use --description-stdin or --description-file for multi-line input)")
 	issueUpdateCmd.Flags().Bool("description-stdin", false, "Read new description from stdin (preserves multi-line content verbatim)")
@@ -780,7 +781,8 @@ func init() {
 	issueUpdateCmd.Flags().String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	issueUpdateCmd.Flags().String("project", "", "Project ID")
 	issueUpdateCmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
-	issueUpdateCmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD)")
+	issueUpdateCmd.Flags().String("due-date", "", "New due date (YYYY-MM-DD or RFC3339)")
+	issueUpdateCmd.Flags().String("deadline-basis", "", "Reason or basis for the deadline")
 	issueUpdateCmd.Flags().String("parent", "", "Parent issue ID (use --parent \"\" to clear)")
 	issueUpdateCmd.Flags().StringArray("blocked-by", nil, "Add an issue to wait for (repeatable; UUID or identifier)")
 	issueUpdateCmd.Flags().StringArray("remove-blocked-by", nil, "Remove a manual blocker (repeatable; stage waits follow stage/parent)")
@@ -799,6 +801,7 @@ func init() {
 	issueEditDescriptionCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue status
+	issueStatusCmd.Flags().String("cancel-runs", "", "When cancelling an issue with active runs: stop or keep")
 	issueStatusCmd.Flags().Bool("no-start", false, "Change status without starting an agent run")
 	issueStatusCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID); the status must be cancelled")
 	issueStatusCmd.Flags().String("decision-kind", "", "Kind of a move into a decision status: gate1_design, gate2_preview or risk (required there when the workspace transition evidence gate is on)")
@@ -829,7 +832,7 @@ func init() {
 	issueCommentListCmd.Flags().Bool("roots-only", false, "Only return top-level comments (parent_id is null). Each root also carries reply_count + last_activity_at so you can triage which thread to open.")
 	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, empty arrays, and the structured copy of a question card its content already spells out (question_open, question_answered_at, question_answer_comment_id and question_dismissed still report its state). Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
-	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
+	issueCommentListCmd.Flags().Bool("full", false, "Do not fold resolved threads. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. --full only turns folding off: the default list still returns one --limit page, so read a folded discussion with --thread <id> --full. If truncated, use --tail and follow the reply cursors. No effect on --since/--tail/--roots-only reads, which are never folded.")
 	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). On the default list or --roots-only (without --since): comment cursor (created_at). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr; must be paired with --before-id.")
 	issueCommentListCmd.Flags().String("before-id", "", "Cursor UUID. On the default list or --roots-only (without --since): oldest comment UUID. With --recent: thread root UUID. With --thread + --tail: oldest reply UUID. Read from the X-Multica-Next-Before-Id response header; must be paired with --before.")
 
@@ -851,6 +854,7 @@ func init() {
 	// issue cancel-task
 	issueCancelTaskCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCancelTaskCmd.Flags().String("issue", "", "Issue ID/key to scope short run ID prefix resolution")
+	issueCancelTaskCmd.Flags().String("reason", "", "Why the run was stopped (include this when using a personal access token)")
 	// issue run-messages
 	issueRunMessagesCmd.Flags().String("output", "json", "Output format: table or json")
 	issueRunMessagesCmd.Flags().Int("since", 0, "Only return messages after this sequence number")
@@ -2256,6 +2260,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{}
+	if action, _ := cmd.Flags().GetString("cancel-runs"); action != "" {
+		body["cancel_runs"] = action
+	}
 	if cmd.Flags().Changed("title") {
 		v, _ := cmd.Flags().GetString("title")
 		body["title"] = v
@@ -2302,6 +2309,10 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("start-date") {
 		v, _ := cmd.Flags().GetString("start-date")
 		body["start_date"] = v
+	}
+	if cmd.Flags().Changed("deadline-basis") {
+		v, _ := cmd.Flags().GetString("deadline-basis")
+		body["deadline_basis"] = v
 	}
 	if cmd.Flags().Changed("due-date") {
 		v, _ := cmd.Flags().GetString("due-date")
@@ -2646,6 +2657,9 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{"status": status}
+	if action, _ := cmd.Flags().GetString("cancel-runs"); action != "" {
+		body["cancel_runs"] = action
+	}
 	if duplicateOf != "" {
 		original, err := resolveIssueRef(ctx, client, duplicateOf)
 		if err != nil {
@@ -3418,9 +3432,9 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 	} else {
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
-		reportBlockedMentions(os.Stderr, steerTargets, result)
+		implicitRefusal := reportBlockedMentions(os.Stderr, steerTargets, result)
 		reportAskGuardNotice(os.Stderr, result)
-		if result["no_agent_route"] == true {
+		if result["no_agent_route"] == true && !implicitRefusal {
 			fmt.Fprintln(os.Stderr, "This comment triggered no agent. If another agent should act on it and no wakeup covers that, mention the agent in a follow-up comment. Otherwise nothing is needed.")
 		}
 	}
@@ -3557,6 +3571,7 @@ func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("update comment: %w", err)
 	}
 
+	reportAskGuardNotice(os.Stderr, result)
 	fmt.Fprintf(os.Stderr, "Comment %s updated.\n", commentID)
 	return printIssueCommentResult(cmd, result)
 }
@@ -3948,7 +3963,8 @@ func runIssueCancelTask(cmd *cobra.Command, args []string) error {
 
 	var result map[string]any
 	path := "/api/tasks/" + url.PathEscape(taskRef.ID) + "/cancel"
-	if err := client.PostJSON(ctx, path, map[string]any{}, &result); err != nil {
+	reason, _ := cmd.Flags().GetString("reason")
+	if err := client.PostJSON(ctx, path, map[string]string{"reason": reason}, &result); err != nil {
 		return fmt.Errorf("cancel run: %w", err)
 	}
 

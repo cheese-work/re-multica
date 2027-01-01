@@ -143,27 +143,16 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 		return db.Agent{}, db.Member{}, false
 	}
 	if !canManageAgentEnv(agent, member) {
-		writeError(w, http.StatusForbidden, "only the agent owner or a workspace owner/admin can manage this agent's env")
+		writeError(w, http.StatusForbidden, "only the agent owner or the workspace owner can manage this agent's env")
 		return db.Agent{}, db.Member{}, false
 	}
 
 	return agent, member, true
 }
 
-// canManageAgentEnv grants workspace-wide or agent-owner secret access.
-//
-// The owner comparison deliberately runs against member.UserID rather
-// than requestUserID(r). agent.owner_id is nullable (migration 001) and
-// uuidToString renders a NULL UUID as "", so comparing against a raw
-// header — which can also be empty — would make every NULL-owner agent
-// readable by anyone. member.UserID only exists after the membership
-// lookup succeeded, and the empty-owner guard below closes the case
-// from the other side as well.
+// Single and batch env requests apply the same rule as MCP secret reads.
 func canManageAgentEnv(agent db.Agent, member db.Member) bool {
-	ownerID := uuidToString(agent.OwnerID)
-	resource := capability.Resource{Visible: true, Listed: true, Owned: ownerID != "" && ownerID == uuidToString(member.UserID)}
-	return capability.Can(member.Role, capability.AgentSecretsReadAny, resource) ||
-		capability.Can(member.Role, capability.AgentSecretsReadOwn, resource)
+	return canViewAgentSecrets(agent, uuidToString(member.UserID), member.Role)
 }
 
 // GetAgentEnv returns the plaintext custom_env map for a single agent
@@ -258,6 +247,10 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 	}
 	merged, audit := mergeAgentEnv(existing, req.CustomEnv)
 	if len(merged) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{customEnv: len(merged)}) {
+		return
+	}
+
+	if len(audit.added)+len(audit.removed)+len(audit.changed) > 0 && !h.requireMachineGrant(w, r, agent.RuntimeID) {
 		return
 	}
 

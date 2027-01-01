@@ -27,6 +27,8 @@ export interface Workspace {
     bulk_export?: boolean;
     connect_app?: boolean;
     create_token?: boolean;
+    import_hosted_skill?: boolean;
+    approve_config?: boolean;
   };
   created_at: string;
   updated_at: string;

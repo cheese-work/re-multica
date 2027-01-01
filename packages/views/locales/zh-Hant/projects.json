@@ -13,7 +13,14 @@
     "agent": "AI 代理",
     "access": "查看權限",
     "reach": "查看範圍",
-    "agents": "你可以呼叫的 AI 代理"
+    "agents": "你可以呼叫的 AI 代理",
+    "view_as": "以他人身分檢視",
+    "switch_person": "切換人員",
+    "exit_view": "結束檢視",
+    "search_people": "搜尋人員",
+    "you": "{{name}}（你）",
+    "viewing_as": "正在以 {{name}} 的視角檢視 · 唯讀",
+    "hidden_access": "部分存取權限可能已隱藏。"
   },
   "lead_reply": "主管有新回覆",
   "lead_failed": "主管執行失敗",
@@ -34,6 +41,7 @@
     "project": "專案巡檢",
     "description": "查看專案任務，有值得說的就給你發簡報。",
     "settings": "巡檢設定",
+    "more_settings": "更多巡檢設定",
     "back": "返回",
     "off": "已關閉",
     "archived": "專案已封存，不再巡檢",
@@ -216,6 +224,17 @@
     }
   },
   "resources": {
+    "folder": "資料夾",
+    "verify": "驗證簽出",
+    "checking": "正在驗證…",
+    "unknown": "無法驗證。請重試。",
+    "pending": "儲存庫匯入正在等待批准。",
+    "import_repo": "請工作區管理員選擇新增、從 GitHub 選擇並匯入此儲存庫。",
+    "configure": "請 GitHub 管理員在已安裝應用程式的存取設定中加入此儲存庫。",
+    "verified": "已驗證 GitHub 讀取權限。尚未測試代理執行環境。",
+    "unchecked": "尚未驗證簽出。",
+    "admin": "開啟設定",
+    "unfiled": "無資料夾。請在專案清單中尋找。",
     "section_header": "資源",
     "add": "新增",
     "add_repo": "GitHub 倉庫",
@@ -461,5 +480,32 @@
     "compact_context_busy": "請等目前回覆結束後再整理上下文。",
     "compact_context_failed": "整理上下文失敗，請重試。",
     "close_panel": "關閉"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "功能更新",
+    "close": "關閉",
+    "sr_description": "介紹新版 Multica Projects 的專案主管對話與團隊共享任務功能。",
+    "confirm": "知道了",
+    "explore_cta": "查看專案",
+    "create_cta": "新建專案",
+    "later": "稍後再說",
+    "preview": {
+      "chat_title": "對話",
+      "user_message": "把官網做成中英雙語。",
+      "agent_reply": "已拆成 3 個任務。首頁已譯好，正在加入語言切換。",
+      "issues_title": "任務",
+      "issue_1": "翻譯首頁文案",
+      "issue_2": "加入語言切換",
+      "issue_3": "檢查雙語排版"
+    },
+    "highlights": {
+      "start_title": "從一句話開始",
+      "start_body": "選一位 Lead Agent 作為專案主管，告訴它你的目標。",
+      "delegate_title": "讓主管拆分任務、跟進進度",
+      "delegate_body": "主管會把任務分給智能體，遇到需要你決定的事再來問你。",
+      "private_title": "對話私密，進度共享",
+      "private_body": "成員各自選主管、單獨聊，團隊共享任務和專案概覽。"
+    }
   }
 }

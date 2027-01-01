@@ -2036,7 +2036,7 @@ func TestPruneWorktree_RemovesOnlyStaleAgentBranches(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	activeWorktree := filepath.Join(t.TempDir(), "active")
 	activeBranch := "agent/live/12345678"
@@ -2066,7 +2066,7 @@ func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 		d := newGCTestDaemon(t, http.NewServeMux())
 		sourceRepo := createGCGitRepo(t)
 		barePath := filepath.Join(t.TempDir(), "cache.git")
-		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+		cloneGCBareRepo(t, sourceRepo, barePath)
 
 		activeTaskDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1", "active-task")
 		activeWT := filepath.Join(activeTaskDir, "workdir", "repo")
@@ -2095,7 +2095,7 @@ func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 		d := newGCTestDaemon(t, http.NewServeMux())
 		sourceRepo := createGCGitRepo(t)
 		barePath := filepath.Join(t.TempDir(), "idle-cache.git")
-		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+		cloneGCBareRepo(t, sourceRepo, barePath)
 
 		const staleBranch = "agent/stale/87654321"
 		runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
@@ -2144,7 +2144,7 @@ func TestPruneWorktree_IgnoresLiteralAgentBranch(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 	runGitForGC(t, "", "-C", barePath, "branch", "agent", "HEAD")
 
 	d.pruneWorktree(barePath)
@@ -2166,7 +2166,7 @@ func TestPruneWorktree_SkipsMaintenanceWhenNothingDeleted(t *testing.T) {
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
 
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	// Park an active agent worktree so the scan has something to filter, and
 	// to make sure pruneWorktree exercises the full code path.
@@ -2197,7 +2197,7 @@ func TestPruneWorktree_RetriesPendingMaintenanceWithoutAnotherBranchDeletion(t *
 	d := newGCTestDaemon(t, http.NewServeMux())
 	sourceRepo := createGCGitRepo(t)
 	barePath := filepath.Join(t.TempDir(), "cache.git")
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	cloneGCBareRepo(t, sourceRepo, barePath)
 
 	sentinelPath := writeOldLooseBlob(t, barePath, "pending-maintenance", 60*24*time.Hour)
 	markerPath := filepath.Join(barePath, repoMaintenanceMarker)
@@ -2394,7 +2394,14 @@ func TestPruneWorktreePreemptionCleansGitArtifactsBeforeTaskStarts(t *testing.T)
 	binDir := t.TempDir()
 	fakeGit := filepath.Join(binDir, "git")
 	script := `#!/bin/sh
-if [ "$3" = "gc" ]; then
+is_gc=0
+for arg in "$@"; do
+  if [ "$arg" = "gc" ]; then
+    is_gc=1
+    break
+  fi
+done
+if [ "$is_gc" = "1" ]; then
   : > "$2/refs/remotes/origin/main.lock"
   : > "$2/objects/pack/tmp_pack_new"
   trap 'exit 143' TERM INT
@@ -2447,6 +2454,161 @@ exec "$MULTICA_TEST_REAL_GIT" "$@"
 	}
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("fetch did not recover after preempted maintenance cleanup: %v", err)
+	}
+}
+
+func TestPruneWorktree_PartialCloneWithLocalCommitCompletesWithoutTempPackLeak(t *testing.T) {
+	t.Parallel()
+
+	// Build a filterable source repository with two commits so older blobs
+	// remain unfetched on the promisor remote after a linked checkout.
+	srcDir := t.TempDir()
+	runGitForGC(t, srcDir, "init", "-b", "main")
+	runGitForGC(t, srcDir, "config", "uploadpack.allowFilter", "true")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "b.txt"), []byte("initial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt", "b.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "update a")
+
+	slashSrc := filepath.ToSlash(srcDir)
+	if !strings.HasPrefix(slashSrc, "/") {
+		slashSrc = "/" + slashSrc
+	}
+	remoteURL := "file://" + slashSrc
+
+	// Seed a bare --filter=blob:none cache directly without repack.writeBitmaps
+	// in its config, matching pre-existing partial-clone caches already on disk.
+	barePath := filepath.Join(t.TempDir(), "partial-cache.git")
+	runGitForGC(t, "", "clone", "--bare", "--filter=blob:none", remoteURL, barePath)
+	runGitForGC(t, barePath, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	runGitForGC(t, barePath, "fetch", "--prune", "origin")
+
+	// Create a linked worktree and write a local commit so the bare cache holds
+	// non-promisor objects whose parent lives in the promisor pack. Then remove
+	// the worktree so the repo is idle while keeping the local branch reachable.
+	wtPath := filepath.Join(t.TempDir(), "wt")
+	runGitForGC(t, barePath, "worktree", "add", "-b", "local-work", wtPath, "refs/remotes/origin/main")
+	if err := os.WriteFile(filepath.Join(wtPath, "local.txt"), []byte("local change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, wtPath, "add", "local.txt")
+	runGitForGC(t, wtPath, "-c", "commit.gpgsign=false", "commit", "-m", "local commit")
+	runGitForGC(t, barePath, "worktree", "remove", wtPath)
+
+	// Create a stale agent branch so pruneWorktree deletes it and runs heavy GC.
+	runGitForGC(t, barePath, "branch", "agent/stale/87654321", "refs/remotes/origin/main")
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	d.pruneWorktree(barePath)
+
+	if gitRefExists(t, barePath, "refs/heads/agent/stale/87654321") {
+		t.Fatal("expected stale agent branch to be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); !os.IsNotExist(err) {
+		t.Fatalf("expected heavy maintenance on partial clone bare cache to complete and clear marker, stat err = %v", err)
+	}
+
+	packDir := filepath.Join(barePath, "objects", "pack")
+	entries, err := os.ReadDir(packDir)
+	if err != nil {
+		t.Fatalf("read pack dir: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".tmp-") || strings.HasPrefix(name, "tmp_") {
+			t.Errorf("temporary pack artifact leaked in %s: %s", packDir, name)
+		}
+	}
+
+	countOut := runGitForGC(t, barePath, "count-objects", "-v")
+	if !strings.Contains(countOut, "garbage: 0") {
+		t.Fatalf("expected zero garbage objects after partial-clone maintenance, got:\n%s", countOut)
+	}
+	if !gitRefExists(t, barePath, "refs/heads/local-work") {
+		t.Fatal("expected non-agent local branch to be preserved")
+	}
+}
+
+func TestPruneWorktree_OrdinaryFailurePreservesConcurrentGitArtifacts(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skipf("requires a POSIX shell: %v", err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skipf("git not found: %v", err)
+	}
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	sourceRepo := createGCGitRepo(t)
+	cache := repocache.New(filepath.Join(d.cfg.WorkspacesRoot, ".repos"), slog.Default())
+	if err := cache.Sync("ws1", []repocache.RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("cache sync failed: %v", err)
+	}
+	d.repoCache = cache
+	barePath := cache.Lookup("ws1", sourceRepo)
+	runGitForGC(t, barePath, "branch", "agent/stale/87654321", "HEAD")
+
+	packDir := filepath.Join(barePath, "objects", "pack")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		gcPIDContent   = "424242 concurrent-gc-test.invalid"
+		tmpPackContent = "in-progress-pack"
+	)
+
+	binDir := t.TempDir()
+	fakeGit := filepath.Join(binDir, "git")
+	script := `#!/bin/sh
+is_gc=0
+for arg in "$@"; do
+  if [ "$arg" = "gc" ]; then
+    is_gc=1
+    break
+  fi
+done
+if [ "$is_gc" = "1" ]; then
+  # Simulate another Git process acquiring gc.pid and starting a repack after
+  # pruneWorktreeLocked took its before-snapshot, then let real git gc fail
+  # with exit 128 ("gc is already running").
+  printf '%s' "$MULTICA_TEST_GC_PID_CONTENT" > "$2/gc.pid"
+  printf '%s' "$MULTICA_TEST_TMP_PACK_CONTENT" > "$2/objects/pack/tmp_pack_concurrent"
+fi
+exec "$MULTICA_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MULTICA_TEST_REAL_GIT", realGit)
+	t.Setenv("MULTICA_TEST_GC_PID_CONTENT", gcPIDContent)
+	t.Setenv("MULTICA_TEST_TMP_PACK_CONTENT", tmpPackContent)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	d.pruneWorktree(barePath)
+
+	// Ordinary maintenance failures keep the pending marker for retry and must
+	// not delete artifacts that appeared after the snapshot, because they may
+	// belong to a concurrent Git process outside the daemon's maintenance gate.
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
+		t.Fatalf("expected pending marker to remain after failed maintenance: %v", err)
+	}
+	gcPIDPath := filepath.Join(barePath, "gc.pid")
+	if got, err := os.ReadFile(gcPIDPath); err != nil || string(got) != gcPIDContent {
+		t.Errorf("concurrent gc.pid must survive ordinary git gc failure: got=%q err=%v", got, err)
+	}
+	tmpPackPath := filepath.Join(packDir, "tmp_pack_concurrent")
+	if got, err := os.ReadFile(tmpPackPath); err != nil || string(got) != tmpPackContent {
+		t.Errorf("concurrent temp pack must survive ordinary git gc failure: got=%q err=%v", got, err)
 	}
 }
 
@@ -2755,6 +2917,12 @@ func TestShouldCleanTaskDir_EmptyParentIDFallsBackToOrphanMTime(t *testing.T) {
 			}
 		})
 	}
+}
+
+func cloneGCBareRepo(t *testing.T, sourceRepo, barePath string) {
+	t.Helper()
+	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	runGitForGC(t, barePath, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
 }
 
 func createGCGitRepo(t *testing.T) string {
@@ -3068,21 +3236,21 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 	active := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "active", meta)
 	defer d.markActiveEnvRoot(active)()
 
-	cache := []string{".cache/pnpm-store/data", ".cache/staging/go-build/data",
+	cache := []string{".cache/pnpm-store/data", ".cache/go-build/data",
 		"rc660-pnpm-store/data", "rc1228-pnpm/data", ".rc401-gradle/data", ".rc480-bun-cache/data",
 		"rc881-inbox-modcache/data", "rc1270-pnpm-share-store/data", ".rc-1175-pnpm-store/data"}
 	for _, path := range cache {
 		writeFile(t, filepath.Join(finished, "workdir", filepath.FromSlash(path)), 8)
 		writeFile(t, filepath.Join(active, "workdir", filepath.FromSlash(path)), 8)
 	}
-	keep := []string{".cache/staging/upstream/uncommitted", ".cache/staging/upstream/node_modules/data",
+	keep := []string{".cache/deliverables/result", ".cache/staging/go-build/data", ".cache/loose-result", ".cache/upstream/uncommitted", ".cache/upstream/node_modules/data",
 		".cache/build/data", "build/.cache/data", "re-multica/my-pnpm-store/tracked",
 		"re-multica/rc660-pnpm-store/untracked", "re-multica/.next/tracked", "release-notes/data", "docs-gradle/data"}
 	workdir := filepath.Join(finished, "workdir")
 	for _, path := range keep {
 		writeFile(t, filepath.Join(workdir, filepath.FromSlash(path)), 8)
 	}
-	runGitForGC(t, filepath.Join(workdir, ".cache", "staging", "upstream"), "init")
+	runGitForGC(t, filepath.Join(workdir, ".cache", "upstream"), "init")
 	runGitForGC(t, filepath.Join(workdir, "re-multica"), "init")
 	runGitForGC(t, filepath.Join(workdir, "re-multica"), "add", "my-pnpm-store/tracked", ".next/tracked")
 	managedWorkdir := filepath.Join(createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "root-repo", meta), "workdir")
@@ -3108,7 +3276,7 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 		}
 	}
 	if cycle.FreeBytes != 42 || cycle.Retained["active"] < 72 ||
-		cycle.Retained["nested_checkout"] <= 0 || cycle.Retained["tracked"] != 8 {
+		cycle.Retained["nested_checkout"] <= 0 || cycle.Retained["tracked"] != 8 || cycle.Retained["unrecognized_cache_child"] != 24 {
 		t.Errorf("unexpected cycle totals: %+v", cycle)
 	}
 
@@ -3129,7 +3297,7 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 
 func TestCleanTaskArtifacts_PreservesGitDependencies(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"linked worktree", "shared clone", "relative alternate"} {
+	for _, kind := range []string{"linked worktree", "shared clone", "relative alternate", "external alternate"} {
 		t.Run(kind, func(t *testing.T) {
 			d := newGCTestDaemon(t, nil)
 			task := t.TempDir()
@@ -3146,12 +3314,29 @@ func TestCleanTaskArtifacts_PreservesGitDependencies(t *testing.T) {
 				runGitForGC(t, "", "clone", "--shared", mirror, worktree)
 			}
 			if kind == "relative alternate" {
-				storage = filepath.Join(cache, "object-store")
+				storage = filepath.Join(cache, "go-build")
 				if err := os.Rename(filepath.Join(mirror, "objects"), storage); err != nil {
 					t.Fatal(err)
 				}
 				alternates := filepath.Join(worktree, ".git", "objects", "info", "alternates")
-				if err := os.WriteFile(alternates, []byte("../../../object-store\n"), 0o644); err != nil {
+				if err := os.WriteFile(alternates, []byte("../../../go-build\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "external alternate" {
+				// The consumer is outside the tree swept by artifact cleanup.
+				storage = filepath.Join(cache, "object-store")
+				worktree = filepath.Join(t.TempDir(), "consumer")
+				runGitForGC(t, "", "clone", "--no-hardlinks", source, worktree)
+				objects := filepath.Join(worktree, ".git", "objects")
+				if err := os.Rename(objects, storage); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(objects, "info"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				alternates := filepath.Join(worktree, ".git", "objects", "info", "alternates")
+				if err := os.WriteFile(alternates, []byte(filepath.ToSlash(storage)+"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

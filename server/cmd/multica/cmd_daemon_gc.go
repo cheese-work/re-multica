@@ -174,6 +174,9 @@ func runStandaloneDaemonGC(cmd *cobra.Command, profile, rootOverride string, opt
 	} else {
 		d.SetClientToken("")
 	}
+	if err := d.LoadLocalEnvironmentsReadOnly(); err != nil {
+		return daemon.ManualGCReport{}, fmt.Errorf("load active local environments: %w", err)
+	}
 
 	return d.RunManualGC(cmd.Context(), opts), nil
 }

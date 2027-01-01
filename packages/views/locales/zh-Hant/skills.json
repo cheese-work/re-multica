@@ -134,7 +134,6 @@
     "toast_delete_failed": "刪除 skill 失敗",
     "refresh": {
       "source_github": "GitHub",
-      "source_skills_sh": "Skills.sh",
       "source_clawhub": "ClawHub",
       "toast_success": "已從 {{source}} 更新 skill",
       "toast_failed": "更新 skill 失敗",
@@ -331,7 +330,6 @@
       "import": "匯入",
       "importing": "匯入中...",
       "importing_clawhub": "正在從 ClawHub 匯入...",
-      "importing_skills_sh": "正在從 Skills.sh 匯入...",
       "importing_github": "正在從 GitHub 匯入...",
       "name_conflict_hint": "匯入的 skill 名稱已存在——請先刪除已有的再重試。",
       "fallback_error": "匯入失敗",

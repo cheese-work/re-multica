@@ -21,6 +21,7 @@ import (
 const workspaceSettingsOperation = "workspace.settings.patch.v1"
 
 type workspaceConfigPatch struct {
+	Limits  json.RawMessage            `json:"provider_limits,omitempty"`
 	Context *string                    `json:"context,omitempty"`
 	Steps   json.RawMessage            `json:"run_preset_steps,omitempty"`
 	Presets map[string]json.RawMessage `json:"run_presets,omitempty"`
@@ -51,9 +52,9 @@ func decodeWorkspaceConfigProposal(r *http.Request) (workspaceConfigPatch, strin
 		return patch, "", "", errors.New("context must be a string")
 	}
 	if len(input.Settings) != 0 {
-		settings, err := decodeConfigProposalObject(strings.NewReader(string(input.Settings)), "run_presets", "run_preset_steps")
+		settings, err := decodeConfigProposalObject(strings.NewReader(string(input.Settings)), "run_presets", "run_preset_steps", "provider_limits")
 		if err != nil || json.Unmarshal(settings, &patch) != nil {
-			return patch, "", "", errors.New("settings accepts run_presets and run_preset_steps")
+			return patch, "", "", errors.New("settings accepts run_presets, run_preset_steps and provider_limits")
 		}
 	}
 	if len(patch.Steps) != 0 && string(patch.Steps) != "true" && string(patch.Steps) != "false" {
@@ -84,10 +85,17 @@ func (h *Handler) prepareWorkspaceConfigPatch(ctx context.Context, q *db.Queries
 		change.Before.Context = &ws.Context.String
 		params.Context = pgtype.Text{String: *patch.Context, Valid: true}
 	}
-	if len(patch.Steps) != 0 || len(patch.Presets) != 0 {
+	if len(patch.Limits) != 0 || len(patch.Steps) != 0 || len(patch.Presets) != 0 {
 		var settings map[string]json.RawMessage
 		if err := json.Unmarshal(ws.Settings, &settings); err != nil || settings == nil {
 			return change, params, errors.New("current workspace settings are not an object")
+		}
+		if len(patch.Limits) != 0 {
+			if err := validateProviderLimits(patch.Limits); err != nil {
+				return change, params, err
+			}
+			change.Before.Limits = settings["provider_limits"]
+			settings["provider_limits"] = patch.Limits
 		}
 		if len(patch.Steps) != 0 {
 			previous := settings["run_preset_steps"]

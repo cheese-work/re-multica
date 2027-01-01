@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
@@ -21,6 +22,7 @@ export function RuntimeOrderRow({
   disabled,
   runtime,
   daemonLabel,
+  warnings,
   onMoveUp,
   onMoveDown,
   onEdit,
@@ -37,6 +39,7 @@ export function RuntimeOrderRow({
   disabled: boolean;
   runtime?: AgentRuntime;
   daemonLabel?: string;
+  warnings?: ReactNode;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   onEdit: () => void;
@@ -75,10 +78,11 @@ export function RuntimeOrderRow({
       </button>
       <span className="w-4 shrink-0 text-caption text-muted-foreground tabular-nums">{position}</span>
       <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-4.5rem)]">
-        <p className="truncate text-body">{daemonLabel ?? title}</p>
+        <p className="truncate text-body">{title}</p>
         <p className="text-caption text-muted-foreground">
-          {[daemonLabel ? title : detail, entry.model, lockedReason].filter(Boolean).join(" · ")}
+          {[detail, entry.model, lockedReason].filter(Boolean).join(" · ")}
         </p>
+        {warnings && <div className="text-caption">{warnings}</div>}
         {runtime && <SandboxReadings scope="machine" compact explainUnknown entries={[{ runtime }]} />}
       </div>
       {current && <Badge variant="secondary">{t(($) => $.runtime_order.in_use)}</Badge>}

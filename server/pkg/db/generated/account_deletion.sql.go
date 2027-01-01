@@ -366,6 +366,7 @@ search_access AS (
 plugin_storage_rows AS (
     DELETE FROM plugin_storage AS ps WHERE ps.scope_type = 'user' AND ps.scope_id = $1
 ),
+stuck_work AS (DELETE FROM stuck_work_digest WHERE recipient_id = $1),
 inbox AS (
     DELETE FROM inbox_item WHERE (recipient_type = 'member' OR recipient_type = 'account_security') AND recipient_id = $1
 ),
@@ -386,6 +387,9 @@ push_devices AS (
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+user_acq AS (
+    DELETE FROM user_acquisition WHERE user_id = $1
 ),
 private_doc_ids AS (
     SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
@@ -604,7 +608,7 @@ func (q *Queries) ListCloudAgentConnectionWorkspacesByOwner(ctx context.Context,
 }
 
 const listOwnerSuccessorCandidates = `-- name: ListOwnerSuccessorCandidates :many
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by, custom_role_id FROM member
 WHERE workspace_id = $1
   AND user_id <> $2
   AND role IN ('admin', 'member')
@@ -635,6 +639,10 @@ func (q *Queries) ListOwnerSuccessorCandidates(ctx context.Context, arg ListOwne
 			&i.Role,
 			&i.CreatedAt,
 			&i.PinnedAt,
+			&i.JoinSource,
+			&i.JoinSourceID,
+			&i.InvitedBy,
+			&i.CustomRoleID,
 		); err != nil {
 			return nil, err
 		}

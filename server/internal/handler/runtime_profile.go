@@ -225,6 +225,10 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireSecondFactorForProfile(w, r, wsUUID, pgtype.UUID{}, machines[0]) {
+		return
+	}
+
 	profile, err := h.Queries.CreateRuntimeProfile(r.Context(), db.CreateRuntimeProfileParams{
 		WorkspaceID:    wsUUID,
 		DaemonID:       machines[0],
@@ -342,6 +346,10 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if (req.CommandName != nil || req.FixedArgs != nil || req.DaemonID != nil || req.Enabled != nil) &&
+		!requireSharedAgentExecutionWriter(w, member) {
+		return
+	}
 	if req.RuntimeType != nil || req.ProtocolFamily != nil {
 		writeError(w, http.StatusBadRequest, "runtime_type and protocol_family are immutable; create a new profile")
 		return
@@ -379,9 +387,6 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		params.Enabled = pgtype.Bool{Bool: *req.Enabled, Valid: true}
 	}
 
-	var profile db.RuntimeProfile
-	var err error
-	var binding profileMachineBindingResult
 	if req.DaemonID != nil {
 		machine := strings.TrimSpace(*req.DaemonID)
 		if machine == "" {
@@ -389,7 +394,32 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.DaemonID = strToText(machine)
+	}
+	if h.runVerificationEnabled(r) {
+		current, err := h.Queries.GetRuntimeProfileForWorkspace(r.Context(), db.GetRuntimeProfileForWorkspaceParams{
+			ID: profileUUID, WorkspaceID: wsUUID,
+		})
+		if err != nil && !isNotFound(err) {
+			h.runVerificationReadFailed(w, r, err)
+			return
+		}
+		changesRuns := (params.CommandName.Valid && params.CommandName.String != current.CommandName) ||
+			(params.FixedArgs != nil && !sameJSON(params.FixedArgs, current.FixedArgs)) ||
+			(params.Enabled.Valid && params.Enabled.Bool != current.Enabled) ||
+			(params.DaemonID.Valid && params.DaemonID != current.DaemonID)
+		if err == nil && changesRuns && !h.requireSecondFactorForProfile(w, r, wsUUID, profileUUID, params.DaemonID) {
+			return
+		}
+	}
+
+	var profile db.RuntimeProfile
+	var err error
+	var binding profileMachineBindingResult
+	if req.DaemonID != nil {
 		binding, err = h.bindRuntimeProfileMachine(r.Context(), params)
+		if writeRuntimeTeardownBusy(w, err) {
+			return
+		}
 		profile = binding.profile
 	} else {
 		profile, err = h.Queries.UpdateRuntimeProfile(r.Context(), params)
@@ -544,11 +574,11 @@ func profileDeleteBlockedByAgents(profileName string, agents []db.ListActiveAgen
 // runtime rows. Refuses (409) while active user agents are still bound to the
 // profile's runtimes. Hidden Agent Builder carriers do not block: the teardown
 // deletes them with their sessions, as the single-runtime delete already does
-// (GH #9762). Admin-gated by the router.
+// (GH #9762). Only workspace owners may delete shared profiles.
 func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	wsID := strings.TrimSpace(chi.URLParam(r, "id"))
 	member, ok := h.requireWorkspaceMember(w, r, wsID, "workspace not found")
-	if !ok {
+	if !ok || !requireSharedAgentExecutionWriter(w, member) {
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, wsID, "workspace id")
@@ -557,6 +587,10 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	profileUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "profileId"), "profile id")
 	if !ok {
+		return
+	}
+
+	if !h.requireSecondFactorForProfile(w, r, wsUUID, profileUUID, pgtype.Text{}) {
 		return
 	}
 
@@ -592,9 +626,9 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Lock runtime rows in deterministic ID order. Agent binds lock the runtime
-	// first and task writes take KEY SHARE on it, so no dependency can appear
-	// after the active-agent check.
+	// Lock runtime rows in deterministic ID order, then fence them before
+	// inspecting the active agents. Agent binds lock the runtime first and task
+	// writes take KEY SHARE on it, so no dependency can appear after that check.
 	runtimeIDs, err := qtx.ListAgentRuntimeIDsByProfile(r.Context(), db.ListAgentRuntimeIDsByProfileParams{
 		ProfileID:   profileUUID,
 		WorkspaceID: wsUUID,
@@ -607,11 +641,12 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "runtime profile not found")
 		return
 	}
-	for _, runtimeID := range runtimeIDs {
-		if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), runtimeID); err != nil {
+	targets, err := service.LockRuntimeTeardowns(r.Context(), qtx, runtimeIDs)
+	if err != nil {
+		if !writeRuntimeTeardownBusy(w, err) {
 			writeError(w, http.StatusInternalServerError, "failed to lock profile dependencies")
-			return
 		}
+		return
 	}
 
 	// Bounded read: the guard only needs "is there at least one", and the
@@ -639,8 +674,9 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	// in flight, and hard-delete only the system agents, so removing the runtime
 	// rows below cannot destroy an agent, a conversation or a task record.
 	var teardowns []service.RuntimeTeardownResult
-	for _, rid := range runtimeIDs {
-		teardown, err := service.TeardownRuntime(r.Context(), qtx, rid, service.RuntimeTeardownOptions{
+	for _, target := range targets {
+		rid := target.Runtime.ID
+		teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{
 			CancelNonTerminalTasks:   true,
 			DeferAutopilotSettlement: true,
 		})

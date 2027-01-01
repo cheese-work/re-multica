@@ -24,7 +24,7 @@ func (s *TaskService) CheckRuntimeCache(ctx context.Context, at time.Time) (int,
 	for _, alarm := range alarms {
 		slog.Warn("runtime prompt cache low", "runtime_id", util.UUIDToString(alarm.ID), "provider", alarm.Provider)
 		for _, streak := range alarm.Streaks {
-			noticeErr := s.noticeRuntimeManagers(ctx, alarm.WorkspaceID, "agent_cache_alarm", "cache_alarm_streak",
+			noticeErr := s.noticeRuntimeManagers(ctx, alarm.WorkspaceID, pgtype.UUID{}, "agent_cache_alarm", "cache_alarm_streak",
 				"cache-streak:"+util.UUIDToString(streak), alarm.Name+" is missing the prompt cache",
 				"Three large "+alarm.Provider+" runs in a row read less than 70% of input from cache. Check this runtime's provider route.")
 			err = errors.Join(err, noticeErr)

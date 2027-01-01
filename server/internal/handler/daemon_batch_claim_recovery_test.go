@@ -27,13 +27,15 @@ type expireClaimBuildDB struct {
 	expired bool
 }
 
-func (d *expireClaimBuildDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
-	if !d.expired && strings.Contains(query, "-- name: GetWorkspace :one") {
+func (d *expireClaimBuildDB) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	// Expire while loading the advisory status catalog, after the claim's
+	// source gates. Those gates own their retry delay when a source read fails.
+	if !d.expired && strings.Contains(query, "-- name: ListIssueStatusEntries :many") {
 		d.expired = true
 		<-ctx.Done()
-		return errRow{err: ctx.Err()}
+		return nil, ctx.Err()
 	}
-	return d.DBTX.QueryRow(ctx, query, args...)
+	return d.DBTX.Query(ctx, query, args...)
 }
 
 // instantRecoveryDB is a database that answers claim recovery at once.

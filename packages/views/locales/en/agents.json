@@ -169,6 +169,8 @@
     "prop_thinking": "Thinking",
     "prop_speed": "Speed",
     "prop_concurrency": "Concurrency",
+    "minimal_brief_label": "Minimal runtime brief",
+    "minimal_brief_desc": "For runs on issues, shorten the runtime brief to one line about the Multica CLI, the agent's instructions and the repository list. Multica's workflow guidance is left out.",
     "prop_owner": "Owner",
     "prop_created": "Created",
     "avatar_label": "Avatar",
@@ -852,6 +854,8 @@
     "trigger_members_count_one": "{{count}} person",
     "trigger_members_count_other": "{{count}} people",
     "run_logs_title": "Run logs",
+    "read_restricted_tool_details_label": "May read restricted tool details",
+    "read_restricted_tool_details_desc": "Lets this agent read hidden tool inputs and outputs in other runs when a person started its run and everyone behind that run already has access.",
     "restrict_tool_details_label": "Restrict tool details",
     "restrict_tool_details_desc": "Only the agent's owner and workspace admins can see tool inputs and outputs in its runs. Everyone else sees which tools ran and how long they took."
   },
@@ -951,6 +955,7 @@
     "kind_tool": "Tool",
     "kind_thinking": "Thinking",
     "kind_error": "Error",
+    "kind_notice": "Notice",
     "kind_steer": "Added message",
     "group_calls_one": "{{count}} call",
     "group_calls_other": "{{count}} calls",
@@ -1030,8 +1035,15 @@
     "details_source": "Source"
   },
   "task_failure": {
+    "memory_limit_gb": "Out of memory (limit {{limit, number}} GB)",
+    "memory_limit_mb": "Out of memory (limit {{limit, number}} MB)",
+    "memory_retried": "One lower-memory retry was queued.",
+    "memory_retry_stopped": "Automatic retry stopped.",
     "cancelled_by_system": "Cancelled by the system",
     "cancelled_by_actor": "Cancelled by {{name}}",
+    "stopped_by_script": "Stopped by a script using {{name}}'s token · {{reason}}",
+    "stopped_with_account": "Stopped with {{name}}'s account",
+    "no_stop_reason": "no reason given",
     "reasons": {
       "queued_expired": "Expired in queue",
       "runtime_offline": "Daemon offline",
@@ -1039,6 +1051,8 @@
       "runtime_recovery": "Daemon restarted",
       "runtime_access_revoked": "Runtime access revoked",
       "project_access_revoked": "Project access lost",
+      "verification_expired": "Not verified in time",
+      "verification_unattributed": "No one could verify this run",
       "timeout": "Run timed out",
       "cleanup_unconfirmed": "Couldn't confirm the agent process stopped",
       "cleanup_blocked": "Previous run may be active; rerun manually",
@@ -1058,6 +1072,7 @@
       "agent_error_provider_network": "Network error reaching provider",
       "agent_error_provider_content_filter": "Blocked by provider content filter",
       "agent_error_process_failure": "Agent process crashed",
+      "resource_exhausted_memory": "Out of memory",
       "agent_error_empty_or_unparseable_output": "Agent returned no usable output",
       "agent_error_agent_timeout": "Agent timed out",
       "agent_error_context_overflow": "Context window exceeded",
@@ -1079,6 +1094,24 @@
       "manual": "Cancelled by user",
       "user_cancelled": "Cancelled by user"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "Verify and start",
+    "start_one": "Start {{count}} run",
+    "start_other": "Start {{count}} runs",
+    "expiry": "A run that is not started within 24 hours is cancelled.",
+    "chat": "Chat",
+    "doc": "Doc",
+    "autopilot": "Autopilot",
+    "untitled": "Run",
+    "start_failed": "Couldn't start the runs",
+    "empty": "No runs are waiting anymore.",
+    "load_failed": "Couldn't load the runs.",
+    "retry": "Retry",
+    "close": "Close",
+    "waiting": "Waiting for two-step verification",
+    "waiting_for": "Waiting for {{name}} to verify",
+    "verify": "Verify"
   },
   "last_active": {
     "today": "Today",
@@ -1237,6 +1270,9 @@
     "unrecorded_other": "{{count}} with no recorded use"
   },
   "run_timeline": {
+    "checkout_unverified": "Run stayed on this machine because the previous work could not be verified as pushed.",
+    "spill_disk": "{{from}} was low on disk space. Run moved to {{to}}.",
+    "spill_memory": "{{from}} was low on memory. Run moved to {{to}}.",
     "capacity_spill": "{{from}} was full. Run moved to {{to}}.",
     "link": "View timeline",
     "open_issue": "Open {{issue}}",
@@ -1314,6 +1350,8 @@
     "ready": "Ready",
     "blocked": {
       "cache_held": "Prompt cache held",
+      "provider_saver": "Provider in saver mode",
+      "provider_stop": "Provider stopped",
       "provider_held": "Provider held",
       "offline": "Offline",
       "paused": "Paused",
@@ -1330,6 +1368,8 @@
     "last_move_logged": "Would have moved from {{from}} to {{to}}.",
     "reason": {
       "cache_held": "{{from}} lost its prompt cache.",
+      "provider_saver": "{{from}} · Provider in saver mode",
+      "provider_stop": "{{from}} · Provider stopped",
       "provider_held": "{{from}} was held by its daemon.",
       "offline": "{{from}} was offline.",
       "paused": "{{from}} was paused.",

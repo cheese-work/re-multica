@@ -17,7 +17,27 @@ type membershipDB struct {
 }
 
 func (s *membershipDB) QueryRow(context.Context, string, ...any) pgx.Row {
-	return stubOverlayRow{err: s.err, row: []any{pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, s.role, pgtype.Timestamptz{}, pgtype.Timestamptz{}}}
+	return membershipRow{role: s.role, err: s.err}
+}
+
+type membershipRow struct {
+	role string
+	err  error
+}
+
+func (r membershipRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	if len(dest) != 10 {
+		return errors.New("unexpected membership row shape")
+	}
+	role, ok := dest[3].(*string)
+	if !ok {
+		return errors.New("unexpected membership role column")
+	}
+	*role = r.role
+	return nil
 }
 
 func TestAppRequestCapabilityParity(t *testing.T) {

@@ -39,7 +39,8 @@ func waitRunScopeProcessesGone(t *testing.T, pids []int, within time.Duration) {
 	for {
 		alive = alive[:0]
 		for _, pid := range pids {
-			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			// An exited process can retain its PID until its parent reaps it.
+			if runs(t, pid) {
 				alive = append(alive, pid)
 			}
 		}

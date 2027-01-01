@@ -71,6 +71,8 @@ func RuntimeFallbackBlocked(e fallbackEntry) string {
 		return RuntimeMoveProviderHeld
 	case e.CacheHeld:
 		return RuntimeMoveCacheHeld
+	case e.LimitMode != "":
+		return "provider_" + e.LimitMode
 	}
 	return ""
 }
@@ -98,6 +100,7 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 	}
 	from = entries[current]
 	blocked := RuntimeFallbackBlocked(from)
+	saver := -1
 	for i, e := range entries {
 		if i == current {
 			if blocked == "" {
@@ -105,15 +108,30 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 			}
 			continue
 		}
-		if RuntimeFallbackBlocked(e) != "" {
+		if from.LimitMode != "" && (e.QuotaCapped || (e.Provider != "claude" && e.Provider != "codex")) {
 			continue
 		}
-		if blocked != "" {
+		if why := RuntimeFallbackBlocked(e); why != "" {
+			if why == "provider_saver" && !e.BrakeHeld && saver < 0 && (from.LimitMode != "stop" || e.Provider != from.Provider) {
+				saver = i
+			}
+			continue
+		}
+		// A saver can still serve priority work. Wait for a preferred entry
+		// that recovered later, but leave immediately on a new limit.
+		returning := blocked == "provider_saver" && i < current &&
+			e.HealthChangedAt.Time.After(from.HealthChangedAt.Time)
+		if blocked != "" && !returning {
 			return from, e, blocked, true
 		}
 		if e.Healthy && now.Sub(e.HealthChangedAt.Time) >= runtimeFallbackStable {
 			return from, e, RuntimeMoveRecovered, true
 		}
+	}
+	// A saver can serve priority work when the current runtime admits nothing.
+	// A saver already admitting priority work stays put while both are limited.
+	if saver >= 0 && blocked != "" && (blocked != "provider_saver" || from.BrakeHeld) {
+		return from, entries[saver], blocked, true
 	}
 	return from, to, "", false
 }
@@ -148,6 +166,9 @@ func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, moved
 		start = end
 	}
 	s.noticeExhaustedProviders(ctx, rows)
+	if err := s.noticeRuntimeStalls(ctx, now, pgtype.UUID{}); err != nil {
+		slog.Warn("runtime watchdog failed", "error", err)
+	}
 	return len(rows), moved, nil
 }
 
@@ -223,6 +244,9 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 	var updated db.Agent
 	var requeued []db.AgentTaskQueue
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		if err := qtx.LockProviderPolicy(ctx, move.ToRuntimeID); err != nil {
+			return err
+		}
 		change, err := PrepareRuntimeSwitch(ctx, qtx, move.WorkspaceID, move.AgentID, move.ToRuntimeID, func(rt db.AgentRuntime) error {
 			if rt.Status != "online" || rt.PausedAt.Valid || !fallbackAccessAllowed(to, rt) || (to.ApprovalID.Valid && rt.Provider != to.Provider) {
 				return errFallbackStale
@@ -239,6 +263,17 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 		if !change.Moved || change.Agent.RuntimeID != move.FromRuntimeID || change.Agent.OwnerID != to.AgentOwnerID {
 			return errFallbackStale
 		}
+		now := s.now()
+		live, err := qtx.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+			AgentID: move.AgentID, WorkspaceID: move.WorkspaceID, Now: pgtype.Timestamptz{Time: now, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		_, planned, reason, ok := planRuntimeFallback(live, now)
+		if !ok || !planned.Enabled || !runtimeOrderUsable(live) || planned.RuntimeID != to.RuntimeID || reason != move.Reason {
+			return errFallbackStale
+		}
 		current, err := qtx.RuntimeFallbackDestinationCurrent(ctx, db.RuntimeFallbackDestinationCurrentParams{
 			AgentID: move.AgentID, RuntimeID: to.RuntimeID, UpdatedAt: to.UpdatedAt,
 		})
@@ -246,18 +281,8 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 			return errors.Join(errFallbackStale, err)
 		}
 		if enforce {
-			settings, err := qtx.ApprovedRuntimeOrderCurrent(ctx, db.ApprovedRuntimeOrderCurrentParams{AgentID: move.AgentID, ApprovalID: to.ApprovalID})
-			if err != nil {
-				return errors.Join(errFallbackStale, err)
-			}
-			authorizer, err := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: move.WorkspaceID, UserID: to.AuthorizedBy})
-			if err != nil || !capability.Can(authorizer.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
-				return errors.Join(errFallbackStale, err)
-			}
-			agentArgs, agentErr := s.fallbackArgs(move.WorkspaceID, settings.AgentArgs, settings.AgentArgsSealed)
-			entryArgs, entryErr := s.fallbackArgs(move.WorkspaceID, settings.EntryArgs, settings.EntryArgsSealed)
-			if agentErr != nil || entryErr != nil || !slices.Equal(agentArgs, entryArgs) {
-				return errFallbackStale
+			if err := s.checkApprovedFallbackEntry(ctx, qtx, to); err != nil {
+				return err
 			}
 		}
 		if held, err := runtimeFallbackHeld(ctx, qtx, move.AgentID); err != nil || held {
@@ -427,4 +452,44 @@ func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving
 		return to.RuntimeID, nil
 	}
 	return pgtype.UUID{}, nil
+}
+
+// ReviewRuntimeEntries validates the agent's approved order before it can be
+// used for a per-task review route.
+func (s *TaskService) ReviewRuntimeEntries(ctx context.Context, q *db.Queries, workspace, agent pgtype.UUID) ([]fallbackEntry, error) {
+	entries, err := q.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+		WorkspaceID: workspace, AgentID: agent, Now: pgtype.Timestamptz{Time: s.now(), Valid: true},
+	})
+	if err != nil || len(entries) == 0 || !entries[0].Enabled || !runtimeOrderUsable(entries) {
+		return nil, err
+	}
+	if held, err := runtimeFallbackHeld(ctx, q, agent); err != nil || held {
+		return nil, err
+	}
+	if os.Getenv("MULTICA_CONFIG_WRITE_MODE") == "enforce" {
+		if err := s.checkApprovedFallbackEntry(ctx, q, entries[0]); err != nil {
+			if errors.Is(err, errFallbackStale) || errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil
+			}
+			return nil, err
+		}
+	}
+	return entries, nil
+}
+
+func (s *TaskService) checkApprovedFallbackEntry(ctx context.Context, q *db.Queries, entry fallbackEntry) error {
+	settings, err := q.ApprovedRuntimeOrderCurrent(ctx, db.ApprovedRuntimeOrderCurrentParams{AgentID: entry.AgentID, ApprovalID: entry.ApprovalID})
+	if err != nil {
+		return errors.Join(errFallbackStale, err)
+	}
+	authorizer, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: entry.WorkspaceID, UserID: entry.AuthorizedBy})
+	if err != nil || !capability.Can(authorizer.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {
+		return errors.Join(errFallbackStale, err)
+	}
+	active, activeErr := s.fallbackArgs(entry.WorkspaceID, settings.AgentArgs, settings.AgentArgsSealed)
+	approved, approvedErr := s.fallbackArgs(entry.WorkspaceID, settings.EntryArgs, settings.EntryArgsSealed)
+	if activeErr != nil || approvedErr != nil || !slices.Equal(active, approved) {
+		return errFallbackStale
+	}
+	return nil
 }

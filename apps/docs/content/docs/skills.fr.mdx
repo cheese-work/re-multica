@@ -26,7 +26,7 @@ Sur la page **Skills** de l'espace de travail, choisissez « Nouveau skill ». Q
 |---|---|
 | **Créer manuellement** | Commencez à rédiger à partir d'un `SKILL.md` vierge. |
 | **Importer depuis cet appareil** | Choisissez un dossier contenant `SKILL.md`, ou une archive `.skill` / `.zip` présente sur cet ordinateur. |
-| **Importer depuis une URL** | Importez un skill publié depuis GitHub, ClawHub ou Skills.sh. |
+| **Importer depuis une URL** | Importez un skill publié depuis GitHub, ClawHub. |
 | **Copier depuis un runtime** | Analysez les skills d'un ordinateur connecté et copiez ceux que vous sélectionnez dans l'espace de travail. |
 
 La copie depuis un runtime prend un instantané des fichiers à ce moment-là. Les modifications ultérieures des fichiers locaux ne mettent pas automatiquement à jour la version de l'espace de travail ; réimportez le skill ou modifiez-le dans Multica.
@@ -43,18 +43,14 @@ Pour les imports depuis une URL, `HTTPS://` et `https://` sont équivalents. Les
 
 ## Mettre à jour un skill importé
 
-Un skill importé depuis GitHub, ClawHub ou Skills.sh conserve une référence à sa source. Pour récupérer la dernière version, utilisez **Mettre à jour** sur la page du skill (ou « Mettre à jour depuis la source » dans le menu de la ligne, dans la liste), ou le CLI :
-
-```bash
-multica skill refresh <skill-id>
-```
+Seul le propriétaire de l’espace de travail peut importer depuis une URL ou mettre à jour depuis la source dans l’application web.
 
 Le skill est retéléchargé depuis sa source et remplacé sur place :
 
 - **Conservé** : l'identité du skill, c'est-à-dire les rattachements aux agents, les étiquettes, le créateur et la date de création. Les agents conservent le skill sans avoir à le rajouter.
 - **Remplacé** : le nom (si la source l'a renommé), la description, `SKILL.md` et tous les fichiers annexes. Les modifications locales du skill sont écrasées.
 
-Le créateur du skill ainsi que les `owner` et `admin` de l'espace de travail peuvent mettre à jour depuis la source. Les skills créés manuellement, importés depuis un fichier d'archive ou copiés depuis un runtime n'ont pas de source hébergée et ne peuvent pas être mis à jour de cette façon : réimportez-les.
+Les skills créés manuellement, importés depuis un fichier d'archive ou copiés depuis un runtime n'ont pas de source hébergée et ne peuvent pas être mis à jour de cette façon : réimportez-les.
 
 Pour mettre à jour plusieurs skills à la fois, sélectionnez-les dans la liste des skills et choisissez **Mettre à jour** dans la barre d'outils de sélection. Chaque skill sélectionné disposant d'une source hébergée est retéléchargé depuis celle-ci ; les autres sont ignorés.
 
@@ -137,7 +133,7 @@ L'Accès décide qui peut trouver et ouvrir un skill, pas ce qu'un agent en dit.
 
 ## Droits de modification
 
-Tout membre de l'espace de travail peut créer ou importer un skill. Le créateur ainsi que les `owner` et `admin` de l'espace de travail peuvent le modifier ou le supprimer ; les autres membres qui le voient peuvent l'utiliser, mais pas écraser son contenu.
+Tout membre de l'espace de travail peut créer un skill ou importer une archive locale. Le créateur ainsi que les `owner` et `admin` de l'espace de travail peuvent le modifier ou le supprimer ; les autres membres qui le voient peuvent l'utiliser, mais pas écraser son contenu.
 
 La suppression est définitive et retire le skill de tous les agents en même temps.
 
