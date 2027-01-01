@@ -7,6 +7,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestStuckWorkReviewRegressions(t *testing.T) {
@@ -62,6 +63,69 @@ func TestStuckWorkReviewRegressions(t *testing.T) {
 			}
 			if (tc.want == "" && body != "") || (tc.want != "" && !strings.Contains(body, tc.want)) {
 				t.Fatalf("digest %q, want %q", body, tc.want)
+			}
+		})
+	}
+}
+
+func TestIncompleteIssueWaitEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, timeout                     string
+		answered, missingEvent, missingDeadline bool
+	}{
+		{name: "task terminal", kind: "task", timeout: "wake"},
+		{name: "silent expiry", kind: "condition", timeout: "end", missingDeadline: true},
+		{name: "step card", kind: "card"},
+		{name: "answered step card", kind: "card", answered: true, missingEvent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFallbackFixture(t, false)
+			id := f.fx.Issue(t, tc.name, testutil.Cols{
+				"status": "in_progress", "assignee_type": "agent", "assignee_id": f.agentID,
+			})
+			if tc.kind == "card" {
+				card := f.fx.Comment(t, id, "Decision", testutil.Cols{
+					"question": testutil.Raw(`'{"holds_step":"preview"}'::jsonb`),
+				})
+				f.exec("UPDATE issue SET due_date=CURRENT_DATE+1 WHERE id=$1", id)
+				f.exec(`INSERT INTO inbox_item(workspace_id, issue_id, type, recipient_type, recipient_id,
+					severity, title, body, actor_type, actor_id, details)
+					VALUES ($1,$2,'agent_question','member',$3,'action_required','Decision','Decision',
+					'agent',$4,jsonb_build_object('comment_id',$5::text))`,
+					f.fx.WorkspaceID, id, f.fx.UserID, f.agentID, card)
+				if tc.answered {
+					f.exec("UPDATE comment SET question_answered_at=now() WHERE id=$1", card)
+				}
+			} else {
+				var task, condition any
+				events := "{condition.met}"
+				if tc.kind == "task" {
+					task = f.fx.Task(t, f.agentID, testutil.Cols{
+						"issue_id": id, "runtime_id": f.runtimes[0], "status": "completed",
+					})
+					events = "{task.completed,task.failed,task.cancelled}"
+				} else {
+					condition = `{"type":"issue_field","field":"status","value":"done"}`
+				}
+				f.exec(`INSERT INTO issue_wakeup
+					(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types,
+					filter_task_id,condition,expires_at,on_timeout)
+					VALUES (gen_random_uuid(),$1,$2,$3,$4,'follow up','event','once',$5::text[],$6,$7,now()+interval '1 day',$8)`,
+					f.fx.WorkspaceID, id, f.agentID, f.fx.UserID, events, task, condition, tc.timeout)
+			}
+			rows, err := db.New(f.pool).ListIncompleteIssueWaits(t.Context(), db.ListIncompleteIssueWaitsParams{
+				WorkspaceID: util.MustParseUUID(f.fx.WorkspaceID), IssueID: util.MustParseUUID(id),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.missingEvent && !tc.missingDeadline {
+				if len(rows) != 0 {
+					t.Fatalf("complete wait reported as incomplete: %+v", rows)
+				}
+			} else if len(rows) != 1 || rows[0].MissingEndEvent.Bool != tc.missingEvent ||
+				rows[0].MissingDeadline.Bool != tc.missingDeadline || rows[0].MissingOwner.Bool {
+				t.Fatalf("unexpected missing fields: %+v", rows)
 			}
 		})
 	}

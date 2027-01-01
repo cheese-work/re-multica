@@ -73,9 +73,10 @@ func (h *Handler) logIncompleteIssueWait(ctx context.Context, issue db.Issue) {
 		return
 	}
 	for _, row := range rows {
-		if row.Revision == issue.Revision {
+		// Run admission can write a system comment and advance the revision.
+		if row.Status == issue.Status {
 			slog.InfoContext(ctx, "issue transition would leave incomplete wait",
-				"workspace_id", issue.WorkspaceID, "issue_id", issue.ID, "revision", issue.Revision,
+				"workspace_id", issue.WorkspaceID, "issue_id", issue.ID, "revision", row.Revision,
 				"status", issue.Status, "missing_end_event", row.MissingEndEvent.Bool,
 				"missing_owner", row.MissingOwner.Bool, "missing_deadline", row.MissingDeadline.Bool)
 		}
