@@ -1196,12 +1196,6 @@ func cancellationActor(status string, kind pgtype.Text, id pgtype.UUID, name pgt
 	if name.Valid {
 		actor.Name = name.String
 	}
-	var metadata struct {
-		CancellationSource service.RunActionSource `json:"cancellation_source"`
-	}
-	if json.Unmarshal(t.Context, &metadata) == nil {
-		actor.RunActionSource = metadata.CancellationSource
-	}
 	return actor
 }
 
