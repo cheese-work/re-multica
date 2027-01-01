@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -18,8 +19,8 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := testHandler.TaskService.RequeueUnstartedClaim(t.Context(), task, "review runtime"); err != nil {
-		t.Fatal(err)
+	if requeued, err := testHandler.delayClaimRetry(t.Context(), &task, time.Second, false, "review CI wait", map[string]any{}); err != nil || !requeued {
+		t.Fatalf("delay claim retry: requeued=%t err=%v", requeued, err)
 	}
 	noticeKey := uuidToString(id) + "/process cleanup"
 	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE workspace_id=$1 AND details->>'claim_requeue'=$2", testWorkspaceID, noticeKey)
@@ -45,7 +46,7 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 		if got, want := diagnostic.Counts["process cleanup"], min(attempt, 12); got != want {
 			t.Fatalf("requeue %d: stored count = %d, want %d", attempt, got, want)
 		}
-		if got := diagnostic.Counts["review runtime"]; got != 1 {
+		if got := diagnostic.Counts["review CI wait"]; got != 1 {
 			t.Fatalf("requeue %d: unrelated reason count = %d, want 1", attempt, got)
 		}
 		if _, err := testHandler.TaskService.RequeueTaskForProcessCleanup(t.Context(), task); err == nil {

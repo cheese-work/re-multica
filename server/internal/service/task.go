@@ -4973,7 +4973,25 @@ func (s *TaskService) RequeueUnstartedClaim(ctx context.Context, task db.AgentTa
 	if err != nil {
 		return nil, fmt.Errorf("requeue task for %s: %w", reason, err)
 	}
-	s.PublishRequeuedClaim(ctx, requeued)
+	s.PublishRequeuedClaim(ctx, requeued, reason)
+	slog.Info("task returned to the queue", "reason", reason,
+		"task_id", util.UUIDToString(requeued.ID),
+		"runtime_id", util.UUIDToString(requeued.RuntimeID),
+		"status", requeued.Status,
+	)
+	return &requeued, nil
+}
+
+// PublishRequeuedClaim updates runtime and client state after an exact claim
+// has been returned to the queue and its transaction has committed.
+func (s *TaskService) PublishRequeuedClaim(ctx context.Context, requeued db.AgentTaskQueue, reason string) {
+	s.forgetTaskReclaim(requeued)
+	s.ReconcileAgentStatus(ctx, requeued.AgentID)
+	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, requeued)
+	if requeued.Status == "queued" {
+		// Clear a cached empty verdict; a held task is skipped by the claim.
+		s.notifyTaskAvailable(requeued)
+	}
 	var diagnostic struct {
 		Counts map[string]int `json:"claim_requeue_counts"`
 	}
@@ -4986,24 +5004,6 @@ func (s *TaskService) RequeueUnstartedClaim(ctx context.Context, task db.AgentTa
 		if count >= 11 && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled" {
 			s.noticeRepeatedClaimRequeue(ctx, requeued, reason)
 		}
-	}
-	slog.Info("task returned to the queue", "reason", reason,
-		"task_id", util.UUIDToString(requeued.ID),
-		"runtime_id", util.UUIDToString(requeued.RuntimeID),
-		"status", requeued.Status,
-	)
-	return &requeued, nil
-}
-
-// PublishRequeuedClaim updates runtime and client state after an exact claim
-// has been returned to the queue and its transaction has committed.
-func (s *TaskService) PublishRequeuedClaim(ctx context.Context, requeued db.AgentTaskQueue) {
-	s.forgetTaskReclaim(requeued)
-	s.ReconcileAgentStatus(ctx, requeued.AgentID)
-	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, requeued)
-	if requeued.Status == "queued" {
-		// Clear a cached empty verdict; a held task is skipped by the claim.
-		s.notifyTaskAvailable(requeued)
 	}
 }
 

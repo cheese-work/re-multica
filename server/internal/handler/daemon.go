@@ -3358,7 +3358,7 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 		}
 	}
 	failure := claimSourceLoadFailure(task, err, source, sourceID)
-	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, nil)
+	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, "claim source load", nil)
 	if retryErr != nil {
 		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
 	}
@@ -3378,7 +3378,7 @@ func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID
 
 // Commit the release and its delay together. The cleanup query matches the
 // exact dispatch and handles parked claims whose pending slot was taken.
-func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, fields map[string]any) (bool, error) {
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
 	defer cancel()
 	tx, err := h.TxStarter.Begin(ctx)
@@ -3388,7 +3388,7 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	defer tx.Rollback(ctx)
 
 	requeued, err := h.Queries.WithTx(tx).RequeueTaskForProcessCleanup(ctx, db.RequeueTaskForProcessCleanupParams{
-		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt,
+		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt, RequeueReason: reason,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -3418,7 +3418,7 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
-	h.TaskService.PublishRequeuedClaim(ctx, requeued)
+	h.TaskService.PublishRequeuedClaim(ctx, requeued, reason)
 	return true, nil
 }
 

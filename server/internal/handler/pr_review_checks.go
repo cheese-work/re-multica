@@ -32,7 +32,7 @@ func fetchLiveReviewCI(ctx context.Context, refresh *ghsnapshot.Manager, install
 	}
 	client := refresh.Client()
 	snapshot, err := ghsnapshot.FetchPRSnapshot(ctx, client, installation, owner, name, number)
-	if err != nil || snapshot.HeadSHA != head || snapshot.BaseRef == "" || snapshot.Mergeable != "MERGEABLE" ||
+	if err != nil || snapshot.HeadSHA != head || snapshot.BaseRef == "" ||
 		snapshot.Lifecycle == nil || (snapshot.Lifecycle.State != "open" && snapshot.Lifecycle.State != "draft") {
 		return snapshot, false, false, err
 	}
@@ -41,7 +41,7 @@ func fetchLiveReviewCI(ctx context.Context, refresh *ghsnapshot.Manager, install
 	if err != nil {
 		return snapshot, false, false, err
 	}
-	return snapshot, greenCIForReview(snapshot.Contexts, required), failedRequiredReviewCI(snapshot.Contexts, required), nil
+	return snapshot, snapshot.Mergeable == "MERGEABLE" && greenCIForReview(snapshot.Contexts, required), failedRequiredReviewCI(snapshot.Contexts, required), nil
 }
 
 func requiredReviewChecks(ctx context.Context, client *ghsnapshot.Client, installationID int64, repo, branch string) ([]reviewCheck, error) {

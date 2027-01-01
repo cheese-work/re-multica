@@ -67,7 +67,7 @@ func TestDraftCIStallSource(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprint(w, `{"token":"ghs_test","permissions":{"pull_requests":"read","checks":"read","statuses":"read"}}`)
 		case strings.HasSuffix(r.URL.Path, "/pulls/723"):
-			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"mergeable":true,"state":"open","draft":true,"merged":false,"labels":[],"updated_at":%q}`, head, time.Now().UTC().Format(time.RFC3339))
+			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"mergeable":false,"state":"open","draft":true,"merged":false,"labels":[],"updated_at":%q}`, head, time.Now().UTC().Format(time.RFC3339))
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"id":1,"head_sha":%q,"name":"backend","status":"completed","conclusion":"cancelled"}]}`, head)
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main"):
