@@ -315,7 +315,7 @@ func (q *Queries) ListMergedIssueWaitCandidates(ctx context.Context, arg ListMer
 }
 
 const listOverdueIssueWaitCandidates = `-- name: ListOverdueIssueWaitCandidates :many
-SELECT i.id, i.assignee_id, i.due_date, (timer.last_task_id IS NOT NULL) AS second_miss
+SELECT i.id, i.assignee_id, i.due_date, (timer.last_task_id IS NOT NULL)::boolean AS second_miss
 FROM issue i
 JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
@@ -353,7 +353,7 @@ type ListOverdueIssueWaitCandidatesRow struct {
 	ID         pgtype.UUID `json:"id"`
 	AssigneeID pgtype.UUID `json:"assignee_id"`
 	DueDate    pgtype.Date `json:"due_date"`
-	SecondMiss interface{} `json:"second_miss"`
+	SecondMiss bool        `json:"second_miss"`
 }
 
 // Preview a first wake or an escalation after a completed native deadline follow-up.

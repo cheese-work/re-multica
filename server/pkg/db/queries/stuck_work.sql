@@ -150,7 +150,7 @@ ORDER BY id;
 
 -- name: ListOverdueIssueWaitCandidates :many
 -- Preview a first wake or an escalation after a completed native deadline follow-up.
-SELECT i.id, i.assignee_id, i.due_date, (timer.last_task_id IS NOT NULL) AS second_miss
+SELECT i.id, i.assignee_id, i.due_date, (timer.last_task_id IS NOT NULL)::boolean AS second_miss
 FROM issue i
 JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
