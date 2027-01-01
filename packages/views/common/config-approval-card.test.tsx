@@ -148,8 +148,8 @@ it.each([300, 10_000])("keeps Decline usable for a %i-word context rewrite", asy
     can_decline: true,
     waiting_for_review: true,
     changes: {
-      before: { context: `Shared header\n${previous}\nShared footer` },
-      after: { context: `Shared header\n${updated}\nShared footer` },
+      before: { context: `Shared header\n${previous}\nShared middle. Alert the lead.\nShared footer` },
+      after: { context: `Shared header\n${updated}\nShared middle. Alert the owner.\nShared footer` },
     },
   });
   decide.mockResolvedValueOnce({ status: "declined" });
@@ -157,7 +157,7 @@ it.each([300, 10_000])("keeps Decline usable for a %i-word context rewrite", asy
 
   expect(within(await screen.findByRole("region", { name: "Before" })).getByText(previous)).toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "After" })).getByText(updated)).toBeInTheDocument();
-  expect(screen.queryByText(/Shared header|Shared footer/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Shared header|Shared middle|Shared footer/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));
   expect(await screen.findByText("Declined")).toBeInTheDocument();
   expect(decide).toHaveBeenCalledExactlyOnceWith("workspace", "proposal", "decline");
@@ -201,18 +201,24 @@ it("shows the issue-source context and token while independent review is pending
     can_decline: true,
     waiting_for_review: true,
     changes: {
-      before: { context: "Use the shared handbook. Ask the lead. Keep notes. Use email." },
-      after: { context: "Use the shared handbook. Ask the owner. Keep notes. Use chat." },
+      before: { context: "Use the shared handbook. Ask the lead. Keep notes. Use email.\n- Archive the report. Keep it in the shared channel.\n- Leave the digest alone." },
+      after: { context: "Use the shared handbook. Ask the owner. Keep notes. Use chat.\n- Archive the report. Keep it in the private channel.\n- Leave the digest alone." },
       filing: { channel: "MCP OAuth", name: "Local agent" },
     },
   });
   decide.mockResolvedValueOnce({ status: "declined" });
   open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="issue" />);
   expect(await screen.findByText("Waiting for independent review")).toBeInTheDocument();
-  for (const text of ["lead", "owner", "email", "chat"]) {
-    expect(screen.getByText(text, { exact: true })).toBeInTheDocument();
-  }
-  expect(screen.queryByText(/shared handbook|Keep notes/)).not.toBeInTheDocument();
+  const before = screen.getByRole("heading", { name: "Before" }).closest("section")!;
+  const after = screen.getByRole("heading", { name: "After" }).closest("section")!;
+  expect(Array.from(before.querySelectorAll("p"), (sentence) => sentence.textContent)).toEqual([
+    "Ask the lead.", "Use email.", "- Archive the report. Keep it in the shared channel.",
+  ]);
+  expect(Array.from(after.querySelectorAll("p"), (sentence) => sentence.textContent)).toEqual([
+    "Ask the owner.", "Use chat.", "- Archive the report. Keep it in the private channel.",
+  ]);
+  expect(Array.from(before.querySelectorAll("del"), (word) => word.textContent)).toEqual(["lead", "email", "shared"]);
+  expect(Array.from(after.querySelectorAll("ins"), (word) => word.textContent)).toEqual(["owner", "chat", "private"]);
   expect(screen.getByText("Filed via MCP OAuth · Local agent")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));

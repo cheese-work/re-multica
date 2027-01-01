@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { diffWordsWithSpace } from "diff";
+import { diffArrays, diffWordsWithSpace, type Change } from "diff";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -62,29 +62,64 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
 const MAX_CONTEXT_DIFF_LENGTH = 24_000;
 const MAX_CONTEXT_DIFF_EDITS = 256;
 
-function previewContextChange(before: string, after: string | undefined) {
-  if (after === undefined || before === after) return { coarse: false, parts: [] };
+const contextSentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
-  if (before.length + after.length <= MAX_CONTEXT_DIFF_LENGTH) {
-    const parts = diffWordsWithSpace(before, after, { maxEditLength: MAX_CONTEXT_DIFF_EDITS });
-    if (parts) return { coarse: false, parts };
+function contextUnits(context: string) {
+  return context.split(/\r?\n/).flatMap((line) => {
+    if (line.length > MAX_CONTEXT_DIFF_LENGTH || /^\s*(?:[-+*•]|\d+[.)])\s/.test(line)) return [line.trimEnd()];
+    return Array.from(contextSentences.segment(line), ({ segment }) => segment.trim()).filter(Boolean);
+  });
+}
+
+type ContextPreview = { before: Change[][]; after: Change[][] };
+
+function previewContextChange(before: string, after: string | undefined): ContextPreview {
+  const preview: ContextPreview = { before: [], after: [] };
+  if (after === undefined || before === after) return preview;
+
+  const oldUnits = contextUnits(before);
+  const newUnits = contextUnits(after);
+  const units = diffArrays(oldUnits, newUnits, { maxEditLength: MAX_CONTEXT_DIFF_EDITS });
+  if (units) {
+    let wordBudget = MAX_CONTEXT_DIFF_LENGTH;
+    for (const [index, unit] of units.entries()) {
+      if (!unit.added && !unit.removed) continue;
+      if (unit.added && units[index - 1]?.removed) continue;
+
+      // Pair neighboring removal and insertion runs before comparing their words.
+      const following = units[index + 1];
+      const removed = unit.removed ? unit.value : [];
+      const added = unit.added ? unit.value : following?.added ? following.value : [];
+      for (let row = 0; row < Math.max(removed.length, added.length); row++) {
+        const previous = removed[row] ?? "";
+        const next = added[row] ?? "";
+        const length = previous.length + next.length;
+        const words = length <= wordBudget
+          ? diffWordsWithSpace(previous, next, { maxEditLength: MAX_CONTEXT_DIFF_EDITS })
+          : undefined;
+        if (length <= wordBudget) wordBudget -= length;
+        if (previous) preview.before.push(words?.filter((word) => !word.added) ?? [
+          { removed: true, added: false, count: 0, value: previous },
+        ]);
+        if (next) preview.after.push(words?.filter((word) => !word.removed) ?? [
+          { removed: false, added: true, count: 0, value: next },
+        ]);
+      }
+    }
+    return preview;
   }
 
-  // Keep the remaining change together, omitting matching outer lines in linear time.
-  const oldLines = before.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  const newLines = after.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  const sharedLength = Math.min(oldLines.length, newLines.length);
+  // Keep the remaining change together when the sentence diff exceeds its edit budget.
+  const sharedLength = Math.min(oldUnits.length, newUnits.length);
   let start = 0;
-  while (start < sharedLength && oldLines[start] === newLines[start]) start++;
+  while (start < sharedLength && oldUnits[start] === newUnits[start]) start++;
   let suffix = 0;
-  while (suffix < sharedLength - start && oldLines.at(-1 - suffix) === newLines.at(-1 - suffix)) suffix++;
-  return {
-    coarse: true,
-    parts: [
-      { removed: true, added: false, value: oldLines.slice(start, oldLines.length - suffix).join("") },
-      { removed: false, added: true, value: newLines.slice(start, newLines.length - suffix).join("") },
-    ],
-  };
+  while (suffix < sharedLength - start && oldUnits.at(-1 - suffix) === newUnits.at(-1 - suffix)) suffix++;
+  const previous = oldUnits.slice(start, oldUnits.length - suffix).join("\n");
+  const next = newUnits.slice(start, newUnits.length - suffix).join("\n");
+  if (previous) preview.before.push([{ removed: true, added: false, count: 0, value: previous }]);
+  if (next) preview.after.push([{ removed: false, added: true, count: 0, value: next }]);
+  return preview;
 }
 
 function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation: "workspace.settings.patch.v1" }> }) {
@@ -102,18 +137,21 @@ function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation
           <h4 className="mb-2 font-semibold">{heading}</h4>
           {Object.keys(after).map((field) => {
             const value = (side === "before" ? before : after)[field as keyof typeof after];
-            const fragments = field === "context"
-              ? contextPreview.parts.filter((part) => part.value.length && (side === "before" ? part.removed : part.added))
-                  .map((part) => part.value.trim() ? part.value : JSON.stringify(part.value))
-              : [typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—"];
-            const preview = (fragments.length ? fragments : ["—"]).map((fragment, index) => (
-              <p key={index} className="break-words whitespace-pre-wrap">{fragment}</p>
-            ));
             return <div key={field} className="mb-2">
               <div className="text-caption font-medium">{field === "context" ? t(($) => $.config_approval.agent_context) : field}</div>
-              {field === "context" && contextPreview.coarse
-                ? <div role="region" aria-label={heading} tabIndex={0} className="max-h-48 overflow-auto">{preview}</div>
-                : preview}
+              {field === "context" ? (
+                <div role="region" aria-label={heading} tabIndex={0} className="max-h-48 space-y-1 overflow-auto">
+                  {contextPreview[side].length ? contextPreview[side].map((sentence, index) => (
+                    <p key={index} className="break-words whitespace-pre-wrap">
+                      {sentence.map(({ value, removed, added }, part) => removed
+                        ? <del key={part} className="rounded-sm bg-destructive/10 text-destructive">{value}</del>
+                        : added
+                          ? <ins key={part} className="rounded-sm bg-success/12 text-success">{value}</ins>
+                          : <span key={part}>{value}</span>)}
+                    </p>
+                  )) : <p>—</p>}
+                </div>
+              ) : <p className="break-words whitespace-pre-wrap">{typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—"}</p>}
             </div>;
           })}
         </section>;
