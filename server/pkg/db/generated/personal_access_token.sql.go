@@ -59,7 +59,7 @@ func (q *Queries) ChangePersonalAccessTokenWorkspaceLimit(ctx context.Context, a
 const createPersonalAccessToken = `-- name: CreatePersonalAccessToken :one
 INSERT INTO personal_access_token (user_id, name, token_hash, token_prefix, expires_at, scopes, workspace_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable
+RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable, cancelled_run_times
 `
 
 type CreatePersonalAccessTokenParams struct {
@@ -96,6 +96,7 @@ func (q *Queries) CreatePersonalAccessToken(ctx context.Context, arg CreatePerso
 		&i.Scopes,
 		&i.WorkspaceID,
 		&i.WorkspaceLimitUndoable,
+		&i.CancelledRunTimes,
 	)
 	return i, err
 }
@@ -136,7 +137,7 @@ func (q *Queries) ExtendPersonalAccessTokenExpiry(ctx context.Context, arg Exten
 }
 
 const getPersonalAccessTokenByHash = `-- name: GetPersonalAccessTokenByHash :one
-SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable FROM personal_access_token
+SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable, cancelled_run_times FROM personal_access_token
 WHERE token_hash = $1
   AND revoked = FALSE
   AND (expires_at IS NULL OR expires_at > now())
@@ -158,12 +159,13 @@ func (q *Queries) GetPersonalAccessTokenByHash(ctx context.Context, tokenHash st
 		&i.Scopes,
 		&i.WorkspaceID,
 		&i.WorkspaceLimitUndoable,
+		&i.CancelledRunTimes,
 	)
 	return i, err
 }
 
 const listPersonalAccessTokensByUser = `-- name: ListPersonalAccessTokensByUser :many
-SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable FROM personal_access_token
+SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, workspace_limit_undoable, cancelled_run_times FROM personal_access_token
 WHERE user_id = $1
   AND revoked = FALSE
 ORDER BY created_at DESC
@@ -191,6 +193,7 @@ func (q *Queries) ListPersonalAccessTokensByUser(ctx context.Context, userID pgt
 			&i.Scopes,
 			&i.WorkspaceID,
 			&i.WorkspaceLimitUndoable,
+			&i.CancelledRunTimes,
 		); err != nil {
 			return nil, err
 		}
@@ -200,6 +203,33 @@ func (q *Queries) ListPersonalAccessTokensByUser(ctx context.Context, userID pgt
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordPATRunCancellations = `-- name: RecordPATRunCancellations :execrows
+UPDATE personal_access_token
+SET cancelled_run_times = ARRAY(
+    SELECT stamp FROM unnest(cancelled_run_times) AS stamp
+    WHERE stamp > statement_timestamp() - interval '10 minutes'
+) || array_fill(statement_timestamp(), ARRAY[$1::integer])
+WHERE id = $2::uuid
+  AND NOT revoked
+  AND cardinality(ARRAY(
+      SELECT stamp FROM unnest(cancelled_run_times) AS stamp
+      WHERE stamp > statement_timestamp() - interval '10 minutes'
+  )) + $1::integer <= 3
+`
+
+type RecordPATRunCancellationsParams struct {
+	CancelCount int32       `json:"cancel_count"`
+	TokenID     pgtype.UUID `json:"token_id"`
+}
+
+func (q *Queries) RecordPATRunCancellations(ctx context.Context, arg RecordPATRunCancellationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordPATRunCancellations, arg.CancelCount, arg.TokenID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const revokePersonalAccessToken = `-- name: RevokePersonalAccessToken :one

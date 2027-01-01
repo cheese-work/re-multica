@@ -3503,10 +3503,18 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := requestUserID(r)
-	archived, err := h.Queries.ArchiveAgent(r.Context(), db.ArchiveAgentParams{
-		ID:         agent.ID,
-		ArchivedBy: parseUUID(userID),
-	})
+	params := db.ArchiveAgentParams{ID: agent.ID, ArchivedBy: parseUUID(userID)}
+	isPAT := runActionSource(r.Context()).CredentialType == string(middleware.CredentialPAT)
+	var archived db.Agent
+	var err error
+	if isPAT {
+		archived, err = h.TaskService.ArchiveAgentWithPATGuard(r.Context(), params)
+	} else {
+		archived, err = h.Queries.ArchiveAgent(r.Context(), params)
+	}
+	if writePATCancelError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("archive agent failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to archive agent")
@@ -3518,8 +3526,10 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 	// the cancel committed could never be repaired. Chat tasks publish
 	// task:cancelled after commit for chat lifecycle consumers; the aggregate
 	// agent:archived event below remains unchanged.
-	if _, err := h.TaskService.CancelTasksForArchivedAgent(r.Context(), agent.ID); err != nil {
-		slog.Warn("cancel agent tasks on archive failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+	if !isPAT {
+		if _, err := h.TaskService.CancelTasksForArchivedAgent(r.Context(), agent.ID); err != nil {
+			slog.Warn("cancel agent tasks on archive failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+		}
 	}
 
 	wsID := uuidToString(archived.WorkspaceID)
@@ -3614,7 +3624,10 @@ func (h *Handler) CancelAgentTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cancelled, err := h.TaskService.CancelTasksForAgent(r.Context(), parseUUID(id))
+	cancelled, err := h.TaskService.CancelTasksForAgent(r.Context(), agent.ID)
+	if writePATCancelError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("cancel agent tasks failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to cancel tasks")

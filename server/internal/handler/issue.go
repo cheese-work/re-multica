@@ -413,6 +413,9 @@ func updateIssueAndRuns(ctx context.Context, q *db.Queries, prev db.Issue, param
 		}
 		cancelled = append(cancelled, stopped...)
 	}
+	if err := service.RecordPATRunCancellations(ctx, q, pgtype.UUID{}, cancelled...); err != nil {
+		return db.Issue{}, nil, err
+	}
 	return issue, cancelled, nil
 }
 
@@ -4979,6 +4982,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		var choice *issueCancelRunsRequired
 		if errors.As(err, &choice) {
 			writeJSON(w, http.StatusConflict, map[string]any{"code": issueCancelRunsCode, "error": choice.Error(), "run_ids": choice.ids})
@@ -6144,6 +6150,11 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			if skipRunChoice(issueID, identifier, err) {
+				continue
+			}
+			if errors.Is(err, service.ErrPATCancelLimit) || errors.Is(err, service.ErrPATCancelChat) ||
+				errors.Is(err, service.ErrPATCancelIdentity) {
+				skip(issueID, identifier, "pat_cancel_refused", err.Error())
 				continue
 			}
 			if denial := audienceError(err); denial != nil {

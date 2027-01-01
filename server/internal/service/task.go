@@ -3481,6 +3481,9 @@ func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UU
 		if err != nil {
 			return err
 		}
+		if err := RecordPATRunCancellations(ctx, qtx, pgtype.UUID{}, cancelled...); err != nil {
+			return err
+		}
 		if err := qtx.WithdrawChatTaskSupplementsByAgent(ctx, agentID); err != nil {
 			return err
 		}
@@ -3782,6 +3785,9 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if err != nil {
 				return fmt.Errorf("cancel queued task: %w", err)
 			}
+			if err := RecordPATRunCancellations(ctx, qtx, opts.ExpectedChatSession, task); err != nil {
+				return err
+			}
 			cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
 			if err != nil {
 				return err
@@ -3825,6 +3831,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 				return err
 			}
 			task = cancelled
+			if opts.UserInitiated {
+				if err := RecordPATRunCancellations(ctx, qtx, opts.ExpectedChatSession, task); err != nil {
+					return err
+				}
+			}
 			if err := qtx.MarkPiTaskProcessCleanupPending(ctx, task.ID); err != nil {
 				return fmt.Errorf("mark cancelled runtime cleanup pending: %w", err)
 			}
@@ -3901,6 +3912,9 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		tasks, err = qtx.CancelQueuedAgentTasksForSession(ctx, sessionID)
 		if err != nil {
 			return fmt.Errorf("cancel queued chat tasks: %w", err)
+		}
+		if err := RecordPATRunCancellations(ctx, qtx, sessionID, tasks...); err != nil {
+			return err
 		}
 		if err := SettleTerminalTaskState(ctx, qtx, tasks...); err != nil {
 			return err
@@ -7783,9 +7797,32 @@ func (s *TaskService) RecoverOrphanedTasksForRuntime(ctx context.Context, runtim
 // streams, and refresh chat state. The caller still publishes agent:archived;
 // non-chat tasks keep their existing behavior.
 func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID pgtype.UUID) ([]db.AgentTaskQueue, error) {
+	return s.cancelTasksForArchivedAgent(ctx, agentID, nil)
+}
+
+// ArchiveAgentWithPATGuard commits the archive only if its cancellations are allowed.
+func (s *TaskService) ArchiveAgentWithPATGuard(ctx context.Context, params db.ArchiveAgentParams) (db.Agent, error) {
+	var archived db.Agent
+	_, err := s.cancelTasksForArchivedAgent(ctx, params.ID, func(qtx *db.Queries) error {
+		var err error
+		archived, err = qtx.ArchiveAgent(ctx, params)
+		return err
+	})
+	return archived, err
+}
+
+func (s *TaskService) cancelTasksForArchivedAgent(ctx context.Context, agentID pgtype.UUID, archive func(*db.Queries) error) ([]db.AgentTaskQueue, error) {
 	cancelled, err := s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
+		if archive != nil {
+			if err := archive(qtx); err != nil {
+				return nil, err
+			}
+		}
 		tasks, err := qtx.CancelAgentTasksByAgent(ctx, agentID)
 		if err != nil {
+			return nil, err
+		}
+		if err := RecordPATRunCancellations(ctx, qtx, pgtype.UUID{}, tasks...); err != nil {
 			return nil, err
 		}
 		if err := qtx.WithdrawChatTaskSupplementsByAgent(ctx, agentID); err != nil {
