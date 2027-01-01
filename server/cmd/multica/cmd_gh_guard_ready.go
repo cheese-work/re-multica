@@ -189,7 +189,7 @@ func checkGHReady(args []string, getenv func(string) string, read func([]string)
 	err = pr.readiness()
 	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
 		pr.Head.Nodes[0].Commit.OID == pr.HeadRefOid && pr.Head.Nodes[0].Commit.StatusCheckRollup.State == "FAILURE" &&
-		pr.passed() && readyBillingWaiver(getenv(readyBillingConfigEnv), repo, read, pr) {
+		pr.passed() && readyBillingWaiver(repo, read, pr) {
 		return nil
 	}
 	return err

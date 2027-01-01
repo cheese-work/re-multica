@@ -7,18 +7,21 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 )
 
-const readyBillingConfigEnv = "MULTICA_GH_READY_BILLING_CONFIG"
 const readyBillingMessage = "The job was not started because recent account payments have failed or your spending limit needs to be increased. " +
 	"Please check the 'Billing & plans' section in your settings"
 
-// Operators supply this policy outside the PR checkout and verify its input
-// list against the pinned base before enabling waivers.
+// The policy location is fixed so that no environment variable or argument of
+// the caller can choose it. It is a variable for tests only.
+var readyBillingPolicyPath = "/etc/multica/gh-ready-billing.json"
+
+// Operators install this policy under the system configuration directory and
+// verify its input list against the pinned base before enabling waivers.
 type readyBillingPolicy struct {
 	Repository string                     `json:"repository"`
 	BaseSHA    string                     `json:"base_sha"`
@@ -31,15 +34,16 @@ type readyBillingJob struct {
 	Inputs   []string `json:"inputs"`
 }
 
-func readReadyBillingPolicy(path, repo, base string) *readyBillingPolicy {
-	if !filepath.IsAbs(path) {
+func readReadyBillingPolicy(repo, base string) *readyBillingPolicy {
+	// On Windows the path would resolve against the caller's current drive.
+	if runtime.GOOS == "windows" {
 		return nil
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	info, err := os.Stat(readyBillingPolicyPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
 		return nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(readyBillingPolicyPath)
 	if err != nil {
 		return nil
 	}
@@ -149,11 +153,11 @@ type billingEvidence struct {
 	}
 }
 
-func readyBillingWaiver(configPath, repo string, read func([]string) ([]byte, error), pr readyPR) bool {
+func readyBillingWaiver(repo string, read func([]string) ([]byte, error), pr readyPR) bool {
 	if pr.HeadRefName == "" || pr.BaseRefName != "main" {
 		return false
 	}
-	policy := readReadyBillingPolicy(configPath, repo, pr.BaseRefOid)
+	policy := readReadyBillingPolicy(repo, pr.BaseRefOid)
 	if policy == nil {
 		return false
 	}

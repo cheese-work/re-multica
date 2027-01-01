@@ -5,12 +5,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
 
 func TestGHReadyBillingWaiver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("billing waivers are off on Windows")
+	}
+	defaultPath := readyBillingPolicyPath
+	t.Cleanup(func() { readyBillingPolicyPath = defaultPath })
 	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const branch = "RC-1490/test"
@@ -60,7 +66,7 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 		wantCalls              []string
 	}{
 		{name: "billing refusal", wantReady: true, wantCalls: []string{"ready", "billing", "jobs", "diff", "billing"}},
-		{name: "missing config", source: "unset-config", wantCalls: []string{"ready"}},
+		{name: "policy writable by others", source: "writable", wantCalls: []string{"ready"}},
 		{name: "missing file", source: "missing-file", wantCalls: []string{"ready"}},
 		{name: "config cannot be read as a file", source: "directory", wantCalls: []string{"ready"}},
 		{name: "invalid JSON", source: "config", old: policy, new: "{", wantCalls: []string{"ready"}},
@@ -102,9 +108,12 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 			}
 			dir := t.TempDir()
 			configPath := filepath.Join(dir, "billing.json")
+			// A permissive policy of the caller's choice must never be read.
+			callerPath := filepath.Join(dir, "caller.json")
+			if err := os.WriteFile(callerPath, []byte(policy), 0600); err != nil {
+				t.Fatal(err)
+			}
 			switch tc.source {
-			case "unset-config":
-				configPath = ""
 			case "directory":
 				configPath = dir
 			case "missing-file":
@@ -120,6 +129,15 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.source == "writable" {
+				if err := os.Chmod(configPath, 0666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			readyBillingPolicyPath = configPath
+			callerEnv := mapEnv(map[string]string{
+				"MULTICA_GH_READY_BILLING_CONFIG": callerPath, "HOME": dir, "XDG_CONFIG_HOME": dir,
+			})
 			var calls []string
 			billingReads := 0
 			read := func(args []string) ([]byte, error) {
@@ -150,7 +168,7 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 				}
 				return []byte(body), nil
 			}
-			err := checkGHReady([]string{"pr", "ready", "7", "-R", name}, mapEnv(map[string]string{readyBillingConfigEnv: configPath}), read)
+			err := checkGHReady([]string{"pr", "ready", "7", "-R", name}, callerEnv, read)
 			if (err == nil) != tc.wantReady || err != nil && !strings.Contains(err.Error(), "green CI") {
 				t.Fatalf("readiness = %v, want ready %v (reads %v)", err, tc.wantReady, calls)
 			}
