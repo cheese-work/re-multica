@@ -14,9 +14,9 @@ WITH queue_candidates AS (
            AND t.context->'review_ci_unavailable' = 'false'::jsonb
            AND t.created_at > sqlc.arg('as_of')::timestamptz - interval '30 minutes') IS NOT TRUE AS ci_eligible,
            r.paused_at IS NULL AS runtime_ready,
-           (r.paused_at IS NOT NULL AND a.runtime_id = r.id AND a.owner_id = r.owner_id
+           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id AND a.owner_id = r.owner_id
                 AND NOT EXISTS (SELECT 1 FROM agent_runtime_pool_member p
-                    WHERE p.agent_id = a.id AND p.position IS NOT NULL AND p.runtime_id <> r.id)) AS needs_resume,
+                    WHERE p.agent_id = a.id AND p.position IS NOT NULL AND p.runtime_id <> r.id)) AS needs_action,
            CASE WHEN t.created_at <= sqlc.arg('as_of')::timestamptz - interval '10 minutes' THEN (
                 -- A dispatched candidate already owns its own slot.
                 (SELECT count(*) FROM agent_task_queue active
@@ -56,11 +56,11 @@ WITH queue_candidates AS (
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
       AND (sqlc.narg('scope')::uuid IS NULL OR a.workspace_id = sqlc.narg('scope'))
 ), waiting AS (
-    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_resume)) AS queued_count,
-           (min(created_at) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_resume)))::timestamptz AS oldest_queued_at,
+    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_action)) AS queued_count,
+           (min(created_at) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_action)))::timestamptz AS oldest_queued_at,
            bool_or(can_open AND retry_eligible AND ci_eligible AND runtime_ready)::bool AS can_open,
-           bool_or(needs_resume AND retry_eligible AND ci_eligible
-               AND created_at <= sqlc.arg('as_of')::timestamptz - interval '10 minutes')::bool AS needs_resume
+           bool_or(needs_action AND retry_eligible AND ci_eligible
+               AND created_at <= sqlc.arg('as_of')::timestamptz - interval '10 minutes')::bool AS needs_action
     FROM queue_candidates
     GROUP BY workspace_id, agent_id
     HAVING min(created_at) <= sqlc.arg('as_of')::timestamptz - interval '10 minutes'
@@ -143,7 +143,7 @@ SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.inciden
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
        coalesce(q.can_open, false)::bool AS can_open,
        coalesce(q.queued_count, 0)::bigint AS queued_count,
-       q.oldest_queued_at, coalesce(q.needs_resume, false)::bool AS needs_resume
+       q.oldest_queued_at, coalesce(q.needs_action, false)::bool AS needs_action
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
 LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id
@@ -168,9 +168,9 @@ WITH workspaces AS MATERIALIZED (
     WHERE a.id = ANY(sqlc.arg('stalled_agent_ids')::uuid[])
       AND a.archived_at IS NULL AND workspace_accepts_new_runs(w.id)
     FOR KEY SHARE OF a
-    ON CONFLICT (workspace_id, agent_id) DO UPDATE SET action_notified = true
+    ON CONFLICT (workspace_id, agent_id) DO UPDATE SET action_notified = true,
+        incident_id = coalesce(agent_queue_stall.incident_id, excluded.incident_id)
     WHERE excluded.action_notified AND NOT agent_queue_stall.action_notified
-      AND agent_queue_stall.incident_id IS NOT NULL
     RETURNING workspace_id, agent_id, incident_id, action_notified
 ), cleared AS (
     DELETE FROM agent_queue_stall s USING workspaces w
@@ -178,16 +178,28 @@ WITH workspaces AS MATERIALIZED (
       AND NOT (s.agent_id = ANY(sqlc.arg('waiting_agent_ids')::uuid[]))
     RETURNING s.workspace_id, s.agent_id, s.incident_id, s.action_notified
 ), changes AS (
-    SELECT workspace_id, agent_id, incident_id, true AS opened FROM opened WHERE action_notified
+    SELECT workspace_id, agent_id, incident_id, 'action'::text AS transition FROM opened WHERE action_notified
     UNION ALL
-    SELECT workspace_id, agent_id, incident_id, false AS opened FROM cleared
+    SELECT workspace_id, agent_id, incident_id, 'recovered'::text FROM cleared
     WHERE action_notified OR incident_id IS NULL
+    UNION ALL
+    SELECT s.workspace_id, s.agent_id, s.incident_id, 'action_done'::text
+    FROM agent_queue_stall s
+    JOIN workspaces w ON w.id = s.workspace_id
+    JOIN agent a ON a.id = s.agent_id AND a.workspace_id = s.workspace_id
+    JOIN agent_runtime r ON r.id = a.runtime_id AND r.workspace_id = s.workspace_id
+    WHERE s.action_notified AND s.agent_id = ANY(sqlc.arg('waiting_agent_ids')::uuid[])
+      AND r.status <> 'offline' AND r.paused_at IS NULL
 )
-SELECT c.workspace_id, a.name AS agent_name, c.agent_id, c.incident_id, c.opened::bool AS opened,
-       r.owner_id AS runtime_owner_id
+SELECT c.workspace_id, a.name AS agent_name, c.agent_id, c.incident_id, c.transition::text,
+       (prior.agent_id IS NOT NULL AND prior.incident_id IS NULL)::bool AS legacy_incident,
+       r.owner_id AS runtime_owner_id, r.id AS runtime_id,
+       coalesce(nullif(r.custom_name, ''), r.name, '')::text AS runtime_name,
+       coalesce(r.status = 'offline' AND r.paused_at IS NULL, false)::bool AS runtime_offline
 FROM changes c
 JOIN agent a ON a.id = c.agent_id AND a.workspace_id = c.workspace_id
-LEFT JOIN agent_runtime r ON r.id = a.runtime_id AND r.workspace_id = a.workspace_id;
+LEFT JOIN agent_runtime r ON r.id = a.runtime_id AND r.workspace_id = a.workspace_id
+LEFT JOIN agent_queue_stall prior ON prior.agent_id = c.agent_id AND prior.workspace_id = c.workspace_id;
 
 -- name: AgentQueueStalled :one
 SELECT EXISTS (SELECT 1 FROM agent_queue_stall WHERE workspace_id = $1 AND agent_id = $2);
@@ -204,11 +216,26 @@ WITH legacy_latest AS (
     ORDER BY recipient_id, created_at DESC, id DESC
 )
 UPDATE inbox_item AS notice SET read = true, severity = 'info',
-    title = sqlc.arg('title'), body = 'No eligible run has been waiting for 10 minutes.',
-    details = jsonb_set(details, '{runtime_stall}', '"queue/recovered"')
+    title = sqlc.arg('title'), body = sqlc.arg('body'),
+    details = jsonb_set(details - 'runtime_id', '{runtime_stall}', to_jsonb(sqlc.arg('phase')::text))
 WHERE notice.workspace_id = sqlc.arg('workspace_id') AND notice.type = 'runtime_queue_notice'
   AND details->>'agent_id' = sqlc.arg('agent_id')::text
-  AND details->>'runtime_stall' = 'queue/stalled'
+  AND (details->>'runtime_stall' = 'queue/stalled'
+       OR (sqlc.arg('phase')::text = 'queue/recovered' AND details->>'runtime_stall' = 'queue/action_done'))
   AND (details->>'incident_id' = sqlc.narg('incident_id')::uuid::text
        OR notice.id IN (SELECT legacy_latest.id FROM legacy_latest))
 RETURNING notice.id, notice.recipient_id;
+
+-- name: AdoptLegacyRuntimeQueueNotice :one
+-- Reuse the original row only if it is still the latest legacy notice.
+UPDATE inbox_item AS notice
+SET title = sqlc.arg('title'), body = sqlc.arg('body'),
+    details = sqlc.arg('details'), severity = 'attention', read = false
+WHERE notice.id = (
+    SELECT item.id FROM inbox_item item
+    WHERE item.workspace_id = sqlc.arg('workspace_id') AND item.recipient_id = sqlc.arg('recipient_id')
+      AND item.recipient_type = 'member' AND item.type = 'runtime_queue_notice'
+      AND item.details->>'agent_id' = sqlc.arg('agent_id')::text AND NOT (item.details ? 'incident_id')
+    ORDER BY item.created_at DESC, item.id DESC LIMIT 1
+) AND notice.details->>'runtime_stall' = 'queue/stalled'
+RETURNING notice.id;

@@ -11,6 +11,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const adoptLegacyRuntimeQueueNotice = `-- name: AdoptLegacyRuntimeQueueNotice :one
+UPDATE inbox_item AS notice
+SET title = $1, body = $2,
+    details = $3, severity = 'attention', read = false
+WHERE notice.id = (
+    SELECT item.id FROM inbox_item item
+    WHERE item.workspace_id = $4 AND item.recipient_id = $5
+      AND item.recipient_type = 'member' AND item.type = 'runtime_queue_notice'
+      AND item.details->>'agent_id' = $6::text AND NOT (item.details ? 'incident_id')
+    ORDER BY item.created_at DESC, item.id DESC LIMIT 1
+) AND notice.details->>'runtime_stall' = 'queue/stalled'
+RETURNING notice.id
+`
+
+type AdoptLegacyRuntimeQueueNoticeParams struct {
+	Title       string      `json:"title"`
+	Body        pgtype.Text `json:"body"`
+	Details     []byte      `json:"details"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	AgentID     string      `json:"agent_id"`
+}
+
+// Reuse the original row only if it is still the latest legacy notice.
+func (q *Queries) AdoptLegacyRuntimeQueueNotice(ctx context.Context, arg AdoptLegacyRuntimeQueueNoticeParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, adoptLegacyRuntimeQueueNotice,
+		arg.Title,
+		arg.Body,
+		arg.Details,
+		arg.WorkspaceID,
+		arg.RecipientID,
+		arg.AgentID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const agentQueueStalled = `-- name: AgentQueueStalled :one
 SELECT EXISTS (SELECT 1 FROM agent_queue_stall WHERE workspace_id = $1 AND agent_id = $2)
 `
@@ -41,9 +79,9 @@ WITH queue_candidates AS (
            AND t.context->'review_ci_unavailable' = 'false'::jsonb
            AND t.created_at > $2::timestamptz - interval '30 minutes') IS NOT TRUE AS ci_eligible,
            r.paused_at IS NULL AS runtime_ready,
-           (r.paused_at IS NOT NULL AND a.runtime_id = r.id AND a.owner_id = r.owner_id
+           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id AND a.owner_id = r.owner_id
                 AND NOT EXISTS (SELECT 1 FROM agent_runtime_pool_member p
-                    WHERE p.agent_id = a.id AND p.position IS NOT NULL AND p.runtime_id <> r.id)) AS needs_resume,
+                    WHERE p.agent_id = a.id AND p.position IS NOT NULL AND p.runtime_id <> r.id)) AS needs_action,
            CASE WHEN t.created_at <= $2::timestamptz - interval '10 minutes' THEN (
                 -- A dispatched candidate already owns its own slot.
                 (SELECT count(*) FROM agent_task_queue active
@@ -83,11 +121,11 @@ WITH queue_candidates AS (
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
       AND ($1::uuid IS NULL OR a.workspace_id = $1)
 ), waiting AS (
-    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_resume)) AS queued_count,
-           (min(created_at) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_resume)))::timestamptz AS oldest_queued_at,
+    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_action)) AS queued_count,
+           (min(created_at) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_action)))::timestamptz AS oldest_queued_at,
            bool_or(can_open AND retry_eligible AND ci_eligible AND runtime_ready)::bool AS can_open,
-           bool_or(needs_resume AND retry_eligible AND ci_eligible
-               AND created_at <= $2::timestamptz - interval '10 minutes')::bool AS needs_resume
+           bool_or(needs_action AND retry_eligible AND ci_eligible
+               AND created_at <= $2::timestamptz - interval '10 minutes')::bool AS needs_action
     FROM queue_candidates
     GROUP BY workspace_id, agent_id
     HAVING min(created_at) <= $2::timestamptz - interval '10 minutes'
@@ -170,7 +208,7 @@ SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.inciden
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
        coalesce(q.can_open, false)::bool AS can_open,
        coalesce(q.queued_count, 0)::bigint AS queued_count,
-       q.oldest_queued_at, coalesce(q.needs_resume, false)::bool AS needs_resume
+       q.oldest_queued_at, coalesce(q.needs_action, false)::bool AS needs_action
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
 LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id
@@ -196,7 +234,7 @@ type ListRuntimeStallsRow struct {
 	CanOpen        bool               `json:"can_open"`
 	QueuedCount    int64              `json:"queued_count"`
 	OldestQueuedAt pgtype.Timestamptz `json:"oldest_queued_at"`
-	NeedsResume    bool               `json:"needs_resume"`
+	NeedsAction    bool               `json:"needs_action"`
 }
 
 // Open only when an overdue run could start and the agent is idle.
@@ -221,7 +259,7 @@ func (q *Queries) ListRuntimeStalls(ctx context.Context, arg ListRuntimeStallsPa
 			&i.CanOpen,
 			&i.QueuedCount,
 			&i.OldestQueuedAt,
-			&i.NeedsResume,
+			&i.NeedsAction,
 		); err != nil {
 			return nil, err
 		}
@@ -236,25 +274,28 @@ func (q *Queries) ListRuntimeStalls(ctx context.Context, arg ListRuntimeStallsPa
 const recoverRuntimeQueueNotice = `-- name: RecoverRuntimeQueueNotice :many
 WITH legacy_latest AS (
     SELECT DISTINCT ON (item.recipient_id) item.id FROM inbox_item item
-    WHERE $4::uuid IS NULL
-      AND item.workspace_id = $2 AND item.type = 'runtime_queue_notice'
-      AND details->>'agent_id' = $3::text
+    WHERE $6::uuid IS NULL
+      AND item.workspace_id = $4 AND item.type = 'runtime_queue_notice'
+      AND details->>'agent_id' = $5::text
       AND NOT (details ? 'incident_id')
     ORDER BY recipient_id, created_at DESC, id DESC
 )
 UPDATE inbox_item AS notice SET read = true, severity = 'info',
-    title = $1, body = 'No eligible run has been waiting for 10 minutes.',
-    details = jsonb_set(details, '{runtime_stall}', '"queue/recovered"')
-WHERE notice.workspace_id = $2 AND notice.type = 'runtime_queue_notice'
-  AND details->>'agent_id' = $3::text
-  AND details->>'runtime_stall' = 'queue/stalled'
-  AND (details->>'incident_id' = $4::uuid::text
+    title = $1, body = $2,
+    details = jsonb_set(details - 'runtime_id', '{runtime_stall}', to_jsonb($3::text))
+WHERE notice.workspace_id = $4 AND notice.type = 'runtime_queue_notice'
+  AND details->>'agent_id' = $5::text
+  AND (details->>'runtime_stall' = 'queue/stalled'
+       OR ($3::text = 'queue/recovered' AND details->>'runtime_stall' = 'queue/action_done'))
+  AND (details->>'incident_id' = $6::uuid::text
        OR notice.id IN (SELECT legacy_latest.id FROM legacy_latest))
 RETURNING notice.id, notice.recipient_id
 `
 
 type RecoverRuntimeQueueNoticeParams struct {
 	Title       string      `json:"title"`
+	Body        pgtype.Text `json:"body"`
+	Phase       string      `json:"phase"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	AgentID     string      `json:"agent_id"`
 	IncidentID  pgtype.UUID `json:"incident_id"`
@@ -270,6 +311,8 @@ type RecoverRuntimeQueueNoticeRow struct {
 func (q *Queries) RecoverRuntimeQueueNotice(ctx context.Context, arg RecoverRuntimeQueueNoticeParams) ([]RecoverRuntimeQueueNoticeRow, error) {
 	rows, err := q.db.Query(ctx, recoverRuntimeQueueNotice,
 		arg.Title,
+		arg.Body,
+		arg.Phase,
 		arg.WorkspaceID,
 		arg.AgentID,
 		arg.IncidentID,
@@ -307,9 +350,9 @@ WITH workspaces AS MATERIALIZED (
     WHERE a.id = ANY($2::uuid[])
       AND a.archived_at IS NULL AND workspace_accepts_new_runs(w.id)
     FOR KEY SHARE OF a
-    ON CONFLICT (workspace_id, agent_id) DO UPDATE SET action_notified = true
+    ON CONFLICT (workspace_id, agent_id) DO UPDATE SET action_notified = true,
+        incident_id = coalesce(agent_queue_stall.incident_id, excluded.incident_id)
     WHERE excluded.action_notified AND NOT agent_queue_stall.action_notified
-      AND agent_queue_stall.incident_id IS NOT NULL
     RETURNING workspace_id, agent_id, incident_id, action_notified
 ), cleared AS (
     DELETE FROM agent_queue_stall s USING workspaces w
@@ -317,16 +360,28 @@ WITH workspaces AS MATERIALIZED (
       AND NOT (s.agent_id = ANY($4::uuid[]))
     RETURNING s.workspace_id, s.agent_id, s.incident_id, s.action_notified
 ), changes AS (
-    SELECT workspace_id, agent_id, incident_id, true AS opened FROM opened WHERE action_notified
+    SELECT workspace_id, agent_id, incident_id, 'action'::text AS transition FROM opened WHERE action_notified
     UNION ALL
-    SELECT workspace_id, agent_id, incident_id, false AS opened FROM cleared
+    SELECT workspace_id, agent_id, incident_id, 'recovered'::text FROM cleared
     WHERE action_notified OR incident_id IS NULL
+    UNION ALL
+    SELECT s.workspace_id, s.agent_id, s.incident_id, 'action_done'::text
+    FROM agent_queue_stall s
+    JOIN workspaces w ON w.id = s.workspace_id
+    JOIN agent a ON a.id = s.agent_id AND a.workspace_id = s.workspace_id
+    JOIN agent_runtime r ON r.id = a.runtime_id AND r.workspace_id = s.workspace_id
+    WHERE s.action_notified AND s.agent_id = ANY($4::uuid[])
+      AND r.status <> 'offline' AND r.paused_at IS NULL
 )
-SELECT c.workspace_id, a.name AS agent_name, c.agent_id, c.incident_id, c.opened::bool AS opened,
-       r.owner_id AS runtime_owner_id
+SELECT c.workspace_id, a.name AS agent_name, c.agent_id, c.incident_id, c.transition::text,
+       (prior.agent_id IS NOT NULL AND prior.incident_id IS NULL)::bool AS legacy_incident,
+       r.owner_id AS runtime_owner_id, r.id AS runtime_id,
+       coalesce(nullif(r.custom_name, ''), r.name, '')::text AS runtime_name,
+       coalesce(r.status = 'offline' AND r.paused_at IS NULL, false)::bool AS runtime_offline
 FROM changes c
 JOIN agent a ON a.id = c.agent_id AND a.workspace_id = c.workspace_id
 LEFT JOIN agent_runtime r ON r.id = a.runtime_id AND r.workspace_id = a.workspace_id
+LEFT JOIN agent_queue_stall prior ON prior.agent_id = c.agent_id AND prior.workspace_id = c.workspace_id
 `
 
 type SyncRuntimeQueueIncidentsParams struct {
@@ -341,8 +396,12 @@ type SyncRuntimeQueueIncidentsRow struct {
 	AgentName      string      `json:"agent_name"`
 	AgentID        pgtype.UUID `json:"agent_id"`
 	IncidentID     pgtype.UUID `json:"incident_id"`
-	Opened         bool        `json:"opened"`
+	CTransition    string      `json:"c_transition"`
+	LegacyIncident bool        `json:"legacy_incident"`
 	RuntimeOwnerID pgtype.UUID `json:"runtime_owner_id"`
+	RuntimeID      pgtype.UUID `json:"runtime_id"`
+	RuntimeName    string      `json:"runtime_name"`
+	RuntimeOffline bool        `json:"runtime_offline"`
 }
 
 // Take the workspace delete fence before touching its incident rows.
@@ -365,8 +424,12 @@ func (q *Queries) SyncRuntimeQueueIncidents(ctx context.Context, arg SyncRuntime
 			&i.AgentName,
 			&i.AgentID,
 			&i.IncidentID,
-			&i.Opened,
+			&i.CTransition,
+			&i.LegacyIncident,
 			&i.RuntimeOwnerID,
+			&i.RuntimeID,
+			&i.RuntimeName,
+			&i.RuntimeOffline,
 		); err != nil {
 			return nil, err
 		}
