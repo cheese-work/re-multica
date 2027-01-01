@@ -80,3 +80,29 @@ func TestIssueTransitionHumanWaitNeedsDecisionCard(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueTransitionAuditSurvivesDeniedRunNotice(t *testing.T) {
+	agent := seededReadyAgentID(t)
+	var runtimeID string
+	dbfx.QueryRow(t, "SELECT runtime_id FROM agent WHERE id=$1", agent).Scan(&runtimeID)
+	caller := dbfx.Agent(t, "wait audit caller", runtimeID)
+	privateAgent := dbfx.Agent(t, "wait audit private agent", runtimeID)
+	callerIssue := dbfx.Issue(t, "wait audit caller issue")
+	callerTask := dbfx.Task(t, caller, testutil.Cols{"issue_id": callerIssue, "runtime_id": runtimeID, "status": "running"})
+	id := dbfx.Issue(t, "wait audit denied promotion", testutil.Cols{
+		"status": "backlog", "assignee_type": "agent", "assignee_id": privateAgent,
+	})
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+
+	var resp IssueResponse
+	req := newRequest("PUT", "/api/issues/"+id, map[string]any{"status": "in_progress"})
+	testutil.Call(t, testHandler.UpdateIssue, asRun(withURLParam(req, "id", id), caller, callerTask)).
+		Want(200).JSON(&resp)
+	wantRunOutcome(t, resp.RunOutcome, "agent", privateAgent, DispatchBlocked, ReasonInvocationNotAllowed)
+	if count := strings.Count(logs.String(), "issue transition would leave incomplete wait"); count != 1 {
+		t.Fatalf("expected one wait audit after invocation denial: %s", logs.String())
+	}
+}

@@ -78,9 +78,9 @@ func TestStuckWorkDigestCountsIncompleteWaits(t *testing.T) {
 	}
 	wake := func(issue string, deadline any) {
 		f.exec(`INSERT INTO issue_wakeup
-			(id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, event_types, condition, expires_at)
+			(id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, event_types, condition, expires_at, on_timeout)
 			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'follow up', 'event', 'once', '{condition.met}',
-			        '{"type":"issue_field","field":"status","value":"done"}', $5)`,
+			        '{"type":"issue_field","field":"status","value":"done"}', $5, 'wake')`,
 			ws, issue, f.agentID, f.fx.UserID, deadline)
 	}
 	blocked := newIssue("blocked")

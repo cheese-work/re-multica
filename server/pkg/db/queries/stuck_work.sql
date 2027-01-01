@@ -86,8 +86,8 @@ WITH candidates AS (
       AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
           AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
 ), fields AS (
-    SELECT i.id, i.revision,
-        CASE WHEN i.human_wait THEN
+    SELECT i.id, i.revision, i.status,
+        CASE WHEN i.human_wait OR COALESCE(card.has_event, false) THEN
             COALESCE(card.has_event, false)
         ELSE
             COALESCE(w.has_event, false)
@@ -102,7 +102,7 @@ WITH candidates AS (
                       WHERE cs.workspace_id = child.workspace_id AND cs.key = child.status
                         AND cs.category IN ('done','closed'))))
         END AS has_event,
-        CASE WHEN i.human_wait THEN
+        CASE WHEN i.human_wait OR COALESCE(card.has_event, false) THEN
             COALESCE(card.has_recipient, false)
             OR EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = i.workspace_id
                 AND m.user_id = i.member_assignee_id)
@@ -112,7 +112,7 @@ WITH candidates AS (
                 AND a.id = i.assignee_id AND i.assignee_type = 'agent')
         END AS has_owner,
         i.due_date IS NOT NULL OR (
-            NOT i.human_wait
+            NOT i.human_wait AND NOT COALESCE(card.has_event, false)
             AND COALESCE(w.has_deadline, false)
         ) AS has_deadline
     FROM candidates i
@@ -123,24 +123,26 @@ WITH candidates AS (
           AND n.type = 'agent_question' AND n.recipient_type = 'member'
           AND n.details->>'comment_id' = c.id::text
         LEFT JOIN member m ON m.workspace_id = c.workspace_id AND m.user_id = n.recipient_id
-        WHERE i.human_wait
+        WHERE (i.human_wait OR COALESCE(c.question->>'holds_step', '') <> '')
           AND c.workspace_id = i.workspace_id AND c.issue_id = i.id
           AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL
     ) card ON true
     LEFT JOIN LATERAL (
         SELECT bool_or(true) AS has_event,
-               bool_or(w.expires_at IS NOT NULL OR w.kind = 'at') AS has_deadline
+               bool_or(w.kind = 'at' OR (w.expires_at IS NOT NULL AND w.on_timeout = 'wake')) AS has_deadline
         FROM issue_wakeup w
         JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
         WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
           AND w.system_rule IS NULL AND w.mode = 'once'
           AND (w.kind = 'at' AND w.next_fire_at IS NOT NULL
+               OR w.kind = 'event' AND w.filter_task_id IS NOT NULL
+                   AND w.event_types && ARRAY['task.completed', 'task.failed', 'task.cancelled']::text[]
                OR w.condition->>'type' IS NOT NULL
                    AND (w.condition->>'type', COALESCE(w.condition->>'event', ''))
                        <> ('pull_request', 'conflicts'))
     ) w ON true
 )
-SELECT id, revision, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
+SELECT id, revision, status, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
        NOT has_deadline AS missing_deadline
 FROM fields
 WHERE NOT (has_event AND has_owner AND has_deadline)
