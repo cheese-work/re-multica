@@ -263,7 +263,17 @@ func TestDiscordInboundGateDB(t *testing.T) {
 	}
 
 	// The real gate is still off. Exercise a separately configured gate without a model call.
-	var reviewLog bytes.Buffer
+	if os.Getenv("MULTICA_CAUSE_POLICY_JSON") == "" {
+		policy, err := os.ReadFile("../../ciguard/testdata/cause.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("MULTICA_CAUSE_POLICY_JSON", string(policy))
+	}
+	var adviceLog, reviewLog bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&adviceLog, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	outbound = NewOutbound(q, outboundguard.Gate{
 		Terms: func(context.Context, string) ([]outboundguard.Term, error) {
 			return []outboundguard.Term{{Kind: "issue_prefix", Value: "QA"}}, nil
@@ -273,7 +283,7 @@ func TestDiscordInboundGateDB(t *testing.T) {
 	outbound.Reviews = &outboundguard.Reviews{Pool: pool, Bus: bus}
 	fx.Cleanup(t, "DELETE FROM inbox_item WHERE workspace_id=$1", fx.WorkspaceID)
 	fx.QueryRow(t, `SELECT d.task_id,t.chat_session_id FROM channel_task_delivery d JOIN agent_task_queue t ON t.id=d.task_id WHERE d.installation_id=$1 AND d.channel_chat_id='server'`, row.ID).Scan(&taskID, &chatID)
-	const held = "Do not share QA-123."
+	const held = "Most likely cause is a failed retry. Do not share QA-123."
 	msgID := fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chatID, "task_id": taskID, "role": "assistant", "content": held})
 	event := events.Event{ChatSessionID: chatID, TaskID: taskID, Payload: protocol.ChatDonePayload{Content: held}}
 	for range 2 {
@@ -329,6 +339,10 @@ func TestDiscordInboundGateDB(t *testing.T) {
 	if len(replies) != 0 {
 		t.Fatal("posted before valid approval")
 	}
+	const advisory = `"guard":"cause_evidence"`
+	if bytes.Contains(adviceLog.Bytes(), []byte(advisory)) {
+		t.Fatal("warned before valid approval")
+	}
 	var wg sync.WaitGroup
 	results := make(chan error, 4)
 	for range 4 {
@@ -360,6 +374,14 @@ func TestDiscordInboundGateDB(t *testing.T) {
 	}
 	if bytes.Contains(reviewLog.Bytes(), []byte(held)) || !bytes.Contains(reviewLog.Bytes(), []byte("outbound approved")) {
 		t.Fatal("missing safe approval event")
+	}
+	if got := bytes.Count(adviceLog.Bytes(), []byte(advisory)); got != 1 {
+		t.Fatalf("got %d cause advisories, want one", got)
+	}
+	for _, fragment := range []string{"failed retry", "QA-123"} {
+		if bytes.Contains(adviceLog.Bytes(), []byte(fragment)) || bytes.Contains(reviewLog.Bytes(), []byte(fragment)) {
+			t.Fatal("logged held draft text")
+		}
 	}
 }
 
