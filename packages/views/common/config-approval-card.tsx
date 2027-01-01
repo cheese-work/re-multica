@@ -10,7 +10,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { KeyRound } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { getPasskey, isPasskeyPromptDismissed, passkeysUsable } from "../auth/passkey";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { GitHubMark } from "../settings/components/github-mark";
 
 type Props = { workspaceId: string; proposalId: string };
@@ -134,6 +134,7 @@ export function ConfigApprovalCard(props: Props) {
 }
 
 function Approval({ workspaceId, proposalId, userId }: Props & { userId: string }) {
+  const locale = useLocale();
   const { t } = useT("common");
   const settingsPath = useWorkspacePaths().settings();
   const args = [workspaceId, proposalId] as const;
@@ -190,7 +191,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
     {pending && renderers[data.operation](data)}
     <div className="mt-3" aria-live="polite">
-      {status === "applied" && <p className="font-medium">{t(($) => $.config_approval.verified)}{time && <> · <time dateTime={time}>{new Date(time).toLocaleString()}</time></>}</p>}
+      {status === "applied" && <p className="font-medium">{t(($) => $.config_approval.verified)}{time && <> · <time dateTime={time}>{new Date(time).toLocaleString(locale)}</time></>}</p>}
       {status === "declined" && <p>{t(($) => $.config_approval.declined)}</p>}
       {step === "passkey" && <p>{t(($) => $.config_approval.prompt)}</p>}
       {step === "saving" && <p>{t(($) => $.config_approval.applying)}</p>}
@@ -199,7 +200,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       {failure === "setup" && <p>{t(($) => $.config_approval.setup)}{" "}
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
       {pending && workspaceSettings?.waiting_for_review && <p>{t(($) => $.config_approval.waiting_for_review)}</p>}
-      {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString() })}</p>}
+      {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString(locale) })}</p>}
     </div>
     {(stale || failure === "failed") && <Button type="button" className="mt-3 min-h-11" variant="outline" onClick={async () => {
       setCopied(await copyText(`Please file a fresh configuration approval for proposal ${proposalId}. Keep the proposed values inside the approval card.`));

@@ -158,6 +158,7 @@ services:
       GITHUB_API_HEADROOM_FLOOR: ${GITHUB_API_HEADROOM_FLOOR:-}
       MULTICA_APP_SCOPE_ORG: ${MULTICA_APP_SCOPE_ORG:-}
       MULTICA_APP_SCOPE_SOURCE: ${MULTICA_APP_SCOPE_SOURCE:-}
+      MULTICA_QUESTION_TIMING_SHADOW_RECIPIENT: ${MULTICA_QUESTION_TIMING_SHADOW_RECIPIENT:-}
       # Public URL the API is reachable at from the open internet, no
       # trailing slash. Used to mint absolute webhook URLs for autopilot
       # webhook triggers. Leave unset behind a same-origin reverse proxy

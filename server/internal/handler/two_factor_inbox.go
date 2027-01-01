@@ -23,6 +23,7 @@ var twoFactorInboxTitles = map[service.TwoFactorEvent]string{
 	service.TwoFactorPasskeyRemoved:       "Passkey removed",
 	service.TwoFactorAuthenticatorAdded:   "Authenticator app added",
 	service.TwoFactorAuthenticatorRemoved: "Authenticator app removed",
+	service.TwoFactorRunsDisabled:         "Two-step verification for runs turned off",
 }
 
 func (h *Handler) notifyTwoFactorInbox(ctx context.Context, userID pgtype.UUID, event service.TwoFactorEvent, remaining int, at time.Time) {

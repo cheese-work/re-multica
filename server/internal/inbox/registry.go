@@ -13,6 +13,7 @@ import (
 
 const TypeAccountSecurity = "account_security"
 const TypeStuckWorkDigest = "stuck_work_digest"
+const TypeRuntimeQueueNotice = "runtime_queue_notice"
 const TypeScheduledAutopilotFailed = "scheduled_autopilot_failed"
 const TypeReadVolumeAlert = "read_volume_alert"
 const TypeConfigApprovalRequested = "config_approval_requested"
@@ -59,6 +60,7 @@ var typeGroups = map[string]string{
 
 	"issue_subscribed":           "",
 	TypeStuckWorkDigest:          "",
+	TypeRuntimeQueueNotice:       "",
 	TypeScheduledAutopilotFailed: "",
 	TypeReadVolumeAlert:          "",
 	TypeAccountSecurity:          "",
@@ -75,10 +77,12 @@ var typeGroups = map[string]string{
 	"app_tool_calls_quota_exceeded":   "",
 	TypeManagedGitHubRevocationFailed: "",
 	// An agent stopped getting prompt cache hits (RC-703); sent once per drop.
-	"agent_cache_alarm":    "",
-	"children_done":        "",
-	"blockers_done":        "",
-	"project_owner_joined": "",
+	"agent_cache_alarm": "",
+	// An upload was refused at the storage limit (MUL-12471); owners and admins.
+	"storage_quota_exceeded": "",
+	"children_done":          "",
+	"blockers_done":          "",
+	"project_owner_joined":   "",
 	// The agent is stopped until the person answers these.
 	"app_action_requested": "",
 	// An agent asked this person a question on an issue (MUL-7067) and
@@ -88,6 +92,13 @@ var typeGroups = map[string]string{
 	"question_follow_up":    "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
+	// A run waits for this person's two-step verification (MUL-12583), or
+	// waited a day and was cancelled.
+	"run_verification_required": "",
+	"run_verification_expired":  "",
+	// A run changed an agent's instructions on a machine that asks for
+	// two-step verification, and this person has to confirm it.
+	"instruction_change_requested": "",
 }
 
 // legacyTypes are types earlier releases wrote and this server no longer

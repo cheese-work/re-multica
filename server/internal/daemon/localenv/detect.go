@@ -33,6 +33,9 @@ type Listener struct {
 // declared, so a repository with no environments file still shows what its
 // agent started.
 type Detector struct {
+	// PublicHost is the host in a server's URL, as ParsePublicHost returns it.
+	PublicHost string
+
 	// ignore holds command names that are never an environment: the agent
 	// CLIs themselves and the multica binary.
 	ignore  map[string]bool
@@ -95,7 +98,8 @@ func NewDetector(ignoreCommands []string) *Detector {
 		}
 	}
 	return &Detector{
-		ignore: ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, webScheme: probeWeb, now: time.Now,
+		PublicHost: DefaultHost,
+		ignore:     ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, webScheme: probeWeb, now: time.Now,
 		seen: make(map[string]*sighting), procs: make(map[int]Process), cdp: make(map[[2]int]bool),
 		procChecks: make(map[int]*recheck), probeChecks: make(map[[2]int]*recheck),
 		web: make(map[[2]int]string), webChecks: make(map[[2]int]*recheck),
@@ -204,7 +208,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		// Only a web server gets a URL, which is also what gets it bridged.
 		url := ""
 		if scheme := web[[2]int{c.PID, c.Port}]; scheme != "" {
-			url = fmt.Sprintf("%s://localhost:%d", scheme, c.Port)
+			url = fmt.Sprintf("%s://%s:%d", scheme, d.PublicHost, c.Port)
 		}
 		found[key] = Environment{
 			Key: key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected, Kind: KindServer,
