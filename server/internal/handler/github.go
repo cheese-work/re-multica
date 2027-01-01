@@ -1652,7 +1652,20 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "deployment not recorded")
 			return
 		}
-	case "check_suite", "check_run", "status", "workflow_run":
+	case "workflow_run":
+		var payload struct {
+			Run struct {
+				ID         int64  `json:"id"`
+				Attempt    int    `json:"run_attempt"`
+				Conclusion string `json:"conclusion"`
+			} `json:"workflow_run"`
+		}
+		if err := json.Unmarshal(body, &payload); err == nil && payload.Run.ID > 0 {
+			slog.Info("github: received workflow_run",
+				"run_id", payload.Run.ID, "attempt", payload.Run.Attempt, "conclusion", payload.Run.Conclusion)
+		}
+		h.triggerPRRefreshFromCIEvent(ctx, body)
+	case "check_suite", "check_run", "status":
 		// CI events are pure triggers under Plan C (MUL-5265): their payload is
 		// never read for display. Each just asks the API pipeline to re-fetch
 		// the authoritative snapshot for the PR(s) it concerns.
