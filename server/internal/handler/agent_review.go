@@ -253,8 +253,16 @@ func (h *Handler) queueAgentReviewRetry(ctx context.Context, pr db.GithubPullReq
 	return err == nil
 }
 
-// readAgentReviewPR reads head, base, labels (null stays unknown), every changed path and author labs;
-// state that moves while reading, or a list GitHub truncates, is an error.
+// agentReviewSource is what GitHub says about a pull request. Commits proven to
+// be clean merges of the base have no author entry.
+type agentReviewSource struct {
+	meta                    agentReviewPRMeta
+	files, authors          []string
+	authoredAt, committedAt []pgtype.Timestamptz
+	refused                 bool // an App merge commit could not be proven clean
+	previousReviewProven    bool
+}
+
 type agentReviewPRMeta struct {
 	Head, Base struct{ SHA, Ref string }
 	Labels     []struct{ Name string }
@@ -270,22 +278,41 @@ func agentReviewPRPath(pr db.GithubPullRequest) string {
 	return fmt.Sprintf("%s/pulls/%d", agentReviewRepoPath(pr), pr.PrNumber)
 }
 
+// readAgentReviewPR reads head, base, labels (null stays unknown), every changed path and author labs;
+// state that moves while reading, or a list GitHub truncates, is an error.
 func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest) (agentreview.PR, error) {
 	return h.readAgentReviewPRForPass(ctx, client, pr, db.AgentReviewPass{})
 }
 
 func (h *Handler) readAgentReviewPRForPass(ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest, pass db.AgentReviewPass) (agentreview.PR, error) {
-	var meta, again agentReviewPRMeta
-	path := agentReviewPRPath(pr)
+	source, err := readAgentReviewSourceWithPass(ctx, client, pr, nil, pass)
+	if err != nil {
+		return agentreview.PR{}, err
+	}
+	return h.resolveAgentReviewSource(ctx, pr, source)
+}
+
+// readAgentReviewSource reuses what kept holds for the exact head and base. Every
+// call reads the live pull request first.
+func readAgentReviewSource(ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest, kept *reviewEvidenceStore) (agentReviewSource, error) {
+	return readAgentReviewSourceWithPass(ctx, client, pr, kept, db.AgentReviewPass{})
+}
+
+func readAgentReviewSourceWithPass(ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest, kept *reviewEvidenceStore, pass db.AgentReviewPass) (agentReviewSource, error) {
 	repoPath := agentReviewRepoPath(pr)
+	path := agentReviewPRPath(pr)
+	var meta, again agentReviewPRMeta
 	var files []struct {
 		Filename string `json:"filename"`
 		Previous string `json:"previous_filename"`
 	}
 	var commits []agentReviewCommit
-	var out agentreview.PR
+	var out agentReviewSource
 	err := client.GetFreshJSON(ctx, pr.InstallationID, path, &meta)
 	if err == nil {
+		if source, ok := kept.confirm(pr.ID, meta); ok {
+			return source, nil
+		}
 		err = agentReviewPages(ctx, client, pr, path+"/files", meta.Changed, &files)
 	}
 	if err == nil {
@@ -319,17 +346,24 @@ func (h *Handler) readAgentReviewPRForPass(ctx context.Context, client *ghsnapsh
 			if botLogin == "" {
 				botLogin = displayGitHubBotLogin(ctx)
 			}
-			if botLogin != "" && name == botLogin && agentReviewCleanBaseMerge(ctx, read, commit, meta.Base.SHA) {
+			key := reviewMergeKey{pr.ID, commit.SHA, meta.Base.SHA}
+			clean, known := kept.merge(key)
+			if !known && botLogin != "" && name == botLogin {
+				clean = agentReviewCleanBaseMerge(ctx, read, commit, meta.Base.SHA)
+				if proofErr != nil {
+					return out, proofErr
+				}
+				kept.keepMerge(key, clean)
+			}
+			if clean {
 				continue
 			}
+			out.refused = true
 		}
 		authors = append(authors, name)
 		authorDate, committerDate := commit.Commit.Author.Date, commit.Commit.Committer.Date
 		authoredAt = append(authoredAt, pgtype.Timestamptz{Time: authorDate, Valid: !authorDate.IsZero()})
 		committedAt = append(committedAt, pgtype.Timestamptz{Time: committerDate, Valid: !committerDate.IsZero()})
-	}
-	if proofErr != nil {
-		return out, proofErr
 	}
 	err = client.GetFreshJSON(ctx, pr.InstallationID, path, &again)
 	if err == nil && ((again.Labels == nil) != (meta.Labels == nil) || again.Head != meta.Head || again.Base != meta.Base || !slices.Equal(again.Labels, meta.Labels)) {
@@ -338,21 +372,30 @@ func (h *Handler) readAgentReviewPRForPass(ctx context.Context, client *ghsnapsh
 	if err != nil {
 		return out, err
 	}
-	out.HeadSHA, out.BaseSHA, out.BaseRef = meta.Head.SHA, meta.Base.SHA, meta.Base.Ref
-	out.PreviousReviewProven = carried != nil
-	if meta.Labels != nil {
+	for _, f := range files {
+		out.files = append(out.files, f.Filename, f.Previous)
+	}
+	out.meta, out.authors, out.authoredAt, out.committedAt = meta, authors, authoredAt, committedAt
+	out.previousReviewProven = carried != nil
+	kept.keep(pr.ID, out)
+	return out, nil
+}
+
+// resolveAgentReviewSource adds the author labs the recorded runs prove now.
+func (h *Handler) resolveAgentReviewSource(ctx context.Context, pr db.GithubPullRequest, source agentReviewSource) (agentreview.PR, error) {
+	out := agentreview.PR{HeadSHA: source.meta.Head.SHA, BaseSHA: source.meta.Base.SHA,
+		BaseRef: source.meta.Base.Ref, Files: slices.Clone(source.files), PreviousReviewProven: source.previousReviewProven}
+	if source.meta.Labels != nil {
 		out.Labels = []string{}
 	}
-	for _, l := range meta.Labels {
+	for _, l := range source.meta.Labels {
 		out.Labels = append(out.Labels, l.Name)
 	}
-	for _, f := range files {
-		out.Files = append(out.Files, f.Filename, f.Previous)
-	}
+	authors := source.authors
 	// Resolve each commit independently. One matched commit cannot supply
 	// evidence for another, even when the author names are identical.
 	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{
-		PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors, AuthoredAt: authoredAt, CommittedAt: committedAt,
+		PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors, AuthoredAt: source.authoredAt, CommittedAt: source.committedAt,
 	})
 	canonical := slices.Clone(authors)
 	labs := make([][]string, len(authors))

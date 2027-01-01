@@ -385,7 +385,6 @@ export function ProjectWorkbenchOverview({
           <ProjectResourcesSection
             projectId={project.id}
             readOnly={isArchived}
-            defaultOpen={false}
           />
         </div>
       </div>

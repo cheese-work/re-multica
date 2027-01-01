@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -74,14 +75,21 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		if err != nil {
 			return err
 		}
+		waiting := make([]pgtype.UUID, 0)
 		stalled := make([]pgtype.UUID, 0)
+		queueStats := make(map[pgtype.UUID]db.ListRuntimeStallsRow)
 		for _, row := range rows {
-			if row.Cause == "queue" {
+			if row.Cause != "queue" {
+				continue
+			}
+			waiting = append(waiting, row.AgentID)
+			if row.CanOpen {
 				stalled = append(stalled, row.AgentID)
+				queueStats[row.AgentID] = row
 			}
 		}
 		changes, err := q.SyncRuntimeQueueIncidents(ctx, db.SyncRuntimeQueueIncidentsParams{
-			Scope: scope, StalledAgentIds: stalled,
+			Scope: scope, StalledAgentIds: stalled, WaitingAgentIds: waiting,
 		})
 		if err != nil || len(changes) == 0 {
 			return err
@@ -96,7 +104,7 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		}
 		for _, change := range changes {
 			for _, recipient := range byWorkspace[change.WorkspaceID] {
-				if err := deliverQueueStall(ctx, q, &pending, change, recipient); err != nil {
+				if err := deliverQueueStall(ctx, q, &pending, change, queueStats[change.AgentID], recipient); err != nil {
 					return err
 				}
 			}
@@ -109,13 +117,14 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 	return rows, err
 }
 
-func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, recipient pgtype.UUID) error {
+func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, queue db.ListRuntimeStallsRow, recipient pgtype.UUID) error {
 	title := change.AgentName + "'s queue stall cleared"
-	body := "The watchdog no longer sees waiting work with free capacity and no recent start."
+	body := "No eligible run has been waiting for 10 minutes."
 	severity, phase := "info", "recovered"
 	if change.Opened {
 		title = change.AgentName + "'s queue is stalled"
-		body = "Work has waited at least 10 minutes without a start while capacity is available."
+		body = fmt.Sprintf("Waiting runs: %d. Oldest queued since %s. Work has waited without a start while capacity is available.",
+			queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339))
 		severity, phase = "attention", "stalled"
 	}
 	details, _ := json.Marshal(map[string]string{"runtime_stall": "queue/" + phase, "agent_id": util.UUIDToString(change.AgentID)})
@@ -131,6 +140,21 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 func (s *TaskService) NoticeReviewWithoutRuntime(ctx context.Context, issue db.Issue, subject, body string) error {
 	return s.noticeRuntimeManagers(ctx, issue.WorkspaceID, issue.ID, "task_failed", "review_runtime_wait",
 		util.UUIDToString(issue.ID)+"/"+subject, "Review has no eligible runtime", body)
+}
+
+// NoticeReviewClaimFailing tells workspace managers once per review run that it
+// keeps failing before it can start, and why. The mark commits with the inbox
+// rows and stays on the run, so a manager who deletes the notice does not get it
+// again. It holds the run ID because a retry copies the context of its parent.
+func (s *TaskService) NoticeReviewClaimFailing(ctx context.Context, issue db.Issue, taskID pgtype.UUID, reason string) error {
+	return s.noticeRuntimeManagers(ctx, issue.WorkspaceID, issue.ID, "task_failed", "review_claim_failing", util.UUIDToString(taskID),
+		"Review cannot start", "A queued review failed at least 3 times before it could start. It stays queued and retries. Last reason: "+reason,
+		func(tx pgx.Tx) (bool, error) {
+			tag, err := tx.Exec(ctx, `UPDATE agent_task_queue
+				SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('review_claim_notified',id)
+				WHERE id=$1 AND context->>'review_claim_notified' IS DISTINCT FROM id::text`, taskID)
+			return tag.RowsAffected() == 1, err
+		})
 }
 
 func checksIssueWait(cause string) bool {

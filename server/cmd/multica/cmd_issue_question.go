@@ -79,6 +79,7 @@ func init() {
 	issueQuestionCmd.AddCommand(issueQuestionRevokeCmd)
 
 	f := issueQuestionAskCmd.Flags()
+	f.String("concept-decision-url", "", "Link to the owner's concept decision (required for a preview)")
 	f.String("decision-kind", "", "Decision route: gate1_design, gate2_preview or risk (required when parking under the evidence gate)")
 	for _, field := range (&agentquestion.Details{}).Fields() {
 		f.String(strings.ReplaceAll(field.Name, "_", "-"), "", field.Label)
@@ -119,6 +120,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	payload.Text = text
+	if cmd.Flags().Changed("concept-decision-url") {
+		payload.ConceptDecisionURL, _ = cmd.Flags().GetString("concept-decision-url")
+	}
 	if cmd.Flags().Changed("decision-kind") {
 		raw, _ := cmd.Flags().GetString("decision-kind")
 		kind, err := transitiongate.ParseDecisionKind(raw)

@@ -957,3 +957,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)::uuid
        OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 ORDER BY number ASC
 LIMIT sqlc.arg(row_limit)::int;
+
+-- name: SetIssueExperienceCard :exec
+UPDATE issue SET experience_card = sqlc.arg(card)
+WHERE id = $1 AND workspace_id = $2;
