@@ -237,6 +237,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
 
 function WaitingApproval({ data, workspaceId, proposalId }: Props & { data: ApprovalData }) {
   const { t } = useT("common");
+  const locale = useLocale();
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.remindConfigApproval>>>();
@@ -281,7 +282,7 @@ function WaitingApproval({ data, workspaceId, proposalId }: Props & { data: Appr
       {failed && <p>{t(($) => $.config_approval.remind_failed)}</p>}
       {cooldown && <p ref={confirmation} tabIndex={-1}>
         {result?.sent ? t(($) => $.config_approval.remind_sent) : t(($) => $.config_approval.remind_already)}{" "}
-        {t(($) => $.config_approval.remind_next, { time: new Date(cooldown).toLocaleString() })}
+        {t(($) => $.config_approval.remind_next, { time: new Date(cooldown).toLocaleString(locale) })}
       </p>}
     </div>
   </section>;
