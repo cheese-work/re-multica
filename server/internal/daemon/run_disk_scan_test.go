@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -63,7 +65,7 @@ func TestRunDiskTruncatedScanStillEnforcesLimit(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
 	ctx = context.WithValue(ctx, runDiskContextKey{}, runDiskWatch{cancel: cancel, lease: lease, newRoot: runRoot})
-	measure := func(context.Context, string, time.Time, []string, bool) (dirFootprint, error) {
+	measure := func(context.Context, string, time.Time) (dirFootprint, error) {
 		return dirFootprint{physicalBytes: 4096, truncated: true}, nil
 	}
 	stop := d.watchRunDiskWithMeasure(ctx, runRoot, 4096, log, measure)
@@ -82,7 +84,7 @@ func TestRunDiskTruncatedScanStillEnforcesLimit(t *testing.T) {
 	}
 }
 
-func TestRunDiskReusedFolderCanStartAtLimit(t *testing.T) {
+func TestRunDiskReusedFolderCanStartWithTruncatedBaseline(t *testing.T) {
 	t.Setenv("MULTICA_DAEMON_RUN_FOLDER_LIMIT", "on")
 	root := t.TempDir()
 	runRoot := filepath.Join(root, "run")
@@ -95,9 +97,9 @@ func TestRunDiskReusedFolderCanStartAtLimit(t *testing.T) {
 	defer cancel(nil)
 	ctx = context.WithValue(ctx, runDiskContextKey{}, runDiskWatch{cancel: cancel})
 	sampled := make(chan struct{})
-	measure := func(context.Context, string, time.Time, []string, bool) (dirFootprint, error) {
+	measure := func(context.Context, string, time.Time) (dirFootprint, error) {
 		close(sampled)
-		return dirFootprint{physicalBytes: limit}, nil
+		return dirFootprint{physicalBytes: limit, truncated: true}, nil
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	stop := d.watchRunDiskWithMeasure(ctx, runRoot, limit, log, measure)
@@ -110,5 +112,72 @@ func TestRunDiskReusedFolderCanStartAtLimit(t *testing.T) {
 	stop()
 	if cause := runDiskLimitCause(ctx); cause != nil {
 		t.Fatalf("reused folder could not start for cleanup: %v", cause)
+	}
+}
+
+func TestRunDiskScanProgressAcrossPasses(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"one", "two", "three"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := measureDirFootprint(root, time.Now().Add(time.Second), nil).physicalBytes
+	scan := runDiskScan{maxEntries: 1}
+	defer scan.close()
+	first, err := scan.next(t.Context(), root, time.Now().Add(time.Second))
+	if err != nil || !first.truncated || first.physicalBytes >= want {
+		t.Fatalf("first bounded pass = %+v, %v; full size = %d", first, err, want)
+	}
+	for range 5 {
+		got, err := scan.next(t.Context(), root, time.Now().Add(time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.truncated {
+			if got.physicalBytes != want {
+				t.Fatalf("complete sweep measured %d bytes, want %d", got.physicalBytes, want)
+			}
+			return
+		}
+	}
+	t.Fatal("bounded passes never completed the sweep")
+}
+
+func TestRunDiskIncludesLowerBoundsInP90(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		truncated bool
+		limit     int64
+	}{
+		{name: "truncated", truncated: true, limit: runDiskLimit},
+		{name: "limit-hit", limit: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MULTICA_DAEMON_RUN_FOLDER_LIMIT", "log")
+			root := t.TempDir()
+			runRoot := filepath.Join(root, "run")
+			if err := os.Mkdir(runRoot, 0700); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&logs, nil))
+			d := &Daemon{cfg: Config{WorkspacesRoot: root}, logger: log}
+			d.runDisk.history = make([]runDiskSample, 7)
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			ctx = context.WithValue(ctx, runDiskContextKey{}, runDiskWatch{cancel: cancel, lease: &runDiskReservation{expected: runDiskDefault}, newRoot: runRoot})
+			const observed = 2 << 30
+			measure := func(context.Context, string, time.Time) (dirFootprint, error) {
+				return dirFootprint{physicalBytes: observed, truncated: tc.truncated}, nil
+			}
+			d.watchRunDiskWithMeasure(ctx, runRoot, tc.limit, log, measure)()
+			if got := d.reserveRunDisk(diskModeLog, 1)[0].expected; got != observed {
+				t.Errorf("expected reservation = %d, want %d", got, observed)
+			}
+			if output := logs.String(); !strings.Contains(output, "lower_bound=true") || !strings.Contains(output, "peak_growth_bytes=2147483648") {
+				t.Errorf("missing calibration evidence: %s", output)
+			}
+		})
 	}
 }
