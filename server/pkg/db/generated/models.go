@@ -139,6 +139,11 @@ type AgentMcpServer struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgentQueueStall struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+}
+
 type AgentReviewPass struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	PullRequestID      pgtype.UUID        `json:"pull_request_id"`
@@ -2200,6 +2205,20 @@ type NotificationPreference struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type OwnerDecision struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	AnswerID         pgtype.UUID        `json:"answer_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	OwnerID          pgtype.UUID        `json:"owner_id"`
+	Gate             string             `json:"gate"`
+	Scope            []byte             `json:"scope"`
+	QuestionIdentity string             `json:"question_identity"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+}
+
 type PersonalAccessToken struct {
 	ID                     pgtype.UUID        `json:"id"`
 	UserID                 pgtype.UUID        `json:"user_id"`
@@ -2333,6 +2352,11 @@ type PluginStorage struct {
 	Value          string             `json:"value"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PrCiReviewDelay struct {
+	PullRequestID pgtype.UUID `json:"pull_request_id"`
+	HeadSha       string      `json:"head_sha"`
 }
 
 type PreviewProof struct {

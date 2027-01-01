@@ -41,8 +41,12 @@
     "test_cost": "검사는 모델마다 소규모 요청을 한 번 보내며 Sub2API 할당량을 사용할 수 있습니다.",
     "changed": "설정이 변경되었을 수 있습니다. 머신과 검사 결과를 확인한 후 다시 시도하세요.",
     "discard": "변경 취소",
-    "machine_option": "{{machine}} · {{status}}",
+    "setup": "연결 설정",
+    "source": "모델 소스",
+    "workspace_connection": "워크스페이스 연결",
+    "machine_account": "머신 계정",
     "results": {
+      "attention": "확인 필요",
       "untested": "미검사",
       "passed": "통과",
       "server_unconfigured": "서버 관리자에게 설정 완료를 요청하세요.",

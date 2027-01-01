@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -48,7 +48,15 @@ const runtimes = [
 ];
 
 function button(name: string) {
-  return screen.getByRole("button", { name }) as HTMLButtonElement;
+  return screen.getByRole<HTMLButtonElement>("button", { name });
+}
+
+function step(name: string) {
+  return within(screen.getByRole("list", { name: copy.setup })).getByRole("button", { name });
+}
+
+function action(name: string) {
+  return screen.getAllByRole<HTMLButtonElement>("button", { name }).at(-1)!;
 }
 
 function show() {
@@ -78,18 +86,19 @@ it("saves a write-only key, tests it, enables the default and disables it", asyn
   });
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: /Fixture Claude/ });
-  await user.selectOptions(screen.getByRole("combobox", { name: copy.runtime }), "claude-fixture");
-  await user.type(screen.getByLabelText(copy.key), "key-fixture");
+  await screen.findByRole("radio", { name: /Fixture Claude/ });
+  await user.click(screen.getByRole("radio", { name: /Fixture Claude/ }));
+  await user.click(step(copy.key));
+  await user.type(screen.getByLabelText(copy.key, { selector: "input" }), "key-fixture");
   await user.click(screen.getByRole("button", { name: copy.save }));
   await waitFor(() => expect(fixture.save).toHaveBeenLastCalledWith("workspace-fixture", {
     enabled: false, runtime_id: "claude-fixture", credential: "key-fixture", revision: 0,
   }));
-  await waitFor(() => expect((screen.getByLabelText(copy.key) as HTMLInputElement).value).toBe(""));
-  expect(button(copy.enable).disabled).toBe(true);
-  await user.click(screen.getByRole("button", { name: copy.test }));
-  await waitFor(() => expect(button(copy.enable).disabled).toBe(false));
-  await user.click(screen.getByRole("button", { name: copy.enable }));
+  await waitFor(() => expect((screen.getByLabelText(copy.key, { selector: "input" }) as HTMLInputElement).value).toBe(""));
+  expect(action(copy.enable).disabled).toBe(true);
+  await user.click(action(copy.test));
+  await waitFor(() => expect(action(copy.enable).disabled).toBe(false));
+  await user.click(action(copy.enable));
   await screen.findByText(copy.on);
   await user.click(screen.getByRole("button", { name: copy.disable }));
   await user.click(button("Confirm disable"));
@@ -102,13 +111,15 @@ it("cannot submit the unchanged configuration or revoke its active lease from Se
   fixture.list.mockResolvedValue(runtimes);
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: /Fixture Claude/ });
+  await screen.findByText(copy.on);
+  await user.click(step(copy.key));
   const save = button(copy.save);
   expect(save.disabled).toBe(true);
   await user.click(save);
   fireEvent.submit(save.closest("form")!);
   expect(fixture.save).not.toHaveBeenCalled();
-  expect(button(copy.test).disabled).toBe(false);
+  await user.click(step(copy.test));
+  expect(action(copy.test).disabled).toBe(false);
 });
 
 it("keeps the unsaved draft after failure and tests only the saved configuration", async () => {
@@ -118,23 +129,29 @@ it("keeps the unsaved draft after failure and tests only the saved configuration
   fixture.save.mockRejectedValueOnce(new Error("fixture")).mockResolvedValueOnce(enabled);
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: /Fixture Claude/ });
-  const key = screen.getByLabelText(copy.key) as HTMLInputElement;
-  await user.click(button(copy.test));
+  await screen.findByText(copy.on);
+  const key = screen.getByLabelText(copy.key, { selector: "input" }) as HTMLInputElement;
+  await user.click(action(copy.test));
   await screen.findByText(copy.check_models);
+  await user.click(step(copy.key));
   await user.type(key, "new-fixture-key");
-  expect(button(copy.test).disabled).toBe(true);
-  await user.click(button(copy.test));
+  await user.click(step(copy.test));
+  expect(action(copy.test).disabled).toBe(true);
+  await user.click(action(copy.test));
   expect(fixture.test).toHaveBeenCalledTimes(1);
+  await user.click(step(copy.key));
   await user.click(button(copy.save));
   await screen.findByText(copy.save_failed);
   expect(key.value).toBe("new-fixture-key");
-  expect(button(copy.test).disabled).toBe(true);
+  await user.click(step(copy.test));
+  expect(action(copy.test).disabled).toBe(true);
+  await user.click(step(copy.key));
   await user.click(button(copy.save));
   await screen.findByText("Connection saved.");
   expect(key.value).toBe("");
   expect(screen.getByText(copy.key_saved)).toBeTruthy();
-  expect(button(copy.test).disabled).toBe(false);
+  await user.click(step(copy.test));
+  expect(action(copy.test).disabled).toBe(false);
 });
 
 it("blocks a stale save after a 409 and retries with the refreshed revision after discard", async () => {
@@ -144,8 +161,9 @@ it("blocks a stale save after a 409 and retries with the refreshed revision afte
     .mockResolvedValueOnce({ ...configured, revision: 3 });
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: /Fixture Claude/ });
-  const key = screen.getByLabelText(copy.key) as HTMLInputElement;
+  await screen.findByText(copy.off);
+  await user.click(step(copy.key));
+  const key = screen.getByLabelText(copy.key, { selector: "input" }) as HTMLInputElement;
   await user.type(key, "stale");
   await user.click(button(copy.save));
   await screen.findByText(copy.changed);
@@ -157,6 +175,7 @@ it("blocks a stale save after a 409 and retries with the refreshed revision afte
   await user.click(button(copy.discard));
   expect(key.value).toBe("");
   expect(screen.queryByText(copy.changed)).toBeNull();
+  await user.click(step(copy.key));
   await user.type(key, "replacement");
   await user.click(button(copy.save));
   await screen.findByText(copy.saved);
@@ -165,7 +184,7 @@ it("blocks a stale save after a 409 and retries with the refreshed revision afte
   });
 });
 
-it("only lists Claude machines without a profile in the menu and setup list", async () => {
+it("only lists Claude machines without a profile in the setup list", async () => {
   fixture.get.mockResolvedValue(initial);
   fixture.list.mockResolvedValue([
     ...runtimes,
@@ -174,31 +193,35 @@ it("only lists Claude machines without a profile in the menu and setup list", as
     { ...runtimes[0], id: "profile", name: "Profile Claude", profile_id: "custom" },
   ]);
   show();
-  await screen.findByRole("option", { name: /Fixture Claude/ });
-  expect(screen.getAllByRole("option").map((option) => (option as HTMLOptionElement).value))
-    .toEqual(["", "claude-fixture", "claude-other"]);
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent))
-    .toEqual([expect.stringContaining("Fixture Claude"), expect.stringContaining("Other Claude")]);
+  await screen.findByRole("radio", { name: /Fixture Claude/ });
+  expect(screen.getAllByRole<HTMLInputElement>("radio").map((radio) => radio.value))
+    .toEqual(["claude-fixture", "claude-other"]);
 });
 
 it("keeps an unavailable machine visible and prevents selecting it", async () => {
   fixture.get.mockResolvedValue(initial);
   fixture.list.mockResolvedValue(runtimes);
   show();
-  const other = await screen.findByRole<HTMLOptionElement>("option", { name: /Other Claude/ });
+  const other = await screen.findByRole<HTMLInputElement>("radio", { name: /Other Claude/ });
   expect(other.disabled).toBe(true);
-  expect(other.textContent).toContain(copy.offline);
-  expect(other.textContent).toContain(copy.machine_unavailable);
-  expect(button(copy.save).disabled).toBe(true);
+  expect(other.closest("label")?.textContent).toContain(copy.offline);
+  expect(other.closest("label")?.textContent).toContain(copy.machine_unavailable);
+  expect(screen.queryByRole("button", { name: copy.save })).toBeNull();
 });
 
-it("shows a partial model result and keeps the connection off", async () => {
+it("guides setup in four steps and keeps the connection off after a partial result", async () => {
   fixture.get.mockResolvedValue({ ...configured, ...passed, opus_check: "model_unavailable" });
   fixture.list.mockResolvedValue(runtimes);
   show();
   await screen.findByText(copy.results.model_unavailable);
+  const steps = screen.getByRole("list", { name: copy.setup });
+  expect(within(steps).getAllByRole("listitem").map((item) => item.textContent))
+    .toEqual([copy.runtime, copy.key, copy.test, copy.enable]);
+  expect(within(steps).getByText(copy.test).getAttribute("aria-current")).toBe("step");
   expect(screen.getByText(copy.results.passed)).toBeTruthy();
-  expect(button(copy.enable).disabled).toBe(true);
+  expect(action(copy.enable).disabled).toBe(true);
+  await userEvent.setup().click(action(copy.enable));
+  expect(fixture.save).not.toHaveBeenCalled();
 });
 
 it.each(["rate_limited", "gateway_unreachable"] as const)("shows a %s retest while the connection stays on", async (reason) => {
@@ -212,7 +235,7 @@ it.each(["rate_limited", "gateway_unreachable"] as const)("shows a %s retest whi
   show();
   const user = userEvent.setup();
   await screen.findByText(copy.on);
-  await user.click(button(copy.test));
+  await user.click(action(copy.test));
   await screen.findByText(copy.results[reason]);
   expect(screen.getByText(copy.on)).toBeTruthy();
   expect(screen.queryByText(copy.checks_needed)).toBeNull();
@@ -223,7 +246,7 @@ it("confirms Disable in place and restores focus on cancel", async () => {
   fixture.list.mockResolvedValue(runtimes);
   show();
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: /Fixture Claude/ });
+  await screen.findByText(copy.on);
   const disable = button(copy.disable);
   await user.click(disable);
   expect(fixture.save).not.toHaveBeenCalled();
