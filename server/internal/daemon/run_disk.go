@@ -131,10 +131,11 @@ type runDiskWatch struct {
 type runDiskLimitError struct {
 	bytes int64
 	limit int64
+	root  string
 }
 
 func (e *runDiskLimitError) Error() string {
-	return fmt.Sprintf("run folder reached %s (limit %s); workspace kept", formatGiB(e.bytes), formatGiB(e.limit))
+	return fmt.Sprintf("run folder reached %s (limit %s); workspace kept at %q", formatGiB(e.bytes), formatGiB(e.limit), e.root)
 }
 
 func runDiskLimitCause(ctx context.Context) *runDiskLimitError {
@@ -144,6 +145,10 @@ func runDiskLimitCause(ctx context.Context) *runDiskLimitError {
 }
 
 func (d *Daemon) watchRunDisk(ctx context.Context, root string, limit int64, log *slog.Logger) func() {
+	return d.watchRunDiskWithMeasure(ctx, root, limit, log, measureDirFootprintWithErrors)
+}
+
+func (d *Daemon) watchRunDiskWithMeasure(ctx context.Context, root string, limit int64, log *slog.Logger, measure func(context.Context, string, time.Time, []string, bool) (dirFootprint, error)) func() {
 	watch, _ := ctx.Value(runDiskContextKey{}).(runDiskWatch)
 	mode := runDiskMode("MULTICA_DAEMON_RUN_FOLDER_LIMIT")
 	rel, err := filepath.Rel(d.cfg.WorkspacesRoot, root)
@@ -158,6 +163,10 @@ func (d *Daemon) watchRunDisk(ctx context.Context, root string, limit int64, log
 		var baseline, peak int64
 		haveBaseline := root == watch.newRoot
 		reportedLimit := false
+		firstSample := true
+		var reusedCeiling int64
+		complete := false
+		truncationLogged := false
 		measurementFailed := false
 		sample := func(measureCtx context.Context, canStop bool) {
 			info, err := os.Lstat(root)
@@ -166,12 +175,17 @@ func (d *Daemon) watchRunDisk(ctx context.Context, root string, limit int64, log
 			}
 			var size dirFootprint
 			if err == nil {
-				size, err = measureDirFootprintWithErrors(measureCtx, root, time.Now().Add(2*time.Second), nil, true)
-				if err == nil && size.truncated {
-					err = fmt.Errorf("run folder scan budget exhausted")
+				size, err = measure(measureCtx, root, time.Now().Add(2*time.Second), nil, true)
+			}
+			complete = err == nil && !size.truncated
+			if firstSample && complete && !haveBaseline {
+				// Let a reused folder shed existing bytes without cancelling at startup.
+				if size.physicalBytes >= limit {
+					reusedCeiling = size.physicalBytes
 				}
 			}
-			if err == nil {
+			firstSample = false
+			if complete {
 				if !haveBaseline {
 					baseline, haveBaseline = size.physicalBytes, true
 				}
@@ -180,7 +194,10 @@ func (d *Daemon) watchRunDisk(ctx context.Context, root string, limit int64, log
 			if watch.lease != nil {
 				d.runDisk.mu.Lock()
 				watch.lease.unreadable = err != nil
-				if err == nil {
+				// A bounded partial scan cannot establish net growth. Keep the full
+				// reservation until a complete sample can account for written bytes.
+				watch.lease.written = 0
+				if complete {
 					watch.lease.written = max(0, size.physicalBytes-baseline)
 				}
 				d.runDisk.mu.Unlock()
@@ -193,11 +210,19 @@ func (d *Daemon) watchRunDisk(ctx context.Context, root string, limit int64, log
 				return
 			}
 			measurementFailed = false
-			if mode != diskModeOff && size.physicalBytes >= limit && !reportedLimit {
+			if size.truncated && !truncationLogged {
+				log.Warn("run folder scan budget exhausted", "sampled_bytes", size.physicalBytes)
+			}
+			truncationLogged = size.truncated
+			if complete && size.physicalBytes < limit {
+				reusedCeiling = 0
+			}
+			atLimit := size.physicalBytes >= limit && size.physicalBytes > reusedCeiling
+			if mode != diskModeOff && atLimit && !reportedLimit {
 				reportedLimit = true
 				log.Warn("run folder limit reached", "mode", mode, "allocated_bytes", size.physicalBytes, "limit_bytes", limit)
 				if mode == diskModeOn && canStop {
-					watch.cancel(&runDiskLimitError{bytes: size.physicalBytes, limit: limit})
+					watch.cancel(&runDiskLimitError{bytes: size.physicalBytes, limit: limit, root: root})
 				}
 			}
 		}
@@ -217,7 +242,7 @@ func (d *Daemon) watchRunDisk(ctx context.Context, root string, limit int64, log
 			sample(final, false)
 			d.runDisk.mu.Lock()
 			defer d.runDisk.mu.Unlock()
-			if haveBaseline && !watch.lease.unreadable && !reportedLimit {
+			if haveBaseline && complete && !reportedLimit {
 				if len(d.runDisk.history) == runDiskSamples {
 					d.runDisk.history = d.runDisk.history[1:]
 				}

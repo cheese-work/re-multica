@@ -106,15 +106,29 @@ func TestRunFolderLimitModesKeepFiles(t *testing.T) {
 
 func TestRunBatchPollerLeavesDiskRefusalQueued(t *testing.T) {
 	t.Setenv("MULTICA_DAEMON_DISK_RESERVATION", "on")
-	claimed := make(chan struct{}, 1)
+	claimed := make(chan int, 8)
+	var claimCount atomic.Int32
+	var taskFailed atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/fail") {
+			taskFailed.Store(true)
+		}
 		if strings.Contains(r.URL.Path, "/claim") {
+			attempt := int(claimCount.Add(1))
 			select {
-			case claimed <- struct{}{}:
+			case claimed <- attempt:
 			default:
 			}
+			switch attempt {
+			case 1:
+				http.Error(w, "temporary claim failure", http.StatusServiceUnavailable)
+				return
+			case 3:
+				_, _ = io.WriteString(w, `{"tasks":[{"id":"task-1","runtime_id":"rt-1"}]}`)
+				return
+			}
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"tasks":[]}`)
 	}))
 	defer srv.Close()
@@ -143,7 +157,7 @@ func TestRunBatchPollerLeavesDiskRefusalQueued(t *testing.T) {
 		defer close(done)
 		d.runBatchPoller(ctx, ctx, newTaskSlotSemaphore(1), make(chan struct{}, 1), &tasks)
 	}()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done; tasks.Wait() }()
 	select {
 	case <-probed:
 	case <-time.After(5 * time.Second):
@@ -154,10 +168,24 @@ func TestRunBatchPollerLeavesDiskRefusalQueued(t *testing.T) {
 		t.Fatal("low headroom submitted a claim")
 	case <-time.After(75 * time.Millisecond):
 	}
+	if reason := d.claimsPausedReason(); !strings.Contains(reason, "outstanding reservations") {
+		t.Fatalf("health pause = %q, want disk reservation reason", reason)
+	}
 	free.Store(critical + (3 << 30))
-	select {
-	case <-claimed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("poller did not resume when disk had room")
+	for attempt := 1; attempt <= 4; attempt++ {
+		select {
+		case got := <-claimed:
+			if got != attempt {
+				t.Fatalf("claim attempt %d, want %d", got, attempt)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("claim %d blocked after disk recovery or lease release", attempt)
+		}
+	}
+	if !taskFailed.Load() {
+		t.Fatal("claimed task did not reach its terminal callback")
+	}
+	if reason := d.claimsPausedReason(); reason != "" {
+		t.Fatalf("health pause after recovery = %q", reason)
 	}
 }

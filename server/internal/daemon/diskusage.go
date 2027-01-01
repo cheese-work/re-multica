@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1003,6 +1005,10 @@ func measureDirFootprintContext(ctx context.Context, dir string, deadline time.T
 }
 
 func measureDirFootprintWithErrors(ctx context.Context, dir string, deadline time.Time, excludedRoots []string, strict bool) (dirFootprint, error) {
+	return walkDirFootprint(ctx, dir, deadline, excludedRoots, strict, filepath.WalkDir)
+}
+
+func walkDirFootprint(ctx context.Context, dir string, deadline time.Time, excludedRoots []string, strict bool, walk func(string, fs.WalkDirFunc) error) (dirFootprint, error) {
 	var out dirFootprint
 	if err := ctx.Err(); err != nil {
 		return out, err
@@ -1022,8 +1028,8 @@ func measureDirFootprintWithErrors(ctx context.Context, dir string, deadline tim
 		return parent != "" && (child == parent || strings.HasPrefix(child, parent+string(filepath.Separator)))
 	}
 
-	walkErr := filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, walkErr error) error {
-		if strict && walkErr != nil {
+	walkErr := walk(absRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if strict && walkErr != nil && (path == absRoot || !errors.Is(walkErr, fs.ErrNotExist)) {
 			return walkErr
 		}
 		if walkErr != nil || path == absRoot {
@@ -1067,7 +1073,7 @@ func measureDirFootprintWithErrors(ctx context.Context, dir string, deadline tim
 			return nil
 		}
 		info, infoErr := entry.Info()
-		if strict && infoErr != nil {
+		if strict && infoErr != nil && !errors.Is(infoErr, fs.ErrNotExist) {
 			return infoErr
 		}
 		if infoErr != nil || !info.Mode().IsRegular() {

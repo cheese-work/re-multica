@@ -6639,6 +6639,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		releaseSlots(slots[len(leases):])
 		slots = slots[:len(leases)]
 		if len(slots) == 0 {
+			d.trackPressure(d.reportedResourcePause(""), time.Now())
 			d.exitClaim()
 			if err := sleepWithContext(pollerCtx, d.cfg.PollInterval); err != nil {
 				return
@@ -6720,7 +6721,6 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 				cache.CancelMaintenance()
 			}
 			go func(t Task, slot int, lease *runDiskReservation) {
-				defer d.releaseRunDisk(lease)
 				defer releasePendingEnvMark()
 				defer d.releaseHeldTask(t.ID)
 				defer d.breaker.release(scope, t.ID)
@@ -6728,6 +6728,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)
 				defer executionSlot.release()
+				defer d.releaseRunDisk(lease)
 				taskCtx := context.WithValue(parentCtx, runDiskContextKey{}, runDiskWatch{lease: lease})
 				d.handleTaskWithPendingEnvMark(taskCtx, t, executionSlot, releasePendingEnvMark)
 			}(t, slot, leases[i])
@@ -7310,7 +7311,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	default:
 	}
 
-	if limit := runDiskLimitCause(runCtx); limit != nil {
+	if limit := runDiskLimitCause(runCtx); limit != nil && !errors.Is(err, limit) {
 		err = limit
 	}
 	if err != nil {
@@ -10808,7 +10809,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if taskResult.EnvRoot == "" {
 				taskResult.EnvRoot = env.RootDir
 			}
-			if runDiskLimitCause(ctx) != nil {
+			if limit := runDiskLimitCause(ctx); limit != nil {
+				taskResult.BranchName = env.LocalWorktree.Branch
+				returnErr = &worktreePreservedError{err: fmt.Errorf("%w; worktree %q, branch %q", limit, env.LocalWorktree.Path, env.LocalWorktree.Branch)}
 				return
 			}
 			outcome, finalizeErr := env.LocalWorktree.Finalize(taskLog)
