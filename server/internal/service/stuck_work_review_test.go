@@ -226,3 +226,54 @@ func TestStuckWorkPreviewsMergedDependencyOnce(t *testing.T) {
 		t.Fatalf("preview changed the active waits: got %d, want 3", got)
 	}
 }
+
+func TestStuckWorkPreviewsWaitingAndIdleLoad(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	ws := util.MustParseUUID(f.fx.WorkspaceID)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	cols := testutil.Cols{"status": "in_progress", "assignee_type": "agent", "assignee_id": f.agentID,
+		"last_activity_at": now.Add(-24 * time.Hour), "updated_at": now.Add(-24 * time.Hour)}
+	parent := f.fx.Issue(t, "Parent", cols)
+	timer := f.fx.Issue(t, "Dated check", cols)
+	child := f.fx.Issue(t, "Open child", testutil.Cols{"parent_issue_id": parent, "status": "todo"})
+	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types,system_rule)
+		VALUES (gen_random_uuid(),$1,$2,$3,$4,'children','event','continuous','{condition.met}','child_done')
+		ON CONFLICT DO NOTHING`, ws, parent, f.agentID, f.fx.UserID)
+	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types,next_fire_at)
+		VALUES (gen_random_uuid(),$1,$2,$3,$4,'dated check','at','once','{}',$5)`, ws, timer, f.agentID, f.fx.UserID, now.Add(time.Hour))
+	for range 18 {
+		f.fx.Issue(t, "Idle", cols)
+	}
+	urgent := f.fx.Issue(t, "Urgent", cols)
+	f.exec("UPDATE issue SET priority='urgent' WHERE id=$1", urgent)
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	svc := IssueWakeupService{Tasks: f.svc}
+	scan := func() {
+		t.Helper()
+		if err := svc.noticeStuckWork(t.Context(), ws, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan()
+	const waiting = "issue would appear in Waiting"
+	const load = "agent idle issue count above intake threshold"
+	if strings.Count(logs.String(), waiting) != 2 || !strings.Contains(logs.String(), "reason=children") ||
+		!strings.Contains(logs.String(), "reason=dated_check") || strings.Contains(logs.String(), load) {
+		t.Fatalf("expected two Waiting candidates and no load warning at 20: %s", logs.String())
+	}
+	f.fx.Issue(t, "One more idle issue", cols)
+	scan()
+	if strings.Count(logs.String(), waiting) != 2 || !strings.Contains(logs.String(), load) ||
+		!strings.Contains(logs.String(), "idle_count=21") {
+		t.Fatalf("expected no duplicate Waiting candidates and a warning at 21: %s", logs.String())
+	}
+	if got := f.fx.Count(t, `SELECT count(*) FROM issue WHERE id IN ($1,$2) AND status='in_progress'`, parent, timer); got != 2 {
+		t.Fatalf("preview moved an issue out of In progress")
+	}
+	if got := f.fx.Count(t, `SELECT count(*) FROM issue WHERE id=$1 AND status='todo'`, child); got != 1 {
+		t.Fatalf("preview moved the child")
+	}
+}
