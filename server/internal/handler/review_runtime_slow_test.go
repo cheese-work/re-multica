@@ -75,22 +75,25 @@ func (f reviewQueueFixture) queueReviewCopies(t *testing.T, count int) []string 
 	return reviews
 }
 
-// claimReviewBatch runs one batch claim as a daemon does, with its five-second budget.
+// claimReviewBatch polls count times as a daemon does. Each poll has a five-second
+// budget and hands out one run for each agent.
 func (f reviewQueueFixture) claimReviewBatch(t *testing.T, count int) map[string]bool {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{f.claude}, "max_tasks": count})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	testHandler.ClaimTasksByRuntime(w, asRuntimeOwner(httptest.NewRequest(http.MethodPost, "/api/daemon/tasks/claim", bytes.NewReader(body))))
-	var response batchClaimResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK {
-		t.Fatalf("batch claim: code=%d err=%v body=%s", w.Code, err, w.Body)
-	}
 	claimed := map[string]bool{}
-	for _, task := range response.Tasks {
-		claimed[task.ID] = true
+	for range count {
+		w := httptest.NewRecorder()
+		testHandler.ClaimTasksByRuntime(w, asRuntimeOwner(httptest.NewRequest(http.MethodPost, "/api/daemon/tasks/claim", bytes.NewReader(body))))
+		var response batchClaimResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("batch claim: code=%d err=%v body=%s", w.Code, err, w.Body)
+		}
+		for _, task := range response.Tasks {
+			claimed[task.ID] = true
+		}
 	}
 	return claimed
 }
