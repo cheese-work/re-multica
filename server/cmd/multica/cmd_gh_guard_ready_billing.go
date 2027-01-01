@@ -1,33 +1,79 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 )
 
-const readyBillingRepo = "cheese-work/dotfiles-agents"
+const readyBillingConfigEnv = "MULTICA_GH_READY_BILLING_CONFIG"
 const readyBillingMessage = "The job was not started because recent account payments have failed or your spending limit needs to be increased. " +
 	"Please check the 'Billing & plans' section in your settings"
-const readyBillingManifest = "agent-config.tsv"
 
-// The workflow (first entry) and its inputs, as in dotfiles-agents#320.
-var readyBillingInputs = map[string][]string{
-	"benchmark-sandbox": {".github/workflows/single-source-tests.yml", "v2/bench", "infra/v2-runtime/sandbox"},
-	"check (macos-15)": {
-		".github/workflows/bootstrap-qualification.yml", readyBillingManifest, "setup.sh", "graphify-requirements.txt", "AGENTS.md", "rules",
-		"v2/team-rules", "tests", "bin", "agy", "claude", "codex", "skills", "scripts/agent-zshenv.sh",
-		"scripts/bootstrap-apply.py", "scripts/bootstrap-check.py", "scripts/build-rules.sh", "scripts/install-android-tools.sh",
-		"scripts/merge-claude-hooks.py", "scripts/sync-v2-team-rules.py",
-	},
+// Operators supply this policy outside the PR checkout and verify its input
+// list against the pinned base before enabling waivers.
+type readyBillingPolicy struct {
+	Repository string                     `json:"repository"`
+	BaseSHA    string                     `json:"base_sha"`
+	Manifest   string                     `json:"manifest"`
+	Jobs       map[string]readyBillingJob `json:"jobs"`
+}
+
+type readyBillingJob struct {
+	Workflow string   `json:"workflow"`
+	Inputs   []string `json:"inputs"`
+}
+
+func readReadyBillingPolicy(path, repo, base string) *readyBillingPolicy {
+	if !filepath.IsAbs(path) {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var policy readyBillingPolicy
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&policy) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!strings.EqualFold(policy.Repository, repo) || !readySHA.MatchString(policy.BaseSHA) || policy.BaseSHA != base ||
+		!validBillingInput(policy.Manifest) || len(policy.Jobs) == 0 {
+		return nil
+	}
+	for name, job := range policy.Jobs {
+		if strings.TrimSpace(name) == "" || !validBillingInput(job.Workflow) ||
+			!strings.HasPrefix(job.Workflow, ".github/workflows/") || len(job.Inputs) == 0 {
+			return nil
+		}
+		for _, input := range job.Inputs {
+			if !validBillingInput(input) {
+				return nil
+			}
+		}
+	}
+	return &policy
+}
+
+func validBillingInput(path string) bool {
+	return fs.ValidPath(path) && path != "." && strings.TrimSpace(path) == path &&
+		!strings.ContainsAny(path, "\\:*?[]\r\n\t\x00")
 }
 
 // Read all GitHub gates, check and run facts in one result before and after the REST reads.
-const readyBillingQuery = `query($owner:String!,$name:String!,$n:Int!,$branch:String!){repository(owner:$owner,name:$name){
+const readyBillingQuery = `query($owner:String!,$name:String!,$n:Int!,$branch:String!,$manifest:String!){repository(owner:$owner,name:$name){
  nameWithOwner main:ref(qualifiedName:"refs/heads/main"){target{oid}}
- manifest:object(expression:"refs/heads/main:agent-config.tsv"){... on Blob{text isTruncated}}
+ manifest:object(expression:$manifest){... on Blob{text isTruncated}}
  sameBranch:pullRequests(headRefName:$branch,first:2){totalCount nodes{number}}
  pullRequest(number:$n){` + readyFields + `
   changedFiles bases:timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT,AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]){
@@ -103,10 +149,15 @@ type billingEvidence struct {
 	}
 }
 
-func readyBillingWaiver(read func([]string) ([]byte, error), pr readyPR) bool {
+func readyBillingWaiver(configPath, repo string, read func([]string) ([]byte, error), pr readyPR) bool {
 	if pr.HeadRefName == "" || pr.BaseRefName != "main" {
 		return false
 	}
+	policy := readReadyBillingPolicy(configPath, repo, pr.BaseRefOid)
+	if policy == nil {
+		return false
+	}
+	owner, name, _ := strings.Cut(repo, "/")
 	readGitHub := func(result any, args ...string) bool {
 		raw, err := read(append([]string{"api", "--hostname", "github.com"}, args...))
 		return err == nil && json.Unmarshal(raw, result) == nil
@@ -116,14 +167,15 @@ func readyBillingWaiver(read func([]string) ([]byte, error), pr readyPR) bool {
 			Errors []json.RawMessage
 			Data   struct{ Repository *billingEvidence }
 		}
-		if !readGitHub(&reply, "graphql", "-f", "query="+readyBillingQuery, "-f", "owner=cheese-work",
-			"-f", "name=dotfiles-agents", "-F", "n="+strconv.Itoa(pr.Number), "-f", "branch="+pr.HeadRefName) || len(reply.Errors) != 0 {
+		if !readGitHub(&reply, "graphql", "-f", "query="+readyBillingQuery, "-f", "owner="+owner,
+			"-f", "name="+name, "-F", "n="+strconv.Itoa(pr.Number), "-f", "branch="+pr.HeadRefName,
+			"-f", "manifest="+policy.BaseSHA+":"+policy.Manifest) || len(reply.Errors) != 0 {
 			return nil
 		}
 		return reply.Data.Repository
 	}
 	first := state()
-	if first == nil || first.NameWithOwner != readyBillingRepo || !reflect.DeepEqual(first.PullRequest.readyPR, pr) ||
+	if first == nil || !strings.EqualFold(first.NameWithOwner, repo) || !reflect.DeepEqual(first.PullRequest.readyPR, pr) ||
 		!readySHA.MatchString(first.Main.Target.OID) || first.Main.Target.OID != pr.BaseRefOid ||
 		first.PullRequest.Bases.Nodes == nil || len(first.PullRequest.Bases.Nodes) != 0 ||
 		!first.SameBranch.complete() || len(first.SameBranch.Nodes) != 1 || first.SameBranch.Nodes[0].Number != pr.Number ||
@@ -159,15 +211,16 @@ func readyBillingWaiver(read func([]string) ([]byte, error), pr readyPR) bool {
 			passed = true
 		case "SKIPPED", "NEUTRAL":
 		case "FAILURE":
-			paths := readyBillingInputs[check.Name]
+			job, allowed := policy.Jobs[check.Name]
 			suite := runs[check.CheckSuite.WorkflowRun.DatabaseID]
-			if len(paths) == 0 || !check.refusedForBilling(pr, suite, paths[0]) {
+			if !allowed || !check.refusedForBilling(pr, suite, job.Workflow) {
 				return false
 			}
-			if !billingJobUnstarted(readGitHub, check, suite, pr.HeadRefOid) {
+			if !billingJobUnstarted(readGitHub, repo, check, suite, pr.HeadRefOid) {
 				return false
 			}
-			for _, input := range paths {
+			inputs[strings.ToLower(job.Workflow)] = true
+			for _, input := range job.Inputs {
 				inputs[strings.ToLower(input)] = true
 			}
 		default:
@@ -177,10 +230,10 @@ func readyBillingWaiver(read func([]string) ([]byte, error), pr readyPR) bool {
 	if !passed || len(inputs) == 0 {
 		return false
 	}
-	if inputs[readyBillingManifest] {
+	if inputs[strings.ToLower(policy.Manifest)] {
 		for _, line := range strings.Split(strings.TrimSuffix(first.Manifest.Text, "\n"), "\n") {
 			fields := strings.Split(line, "\t")
-			if len(fields) < 2 || fields[1] == "" {
+			if len(fields) < 2 || !validBillingInput(fields[1]) {
 				return false
 			}
 			inputs[strings.ToLower(fields[1])] = true
@@ -192,7 +245,7 @@ func readyBillingWaiver(read func([]string) ([]byte, error), pr readyPR) bool {
 			PreviousFilename string `json:"previous_filename"`
 		}
 	}
-	if !readGitHub(&diff, "repos/"+readyBillingRepo+"/compare/"+pr.BaseRefOid+"..."+pr.HeadRefOid) ||
+	if !readGitHub(&diff, "repos/"+repo+"/compare/"+pr.BaseRefOid+"..."+pr.HeadRefOid) ||
 		diff.Files == nil || first.PullRequest.ChangedFiles == nil || len(diff.Files) != *first.PullRequest.ChangedFiles {
 		return false
 	}
@@ -234,7 +287,7 @@ func (c billingCheck) refusedForBilling(pr readyPR, suite billingSuite, workflow
 		suite.Branch.Name == pr.HeadRefName && len(prs) == 1 && prs[0].Number == pr.Number && prs[0].BaseRefName == "main"
 }
 
-func billingJobUnstarted(read func(any, ...string) bool, check billingCheck, suite billingSuite, head string) bool {
+func billingJobUnstarted(read func(any, ...string) bool, repo string, check billingCheck, suite billingSuite, head string) bool {
 	run := suite.WorkflowRun
 	var reply struct {
 		TotalCount *int `json:"total_count"`
@@ -251,7 +304,7 @@ func billingJobUnstarted(read func(any, ...string) bool, check billingCheck, sui
 			RunnerName *string `json:"runner_name"`
 		}
 	}
-	endpoint := fmt.Sprintf("repos/%s/actions/runs/%d/jobs?filter=latest&per_page=100", readyBillingRepo, run.DatabaseID)
+	endpoint := fmt.Sprintf("repos/%s/actions/runs/%d/jobs?filter=latest&per_page=100", repo, run.DatabaseID)
 	if !read(&reply, endpoint) || reply.TotalCount == nil || reply.Jobs == nil || *reply.TotalCount != len(reply.Jobs) {
 		return false
 	}
