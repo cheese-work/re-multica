@@ -98,15 +98,24 @@ func TestExperienceCloseGateDefaultsOff(t *testing.T) {
 
 func TestExperienceCloseGateCustomStatusAndCreate(t *testing.T) {
 	enableExperienceCloseGate(t)
-	f := newBlockedWaitFixture(t, "experience gate and custom done")
 	dbfx.Exec(t, `INSERT INTO issue_status (workspace_id, key, name, category, color, position)
 		VALUES ($1, 'completed_example', 'Completed example', 'done', '#888888', 60)`, testWorkspaceID)
 	dbfx.Cleanup(t, "DELETE FROM issue_status WHERE workspace_id=$1 AND key='completed_example'", testWorkspaceID)
-	agentUpdateIssue(t, f.issueID, f.agentID, f.taskID, map[string]any{"status": "completed_example"}).
-		Want(http.StatusUnprocessableEntity)
+	const doneStatus = "completed_example"
+	workflow := createTestWorkflow(t, "Experience closure "+workflowTestSuffix(), "in_progress", doneStatus)
+	projectID := createWorkflowTestProject(t, "Experience closure")
+	setProjectWorkflow(t, projectID, map[string]any{"workflow_id": workflow.ID}).Want(http.StatusOK)
+	f := newBlockedWaitFixture(t, "experience gate and custom done")
+	dbfx.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", f.issueID, projectID)
+
+	refusal := agentUpdateIssue(t, f.issueID, f.agentID, f.taskID, map[string]any{"status": doneStatus}).
+		Want(http.StatusUnprocessableEntity).Map()
+	if refusal["code"] != experienceCardRequiredCode {
+		t.Fatalf("unexpected status refusal: %v", refusal)
+	}
 
 	request := agentRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
-		"title": "Cannot create in done", "status": "completed_example", "project_id": nil,
+		"title": "Cannot create in done", "status": doneStatus, "project_id": projectID,
 	}, f.agentID, f.taskID)
 	body := testutil.Call(t, testHandler.CreateIssue, request).Want(http.StatusUnprocessableEntity).Map()
 	if body["code"] != experienceCardRequiredCode {
