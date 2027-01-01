@@ -1378,6 +1378,7 @@ export function AgentTranscriptDialog({
         <TaskModelSource
           taskId={task.id}
           open={open}
+          machine={runtimeInfo && runtimeInfo.id === task.runtime_id ? runtimeDisplayName(runtimeInfo) : task.runtime_id}
           models={(task.usage ?? fetchedUsage)?.map((entry) => entry.model)}
           error={task.status === "failed" ? task.error : null}
         />

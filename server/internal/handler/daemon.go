@@ -3396,7 +3396,8 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 		}
 	}
 	failure := claimSourceLoadFailure(task, err, source, sourceID)
-	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, nil)
+	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, map[string]any{
+		"claim_source_error": fmt.Sprintf("load %s: %v", source, err)})
 	if retryErr != nil {
 		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
 	}
@@ -4279,7 +4280,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
-		if failure := h.checkReviewRuntime(r.Context(), issue, task); failure != nil {
+		if failure := h.checkReviewRuntime(r.Context(), issue, task, reviewEvidenceForClaim); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
 		if failure := h.checkPRReviewClaim(r.Context(), issue, task, ""); failure != nil {
@@ -6286,7 +6287,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	if !startTask.StartedAt.Valid && startTask.IssueID.Valid &&
 		(review.Head != "" || startTask.TriggerCommentID.Valid || readReviewRuntimeState(startTask).Selected) {
 		issue, err := h.Queries.GetIssue(r.Context(), startTask.IssueID)
-		if err != nil || h.checkReviewRuntime(r.Context(), issue, &startTask) != nil {
+		if err != nil || h.checkReviewRuntime(r.Context(), issue, &startTask, reviewEvidenceForStart) != nil {
 			writeError(w, http.StatusConflict, "review is waiting for an eligible runtime")
 			return
 		}
