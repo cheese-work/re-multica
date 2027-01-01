@@ -273,7 +273,7 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 }
 
 // TevoGitIdentityGuidance applies to GitHub PR destinations and Managed Bot checkouts.
-const TevoGitIdentityGuidance = "For github.com/tevo-studio destinations, keep the issue key in the branch name only and omit attribution from the PR. Managed Bot checkouts use a neutral commit identity and add no Co-authored-by trailer. In your board issue handoff, record the repository, each commit SHA created in this run, agent role, provider, model and run ID before requesting review."
+const TevoGitIdentityGuidance = "For github.com/tevo-studio destinations, keep the issue key in the branch name only and omit attribution from the PR. Managed Bot checkouts use a neutral commit identity and add no Co-authored-by trailer. In your board issue handoff, record the repository, each commit SHA created in this run, agent identifier, provider, model and run ID before requesting review."
 
 // BuildGitIdentityBlockForScope renders the policies for the turn's known destinations.
 func BuildGitIdentityBlockForScope(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string, ghAuthMode GitHubCLIAuthMode, tevo, other bool) string {
