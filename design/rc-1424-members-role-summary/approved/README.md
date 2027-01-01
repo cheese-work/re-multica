@@ -4,7 +4,7 @@ Design lock for RC-1424. It feeds the implementation in [#656](https://github.co
 
 ## Record
 
-- **Version:** Doop canvas `mRAnnjvGod`, page `9t7L7y9kDD`, v1, prototype index revision `xNKCChy58O`. [Prototype](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=w9fPVYEFto) · [lock note on Doop](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=EQ947mXy0e)
+- **Version:** Doop canvas `mRAnnjvGod`, page `9t7L7y9kDD`, v1, prototype index revision `xNKCChy58O`. The prototype starts at frame `w9fPVYEFto`. The lock note on the canvas is frame `EQ947mXy0e`. RC-1424 holds the links.
 - **Pick:** on 1 January 2027 Cheese chose direction A, the switch inside the role table, and chose to hide the Guest card when Guest has no permitted action (RC-1424 reply `01a2cfa8-98cf-70d2-b72e-29e705e8cdd9`).
 - **UX review:** independent PASS on v1 (RC-1424 comment `01a2ce74-4248-7b49-ae19-ea5e9fb23300`). Designer: OpenAI. Reviewer: Anthropic.
 
