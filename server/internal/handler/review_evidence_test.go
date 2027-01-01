@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -142,6 +144,84 @@ func TestReviewEvidenceChecksRefusedMergeAgain(t *testing.T) {
 	}
 }
 
+func (f reviewEvidenceFixture) source(ctx context.Context, use reviewEvidenceUse) (agentReviewSource, error) {
+	h := &Handler{PRRefresh: ghsnapshot.NewManager(f.client, nil, nil, nil), reviewEvidence: f.store}
+	return h.reviewSource(ctx, f.pr, reviewHeadH, use)
+}
+
+func TestReviewEvidenceClaimStopsAtObservedBaseChange(t *testing.T) {
+	f := newReviewEvidenceFixture(t, 0)
+	if _, err := f.source(t.Context(), reviewEvidenceForSweep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.source(t.Context(), reviewEvidenceForClaim); err != nil {
+		t.Fatalf("claim of a read review: %v", err)
+	}
+	f.gh.set(func(g *fakeReviewGitHub) { g.base, g.failFiles = reviewBaseC, true })
+	if _, err := f.source(t.Context(), reviewEvidenceForStart); err == nil {
+		t.Fatal("a failed refresh returned evidence")
+	}
+	if source, err := f.source(t.Context(), reviewEvidenceForClaim); !errors.Is(err, errReviewEvidencePending) {
+		t.Fatalf("claim used base %s after the change was seen: %v", source.meta.Base.SHA, err)
+	}
+}
+
+func TestReviewEvidenceDropsOldMergeProofs(t *testing.T) {
+	f := newReviewEvidenceFixture(t, 1)
+	old := reviewMergeKey{f.pr.ID, reviewHeadH, reviewBaseC}
+	f.store.merges[old] = reviewMergeProof{clean: true, readAt: time.Now().Add(-reviewEvidenceUnused)}
+	f.store.sources[f.pr.ID] = keptReviewSource{confirmedAt: time.Now()} // the review is active
+	if _, _, err := f.read(t, f.store); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.store.merges[old]; ok || len(f.store.merges) != 1 {
+		t.Fatalf("old proof kept=%v, %d proofs, want only the current one", ok, len(f.store.merges))
+	}
+}
+
+func TestReviewEvidenceConcurrentReadsShareOne(t *testing.T) {
+	f := newReviewEvidenceFixture(t, 1)
+	_, full, err := f.read(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := int(f.gh.calls.Load())
+	f.gh.stallPath.Store("/repos/acme/evidence/pulls/7")
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped, others := make(chan error, 1), make(chan error, 4)
+	go func() {
+		_, err := f.source(ctx, reviewEvidenceForSweep)
+		stopped <- err
+	}()
+	for int(f.gh.calls.Load()) == before { // the first caller leads the read
+		time.Sleep(time.Millisecond)
+	}
+	for range cap(others) {
+		go func() {
+			_, err := f.source(t.Context(), reviewEvidenceForSweep)
+			others <- err
+		}()
+	}
+	cancel()
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled caller: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond) // let the others join
+	f.gh.stallPath.Store("")
+	for range cap(others) {
+		if err := <-others; err != nil {
+			t.Fatalf("another caller failed: %v", err)
+		}
+	}
+	if calls := int(f.gh.calls.Load()) - before; calls != full {
+		t.Fatalf("%d GitHub calls for 5 callers, want %d", calls, full)
+	}
+	// A start never joins or reuses a read: it asks GitHub again.
+	if _, err := f.source(t.Context(), reviewEvidenceForStart); err != nil || int(f.gh.calls.Load())-before != full+1 {
+		t.Fatalf("start: %d GitHub calls, want %d, err=%v", int(f.gh.calls.Load())-before, full+1, err)
+	}
+}
+
 // waitPrepared waits for the reads that a claim left to the background.
 func waitPrepared(t *testing.T) {
 	t.Helper()
@@ -239,36 +319,71 @@ func TestReviewRuntimeSlowReviewDoesNotBlockSweep(t *testing.T) {
 	}
 	cancel()
 	<-done
+	f.gh.stallPath.Store("") // the shared read outlives the sweep
+}
+
+func (f reviewQueueFixture) wantFailureNotices(t *testing.T, when string, notices int, reason string) {
+	t.Helper()
+	var got int
+	dbfx.QueryRow(t, `SELECT count(*) FROM inbox_item WHERE issue_id=$1 AND recipient_id=$2
+		AND details->>'review_claim_failing'=$3 AND body LIKE '%'||$4::text||'%'`, f.issueID, testUserID, f.review, reason).Scan(&got)
+	if got != notices {
+		t.Fatalf("%s: %d notices, want %d", when, got, notices)
+	}
 }
 
 func TestReviewRuntimeNoticesThreeFailures(t *testing.T) {
 	f := newReviewQueueFixture(t, 1, 0, 0)
 	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
-	want := func(when string, notices int, reason string) {
+	fail := func(when string, notices int) {
 		t.Helper()
-		var got int
-		dbfx.QueryRow(t, `SELECT count(*) FROM inbox_item WHERE issue_id=$1 AND recipient_id=$2
-			AND details->>'review_claim_failing'=$3 AND body LIKE '%'||$4::text||'%'`, f.issueID, testUserID, f.review, reason).Scan(&got)
-		if got != notices {
-			t.Fatalf("%s: %d notices, want %d", when, got, notices)
-		}
-	}
-	f.gh.set(func(g *fakeReviewGitHub) { g.failFiles = true })
-	for i, notices := range []int{0, 0, 1, 1} {
 		if err := testHandler.routeQueuedReview(t.Context(), parseUUID(f.review)); err == nil {
 			t.Fatal("failed evidence read returned no error")
 		}
-		want("failure "+string(rune('1'+i)), notices, "502")
+		f.wantFailureNotices(t, when, notices, "502")
 	}
+	f.gh.set(func(g *fakeReviewGitHub) { g.failFiles = true })
+	for i, notices := range []int{0, 0, 1, 1} {
+		fail("failure "+string(rune('1'+i)), notices)
+	}
+	dbfx.Exec(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
+	fail("after the notice was deleted", 0)
 	f.gh.set(func(g *fakeReviewGitHub) { g.failFiles = false })
 	if task := f.route(t); strings.Contains(string(task.Context), "review_runtime_failures") {
 		t.Fatalf("failures stayed after a good read: %s", task.Context)
 	}
+}
 
-	dbfx.Exec(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
-	dbfx.Exec(t, `UPDATE agent_task_queue SET context=context || '{"claim_source_failures":3,"claim_source_error":"load workspace: timeout"}' WHERE id=$1`, f.review)
+// The fixture serves no check results, so every CI lookup of a claim fails.
+func TestReviewRuntimeNoticesFailedCILookups(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
 	f.route(t)
-	want("failed claim loads", 1, "load workspace: timeout")
+	var state struct {
+		Failures int    `json:"claim_source_failures"`
+		Error    string `json:"claim_source_error"`
+	}
+	for range 200 {
+		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=NULL WHERE id=$1", f.review)
+		if claimed, _, _, raw := claimAgentInstructionsForTest(t, f.claude); claimed == f.review {
+			t.Fatalf("claimed without CI results: %s", raw)
+		}
+		if err := json.Unmarshal(f.task(t).Context, &state); err != nil {
+			t.Fatal(err)
+		}
+		if state.Failures >= reviewClaimFailureLimit {
+			break
+		}
+		time.Sleep(25 * time.Millisecond) // the lookup runs in the background
+	}
+	if state.Failures != reviewClaimFailureLimit || !strings.HasPrefix(state.Error, "load review CI: ") {
+		t.Fatalf("failed CI lookups: %+v", state)
+	}
+	f.route(t)
+	f.wantFailureNotices(t, "three failed CI lookups", 1, state.Error)
+	dbfx.Exec(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
+	f.route(t)
+	f.wantFailureNotices(t, "after the notice was deleted", 0, "")
 }
 
 // Only GitHub data is kept. The author lab comes from the recorded runs each time.

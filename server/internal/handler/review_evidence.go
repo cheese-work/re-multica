@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -60,6 +61,7 @@ type reviewEvidenceStore struct {
 	sources   map[pgtype.UUID]keptReviewSource
 	merges    map[reviewMergeKey]reviewMergeProof
 	preparing map[pgtype.UUID]bool
+	reads     singleflight.Group
 }
 
 func newReviewEvidenceStore() *reviewEvidenceStore {
@@ -79,7 +81,8 @@ func (s *reviewEvidenceStore) recent(prID pgtype.UUID, head string, maxAge time.
 }
 
 // confirm returns the kept evidence with the labels of a live read that still
-// has the same head and base.
+// has the same head and base. Otherwise it drops the evidence, so that a claim
+// cannot use it when the read that follows fails.
 func (s *reviewEvidenceStore) confirm(prID pgtype.UUID, live agentReviewPRMeta) (agentReviewSource, bool) {
 	if s == nil {
 		return agentReviewSource{}, false
@@ -89,6 +92,7 @@ func (s *reviewEvidenceStore) confirm(prID pgtype.UUID, live agentReviewPRMeta) 
 	kept, ok := s.sources[prID]
 	if !ok || kept.meta.Head != live.Head || kept.meta.Base != live.Base || kept.meta.Commits != live.Commits || kept.meta.Changed != live.Changed ||
 		(kept.refused && time.Since(kept.readAt) >= reviewEvidenceRefused) {
+		delete(s.sources, prID)
 		return agentReviewSource{}, false
 	}
 	kept.meta, kept.confirmedAt = live, time.Now()
@@ -109,7 +113,7 @@ func (s *reviewEvidenceStore) keep(prID pgtype.UUID, source agentReviewSource) {
 		}
 	}
 	for key, proof := range s.merges {
-		if _, used := s.sources[key.prID]; !used && now.Sub(proof.readAt) >= reviewEvidenceUnused {
+		if now.Sub(proof.readAt) >= reviewEvidenceUnused {
 			delete(s.merges, key)
 		}
 	}
@@ -163,5 +167,23 @@ func (h *Handler) reviewSource(ctx context.Context, pr db.GithubPullRequest, hea
 	if !use.read {
 		return agentReviewSource{}, errReviewEvidencePending
 	}
-	return readAgentReviewSource(ctx, h.PRRefresh.Client(), pr, h.reviewEvidence)
+	client := h.PRRefresh.Client()
+	if use.maxAge == 0 || h.reviewEvidence == nil {
+		// A read that began earlier cannot confirm the pull request now.
+		return readAgentReviewSource(ctx, client, pr, h.reviewEvidence)
+	}
+	// Callers that need the same evidence share one read. It has its own time
+	// limit, so a caller that stops does not fail the others.
+	read := h.reviewEvidence.reads.DoChan(uuidToString(pr.ID)+head, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewClaimLookupTimeout)
+		defer cancel()
+		return readAgentReviewSource(ctx, client, pr, h.reviewEvidence)
+	})
+	select {
+	case <-ctx.Done():
+		return agentReviewSource{}, ctx.Err()
+	case result := <-read:
+		source, _ := result.Val.(agentReviewSource)
+		return source, result.Err
+	}
 }

@@ -169,9 +169,13 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	// An in-flight lookup has no availability result yet.
 	lastUnavailable := unavailable || (pending && input.Unavailable)
-	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, map[string]any{
+	fields := map[string]any{
 		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
-	})
+	}
+	if unavailable {
+		fields["claim_source_error"] = fmt.Sprintf("load review CI: %v", err)
+	}
+	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, fields)
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
 	}

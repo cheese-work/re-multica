@@ -83,7 +83,7 @@ type fakeReviewGitHub struct {
 	statusPosts  atomic.Int32
 	calls        atomic.Int32 // every request, token mints included
 	delay        atomic.Int64 // nanoseconds before each answer
-	stallPath    atomic.Value // string: requests for this path get no answer
+	stallPath    atomic.Value // string: requests for this path get no answer until it changes
 }
 
 func (g *fakeReviewGitHub) set(f func(g *fakeReviewGitHub)) {
@@ -215,9 +215,12 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.calls.Add(1)
-		if r.URL.Path == g.stallPath.Load() {
-			<-r.Context().Done()
-			return
+		for r.URL.Path == g.stallPath.Load() {
+			select {
+			case <-time.After(5 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
 		}
 		select {
 		case <-time.After(time.Duration(g.delay.Load())):
