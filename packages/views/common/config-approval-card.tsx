@@ -70,9 +70,11 @@ function ProviderBrakePreview({ data }: { data: BrakePreview }) {
   return <ul className="mt-3 space-y-2">
     {(["claude", "codex"] as const).map((provider) => {
       const limit = limits[provider];
+      const destination = provider === "claude" ? "codex" : "claude";
       return limit && <li key={provider} className="break-words">
-        <strong>{brakeProviders[provider]}</strong>{": "}{limit.mode} · <time dateTime={limit.until}>{new Date(limit.until).toLocaleString()}</time>
+        <strong>{brakeProviders[provider]}</strong>{": "}{limit.mode === "stop" ? t(($) => $.config_approval.provider_stop_new_runs) : limit.mode} · <time dateTime={limit.until}>{new Date(limit.until).toLocaleString()}</time>
         <p>{limit.reason}</p>
+        {limit.mode !== "normal" && <p>{t(($) => $.config_approval.provider_route_destination, { provider: brakeProviders[destination] })}</p>}
       </li>;
     })}
   </ul>;
@@ -98,20 +100,40 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const busy = useRef(false);
   const confirmationId = useId();
   const [step, setStep] = useState<"passkey" | "saving">();
-  const [failure, setFailure] = useState<"stale" | "failed" | "setup" | "routes-changed">();
+  const [failure, setFailure] = useState<"stale" | "failed" | "setup">();
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.configApprovalReceipt>>>();
   const [copied, setCopied] = useState<boolean>();
   const data = query.data;
-  const [confirmed, setConfirmed] = useState<string[]>([]);
-  const impacts = data?.operation === "workspace.settings.patch.v1" ? data.provider_brake_impacts ?? [] : [];
+  const [routesNeedCheck, setRoutesNeedCheck] = useState(false);
+  const isBrake = data?.operation === "workspace.settings.patch.v1";
+  const impacts = isBrake ? data.provider_brake_impacts ?? [] : [];
+  const impactSnapshot = JSON.stringify(impacts);
+  const [confirmation, setConfirmation] = useState({ snapshot: impactSnapshot, keys: [] as string[] });
+  const confirmed = confirmation.snapshot === impactSnapshot ? confirmation.keys : [];
+  if (confirmation.snapshot !== impactSnapshot) {
+    setConfirmation({ snapshot: impactSnapshot, keys: [] });
+  }
+  const checkingRoutes = isBrake && query.isFetching;
+  const routeCheckFailed = isBrake && query.isRefetchError;
+  const routesLocked = routesNeedCheck || routeCheckFailed;
   const missingConfirmation = impacts.some((impact) => !confirmed.includes(brakeImpactKey(impact)));
+  const approvalLocked = checkingRoutes || routesLocked || missingConfirmation;
+
+  async function recheckRoutes() {
+    if (busy.current || checkingRoutes) return;
+    // Only an explicit successful check can unlock a stale approval.
+    setRoutesNeedCheck(true);
+    const refreshed = await query.refetch();
+    if (refreshed.isSuccess) setRoutesNeedCheck(false);
+  }
 
   async function decide(action: "apply" | "decline") {
-    if (busy.current || !data?.operation || !data.can_decide || (action === "apply" && missingConfirmation)) return;
+    if (busy.current || checkingRoutes || !data?.operation || !data.can_decide || (action === "apply" && approvalLocked)) return;
     busy.current = true;
     setFailure(undefined);
     setStep(action === "apply" ? "passkey" : "saving");
     let sentApply = false;
+    let routeRefused = false;
     try {
       if (action === "decline") {
         setResult(await api.configApprovalDecision(...args, action));
@@ -132,18 +154,19 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       const recovered = sentApply ? await api.configApprovalReceipt(...args).catch(() => undefined) : undefined;
       if (recovered) setResult(recovered);
       else if (errorCode(error) === "provider_brake_confirmation_required") {
-        setConfirmed([]);
-        setFailure("routes-changed");
+        routeRefused = true;
+        setConfirmation({ snapshot: impactSnapshot, keys: [] });
+        setRoutesNeedCheck(true);
       } else if (["passkey_not_registered", "passkeys_not_available"].includes(errorCode(error) ?? "")) setFailure("setup");
       else setFailure(error instanceof ApiError && error.status === 409 ? "stale" : "failed");
     } finally {
       busy.current = false;
       setStep(undefined);
-      void query.refetch();
+      if (!routeRefused) void query.refetch();
     }
   }
 
-  if (query.isError) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
+  if (query.isError && !isBrake) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
   if (!data?.operation) return null;
   const status = result?.status ?? data.status;
   const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
@@ -155,14 +178,17 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       : data.operation === "workspace.settings.patch.v1" ? t(($) => $.config_approval.provider_limits)
       : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
     {pending && renderers[data.operation](data)}
-    {pending && impacts.length > 0 && <fieldset className="mt-3 space-y-2" disabled={!!step}>
+    {pending && impacts.length > 0 && <fieldset className="mt-3 space-y-2" disabled={!!step || checkingRoutes || routesLocked}>
       <legend className="font-semibold">{t(($) => $.config_approval.no_provider_route)}</legend>
       {impacts.map((impact) => {
         const key = brakeImpactKey(impact);
         const id = `${confirmationId}-${key}`;
-        return <label key={key} htmlFor={id} className="flex items-start gap-2 break-words">
-          <Checkbox id={id} className="mt-1" disabled={!!step} checked={confirmed.includes(key)} onCheckedChange={(checked) => {
-            setConfirmed((previous) => checked ? [...previous, key] : previous.filter((id) => id !== key));
+        return <label key={key} htmlFor={id} className="flex min-h-11 items-start gap-2 break-words">
+          <Checkbox id={id} className="mt-1" disabled={!!step || checkingRoutes || routesLocked} checked={confirmed.includes(key)} onCheckedChange={(checked) => {
+            setConfirmation({
+              snapshot: impactSnapshot,
+              keys: checked ? [...confirmed, key] : confirmed.filter((id) => id !== key),
+            });
           }} />
           <span>
             {t(($) => $.config_approval.confirm_provider_hold, { agent: impact.name, provider: brakeProviders[impact.provider] })}
@@ -174,6 +200,12 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
         </label>;
       })}
     </fieldset>}
+    {pending && isBrake && (impacts.length > 0 || routesLocked || checkingRoutes) && (
+      <Button type="button" className="mt-3 min-h-11" variant="outline" disabled={!!step || checkingRoutes}
+        onClick={() => void recheckRoutes()}>
+        {routeCheckFailed ? t(($) => $.config_approval.retry_provider_route_check) : t(($) => $.config_approval.recheck_provider_routes)}
+      </Button>
+    )}
     <div className="mt-3" aria-live="polite">
       {status === "applied" && <p className="font-medium">{t(($) => $.config_approval.verified)}{time && <> · <time dateTime={time}>{new Date(time).toLocaleString()}</time></>}</p>}
       {status === "declined" && <p>{t(($) => $.config_approval.declined)}</p>}
@@ -181,7 +213,9 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       {step === "saving" && <p>{t(($) => $.config_approval.applying)}</p>}
       {stale && <p>{t(($) => $.config_approval.stale)}</p>}
       {failure === "failed" && <p>{t(($) => $.config_approval.failed)}</p>}
-      {failure === "routes-changed" && <p>{t(($) => $.config_approval.provider_routes_changed)}</p>}
+      {pending && checkingRoutes && <p>{t(($) => $.config_approval.checking_provider_routes)}</p>}
+      {pending && !checkingRoutes && routeCheckFailed && <p>{t(($) => $.config_approval.provider_route_check_failed)}</p>}
+      {pending && !checkingRoutes && !routeCheckFailed && routesNeedCheck && <p>{t(($) => $.config_approval.provider_routes_changed)}</p>}
       {failure === "setup" && <p>{t(($) => $.config_approval.setup)}{" "}
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
       {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString() })}</p>}
@@ -191,8 +225,8 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
     }}>{t(($) => $.config_approval.request_again)}</Button>}
     {copied !== undefined && <p role="status">{copied ? t(($) => $.config_approval.request_copied) : t(($) => $.config_approval.request_copy_failed)}</p>}
     {pending && data.can_decide && <div className="mt-3 flex flex-wrap gap-2">
-      <Button type="button" className="min-h-11" disabled={!!step || missingConfirmation} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>
-      <Button type="button" className="min-h-11" variant="outline" disabled={!!step} onClick={() => void decide("decline")}>{t(($) => $.config_approval.decline)}</Button>
+      <Button type="button" className="min-h-11" disabled={!!step || approvalLocked} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>
+      <Button type="button" className="min-h-11" variant="outline" disabled={!!step || checkingRoutes} onClick={() => void decide("decline")}>{t(($) => $.config_approval.decline)}</Button>
     </div>}
   </section>;
 }
