@@ -14,7 +14,7 @@ import (
 const adoptLegacyRuntimeQueueNotice = `-- name: AdoptLegacyRuntimeQueueNotice :one
 UPDATE inbox_item AS notice
 SET title = $1, body = $2,
-    details = $3, severity = 'attention', read = false
+    details = $3, severity = 'attention', read = false, archived = false
 WHERE notice.id = (
     SELECT item.id FROM inbox_item item
     WHERE item.workspace_id = $4 AND item.recipient_id = $5
@@ -79,8 +79,10 @@ WITH queue_candidates AS (
            AND t.context->'review_ci_unavailable' = 'false'::jsonb
            AND t.created_at > $2::timestamptz - interval '30 minutes') IS NOT TRUE AS ci_eligible,
            r.paused_at IS NULL AS runtime_ready,
-           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id AND a.owner_id = r.owner_id
+           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id
                 AND NOT EXISTS (SELECT 1 FROM agent_runtime_pool_member p
+                    JOIN agent_runtime backup ON backup.id = p.runtime_id
+                        AND backup.status <> 'offline' AND backup.paused_at IS NULL
                     WHERE p.agent_id = a.id AND p.position IS NOT NULL AND p.runtime_id <> r.id)) AS needs_action,
            CASE WHEN t.created_at <= $2::timestamptz - interval '10 minutes' THEN (
                 -- A dispatched candidate already owns its own slot.
@@ -335,6 +337,40 @@ func (q *Queries) RecoverRuntimeQueueNotice(ctx context.Context, arg RecoverRunt
 	return items, nil
 }
 
+const restoreRuntimeQueueNotice = `-- name: RestoreRuntimeQueueNotice :one
+UPDATE inbox_item
+SET title = $1, body = $2,
+    details = $3, severity = 'attention', read = false, archived = false
+WHERE workspace_id = $4 AND recipient_id = $5
+  AND type = 'runtime_queue_notice'
+  AND details->>'incident_id' = $6::text
+  AND details->>'runtime_stall' = 'queue/action_done'
+RETURNING id
+`
+
+type RestoreRuntimeQueueNoticeParams struct {
+	Title       string      `json:"title"`
+	Body        pgtype.Text `json:"body"`
+	Details     []byte      `json:"details"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	IncidentID  string      `json:"incident_id"`
+}
+
+func (q *Queries) RestoreRuntimeQueueNotice(ctx context.Context, arg RestoreRuntimeQueueNoticeParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, restoreRuntimeQueueNotice,
+		arg.Title,
+		arg.Body,
+		arg.Details,
+		arg.WorkspaceID,
+		arg.RecipientID,
+		arg.IncidentID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const syncRuntimeQueueIncidents = `-- name: SyncRuntimeQueueIncidents :many
 WITH workspaces AS MATERIALIZED (
     SELECT w.id FROM workspace w
@@ -352,7 +388,12 @@ WITH workspaces AS MATERIALIZED (
     FOR KEY SHARE OF a
     ON CONFLICT (workspace_id, agent_id) DO UPDATE SET action_notified = true,
         incident_id = coalesce(agent_queue_stall.incident_id, excluded.incident_id)
-    WHERE excluded.action_notified AND NOT agent_queue_stall.action_notified
+    WHERE excluded.action_notified AND (NOT agent_queue_stall.action_notified OR EXISTS (
+        SELECT 1 FROM inbox_item notice
+        WHERE notice.workspace_id = agent_queue_stall.workspace_id
+          AND notice.type = 'runtime_queue_notice'
+          AND notice.details->>'incident_id' = agent_queue_stall.incident_id::text
+          AND notice.details->>'runtime_stall' = 'queue/action_done'))
     RETURNING workspace_id, agent_id, incident_id, action_notified
 ), cleared AS (
     DELETE FROM agent_queue_stall s USING workspaces w

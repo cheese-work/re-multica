@@ -14,8 +14,10 @@ WITH queue_candidates AS (
            AND t.context->'review_ci_unavailable' = 'false'::jsonb
            AND t.created_at > sqlc.arg('as_of')::timestamptz - interval '30 minutes') IS NOT TRUE AS ci_eligible,
            r.paused_at IS NULL AS runtime_ready,
-           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id AND a.owner_id = r.owner_id
+           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id
                 AND NOT EXISTS (SELECT 1 FROM agent_runtime_pool_member p
+                    JOIN agent_runtime backup ON backup.id = p.runtime_id
+                        AND backup.status <> 'offline' AND backup.paused_at IS NULL
                     WHERE p.agent_id = a.id AND p.position IS NOT NULL AND p.runtime_id <> r.id)) AS needs_action,
            CASE WHEN t.created_at <= sqlc.arg('as_of')::timestamptz - interval '10 minutes' THEN (
                 -- A dispatched candidate already owns its own slot.
@@ -170,7 +172,12 @@ WITH workspaces AS MATERIALIZED (
     FOR KEY SHARE OF a
     ON CONFLICT (workspace_id, agent_id) DO UPDATE SET action_notified = true,
         incident_id = coalesce(agent_queue_stall.incident_id, excluded.incident_id)
-    WHERE excluded.action_notified AND NOT agent_queue_stall.action_notified
+    WHERE excluded.action_notified AND (NOT agent_queue_stall.action_notified OR EXISTS (
+        SELECT 1 FROM inbox_item notice
+        WHERE notice.workspace_id = agent_queue_stall.workspace_id
+          AND notice.type = 'runtime_queue_notice'
+          AND notice.details->>'incident_id' = agent_queue_stall.incident_id::text
+          AND notice.details->>'runtime_stall' = 'queue/action_done'))
     RETURNING workspace_id, agent_id, incident_id, action_notified
 ), cleared AS (
     DELETE FROM agent_queue_stall s USING workspaces w
@@ -230,7 +237,7 @@ RETURNING notice.id, notice.recipient_id;
 -- Reuse the original row only if it is still the latest legacy notice.
 UPDATE inbox_item AS notice
 SET title = sqlc.arg('title'), body = sqlc.arg('body'),
-    details = sqlc.arg('details'), severity = 'attention', read = false
+    details = sqlc.arg('details'), severity = 'attention', read = false, archived = false
 WHERE notice.id = (
     SELECT item.id FROM inbox_item item
     WHERE item.workspace_id = sqlc.arg('workspace_id') AND item.recipient_id = sqlc.arg('recipient_id')
@@ -239,3 +246,13 @@ WHERE notice.id = (
     ORDER BY item.created_at DESC, item.id DESC LIMIT 1
 ) AND notice.details->>'runtime_stall' = 'queue/stalled'
 RETURNING notice.id;
+
+-- name: RestoreRuntimeQueueNotice :one
+UPDATE inbox_item
+SET title = sqlc.arg('title'), body = sqlc.arg('body'),
+    details = sqlc.arg('details'), severity = 'attention', read = false, archived = false
+WHERE workspace_id = sqlc.arg('workspace_id') AND recipient_id = sqlc.arg('recipient_id')
+  AND type = 'runtime_queue_notice'
+  AND details->>'incident_id' = sqlc.arg('incident_id')::text
+  AND details->>'runtime_stall' = 'queue/action_done'
+RETURNING id;

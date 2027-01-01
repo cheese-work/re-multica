@@ -133,6 +133,17 @@ func deliverQueueAction(ctx context.Context, q *db.Queries, pending *inbox.Defer
 	title := change.AgentName + "'s queue is stalled"
 	body := pgtype.Text{String: fmt.Sprintf("%s Waiting runs: %d. Oldest queued since %s.",
 		action, queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339)), Valid: true}
+	id, restoreErr := q.RestoreRuntimeQueueNotice(ctx, db.RestoreRuntimeQueueNoticeParams{
+		WorkspaceID: change.WorkspaceID, RecipientID: change.RuntimeOwnerID,
+		IncidentID: util.UUIDToString(change.IncidentID), Title: title, Body: body, Details: details,
+	})
+	if restoreErr == nil {
+		publishQueueNoticeChange(pending, protocol.EventInboxUnread, change.WorkspaceID, id, change.RuntimeOwnerID)
+		return nil
+	}
+	if !errors.Is(restoreErr, pgx.ErrNoRows) {
+		return restoreErr
+	}
 	if change.LegacyIncident {
 		id, err := q.AdoptLegacyRuntimeQueueNotice(ctx, db.AdoptLegacyRuntimeQueueNoticeParams{
 			WorkspaceID: change.WorkspaceID, RecipientID: change.RuntimeOwnerID,

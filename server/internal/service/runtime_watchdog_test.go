@@ -279,11 +279,14 @@ func TestRuntimeWatchdogQueueIncidentSurvivesReviewRetryDelay(t *testing.T) {
 
 func TestRuntimeWatchdogOfflineRuntimeAction(t *testing.T) {
 	for _, tc := range []struct {
-		name                  string
-		offline, backup, busy bool
-		want                  int
+		name                          string
+		offline, backup, busy         bool
+		backupOffline, differentOwner bool
+		want                          int
 	}{
 		{name: "offline only", offline: true, want: 1},
+		{name: "both offline", offline: true, backup: true, backupOffline: true, want: 1},
+		{name: "different owner", offline: true, differentOwner: true, want: 1},
 		{name: "online busy", busy: true},
 		{name: "offline with usable backup", offline: true, backup: true},
 	} {
@@ -292,6 +295,14 @@ func TestRuntimeWatchdogOfflineRuntimeAction(t *testing.T) {
 			if !tc.backup {
 				f.exec("UPDATE agent_runtime_pool_member SET position=NULL WHERE agent_id=$1 AND runtime_id<>$2",
 					f.agentID, f.runtimes[0])
+			}
+			if tc.backupOffline {
+				f.setOnline(1, false)
+				f.setOnline(2, false)
+			}
+			if tc.differentOwner {
+				owner := f.fx.User(t, "other-owner", "other-"+f.agentID+"@example.com")
+				f.exec("UPDATE agent SET owner_id=$2 WHERE id=$1", f.agentID, owner)
 			}
 			f.setOnline(0, !tc.offline)
 			task := f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
@@ -307,11 +318,21 @@ func TestRuntimeWatchdogOfflineRuntimeAction(t *testing.T) {
 				AND body LIKE 'Reconnect%' AND details->>'runtime_id'=$2`, f.fx.WorkspaceID, f.runtimes[0]); n != 1 {
 				t.Fatalf("reconnect notices = %d, want 1", n)
 			}
+			var original string
+			if err := f.pool.QueryRow(t.Context(), "SELECT id FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2", f.fx.WorkspaceID, f.fx.UserID).Scan(&original); err != nil {
+				t.Fatal(err)
+			}
 			f.setOnline(0, true)
 			f.watchdog(1)
 			if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND read
 				AND body NOT LIKE 'Reconnect%'`, f.fx.WorkspaceID); n != 1 {
 				t.Fatalf("settled reconnect notices = %d, want 1", n)
+			}
+			f.exec("UPDATE inbox_item SET archived=true WHERE id=$1", original)
+			f.setOnline(0, false)
+			f.watchdog(1)
+			if n := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id=$2 AND NOT archived AND NOT read AND body LIKE 'Reconnect%'", f.fx.WorkspaceID, original); n != 1 {
+				t.Fatal("repeated outage did not restore the original unread action notice")
 			}
 			f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", task, f.now)
 			f.watchdog(1)
