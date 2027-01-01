@@ -82,6 +82,7 @@ type fakeReviewGitHub struct {
 	posted       []postedReviewStatus
 	statusPosts  atomic.Int32
 	calls        atomic.Int32 // every request, token mints included
+	delay        atomic.Int64 // nanoseconds before each answer
 }
 
 func (g *fakeReviewGitHub) set(f func(g *fakeReviewGitHub)) {
@@ -213,6 +214,11 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.calls.Add(1)
+		select {
+		case <-time.After(time.Duration(g.delay.Load())):
+		case <-r.Context().Done():
+			return
+		}
 		g.mu.Lock()
 		if g.etags && strings.Contains(r.URL.Path, "/pulls/") {
 			w.Header().Set("ETag", `"fixture"`)
