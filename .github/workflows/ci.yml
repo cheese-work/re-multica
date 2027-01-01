@@ -1741,6 +1741,9 @@ jobs:
       - name: Test delivery metrics
         run: python3 -m unittest discover -s scripts/metrics
 
+      - name: Test question timing baseline
+        run: node --test scripts/re-question-timing-baseline.test.mjs
+
       - name: Test worktree database cleanup
         run: bash scripts/worktree-db.test.sh
 

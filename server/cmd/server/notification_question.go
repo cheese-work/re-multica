@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -41,15 +42,18 @@ func deliverAgentQuestion(
 	targeted map[string]bool,
 	parentID, questionID, sourceTaskID string,
 ) (recipients []string, delivered map[string]bool) {
-	recipients = agentQuestionRecipients(ctx, db.New(pool), e.WorkspaceID, issueID, targeted, parentID, sourceTaskID)
+	queries := db.New(pool)
+	recipients = agentQuestionRecipients(ctx, queries, e.WorkspaceID, issueID, targeted, parentID, sourceTaskID)
 	if len(recipients) == 0 {
 		return nil, map[string]bool{}
 	}
+	now := time.Now()
 	notifications := make([]inbox.Notification, len(recipients))
 	for i, recipient := range recipients {
 		notifications[i] = issueNotification(e, "member", recipient,
 			e.WorkspaceID, issueID, issueStatus, agentQuestionInboxType, "action_required", issueTitle, body,
 			details, nil)
+		recordQuestionDeliveryProjection(ctx, queries, &notifications[i].Params, now)
 	}
 	delivered, err := writeAgentQuestionCards(ctx, pool, bus, parseUUID(e.WorkspaceID), parseUUID(issueID), parseUUID(questionID), notifications)
 	if err != nil {

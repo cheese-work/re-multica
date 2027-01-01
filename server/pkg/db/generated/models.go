@@ -2205,6 +2205,19 @@ type NotificationPreference struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type OwnerDecision struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	AnswerID         pgtype.UUID        `json:"answer_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	OwnerID          pgtype.UUID        `json:"owner_id"`
+	Gate             string             `json:"gate"`
+	Scope            []byte             `json:"scope"`
+	QuestionIdentity string             `json:"question_identity"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+}
+
 type PersonalAccessToken struct {
 	ID                     pgtype.UUID        `json:"id"`
 	UserID                 pgtype.UUID        `json:"user_id"`
