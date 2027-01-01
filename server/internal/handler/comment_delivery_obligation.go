@@ -336,7 +336,12 @@ func (h *Handler) ensureCoveredCommentFollowup(ctx context.Context, obligation d
 	if err != nil || !allowed {
 		return err
 	}
-	return h.armCommentDispatchFollowup(ctx, obligation, trigger)
+	err = h.armCommentDispatchFollowup(ctx, obligation, trigger)
+	if errors.Is(err, service.ErrCommentDispatchFollowupInactive) || errors.Is(err, service.ErrAttributionFailClosed) {
+		// Delivery already happened. These inputs cannot have a follow-up.
+		return nil
+	}
+	return err
 }
 
 func (h *Handler) armCommentDispatchFollowup(ctx context.Context, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {

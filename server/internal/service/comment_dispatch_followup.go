@@ -19,7 +19,7 @@ const (
 	commentDispatchFollowupLimit = 3
 )
 
-var ErrCommentDispatchFollowupInactive = errors.New("issue is closed or in backlog")
+var ErrCommentDispatchFollowupInactive = errors.New("agent handoff cannot start in backlog")
 
 func commentDispatchFollowupID(delivery db.CommentDeliveryObligation) pgtype.UUID {
 	key := fmt.Sprintf("comment-dispatch:%s:%s:%d", util.UUIDToString(delivery.CommentID), util.UUIDToString(delivery.AgentID), delivery.CommentRevision)

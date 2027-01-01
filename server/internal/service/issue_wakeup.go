@@ -398,8 +398,8 @@ func (s *IssueWakeupService) Save(ctx context.Context, issueID, member, source, 
 	return s.save(ctx, issueID, member, source, existingID, in, nil, nil)
 }
 
-// ArmCommentDispatchFollowup persists one native deadline for this delivery
-// revision. The caller holds the comment delivery claim during this write.
+// ArmCommentDispatchFollowup persists a deadline when the issue permits one.
+// The caller holds the comment delivery claim during this write.
 func (s *IssueWakeupService) ArmCommentDispatchFollowup(ctx context.Context, delivery db.CommentDeliveryObligation, member pgtype.UUID) error {
 	in := WakeupInput{
 		AgentID: util.UUIDToString(delivery.AgentID), ParentCommentID: util.UUIDToString(delivery.CommentID),
@@ -442,10 +442,20 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if err != nil {
 		return out, err
 	}
-	if dispatch != nil && (!active || issue.Status == issuestatus.Backlog) {
-		return out, ErrCommentDispatchFollowupInactive
-	}
-	if !active {
+	if dispatch != nil {
+		// Comment mutations take the same issue lock and withdraw old claims.
+		if err := lockCommentDispatchFollowupClaim(ctx, q, *dispatch); err != nil {
+			return out, err
+		}
+		parked := issue.Status == issuestatus.Backlog
+		if parked && dispatch.ActorType != "member" {
+			return out, ErrCommentDispatchFollowupInactive
+		}
+		if !active || parked {
+			// Explicit mentions can still run where wakeups are disabled.
+			return out, nil
+		}
+	} else if !active {
 		return out, fmt.Errorf("%w: issue is closed", ErrWakeupInput)
 	}
 	var now time.Time
@@ -455,12 +465,6 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 
 	var dispatchID pgtype.UUID
 	if dispatch != nil {
-		// Comment mutations take the same issue lock and withdraw old claims.
-		// Recheck the claim under that lock so an in-flight retry cannot arm
-		// an obsolete wakeup after an edit or delete commits.
-		if err := lockCommentDispatchFollowupClaim(ctx, q, *dispatch); err != nil {
-			return out, err
-		}
 		dispatchID = commentDispatchFollowupID(*dispatch)
 		old, e := q.LockIssueWakeup(ctx, dispatchID)
 		switch {

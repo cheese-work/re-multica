@@ -18,13 +18,19 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, scenario := range []string{"lost delivery claim", "concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup", "backlog", "no originator", "refused enqueue", "missing wakeup", "expired wakeup", "finished without proof"} {
+	for _, scenario := range []string{"lost delivery claim", "concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup", "member mention on done", "member mention on backlog", "backlog handoff", "covered delivery after close", "no originator", "refused enqueue", "missing wakeup", "expired wakeup", "finished without proof"} {
 		t.Run(scenario, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "dispatch follow-up runtime")
 			agentID := dbfx.Agent(t, "dispatch follow-up reviewer", runtimeID)
 			issueCols := testutil.Cols{"status": "in_progress", "assignee_type": "agent", "assignee_id": agentID}
 			if scenario == "refused enqueue" {
 				issueCols["project_id"] = dbfx.Project(t, "Restricted handoff", testutil.Cols{"visibility": "private"})
+			}
+			switch scenario {
+			case "member mention on done":
+				issueCols["status"] = "done"
+			case "member mention on backlog", "backlog handoff":
+				issueCols["status"] = "backlog"
 			}
 			issueID := dbfx.Issue(t, "dispatch follow-up", issueCols)
 			content := "[@Reviewer](mention://agent/" + agentID + ") Review the submitted revision and return the exact-head verdict."
@@ -36,8 +42,13 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				dbfx.Exec(t, "INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2)", agentID, testWorkspaceID)
 				dbfx.Cleanup(t, "DELETE FROM agent_invocation_target WHERE agent_id=$1", agentID)
 			}
-			if scenario == "backlog" {
-				dbfx.Exec(t, "UPDATE issue SET status='backlog' WHERE id=$1", issueID)
+			if scenario == "backlog handoff" {
+				authorID := dbfx.Agent(t, "delegating agent", runtimeID)
+				sourceTaskID := dbfx.Task(t, authorID, testutil.Cols{
+					"runtime_id": runtimeID, "issue_id": issueID, "status": "completed",
+					"originator_user_id": testUserID, "accountable_user_id": testUserID,
+				})
+				commentCols = testutil.Cols{"author_type": "agent", "author_id": authorID, "source_task_id": sourceTaskID}
 			}
 			commentID := dbfx.Comment(t, issueID, content, commentCols)
 			t.Cleanup(func() {
@@ -79,16 +90,53 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				}
 			}
 
-			switch scenario {
-			case "backlog", "no originator", "refused enqueue":
-				if status := dispatch(); status != DispatchBlocked || countTasks() != 0 {
-					t.Fatalf("dispatch = %s with %d tasks, want blocked and zero tasks", status, countTasks())
-				}
+			requireNoActiveWait := func() {
+				t.Helper()
 				var armed int
 				dbfx.QueryRow(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND enabled", issueID).Scan(&armed)
 				if armed != 0 {
-					t.Fatalf("refused dispatch left %d armed waits", armed)
+					t.Fatalf("issue has %d armed waits, want none", armed)
 				}
+			}
+
+			switch scenario {
+			case "member mention on done", "member mention on backlog":
+				if status := dispatch(); status != DispatchQueued || countTasks() != 1 {
+					t.Fatalf("dispatch = %s with %d tasks, want queued with one task", status, countTasks())
+				}
+				requireNoActiveWait()
+				return
+			case "backlog handoff", "no originator", "refused enqueue":
+				if status := dispatch(); status != DispatchBlocked || countTasks() != 0 {
+					t.Fatalf("dispatch = %s with %d tasks, want blocked and zero tasks", status, countTasks())
+				}
+				requireNoActiveWait()
+				return
+			case "covered delivery after close":
+				if status := dispatch(); status != DispatchQueued {
+					t.Fatalf("initial delivery = %s, want queued", status)
+				}
+				requireActiveWait()
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', dispatched_at=now(), started_at=now(), completed_at=now(),
+					delivered_comment_ids=ARRAY[trigger_comment_id] WHERE issue_id=$1 AND trigger_comment_id=$2`, issueID, commentID)
+				testutil.Call(t, h.UpdateIssue, withURLParam(newRequest(http.MethodPut, "/api/issues/"+issueID,
+					map[string]any{"status": "done"}), "id", issueID)).Want(http.StatusOK)
+				retry, err := h.Queries.TryClaimCommentDeliveryObligation(t.Context(), db.TryClaimCommentDeliveryObligationParams{
+					WorkspaceID: issue.WorkspaceID, CommentID: source.Comment.ID,
+					AgentID: agent.ID, CommentRevision: source.Comment.Revision,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := h.drainCommentDeliveryObligation(t.Context(), retry); err != nil {
+					t.Fatal(err)
+				}
+				var pending int
+				dbfx.QueryRow(t, "SELECT count(*) FROM comment_delivery_obligation WHERE comment_id=$1", commentID).Scan(&pending)
+				if n := countTasks(); pending != 0 || n != 1 {
+					t.Fatalf("after drain: %d obligations, %d tasks, want zero obligations and one task", pending, n)
+				}
+				requireNoActiveWait()
 				return
 			case "missing wakeup", "expired wakeup", "finished without proof":
 				if status := dispatch(); status != DispatchQueued {
