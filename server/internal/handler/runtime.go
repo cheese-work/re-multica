@@ -79,10 +79,17 @@ type DaemonSlots struct {
 	PausedSince        *time.Time `json:"claims_paused_since,omitempty"`
 }
 
-// daemonSlots reads the slots last reported under a machine key; nil when
-// unknown, including on a store error.
 func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
-	if key == "" {
+	report := h.daemonReport(ctx, key)
+	if report == nil || report.Max == 0 {
+		return nil
+	}
+	return report
+}
+
+// daemonReport also preserves a fresh pause report from a daemon without live slot controls.
+func (h *Handler) daemonReport(ctx context.Context, key string) *DaemonSlots {
+	if key == "" || h.Restarts == nil {
 		return nil
 	}
 	snap, _, err := h.Restarts.access(ctx, key, nil)
@@ -98,7 +105,7 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 }
 
 func (h *Handler) ReadRuntimeQueueReport(ctx context.Context, rt db.AgentRuntime) service.RuntimeQueueReport {
-	return runtimeQueueReport(h.daemonSlots(ctx, restartKey(rt)))
+	return runtimeQueueReport(h.daemonReport(ctx, restartKey(rt)))
 }
 
 func runtimeQueueReport(slots *DaemonSlots) service.RuntimeQueueReport {
@@ -1585,10 +1592,12 @@ func (h *Handler) ListAgentRuntimes(w http.ResponseWriter, r *http.Request) {
 		if key := restartKey(rt); key != "" && rt.Status == "online" {
 			slots, ok := machines[key]
 			if !ok {
-				slots = h.daemonSlots(r.Context(), key)
+				slots = h.daemonReport(r.Context(), key)
 				machines[key] = slots
 			}
-			resp[i].DaemonSlots = slots
+			if slots != nil && slots.Max > 0 {
+				resp[i].DaemonSlots = slots
+			}
 		}
 	}
 

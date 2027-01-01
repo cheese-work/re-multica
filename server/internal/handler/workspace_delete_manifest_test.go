@@ -46,6 +46,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"attachment":                         workspaceDelete,
 	"scheduled_autopilot_alert":          workspaceDelete,
 	"agent_queue_stall":                  workspaceDelete,
+	"runtime_queue_stall":                workspaceDelete,
 	"issue_wait_preview":                 workspaceDelete,
 	"stuck_work_digest":                  workspaceDelete,
 	"autopilot":                          workspaceDelete,

@@ -149,10 +149,10 @@ WITH workspaces AS MATERIALIZED (
     SELECT w.id FROM workspace w
     WHERE (sqlc.narg('scope')::uuid IS NULL OR w.id = sqlc.narg('scope'))
       AND (w.id = ANY(sqlc.arg('opening_workspaces')::uuid[])
-           OR EXISTS (SELECT 1 FROM agent_queue_stall s WHERE s.workspace_id = w.id))
+           OR EXISTS (SELECT 1 FROM runtime_queue_stall s WHERE s.workspace_id = w.id))
     FOR KEY SHARE OF w
 ), opened AS (
-    INSERT INTO agent_queue_stall (workspace_id, machine_key, agent_id)
+    INSERT INTO runtime_queue_stall (workspace_id, machine_key, agent_id)
     SELECT candidate.workspace_id, candidate.machine_key, candidate.agent_id
     FROM (SELECT unnest(sqlc.arg('opening_workspaces')::uuid[]) AS workspace_id,
                  unnest(sqlc.arg('opening_keys')::text[]) AS machine_key,
@@ -162,7 +162,7 @@ WITH workspaces AS MATERIALIZED (
     ON CONFLICT DO NOTHING
     RETURNING workspace_id, machine_key, agent_id
 ), cleared AS (
-    DELETE FROM agent_queue_stall s USING workspaces w
+    DELETE FROM runtime_queue_stall s USING workspaces w
     WHERE s.workspace_id = w.id AND NOT (s.machine_key = ANY(sqlc.arg('waiting_keys')::text[]))
     RETURNING s.workspace_id, s.machine_key, s.agent_id
 )
@@ -171,7 +171,7 @@ UNION ALL
 SELECT workspace_id, machine_key, agent_id, false AS opened FROM cleared;
 
 -- name: ListRuntimeQueueFacts :many
-SELECT r.id AS runtime_id, waiting.total, waiting.over_five, waiting.oldest, claim.last_claim
+SELECT r.id AS runtime_id, waiting.total, waiting.over_five, waiting.oldest, greatest(started.at, dispatched.at)::timestamptz AS last_claim
 FROM agent_runtime r
 CROSS JOIN LATERAL (
     SELECT count(*) AS total,
@@ -181,10 +181,15 @@ CROSS JOIN LATERAL (
     WHERE t.runtime_id = r.id AND t.status IN ('queued', 'dispatched') AND t.started_at IS NULL AND t.completed_at IS NULL
 ) waiting
 LEFT JOIN LATERAL (
-    SELECT coalesce(greatest(t.first_dispatched_at, t.dispatched_at), t.started_at)::timestamptz AS last_claim
+    SELECT t.started_at AS at
     FROM agent_task_queue t
-    WHERE t.runtime_id = r.id AND coalesce(greatest(t.first_dispatched_at, t.dispatched_at), t.started_at) IS NOT NULL
-    ORDER BY coalesce(greatest(t.first_dispatched_at, t.dispatched_at), t.started_at) DESC
+    WHERE t.runtime_id = r.id AND t.started_at IS NOT NULL
+    ORDER BY started_at DESC
     LIMIT 1
-) claim ON true
+) started ON true
+CROSS JOIN LATERAL (
+    SELECT max(coalesce(t.first_dispatched_at, t.dispatched_at))::timestamptz AS at
+    FROM agent_task_queue t
+    WHERE t.runtime_id = r.id AND t.status = 'dispatched'
+) dispatched
 WHERE r.id = ANY(sqlc.arg('runtime_ids')::uuid[]);

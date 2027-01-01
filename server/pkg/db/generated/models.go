@@ -155,7 +155,6 @@ type AgentMcpServer struct {
 type AgentQueueStall struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	AgentID     pgtype.UUID `json:"agent_id"`
-	MachineKey  string      `json:"machine_key"`
 }
 
 type AgentReviewPass struct {
@@ -2664,6 +2663,12 @@ type RuntimeProfile struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	RuntimeType    string             `json:"runtime_type"`
 	DaemonID       pgtype.Text        `json:"daemon_id"`
+}
+
+type RuntimeQueueStall struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	MachineKey  string      `json:"machine_key"`
+	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
 type RuntimeRateLimit struct {

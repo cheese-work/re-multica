@@ -944,7 +944,8 @@ deleted_packages AS (
 DELETE FROM plugin_installation WHERE id IN (SELECT id FROM installations);
 
 -- name: DeleteWorkspaceAgents :exec
-WITH deleted_queue_stalls AS (DELETE FROM agent_queue_stall WHERE workspace_id = $1)
+WITH deleted_queue_stalls AS (DELETE FROM agent_queue_stall WHERE workspace_id = $1),
+     deleted_machine_queue_stalls AS (DELETE FROM runtime_queue_stall WHERE workspace_id = $1)
 DELETE FROM agent WHERE agent.workspace_id = $1;
 
 -- name: DeleteWorkspaceRuntimesAndProjects :exec
