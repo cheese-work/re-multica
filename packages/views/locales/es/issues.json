@@ -2331,6 +2331,10 @@
     }
   },
   "environments": {
+    "view_screen": "Ver pantalla",
+    "screen_waiting": "Esperando la pantalla del dispositivo...",
+    "screen_unavailable": "La pantalla del dispositivo no está disponible.",
+    "screen_atd": "La pantalla de ATD no está disponible. Usa un AVD de Google APIs con gráficos habilitados.",
     "section_title": "Entornos",
     "running_count_one": "{{count}} en ejecución",
     "running_count_other": "{{count}} en ejecución",

@@ -2331,6 +2331,10 @@
     }
   },
   "environments": {
+    "view_screen": "Voir l’écran",
+    "screen_waiting": "En attente de l’écran de l’appareil...",
+    "screen_unavailable": "L’écran de l’appareil est indisponible.",
+    "screen_atd": "L’écran ATD est indisponible. Utilisez un AVD Google APIs avec l’affichage graphique activé.",
     "section_title": "Environnements",
     "running_count_one": "{{count}} en cours",
     "running_count_other": "{{count}} en cours",

@@ -2227,6 +2227,10 @@
     }
   },
   "environments": {
+    "view_screen": "查看屏幕",
+    "screen_waiting": "正在等待设备屏幕...",
+    "screen_unavailable": "设备屏幕不可用。",
+    "screen_atd": "ATD 屏幕不可用。请使用已启用图形功能的 Google APIs AVD。",
     "section_title": "环境",
     "running_count_other": "{{count}} 个运行中",
     "this_machine": "本机",

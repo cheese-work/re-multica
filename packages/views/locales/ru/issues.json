@@ -2545,6 +2545,10 @@
     }
   },
   "environments": {
+    "view_screen": "Посмотреть экран",
+    "screen_waiting": "Ожидание экрана устройства...",
+    "screen_unavailable": "Экран устройства недоступен.",
+    "screen_atd": "Экран ATD недоступен. Используйте AVD с Google APIs и включённой графикой.",
     "section_title": "Окружения",
     "running_count_one": "{{count}} работает",
     "running_count_few": "{{count}} работают",
