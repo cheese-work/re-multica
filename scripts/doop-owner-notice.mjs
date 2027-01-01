@@ -65,6 +65,24 @@ export function findReviewWait(prototype, waits) {
   return waits.findLast(wait => wait.id === legacyId || wait.instruction?.split("\n", 1)[0] === marker);
 }
 
+function currentPageEvidence(prototype) {
+  const comparison = prototype.ui_comparison;
+  const { route, role, width, new_page: newPage, current_page: page } = comparison ?? {};
+  if (typeof route !== "string" || !/^\/(?!\/)[^\s<>]{0,511}$/.test(route) ||
+      !["owner", "admin", "member", "guest"].includes(role) ||
+      !Number.isInteger(width) || width < 1 || width > 4096) {
+    throw new Error("ui_comparison: give the draft route, role and viewport width");
+  }
+  if (newPage === true && page == null) return { route, role, width, new_page: true };
+  if (newPage || page?.route !== route || page.role !== role || page.width !== width ||
+      !/^[0-9a-f]{40}$/.test(page.commit ?? "") || !UUID.test(page.screenshot ?? "") ||
+      page.screenshot === prototype.screenshot || !Array.isArray(page.controls) ||
+      page.controls.length > 100 || page.controls.some(control => typeof control !== "string" || !control.trim())) {
+    throw new Error("ui_comparison.current_page: attach a capture from main at the draft route, role and width, with its commit and controls");
+  }
+  return { route, role, width, current_page: page, adds_control: comparison.adds_control === true };
+}
+
 export function ownerNotices({ issue, owner, prototype, wait, run, runs = [], now, host = "doop.design" }) {
   if (!prototype || !UUID.test(issue) || !UUID.test(owner) ||
       !VERSION.test(prototype.version ?? "") || !UUID.test(prototype.screenshot ?? "") ||
@@ -75,13 +93,20 @@ export function ownerNotices({ issue, owner, prototype, wait, run, runs = [], no
     return [];
   }
 
+  const comparison = currentPageEvidence(prototype);
   if (!available(prototype.ready_at, now)) return [];
 
   const url = `https://${prototype.host}/c/${prototype.canvas}/proto?frame=${prototype.start}`;
   const scope = { issue, recipient: owner, version: prototype.version };
   const notices = [{
     ...scope, kind: "draft", screenshot: prototype.screenshot, url,
-    message: `Bản nháp thiết kế, chưa được duyệt. [Mở prototype](${url}).`,
+    ui_comparison: comparison,
+    message: [
+      `Bản nháp thiết kế, chưa được duyệt. [Mở prototype](${url}).`,
+      comparison.new_page ? "Trang mới." : `Trang hiện tại tại commit ${comparison.current_page.commit}.`,
+      comparison.adds_control ? "Bạn muốn gộp, đặt chung nhóm hay giữ riêng hai chức năng?" : "",
+    ].filter(Boolean).join(" "),
+
   }];
 
   if (run && wait?.filter_task_id === run.id && run.issue_id === issue &&

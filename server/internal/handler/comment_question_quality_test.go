@@ -73,11 +73,17 @@ func TestCreateCommentQuestionQuality(t *testing.T) {
 			for i := range tc.attachments {
 				attachments = append(attachments, dbfx.Insert(t, "attachment", testutil.Cols{
 					"workspace_id": testWorkspaceID, "uploader_type": "agent", "uploader_id": f.agentID,
-					"filename": fmt.Sprintf("preview-%d", i), "url": "https://example.test/preview",
+					"filename": fmt.Sprintf("preview-%d.png", i), "url": "https://example.test/preview", "width": 1440,
 					"content_type": tc.media, "size_bytes": 1,
 				}))
 			}
 			body["attachment_ids"] = attachments
+			if tc.gate == "preview" {
+				q["ui_comparison"] = map[string]any{"route": "/new-page", "role": "owner", "width": 1440, "new_page": true, "draft_screenshot": "preview-0.png"}
+				if mode == "off" {
+					addNewPageComparison(t, body, f.issueID, f.agentID)
+				}
+			}
 			before, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(f.issueID))
 			if err != nil {
 				t.Fatal(err)
@@ -139,6 +145,7 @@ func TestPreviewAnswerKeepsScopeAndRoutesWrongConcept(t *testing.T) {
 			question := body["question"].(map[string]any)
 			question["decision_kind"] = "gate2_preview"
 			question["concept_decision_url"] = "https://example.test/issues/design#owner"
+			addNewPageComparison(t, body, f.issueID, f.agentID)
 			card := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
 			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
 			var result AnswerCommentQuestionResponse
@@ -156,4 +163,16 @@ func TestPreviewAnswerKeepsScopeAndRoutesWrongConcept(t *testing.T) {
 			}
 		})
 	}
+}
+
+func addNewPageComparison(t *testing.T, body map[string]any, issueID, agentID string) {
+	t.Helper()
+	body["question"].(map[string]any)["ui_comparison"] = map[string]any{
+		"route": "/new-page", "role": "owner", "width": 1440, "new_page": true, "draft_screenshot": "draft.png",
+	}
+	body["attachment_ids"] = []string{dbfx.Insert(t, "attachment", testutil.Cols{
+		"workspace_id": testWorkspaceID, "issue_id": issueID, "uploader_type": "agent", "uploader_id": agentID,
+		"filename": "draft.png", "url": "https://example.test/draft.png",
+		"content_type": "image/png", "size_bytes": 1, "width": 1440,
+	})}
 }

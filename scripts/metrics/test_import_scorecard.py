@@ -46,6 +46,7 @@ class ImportScorecardTest(unittest.TestCase):
         self.assertEqual(db("SELECT value IS NULL FROM metric_point WHERE metric='x' "
                             "AND scope_type='scorecard_days' AND workspace_id='" + ws + "';"), "t")
         self.assertEqual(db("SELECT value FROM metric_point WHERE metric='sentinel';"), "9")
+        self.assertEqual(db("SELECT value FROM metric_point WHERE metric='ui_approval_cards_without_current_page_14d';"), "0")
         before = db(checksum)
         with self.assertRaises(subprocess.CalledProcessError):
             db("BEGIN; DELETE FROM metric_point; SELECT 1/0; COMMIT;")

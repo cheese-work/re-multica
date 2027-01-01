@@ -2431,6 +2431,22 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Question != nil && req.Question.UIComparison != nil {
+		if !h.addUIComparisonEvidence(w, r, issue, authorID, req.Question, attachmentIDs) {
+			return
+		}
+		encoded, err := json.Marshal(req.Question)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode question")
+			return
+		}
+		questionJSON = encoded
+		req.Content = agentquestion.RenderQuestion(*req.Question)
+		if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(req.Content, "")) {
+			return
+		}
+	}
+
 	// Fingerprint the requested parent above so a retry can replay its receipt
 	// even if the set of matching threads has since changed. Thread membership
 	// affects run coalescing, so infer only for posts without an agent route.
@@ -4363,6 +4379,11 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	var attachmentIDs []pgtype.UUID
 	replaceAttachments := req.AttachmentIDs != nil
 	if replaceAttachments {
+		var question agentquestion.Payload
+		if len(existing.Question) > 0 && json.Unmarshal(existing.Question, &question) == nil && question.UIComparison != nil {
+			writeError(w, http.StatusBadRequest, "comparison attachments belong to the original approval card; create a new card to replace them")
+			return
+		}
 		var ok bool
 		attachmentIDs, ok = parseUUIDSliceOrBadRequest(w, *req.AttachmentIDs, "attachment_ids")
 		if !ok {

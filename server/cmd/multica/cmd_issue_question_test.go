@@ -50,7 +50,7 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		parentID = "33333333-3333-4333-8333-333333333333"
 	)
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("questions.json", []byte(questionFileJSON), 0o644); err != nil {
+	if err := os.WriteFile("questions.json", []byte(strings.Replace(questionFileJSON, "{", `{"ui_comparison":{"route":"/new-page","role":"owner","width":1440,"draft_screenshot":"draft.png","new_page":true},`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile("why.md", []byte("The filter decides how this is built.\n"), 0o644); err != nil {

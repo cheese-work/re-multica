@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -99,8 +100,9 @@ type Payload struct {
 	Details *Details `json:"details,omitempty"`
 
 	// Gate names the decision this card asks for that only a person can make.
-	Gate               string `json:"gate,omitempty"`
-	ConceptDecisionURL string `json:"concept_decision_url,omitempty"`
+	Gate               string        `json:"gate,omitempty"`
+	ConceptDecisionURL string        `json:"concept_decision_url,omitempty"`
+	UIComparison       *UIComparison `json:"ui_comparison,omitempty"`
 	// Scope, when set, keeps the member's answer for one repository file.
 	Scope *Scope `json:"scope,omitempty"`
 }
@@ -169,6 +171,29 @@ func Normalize(p Payload) (Payload, error) {
 	out.ConceptDecisionURL = strings.TrimSpace(p.ConceptDecisionURL)
 	if err := out.validatePreview(); err != nil {
 		return Payload{}, err
+	}
+	if out.IsPreview() {
+		if err := p.UIComparison.Validate(); err != nil {
+			return Payload{}, err
+		}
+		out.UIComparison = p.UIComparison
+		if p.UIComparison.AddsControl && !p.UIComparison.NewPage {
+			found := false
+			for i := range p.Questions {
+				if p.Questions[i].ID == controlPlacement.ID {
+					p.Questions = slices.Clone(p.Questions)
+					p.Questions[i] = controlPlacement
+					found = true
+					break
+				}
+			}
+			if !found {
+				if len(p.Questions) == MaxQuestions {
+					return Payload{}, errors.New("questions: leave one slot for the control placement decision")
+				}
+				p.Questions = append(slices.Clone(p.Questions), controlPlacement)
+			}
+		}
 	}
 	scope, err := normalizeScope(p.Scope)
 	if err != nil {

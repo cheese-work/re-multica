@@ -88,6 +88,9 @@ func init() {
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
 	f.String("content-file", "", "Read the text shown above the card from a UTF-8 file inside the current working directory")
+	issueQuestionAskCmd.Long += "\n\nWeb previews accept ui_comparison in the JSON file. Provide route, role, width and draft_screenshot " +
+		"(the PNG filename), plus current_page from scripts/capture-upstream-ui.mjs in approval mode. " +
+		"Attach both named PNGs. Set new_page=true for a new page or adds_control=true to ask about control placement."
 	f.StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the text (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting")
 	f.Bool("allow-external-file", false, "Allow --file / --content-file / --attachment to read a path outside the current working directory (MUL-4252).")
 	f.String("scope-file", "", "A file in a repository checkout that the questions are about. The member's answer is repeated to later runs that name the file, until it changes")
