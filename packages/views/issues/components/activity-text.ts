@@ -7,7 +7,7 @@ import { priorityLabel } from "../utils/priority-label";
 /** The activity fields the copy reads, shared by issue timelines and the project feed. */
 export type ActivityTextEntry = Pick<
   TimelineEntry,
-  "action" | "details" | "actor_type" | "actor_id" | "coalesced_count"
+  "action" | "details" | "actor_type" | "actor_id" | "actor_name" | "coalesced_count"
 >;
 
 export type ActivityT = ReturnType<typeof useT<"issues">>["t"];
@@ -74,6 +74,11 @@ export function activityPRRef(details: Record<string, unknown>): string {
   return num ? `#${num}` : "?";
 }
 
+/** Manual member run actions include the account name in the label. */
+export function hasRunActionAttribution(entry: ActivityTextEntry): boolean {
+  return entry.actor_type === "member" && (entry.action === "task_cancelled" || entry.action === "task_rerun");
+}
+
 export function formatActivity(
   entry: ActivityTextEntry,
   t: ActivityT,
@@ -84,6 +89,26 @@ export function formatActivity(
 ): string {
   const rawDetails = (entry.details ?? {}) as Record<string, unknown>;
   const details = rawDetails as Record<string, string>;
+  if (hasRunActionAttribution(entry)) {
+    const name = entry.actor_name || resolveActorName?.(entry.actor_type, entry.actor_id) || entry.actor_id;
+    const isWebSession = details.credential_type === "session_cookie" && details.client_platform === "web";
+    if (entry.action === "task_cancelled") {
+      if (details.credential_type === "pat") {
+        const reason = typeof rawDetails.reason === "string" ? rawDetails.reason.trim() : "";
+        return t(($) => $.activity.stopped_by_script, {
+          name,
+          reason: reason || t(($) => $.activity.no_stop_reason),
+        });
+      }
+      return isWebSession
+        ? t(($) => $.activity.cancelled_by_actor, { name })
+        : t(($) => $.activity.stopped_with_account, { name });
+    }
+    if (details.credential_type === "pat") return t(($) => $.activity.rerun_by_script, { name });
+    return isWebSession
+      ? t(($) => $.activity.rerun_by_actor, { name })
+      : t(($) => $.activity.rerun_with_account, { name });
+  }
   switch (entry.action) {
     case "created":
       if (requesterName && entry.actor_type === "agent") {

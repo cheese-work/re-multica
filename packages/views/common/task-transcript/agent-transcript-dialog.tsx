@@ -1049,7 +1049,7 @@ export function AgentTranscriptDialog({
             title={cancelStatus}
           >
             <XCircle className="h-3 w-3 shrink-0" />
-            <span className="truncate">{cancelStatus}</span>
+            <span className={task?.cancelled_by?.credential_type === "pat" ? "min-w-0 wrap-anywhere" : "truncate"}>{cancelStatus}</span>
           </span>
         );
       }

@@ -1006,6 +1006,9 @@
   "task_failure": {
     "cancelled_by_system": "已由系統取消",
     "cancelled_by_actor": "已由 {{name}} 取消",
+    "stopped_by_script": "使用 {{name}} 的權杖的指令碼已停止執行 · {{reason}}",
+    "stopped_with_account": "已透過 {{name}} 的帳號停止",
+    "no_stop_reason": "未提供原因",
     "reasons": {
       "queued_expired": "排隊已過期",
       "runtime_offline": "守護程序離線",

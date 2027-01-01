@@ -1037,6 +1037,9 @@
   "task_failure": {
     "cancelled_by_system": "Cancelada pelo sistema",
     "cancelled_by_actor": "Cancelada por {{name}}",
+    "stopped_by_script": "Interrompida por um script usando o token de {{name}} · {{reason}}",
+    "stopped_with_account": "Interrompida com a conta de {{name}}",
+    "no_stop_reason": "nenhum motivo informado",
     "reasons": {
       "queued_expired": "Expirou na fila",
       "runtime_offline": "Daemon offline",

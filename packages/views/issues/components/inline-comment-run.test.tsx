@@ -534,7 +534,7 @@ describe("InlineCommentRun", () => {
     const { rerender } = setup(task({
       status: "cancelled",
       completed_at: "2026-09-07T00:01:23Z",
-      cancelled_by: { type: "member", id: "user-1", name: "Jiayuan" },
+      cancelled_by: { type: "member", id: "user-1", name: "Jiayuan", credential_type: "session_cookie", client_platform: "web" },
     }));
     expect(screen.getByText("Cancelled by Jiayuan")).toBeInTheDocument();
 

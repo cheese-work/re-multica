@@ -156,7 +156,7 @@ multica issue comment update <comment-id> --expected-revision 2 --content-file r
 
 ```bash
 multica issue run-messages <task-id> --issue MUL-123
-multica issue cancel-task <task-id> --issue MUL-123
+multica issue cancel-task <task-id> --issue MUL-123 --reason "預定維護"
 multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
@@ -660,7 +660,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `run-messages <task-id>` | 檢視單次執行的訊息 | `--since`、`--issue` |
 | | `usage <issue-id>` | 檢視聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原 AI 代理和觸發上下文，重跑指定執行 | `--issue`, `--fresh` |
-| | `cancel-task <task-id>` | 取消進行中或排隊中的執行 | `--issue` |
+| | `cancel-task <task-id>` | 取消進行中或排隊中的執行 | `--issue`, `--reason` |
 | `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--lead-agent`（設定你的 Lead Agent）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--lead-agent`（設定或切換）、`--clear-lead-agent`、`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單）。在 Multica Cloud 上，把專案改為私有或新增成員需要 Business 或 Scale 套餐 |
 | | `list` | 列出和篩選專案 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次讀取專案詳情、進度、資源、執行中 AI 代理和近期活動 | `--output`（預設 `json`，可選 `table`） |

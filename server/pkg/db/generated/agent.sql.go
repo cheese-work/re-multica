@@ -442,7 +442,7 @@ SET status = 'cancelled',
     cancelled_by_type = $2,
     cancelled_by_id = $3,
     cancelled_by_name = $4,
-    context = CASE
+    context = COALESCE(CASE
       WHEN task.trigger_comment_id IS NULL
        AND COALESCE(cardinality(task.coalesced_comment_ids), 0) = 0 THEN task.context
       ELSE COALESCE(task.context, '{}'::jsonb) || jsonb_build_object(
@@ -453,7 +453,7 @@ SET status = 'cancelled',
           WHERE i.id = task.issue_id
             AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
         ), '{}'::jsonb))
-    END,
+    END, '{}'::jsonb) || jsonb_build_object('cancellation_source', $5::jsonb),
     delivered_comment_ids = CASE
       -- Chat and ordinary issue tasks almost never carry a delegated-failure
       -- recovery signal. Only validate recovery lineage after the cheap
@@ -506,10 +506,11 @@ RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, tas
 `
 
 type CancelAgentTaskByUserParams struct {
-	ID              pgtype.UUID `json:"id"`
-	CancelledByType pgtype.Text `json:"cancelled_by_type"`
-	CancelledByID   pgtype.UUID `json:"cancelled_by_id"`
-	CancelledByName pgtype.Text `json:"cancelled_by_name"`
+	ID                 pgtype.UUID `json:"id"`
+	CancelledByType    pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID      pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName    pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource []byte      `json:"cancellation_source"`
 }
 
 // An explicit user cancellation is a terminal acknowledgement for any
@@ -522,6 +523,7 @@ func (q *Queries) CancelAgentTaskByUser(ctx context.Context, arg CancelAgentTask
 		arg.CancelledByType,
 		arg.CancelledByID,
 		arg.CancelledByName,
+		arg.CancellationSource,
 	)
 	var i AgentTaskQueue
 	err := row.Scan(
@@ -1645,19 +1647,22 @@ UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = $1,
     cancelled_by_id = $2,
-    cancelled_by_name = $3
-WHERE id = $4
-  AND chat_session_id = $5
+    cancelled_by_name = $3,
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+      'cancellation_source', $4::jsonb)
+WHERE id = $5
+  AND chat_session_id = $6
   AND status = 'queued'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
 
 type CancelQueuedAgentTaskParams struct {
-	CancelledByType pgtype.Text `json:"cancelled_by_type"`
-	CancelledByID   pgtype.UUID `json:"cancelled_by_id"`
-	CancelledByName pgtype.Text `json:"cancelled_by_name"`
-	ID              pgtype.UUID `json:"id"`
-	ChatSessionID   pgtype.UUID `json:"chat_session_id"`
+	CancelledByType    pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID      pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName    pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource []byte      `json:"cancellation_source"`
+	ID                 pgtype.UUID `json:"id"`
+	ChatSessionID      pgtype.UUID `json:"chat_session_id"`
 }
 
 // Queue editing is a compare-and-set: never cancel a task that the daemon
@@ -1667,6 +1672,7 @@ func (q *Queries) CancelQueuedAgentTask(ctx context.Context, arg CancelQueuedAge
 		arg.CancelledByType,
 		arg.CancelledByID,
 		arg.CancelledByName,
+		arg.CancellationSource,
 		arg.ID,
 		arg.ChatSessionID,
 	)

@@ -156,7 +156,7 @@ Inspect, stop, or retry a single run:
 
 ```bash
 multica issue run-messages <task-id> --issue MUL-123
-multica issue cancel-task <task-id> --issue MUL-123
+multica issue cancel-task <task-id> --issue MUL-123 --reason "Scheduled maintenance"
 multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
@@ -692,7 +692,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `run-messages <task-id>` | View the messages of a single run | `--since`, `--issue` |
 | | `usage <issue-id>` | View aggregated token usage | |
 | | `rerun-task <run-id>` | Repeat a specific run with its original agent and trigger context | `--issue`, `--fresh` |
-| | `cancel-task <task-id>` | Cancel a running or queued run | `--issue` |
+| | `cancel-task <task-id>` | Cancel a running or queued run | `--issue`, `--reason` |
 | `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--lead-agent` (binds your Lead Agent), `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--lead-agent` (binds or switches it), `--clear-lead-agent`, `--visibility`, `--member` (adds the members whether the project is becoming private or already is). On Multica Cloud, making a project private or adding members requires the Business or Scale plan |
 | | `list` | List and filter projects | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Return the project, its progress, resources, running agents, and recent activity in one read | `--output` (`json` by default, or `table`) |
