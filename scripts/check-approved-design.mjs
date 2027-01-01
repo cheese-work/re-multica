@@ -48,7 +48,8 @@ export function missingVisualEvidence(files, body, repository) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const files = execFileSync("git", ["diff", "--name-only", "-z", process.env.BASE_SHA, "HEAD", "--"], {
+  // The PR merge checkout includes its first parent at fetch depth 2.
+  const files = execFileSync("git", ["diff", "--name-only", "-z", "HEAD^1", "HEAD", "--"], {
     encoding: "utf8",
   }).split("\0");
   const errors = missingVisualEvidence(files, process.env.PR_BODY ?? "", process.env.REPOSITORY);
