@@ -96,6 +96,10 @@ func (s *runDiskScan) next(ctx context.Context, path string, deadline time.Time)
 		if err != nil {
 			return dirFootprint{}, err
 		}
+		// A buffered entry can vanish during ReadDir's metadata lookup.
+		if len(entries) == 0 {
+			continue
+		}
 		entry := entries[0]
 		name := filepath.Join(s.currentDir, entry.Name())
 		if entry.Type()&linkedDirModes != 0 {
@@ -105,7 +109,7 @@ func (s *runDiskScan) next(ctx context.Context, path string, deadline time.Time)
 			s.pending = append(s.pending, name)
 			continue
 		}
-		info, err := s.root.Lstat(name)
+		info, err := entry.Info()
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

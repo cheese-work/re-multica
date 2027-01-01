@@ -255,7 +255,7 @@ func (d *Daemon) watchRunDiskWithMeasure(ctx context.Context, root string, limit
 			d.runDisk.mu.Lock()
 			defer d.runDisk.mu.Unlock()
 			sample := runDiskSample{peakGrowth: peak, lowerBound: lowerBound || reportedLimit || !haveBaseline}
-			if haveMeasurement {
+			if haveMeasurement && haveBaseline {
 				if len(d.runDisk.history) == runDiskSamples {
 					d.runDisk.history = d.runDisk.history[1:]
 				}

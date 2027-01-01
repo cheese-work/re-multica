@@ -181,3 +181,66 @@ func TestRunDiskIncludesLowerBoundsInP90(t *testing.T) {
 		})
 	}
 }
+
+func TestRunDiskScanResumesAfterBufferedFilesVanish(t *testing.T) {
+	root := t.TempDir()
+	var paths []string
+	for _, name := range []string{"one", "two", "three", "four"} {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	scan := runDiskScan{maxEntries: 1}
+	defer scan.close()
+	pass := func() dirFootprint {
+		t.Helper()
+		got, err := scan.next(t.Context(), root, time.Now().Add(2*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	pass()          // Open the directory.
+	first := pass() // Read one entry and buffer the rest on Linux.
+	if !first.truncated || first.physicalBytes <= 0 {
+		t.Fatalf("expected a partial measurement, got %+v", first)
+	}
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range len(paths) + 3 {
+		if got := pass(); !got.truncated {
+			return
+		}
+	}
+	t.Fatal("sweep did not complete after the buffered entries vanished")
+}
+
+func TestRunDiskUnknownBaselineKeepsDefaultEstimate(t *testing.T) {
+	t.Setenv("MULTICA_DAEMON_RUN_FOLDER_LIMIT", "log")
+	root := t.TempDir()
+	runRoot := filepath.Join(root, "run")
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	d := &Daemon{cfg: Config{WorkspacesRoot: root}, logger: log}
+	measure := func(context.Context, string, time.Time) (dirFootprint, error) {
+		return dirFootprint{physicalBytes: runDiskLimit, truncated: true}, nil
+	}
+	for range 8 {
+		lease := &runDiskReservation{expected: runDiskDefault}
+		ctx, cancel := context.WithCancelCause(t.Context())
+		ctx = context.WithValue(ctx, runDiskContextKey{}, runDiskWatch{cancel: cancel, lease: lease})
+		d.watchRunDiskWithMeasure(ctx, runRoot, runDiskLimit, log, measure)()
+		cancel(nil)
+	}
+	if got := d.reserveRunDisk(diskModeLog, 1)[0].expected; got != runDiskDefault {
+		t.Errorf("reservation from unknown baselines = %d, want %d", got, runDiskDefault)
+	}
+	if output := logs.String(); !strings.Contains(output, "baseline_known=false") || !strings.Contains(output, "peak_allocated_bytes=5368709120") {
+		t.Errorf("missing calibration evidence: %s", output)
+	}
+}
