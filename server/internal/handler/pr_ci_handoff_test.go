@@ -612,7 +612,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				req := newRequest(http.MethodPost, "/api/issues/"+id+"/comments", map[string]any{"content": "Can you check the test evidence?"})
 				testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", id)).Want(http.StatusCreated)
 			case "no CI", "protection forbidden", "rules 403 with no build", "checks unavailable", "stale red and checks unavailable":
-				if _, err := testHandler.TaskService.EnqueueTaskForWorkflowHandoff(ctx, row, "", pgtype.UUID{}); err != nil {
+				if _, err := testHandler.TaskService.EnqueueTaskForWorkflowHandoff(ctx, row, "", service.RunActor{}); err != nil {
 					t.Fatal(err)
 				}
 			case "agent rerun", "human rerun":

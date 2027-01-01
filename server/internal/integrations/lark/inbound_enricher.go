@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 )
 
@@ -56,6 +57,10 @@ const (
 var escapeHistoryText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
 
 var errRecentContextChannelUnbound = errors.New("lark enricher: missing chat_id for recent context")
+
+// errPanicked stands in for the error of a call that panicked instead of
+// returning one.
+var errPanicked = errors.New("lark: recovered a panic")
 
 // Enricher expands an inbound message's body with context the user
 // EXPLICITLY attached — a quoted reply or a merged-and-forwarded bundle
@@ -215,6 +220,8 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 		fetches.Add(1)
 		go func() {
 			defer fetches.Done()
+			defer channel.RecoverPanic(e.logger, "lark: fetch recent context", "message_id", msg.MessageID)
+			recentErr = errPanicked
 			recentItems, recentErr = e.fetchRecentItems(ctx, creds, msg)
 		}()
 	}
@@ -224,6 +231,8 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 		fetches.Add(1)
 		go func() {
 			defer fetches.Done()
+			defer channel.RecoverPanic(e.logger, "lark: fetch quoted message", "message_id", msg.MessageID)
+			quotedErr = errPanicked
 			quotedItems, quotedErr = e.client.GetMessage(ctx, creds, msg.ParentID)
 		}()
 	}
@@ -233,6 +242,8 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 		fetches.Add(1)
 		go func() {
 			defer fetches.Done()
+			defer channel.RecoverPanic(e.logger, "lark: fetch forwarded message", "message_id", msg.MessageID)
+			forwardErr = errPanicked
 			forwardItems, forwardErr = e.client.GetMessage(ctx, creds, msg.MessageID)
 		}()
 	}

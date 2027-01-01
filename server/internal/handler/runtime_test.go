@@ -102,13 +102,21 @@ func TestGetRuntimeUsage_BucketsByUsageTime(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Pick a runtime bound to the fixture workspace.
+	// A dedicated runtime keeps unrelated usage and private runtimes from
+	// other tests out of this fixture.
 	var runtimeID string
 	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_runtime WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&runtimeID); err != nil {
-		t.Fatalf("fetch runtime: %v", err)
+		INSERT INTO agent_runtime (
+			workspace_id, name, runtime_mode, provider, status, owner_id, visibility
+		)
+		VALUES ($1, 'Usage time runtime', 'cloud', 'claude', 'online', $2, 'private')
+		RETURNING id
+	`, testWorkspaceID, testUserID).Scan(&runtimeID); err != nil {
+		t.Fatalf("create runtime: %v", err)
 	}
+	t.Cleanup(func() {
+		testPool.Exec(ctx, testutil.DeleteRuntimeByID, runtimeID)
+	})
 	var agentID string
 	if err := testPool.QueryRow(ctx, `
 		SELECT id FROM agent WHERE workspace_id = $1 LIMIT 1
@@ -185,7 +193,7 @@ func TestGetRuntimeUsage_BucketsByUsageTime(t *testing.T) {
 	// Call the handler with ?days=1 at whatever "now" is. That should include
 	// both today and yesterday in full.
 	w := httptest.NewRecorder()
-	req := newRequest("GET", "/api/runtimes/"+runtimeID+"/usage?days=1", nil)
+	req := newRequest("GET", "/api/runtimes/"+runtimeID+"/usage?days=1&tz=UTC", nil)
 	req = withURLParam(req, "runtimeId", runtimeID)
 	testHandler.GetRuntimeUsage(w, req)
 	if w.Code != http.StatusOK {

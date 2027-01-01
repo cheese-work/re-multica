@@ -636,6 +636,7 @@ VALUES ($1,$2,($3::timestamptz AT TIME ZONE 'UTC')::time,'',$4 OR ($3 IS NULL AN
 		// task. Inserting both rows through qtx makes the unique-index winner
 		// deterministic: any observer that can discover the committed issue also
 		// sees the inert deferred task and must merge into it.
+		//txconn:ignore a deferred task is created without the broadcast that would use the pool
 		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
 		if reason, _ := AdmissionReason(err); err != nil && reason != dispatch.ReasonWorkspaceStopped {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)

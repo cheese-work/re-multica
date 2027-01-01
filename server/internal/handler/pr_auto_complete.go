@@ -448,7 +448,7 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, tx pgx.Tx, ws d
 	}
 	h.publish(protocol.EventIssueUpdated, uuidToString(workspaceID), "system", "", payload)
 	if willRun {
-		h.dispatchIssueRun(ctx, updated, trigger, "system", "", "")
+		h.dispatchIssueRun(ctx, updated, trigger, "system", "", service.RunActor{}, "")
 	}
 	if hand != nil {
 		h.followHandoffStep(ctx, issue, updated)
