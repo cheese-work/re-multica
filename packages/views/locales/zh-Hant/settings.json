@@ -41,8 +41,12 @@
     "test_cost": "每次檢查會向每個模型傳送一次小型請求，可能消耗 Sub2API 配額。",
     "changed": "設定可能已變更。請檢查目前的機器和測試結果後重試。",
     "discard": "捨棄變更",
-    "machine_option": "{{machine}} · {{status}}",
+    "setup": "設定連線",
+    "source": "模型來源",
+    "workspace_connection": "工作區連線",
+    "machine_account": "機器帳號",
     "results": {
+      "attention": "需要處理",
       "untested": "未測試",
       "passed": "已通過",
       "server_unconfigured": "請聯絡伺服器管理員完成設定。",

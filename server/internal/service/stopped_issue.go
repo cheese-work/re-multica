@@ -87,7 +87,7 @@ func (s *IssueWakeupService) checkStoppedIssues(ctx context.Context, workspaceID
 		if !isStranded {
 			continue
 		}
-		if row.Signalled {
+		if row.CancelledRun || row.Signalled {
 			mark[row.ID] = true
 			continue
 		}

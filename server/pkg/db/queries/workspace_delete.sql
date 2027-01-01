@@ -840,10 +840,18 @@ deleted_late_triggers AS (
 )
 DELETE FROM autopilot WHERE autopilot.workspace_id = $1;
 
+-- name: LockWorkspaceGitHubPullRequestsForDelete :exec
+-- Wait for receipt writers before the DELETE takes its statement snapshot.
+SELECT 1 FROM github_pull_request WHERE workspace_id = $1 FOR UPDATE;
+
 -- name: DeleteWorkspacePullRequests :exec
 WITH deleted_github_prs AS (
     DELETE FROM github_pull_request
     WHERE github_pull_request.workspace_id = $1
+    RETURNING id
+), deleted_ci_review_delays AS (
+    DELETE FROM pr_ci_review_delay
+    WHERE pull_request_id IN (SELECT id FROM deleted_github_prs)
 )
 DELETE FROM vcs_pull_request WHERE vcs_pull_request.workspace_id = $1;
 
