@@ -18,15 +18,28 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, scenario := range []string{"lost delivery claim", "concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup"} {
+	for _, scenario := range []string{"lost delivery claim", "concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup", "backlog", "no originator", "refused enqueue", "missing wakeup", "expired wakeup", "finished without proof"} {
 		t.Run(scenario, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "dispatch follow-up runtime")
 			agentID := dbfx.Agent(t, "dispatch follow-up reviewer", runtimeID)
-			issueID := dbfx.Issue(t, "dispatch follow-up", testutil.Cols{
-				"status": "in_progress", "assignee_type": "agent", "assignee_id": agentID,
-			})
+			issueCols := testutil.Cols{"status": "in_progress", "assignee_type": "agent", "assignee_id": agentID}
+			if scenario == "refused enqueue" {
+				issueCols["project_id"] = dbfx.Project(t, "Restricted handoff", testutil.Cols{"visibility": "private"})
+			}
+			issueID := dbfx.Issue(t, "dispatch follow-up", issueCols)
 			content := "[@Reviewer](mention://agent/" + agentID + ") Review the submitted revision and return the exact-head verdict."
-			commentID := dbfx.Comment(t, issueID, content)
+			commentCols := testutil.Cols{}
+			if scenario == "no originator" {
+				authorID := dbfx.Agent(t, "delegating agent", runtimeID)
+				commentCols = testutil.Cols{"author_type": "agent", "author_id": authorID}
+				dbfx.Exec(t, "UPDATE agent SET permission_mode='public_to' WHERE id=$1", agentID)
+				dbfx.Exec(t, "INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2)", agentID, testWorkspaceID)
+				dbfx.Cleanup(t, "DELETE FROM agent_invocation_target WHERE agent_id=$1", agentID)
+			}
+			if scenario == "backlog" {
+				dbfx.Exec(t, "UPDATE issue SET status='backlog' WHERE id=$1", issueID)
+			}
+			commentID := dbfx.Comment(t, issueID, content, commentCols)
 			t.Cleanup(func() {
 				_, _ = testPool.Exec(context.Background(), "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issueID)
 				_, _ = testPool.Exec(context.Background(), "DELETE FROM issue_wakeup WHERE issue_id=$1", issueID)
@@ -59,13 +72,81 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				var n int
 				dbfx.QueryRow(t, `SELECT count(*) FROM issue_wakeup
 					WHERE issue_id=$1 AND agent_id=$2 AND parent_comment_id=$3
-					AND enabled AND next_fire_at > clock_timestamp() AND instruction <> ''`, issueID, agentID, commentID).Scan(&n)
+					AND enabled AND next_fire_at > clock_timestamp() AND instruction <> ''
+					AND (expires_at IS NULL OR expires_at > clock_timestamp())`, issueID, agentID, commentID).Scan(&n)
 				if n != 1 {
 					t.Fatalf("active follow-up waits = %d, want 1", n)
 				}
 			}
 
 			switch scenario {
+			case "backlog", "no originator", "refused enqueue":
+				if status := dispatch(); status != DispatchBlocked || countTasks() != 0 {
+					t.Fatalf("dispatch = %s with %d tasks, want blocked and zero tasks", status, countTasks())
+				}
+				var armed int
+				dbfx.QueryRow(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND enabled", issueID).Scan(&armed)
+				if armed != 0 {
+					t.Fatalf("refused dispatch left %d armed waits", armed)
+				}
+				return
+			case "missing wakeup", "expired wakeup", "finished without proof":
+				if status := dispatch(); status != DispatchQueued {
+					t.Fatalf("initial delivery = %s, want queued", status)
+				}
+				requireActiveWait()
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', dispatched_at=now(), started_at=now(), completed_at=now(),
+					delivered_comment_ids=ARRAY[trigger_comment_id] WHERE issue_id=$1`, issueID)
+				svc := service.IssueWakeupService{Tasks: h.TaskService}
+				if scenario == "finished without proof" {
+					for attempt := 1; attempt <= 3; attempt++ {
+						requireActiveWait()
+						dbfx.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now() - interval '1 minute' WHERE issue_id=$1", issueID)
+						if err := svc.TickWorkspaces(t.Context(), issue.WorkspaceID); err != nil {
+							t.Fatal(err)
+						}
+						var followupID string
+						err := testPool.QueryRow(t.Context(), `UPDATE agent_task_queue SET status='completed', completed_at=now()
+							WHERE issue_id=$1 AND status='queued' AND context ? 'wakeup_id' RETURNING id::text`, issueID).Scan(&followupID)
+						if err != nil {
+							t.Fatalf("follow-up %d was not queued: %v", attempt, err)
+						}
+						task, err := h.Queries.GetAgentTask(t.Context(), parseUUID(followupID))
+						if err != nil {
+							t.Fatal(err)
+						}
+						// Retrying the terminal notification must preserve one next wait.
+						for range 2 {
+							if err := svc.RecoverFinishedIssue(t.Context(), task); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					if status := dispatch(); status != DispatchCoalesced {
+						t.Fatalf("delivery after the follow-up cap = %s, want coalesced", status)
+					}
+					var capped bool
+					dbfx.QueryRow(t, `SELECT NOT enabled AND fire_count=3 AND paused_reason='max_fires'
+						FROM issue_wakeup WHERE issue_id=$1`, issueID).Scan(&capped)
+					if n := countTasks(); !capped || n != 1 {
+						t.Fatalf("follow-up cap = %t, original dispatch count = %d, want true and 1", capped, n)
+					}
+					return
+				} else {
+					if scenario == "missing wakeup" {
+						dbfx.Exec(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issueID)
+					} else {
+						dbfx.Exec(t, "UPDATE issue_wakeup SET expires_at=now() - interval '1 minute' WHERE issue_id=$1", issueID)
+						if err := svc.TickWorkspaces(t.Context(), issue.WorkspaceID); err != nil {
+							t.Fatal(err)
+						}
+					}
+					for range 2 {
+						if status := dispatch(); status != DispatchCoalesced {
+							t.Fatalf("covered delivery replay = %s, want coalesced", status)
+						}
+					}
+				}
 			case "lost delivery claim":
 				obligation, err := h.Queries.UpsertCommentDeliveryObligation(t.Context(), db.UpsertCommentDeliveryObligationParams{
 					WorkspaceID: issue.WorkspaceID, CommentID: source.Comment.ID, AgentID: agent.ID,

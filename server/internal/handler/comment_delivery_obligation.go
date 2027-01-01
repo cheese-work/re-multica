@@ -348,8 +348,7 @@ func (h *Handler) armCommentDispatchFollowup(ctx context.Context, obligation db.
 		member = obligation.ActorID
 	}
 	if !member.Valid {
-		// Native wakeups need a verifiable member sponsor.
-		return nil
+		return service.ErrAttributionFailClosed
 	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
 	if err := svc.ArmCommentDispatchFollowup(ctx, obligation, member); err != nil {
@@ -388,9 +387,23 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 		if allowed {
 			trigger.Agent = target
 			if err := h.armCommentDispatchFollowup(ctx, obligation, trigger); err != nil {
-				return DispatchDeferred, ReasonDeferred
+				switch {
+				case errors.Is(err, service.ErrCommentDispatchFollowupInactive):
+					reason = ReasonInvocationNotAllowed
+				case errors.Is(err, service.ErrAttributionFailClosed):
+					reason = ReasonAttributionBlocked
+				default:
+					return DispatchDeferred, ReasonDeferred
+				}
+				break
 			}
 			status, reason, retry = h.resolveCommentTriggerEnqueueNow(ctx, issue, trigger, obligation)
+			if status == DispatchBlocked && h.cfg.DispatchFollowupEnabled && trigger.Source == commentTriggerSourceMentionAgent {
+				svc := service.IssueWakeupService{Tasks: h.TaskService}
+				if err := svc.DisarmRefusedCommentDispatch(ctx, obligation); err != nil {
+					return DispatchDeferred, ReasonDeferred
+				}
+			}
 		}
 	}
 	if status != DispatchBlocked {
