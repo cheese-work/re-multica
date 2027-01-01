@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -16,7 +17,7 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, scenario := range []string{"concurrent delivery", "wakeup storage failure", "expired wakeup"} {
+	for _, scenario := range []string{"concurrent delivery", "wakeup storage failure", "overdue wakeup"} {
 		t.Run(scenario, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "dispatch follow-up runtime")
 			agentID := dbfx.Agent(t, "dispatch follow-up reviewer", runtimeID)
@@ -25,6 +26,7 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 			})
 			commentID := dbfx.Comment(t, issueID, "Review the submitted revision and return the exact-head verdict.")
 			t.Cleanup(func() {
+				_, _ = testPool.Exec(context.Background(), "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issueID)
 				_, _ = testPool.Exec(context.Background(), "DELETE FROM issue_wakeup WHERE issue_id=$1", issueID)
 				_, _ = testPool.Exec(context.Background(), "DELETE FROM comment_delivery_obligation WHERE issue_id=$1", issueID)
 				_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere("issue_id=$1"), issueID)
@@ -46,7 +48,8 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 			}
 			countTasks := func() int {
 				var n int
-				dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND trigger_comment_id=$3", issueID, agentID, commentID).Scan(&n)
+				dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2
+					AND trigger_comment_id=$3 AND context->>'wakeup_id' IS NULL`, issueID, agentID, commentID).Scan(&n)
 				return n
 			}
 			requireActiveWait := func() {
@@ -97,7 +100,7 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				ddl(removeFault)
 				dbfx.Exec(t, "UPDATE comment_delivery_obligation SET next_attempt_at=now() WHERE comment_id=$1", commentID)
 				dispatch()
-			case "expired wakeup":
+			case "overdue wakeup":
 				if status := dispatch(); status != DispatchQueued {
 					t.Fatalf("initial delivery = %s, want queued", status)
 				}
@@ -106,9 +109,37 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				dbfx.QueryRow(t, "SELECT id::text FROM agent_task_queue WHERE issue_id=$1 AND trigger_comment_id=$2", issueID, commentID).Scan(&originalTaskID)
 				dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', dispatched_at=now(), started_at=now(), completed_at=now(),
 					delivered_comment_ids=ARRAY[trigger_comment_id] WHERE id=$1`, originalTaskID)
-				// Cross the database deadline without turning off the original rule.
-				dbfx.Exec(t, "UPDATE issue_wakeup SET next_fire_at=clock_timestamp() WHERE issue_id=$1", issueID)
-				dispatch()
+				var wakeupID string
+				var due time.Time
+				var revision int64
+				dbfx.QueryRow(t, `UPDATE issue_wakeup SET next_fire_at=clock_timestamp() - interval '1 minute'
+					WHERE issue_id=$1 RETURNING id::text, next_fire_at, revision`, issueID).Scan(&wakeupID, &due, &revision)
+				if status := dispatch(); status != DispatchCoalesced {
+					t.Fatalf("overdue delivery replay = %s, want coalesced", status)
+				}
+				var dueUnchanged bool
+				dbfx.QueryRow(t, `SELECT enabled AND next_fire_at=$2 AND revision=$3 FROM issue_wakeup WHERE id=$1`,
+					wakeupID, due, revision).Scan(&dueUnchanged)
+				if !dueUnchanged {
+					t.Fatal("delivery replay changed the overdue schedule")
+				}
+				svc := service.IssueWakeupService{Tasks: h.TaskService}
+				if err := svc.TickWorkspaces(t.Context(), issue.WorkspaceID); err != nil {
+					t.Fatal(err)
+				}
+				if status := dispatch(); status != DispatchCoalesced {
+					t.Fatalf("delivery replay after the check fired = %s, want coalesced", status)
+				}
+				if err := svc.TickWorkspaces(t.Context(), issue.WorkspaceID); err != nil {
+					t.Fatal(err)
+				}
+				var checks, queued int
+				dbfx.QueryRow(t, `SELECT count(*), count(*) FILTER (WHERE status='queued') FROM agent_task_queue
+					WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_id'=$3`,
+					issueID, agentID, wakeupID).Scan(&checks, &queued)
+				if checks != 1 || queued != 1 {
+					t.Fatalf("scheduler created %d follow-up checks, %d queued, want one queued check", checks, queued)
+				}
 				var retained bool
 				dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE id=$1 AND trigger_comment_id=$2)", originalTaskID, commentID).Scan(&retained)
 				if !retained {
@@ -118,7 +149,9 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 			if n := countTasks(); n != 1 {
 				t.Fatalf("dispatch count = %d, want 1", n)
 			}
-			requireActiveWait()
+			if scenario != "overdue wakeup" {
+				requireActiveWait()
+			}
 		})
 	}
 }

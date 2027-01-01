@@ -452,11 +452,10 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 			return out, e
 		case old.IssueID != issueID || old.WorkspaceID != issue.WorkspaceID:
 			return out, ErrWakeupConflict
-		case !old.Enabled || old.LastTaskID.Valid || old.NextFireAt.Time.After(now):
-			// Preserve explicit cancellation and a deadline that already queued a check.
-			return old, tx.Commit(ctx)
 		default:
-			existingID = dispatchID
+			// The scheduler owns an overdue deadline. A delivery retry must
+			// preserve its due time, including after it has fired or been cancelled.
+			return old, tx.Commit(ctx)
 		}
 	}
 
