@@ -41,8 +41,12 @@
     "test_cost": "テストは各モデルに小さなリクエストを 1 件送信するため、Sub2API の利用枠を消費する場合があります。",
     "changed": "設定が変更された可能性があります。マシンとテスト結果を確認してから再試行してください。",
     "discard": "変更を破棄",
-    "machine_option": "{{machine}} · {{status}}",
+    "setup": "接続の設定",
+    "source": "モデルの接続元",
+    "workspace_connection": "ワークスペースの接続",
+    "machine_account": "マシンのアカウント",
     "results": {
+      "attention": "要確認",
       "untested": "未テスト",
       "passed": "合格",
       "server_unconfigured": "サーバー管理者に設定の完了を依頼してください。",

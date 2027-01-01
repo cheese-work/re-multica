@@ -165,6 +165,7 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
     case "agent_cache_alarm":
     case "account_security":
     case "stuck_work_digest":
+    case "runtime_queue_notice":
     case "scheduled_autopilot_failed":
     case "read_volume_alert":
     case "blockers_done":

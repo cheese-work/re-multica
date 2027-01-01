@@ -45,6 +45,7 @@ export type InboxItemType =
   | "agent_cache_alarm"
   | "account_security"
   | "stuck_work_digest"
+  | "runtime_queue_notice"
   | "scheduled_autopilot_failed"
   | "read_volume_alert"
   // An upload was refused at the storage limit; sent to owners and admins.

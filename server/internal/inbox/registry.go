@@ -13,6 +13,7 @@ import (
 
 const TypeAccountSecurity = "account_security"
 const TypeStuckWorkDigest = "stuck_work_digest"
+const TypeRuntimeQueueNotice = "runtime_queue_notice"
 const TypeScheduledAutopilotFailed = "scheduled_autopilot_failed"
 const TypeReadVolumeAlert = "read_volume_alert"
 const TypeConfigApprovalRequested = "config_approval_requested"
@@ -59,6 +60,7 @@ var typeGroups = map[string]string{
 
 	"issue_subscribed":           "",
 	TypeStuckWorkDigest:          "",
+	TypeRuntimeQueueNotice:       "",
 	TypeScheduledAutopilotFailed: "",
 	TypeReadVolumeAlert:          "",
 	TypeAccountSecurity:          "",

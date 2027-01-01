@@ -41,8 +41,12 @@
     "test_cost": "Each check sends one small request per model and may use Sub2API quota.",
     "changed": "These settings may have changed. Review the current machine and checks before trying again.",
     "discard": "Discard edits",
-    "machine_option": "{{machine}} · {{status}}",
+    "setup": "Connection setup",
+    "source": "Model source",
+    "workspace_connection": "Workspace connection",
+    "machine_account": "Machine account",
     "results": {
+      "attention": "Needs attention",
       "untested": "Untested",
       "passed": "Passed",
       "server_unconfigured": "Ask a server administrator to finish setup.",

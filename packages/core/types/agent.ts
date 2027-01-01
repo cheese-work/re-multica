@@ -740,6 +740,8 @@ export interface Agent {
    * who can see the run.
    */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  may_read_restricted_tool_details?: boolean;
+  can_grant_restricted_tool_details_read?: boolean;
   visibility: AgentVisibility;
   /**
    * Authoritative invocation permission mode (MUL-3963). The `visibility`
@@ -956,6 +958,7 @@ export interface UpdateAgentRequest {
   instructions?: string;
   /** Agent owner or workspace owner/admin only. See `Agent.tool_details_visibility`. */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  may_read_restricted_tool_details?: boolean;
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id?: string;

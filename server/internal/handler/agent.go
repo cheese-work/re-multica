@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -161,6 +162,9 @@ type AgentResponse struct {
 	UpdatedAt             string                 `json:"updated_at"`
 	ArchivedAt            *string                `json:"archived_at"`
 	ArchivedBy            *string                `json:"archived_by"`
+
+	MayReadRestrictedToolDetails      bool `json:"may_read_restricted_tool_details"`
+	CanGrantRestrictedToolDetailsRead bool `json:"can_grant_restricted_tool_details_read,omitempty"`
 }
 
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
@@ -253,6 +257,8 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		UpdatedAt:                timestampToString(a.UpdatedAt),
 		ArchivedAt:               timestampToPtr(a.ArchivedAt),
 		ArchivedBy:               uuidToPtr(a.ArchivedBy),
+
+		MayReadRestrictedToolDetails: a.MayReadRestrictedToolDetails,
 	}
 }
 
@@ -1708,6 +1714,7 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := h.agentToResponse(agent)
+	resp.CanGrantRestrictedToolDetailsRead = canGrantRestrictedToolDetailsRead(r, actorType)
 	viewerRole := ""
 	if member, ok := ctxMember(r.Context()); ok {
 		viewerRole = member.Role
@@ -2314,7 +2321,8 @@ type UpdateAgentRequest struct {
 	// ToolDetailsVisibility is "everyone" or "restricted". Only a person may
 	// change it: it decides who reads the agent's tool calls, so neither the
 	// agent itself nor any other machine credential gets to widen that.
-	ToolDetailsVisibility *string `json:"tool_details_visibility"`
+	ToolDetailsVisibility        *string `json:"tool_details_visibility"`
+	MayReadRestrictedToolDetails *bool   `json:"may_read_restricted_tool_details"`
 }
 
 // workspaceAlwaysRedactSecrets reports whether the workspace has opted
@@ -2577,6 +2585,23 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.ToolDetailsVisibility = pgtype.Text{String: *req.ToolDetailsVisibility, Valid: true}
+	}
+	if req.MayReadRestrictedToolDetails != nil {
+		workspaceID := uuidToString(existing.WorkspaceID)
+		actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID)
+		if actorType != "member" || isMachineCredentialActor(r) || !middleware.IsLoginSession(r.Context()) {
+			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+			return
+		}
+		member, ok := h.requireWorkspaceMember(w, r, workspaceID, "agent not found")
+		if !ok {
+			return
+		}
+		if !capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true}) {
+			writeError(w, http.StatusForbidden, workspaceManagerOnlyMessage)
+			return
+		}
+		params.MayReadRestrictedToolDetails = pgtype.Bool{Bool: *req.MayReadRestrictedToolDetails, Valid: true}
 	}
 	if req.Name != nil {
 		params.Name = pgtype.Text{String: *req.Name, Valid: true}
@@ -3199,6 +3224,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	slog.Info("agent updated", append(logger.RequestAttrs(r), "agent_id", id, "workspace_id", uuidToString(updated.WorkspaceID))...)
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(updated.WorkspaceID))
+	resp.CanGrantRestrictedToolDetailsRead = canGrantRestrictedToolDetailsRead(r, actorType)
 	h.publish(protocol.EventAgentStatus, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	// Workspace admins / non-owner members pass canManageAgent for legitimate
 	// admin actions (e.g. bulk reassigning agents off a leaving member's

@@ -41,8 +41,12 @@
     "test_cost": "Cada teste envia uma solicitação pequena por modelo e pode usar a cota do Sub2API.",
     "changed": "As configurações podem ter mudado. Confira a máquina e os resultados antes de tentar novamente.",
     "discard": "Descartar alterações",
-    "machine_option": "{{machine}} · {{status}}",
+    "setup": "Configurar conexão",
+    "source": "Origem do modelo",
+    "workspace_connection": "Conexão do espaço de trabalho",
+    "machine_account": "Conta da máquina",
     "results": {
+      "attention": "Requer atenção",
       "untested": "Não testado",
       "passed": "Aprovado",
       "server_unconfigured": "Peça a um administrador do servidor para concluir a configuração.",

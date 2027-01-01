@@ -46,18 +46,19 @@ func (d *Daemon) logFinishedCheckoutEstimate(ctx context.Context, root string, r
 		"estimated_reclaimable_bytes", report.reclaimable,
 		"projected_allocated_bytes_retained", report.allocated-report.reclaimable,
 		"allocated_bytes_kept_by_reason", report.kept,
-		"ignored_top_level_logical_bytes", report.ignoredFolders)
+		"ignored_top_level_logical_bytes", report.ignoredFolders,
+		"ignored_scan_failures", report.ignoredScanFailures)
 }
 
 type finishedCheckoutInspection struct {
-	ignored        bool
-	submodule      bool
-	ignoredFolders map[string]struct{}
+	ignored   bool
+	submodule bool
 }
 
 type finishedRunFootprint struct {
 	logical, allocated, reclaimable int64
 	kept, ignoredFolders            map[string]int64
+	ignoredScanFailures             int
 }
 
 type finishedRunHardlinks struct {
@@ -83,7 +84,7 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 		return report, err
 	}
 	sizes := make(map[string]int64)
-	folders := make(map[string]int64)
+	fileSizes := make(map[string]map[string]int64)
 	linked := make(map[inodeKey]*finishedRunHardlinks)
 	disqualified := make(map[string]bool)
 	unknownBytes := int64(0)
@@ -119,8 +120,11 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 			return err
 		}
 		report.logical += info.Size()
-		if folder, _, nested := strings.Cut(child, string(filepath.Separator)); nested {
-			folders[filepath.Join(top, folder)] += info.Size()
+		if top != ".." && strings.ContainsRune(child, filepath.Separator) {
+			if fileSizes[top] == nil {
+				fileSizes[top] = make(map[string]int64)
+			}
+			fileSizes[top][child] = info.Size()
 		}
 		meta := readFilePhysicalMeta(info, path)
 		switch {
@@ -145,6 +149,7 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 	}
 
 	reasons := make(map[string]string)
+	var ignoredCandidates []string
 	report.kept = make(map[string]int64)
 	report.ignoredFolders = make(map[string]int64)
 	for _, entry := range entries {
@@ -154,11 +159,12 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 		if !entry.IsDir() {
 			continue
 		}
-		inspection := finishedCheckoutInspection{ignoredFolders: make(map[string]struct{})}
 		name := entry.Name()
-		reasons[name] = finishedCheckoutRetentionReason(ctx, filepath.Join(workdir, name), disqualified[name], origins, &inspection)
-		for folder := range inspection.ignoredFolders {
-			report.ignoredFolders[folder] += folders[filepath.Join(name, folder)]
+		checkout := filepath.Join(workdir, name)
+		reason := finishedCheckoutRetentionReason(ctx, checkout, disqualified[name], origins)
+		reasons[name] = reason
+		if reason == "ignored" || reason == "linked_path" || reason == "linked_checkout" {
+			ignoredCandidates = append(ignoredCandidates, name)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -185,7 +191,52 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 		}
 		report.add(reason, rec.size)
 	}
+	// Keep the core estimate if the optional breakdown runs out of time.
+	for _, name := range ignoredCandidates {
+		if ctx.Err() != nil {
+			report.ignoredScanFailures++
+			continue
+		}
+		report.countIgnoredFiles(ctx, filepath.Join(workdir, name), fileSizes[name])
+	}
 	return report, nil
+}
+
+// Enumerate ignored files without directory collapsing. Use the sizes
+// recorded by the no-follow walk, so a symlink has no target bytes and a
+// tracked sibling never contributes to its ignored directory total.
+func (r *finishedRunFootprint) countIgnoredFiles(ctx context.Context, checkout string, fileSizes map[string]int64) {
+	paths, err := runGitGCReadOnlyCommandContext(ctx, checkout, "ls-files",
+		"--others", "--ignored", "--exclude-standard", "-z")
+	if err != nil {
+		r.ignoredScanFailures++
+		return
+	}
+	ignoredDirs := make(map[string]struct{})
+	for _, path := range strings.Split(paths, "\x00") {
+		rel := filepath.FromSlash(strings.TrimSuffix(path, "/"))
+		if !filepath.IsLocal(rel) || rel == "." {
+			continue
+		}
+		if strings.HasSuffix(path, "/") {
+			// Git emits an ignored embedded repository as a single directory.
+			ignoredDirs[rel] = struct{}{}
+		} else if folder, _, nested := strings.Cut(path, "/"); nested {
+			r.ignoredFolders[folder] += fileSizes[rel]
+		}
+	}
+	if len(ignoredDirs) == 0 {
+		return
+	}
+	for path, size := range fileSizes {
+		for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
+			if _, ignored := ignoredDirs[dir]; ignored {
+				folder, _, _ := strings.Cut(path, string(filepath.Separator))
+				r.ignoredFolders[folder] += size
+				break
+			}
+		}
+	}
 }
 
 func finishedTreeReason(reasons map[string]string, tree string) string {
@@ -207,7 +258,7 @@ func (r *finishedRunFootprint) add(reason string, bytes int64) {
 	}
 }
 
-func finishedCheckoutRetentionReason(ctx context.Context, checkout string, linkedPath bool, origins map[string]struct{}, inspection *finishedCheckoutInspection) string {
+func finishedCheckoutRetentionReason(ctx context.Context, checkout string, linkedPath bool, origins map[string]struct{}) string {
 	meta := filepath.Join(checkout, ".git")
 	info, err := os.Lstat(meta)
 	switch {
@@ -227,7 +278,8 @@ func finishedCheckoutRetentionReason(ctx context.Context, checkout string, linke
 		return "linked_worktrees"
 	}
 	budget := maxNestedGitScanEntries
-	state := inspectRepoGitStateWithOrigins(ctx, checkout, &budget, checkout, origins, inspection)
+	var inspection finishedCheckoutInspection
+	state := inspectRepoGitStateWithOrigins(ctx, checkout, &budget, checkout, origins, &inspection)
 	switch {
 	case inspection.ignored:
 		return "ignored"

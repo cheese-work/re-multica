@@ -854,6 +854,8 @@
     "trigger_members_count_one": "{{count}} personne",
     "trigger_members_count_other": "{{count}} personnes",
     "run_logs_title": "Journaux d'exécution",
+    "read_restricted_tool_details_label": "Peut lire les détails restreints des outils",
+    "read_restricted_tool_details_desc": "Cet agent peut lire les entrées et sorties masquées des autres exécutions si une personne a lancé son exécution et que toutes les personnes concernées y ont déjà accès.",
     "restrict_tool_details_label": "Restreindre les détails des outils",
     "restrict_tool_details_desc": "Seuls le propriétaire de l'agent et les administrateurs de l'espace de travail peuvent voir les entrées et sorties des outils dans ses exécutions. Les autres voient quels outils ont été lancés et leur durée."
   },

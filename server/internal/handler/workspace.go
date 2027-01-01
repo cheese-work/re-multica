@@ -1936,7 +1936,12 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		},
 		{
 			name: "delete pull requests",
-			run:  func() error { return qtx.DeleteWorkspacePullRequests(ctx, wsID) },
+			run: func() error {
+				if err := qtx.LockWorkspaceGitHubPullRequestsForDelete(ctx, wsID); err != nil {
+					return err
+				}
+				return qtx.DeleteWorkspacePullRequests(ctx, wsID)
+			},
 		},
 		{
 			name: "delete integrations",
