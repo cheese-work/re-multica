@@ -67,3 +67,34 @@ test("requires a checked clickable prototype with a picture on the configured ho
     assert.equal(ownerNotices({ ...initial, prototype: { ...prototype, ...change } }).length, 0);
   }
 });
+
+test("defers an interruption while a linked retry is active and suppresses it after success", () => {
+  const failed = { ...run, status: "failed", completed_at: "2027-01-01T03:30:00Z" };
+  const retry = {
+    id: "01000000-0000-0000-0000-000000000005", issue_id: issue, status: "failed",
+    attribution: { retry_of_task_id: task },
+  };
+  const rerun = {
+    id: "01000000-0000-0000-0000-000000000006", issue_id: issue, status: "running",
+    attribution: { rerun_of_task_id: retry.id },
+  };
+  const unrelated = { id: owner, issue_id: issue, status: "completed" };
+  const ready = { ...cancelled, run: failed };
+
+  assert.deepEqual(ownerNotices({ ...ready, runs: [unrelated, retry, failed] }).map(n => n.kind),
+    ["draft", "review-interrupted"]);
+  assert.deepEqual(ownerNotices({ ...ready, runs: [rerun, retry, failed] }).map(n => n.kind), ["draft"]);
+  assert.deepEqual(ownerNotices({
+    ...ready, runs: [{ ...rerun, status: "completed" }, unrelated, retry, failed],
+  }).map(n => n.kind), ["draft"]);
+});
+
+test("RC-1424: a failed lock run after the completed review rerun cannot prompt for UX again", () => {
+  const rerun = {
+    id: "01000000-0000-0000-0000-000000000006", issue_id: issue, status: "completed",
+    attribution: { rerun_of_task_id: task },
+  };
+  const lock = { id: owner, issue_id: issue, status: "failed" };
+  assert.deepEqual(ownerNotices({ ...cancelled, runs: [lock, rerun, cancelled.run] }).map(n => n.kind),
+    ["draft"]);
+});

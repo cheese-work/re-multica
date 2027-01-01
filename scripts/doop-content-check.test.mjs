@@ -39,6 +39,8 @@ test("replays rejected exports and the owner-selected control in Chromium", asyn
 
   accepted.frames[0].content = "body";
   await assert.rejects(replay(accepted), /Content selectors must point to visible UI inside the page/);
+  rc1409Manifest.frames[0].content = "main";
+  await assert.rejects(replay(rc1409Manifest), /Content selectors must point to visible UI inside the page/);
 });
 
 test("reports large empty areas and a graph with missing edges", () => {

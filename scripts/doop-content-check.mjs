@@ -17,7 +17,7 @@ function measure({ heading, items, content, graph, cardGrid, width, height }) {
   };
   const entries = rendered(items);
   const contentElements = rendered(content);
-  if (contentElements.some(el => el === document.body || el === document.documentElement)) {
+  if (contentElements.some(el => el.matches("html, body, main, [role=main]"))) {
     throw new Error("Content selectors must point to visible UI inside the page");
   }
   const blocks = contentElements.filter(onScreen).map(el => el.getBoundingClientRect());

@@ -9,6 +9,32 @@ const VERSION = /^[a-zA-Z0-9_.:-]{1,160}$/;
 const HOST = /^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
+const ACTIVE_RUN_STATUSES = new Set(["queued", "dispatched", "running", "waiting_local_directory"]);
+
+function hasReviewReplacement(run, runs) {
+  const successors = new Map();
+  for (const candidate of runs) {
+    if (candidate.issue_id !== run.issue_id) continue;
+    const parent = candidate.attribution?.retry_of_task_id ?? candidate.attribution?.rerun_of_task_id;
+    if (!parent) continue;
+    const attempts = successors.get(parent) ?? [];
+    attempts.push(candidate);
+    successors.set(parent, attempts);
+  }
+
+  // Only follow the native lineage of the specific review in the typed wait.
+  const seen = new Set([run.id]);
+  const remaining = [...(successors.get(run.id) ?? [])];
+  while (remaining.length) {
+    const attempt = remaining.pop();
+    if (seen.has(attempt.id)) continue;
+    seen.add(attempt.id);
+    if (attempt.status === "completed" || ACTIVE_RUN_STATUSES.has(attempt.status)) return true;
+    remaining.push(...(successors.get(attempt.id) ?? []));
+  }
+  return false;
+}
+
 function minuteInICT(instant) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Ho_Chi_Minh", hour: "numeric", minute: "numeric", hourCycle: "h23",
@@ -32,7 +58,7 @@ function available(readyAt, now) {
   return minute >= readyMinute;
 }
 
-export function ownerNotices({ issue, owner, prototype, wait, run, now, host = "doop.design" }) {
+export function ownerNotices({ issue, owner, prototype, wait, run, runs = [], now, host = "doop.design" }) {
   if (!prototype || !UUID.test(issue) || !UUID.test(owner) ||
       !VERSION.test(prototype.version ?? "") || !UUID.test(prototype.screenshot ?? "") ||
       prototype.problems !== 0 || !Number.isInteger(prototype.interactions) ||
@@ -59,13 +85,13 @@ export function ownerNotices({ issue, owner, prototype, wait, run, now, host = "
       cancelled: "Lượt duyệt UX đã bị hủy.",
       failed: "Lượt duyệt UX gặp lỗi.",
     }[run.status] ?? (
-      ["queued", "dispatched", "running", "waiting_local_directory"].includes(run.status) &&
+      ACTIVE_RUN_STATUSES.has(run.status) &&
       now >= new Date(wait.expires_at) ? "Lượt duyệt UX đã quá hạn." : null
     );
     const interruptedAt = ["cancelled", "failed"].includes(run.status)
       ? run.completed_at ?? wait.disabled_at
       : wait.expires_at;
-    if (reason && available(interruptedAt, now)) {
+    if (reason && available(interruptedAt, now) && !hasReviewReplacement(run, runs)) {
       notices.push({
         ...scope, kind: "review-interrupted",
         message: `${reason} Bạn muốn thử lại lượt duyệt UX hay đợi bản thiết kế tiếp theo?`,
@@ -127,7 +153,7 @@ async function main() {
       if (!wait?.filter_task_id) continue;
       runs ??= read("runs", issue.id);
       const run = runs.find(task => task.id === wait.filter_task_id);
-      const interrupted = ownerNotices({ ...context, wait, run })
+      const interrupted = ownerNotices({ ...context, wait, run, runs })
         .filter(notice => notice.kind === "review-interrupted");
       if (interrupted.length) await recordNotices(directory, interrupted);
     }
