@@ -18,7 +18,7 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, scenario := range []string{"concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup"} {
+	for _, scenario := range []string{"lost delivery claim", "concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup"} {
 		t.Run(scenario, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "dispatch follow-up runtime")
 			agentID := dbfx.Agent(t, "dispatch follow-up reviewer", runtimeID)
@@ -66,6 +66,33 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 			}
 
 			switch scenario {
+			case "lost delivery claim":
+				obligation, err := h.Queries.UpsertCommentDeliveryObligation(t.Context(), db.UpsertCommentDeliveryObligationParams{
+					WorkspaceID: issue.WorkspaceID, CommentID: source.Comment.ID, AgentID: agent.ID,
+					SourceRevision: source.Comment.Revision, SourceContent: content,
+					ActorType: source.ActorType, ActorID: parseUUID(source.ActorID),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				claimed, err := h.Queries.TryClaimCommentDeliveryObligation(t.Context(), db.TryClaimCommentDeliveryObligationParams{
+					WorkspaceID: issue.WorkspaceID, CommentID: source.Comment.ID,
+					AgentID: agent.ID, CommentRevision: obligation.CommentRevision,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				dbfx.Exec(t, "UPDATE comment_delivery_obligation SET lease_until=lease_until + interval '1 minute' WHERE comment_id=$1", commentID)
+				svc := service.IssueWakeupService{Tasks: h.TaskService}
+				if err := svc.ArmCommentDispatchFollowup(t.Context(), claimed, claimed.ActorID); err == nil {
+					t.Fatal("stale claim accepted when arming follow-up")
+				}
+				var retained bool
+				dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM comment_delivery_obligation WHERE comment_id=$1)", commentID).Scan(&retained)
+				if !retained {
+					t.Fatal("lost claim removed the current delivery obligation")
+				}
+				return
 			case "concurrent delivery":
 				start := make(chan struct{})
 				statuses := make(chan DispatchStatus, 2)

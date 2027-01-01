@@ -459,17 +459,15 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		// Comment mutations take the same issue lock and withdraw old claims.
 		// Recheck the claim under that lock so an in-flight retry cannot arm
 		// an obsolete wakeup after an edit or delete commits.
-		current, err := q.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
+		_, err := q.LockClaimedCommentDeliveryObligation(ctx, db.LockClaimedCommentDeliveryObligationParams{
 			WorkspaceID: dispatch.WorkspaceID, CommentID: dispatch.CommentID, AgentID: dispatch.AgentID,
+			CommentRevision: dispatch.CommentRevision, LeaseUntil: dispatch.LeaseUntil,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return out, nil
+			return out, ErrCommentDeliveryChanged
 		}
 		if err != nil {
 			return out, err
-		}
-		if current.CommentRevision != dispatch.CommentRevision || !current.LeaseUntil.Time.Equal(dispatch.LeaseUntil.Time) {
-			return out, nil
 		}
 		key := fmt.Sprintf("comment-dispatch:%s:%s:%d", util.UUIDToString(dispatch.CommentID), util.UUIDToString(dispatch.AgentID), dispatch.CommentRevision)
 		dispatchID = pgtype.UUID{Bytes: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)), Valid: true}
