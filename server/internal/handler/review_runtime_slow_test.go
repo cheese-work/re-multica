@@ -57,7 +57,7 @@ func (f reviewQueueFixture) queueReviewCopies(t *testing.T, count int) []string 
 			FROM issue s WHERE issue.id=$1 AND s.id=$2`, issue, f.issueID)
 		var pr string
 		dbfx.QueryRow(t, `INSERT INTO github_pull_request (workspace_id,installation_id,repo_owner,repo_name,pr_number,title,state,html_url,head_sha,pr_created_at,pr_updated_at)
-			SELECT workspace_id,installation_id,repo_owner,repo_name,$2,title,state,html_url||$2::text,head_sha,pr_created_at,pr_updated_at
+			SELECT workspace_id,installation_id,repo_owner,repo_name,$2::int,title,state,html_url||($2::int)::text,head_sha,pr_created_at,pr_updated_at
 			FROM github_pull_request WHERE id=$1 RETURNING id`, f.prID, 100+i).Scan(&pr)
 		dbfx.Cleanup(t, "DELETE FROM github_pull_request WHERE id=$1", pr)
 		dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", issue, pr)
