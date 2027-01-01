@@ -226,6 +226,7 @@
     }
   },
   "resources": {
+    "folder": "Pasta",
     "verify": "Verificar acesso",
     "checking": "Verificando…",
     "unknown": "Não foi possível verificar. Tente novamente.",

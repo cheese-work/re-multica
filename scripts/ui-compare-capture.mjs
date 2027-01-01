@@ -36,7 +36,12 @@ async function visibleControls(page, width, height) {
             }
           }
           if (right - left >= 2 && bottom - top >= 2) {
-            return { x: left, y: top, width: right - left, height: bottom - top };
+            const { shift, tops } = globalThis[Symbol.for("multica.ui-compare.viewportProbe")];
+            const followsBottom = Math.abs(tops.get(this) - box.top - shift) <= 1;
+            return {
+              x: left, y: top, width: right - left, height: bottom - top,
+              ...(followsBottom && { bottomOffset: height - bottom }),
+            };
           }
         }`,
         arguments: [{ value: width }, { value: height }],
@@ -87,7 +92,23 @@ async function fitScrollHeight(page) {
 export async function captureUiScreen(page, screenshotPath) {
   await fitScrollHeight(page);
   const { width, height } = page.viewportSize();
-  const controls = await visibleControls(page, width, height);
-  await page.screenshot({ path: screenshotPath, animations: "disabled" });
-  return controls;
+  // Measure which controls follow the viewport bottom, including flex layouts.
+  // Capture and clip against the fitted viewport after restoring it.
+  const shift = 80;
+  await page.setViewportSize({ width, height: height + shift });
+  await page.evaluate((shift) => {
+    const tops = new WeakMap();
+    for (const element of document.body.querySelectorAll("*")) {
+      tops.set(element, element.getBoundingClientRect().top);
+    }
+    globalThis[Symbol.for("multica.ui-compare.viewportProbe")] = { shift, tops };
+  }, shift);
+  await page.setViewportSize({ width, height });
+  try {
+    const controls = await visibleControls(page, width, height);
+    await page.screenshot({ path: screenshotPath, animations: "disabled" });
+    return controls;
+  } finally {
+    await page.evaluate(() => delete globalThis[Symbol.for("multica.ui-compare.viewportProbe")]);
+  }
 }

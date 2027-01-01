@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { editProject, planEdit, releaseSummary, syncProject } from "./project-release-tracks.mjs";
 
@@ -125,4 +129,70 @@ test("initializes an empty Overview with a revision-checked PUT", () => {
     },
     "example", plan, 9,
   );
+});
+
+test("the job profile is applied to every Multica read and write", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "release-tracks-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cli = join(dir, "multica");
+  const gh = join(dir, "gh");
+  const config = join(dir, "config.json");
+  const log = join(dir, "calls.jsonl");
+  const script = fileURLToPath(new URL("./project-release-tracks.mjs", import.meta.url));
+
+  writeFileSync(cli, String.raw`#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALL_LOG, JSON.stringify(args) + "\n");
+const command = (args[0] === "--profile" ? args.slice(2) : args).slice(0, 3).join(" ");
+switch (command) {
+  case "project list --output":
+    console.log(JSON.stringify([{ id: "one", title: "existing" }, { id: "two", title: "empty" }]));
+    break;
+  case "project resource list": {
+    const name = args.at(-3) === "one" ? "existing" : "empty";
+    console.log(JSON.stringify([{ resource_type: "github_repo", resource_ref: { url: "https://github.com/example/" + name } }]));
+    break;
+  }
+  case "project get one":
+  case "project get two":
+    console.log(JSON.stringify({ description: command.endsWith("one") ? "Human text" : "", description_revision: 3 }));
+    break;
+  case "project edit-description one":
+  case "api PUT /api/projects/two":
+    console.log("{}");
+    break;
+  default:
+    process.exitCode = 1;
+}
+`, { mode: 0o700 });
+  writeFileSync(gh, "#!/bin/sh\nprintf '[[]]\\n'\n", { mode: 0o700 });
+  writeFileSync(config, JSON.stringify({
+    owner: "example",
+    repositories: ["existing", "empty"],
+    processDocs: Array(2).fill("mention://doc/11111111-1111-1111-1111-111111111111"),
+  }));
+
+  for (const profile of [undefined, "scorecard"]) {
+    const env = { ...process.env, MULTICA_CLI_PATH: cli, MULTICA_GH_PATH: gh, CALL_LOG: log };
+    delete env.METRICS_CLI_PROFILE;
+    if (profile) env.METRICS_CLI_PROFILE = profile;
+    writeFileSync(log, "");
+    execFileSync(process.execPath, [script, "--config", config, "--apply"], { env });
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const prefix = profile ? ["--profile", profile] : [];
+    for (const args of calls) {
+      assert.deepEqual(args.slice(0, prefix.length), prefix);
+      assert.ok(!args.slice(prefix.length).includes("--profile"));
+    }
+    assert.deepEqual(calls.map((args) => args.slice(prefix.length, prefix.length + 3)), [
+      ["project", "list", "--output"],
+      ["project", "resource", "list"],
+      ["project", "get", "one"],
+      ["project", "edit-description", "one"],
+      ["project", "resource", "list"],
+      ["project", "get", "two"],
+      ["api", "PUT", "/api/projects/two"],
+    ]);
+  }
 });

@@ -750,6 +750,7 @@ export async function handleInboxNew(
   const payload: SystemNotificationPayload = {
     slug: slug ?? "",
     itemId: item.id,
+    inboxType: item.type,
     issueKey: item.issue_id ?? item.id,
     title: item.title,
     body: item.body ?? "",
