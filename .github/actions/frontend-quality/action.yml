@@ -3,9 +3,14 @@ description: Shared UI checks using the caller's installed dependencies
 runs:
   using: composite
   steps:
-    - name: Install Chromium for prototype content replay
+    - name: Set up Chromium for prototype content replay
       shell: bash
-      run: pnpm exec playwright install chromium --only-shell
+      run: |
+        if chrome=$(command -v google-chrome || command -v chromium); then
+          printf 'DOOP_CHROMIUM=%s\n' "$chrome" >> "$GITHUB_ENV"
+        else
+          pnpm exec playwright install chromium --only-shell
+        fi
     # Runs every read-only quality check (script tests, UI token/AST guards,
     # test cache input check, dependency catalog check, and knip) in parallel
     # with buffered per-check output so all failures are reported together.
