@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
@@ -16,10 +18,15 @@ test("replays rejected exports and the owner-selected control in Chromium", asyn
   t.after(() => browser.close());
   const replay = manifest => checkFrames(browser, manifest, fileURLToPath(fixtureDirectory));
 
-  const rc1397 = await replay(await readManifest("v1"));
+  const rc1397Manifest = await readManifest("v1");
+  const rc1397 = await replay(rc1397Manifest);
   assert.ok(rc1397[0].findings.includes("start frame does not open the intended product screen"));
   assert.ok(rc1397[1].findings.includes("main data: 2/180 items"));
   assert.ok(rc1397[2].findings.includes("graph: 3/8 visible nodes, 1/1 detached edges"));
+
+  const graphFrame = rc1397Manifest.frames[2];
+  assert.ok(findings({ ...graphFrame, graph: { ...graphFrame.graph, minNodes: 3 } }, rc1397[2].actual)
+    .includes("graph: 3/3 visible nodes, 1/1 detached edges"));
 
   const rc1409Manifest = await readManifest("rc1409-v1");
   const [rc1409] = await replay(rc1409Manifest);
@@ -52,4 +59,21 @@ test("reports large empty areas and a graph with missing edges", () => {
     "graph: 4/4 visible nodes, 0/0 detached edges",
   ]);
   assert.deepEqual(findings(frame, { ...visual, emptyShare: 0.4, edges: 3 }), []);
+});
+
+test("a viewport-sized wrapper cannot hide empty space", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "doop-wrapper-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const browser = await chromium.launch({ executablePath: process.env.DOOP_CHROMIUM });
+  t.after(() => browser.close());
+  await writeFile(join(directory, "wrapper.html"), `
+    <style>body { margin: 8px } .wrap { height: 100vh } h1 { margin: 0 }</style>
+    <div class="wrap"><h1>Docs</h1><ul><li>Example page</li></ul></div>
+  `);
+  const frame = {
+    file: "wrapper.html", width: 800, height: 600, heading: "h1", startHeading: "Docs",
+    items: "li", expectedItems: 1, minVisible: 1, content: ".wrap, h1, li",
+  };
+  const [result] = await checkFrames(browser, { revision: "test", frames: [frame] }, directory);
+  assert.deepEqual(result.findings, ["an empty band exceeds 40% of the viewport"]);
 });

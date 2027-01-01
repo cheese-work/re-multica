@@ -20,7 +20,13 @@ function measure({ heading, items, content, graph, cardGrid, width, height }) {
   if (contentElements.some(el => el.matches("html, body, main, [role=main]"))) {
     throw new Error("Content selectors must point to visible UI inside the page");
   }
-  const blocks = contentElements.filter(onScreen).map(el => el.getBoundingClientRect());
+  const blocks = contentElements.filter(onScreen).map(el => el.getBoundingClientRect())
+    .filter(box => {
+      // Wrappers covering the viewport, including small gutters, cannot prove density.
+      const coveredWidth = Math.min(width, box.right) - Math.max(0, box.left);
+      const coveredHeight = Math.min(height, box.bottom) - Math.max(0, box.top);
+      return coveredWidth < width * 0.95 || coveredHeight < height * 0.95;
+    });
   function emptyBand(from, to, extent) {
     const ranges = blocks.map(box => [Math.max(0, box[from]), Math.min(extent, box[to])])
       .sort((a, b) => a[0] - b[0]);
