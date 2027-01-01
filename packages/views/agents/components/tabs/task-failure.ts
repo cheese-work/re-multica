@@ -125,9 +125,9 @@ export function cancellationActorLabel(
   t: AgentsT,
 ): string | null {
   if (task.status !== "cancelled" || !task.cancelled_by) return null;
-  const { type: actorType } = task.cancelled_by;
-  if (actorType !== "member" && actorType !== "agent" && actorType !== "system") return null;
-  if (actorType === "system") {
+  const { type } = task.cancelled_by;
+  if (type !== "member" && type !== "agent" && type !== "system") return null;
+  if (type === "system") {
     return t(($) => $.task_failure.cancelled_by_system);
   }
   const { credential_type, client_platform, reason } = task.cancelled_by;
@@ -139,10 +139,10 @@ export function cancellationActorLabel(
       reason: reason?.trim() || t(($) => $.task_failure.no_stop_reason),
     });
   }
-  if (actorType === "member" && (credential_type !== "session_cookie" || client_platform !== "web")) {
-    return t(($) => $.task_failure.stopped_with_account, { name });
+  if (type === "agent" || (credential_type === "session_cookie" && client_platform === "web")) {
+    return t(($) => $.task_failure.cancelled_by_actor, { name });
   }
-  return t(($) => $.task_failure.cancelled_by_actor, { name });
+  return t(($) => $.task_failure.stopped_with_account, { name });
 }
 
 // Wire values that record a cancellation, not an error. A run the platform
