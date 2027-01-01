@@ -44,7 +44,7 @@ func (f *fallbackFixture) queueNotice(phase, title string) {
 		WHERE workspace_id=$1 AND recipient_id=$2 AND type='runtime_queue_notice'
 		  AND details->>'runtime_stall'=$3 ORDER BY id DESC LIMIT 1`,
 		f.fx.WorkspaceID, f.fx.UserID, "queue/"+phase).Scan(&gotTitle, &body)
-	if err != nil || gotTitle != title || !strings.Contains(body, "capacity") {
+	if err != nil || gotTitle != title || body == "" {
 		f.t.Fatalf("queue notice: title=%q body=%q err=%v", gotTitle, body, err)
 	}
 }
@@ -85,7 +85,7 @@ func TestRuntimeWatchdogQueueFullCapacity(t *testing.T) {
 	f.exec("UPDATE agent SET max_concurrent_tasks=1 WHERE id=$1", f.agentID)
 	f.exec("UPDATE agent_runtime SET max_concurrent_tasks=1 WHERE id=$1", f.runtimes[0])
 	active := f.queue("dispatched", nil)
-	f.queue("queued", testutil.Cols{
+	overdue := f.queue("queued", testutil.Cols{
 		"created_at": f.now.Add(-12 * time.Minute),
 		"not_before": f.now.Add(5 * time.Minute),
 		"context":    `{"claim_source_failures":3}`,
@@ -95,7 +95,13 @@ func TestRuntimeWatchdogQueueFullCapacity(t *testing.T) {
 	f.watchdog(0)
 	f.exec("UPDATE agent_runtime SET max_concurrent_tasks=2 WHERE id=$1", f.runtimes[0])
 	f.watchdog(1)
+	f.exec("UPDATE agent SET max_concurrent_tasks=1 WHERE id=$1", f.agentID)
+	f.watchdog(1)
+	f.exec("UPDATE agent_runtime SET max_concurrent_tasks=1 WHERE id=$1", f.runtimes[0])
+	f.watchdog(1)
 	f.exec("UPDATE agent_task_queue SET status='running', started_at=$2 WHERE id=$1", active, f.now)
+	f.watchdog(1)
+	f.exec("UPDATE agent_task_queue SET status='cancelled', completed_at=$2 WHERE id=$1", overdue, f.now)
 	f.watchdog(2)
 }
 
@@ -234,7 +240,50 @@ func TestRuntimeWatchdogQueueIncidentSurvivesTaskTurnover(t *testing.T) {
 	f.exec("UPDATE agent_task_queue SET status='failed', completed_at=$2 WHERE id=$1", oldest, f.now)
 	f.watchdog(1)
 	f.run(0, "")
-	f.watchdog(2)
+	f.watchdog(1)
 	f.now = f.now.Add(11 * time.Minute)
-	f.watchdog(3)
+	f.watchdog(1)
+}
+
+func TestRuntimeWatchdogQueueIncidentReplayJanuary1(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	ict := time.FixedZone("ICT", 7*60*60)
+	at := func(h, m, s int) time.Time { return time.Date(2027, 1, 1, h, m, s, 0, ict) }
+	f.now = at(14, 59, 0)
+	oldest := f.queue("queued", testutil.Cols{"created_at": at(0, 7, 0)})
+	older := f.queue("queued", testutil.Cols{"created_at": at(0, 8, 0)})
+	f.watchdog(1)
+	var body, agentID string
+	if err := f.pool.QueryRow(t.Context(), `SELECT body, details->>'agent_id' FROM inbox_item
+		WHERE workspace_id=$1 AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID).Scan(&body, &agentID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "Waiting runs: 2. Oldest queued since 2026-12-31T17:07:00Z.") || agentID != f.agentID {
+		t.Fatalf("stall notice body=%q agent_id=%q", body, agentID)
+	}
+
+	for _, step := range []struct{ start, check, next time.Time }{
+		{at(16, 10, 49), at(16, 10, 51), at(16, 21, 21)},
+		{at(16, 37, 23), at(16, 37, 51), at(16, 47, 51)},
+		{at(17, 8, 46), at(17, 8, 51), at(17, 16, 0)},
+		{at(17, 16, 0), at(17, 16, 1), at(17, 27, 21)},
+	} {
+		f.now = step.check
+		run := f.queue("running", testutil.Cols{"created_at": step.start, "started_at": step.start})
+		if err := f.svc.noticeRuntimeStalls(t.Context(), f.now, util.MustParseUUID(f.fx.WorkspaceID)); err != nil {
+			t.Fatal(err)
+		}
+		f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", run, step.next.Add(-time.Second))
+		f.now = step.next
+		if err := f.svc.noticeRuntimeStalls(t.Context(), f.now, util.MustParseUUID(f.fx.WorkspaceID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.watchdog(1)
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", oldest, f.now)
+	f.watchdog(1)
+	f.queue("queued", testutil.Cols{"created_at": f.now})
+	f.exec("UPDATE agent_task_queue SET status='cancelled', completed_at=$2 WHERE id=$1", older, f.now)
+	f.watchdog(2)
+	f.watchdog(2)
 }

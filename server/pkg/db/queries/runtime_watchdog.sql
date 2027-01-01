@@ -1,14 +1,29 @@
 -- name: ListRuntimeStalls :many
--- At most one queued task per agent. A recent start or work in flight is
--- evidence of progress. Keep admission predicates aligned with ClaimTask.
-WITH waiting AS (
-    SELECT DISTINCT ON (a.id) a.workspace_id, a.id AS agent_id
+-- Open only when an overdue run could start and the agent is idle.
+-- Keep the incident open while any eligible run is overdue.
+WITH queue_candidates AS (
+    SELECT a.workspace_id, a.id AS agent_id, t.created_at,
+           CASE WHEN t.created_at <= sqlc.arg('as_of')::timestamptz - interval '10 minutes' THEN (
+                -- A dispatched candidate already owns its own slot.
+                (SELECT count(*) FROM agent_task_queue active
+                     WHERE active.agent_id = a.id AND active.id <> t.id
+                       AND active.status IN ('dispatched','running','waiting_local_directory')) < a.max_concurrent_tasks
+                AND (r.max_concurrent_tasks IS NULL OR (SELECT count(*) FROM agent_task_queue active
+                     WHERE active.runtime_id = r.id AND active.id <> t.id
+                       AND active.status IN ('dispatched','running','waiting_local_directory')) < r.max_concurrent_tasks)
+                AND NOT EXISTS (
+                    SELECT 1 FROM agent_task_queue busy WHERE busy.agent_id = a.id
+                    AND (busy.status IN ('running','waiting_local_directory')
+                         OR busy.started_at > sqlc.arg('as_of')::timestamptz - interval '10 minutes'
+                         OR (busy.runtime_id = t.runtime_id AND busy.failure_reason = 'cleanup_unconfirmed'
+                             AND busy.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+                             AND (busy.result->>'process_cleanup_check_until')::timestamptz > sqlc.arg('as_of')::timestamptz)))
+           ) ELSE false END AS can_open
     FROM agent_task_queue t
     JOIN agent a ON a.id = t.agent_id AND a.archived_at IS NULL
     JOIN agent_runtime r ON r.id = t.runtime_id AND r.workspace_id = a.workspace_id
     LEFT JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
     WHERE t.status IN ('queued','dispatched') AND t.started_at IS NULL
-      AND t.created_at <= sqlc.arg('as_of')::timestamptz - interval '10 minutes'
       -- A normal CI wait follows the 30-minute reviewCIWait in the claim path.
       AND (i.status = 'agent_review'
            AND t.context->'review_ci_delayed' = 'true'::jsonb
@@ -35,21 +50,14 @@ WITH waiting AS (
       AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       AND (t.pilot_runtime_id IS NOT NULL OR NOT runtime_fallback_holds_task(
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
-      -- A dispatched candidate already owns its own slot.
-      AND (SELECT count(*) FROM agent_task_queue active
-           WHERE active.agent_id = a.id AND active.id <> t.id
-             AND active.status IN ('dispatched','running','waiting_local_directory')) < a.max_concurrent_tasks
-      AND (r.max_concurrent_tasks IS NULL OR (SELECT count(*) FROM agent_task_queue active
-           WHERE active.runtime_id = r.id AND active.id <> t.id
-             AND active.status IN ('dispatched','running','waiting_local_directory')) < r.max_concurrent_tasks)
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue busy WHERE busy.agent_id = a.id
-          AND (busy.status IN ('running','waiting_local_directory')
-               OR busy.started_at > sqlc.arg('as_of')::timestamptz - interval '10 minutes'
-               OR (busy.runtime_id = t.runtime_id AND busy.failure_reason = 'cleanup_unconfirmed'
-                   AND busy.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
-                   AND (busy.result->>'process_cleanup_check_until')::timestamptz > sqlc.arg('as_of')::timestamptz)))
-    ORDER BY a.id, t.created_at, t.id
+      AND (sqlc.narg('scope')::uuid IS NULL OR a.workspace_id = sqlc.narg('scope'))
+), waiting AS (
+    SELECT workspace_id, agent_id, count(*) AS queued_count,
+           min(created_at)::timestamptz AS oldest_queued_at,
+           bool_or(can_open)::bool AS can_open
+    FROM queue_candidates
+    GROUP BY workspace_id, agent_id
+    HAVING min(created_at) <= sqlc.arg('as_of')::timestamptz - interval '10 minutes'
 ), cancelled AS (
     -- Keep the same key while the window slides. A success or a gap
     -- longer than the window starts a new cancellation incident.
@@ -126,9 +134,13 @@ WITH waiting AS (
 )
 SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.incident::text AS incident,
        coalesce(a.name, '')::text AS agent_name,
-       coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key
+       coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
+       coalesce(q.can_open, false)::bool AS can_open,
+       coalesce(q.queued_count, 0)::bigint AS queued_count,
+       q.oldest_queued_at
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
+LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id
 LEFT JOIN agent a ON a.id = s.agent_id AND a.workspace_id = w.id
 LEFT JOIN issue i ON i.id = s.issue_id AND i.workspace_id = w.id
 WHERE workspace_accepts_new_runs(w.id)
@@ -154,7 +166,7 @@ WITH workspaces AS MATERIALIZED (
 ), cleared AS (
     DELETE FROM agent_queue_stall s USING workspaces w
     WHERE s.workspace_id = w.id
-      AND NOT (s.agent_id = ANY(sqlc.arg('stalled_agent_ids')::uuid[]))
+      AND NOT (s.agent_id = ANY(sqlc.arg('waiting_agent_ids')::uuid[]))
     RETURNING s.workspace_id, s.agent_id
 ), changes AS (
     SELECT workspace_id, agent_id, true AS opened FROM opened
