@@ -65,6 +65,24 @@ class OrcaHandoffTest(unittest.TestCase):
         data["review"]["state"] = "unknown"
         self.assertEqual(self.run_check(data)[0], "")
 
+    def test_dispatch_and_gate_path_scope(self):
+        cases = [
+            ("server/internal/handler/pr_review_claim.go", "review_stalled"),
+            ("server/internal/handler/pr_review_checks.go", "review_stalled"),
+            ("server/internal/handler/pr_ci_handoff.go", "review_stalled"),
+            ("server/internal/service/runtime_fallback.go", "review_stalled"),
+            (".github/workflows/no-hold.yml", "review_stalled"),
+            ("server/internal/service/runtime_watchdog.go", "out_of_scope"),
+        ]
+        for path, expected_reason in cases:
+            with self.subTest(path=path):
+                data = replay()
+                data["pr"]["files"] = [path]
+                output, log = self.run_check(data)
+                self.assertEqual(log["reason"], expected_reason)
+                expected_output = f"{KEY} review_stalled" if expected_reason == "review_stalled" else ""
+                self.assertEqual(output, expected_output)
+
     def test_admission_rechecks_fresh_gates(self):
         candidate = self.run_check(replay())[0]
         cases = [

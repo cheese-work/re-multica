@@ -31,8 +31,10 @@ CLAIM_SECONDS = 3 * 60 * 60  # Orca next_pr.py claim lifetime.
 SCOPE = (
     "server/internal/agentreview/*.go",
     "server/internal/handler/agent_review*.go",
+    "server/internal/handler/pr_ci_handoff.go",
     "server/internal/handler/pr_review_*.go",
     "server/internal/handler/review_runtime*.go",
+    "server/internal/service/runtime_fallback.go",
     "server/pkg/db/queries/agent_review.sql",
     "server/cmd/multica/cmd_issue_agent_review.go",
     ".github/workflows/no-hold.yml",
