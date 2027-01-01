@@ -120,6 +120,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	generation := configApprovalGeneration()
+	providerOnly := p.Operation.String == workspaceSettingsOperation && providerBrakeOnly(p.Changes)
 	status := p.Status
 	if status == "pending" && (!p.ExpiresAt.Valid || !p.ExpiresAt.Time.After(time.Now())) {
 		status = "expired"
@@ -143,6 +144,19 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 			revision := sha256Hex(string(workspace.Repos))
 			if p.Operation.String == workspaceSettingsOperation {
 				revision = workspaceConfigRevision(workspace)
+				if providerOnly {
+					var change workspaceConfigChange
+					if json.Unmarshal(p.Changes, &change) != nil {
+						writeError(w, http.StatusConflict, "workspace settings proposal is no longer valid")
+						return
+					}
+					plan, err := h.planProviderBrake(r.Context(), h.Queries, member, change.After.Limits)
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, "failed to check provider routes")
+						return
+					}
+					response["provider_brake_impacts"] = plan.Impacts
+				}
 			}
 			if revision != p.BeforeHash {
 				status = "stale"
@@ -157,10 +171,12 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = json.RawMessage(p.Changes)
 		current := generation != "" && p.ApprovalGeneration.String == generation && status == "pending"
-		response["can_decide"] = current && p.Operation.String != workspaceSettingsOperation
+		response["can_decide"] = current && (p.Operation.String != workspaceSettingsOperation || providerOnly)
 		if p.Operation.String == workspaceSettingsOperation {
 			response["can_decline"] = current
-			response["waiting_for_review"] = current
+			if !providerOnly {
+				response["waiting_for_review"] = current
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -188,9 +204,11 @@ func deliverConfigApproval(ctx context.Context, q *db.Queries, notices *inbox.De
 	title := "Review an agent profile change"
 	if p.Operation.String == workspaceRepoAddOperation {
 		title = "Review a repository addition"
+	} else if p.Operation.String == workspaceSettingsOperation {
+		title = "Review provider limits"
 	}
 	for _, member := range members {
-		if p.Operation.String == workspaceRepoAddOperation && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
+		if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
 			continue
 		}
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {

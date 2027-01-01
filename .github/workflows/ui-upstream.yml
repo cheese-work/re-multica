@@ -1,0 +1,130 @@
+name: Upstream UI report
+
+on:
+  pull_request:
+    paths:
+      - 'apps/web/**'
+      - 'packages/**'
+      - 'e2e/fixtures/upstream-ui*'
+      - 'scripts/capture-upstream-ui.mjs'
+      - 'scripts/perf-compare.mjs'
+      - 'scripts/ui-compare*'
+      - 'fork-features/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/ui-upstream.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'e2e/fixtures/upstream-ui*'
+      - 'scripts/capture-upstream-ui.mjs'
+      - 'scripts/ui-compare*'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/ui-upstream.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright-image:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          sparse-checkout: pnpm-lock.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: image
+        run: |
+          version=$(grep -m1 -oP "^  '@playwright/test@\K[^']+" pnpm-lock.yaml)
+          test -n "$version"
+          echo "image=mcr.microsoft.com/playwright:v$version-noble" >> "$GITHUB_OUTPUT"
+
+  compare:
+    needs: playwright-image
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ needs.playwright-image.outputs.image }}
+      options: --user 1001 --init --ipc=host
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: upstream
+        env:
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: |
+          sha=$(node -p "require('./e2e/fixtures/upstream-ui-baseline.json').commit")
+          if [[ "$HEAD_BRANCH" == upstream-sync/* ]]; then
+            git fetch --no-tags --filter=blob:none https://github.com/multica-ai/multica.git HEAD
+            merged=$(git merge-base --all HEAD FETCH_HEAD)
+            if [[ "$sha" != "$merged" ]]; then
+              echo "Update e2e/fixtures/upstream-ui-baseline.json to the merged upstream SHA: $merged (currently $sha)" >&2
+              exit 1
+            fi
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$sha" HEAD
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - uses: pnpm/action-setup@v4.3.0
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install capture runner
+        run: pnpm --filter multica install --frozen-lockfile
+
+      - name: Test below-the-fold detection
+        run: node --test scripts/ui-compare-scroll.browser.mjs
+
+      - id: baseline-cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ui-upstream-cache
+          key: upstream-ui-${{ runner.os }}-${{ runner.arch }}-${{ steps.upstream.outputs.sha }}-${{ hashFiles('pnpm-lock.yaml', 'e2e/fixtures/upstream-ui.mjs', 'scripts/capture-upstream-ui.mjs', 'scripts/ui-compare-capture.mjs') }}
+
+      - name: Compare in report-only mode
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ steps.upstream.outputs.sha }}
+        run: |
+          if [ -f ui-upstream-cache/base.json ]; then
+            export UI_UPSTREAM_CACHE="$PWD/ui-upstream-cache"
+          fi
+          node scripts/perf-compare.mjs --base "$BASE_SHA" --head HEAD --out ui-upstream-report --scenario upstream-ui
+
+      - name: Store usable upstream captures
+        if: steps.baseline-cache.outputs.cache-hit != 'true'
+        run: |
+          if node -e 'process.exit(require("./ui-upstream-report/base.json").status === "ok" ? 0 : 1)'; then
+            mkdir -p ui-upstream-cache
+            cp -R ui-upstream-report/base ui-upstream-report/base.json ui-upstream-cache/
+          fi
+
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f ui-upstream-report/comparison.md ]; then
+            cat ui-upstream-report/comparison.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The upstream UI comparison produced no report. See the job log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4.6.2
+        if: always()
+        with:
+          name: ui-upstream-report
+          path: ui-upstream-report/
+          if-no-files-found: warn

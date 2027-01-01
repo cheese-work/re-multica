@@ -51,7 +51,9 @@ LEFT JOIN agent_task_queue t ON t.id = p.task_id
 LEFT JOIN agent a ON a.id = t.agent_id AND a.workspace_id = p.workspace_id
 WHERE p.workspace_id = $1 AND p.operation IN ($5, $6, $7)
   AND ((p.source_kind = 'issue' AND p.source_id = $2 AND p.operation = $7)
-    OR (a.id IS NOT NULL AND (t.status <> 'cancelled' OR p.status = 'applied')
+    OR ((p.operation <> $7 OR (p.changes->'after' ? 'provider_limits'
+          AND (p.changes->'after') - 'provider_limits'::text = '{}'::jsonb))
+      AND a.id IS NOT NULL AND (t.status <> 'cancelled' OR p.status = 'applied')
       AND ((p.source_kind = 'comment' AND t.issue_id = $2 AND t.trigger_comment_id = p.source_id
         AND EXISTS (SELECT 1 FROM comment c WHERE c.id = p.source_id AND c.issue_id = t.issue_id AND c.deleted_at IS NULL))
        OR (p.source_kind = 'chat_message' AND t.chat_session_id = $3 AND t.originator_user_id = $4

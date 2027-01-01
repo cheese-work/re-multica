@@ -122,6 +122,42 @@ func TestDetectorDoesNotProbeAndroidToolPorts(t *testing.T) {
 	}
 }
 
+func TestDetectorGroupsAndroidEmulatorListenersByProcess(t *testing.T) {
+	listeners := []Listener{
+		{PID: 10, Port: 8554, Command: "qemu-system-x86_64", Cwd: "/ws/task-a/workdir"},
+		{PID: 10, Port: 5582, Command: "qemu-system-x86_64", Cwd: "/ws/task-a/workdir"},
+		{PID: 10, Port: 5583, Command: "qemu-system-x86_64", Cwd: "/ws/task-a/workdir"},
+		{PID: 11, Port: 5678, Command: "netsimd", Cwd: "/ws/task-a/workdir"},
+		{PID: 12, Port: 5570, Command: "qemu-system-x86_64", Cwd: "/ws/task-a/workdir"},
+	}
+	procs := map[int]Process{
+		10: {Args: "/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64 -avd Pixel_Test -no-window"},
+		12: {Args: "/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64 -avd Pixel_Second -no-window"},
+	}
+	d := fakeDetector(&listeners, procs, nil)
+	d.webScheme = func(_ context.Context, port int) string {
+		t.Errorf("unexpected web probe on Android tool port %d", port)
+		return ""
+	}
+	if _, err := d.Detect(t.Context(), resolveTaskA, notOwned); err != nil {
+		t.Fatal(err)
+	}
+	envs, err := d.Detect(t.Context(), resolveTaskA, notOwned)
+	if err != nil || len(envs) != 2 {
+		t.Fatalf("detect = %+v, %v, want one row per emulator", envs, err)
+	}
+	byName := make(map[string]Environment)
+	for _, env := range envs {
+		byName[env.Name] = env
+		if env.URL != "" {
+			t.Errorf("device %q has a public URL %q", env.Name, env.URL)
+		}
+	}
+	if byName["Pixel_Test"].Port != 5582 || byName["Pixel_Second"].Port != 5570 {
+		t.Fatalf("missing emulator names or stop targets: %+v", envs)
+	}
+}
+
 func TestDetectorLeavesOutADeclaredEnvironmentsServersAndKeepsItsApp(t *testing.T) {
 	listeners := []Listener{
 		{PID: 10, Port: 9724, Command: "Electron", Cwd: "/ws/task-a/workdir/apps/desktop"},

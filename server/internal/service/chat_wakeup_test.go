@@ -171,7 +171,16 @@ func TestChatWakeupReminderStartsTurnInConversation(t *testing.T) {
 	if input.ChannelIngested {
 		t.Fatal("a web-only chat must not mark the wakeup turn for channel delivery")
 	}
-	for _, want := range []string{"[WAKEUP]", "> Tell me when the release ships", "Tell the user what shipped", "Ask before anything irreversible"} {
+	for _, want := range []string{
+		"[WAKEUP]",
+		"> Tell me when the release ships",
+		"Your instruction for this moment:\nTell the user what shipped",
+		"Verify the current state yourself before you reply",
+		"Carry forward the user's explicit authorization and applicable standing workspace approvals.",
+		"A standing workspace approval can authorize merging a PR once you verify that all current merge gates pass.",
+		"If authorization is missing for an irreversible or external action, ask before acting",
+		"obtain any required owner approval",
+	} {
 		if !strings.Contains(input.Content, want) {
 			t.Fatalf("turn input lacks %q:\n%s", want, input.Content)
 		}

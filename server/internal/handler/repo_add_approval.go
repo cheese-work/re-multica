@@ -33,7 +33,7 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return
 	}
-	if proposal.Operation.String == workspaceSettingsOperation {
+	if proposal.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(proposal.Changes) {
 		writeError(w, http.StatusConflict, workspaceSettingsWaiting)
 		return
 	}

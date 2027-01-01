@@ -11,6 +11,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimIssueWaitPreview = `-- name: ClaimIssueWaitPreview :one
+INSERT INTO issue_wait_preview (workspace_id, issue_id, reason, episode)
+SELECT i.workspace_id, i.id, $1, $2
+FROM issue i
+WHERE i.workspace_id = $3 AND i.id = $4
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = i.workspace_id FOR KEY SHARE)
+FOR KEY SHARE OF i
+ON CONFLICT DO NOTHING
+RETURNING issue_id
+`
+
+type ClaimIssueWaitPreviewParams struct {
+	Reason      string      `json:"reason"`
+	Episode     string      `json:"episode"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// The unique key prevents two sweeps from logging the same episode.
+func (q *Queries) ClaimIssueWaitPreview(ctx context.Context, arg ClaimIssueWaitPreviewParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, claimIssueWaitPreview,
+		arg.Reason,
+		arg.Episode,
+		arg.WorkspaceID,
+		arg.IssueID,
+	)
+	var issue_id pgtype.UUID
+	err := row.Scan(&issue_id)
+	return issue_id, err
+}
+
 const claimScheduledAutopilotAlert = `-- name: ClaimScheduledAutopilotAlert :one
 INSERT INTO scheduled_autopilot_alert (autopilot_id, incident)
 SELECT a.id, $1::text FROM autopilot a WHERE a.id = $2::uuid
@@ -52,6 +83,288 @@ func (q *Queries) GetStuckWorkDigest(ctx context.Context, arg GetStuckWorkDigest
 	var i GetStuckWorkDigestRow
 	err := row.Scan(&i.DigestDay, &i.StuckCount)
 	return i, err
+}
+
+const listAgentIdleIntakeCandidates = `-- name: ListAgentIdleIntakeCandidates :many
+SELECT a.id AS agent_id, count(*) AS idle_count
+FROM issue i
+JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
+LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND a.archived_at IS NULL
+  AND i.status NOT IN ('backlog','todo','done','cancelled')
+  AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
+  AND i.priority IS DISTINCT FROM 'urgent'
+  AND greatest(i.updated_at, i.last_activity_at) < $2::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+      AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+GROUP BY a.id
+HAVING count(*) > $3::bigint
+ORDER BY a.id
+`
+
+type ListAgentIdleIntakeCandidatesParams struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	IdleBefore    pgtype.Timestamptz `json:"idle_before"`
+	IdleThreshold int64              `json:"idle_threshold"`
+}
+
+type ListAgentIdleIntakeCandidatesRow struct {
+	AgentID   pgtype.UUID `json:"agent_id"`
+	IdleCount int64       `json:"idle_count"`
+}
+
+func (q *Queries) ListAgentIdleIntakeCandidates(ctx context.Context, arg ListAgentIdleIntakeCandidatesParams) ([]ListAgentIdleIntakeCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentIdleIntakeCandidates, arg.WorkspaceID, arg.IdleBefore, arg.IdleThreshold)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentIdleIntakeCandidatesRow{}
+	for rows.Next() {
+		var i ListAgentIdleIntakeCandidatesRow
+		if err := rows.Scan(&i.AgentID, &i.IdleCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIncompleteIssueWaits = `-- name: ListIncompleteIssueWaits :many
+WITH candidates AS (
+    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
+           (COALESCE(i.assignee_type = 'member', false) OR i.status = 'cheese_decision') AS human_wait
+    FROM issue i
+    LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+    WHERE i.workspace_id = $1
+      AND i.status NOT IN ('backlog','todo','done','cancelled')
+      AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
+      AND (($2::uuid IS NOT NULL AND i.id = $2)
+           OR ($2::uuid IS NULL
+               AND greatest(i.updated_at, i.last_activity_at) < $3::timestamptz))
+      AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4)))
+      AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+          AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+), fields AS (
+    SELECT i.id, i.revision, i.status,
+        CASE WHEN i.human_wait OR (COALESCE(card.has_event, false) AND NOT COALESCE(w.has_event, false)) THEN
+            COALESCE(card.has_event, false)
+        ELSE
+            COALESCE(w.has_event, false)
+            OR issue_has_open_blockers(i.workspace_id, i.id)
+            OR (EXISTS (SELECT 1 FROM issue_wakeup rule
+                WHERE rule.workspace_id = i.workspace_id AND rule.issue_id = i.id
+                  AND rule.enabled AND rule.system_rule = 'child_done')
+              AND EXISTS (SELECT 1 FROM issue child
+                WHERE child.workspace_id = i.workspace_id AND child.parent_issue_id = i.id
+                  AND child.status NOT IN ('done','cancelled')
+                  AND NOT EXISTS (SELECT 1 FROM issue_status cs
+                      WHERE cs.workspace_id = child.workspace_id AND cs.key = child.status
+                        AND cs.category IN ('done','closed'))))
+        END AS has_event,
+        CASE WHEN i.human_wait OR (COALESCE(card.has_event, false) AND NOT COALESCE(w.has_event, false)) THEN
+            COALESCE(card.has_recipient, false)
+            OR EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = i.workspace_id
+                AND m.user_id = i.member_assignee_id)
+        ELSE
+            COALESCE(w.has_event, false)
+            OR EXISTS (SELECT 1 FROM agent a WHERE a.workspace_id = i.workspace_id
+                AND a.id = i.assignee_id AND i.assignee_type = 'agent')
+        END AS has_owner,
+        i.due_date IS NOT NULL OR (
+            NOT i.human_wait
+            AND COALESCE(w.has_deadline, false)
+        ) AS has_deadline
+    FROM candidates i
+    LEFT JOIN LATERAL (
+        SELECT bool_or(true) AS has_event, bool_or(m.user_id IS NOT NULL) AS has_recipient
+        FROM comment c
+        LEFT JOIN inbox_item n ON n.workspace_id = c.workspace_id AND n.issue_id = c.issue_id
+          AND n.type = 'agent_question' AND n.recipient_type = 'member'
+          AND n.details->>'comment_id' = c.id::text
+        LEFT JOIN member m ON m.workspace_id = c.workspace_id AND m.user_id = n.recipient_id
+        WHERE (i.human_wait OR COALESCE(c.question->>'holds_step', '') <> '')
+          AND c.workspace_id = i.workspace_id AND c.issue_id = i.id
+          AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL
+    ) card ON true
+    LEFT JOIN LATERAL (
+        SELECT bool_or(true) AS has_event,
+               bool_or(w.kind = 'at' OR (w.expires_at IS NOT NULL AND w.on_timeout = 'wake')) AS has_deadline
+        FROM issue_wakeup w
+        JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
+        WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+          AND w.system_rule IS NULL AND w.mode = 'once'
+          AND (w.kind = 'at' AND w.next_fire_at IS NOT NULL
+               OR w.kind = 'event' AND w.filter_task_id IS NOT NULL
+                   AND w.event_types && ARRAY['task.completed', 'task.failed', 'task.cancelled']::text[]
+               OR w.condition->>'type' IS NOT NULL
+                   AND (w.condition->>'type', COALESCE(w.condition->>'event', ''))
+                       <> ('pull_request', 'conflicts'))
+    ) w ON true
+)
+SELECT id, revision, status, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
+       NOT has_deadline AS missing_deadline
+FROM fields
+WHERE NOT (has_event AND has_owner AND has_deadline)
+ORDER BY id
+`
+
+type ListIncompleteIssueWaitsParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	IdleBefore  pgtype.Timestamptz `json:"idle_before"`
+	Hidden      []pgtype.UUID      `json:"hidden"`
+}
+
+type ListIncompleteIssueWaitsRow struct {
+	ID              pgtype.UUID `json:"id"`
+	Revision        int64       `json:"revision"`
+	Status          string      `json:"status"`
+	MissingEndEvent pgtype.Bool `json:"missing_end_event"`
+	MissingOwner    pgtype.Bool `json:"missing_owner"`
+	MissingDeadline pgtype.Bool `json:"missing_deadline"`
+}
+
+// One row per idle issue, even when multiple rules lack the same field.
+// For a status change, select a single issue regardless of age.
+// Queued work and unscheduled backlog are outside the wait audit.
+func (q *Queries) ListIncompleteIssueWaits(ctx context.Context, arg ListIncompleteIssueWaitsParams) ([]ListIncompleteIssueWaitsRow, error) {
+	rows, err := q.db.Query(ctx, listIncompleteIssueWaits,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.IdleBefore,
+		arg.Hidden,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIncompleteIssueWaitsRow{}
+	for rows.Next() {
+		var i ListIncompleteIssueWaitsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Revision,
+			&i.Status,
+			&i.MissingEndEvent,
+			&i.MissingOwner,
+			&i.MissingDeadline,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMergedIssueWaitCandidates = `-- name: ListMergedIssueWaitCandidates :many
+SELECT target.id, extract(epoch FROM target.status_changed_at)::text AS episode
+FROM issue target
+LEFT JOIN issue_status status ON status.workspace_id = target.workspace_id AND status.key = target.status
+WHERE target.workspace_id = $1 AND target.status = 'merged'
+  AND COALESCE(status.category, 'started') NOT IN ('done','closed')
+  AND EXISTS (
+      SELECT 1 FROM issue_wakeup w
+      JOIN issue waiter ON waiter.workspace_id = w.workspace_id AND waiter.id = w.issue_id
+      LEFT JOIN issue_status ws ON ws.workspace_id = waiter.workspace_id AND ws.key = waiter.status
+      WHERE w.workspace_id = target.workspace_id AND w.enabled AND w.kind = 'event'
+        AND (w.expires_at IS NULL OR w.expires_at > $2::timestamptz)
+        AND w.condition->>'type' = 'other_issue' AND w.condition->>'state' = 'done'
+        AND w.condition->>'issue_id' = target.id::text
+        AND waiter.status NOT IN ('done','cancelled')
+        AND COALESCE(ws.category, 'started') NOT IN ('done','closed')
+  )
+ORDER BY target.id
+`
+
+type ListMergedIssueWaitCandidatesParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	AsOf        pgtype.Timestamptz `json:"as_of"`
+}
+
+type ListMergedIssueWaitCandidatesRow struct {
+	ID      pgtype.UUID `json:"id"`
+	Episode string      `json:"episode"`
+}
+
+// Several dependent waits can refer to the same acceptance step.
+func (q *Queries) ListMergedIssueWaitCandidates(ctx context.Context, arg ListMergedIssueWaitCandidatesParams) ([]ListMergedIssueWaitCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listMergedIssueWaitCandidates, arg.WorkspaceID, arg.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMergedIssueWaitCandidatesRow{}
+	for rows.Next() {
+		var i ListMergedIssueWaitCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Episode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOverdueIssueWaitCandidates = `-- name: ListOverdueIssueWaitCandidates :many
+SELECT i.id, i.assignee_id, i.due_date
+FROM issue i
+JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
+LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+WHERE i.workspace_id = $1
+  AND i.assignee_type = 'agent' AND a.archived_at IS NULL
+  AND i.status NOT IN ('backlog','todo','done','cancelled','cheese_decision')
+  AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
+  AND i.due_date < $2::date
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+      AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+  AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
+      AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM issue_wakeup w
+      WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+        AND ((w.kind IN ('at','every','cron') AND w.next_fire_at IS NOT NULL)
+          OR (w.kind = 'event' AND w.expires_at IS NOT NULL AND w.on_timeout = 'wake')))
+ORDER BY i.id
+`
+
+type ListOverdueIssueWaitCandidatesParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Today       pgtype.Date `json:"today"`
+}
+
+type ListOverdueIssueWaitCandidatesRow struct {
+	ID         pgtype.UUID `json:"id"`
+	AssigneeID pgtype.UUID `json:"assignee_id"`
+	DueDate    pgtype.Date `json:"due_date"`
+}
+
+// Preview issue-date follow-ups that have no scheduled native wake.
+func (q *Queries) ListOverdueIssueWaitCandidates(ctx context.Context, arg ListOverdueIssueWaitCandidatesParams) ([]ListOverdueIssueWaitCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listOverdueIssueWaitCandidates, arg.WorkspaceID, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOverdueIssueWaitCandidatesRow{}
+	for rows.Next() {
+		var i ListOverdueIssueWaitCandidatesRow
+		if err := rows.Scan(&i.ID, &i.AssigneeID, &i.DueDate); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listScheduledAutopilotFailures = `-- name: ListScheduledAutopilotFailures :many
@@ -230,6 +543,78 @@ func (q *Queries) ListStuckWorkOwners(ctx context.Context, arg ListStuckWorkOwne
 	for rows.Next() {
 		var i ListStuckWorkOwnersRow
 		if err := rows.Scan(&i.WorkspaceID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaitingBoardCandidates = `-- name: ListWaitingBoardCandidates :many
+WITH candidates AS (
+    SELECT i.id, extract(epoch FROM i.status_changed_at)::text AS episode,
+        CASE
+        WHEN EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+              AND w.system_rule = 'child_done'
+        ) AND EXISTS (
+            SELECT 1 FROM issue child
+            LEFT JOIN issue_status cs ON cs.workspace_id = child.workspace_id AND cs.key = child.status
+            WHERE child.workspace_id = i.workspace_id AND child.parent_issue_id = i.id
+              AND child.status NOT IN ('done','cancelled')
+              AND COALESCE(cs.category, 'started') NOT IN ('done','closed')
+        ) THEN 'children'
+        WHEN EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+              AND w.kind = 'at' AND w.mode = 'once' AND w.next_fire_at > $1::timestamptz
+              AND w.system_rule IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM issue_deadline d
+                  WHERE d.issue_id = i.id AND d.workspace_id = i.workspace_id AND d.wakeup_id = w.id
+              )
+        ) AND NOT EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+              AND w.system_rule IS NULL AND w.kind <> 'at'
+        ) AND NOT issue_has_open_blockers(i.workspace_id, i.id) THEN 'dated_check'
+        ELSE ''
+        END::text AS reason
+    FROM issue i
+    WHERE i.workspace_id = $2 AND i.status = 'in_progress'
+      AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+          AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+      AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
+          AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
+)
+SELECT id, episode, reason FROM candidates WHERE reason <> '' ORDER BY id
+`
+
+type ListWaitingBoardCandidatesParams struct {
+	AsOf        pgtype.Timestamptz `json:"as_of"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+}
+
+type ListWaitingBoardCandidatesRow struct {
+	ID      pgtype.UUID `json:"id"`
+	Episode string      `json:"episode"`
+	Reason  string      `json:"reason"`
+}
+
+func (q *Queries) ListWaitingBoardCandidates(ctx context.Context, arg ListWaitingBoardCandidatesParams) ([]ListWaitingBoardCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listWaitingBoardCandidates, arg.AsOf, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWaitingBoardCandidatesRow{}
+	for rows.Next() {
+		var i ListWaitingBoardCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Episode, &i.Reason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

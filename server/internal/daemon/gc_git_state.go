@@ -555,13 +555,9 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 		if err != nil {
 			return checkoutStateUnknown
 		}
-		for _, ref := range strings.Fields(out) {
-			// Origin tracking refs are local history too. They can
-			// retain a deleted remote branch's only surviving tip.
-			if !strings.HasPrefix(ref, "refs/remotes/") || strings.HasPrefix(ref, "refs/remotes/origin/") {
-				refs = append(refs, ref)
-			}
-		}
+		// Every ref is lost with the repository. Tracking refs from any
+		// remote may hold history that no live origin ref contains.
+		refs = strings.Fields(out)
 	} else {
 		out, err := runGit("for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", "refs/stash")
 		if err != nil {
