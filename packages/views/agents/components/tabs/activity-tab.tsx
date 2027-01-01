@@ -51,7 +51,7 @@ import {
 import { HeldRunVerifyButton, useHeldRun } from "../../../run-verification/held-run";
 import { taskStatusConfig } from "../../config";
 import { runTimelineSearch } from "../../run-timeline";
-import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
+import { isScriptCredential, cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
 import { Sparkline } from "../sparkline";
 import { useT, useTimeAgo } from "../../../i18n";
 
@@ -805,7 +805,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
     useTaskRowModel(task);
   const Icon = cfg.icon;
 
-  const tokenStop = task.status === "cancelled" && task.cancelled_by?.credential_type === "pat";
+  const tokenStop = task.status === "cancelled" && isScriptCredential(task.cancelled_by?.credential_type);
 
   let durationText: string | null = null;
   if (task.started_at && task.completed_at) {

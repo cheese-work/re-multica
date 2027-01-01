@@ -17,6 +17,14 @@ import (
 )
 
 func TestWorkflowHandoffCancelsDeferredSquadStages(t *testing.T) {
+	for _, source := range stopRequestSources {
+		t.Run(string(source.credential), func(t *testing.T) {
+			WorkflowHandoffCancelsDeferredSquadStages(t, source)
+		})
+	}
+}
+
+func WorkflowHandoffCancelsDeferredSquadStages(t *testing.T, source stopRequestSource) {
 	seedTestCatalog(t)
 	for _, queued := range []bool{true, false} {
 		for _, stop := range []bool{true, false} {
@@ -56,7 +64,7 @@ func TestWorkflowHandoffCancelsDeferredSquadStages(t *testing.T) {
 				if len(preview.PreviousRuns) != wantRuns {
 					t.Errorf("preview lists %d runs, want %d including deferred stages", len(preview.PreviousRuns), wantRuns)
 				}
-				updateIssueForTest(t, fx.IssueID, map[string]any{"status": "todo", "stop_previous_assignee_runs": stop}).Want(http.StatusOK)
+				source.updateIssue(t, fx.IssueID, map[string]any{"status": "todo", "stop_previous_assignee_runs": stop}).Want(http.StatusOK)
 				for _, previous := range before {
 					after, err := testHandler.Queries.GetAgentTask(t.Context(), previous.ID)
 					if err != nil {
@@ -65,6 +73,7 @@ func TestWorkflowHandoffCancelsDeferredSquadStages(t *testing.T) {
 					wantStatus := previous.Status
 					if stop && previous.Status != "completed" {
 						wantStatus = "cancelled"
+						source.assertCancelled(t, uuidToString(after.ID))
 						if after.CancelledByType.String != "member" || after.CancelledByID != parseUUID(testUserID) {
 							t.Errorf("stage %s lost cancellation attribution", previous.WorkflowStep.String)
 						}

@@ -124,6 +124,15 @@ describe("human & issue-structure activities (MUL-10886)", () => {
       .toBe('activity.property_cleared{"name":"Effort"}');
   });
 
+  it("keeps the agent name on member run actions", () => {
+    const mcp = { credential_type: "mcp_oauth", reason: "Maintenance", agent_id: "agent-b" };
+    const web = { credential_type: "session_cookie", client_platform: "web", agent_id: "agent-b" };
+    expect(formatActivity(act("task_cancelled", mcp), t, "en", names))
+      .toBe('activity.stopped_by_script{"name":"Ada","reason":"Maintenance"} · Reviewer');
+    expect(formatActivity(act("task_rerun", web), t, "en", names))
+      .toBe('activity.rerun_by_actor{"name":"Ada"} · Reviewer');
+  });
+
   it("attributes issue run interventions to the request source", () => {
     const web = { credential_type: "session_cookie", client_platform: "web" };
     const token = { credential_type: "pat", client_platform: "web" };

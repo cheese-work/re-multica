@@ -4063,6 +4063,7 @@ SET status = 'cancelled',
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
     cancelled_by_name = sqlc.narg('cancelled_by_name'),
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'cancellation_source', sqlc.narg('cancellation_source')::jsonb,
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', sqlc.arg('reassigned_to_task_id')::text,
         'reassigned_to_agent_id', sqlc.arg('reassigned_to_agent_id')::text,

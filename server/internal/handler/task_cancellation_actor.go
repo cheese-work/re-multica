@@ -24,7 +24,7 @@ func (h *Handler) taskCancellationActor(
 	actorType string,
 	actorID string,
 ) service.TaskCancellationActor {
-	actor := service.TaskCancellationActor{Type: actorType}
+	actor := service.TaskCancellationActor{Type: actorType, Source: runActionSource(ctx)}
 	id, err := util.ParseUUID(actorID)
 	if err != nil {
 		return actor
@@ -70,7 +70,8 @@ func cancellationSource(w http.ResponseWriter, r *http.Request) (service.RunActi
 			return source, false
 		}
 	}
-	if source.CredentialType == string(middleware.CredentialPAT) {
+	switch middleware.CredentialType(source.CredentialType) {
+	case middleware.CredentialPAT, middleware.CredentialMCPOAuth:
 		source.Reason = strings.TrimSpace(util.SanitizeTextForPostgres(input.Reason))
 		if utf8.RuneCountInString(source.Reason) > 500 {
 			writeError(w, http.StatusBadRequest, "cancellation reason exceeds 500 characters")

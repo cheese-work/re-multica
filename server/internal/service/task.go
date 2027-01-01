@@ -3356,12 +3356,13 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev d
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		var err error
 		cancelled, err = qtx.CancelUnclaimedAssignmentTasks(ctx, db.CancelUnclaimedAssignmentTasksParams{
-			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
-			CancelledByID:   actor.ID,
-			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
-			IssueID:         prev.ID,
-			AssigneeType:    prev.AssigneeType.String,
-			AssigneeID:      prev.AssigneeID,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
+			IssueID:            prev.ID,
+			AssigneeType:       prev.AssigneeType.String,
+			AssigneeID:         prev.AssigneeID,
 		})
 		if err != nil {
 			return err
@@ -3604,6 +3605,16 @@ type RunActionSource struct {
 	Reason         string `json:"reason,omitempty"`
 }
 
+// cancellationSourceJSON is stored together with the terminal state.
+func (actor TaskCancellationActor) cancellationSourceJSON() []byte {
+	if actor.Source == (RunActionSource{}) {
+		return nil
+	}
+	// RunActionSource contains only strings, so encoding cannot fail.
+	source, _ := json.Marshal(actor.Source)
+	return source
+}
+
 // CancelTaskOptions carries what the caller knows about the client that asked
 // for the cancellation.
 type CancelTaskOptions struct {
@@ -3691,10 +3702,11 @@ func CancelIssueRunsByUser(ctx context.Context, q *db.Queries, ids []pgtype.UUID
 	cancelled := make([]db.AgentTaskQueue, 0, len(ids))
 	for _, id := range ids {
 		task, err := q.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
-			ID:              id,
-			CancelledByType: pgtype.Text{String: actor.Type, Valid: true},
-			CancelledByID:   actor.ID,
-			CancelledByName: pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+			ID:                 id,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: true},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue // The run became terminal while the issue was being closed.
@@ -3751,8 +3763,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	}
 	var cancellationSource []byte
 	if opts.UserInitiated {
-		// RunActionSource contains only strings, so marshaling cannot fail.
-		cancellationSource, _ = json.Marshal(opts.CancelledBy.Source)
+		cancellationSource = opts.CancelledBy.cancellationSourceJSON()
 	}
 	var (
 		task                 db.AgentTaskQueue
