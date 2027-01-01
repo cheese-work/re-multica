@@ -960,12 +960,17 @@ type repositoriesInstallationToken struct {
 }
 
 func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (repositoriesInstallationToken, error) {
+	return requestGitHubInstallationToken(ctx, appJWT, installationID, owner, repos, permissions, false)
+}
+
+func requestGitHubInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string, installationWide bool) (repositoriesInstallationToken, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
-	body, err := json.Marshal(map[string]any{
-		"repositories": repos,
-		"permissions":  permissions,
-	})
+	scope := map[string]any{"permissions": permissions}
+	if !installationWide {
+		scope["repositories"] = repos
+	}
+	body, err := json.Marshal(scope)
 	if err != nil {
 		return repositoriesInstallationToken{}, err
 	}
@@ -1012,6 +1017,18 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 	}
 	if payload.Token == "" {
 		return repositoriesInstallationToken{}, errors.New("github returned an empty repository installation token")
+	}
+	// The CI watcher requests the entire owner installation.
+	if installationWide {
+		for _, repo := range payload.Repositories {
+			if !strings.EqualFold(repo.Owner.Login, owner) {
+				if err := revokeGitHubInstallationToken(client, payload.Token); err != nil {
+					slog.ErrorContext(ctx, "GitHub CI watcher token revocation failed", "installation_id", installationID)
+				}
+				return repositoriesInstallationToken{}, errors.New("GitHub installation token owner mismatch")
+			}
+		}
+		return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions}, nil
 	}
 	allowed := make(map[string]struct{}, len(repos))
 	for _, r := range repos {
@@ -1111,6 +1128,11 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 		if owner, repo, ok := parseGitHubOwnerRepo(raw); ok && validGitHubName(owner) && validGitHubName(repo) {
 			audit.repositories = append(audit.repositories, owner+"/"+repo)
 		}
+	}
+	if req.Purpose == "ci-watch" && bucket == "" {
+		audit.purpose = "ci-watch"
+		h.issueCIWatchToken(w, r, workspaceID, req, &audit)
+		return
 	}
 	if req.Purpose != "" {
 		if bucket != "" || req.Purpose != "package-run" {

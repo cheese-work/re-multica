@@ -16,7 +16,7 @@ BILLING = "The job was not started because recent account payments have failed o
 
 def gh_fixture(route):
     path = route.split("?")[0]
-    if path == "orgs/cheese-work/repos":
+    if path == "installation/repositories":
         return [
             dict(full_name=ORG + repo, default_branch="main", pushed_at=NOW.isoformat(),
                  archived=False, disabled=False)
@@ -122,7 +122,7 @@ def test_busy_repo():
         if "--paginate" in command and route.path.endswith("/actions/runs"):
             raise TimeoutExpired(command, kwargs["timeout"])
         query = parse_qs(route.query)
-        if route.path == "orgs/cheese-work/repos":
+        if route.path == "installation/repositories":
             data = gh_fixture(route.path)[-1:]
         elif route.path.endswith("/actions/runs"):
             status = query.get("status", ["completed"])[0]
@@ -143,8 +143,11 @@ def test_busy_repo():
         response = [data] if "--slurp" in command else data
         return CompletedProcess(command, 0, stdout=json.dumps(response).encode(), stderr=b"")
 
+    from watch import GitHubCycle
+    cycle = GitHubCycle()
+    cycle.gh, cycle.env = "gh-test", {}
     with patch("subprocess.run", side_effect=github):
-        hits, _, errors = scan(api, NOW, {})
+        hits, _, errors = scan(lambda route: api(cycle, route), NOW, {})
     assert not errors, errors
     assert {row["run_id"] for row in hits.values()} == {2, 1200}, hits
     assert max(page for _, page in pages_read) > 1
@@ -155,9 +158,9 @@ def test_idle_billing_prs():
 
     def pickup(route):
         path = route.split("?")[0]
-        repo = path.split("/")[2]
-        if path.startswith("orgs/"):
+        if path.startswith("installation/"):
             return [dict(row, private=True) for row in gh_fixture(route)]
+        repo = path.split("/")[2]
         if path.endswith("/actions/runs"):
             if repo != "one" or "status=queued" in route or "status=in_progress" in route:
                 return []
@@ -181,7 +184,7 @@ def test_idle_billing_prs():
 
         def public(route):
             data = pickup(route)
-            if route.startswith("orgs/"):
+            if route.startswith("installation/"):
                 return [dict(row, private=False) for row in data]
             return data
 
@@ -234,7 +237,7 @@ def test_large_report():
 
     def fixture(route, healthy=False):
         path = route.split("?")[0]
-        if path.startswith("orgs/"):
+        if path.startswith("installation/"):
             return [dict(gh_fixture(route)[0], private=True)]
         if path.endswith("/actions/runs"):
             template = gh_fixture(route)[0]
@@ -300,7 +303,53 @@ def test_large_report():
         assert not json.loads(expiry.read_text())["pending"]
 
 
-scenarios = {"busy": test_busy_repo, "billing": test_idle_billing_prs, "expiry": test_expire_pending, "large": test_large_report}
+def test_credential_cycle():
+    from os import environ
+    from subprocess import CompletedProcess
+    from unittest.mock import patch
+    from watch import publish_cycle
+
+    calls = []
+    reports = []
+    token = "synthetic-installation-token"
+
+    def post(key, payload):
+        reports.append(payload)
+        return "accepted", "run-1"
+
+    def fake_run(args, **options):
+        calls.append(args)
+        if args[0] == "multica-test":
+            assert args[1:4] == ["--profile", "rc-sysadmin", "api"]
+            assert args[-3:] == ["--field", "purpose=ci-watch", "--yes"]
+            assert "GH_TOKEN" not in options["env"]
+            assert "MULTICA_TOKEN" not in options["env"]
+            return CompletedProcess(args, 0, json.dumps({"token": token}).encode(), b"")
+        assert args[:4] == ["gh-test", "api", "--hostname", "github.com"]
+        assert options["env"]["GH_TOKEN"] == token
+        assert token not in args and "GH_TOKEN" not in environ
+        if args[-1] == "installation/token":
+            assert args[-3:-1] == ["--method", "DELETE"]
+            return CompletedProcess(args, 0, b"", b"")
+        assert args[-1] == "installation/repositories?per_page=100&page=1"
+        return CompletedProcess(args, 0, b'{"repositories":[],"total_count":0}', b"")
+
+    with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {
+        "MULTICA_CLI_PATH": "multica-test", "MULTICA_GH_PATH": "gh-test",
+        "MULTICA_TOKEN": "ignore-this-token", "RC1305_WORKSPACE_ID": "00000000-0000-4000-8000-000000000000",
+    }, clear=True), patch("watch.subprocess.run", side_effect=fake_run):
+        path = Path(directory)
+        assert publish_cycle(path / "empty.json", NOW, post) == 1
+        assert len(calls) == 3 and calls[-1][-1] == "installation/token"
+        assert reports[-1]["errors"] == {"cheese-work": "no repositories visible"}
+
+        with patch("watch.subprocess.run", side_effect=OSError("sensitive details")) as mint:
+            assert publish_cycle(path / "mint-failed.json", NOW, post) == 1
+            assert mint.call_count == 1
+        assert reports[-1]["errors"] == {"cheese-work": "CI watcher token mint failed"}
+
+
+scenarios = {"credential": test_credential_cycle, "busy": test_busy_repo, "billing": test_idle_billing_prs, "expiry": test_expire_pending, "large": test_large_report}
 for scenario in sys.argv[1:] or scenarios:
     scenarios[scenario]()
 

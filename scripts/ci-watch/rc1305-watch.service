@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch GitHub runner incidents across cheese-work repositories
+
+[Service]
+Type=oneshot
+MemoryMax=256M
+TimeoutStartSec=12min
+UMask=0077
+Environment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
+StateDirectory=rc1305
+Environment="RC1305_REQUIRED_REPOS=cheese-work/kg-vault cheese-work/dotfiles-agents cheese-work/cooper-studio"
+ExecStart=/usr/bin/python3 -I %h/bin/rc1305-watch.py %h/bin/rc644-main-ci-alert.py %h/.config/rc644/hook.json %S/rc1305/runner-watch.json
