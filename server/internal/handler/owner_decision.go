@@ -69,7 +69,7 @@ func (h *Handler) ownerDecisionForAnswer(r *http.Request, issue db.Issue, questi
 	expires := time.Now().UTC().AddDate(0, 0, 30)
 	answer.DecisionExpiresAt = &expires
 	return &db.CreateOwnerDecisionParams{
-		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, OwnerID: owner,
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, ProjectID: issue.ProjectID, OwnerID: owner,
 		Gate: question.Gate, Scope: scope, QuestionIdentity: identity,
 		ExpiresAt: pgtype.Timestamptz{Time: expires, Valid: true},
 	}

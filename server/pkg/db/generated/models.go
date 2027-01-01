@@ -2216,6 +2216,7 @@ type OwnerDecision struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
 }
 
 type PersonalAccessToken struct {
