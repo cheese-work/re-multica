@@ -84,15 +84,23 @@ func (s *IssueWakeupService) noticeStuckWorkOwner(ctx context.Context, owner db.
 	if err != nil {
 		return err
 	}
+	incomplete, err := q.ListIncompleteIssueWaits(ctx, db.ListIncompleteIssueWaitsParams{
+		WorkspaceID: owner.WorkspaceID, Hidden: hidden.Param(),
+		IdleBefore: pgtype.Timestamptz{Time: plan.Add(-stoppedIssueQuiet), Valid: true},
+	})
+	if err != nil {
+		return err
+	}
 	total := blocked + active
 	var pending inbox.Deferred
-	if total > 0 {
+	if total > 0 || len(incomplete) > 0 {
 		body := fmt.Sprintf("%d blocked and %d in progress with no effective next step.", blocked, active)
 		if previous.DigestDay.Valid && previous.DigestDay.Time.Equal(day.AddDate(0, 0, -1)) {
 			body += fmt.Sprintf(" Change since yesterday: %+d.", total-previous.StuckCount)
 		} else {
 			body += " No count is available for yesterday."
 		}
+		body += fmt.Sprintf(" %d idle issues without an end event, owner, or deadline.", len(incomplete))
 		ranked, refs, err := stuckWorkBlockers(ctx, q, member, hidden, edges, stranded)
 		if err != nil {
 			return err

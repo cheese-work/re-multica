@@ -144,7 +144,11 @@ if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errMemberRoleChanged) {`,
 	"server/internal/middleware/workspace.go":   "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
 	"server/internal/modelconnection/checks.go": "body := []byte(fmt.Sprintf(`{\"model\":%q,\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}`, model))",
 	"server/internal/modelconnection/proxy.go":  anthropicMessageField,
-	"server/pkg/db/queries/stuck_work.sql":      "WHERE role = ANY(sqlc.arg('workspace_grants')::text[])",
+	// These rows project the kind of wait and its assignee. Digest visibility
+	// still uses the recipient's capability and project access.
+	"server/pkg/db/queries/stuck_work.sql": `WHERE role = ANY(sqlc.arg('workspace_grants')::text[])
+SELECT i.*, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
+(COALESCE(i.assignee_type = 'member', false) OR i.status = 'cheese_decision') AS human_wait`,
 	"server/pkg/db/queries/member.sql": `SELECT m.user_id, m.workspace_id, m.role
 INSERT INTO member (workspace_id, user_id, role, join_source, join_source_id, invited_by)
 SELECT target.id, sqlc.arg(user_id), sqlc.arg(role), sqlc.narg(join_source), sqlc.narg(join_source_id), sqlc.narg(invited_by) FROM target`,

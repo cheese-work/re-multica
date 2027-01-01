@@ -50,7 +50,8 @@ func TestStuckWorkDailyNotice(t *testing.T) {
 	}
 	err := f.pool.QueryRow(ctx, "SELECT count(*), max(body) FROM inbox_item WHERE workspace_id=$1 AND type=$2", ws, "stuck_work_digest").Scan(&count, &body)
 	if err != nil || count != 1 || !strings.Contains(body.String, "1 blocked and 0 in progress") ||
-		!strings.Contains(body.String, "+1.") || !strings.Contains(body.String, publicKey+" (") ||
+		!strings.Contains(body.String, "+1.") ||
+		!strings.Contains(body.String, "1 idle issues without an end event, owner, or deadline.") || !strings.Contains(body.String, publicKey+" (") ||
 		strings.Contains(body.String, privateKey+" (") {
 		t.Fatalf("daily notices=%d, body=%q, error=%v", count, body.String, err)
 	}
@@ -61,6 +62,52 @@ func TestStuckWorkDailyNotice(t *testing.T) {
         FROM inbox_item WHERE workspace_id=$1 AND type='stuck_work_digest'`, ws).Scan(&visible)
 	if err != nil || visible {
 		t.Fatalf("old digest visible after its issue became private: %v, error=%v", visible, err)
+	}
+}
+
+func TestStuckWorkDigestCountsIncompleteWaits(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	f.now = time.Date(2027, 1, 1, 2, 0, 0, 0, time.UTC)
+	stale := f.now.Add(-48 * time.Hour)
+	ws := util.MustParseUUID(f.fx.WorkspaceID)
+	newIssue := func(status string) string {
+		return f.fx.Issue(t, "wait audit "+status, testutil.Cols{
+			"status": status, "assignee_type": "agent", "assignee_id": f.agentID,
+			"updated_at": stale, "last_activity_at": stale,
+		})
+	}
+	wake := func(issue string, deadline any) {
+		f.exec(`INSERT INTO issue_wakeup
+			(id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, event_types, condition, expires_at)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'follow up', 'event', 'once', '{condition.met}',
+			        '{"type":"issue_field","field":"status","value":"done"}', $5)`,
+			ws, issue, f.agentID, f.fx.UserID, deadline)
+	}
+	blocked := newIssue("blocked")
+	inReview := newIssue("in_review")
+	wake(inReview, nil)
+	wake(inReview, nil)
+	wake(newIssue("in_progress"), f.now.Add(time.Hour))
+	newIssue("done")
+	newIssue("backlog")
+	active := newIssue("in_progress")
+	f.fx.Task(t, f.agentID, testutil.Cols{"issue_id": active, "runtime_id": f.runtimes[0], "status": "running"})
+	svc := IssueWakeupService{Tasks: f.svc}
+	if err := svc.noticeStuckWork(t.Context(), ws, f.now); err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	err := f.pool.QueryRow(t.Context(), "SELECT body FROM inbox_item WHERE workspace_id=$1 AND type='stuck_work_digest'", ws).Scan(&body)
+	if err != nil || !strings.Contains(body, "2 idle issues without an end event, owner, or deadline.") {
+		t.Fatalf("digest body=%q, error=%v", body, err)
+	}
+	f.exec("UPDATE issue SET status='done' WHERE id=$1", blocked)
+	if err := svc.noticeStuckWork(t.Context(), ws, f.now.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	err = f.pool.QueryRow(t.Context(), "SELECT body FROM inbox_item WHERE workspace_id=$1 AND type='stuck_work_digest' ORDER BY created_at DESC LIMIT 1", ws).Scan(&body)
+	if err != nil || !strings.Contains(body, "1 idle issues without an end event, owner, or deadline.") {
+		t.Fatalf("digest for incomplete waits alone body=%q, error=%v", body, err)
 	}
 }
 

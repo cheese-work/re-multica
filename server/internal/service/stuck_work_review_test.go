@@ -45,6 +45,10 @@ func TestStuckWorkReviewRegressions(t *testing.T) {
                     VALUES ($1,$2,$3,'member',$4)`, ws, issue, blocker, f.fx.UserID)
 				if tc.kind == "running" {
 					f.fx.Task(t, f.agentID, testutil.Cols{"runtime_id": f.runtimes[0], "issue_id": blocker, "status": "running"})
+					// A recoverable wait also needs an owner and a deadline to
+					// stay out of the incomplete-wait count.
+					f.exec(`UPDATE issue SET assignee_type='agent', assignee_id=$2, due_date=$3 WHERE id=$1`,
+						issue, f.agentID, f.now.AddDate(0, 0, 1).Format("2006-01-02"))
 				}
 			}
 			f.exec("UPDATE issue SET updated_at=$2,last_activity_at=$2 WHERE id=$1", issue, stale)
