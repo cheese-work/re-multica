@@ -142,6 +142,11 @@ func TestReviewAuthorWorkspaceFallback(t *testing.T) {
 		{name: "unlinked", lab: "openai"},
 		{name: "overlapping same lab", extra: "same", lab: "openai"},
 		{name: "overlapping labs", extra: "mixed"},
+		{name: "different lab at author time", extra: "rewrite_mixed"},
+		{name: "no run at author time", extra: "rewrite_missing_author"},
+		{name: "no run at commit time", extra: "rewrite_missing_commit"},
+		{name: "same lab at both ends", extra: "rewrite_same", lab: "openai"},
+		{name: "different lab between the two ends", extra: "rewrite_intervening"},
 		{name: "unknown runtime", extra: "unknown"},
 		{name: "foreign issue", extra: "foreign"},
 		{name: "no run", extra: "none"},
@@ -151,7 +156,7 @@ func TestReviewAuthorWorkspaceFallback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReviewQueueFixture(t, 0, 0, 1)
 			at := reviewCommitTime.Add(time.Minute)
-			run := func(issue string, runtime any) {
+			runAt := func(issue string, runtime any, at time.Time) {
 				dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "issue_id": issue,
 					"runtime_id": runtime, "started_at": at.Add(-time.Second), "completed_at": at.Add(time.Second)})
 			}
@@ -160,11 +165,28 @@ func TestReviewAuthorWorkspaceFallback(t *testing.T) {
 			}
 			switch tc.extra {
 			case "same":
-				run(f.otherIssue, f.codex)
+				runAt(f.otherIssue, f.codex, at)
 			case "mixed":
-				run(f.otherIssue, f.claude)
+				runAt(f.otherIssue, f.claude, at)
+			case "rewrite_mixed", "rewrite_missing_author", "rewrite_missing_commit", "rewrite_same", "rewrite_intervening":
+				authored := at.Add(-10 * time.Minute)
+				f.gh.set(func(g *fakeReviewGitHub) {
+					g.commits = []any{reviewAuthorCommit(f.authorName+" (Multica)", authored, at)}
+				})
+				switch tc.extra {
+				case "rewrite_mixed":
+					runAt(f.otherIssue, f.claude, authored)
+				case "rewrite_missing_commit":
+					dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=NULL WHERE agent_id=$1", f.authorID)
+					runAt(f.otherIssue, f.codex, authored)
+				case "rewrite_same":
+					runAt(f.otherIssue, f.codex, authored)
+				case "rewrite_intervening":
+					runAt(f.otherIssue, f.codex, authored)
+					runAt(f.otherIssue, f.claude, authored.Add(5*time.Minute))
+				}
 			case "unknown":
-				run(f.otherIssue, nil)
+				runAt(f.otherIssue, nil, at)
 			case "foreign":
 				foreign := dbfx.Workspace(t, "Foreign review workspace", "")
 				issue := dbfx.Issue(t, "Foreign run", testutil.Cols{"workspace_id": foreign})
@@ -172,7 +194,7 @@ func TestReviewAuthorWorkspaceFallback(t *testing.T) {
 			case "none":
 				dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=NULL WHERE agent_id=$1", f.authorID)
 			case "linked_unknown":
-				run(f.issueID, nil)
+				runAt(f.issueID, nil, at)
 			}
 			pr, err := testHandler.Queries.GetGitHubPullRequestInWorkspace(t.Context(), db.GetGitHubPullRequestInWorkspaceParams{
 				ID: parseUUID(f.prID), WorkspaceID: parseUUID(testWorkspaceID)})
