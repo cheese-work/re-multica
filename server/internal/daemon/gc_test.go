@@ -3236,21 +3236,21 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 	active := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "active", meta)
 	defer d.markActiveEnvRoot(active)()
 
-	cache := []string{".cache/pnpm-store/data", ".cache/staging/go-build/data",
+	cache := []string{".cache/pnpm-store/data", ".cache/go-build/data",
 		"rc660-pnpm-store/data", "rc1228-pnpm/data", ".rc401-gradle/data", ".rc480-bun-cache/data",
 		"rc881-inbox-modcache/data", "rc1270-pnpm-share-store/data", ".rc-1175-pnpm-store/data"}
 	for _, path := range cache {
 		writeFile(t, filepath.Join(finished, "workdir", filepath.FromSlash(path)), 8)
 		writeFile(t, filepath.Join(active, "workdir", filepath.FromSlash(path)), 8)
 	}
-	keep := []string{".cache/staging/upstream/uncommitted", ".cache/staging/upstream/node_modules/data",
+	keep := []string{".cache/deliverables/result", ".cache/staging/go-build/data", ".cache/loose-result", ".cache/upstream/uncommitted", ".cache/upstream/node_modules/data",
 		".cache/build/data", "build/.cache/data", "re-multica/my-pnpm-store/tracked",
 		"re-multica/rc660-pnpm-store/untracked", "re-multica/.next/tracked", "release-notes/data", "docs-gradle/data"}
 	workdir := filepath.Join(finished, "workdir")
 	for _, path := range keep {
 		writeFile(t, filepath.Join(workdir, filepath.FromSlash(path)), 8)
 	}
-	runGitForGC(t, filepath.Join(workdir, ".cache", "staging", "upstream"), "init")
+	runGitForGC(t, filepath.Join(workdir, ".cache", "upstream"), "init")
 	runGitForGC(t, filepath.Join(workdir, "re-multica"), "init")
 	runGitForGC(t, filepath.Join(workdir, "re-multica"), "add", "my-pnpm-store/tracked", ".next/tracked")
 	managedWorkdir := filepath.Join(createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "root-repo", meta), "workdir")
@@ -3276,7 +3276,7 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 		}
 	}
 	if cycle.FreeBytes != 42 || cycle.Retained["active"] < 72 ||
-		cycle.Retained["nested_checkout"] <= 0 || cycle.Retained["tracked"] != 8 {
+		cycle.Retained["nested_checkout"] <= 0 || cycle.Retained["tracked"] != 8 || cycle.Retained["unrecognized_cache_child"] != 24 {
 		t.Errorf("unexpected cycle totals: %+v", cycle)
 	}
 
@@ -3297,7 +3297,7 @@ func TestRunGC_ReclaimsStandaloneCaches(t *testing.T) {
 
 func TestCleanTaskArtifacts_PreservesGitDependencies(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"linked worktree", "shared clone", "relative alternate"} {
+	for _, kind := range []string{"linked worktree", "shared clone", "relative alternate", "external alternate"} {
 		t.Run(kind, func(t *testing.T) {
 			d := newGCTestDaemon(t, nil)
 			task := t.TempDir()
@@ -3314,12 +3314,29 @@ func TestCleanTaskArtifacts_PreservesGitDependencies(t *testing.T) {
 				runGitForGC(t, "", "clone", "--shared", mirror, worktree)
 			}
 			if kind == "relative alternate" {
-				storage = filepath.Join(cache, "object-store")
+				storage = filepath.Join(cache, "go-build")
 				if err := os.Rename(filepath.Join(mirror, "objects"), storage); err != nil {
 					t.Fatal(err)
 				}
 				alternates := filepath.Join(worktree, ".git", "objects", "info", "alternates")
-				if err := os.WriteFile(alternates, []byte("../../../object-store\n"), 0o644); err != nil {
+				if err := os.WriteFile(alternates, []byte("../../../go-build\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "external alternate" {
+				// The consumer is outside the tree swept by artifact cleanup.
+				storage = filepath.Join(cache, "object-store")
+				worktree = filepath.Join(t.TempDir(), "consumer")
+				runGitForGC(t, "", "clone", "--no-hardlinks", source, worktree)
+				objects := filepath.Join(worktree, ".git", "objects")
+				if err := os.Rename(objects, storage); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(objects, "info"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				alternates := filepath.Join(worktree, ".git", "objects", "info", "alternates")
+				if err := os.WriteFile(alternates, []byte(filepath.ToSlash(storage)+"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
