@@ -124,11 +124,32 @@ describe("human & issue-structure activities (MUL-10886)", () => {
       .toBe('activity.property_cleared{"name":"Effort"}');
   });
 
-  it("formats human agent-run interventions", () => {
-    expect(formatActivity(act("task_cancelled", { agent_id: "agent-b" }), t, "en", names))
-      .toBe('activity.task_cancelled_agent{"name":"Reviewer"}');
-    expect(formatActivity(act("task_rerun", { agent_id: "agent-b" }), t, "en", names))
-      .toBe('activity.task_rerun_agent{"name":"Reviewer"}');
+  it("keeps the agent name on member run actions", () => {
+    const mcp = { credential_type: "mcp_oauth", reason: "Maintenance", agent_id: "agent-b" };
+    const web = { credential_type: "session_cookie", client_platform: "web", agent_id: "agent-b" };
+    expect(formatActivity(act("task_cancelled", mcp), t, "en", names))
+      .toBe('activity.stopped_by_script{"name":"Ada","reason":"Maintenance"} · Reviewer');
+    expect(formatActivity(act("task_rerun", web), t, "en", names))
+      .toBe('activity.rerun_by_actor{"name":"Ada"} · Reviewer');
+  });
+
+  it("attributes issue run interventions to the request source", () => {
+    const web = { credential_type: "session_cookie", client_platform: "web" };
+    const token = { credential_type: "pat", client_platform: "web" };
+    expect(formatActivity(act("task_cancelled", web), t, "en", names))
+      .toBe('activity.cancelled_by_actor{"name":"Ada"}');
+    expect(formatActivity(act("task_cancelled", { ...token, reason: "Maintenance" }), t, "en", names))
+      .toBe('activity.stopped_by_script{"name":"Ada","reason":"Maintenance"}');
+    expect(formatActivity(act("task_cancelled", token), t, "en", names))
+      .toBe('activity.stopped_by_script{"name":"Ada","reason":"activity.no_stop_reason"}');
+    expect(formatActivity(act("task_cancelled", {}), t, "en", names))
+      .toBe('activity.stopped_with_account{"name":"Ada"}');
+    expect(formatActivity(act("task_rerun", web), t, "en", names))
+      .toBe('activity.rerun_by_actor{"name":"Ada"}');
+    expect(formatActivity(act("task_rerun", token), t, "en", names))
+      .toBe('activity.rerun_by_script{"name":"Ada"}');
+    expect(formatActivity(act("task_rerun", {}), t, "en", names))
+      .toBe('activity.rerun_with_account{"name":"Ada"}');
     expect(formatActivity(act("task_reassigned", { from_agent_id: "agent-b", to_agent_id: "agent-l" }), t, "en", names))
       .toBe('activity.task_reassigned{"from":"Reviewer","to":"Leader"}');
   });

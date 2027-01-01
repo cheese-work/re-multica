@@ -173,6 +173,7 @@ type AgentReviewPass struct {
 	LastStatusKey      string             `json:"last_status_key"`
 	RetryAttempts      int32              `json:"retry_attempts"`
 	Generation         int64              `json:"generation"`
+	BaseRef            string             `json:"base_ref"`
 }
 
 type AgentRuntime struct {
@@ -2999,6 +3000,12 @@ type TaskUsageHourlyRollupState struct {
 type TaskUsageRuntime struct {
 	TaskID    pgtype.UUID `json:"task_id"`
 	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
+type TeamConnectionAccess struct {
+	MemberID pgtype.UUID `json:"member_id"`
+	Enabled  bool        `json:"enabled"`
+	Revision int64       `json:"revision"`
 }
 
 type ThemeStoreDownload struct {
