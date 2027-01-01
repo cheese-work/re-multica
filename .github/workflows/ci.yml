@@ -160,7 +160,15 @@ jobs:
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-      - run: node scripts/cd-deploy.mjs migrations HEAD^1 --strict
+      - shell: bash
+        env:
+          MIGRATION_DEPLOY_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'migration-deploy-approved') }}
+        run: |
+          if [[ "$MIGRATION_DEPLOY_APPROVED" == "true" ]]; then
+            node scripts/cd-deploy.mjs migrations HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            node scripts/cd-deploy.mjs migrations HEAD^1 --strict
+          fi
 
   sqlc-check:
     needs: changes
@@ -1740,6 +1748,9 @@ jobs:
 
       - name: Test delivery metrics
         run: python3 -m unittest discover -s scripts/metrics
+
+      - name: Test question timing baseline
+        run: node --test scripts/re-question-timing-baseline.test.mjs
 
       - name: Test worktree database cleanup
         run: bash scripts/worktree-db.test.sh

@@ -81,6 +81,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		t.Fatal(err)
 	}
 	dbfx.Cleanup(t, "DELETE FROM github_pull_request WHERE id = $1", pr.ID)
+	dbfx.Cleanup(t, "DELETE FROM pr_ci_review_delay WHERE pull_request_id = $1", pr.ID)
 	dbfx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id = $1", pr.ID)
 	dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id = $1", pr.ID)
 	dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)", issue, pr.ID)
@@ -250,6 +251,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	// Make a newer submission and replay the independent gates on its head.
 	dbfx.Exec(t, "UPDATE github_pull_request SET head_sha=$2 WHERE id=$1", pr.ID, newHead)
 	clean.head = newHead
+	delayed := obsmetrics.ReviewCI.WithLabelValues("delayed")
+	beforeDelay := promtest.ToFloat64(delayed)
 	for _, tc := range []struct {
 		name   string
 		change func(*githubState)
@@ -259,6 +262,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		{"verdict", func(s *githubState) {
 			s.verdict = fmt.Sprintf(`[{"body":"Reviewer reviewed %s: CHANGES NEEDED","user":{"login":"re-cheese-dev[bot]"}}]`, s.head)
 		}},
+		{"unfinished build", func(s *githubState) { s.conclusion = "" }},
 		{"missing required check", func(s *githubState) { s.required = "fork-size" }},
 		{"red build", func(s *githubState) { s.conclusion = "failure" }},
 		{"conflict", func(s *githubState) { s.mergeable = false }},
@@ -270,6 +274,15 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		if got := issueStatusForTest(t, issue); got != "in_progress" {
 			t.Fatalf("%s: moved issue to %s", tc.name, got)
 		}
+		if tc.name == "unfinished build" {
+			refresh(newHead)
+			if got := promtest.ToFloat64(delayed) - beforeDelay; got != 1 {
+				t.Fatalf("unfinished CI and replay counted %v delays, want 1", got)
+			}
+		}
+	}
+	if got := promtest.ToFloat64(delayed) - beforeDelay; got != 1 {
+		t.Fatalf("red CI on the same head counted %v total delays, want 1", got)
 	}
 	for _, status := range []string{"blocked", "cheese_decision", "done", "cancelled"} {
 		dbfx.Exec(t, "UPDATE issue SET status=$2, revision=revision+1 WHERE id=$1", issue, status)
@@ -305,6 +318,9 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id).Scan(&authorRuns)
 		if authorRuns != 1 {
 			t.Fatalf("timeout replay queued another task: %d runs", authorRuns)
+		}
+		if got := promtest.ToFloat64(delayed) - beforeDelay; got != 1 {
+			t.Fatalf("timeout on the same head counted %v total delays, want 1", got)
 		}
 		state.Store(clean)
 		refresh(newHead)
@@ -422,7 +438,10 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			reviewIssue := dbfx.Issue(t, "Slow review", testutil.Cols{"project_id": project, "status": review})
 			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", reviewIssue)
 			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", reviewIssue, pr.ID)
-			first := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": reviewIssue, "runtime_id": reviewRuntime, "created_at": time.Now().Add(-time.Minute)})
+			first := dbfx.Task(t, reviewer, testutil.Cols{
+				"issue_id": reviewIssue, "runtime_id": reviewRuntime, "created_at": time.Now().Add(-12 * time.Minute),
+				"context": `{"review_ci_delayed":true,"review_ci_unavailable":true}`,
+			})
 			nextIssue := dbfx.Issue(t, "Unrelated queued work", nil)
 			next := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": nextIssue, "runtime_id": reviewRuntime})
 			dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$2 WHERE id=$1", reviewRuntime, batchClaimTestDaemonID)
@@ -457,6 +476,11 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			dbfx.QueryRow(t, "SELECT status, COALESCE(not_before > now(),false) FROM agent_task_queue WHERE id=$1", first).Scan(&status, &delayed)
 			if status != "queued" || !delayed {
 				t.Errorf("slow review status=%s delayed=%t, want queued with a future not_before", status, delayed)
+			}
+			var unavailable bool
+			dbfx.QueryRow(t, `SELECT context->'review_ci_unavailable' = 'true'::jsonb FROM agent_task_queue WHERE id=$1`, first).Scan(&unavailable)
+			if !unavailable {
+				t.Error("pending CI lookup cleared the previous unavailable result")
 			}
 			var agentStatus string
 			dbfx.QueryRow(t, "SELECT status FROM agent WHERE id=$1", reviewer).Scan(&agentStatus)

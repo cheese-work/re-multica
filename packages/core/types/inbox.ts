@@ -45,6 +45,7 @@ export type InboxItemType =
   | "agent_cache_alarm"
   | "account_security"
   | "stuck_work_digest"
+  | "runtime_queue_notice"
   | "scheduled_autopilot_failed"
   | "read_volume_alert"
   // Sub-issues of an issue assigned to the recipient closed (the child_done

@@ -109,6 +109,7 @@
   "types": {
     "account_security": "Account security",
     "stuck_work_digest": "Daily stuck work",
+    "runtime_queue_notice": "Agent queue",
     "scheduled_autopilot_failed": "Scheduled autopilot failed twice",
     "read_volume_alert": "Anomalous read volume",
     "issue_assigned": "Assigned",

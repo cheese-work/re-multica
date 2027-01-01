@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/transitiongate"
@@ -120,6 +121,8 @@ type Annotation struct {
 
 // AnswerPayload is stored on the member's answer comment.
 type AnswerPayload struct {
+	// DecisionExpiresAt is set by the server for owner decision pilot answers.
+	DecisionExpiresAt *time.Time   `json:"decision_expires_at,omitempty"`
 	QuestionCommentID string       `json:"question_comment_id"`
 	Answers           []Answer     `json:"answers"`
 	Annotations       []Annotation `json:"annotations,omitempty"`

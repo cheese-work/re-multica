@@ -751,6 +751,9 @@ deleted_issue_view_preferences AS (
     DELETE FROM issue_view_preference
     WHERE issue_view_preference.workspace_id = $1
 ),
+deleted_owner_decisions AS (
+    DELETE FROM owner_decision WHERE owner_decision.workspace_id = $1
+),
 deleted_confirmed_answers AS (
     DELETE FROM confirmed_answer WHERE confirmed_answer.workspace_id = $1
 ),
@@ -837,10 +840,18 @@ deleted_late_triggers AS (
 )
 DELETE FROM autopilot WHERE autopilot.workspace_id = $1;
 
+-- name: LockWorkspaceGitHubPullRequestsForDelete :exec
+-- Wait for receipt writers before the DELETE takes its statement snapshot.
+SELECT 1 FROM github_pull_request WHERE workspace_id = $1 FOR UPDATE;
+
 -- name: DeleteWorkspacePullRequests :exec
 WITH deleted_github_prs AS (
     DELETE FROM github_pull_request
     WHERE github_pull_request.workspace_id = $1
+    RETURNING id
+), deleted_ci_review_delays AS (
+    DELETE FROM pr_ci_review_delay
+    WHERE pull_request_id IN (SELECT id FROM deleted_github_prs)
 )
 DELETE FROM vcs_pull_request WHERE vcs_pull_request.workspace_id = $1;
 
@@ -930,6 +941,7 @@ deleted_packages AS (
 DELETE FROM plugin_installation WHERE id IN (SELECT id FROM installations);
 
 -- name: DeleteWorkspaceAgents :exec
+WITH deleted_queue_stalls AS (DELETE FROM agent_queue_stall WHERE workspace_id = $1)
 DELETE FROM agent WHERE agent.workspace_id = $1;
 
 -- name: DeleteWorkspaceRuntimesAndProjects :exec

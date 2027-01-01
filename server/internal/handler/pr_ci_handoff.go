@@ -129,7 +129,14 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		time.Since(pr.PrUpdatedAt.Time) >= reviewCIWait && issue.AssigneeType.String == "agent" &&
 		issue.AssigneeID.Valid && issue.AssigneeID != trigger.AgentID
 	if !ready && !timedOut {
-		if errors.Is(err, errReviewCIWaiting) {
+		if !unavailable && errors.Is(err, errReviewCIWaiting) {
+			recorded, err := recordCIReviewDelay(ctx, h.DB, pr)
+			if recorded {
+				obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
+			}
+			return err
+		}
+		if unavailable {
 			return nil
 		}
 		return err
@@ -177,10 +184,16 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		if err != nil {
 			return err
 		}
+		recorded, err := recordCIReviewDelay(ctx, tx, pr)
+		if err != nil {
+			return err
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
-		obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
+		if recorded {
+			obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
+		}
 		h.TaskService.PublishCommittedIssueHandoff(ctx, task)
 		return nil
 	}
@@ -212,6 +225,14 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 	})
 	h.TaskService.PublishCommittedIssueHandoff(ctx, task)
 	return nil
+}
+
+// Share a receipt across snapshot callbacks and the timeout handoff, including across replicas.
+func recordCIReviewDelay(ctx context.Context, conn dbExecutor, pr db.GithubPullRequest) (bool, error) {
+	tag, err := conn.Exec(ctx, `INSERT INTO pr_ci_review_delay (pull_request_id, head_sha)
+		SELECT id, $2 FROM github_pull_request WHERE id = $1 FOR KEY SHARE
+		ON CONFLICT (pull_request_id, head_sha) DO NOTHING`, pr.ID, pr.HeadSha)
+	return tag.RowsAffected() == 1, err
 }
 
 // Check receipts and idle state before GitHub reads and repeat under the issue lock.

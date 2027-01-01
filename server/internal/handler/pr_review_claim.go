@@ -88,6 +88,7 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
+		Unavailable   bool   `json:"review_ci_unavailable"`
 		Delayed       bool   `json:"review_ci_delayed"`
 		Notified      bool   `json:"review_ci_timeout_notified"`
 		LoggedRedHead string `json:"review_ci_logged_red_head"`
@@ -176,8 +177,10 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	} else if input.Notified {
 		delay = 10 * time.Minute
 	}
+	// An in-flight lookup has no availability result yet.
+	lastUnavailable := unavailable || (pending && input.Unavailable)
 	fields := map[string]any{
-		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": unavailable,
+		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
 	}
 	logRed := result.requiredCIFailed && input.LoggedRedHead != pr.HeadSha
 	if logRed {

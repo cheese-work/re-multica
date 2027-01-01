@@ -44,6 +44,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_to_label":                     workspaceDelete,
 	"attachment":                         workspaceDelete,
 	"scheduled_autopilot_alert":          workspaceDelete,
+	"agent_queue_stall":                  workspaceDelete,
 	"stuck_work_digest":                  workspaceDelete,
 	"autopilot":                          workspaceDelete,
 	"autopilot_collaborator":             workspaceDelete,
@@ -79,6 +80,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
 	"comment_code_verification":          workspaceDelete, // DeleteWorkspaceComments.
+	"owner_decision":                     workspaceDelete,
 	"confirmed_answer":                   workspaceDelete,
 	"preview_proof":                      workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
@@ -108,6 +110,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_pull_request":                workspaceDelete,
 	"github_pull_request_check_run":      workspaceDelete,
 	"github_pull_request_check_suite":    workspaceDelete,
+	"pr_ci_review_delay":                 workspaceDelete, // DeleteWorkspacePullRequests.
 	"inbox_item":                         workspaceDelete,
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,

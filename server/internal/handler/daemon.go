@@ -8439,8 +8439,8 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	reader := ""
-	if audience.restricted {
-		reader = h.toolDetailsReader(r, workspaceID)
+	if audience.restricted && access.output {
+		reader = h.toolDetailsReader(r, task, audience)
 	}
 
 	issueID := uuidToString(task.IssueID)

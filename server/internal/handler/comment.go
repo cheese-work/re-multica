@@ -2458,6 +2458,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		Question:           scanned.Question,
 		ReplyActions:       replyActionsJSON,
 	}
+	decisionCandidates := h.ownerDecisionCandidates(r, issue, createParams.Question)
 	var created db.CreateCommentRow
 	// A question waits on a person: its transaction moves the issue to
 	// cheese_decision (RC-345).
@@ -2575,6 +2576,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment := created.Comment()
+	logOwnerDecisionCandidates(comment.ID, decisionCandidates)
 	h.autoVerifyComment(r, comment)
 	if commentSaved != nil {
 		commentSaved(r.Context(), comment)
