@@ -99,7 +99,8 @@ type Payload struct {
 	Details *Details `json:"details,omitempty"`
 
 	// Gate names the decision this card asks for that only a person can make.
-	Gate string `json:"gate,omitempty"`
+	Gate               string `json:"gate,omitempty"`
+	ConceptDecisionURL string `json:"concept_decision_url,omitempty"`
 	// Scope, when set, keeps the member's answer for one repository file.
 	Scope *Scope `json:"scope,omitempty"`
 }
@@ -122,6 +123,7 @@ type Annotation struct {
 // AnswerPayload is stored on the member's answer comment.
 type AnswerPayload struct {
 	// DecisionExpiresAt is set by the server for owner decision pilot answers.
+	DecisionScope     string       `json:"decision_scope,omitempty"`
 	DecisionExpiresAt *time.Time   `json:"decision_expires_at,omitempty"`
 	QuestionCommentID string       `json:"question_comment_id"`
 	Answers           []Answer     `json:"answers"`
@@ -162,6 +164,10 @@ func Normalize(p Payload) (Payload, error) {
 		out.Details = &details
 	}
 	if err := out.setGate(p.Gate); err != nil {
+		return Payload{}, err
+	}
+	out.ConceptDecisionURL = strings.TrimSpace(p.ConceptDecisionURL)
+	if err := out.validatePreview(); err != nil {
 		return Payload{}, err
 	}
 	scope, err := normalizeScope(p.Scope)
@@ -226,6 +232,9 @@ func Normalize(p Payload) (Payload, error) {
 			if err := normalizeDetail(oat+".weak_point", &o.WeakPoint, MaxOptionDescriptionRunes); err != nil {
 				return Payload{}, err
 			}
+			if out.IsPreview() && o.ID == WrongConceptOptionID {
+				o = wrongConceptOption
+			}
 			if o.Recommended {
 				recommended++
 				out.ReviewCandidate = out.ReviewCandidate || (out.Gate == "" && out.DecisionKind == "")
@@ -234,6 +243,12 @@ func Normalize(p Payload) (Payload, error) {
 		}
 		if q.Type == TypeSingle && recommended > 1 {
 			return Payload{}, fmt.Errorf("%s.options: a single-choice question can recommend at most one option", at)
+		}
+		if out.IsPreview() && !seenOption[WrongConceptOptionID] {
+			if len(opts) == MaxOptions {
+				return Payload{}, fmt.Errorf("%s.options: leave one slot for Sai hướng", at)
+			}
+			opts = append(opts, wrongConceptOption)
 		}
 		q.Options = opts
 		allow := q.OtherAllowed()
