@@ -59,13 +59,6 @@ def sql(workspace_id, rows, periods):
             f"{'NULL' if value is None else repr(float(value))},'scorecard/1')"
             for metric, scope, day, value in rows)
         out.append("INSERT INTO scorecard_import VALUES " + values + ";")
-    if periods:
-        selected = ",".join(f"('{scope}','{day}'::date)" for scope, day in periods)
-        out.append(f"DELETE FROM metric_point p WHERE p.workspace_id = '{ws}' "
-                   "AND p.source = 'scorecard/1' AND p.scope_id = 'workspace' "
-                   f"AND (p.scope_type, p.at) IN ({selected}) "
-                   "AND NOT EXISTS (SELECT 1 FROM scorecard_import s WHERE "
-                   "s.metric = p.metric AND s.scope_type = p.scope_type AND s.at = p.at);")
     days = ",".join(f"('{day}'::date)" for scope, day in periods if scope == "scorecard_days")
     if days:
         out.append(f"""
@@ -81,6 +74,13 @@ LEFT JOIN comment c ON c.workspace_id = '{ws}'
     AND COALESCE(c.question #>> '{{ui_comparison,current_page,screenshot}}', '') = ''
 GROUP BY day;
 """)
+    if periods:
+        selected = ",".join(f"('{scope}','{day}'::date)" for scope, day in periods)
+        out.append(f"DELETE FROM metric_point p WHERE p.workspace_id = '{ws}' "
+                   "AND p.source = 'scorecard/1' AND p.scope_id = 'workspace' "
+                   f"AND (p.scope_type, p.at) IN ({selected}) "
+                   "AND NOT EXISTS (SELECT 1 FROM scorecard_import s WHERE "
+                   "s.metric = p.metric AND s.scope_type = p.scope_type AND s.at = p.at);")
     out.append("INSERT INTO metric_point SELECT * FROM scorecard_import "
                "ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE "
                "SET value = EXCLUDED.value, source = EXCLUDED.source "
