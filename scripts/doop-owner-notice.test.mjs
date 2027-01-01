@@ -106,5 +106,17 @@ test("a cancelled review is found through its typed wait without a stored wait I
   assert.deepEqual(ownerNotices({ ...cancelled, wait: found }).map(n => n.kind),
     ["draft", "review-interrupted"]);
   assert.equal(findReviewWait(prototype, [otherVersion]), undefined);
-  assert.throws(() => findReviewWait(prototype, [tagged, tagged]), /Multiple typed UX waits/);
+});
+
+test("a re-dispatched review uses the newest wait for the same version", () => {
+  const first = { ...wait, id: owner, instruction: "doop-ux-review:v1" };
+  const latest = { ...first, id: issue, filter_task_id: prototype.screenshot };
+  const found = findReviewWait({ ...prototype, review_wait: first.id }, [first, latest]);
+  assert.equal(found, latest);
+  assert.deepEqual(ownerNotices({
+    ...cancelled, wait: found, run: { ...cancelled.run, id: latest.filter_task_id },
+  }).map(n => n.kind), ["draft", "review-interrupted"]);
+  assert.deepEqual(ownerNotices({
+    ...cancelled, wait: found, run: { ...run, id: latest.filter_task_id },
+  }).map(n => n.kind), ["draft"]);
 });
