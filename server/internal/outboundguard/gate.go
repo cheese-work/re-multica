@@ -49,8 +49,7 @@ type Term struct {
 	Value string `json:"value"`
 }
 
-// CheckedDelivery is created only by Dispatch. An adapter receives the
-// reviewed target and the original text, with no transformations after the check.
+// CheckedDelivery carries the target and original text after checks or owner approval.
 type CheckedDelivery struct {
 	draft Draft
 }
@@ -76,10 +75,14 @@ func (g Gate) Dispatch(ctx context.Context, draft Draft, deliver func(context.Co
 	if deliver == nil || ctx.Err() != nil {
 		return Unavailable, nil
 	}
-	if notice := ciguard.CauseNotice(strings.Join(draft.Messages, "")); notice != "" {
+	warnCause(ctx, draft.Messages)
+	return "", deliver(ctx, CheckedDelivery{draft})
+}
+
+func warnCause(ctx context.Context, messages []string) {
+	if notice := ciguard.CauseNotice(strings.Join(messages, "")); notice != "" {
 		slog.WarnContext(ctx, notice, "guard", "cause_evidence")
 	}
-	return "", deliver(ctx, CheckedDelivery{draft})
 }
 
 func (g Gate) check(ctx context.Context, draft Draft) Reason {
