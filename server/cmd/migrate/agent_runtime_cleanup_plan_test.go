@@ -22,6 +22,7 @@ func TestAgentRuntimeCleanupUsesIndexes(t *testing.T) {
 		`CREATE TABLE agent_task_queue (LIKE public.agent_task_queue INCLUDING ALL)`,
 		`CREATE TABLE chat_session (LIKE public.chat_session INCLUDING ALL)`,
 		`CREATE TABLE agent_skill (LIKE public.agent_skill INCLUDING ALL)`,
+		`CREATE TABLE agent_queue_stall (LIKE public.agent_queue_stall INCLUDING ALL)`,
 		`CREATE TABLE daemon_connection (LIKE public.daemon_connection INCLUDING ALL)`,
 		`CREATE TABLE task_token (LIKE public.task_token INCLUDING ALL)`,
 		`CREATE TABLE squad (LIKE public.squad INCLUDING ALL)`,
@@ -53,6 +54,8 @@ func TestAgentRuntimeCleanupUsesIndexes(t *testing.T) {
 		`INSERT INTO squad (workspace_id, name, description, leader_id, creator_id)
 		 SELECT md5('workspace-' || n % 200)::uuid, 'squad ' || n, '', md5('agent-' || n * 3)::uuid, md5('user')::uuid
 		 FROM generate_series(1, 1600) n`,
+		`INSERT INTO agent_queue_stall (workspace_id, agent_id) SELECT workspace_id, id FROM agent`,
+		`ANALYZE agent_queue_stall`,
 		`ANALYZE agent`,
 		`ANALYZE agent_task_queue`,
 		`ANALYZE chat_session`,

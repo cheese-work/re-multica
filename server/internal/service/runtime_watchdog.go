@@ -2,24 +2,31 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 // Read after fallback has settled. The watchdog never enqueues or moves work.
 func (s *TaskService) noticeRuntimeStalls(ctx context.Context, now time.Time, scope pgtype.UUID) error {
-	rows, err := s.Queries.ListRuntimeStalls(ctx, db.ListRuntimeStallsParams{AsOf: pgtype.Timestamptz{Time: now, Valid: true}, Scope: scope})
+	rows, err := s.syncQueueStalls(ctx, now, scope)
 	if err != nil {
 		return err
 	}
 	issueWaits := make(map[pgtype.UUID][]pgtype.UUID)
 	var errs []error
 	for _, row := range rows {
+		if row.Cause == "queue" {
+			continue
+		}
 		if checksIssueWait(row.Cause) {
 			issueWaits[row.WorkspaceID] = append(issueWaits[row.WorkspaceID], row.IssueID)
 			continue
@@ -49,6 +56,77 @@ func (s *TaskService) noticeRuntimeStalls(ctx context.Context, now time.Time, sc
 	return errors.Join(errs...)
 }
 
+// Serialize the snapshot and transitions so overlapping watchdog ticks cannot
+// send duplicate notices or apply an older queue snapshot after a newer one.
+func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope pgtype.UUID) ([]db.ListRuntimeStallsRow, error) {
+	var rows []db.ListRuntimeStallsRow
+	var pending inbox.Deferred
+	err := s.runInTx(ctx, func(q *db.Queries) error {
+		if err := q.LockProviderOutageNotice(ctx, db.LockProviderOutageNoticeParams{
+			WorkspaceID: pgtype.UUID{Valid: true}, Provider: "runtime-queue-watchdog",
+		}); err != nil {
+			return err
+		}
+		var err error
+		rows, err = q.ListRuntimeStalls(ctx, db.ListRuntimeStallsParams{
+			AsOf: pgtype.Timestamptz{Time: now, Valid: true}, Scope: scope,
+		})
+		if err != nil {
+			return err
+		}
+		stalled := make([]pgtype.UUID, 0)
+		for _, row := range rows {
+			if row.Cause == "queue" {
+				stalled = append(stalled, row.AgentID)
+			}
+		}
+		changes, err := q.SyncRuntimeQueueIncidents(ctx, db.SyncRuntimeQueueIncidentsParams{
+			Scope: scope, StalledAgentIds: stalled,
+		})
+		if err != nil || len(changes) == 0 {
+			return err
+		}
+		recipients, err := listStuckWorkOwners(ctx, q, scope)
+		if err != nil {
+			return err
+		}
+		byWorkspace := make(map[pgtype.UUID][]pgtype.UUID)
+		for _, recipient := range recipients {
+			byWorkspace[recipient.WorkspaceID] = append(byWorkspace[recipient.WorkspaceID], recipient.UserID)
+		}
+		for _, change := range changes {
+			for _, recipient := range byWorkspace[change.WorkspaceID] {
+				if err := deliverQueueStall(ctx, q, &pending, change, recipient); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		pending.Flush(s.Bus)
+	}
+	return rows, err
+}
+
+func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, recipient pgtype.UUID) error {
+	title := change.AgentName + "'s queue stall cleared"
+	body := "The watchdog no longer sees waiting work with free capacity and no recent start."
+	severity, phase := "info", "recovered"
+	if change.Opened {
+		title = change.AgentName + "'s queue is stalled"
+		body = "Work has waited at least 10 minutes without a start while capacity is available."
+		severity, phase = "attention", "stalled"
+	}
+	details, _ := json.Marshal(map[string]string{"runtime_stall": "queue/" + phase, "agent_id": util.UUIDToString(change.AgentID)})
+	_, _, err := inbox.Deliver(ctx, q, pending, inbox.Notification{Params: db.CreateInboxItemParams{
+		ID: dbid.NewV7(), WorkspaceID: change.WorkspaceID, RecipientType: string(publicapiv1.ActorMember), RecipientID: recipient,
+		Type: inbox.TypeRuntimeQueueNotice, Severity: severity, Title: title, Details: details,
+		Body: pgtype.Text{String: body, Valid: true}, ActorType: pgtype.Text{String: "system", Valid: true},
+	}})
+	return err
+}
+
 func checksIssueWait(cause string) bool {
 	return cause == "review" || cause == "issue_cancelled"
 }
@@ -65,13 +143,6 @@ func (s *IssueWakeupService) strandedIssues(ctx context.Context, ws pgtype.UUID,
 func (s *TaskService) sendStall(ctx context.Context, row db.ListRuntimeStallsRow) error {
 	var title, body string
 	switch row.Cause {
-	case "queue":
-		title = row.AgentName + " has waiting work"
-		work := "Task " + util.UUIDToString(row.TaskID)
-		if row.IssueID.Valid {
-			work = row.IssueKey + " (task " + util.UUIDToString(row.TaskID) + ")"
-		}
-		body = work + " has waited at least 10 minutes without a start. Check runtime availability and capacity before retrying."
 	case "cancel":
 		title = row.AgentName + " has repeated cancellations"
 		body = "At least three runs were cancelled in 30 minutes with no completion since the first cancellation. Check the agent's run history and stop the source of cancellations before retrying."

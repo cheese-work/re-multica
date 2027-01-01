@@ -426,7 +426,10 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			reviewIssue := dbfx.Issue(t, "Slow review", testutil.Cols{"project_id": project, "status": review})
 			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", reviewIssue)
 			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", reviewIssue, pr.ID)
-			first := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": reviewIssue, "runtime_id": reviewRuntime, "created_at": time.Now().Add(-time.Minute)})
+			first := dbfx.Task(t, reviewer, testutil.Cols{
+				"issue_id": reviewIssue, "runtime_id": reviewRuntime, "created_at": time.Now().Add(-12 * time.Minute),
+				"context": `{"review_ci_delayed":true,"review_ci_unavailable":true}`,
+			})
 			nextIssue := dbfx.Issue(t, "Unrelated queued work", nil)
 			next := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": nextIssue, "runtime_id": reviewRuntime})
 			dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$2 WHERE id=$1", reviewRuntime, batchClaimTestDaemonID)
@@ -461,6 +464,11 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			dbfx.QueryRow(t, "SELECT status, COALESCE(not_before > now(),false) FROM agent_task_queue WHERE id=$1", first).Scan(&status, &delayed)
 			if status != "queued" || !delayed {
 				t.Errorf("slow review status=%s delayed=%t, want queued with a future not_before", status, delayed)
+			}
+			var unavailable bool
+			dbfx.QueryRow(t, `SELECT context->'review_ci_unavailable' = 'true'::jsonb FROM agent_task_queue WHERE id=$1`, first).Scan(&unavailable)
+			if !unavailable {
+				t.Error("pending CI lookup cleared the previous unavailable result")
 			}
 			var agentStatus string
 			dbfx.QueryRow(t, "SELECT status FROM agent WHERE id=$1", reviewer).Scan(&agentStatus)
