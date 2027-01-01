@@ -58,6 +58,7 @@ func TestCapacityClaimGates(t *testing.T) {
 		"!acquired":            2, // slot count
 		"reserved := len(d.drainPeerTasks()); reserved > 0": 1, // draining
 		"!d.tryEnterClaim()": 1, // update barrier
+		"len(slots) == 0":    1, // disk reservation (protocol.LowDisk)
 	}
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)

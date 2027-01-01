@@ -1035,6 +1035,10 @@
     "details_source": "Origine"
   },
   "task_failure": {
+    "memory_limit_gb": "Mémoire insuffisante (limite {{limit, number}} GB)",
+    "memory_limit_mb": "Mémoire insuffisante (limite {{limit, number}} MB)",
+    "memory_retried": "Une relance avec une utilisation réduite de la mémoire a été programmée.",
+    "memory_retry_stopped": "La relance automatique est terminée.",
     "cancelled_by_system": "Annulée par le système",
     "cancelled_by_actor": "Annulée par {{name}}",
     "reasons": {
@@ -1065,6 +1069,7 @@
       "agent_error_provider_network": "Erreur réseau lors de la connexion au fournisseur",
       "agent_error_provider_content_filter": "Bloqué par le filtre de contenu du fournisseur",
       "agent_error_process_failure": "Le processus de l'agent a planté",
+      "resource_exhausted_memory": "Mémoire insuffisante",
       "agent_error_empty_or_unparseable_output": "L'agent n'a renvoyé aucun résultat exploitable",
       "agent_error_agent_timeout": "Délai de l'agent dépassé",
       "agent_error_context_overflow": "Fenêtre de contexte dépassée",

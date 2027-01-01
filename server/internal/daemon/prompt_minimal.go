@@ -50,24 +50,25 @@ func buildMinimalIssuePrompt(task Task, opts promptOpts) string {
 		issue = task.IssueID
 	}
 	if task.TriggerCommentID != "" {
+		writeCommentHandoffNote(&b, task.HandoffNote)
 		verb := "commented on"
 		if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable && task.TriggerCommentEditedAt != "" {
 			verb = "edited a comment on"
 		}
 		fmt.Fprintf(&b, "%s %s Multica issue %s:\n\n", minimalPromptAuthor(task.TriggerAuthorType, task.TriggerAuthorName), verb, issue)
-		writeMinimalPromptQuote(&b, task.TriggerCommentContent)
+		writePromptQuote(&b, task.TriggerCommentContent)
 		if len(task.CoalescedComments) > 0 {
 			b.WriteString("Earlier comments this run also covers, oldest first:\n\n")
 			for _, cc := range task.CoalescedComments {
 				fmt.Fprintf(&b, "%s:\n\n", minimalPromptAuthor(cc.AuthorType, cc.AuthorName))
-				writeMinimalPromptQuote(&b, cc.Content)
+				writePromptQuote(&b, cc.Content)
 			}
 		}
 	} else {
 		fmt.Fprintf(&b, "You are assigned Multica issue %s.\n\n", issue)
 		if note := strings.TrimSpace(task.HandoffNote); note != "" {
 			b.WriteString("Handoff note from the assigner:\n\n")
-			writeMinimalPromptQuote(&b, note)
+			writePromptQuote(&b, note)
 		}
 	}
 	if task.TriggerCommentID == "" && len(task.FirstTurnIssue) > 0 {
@@ -107,12 +108,20 @@ func minimalPromptAuthor(authorType, name string) string {
 	}
 }
 
-// writeMinimalPromptQuote writes text as a Markdown block quote, every line
+// writePromptQuote writes text as a Markdown block quote, every line
 // prefixed, so a multi-line comment cannot be read as part of the prompt.
-func writeMinimalPromptQuote(b *strings.Builder, text string) {
+func writePromptQuote(b *strings.Builder, text string) {
 	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
 		b.WriteString(strings.TrimRight("> "+strings.TrimRight(line, "\r"), " "))
 		b.WriteString("\n")
 	}
 	b.WriteString("\n")
+}
+
+// writeCommentHandoffNote keeps run guidance separate from the triggering comment.
+func writeCommentHandoffNote(b *strings.Builder, note string) {
+	if strings.TrimSpace(note) != "" {
+		b.WriteString("Run handoff note:\n\n")
+		writePromptQuote(b, note)
+	}
 }

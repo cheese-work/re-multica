@@ -371,15 +371,27 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 }
 
 func (h *Handler) returnReviewCIToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) bool {
+	return h.returnReviewToAuthor(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), review) == nil
+}
+
+// errNoReviewAuthor means no agent can take the hand-back, so a retry is useless.
+var errNoReviewAuthor = errors.New("review has no agent author")
+
+func (h *Handler) returnReviewToAuthor(ctx context.Context, issue db.Issue, note string, review db.AgentTaskQueue) error {
 	if issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid || issue.AssigneeID == review.AgentID {
 		if err := h.DB.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue
 			WHERE issue_id=$1 AND workflow_step='in_progress' AND started_at IS NOT NULL AND agent_id<>$2
-			ORDER BY started_at DESC LIMIT 1`, issue.ID, review.AgentID).Scan(&issue.AssigneeID); err != nil {
-			return false
+			ORDER BY started_at DESC LIMIT 1`, issue.ID, review.AgentID).Scan(&issue.AssigneeID); errors.Is(err, pgx.ErrNoRows) {
+			return errNoReviewAuthor
+		} else if err != nil {
+			return err
 		}
 	}
-	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, reviewCITimeoutNote(pr.PrNumber, pr.HeadSha), service.RunActor{UserID: review.OriginatorUserID})
-	return err == nil
+	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID})
+	if errors.Is(err, service.ErrAgentArchived) {
+		return errNoReviewAuthor
+	}
+	return err
 }
 
 func reviewCITimeoutNote(number int32, head string) string {

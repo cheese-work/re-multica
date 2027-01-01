@@ -43,6 +43,7 @@ export interface AgentQuestionItem {
  * card; `text` is the agent's own text shown above it.
  */
 export interface AgentQuestion {
+  concept_decision_url?: string;
   details?: Record<string, string>;
   holds_step?: string;
   text?: string;
@@ -63,6 +64,7 @@ export interface AgentQuestionAnnotation {
 
 /** Set on a member's answer to an agent question. */
 export interface AgentQuestionAnswer {
+  decision_scope?: "appearance";
   question_comment_id: string;
   answers: AgentQuestionAnswerItem[];
   /** The thread's quotes that were submitted with the card (MUL-12053). */

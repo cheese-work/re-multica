@@ -840,6 +840,7 @@ describe("handleInboxNew", () => {
     expect(showNotification).toHaveBeenCalledWith({
       slug: "",
       itemId: "item-1",
+      inboxType: "mentioned",
       issueKey: "issue-1",
       title: "Mentioned you",
       body: "in a comment",

@@ -1758,7 +1758,9 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 		}
 	}
 	fmt.Fprintf(&b, "\nYour instruction for this moment:\n%s\n\n", w.Instruction)
-	b.WriteString("Verify the current state yourself before you reply: the trigger reports a fact, not that the work is done or went well. Open your reply with one short line that reminds the user what they asked for, then give the outcome. Ask before anything irreversible on the user's behalf (sending email, posting, merging, deleting): put the draft in your reply and wait for their go-ahead.\n")
+	b.WriteString("Verify the current state yourself before you reply: the trigger reports a fact, not that the work is done or went well. Open your reply with one short line that reminds the user what they asked for, then give the outcome.\n")
+	b.WriteString("Carry forward the user's explicit authorization and applicable standing workspace approvals. Proceed within their scope without asking again. A standing workspace approval can authorize merging a PR once you verify that all current merge gates pass.\n")
+	b.WriteString("If authorization is missing for an irreversible or external action, ask before acting and obtain any required owner approval. Share a draft when applicable and wait for confirmation.\n")
 	if hasSession && session.IsProjectMain {
 		fallbackLang := "their UI language (or English if unset)"
 		memberID := w.RequesterID

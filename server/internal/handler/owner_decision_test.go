@@ -7,12 +7,38 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
+func TestOwnerDecisionGate(t *testing.T) {
+	for _, tc := range []struct {
+		gate string
+		kind transitiongate.DecisionKind
+		want bool
+	}{
+		{"product", "", true},
+		{"unclear_request", "", true},
+		{"product", transitiongate.DecisionRisk, true},
+		{"unclear_request", transitiongate.DecisionRisk, true},
+		{"product", transitiongate.DecisionGate1Design, false},
+		{"unclear_request", "gate2_preview", false},
+		{"", transitiongate.DecisionRisk, false},
+	} {
+		t.Run(tc.gate+"/"+string(tc.kind), func(t *testing.T) {
+			if got := ownerDecisionGate(agentquestion.Payload{Gate: tc.gate, DecisionKind: tc.kind}); got != tc.want {
+				t.Fatalf("ownerDecisionGate = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOwnerDecisionCandidateLog(t *testing.T) {
+	defineCheeseDecision(t)
+	gateOn(t)
 	f := newSupplementFixture(t, "claude", "running", false)
 	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
 	dbfx.Cleanup(t, `DELETE FROM owner_decision WHERE issue_id = $1`, f.issueID)
@@ -29,7 +55,9 @@ func TestOwnerDecisionCandidateLog(t *testing.T) {
 
 	askOn := func(f supplementFixture) CommentResponse {
 		body := exportQuestionBody(f.triggerID)
-		body["question"].(map[string]any)["gate"] = "unclear_request"
+		card := body["question"].(map[string]any)
+		card["gate"] = "unclear_request"
+		card["decision_kind"] = transitiongate.DecisionRisk
 		return postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
 	}
 	ask := func() CommentResponse { return askOn(f) }
@@ -52,6 +80,9 @@ func TestOwnerDecisionCandidateLog(t *testing.T) {
 	}
 
 	firstCard := ask()
+	if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+		t.Fatalf("issue status = %q, want cheese_decision", got)
+	}
 	first := answer(firstCard, true, http.StatusCreated)
 	answer(firstCard, true, http.StatusConflict)
 	var logs bytes.Buffer
@@ -117,10 +148,8 @@ func TestOwnerDecisionCandidateLog(t *testing.T) {
 	dbfx.Cleanup(t, `DELETE FROM project WHERE id = $1`, otherProject)
 	other := newSupplementFixture(t, "codex", "running", false)
 	dbfx.Exec(t, `UPDATE issue SET project_id = $2 WHERE id = $1`, other.issueID, otherProject)
-	body := exportQuestionBody(other.triggerID)
-	body["question"].(map[string]any)["gate"] = "unclear_request"
 	logs.Reset()
-	postAgentComment(t, other.issueID, other.agentID, other.taskID, body)
+	askOn(other)
 	if !strings.Contains(logs.String(), "candidate_answer_ids=[]") {
 		t.Fatalf("other project must have no candidates: %s", logs.String())
 	}

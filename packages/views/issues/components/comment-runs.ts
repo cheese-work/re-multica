@@ -13,6 +13,7 @@ export interface CommentRun {
   anchorCommentId?: string;
   /** The comment already contains this run's reply; only append its activity. */
   hasReply: boolean;
+  memoryRetried?: boolean;
   /** Messages delivered to this run while it worked, in timeline order. */
   steers?: readonly DeliveredSteer[];
 }
@@ -123,6 +124,7 @@ export function buildCommentRunView(
     topLevelOutputs.set(entry.source_task_id, outputs);
   }
   const byTask = new Map(inlineTasks.map((task) => [task.id, task]));
+  const retried = new Set(inlineTasks.map((task) => task.attribution?.retry_of_task_id));
   const priorAnchors = new Map([...previous.values()].flatMap((runs) => runs.map((run) => [run.task.id, run.anchorCommentId] as const)));
   const placements: CommentRun[] = [];
   const parents = new Map<string, string | undefined>();
@@ -198,7 +200,8 @@ export function buildCommentRunView(
       parents.set(reply.id, anchorId);
     }
     placements.push({ task, commentId: reply?.id ?? anchorId,
-      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id) });
+      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id),
+      memoryRetried: task.failure_reason === "resource_exhausted.memory" && retried.has(task.id) ? true : undefined });
   }
   // Use the same projected tree for run grouping, replies, resolution, and navigation.
   const cyclic = new Set<string>();
@@ -263,7 +266,7 @@ export function buildCommentRunView(
     const prior = previous.get(root);
     if (prior?.length === rows.length && rows.every((row, i) =>
       row.task === prior[i]!.task && row.commentId === prior[i]!.commentId && row.anchorCommentId === prior[i]!.anchorCommentId && row.hasReply === prior[i]!.hasReply
-      && sameSteers(row.steers, prior[i]!.steers))) {
+      && row.memoryRetried === prior[i]!.memoryRetried && sameSteers(row.steers, prior[i]!.steers))) {
       grouped.set(root, prior);
     }
   }

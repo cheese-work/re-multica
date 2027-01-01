@@ -221,7 +221,9 @@ Une erreur Antigravity `NOT_FOUND (code 404)` n’est traitée comme une coupure
 
 Une erreur Codex `workspace routing discovery timed out` n’est traitée comme une coupure réseau de l’outil que si aucun appel d’outil n’a démarré pendant le tour. Si un appel a démarré, l’exécution n’est pas relancée automatiquement ; consultez le journal d’exécution avant de relancer manuellement.
 
-La relance automatique ne couvre que les défaillances transitoires ci-dessous, et ne s'applique qu'aux exécutions rattachées à une tâche ou à une discussion (hors mode **Exécution seule** des automatisations) :
+Si la première exécution d’une tâche atteint sa limite de mémoire, elle peut être relancée une fois si le travail n’a pas déjà été transmis. La relance demande à l’agent d’exécuter les étapes gourmandes en mémoire une par une. Un second arrêt pour manque de mémoire met fin aux relances automatiques et signale l’échec sur la tâche.
+
+Les défaillances transitoires suivantes peuvent déclencher une relance automatique pour les exécutions rattachées à une tâche ou une discussion (hors mode **Exécution seule** des automatisations) :
 
 | Motif d'échec relancé automatiquement | Nombre maximal de tentatives |
 | --- | --- |

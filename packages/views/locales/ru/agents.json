@@ -1097,6 +1097,10 @@
     "details_source": "Источник"
   },
   "task_failure": {
+    "memory_limit_gb": "Недостаточно памяти (лимит {{limit, number}} GB)",
+    "memory_limit_mb": "Недостаточно памяти (лимит {{limit, number}} MB)",
+    "memory_retried": "Запланирована одна попытка с меньшим расходом памяти.",
+    "memory_retry_stopped": "Автоматический повтор остановлен.",
     "cancelled_by_system": "Отменено системой",
     "cancelled_by_actor": "Отменено пользователем {{name}}",
     "reasons": {
@@ -1127,6 +1131,7 @@
       "agent_error_provider_network": "Сетевая ошибка при обращении к провайдеру",
       "agent_error_provider_content_filter": "Заблокировано фильтром контента провайдера",
       "agent_error_process_failure": "Процесс агента аварийно завершился",
+      "resource_exhausted_memory": "Недостаточно памяти",
       "agent_error_empty_or_unparseable_output": "Агент не вернул пригодный к использованию результат",
       "agent_error_agent_timeout": "Истекло время ожидания агента",
       "agent_error_context_overflow": "Превышено окно контекста",

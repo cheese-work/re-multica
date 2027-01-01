@@ -944,6 +944,8 @@
       "not_answered": "Без ответа",
       "answered_by": "Ответил(а) {{name}}",
       "answered_question_of": "Ответ на вопрос {{name}}",
+      "appearance_review": "Проверка внешнего вида",
+      "owner_concept_decision": "Решение владельца по концепции",
       "list_separator": ", ",
       "dock_single": "У {{name}} есть вопрос без ответа",
       "dock_count_one": "{{count}} вопрос без ответа",
