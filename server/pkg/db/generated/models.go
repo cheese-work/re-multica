@@ -139,6 +139,11 @@ type AgentMcpServer struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgentQueueStall struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+}
+
 type AgentReviewPass struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	PullRequestID      pgtype.UUID        `json:"pull_request_id"`
@@ -2198,6 +2203,20 @@ type NotificationPreference struct {
 	UserID      pgtype.UUID        `json:"user_id"`
 	Preferences []byte             `json:"preferences"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type OwnerDecision struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	AnswerID         pgtype.UUID        `json:"answer_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	OwnerID          pgtype.UUID        `json:"owner_id"`
+	Gate             string             `json:"gate"`
+	Scope            []byte             `json:"scope"`
+	QuestionIdentity string             `json:"question_identity"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
 }
 
 type PersonalAccessToken struct {
