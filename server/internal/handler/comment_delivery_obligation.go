@@ -130,13 +130,18 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	if err != nil {
 		return err
 	}
-	if coverage.Settled.Valid && coverage.Settled.Bool {
-		return settle()
-	}
-	if coverage.Planned {
+	settled := coverage.Settled.Valid && coverage.Settled.Bool
+	covered := settled || coverage.Planned
+	finishCovered := func() error {
+		if settled {
+			return settle()
+		}
 		// The release backs off the next check; the task's terminal event
 		// wakes this input when the task ends (registerCommentDeliveryWakeups).
 		return nil
+	}
+	if covered && !h.cfg.DispatchFollowupEnabled {
+		return finishCovered()
 	}
 	// Coverage and routing reads can wait while the author withdraws or edits
 	// the input. Revalidate the accepted version before resolving its recipient.
@@ -180,9 +185,18 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	}
 	for _, trigger := range triggers {
 		if trigger.Agent.ID == obligation.AgentID {
+			if covered {
+				if err := h.ensureCoveredCommentFollowup(ctx, obligation, trigger); err != nil {
+					return err
+				}
+				return finishCovered()
+			}
 			h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 			return nil
 		}
+	}
+	if covered {
+		return finishCovered()
 	}
 	fallback := reader.replayAcceptedAgentFallback(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts, uuidToString(obligation.AgentID))
 	if reads.err != nil {
@@ -310,6 +324,19 @@ func (h *Handler) commentDeliveryActorAllowed(ctx context.Context, obligation db
 		}
 	}
 	return h.canInvokeAgent(ctx, target, obligation.ActorType, uuidToString(obligation.ActorID), uuidToString(obligation.OriginatorUserID), uuidToString(obligation.WorkspaceID)), nil
+}
+
+// Covered input still owes its follow-up. Keep the delivery record available
+// for replay if the wakeup write fails.
+func (h *Handler) ensureCoveredCommentFollowup(ctx context.Context, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {
+	if !h.cfg.DispatchFollowupEnabled || trigger.Source != commentTriggerSourceMentionAgent {
+		return nil
+	}
+	allowed, err := h.commentDeliveryActorAllowed(ctx, obligation, trigger.Agent)
+	if err != nil || !allowed {
+		return err
+	}
+	return h.armCommentDispatchFollowup(ctx, obligation, trigger)
 }
 
 func (h *Handler) armCommentDispatchFollowup(ctx context.Context, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {

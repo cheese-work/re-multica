@@ -391,29 +391,39 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 // Enable reads the configuration under Save's locks; clients never round-trip
 // instructions or filters. The revision fences stale toggles and duplicate rearm.
 func (s *IssueWakeupService) Enable(ctx context.Context, issueID, member, source, id pgtype.UUID, in WakeupEnableInput) (db.IssueWakeup, error) {
-	return s.save(ctx, issueID, member, source, id, WakeupInput{}, &in, pgtype.UUID{})
+	return s.save(ctx, issueID, member, source, id, WakeupInput{}, &in, nil)
 }
 
 // Save replaces a subscription explicitly; revisions fence obsolete queued work.
 func (s *IssueWakeupService) Save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput) (db.IssueWakeup, error) {
-	return s.save(ctx, issueID, member, source, existingID, in, nil, pgtype.UUID{})
+	return s.save(ctx, issueID, member, source, existingID, in, nil, nil)
 }
 
 // ArmCommentDispatchFollowup persists one native deadline for this delivery
 // revision. The caller holds the comment delivery claim during this write.
 func (s *IssueWakeupService) ArmCommentDispatchFollowup(ctx context.Context, delivery db.CommentDeliveryObligation, member pgtype.UUID) error {
-	key := fmt.Sprintf("comment-dispatch:%s:%s:%d", util.UUIDToString(delivery.CommentID), util.UUIDToString(delivery.AgentID), delivery.CommentRevision)
-	id := pgtype.UUID{Bytes: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)), Valid: true}
 	in := WakeupInput{
 		AgentID: util.UUIDToString(delivery.AgentID), ParentCommentID: util.UUIDToString(delivery.CommentID),
 		Kind: "at", Mode: "once", AfterSeconds: 86400,
 		Instruction: "Check the linked delegation comment and record the evidence that its requested outcome is verified. For live work, verify the revision actually serving before marking delivery complete.",
 	}
-	_, err := s.save(ctx, delivery.IssueID, member, delivery.AuthoringTaskID, pgtype.UUID{}, in, nil, id)
+	_, err := s.save(ctx, delivery.IssueID, member, delivery.AuthoringTaskID, pgtype.UUID{}, in, nil, &delivery)
 	return err
 }
 
-func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput, enable *WakeupEnableInput, dispatchID pgtype.UUID) (db.IssueWakeup, error) {
+// RetireCommentDispatchFollowups runs under the issue lock in the comment
+// mutation transaction. Dispatch follow-ups use deterministic v5 IDs; native
+// user and system wakeups use v7 IDs. Include consumed one-shots so a queued
+// follow-up from just before the mutation fails the native claim fence.
+func RetireCommentDispatchFollowups(ctx context.Context, tx pgx.Tx, comment db.Comment) error {
+	_, err := tx.Exec(ctx, `UPDATE issue_wakeup SET enabled=false, disabled_at=now(), updated_at=now(), revision=revision+1
+		WHERE workspace_id=$1 AND issue_id=$2 AND parent_comment_id=$3
+		  AND disabled_at IS NULL AND substring(id::text, 15, 1)='5'`,
+		comment.WorkspaceID, comment.IssueID, comment.ID)
+	return err
+}
+
+func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput, enable *WakeupEnableInput, dispatch *db.CommentDeliveryObligation) (db.IssueWakeup, error) {
 	var out db.IssueWakeup
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
@@ -433,7 +443,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if err != nil {
 		return out, err
 	}
-	if dispatchID.Valid && (!active || issue.Status == issuestatus.Backlog) {
+	if dispatch != nil && (!active || issue.Status == issuestatus.Backlog) {
 		return out, nil
 	}
 	if !active {
@@ -444,7 +454,25 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		return out, err
 	}
 
-	if dispatchID.Valid {
+	var dispatchID pgtype.UUID
+	if dispatch != nil {
+		// Comment mutations take the same issue lock and withdraw old claims.
+		// Recheck the claim under that lock so an in-flight retry cannot arm
+		// an obsolete wakeup after an edit or delete commits.
+		current, err := q.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
+			WorkspaceID: dispatch.WorkspaceID, CommentID: dispatch.CommentID, AgentID: dispatch.AgentID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if current.CommentRevision != dispatch.CommentRevision || !current.LeaseUntil.Time.Equal(dispatch.LeaseUntil.Time) {
+			return out, nil
+		}
+		key := fmt.Sprintf("comment-dispatch:%s:%s:%d", util.UUIDToString(dispatch.CommentID), util.UUIDToString(dispatch.AgentID), dispatch.CommentRevision)
+		dispatchID = pgtype.UUID{Bytes: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)), Valid: true}
 		old, e := q.LockIssueWakeup(ctx, dispatchID)
 		switch {
 		case errors.Is(e, pgx.ErrNoRows):
