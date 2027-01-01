@@ -147,12 +147,16 @@ beforeEach(() => {
 });
 
 describe("ViewsSection", () => {
-  it("keeps All views in its upstream slot ahead of Pull requests", () => {
+  it("keeps Pull requests between Subscribed and All views", () => {
+    actions.sidebar.items = [{ id: "builtin:subscribed", kind: "builtin", key: "subscribed" }];
     renderSection();
 
-    const allViews = screen.getByRole("link", { name: "All views" });
+    const subscribed = screen.getByRole("link", { name: "Subscribed" });
     const pullRequests = screen.getByRole("link", { name: "Pull requests" });
-    expect(allViews.compareDocumentPosition(pullRequests) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const allViews = screen.getByRole("link", { name: "All views" });
+    const follows = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(subscribed.compareDocumentPosition(pullRequests) & follows).toBe(follows);
+    expect(pullRequests.compareDocumentPosition(allViews) & follows).toBe(follows);
     expect(pullRequests).toHaveAttribute("href", "/acme/pull-requests");
   });
 

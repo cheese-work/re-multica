@@ -206,14 +206,6 @@ export function ViewsSection({
         </SortableContext>
       </DndContext>
       <PanelList className="mt-px">
-        <PanelLink
-          href={p.views()}
-          icon={<span className="size-4" aria-hidden />}
-          label={t(($) => $.panels.work.all_views)}
-          active={pathname === p.views()}
-          trailing={showCount && <PanelCount value={allViews.length + BUILTIN_VIEW_KEYS.length} />}
-          className="text-caption"
-        />
         {!openInNewTab && (
           <PanelLink
             href={p.pullRequests()}
@@ -222,6 +214,14 @@ export function ViewsSection({
             active={pathname === p.pullRequests()}
           />
         )}
+        <PanelLink
+          href={p.views()}
+          icon={<span className="size-4" aria-hidden />}
+          label={t(($) => $.panels.work.all_views)}
+          active={pathname === p.views()}
+          trailing={showCount && <PanelCount value={allViews.length + BUILTIN_VIEW_KEYS.length} />}
+          className="text-caption"
+        />
       </PanelList>
       <DeleteViewDialog
         view={deleteTarget}
