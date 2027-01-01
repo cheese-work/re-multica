@@ -23,7 +23,13 @@ const screens = {
 
 export function missingVisualEvidence(files, body, repository) {
   const visibleBody = body.replace(/<!--[\s\S]*?-->/g, "");
-  const screenshot = /!\[[^\]\n]*\]\(https:\/\/(?:github\.com\/user-attachments\/assets\/|user-images\.githubusercontent\.com\/)[\w./%-]+\)/i;
+  const images = Array.from(visibleBody.matchAll(/!\[[^\]\n]*\]\((https:\/\/[^\s)]+)\)/g), ([, url]) => url);
+  const rawPrefix = `https://raw.githubusercontent.com/${repository}/`;
+  const screenshot = images.some((url) =>
+    /^https:\/\/(?:github\.com\/user-attachments\/assets\/|user-images\.githubusercontent\.com\/)[\w./%-]+$/i.test(url)
+    || (url.startsWith(rawPrefix)
+      && /^[a-f0-9]{40}\/(?:[\w.-]+\/)*[\w.-]+\.(?:png|jpe?g|webp|gif)$/i.test(url.slice(rawPrefix.length))),
+  );
   const prefix = `https://github.com/${repository}/blob/`;
   const designs = Array.from(visibleBody.matchAll(/\[[^\]\n]+\]\((https:\/\/[^\s)]+)\)/g), ([, url]) => {
     if (!url.startsWith(prefix)) return "";
@@ -36,7 +42,7 @@ export function missingVisualEvidence(files, body, repository) {
       path.startsWith(`design/${name}/approved/`) && !path.endsWith("/README.md")
       && !path.split("/").includes("..") && existsSync(path),
     );
-    if (approved && screenshot.test(visibleBody)) return [];
+    if (approved && screenshot) return [];
     return [`Attach a running-app screenshot and link to the approved screen in design/${name}/approved/.`];
   });
 }
