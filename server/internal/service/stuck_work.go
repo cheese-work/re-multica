@@ -40,7 +40,7 @@ func (s *IssueWakeupService) noticeStuckWork(ctx context.Context, workspaceID pg
 		// Owners are ordered by workspace. Preview each issue once per sweep.
 		if owner.WorkspaceID != lastWorkspace {
 			lastWorkspace = owner.WorkspaceID
-			s.logOverdueIssueWaitCandidates(ctx, lastWorkspace, day)
+			s.logOverdueIssueWaitCandidates(ctx, lastWorkspace, day, plan)
 			s.logMergedIssueWaitCandidates(ctx, lastWorkspace, plan)
 			s.logWaitingBoardCandidates(ctx, lastWorkspace, plan)
 			s.logAgentIdleIntakeCandidates(ctx, lastWorkspace, plan)
@@ -52,11 +52,14 @@ func (s *IssueWakeupService) noticeStuckWork(ctx context.Context, workspaceID pg
 	return errors.Join(errs...)
 }
 
-// logOverdueIssueWaitCandidates previews due-date follow-ups without dispatching them.
-func (s *IssueWakeupService) logOverdueIssueWaitCandidates(ctx context.Context, workspaceID pgtype.UUID, day time.Time) {
+const overdueReviewInterval = 24 * time.Hour
+
+// logOverdueIssueWaitCandidates previews due-date follow-ups and escalations.
+func (s *IssueWakeupService) logOverdueIssueWaitCandidates(ctx context.Context, workspaceID pgtype.UUID, day, plan time.Time) {
 	rows, err := s.Tasks.Queries.ListOverdueIssueWaitCandidates(ctx, db.ListOverdueIssueWaitCandidatesParams{
-		WorkspaceID: workspaceID,
-		Today:       pgtype.Date{Time: day, Valid: true},
+		WorkspaceID:    workspaceID,
+		Today:          pgtype.Date{Time: day, Valid: true},
+		FollowupBefore: pgtype.Timestamptz{Time: plan.Add(-overdueReviewInterval), Valid: true},
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "overdue issue wait audit failed", "workspace_id", workspaceID, "error", err)
@@ -64,6 +67,14 @@ func (s *IssueWakeupService) logOverdueIssueWaitCandidates(ctx context.Context, 
 	}
 	for _, row := range rows {
 		dueDate := row.DueDate.Time.Format(time.DateOnly)
+		if row.SecondMiss {
+			if s.claimIssueWaitPreview(ctx, workspaceID, row.ID, "overdue_escalation", dueDate) {
+				slog.InfoContext(ctx, "overdue issue wait would notify Inbox",
+					"workspace_id", workspaceID, "issue_id", row.ID, "agent_id", row.AssigneeID, "due_date", dueDate,
+					"cause", "deadline_still_overdue_after_followup", "next_review_at", plan.Add(overdueReviewInterval))
+			}
+			continue
+		}
 		if s.claimIssueWaitPreview(ctx, workspaceID, row.ID, "overdue", dueDate) {
 			slog.InfoContext(ctx, "overdue issue wait would wake assignee",
 				"workspace_id", workspaceID, "issue_id", row.ID, "agent_id", row.AssigneeID, "due_date", dueDate)

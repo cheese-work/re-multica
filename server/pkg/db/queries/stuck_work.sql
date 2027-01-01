@@ -149,16 +149,24 @@ WHERE NOT (has_event AND has_owner AND has_deadline)
 ORDER BY id;
 
 -- name: ListOverdueIssueWaitCandidates :many
--- Preview issue-date follow-ups that have no scheduled native wake.
-SELECT i.id, i.assignee_id, i.due_date
+-- Preview a first wake or an escalation after a completed native deadline follow-up.
+SELECT i.id, i.assignee_id, i.due_date, (timer.last_task_id IS NOT NULL) AS second_miss
 FROM issue i
 JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+LEFT JOIN issue_deadline deadline ON deadline.workspace_id = i.workspace_id AND deadline.issue_id = i.id
+LEFT JOIN issue_wakeup timer ON timer.id = deadline.wakeup_id
+    AND timer.workspace_id = i.workspace_id AND timer.issue_id = i.id
+LEFT JOIN agent_task_queue followup ON followup.id = timer.last_task_id
+    AND followup.workspace_id = i.workspace_id AND followup.issue_id = i.id
+    AND followup.agent_id = i.assignee_id
 WHERE i.workspace_id = @workspace_id
   AND i.assignee_type = 'agent' AND a.archived_at IS NULL
   AND i.status NOT IN ('backlog','todo','done','cancelled','cheese_decision')
   AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
   AND i.due_date < @today::date
+  AND (timer.last_task_id IS NULL
+       OR (followup.status = 'completed' AND followup.completed_at <= @followup_before::timestamptz))
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
       AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
   AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
