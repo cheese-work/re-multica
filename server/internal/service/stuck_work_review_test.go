@@ -1,6 +1,8 @@
 package service
 
 import (
+	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -70,24 +72,27 @@ func TestStuckWorkReviewRegressions(t *testing.T) {
 
 func TestIncompleteIssueWaitEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		name, kind, timeout                     string
-		answered, missingEvent, missingDeadline bool
+		name, kind, timeout                           string
+		card, answered, missingEvent, missingDeadline bool
 	}{
 		{name: "task terminal", kind: "task", timeout: "wake"},
 		{name: "silent expiry", kind: "condition", timeout: "end", missingDeadline: true},
-		{name: "step card", kind: "card"},
-		{name: "answered step card", kind: "card", answered: true, missingEvent: true},
+		{name: "step card", card: true},
+		{name: "complete wakeup with step card", kind: "condition", timeout: "wake", card: true},
+		{name: "answered step card", card: true, answered: true, missingEvent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFallbackFixture(t, false)
 			id := f.fx.Issue(t, tc.name, testutil.Cols{
 				"status": "in_progress", "assignee_type": "agent", "assignee_id": f.agentID,
 			})
-			if tc.kind == "card" {
+			if tc.card {
 				card := f.fx.Comment(t, id, "Decision", testutil.Cols{
 					"question": testutil.Raw(`'{"holds_step":"preview"}'::jsonb`),
 				})
-				f.exec("UPDATE issue SET due_date=CURRENT_DATE+1 WHERE id=$1", id)
+				if tc.kind == "" {
+					f.exec("UPDATE issue SET due_date=CURRENT_DATE+1 WHERE id=$1", id)
+				}
 				f.exec(`INSERT INTO inbox_item(workspace_id, issue_id, type, recipient_type, recipient_id,
 					severity, title, body, actor_type, actor_id, details)
 					VALUES ($1,$2,'agent_question','member',$3,'action_required','Decision','Decision',
@@ -96,7 +101,8 @@ func TestIncompleteIssueWaitEvidence(t *testing.T) {
 				if tc.answered {
 					f.exec("UPDATE comment SET question_answered_at=now() WHERE id=$1", card)
 				}
-			} else {
+			}
+			if tc.kind != "" {
 				var task, condition any
 				events := "{condition.met}"
 				if tc.kind == "task" {
@@ -128,5 +134,50 @@ func TestIncompleteIssueWaitEvidence(t *testing.T) {
 				t.Fatalf("unexpected missing fields: %+v", rows)
 			}
 		})
+	}
+}
+
+func TestStuckWorkPreviewsOverdueWakeOnce(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	ws := util.MustParseUUID(f.fx.WorkspaceID)
+	f.now = time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	newIssue := func(name, status, date string) string {
+		return f.fx.Issue(t, name, testutil.Cols{
+			"status": status, "due_date": date, "assignee_id": f.agentID, "assignee_type": "agent",
+		})
+	}
+	overdue := newIssue("Overdue", "in_progress", "2026-12-31")
+	newIssue("Due today", "in_progress", "2027-01-01")
+	newIssue("Closed", "done", "2026-12-31")
+	active := newIssue("Active", "in_progress", "2026-12-31")
+	f.fx.Task(t, f.agentID, testutil.Cols{"issue_id": active, "runtime_id": f.runtimes[0], "status": "running"})
+	human := newIssue("Decision", "in_progress", "2026-12-31")
+	f.fx.Comment(t, human, "Decision", testutil.Cols{"question": testutil.Raw(`'{"holds_step":"preview"}'::jsonb`)})
+	scheduled := newIssue("Has native wake", "in_progress", "2026-12-31")
+	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types,next_fire_at)
+		VALUES (gen_random_uuid(),$1,$2,$3,$4,'follow up','at','once','{}',$5)`,
+		ws, scheduled, f.agentID, f.fx.UserID, f.now.Add(time.Hour))
+	// Two non-waking subscriptions must still yield one issue-date candidate.
+	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types)
+		SELECT gen_random_uuid(),$1,$2,$3,$4,'observe','event','once','{issue.updated}' FROM generate_series(1,2)`,
+		ws, overdue, f.agentID, f.fx.UserID)
+	// The digest runs for every owner, but the operational log is per workspace.
+	owner := f.fx.User(t, "Second owner", "second-owner@example.test")
+	f.fx.Member(t, f.fx.WorkspaceID, owner, "owner")
+
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	svc := IssueWakeupService{Tasks: f.svc}
+	if err := svc.noticeStuckWork(t.Context(), ws, f.now); err != nil {
+		t.Fatal(err)
+	}
+	const message = "overdue issue wait would wake assignee"
+	if strings.Count(logs.String(), message) != 1 || !strings.Contains(logs.String(), "issue_id="+overdue) {
+		t.Fatalf("want one overdue issue preview for %s, got %s", overdue, logs.String())
+	}
+	if got := f.fx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", overdue); got != 0 {
+		t.Fatalf("log-only audit queued %d runs", got)
 	}
 }

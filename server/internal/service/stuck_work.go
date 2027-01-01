@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -34,12 +35,35 @@ func (s *IssueWakeupService) noticeStuckWork(ctx context.Context, workspaceID pg
 	}
 	day := plan.UTC().Truncate(24 * time.Hour)
 	var errs []error
+	var lastWorkspace pgtype.UUID
 	for _, owner := range owners {
+		// Owners are ordered by workspace. Preview each issue once per sweep.
+		if owner.WorkspaceID != lastWorkspace {
+			lastWorkspace = owner.WorkspaceID
+			s.logOverdueIssueWaitCandidates(ctx, lastWorkspace, day)
+		}
 		if err := s.noticeStuckWorkOwner(ctx, owner, day, plan); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// logOverdueIssueWaitCandidates previews due-date follow-ups without dispatching them.
+func (s *IssueWakeupService) logOverdueIssueWaitCandidates(ctx context.Context, workspaceID pgtype.UUID, day time.Time) {
+	rows, err := s.Tasks.Queries.ListOverdueIssueWaitCandidates(ctx, db.ListOverdueIssueWaitCandidatesParams{
+		WorkspaceID: workspaceID,
+		Today:       pgtype.Date{Time: day, Valid: true},
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "overdue issue wait audit failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	for _, row := range rows {
+		slog.InfoContext(ctx, "overdue issue wait would wake assignee",
+			"workspace_id", workspaceID, "issue_id", row.ID, "agent_id", row.AssigneeID,
+			"due_date", row.DueDate.Time.Format(time.DateOnly))
+	}
 }
 
 func (s *IssueWakeupService) noticeStuckWorkOwner(ctx context.Context, owner db.ListStuckWorkOwnersRow, day, plan time.Time) error {
