@@ -91,8 +91,16 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	// Capture the branch from the same live revisions the reviewer supplied.
+	// Without that evidence this record can only match the exact revisions.
+	var meta agentReviewPRMeta
+	var baseRef string
+	if err := h.PRRefresh.Client().GetFreshJSON(ctx, pr.InstallationID, agentReviewPRPath(pr), &meta); err == nil &&
+		meta.Head.SHA == req.HeadSHA && meta.Base.SHA == req.BaseSHA {
+		baseRef = meta.Base.Ref
+	}
 	pass, err := h.Queries.UpsertAgentReviewPass(ctx, db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID,
-		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA, BaseSha: req.BaseSHA, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason})
+		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA, BaseSha: req.BaseSHA, BaseRef: baseRef, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to record review PASS")
 		return
@@ -169,7 +177,7 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 	case len(bound) != 1 || bound[0].WorkspaceID != pr.WorkspaceID:
 		d.Description = "GitHub App bound to several workspaces or another workspace; no decision"
 	default:
-		state, err := h.readAgentReviewPR(ctx, client, pr)
+		state, err := h.readAgentReviewPRForPass(ctx, client, pr, pass)
 		if err != nil {
 			readFailed = true
 			slog.Warn("agent-review: read pull request failed", "pr_id", uuidToString(pr.ID), "err", err)
@@ -188,7 +196,7 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 			}
 			routed, model = readReviewRuntimeState(task).Clean, cleanReviewModel(ctx, q, task, pr.WorkspaceID)
 		}
-		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, Labels: append([]string{}, pass.Labels...), // nil means empty
+		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, BaseRef: pass.BaseRef, Labels: append([]string{}, pass.Labels...), // nil means empty
 			ReviewerLab: pass.ReviewerLab, ReviewerName: reviewer.Name + " (Multica)", SameLabCleanSession: pass.CleanSessionReason != "",
 			ReviewerModel: model, RoutedCleanSession: routed}), state.HeadSHA
 	}
@@ -197,7 +205,9 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 	}
 	desc := fmt.Sprintf("v%s %.132s", agentreview.Version, d.Description) // GitHub allows 140 characters
 	path := fmt.Sprintf("/repos/%s/%s/statuses/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), head)
-	key := head + " " + d.State + " " + desc
+	// Multiple PRs may share a head commit. Bind this status to its PR.
+	targetURL := fmt.Sprintf("https://github.com/%s/%s/pull/%d", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), pr.PrNumber)
+	key := head + " " + d.State + " " + desc + " " + targetURL
 	posted := false
 	lastKey := pass.LastStatusKey
 	if key != lastKey {
@@ -207,7 +217,7 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 			return d, false
 		}
 		lastKey = ""
-		err = client.PostCommitStatus(ctx, pr.InstallationID, path, d.State, agentreview.Context, desc)
+		err = client.PostCommitStatus(ctx, pr.InstallationID, path, d.State, agentreview.Context, desc, targetURL)
 		posted = err == nil
 		if errors.Is(err, ghsnapshot.ErrStatusesNotWritable) {
 			agentReviewNoWrite.Do(func() { slog.Warn("agent-review: GitHub App lacks statuses:write; posting no status") })
@@ -245,15 +255,29 @@ func (h *Handler) queueAgentReviewRetry(ctx context.Context, pr db.GithubPullReq
 
 // readAgentReviewPR reads head, base, labels (null stays unknown), every changed path and author labs;
 // state that moves while reading, or a list GitHub truncates, is an error.
+type agentReviewPRMeta struct {
+	Head, Base struct{ SHA, Ref string }
+	Labels     []struct{ Name string }
+	Commits    int `json:"commits"`
+	Changed    int `json:"changed_files"`
+}
+
+func agentReviewRepoPath(pr db.GithubPullRequest) string {
+	return fmt.Sprintf("/repos/%s/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName))
+}
+
+func agentReviewPRPath(pr db.GithubPullRequest) string {
+	return fmt.Sprintf("%s/pulls/%d", agentReviewRepoPath(pr), pr.PrNumber)
+}
+
 func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest) (agentreview.PR, error) {
-	repoPath := fmt.Sprintf("/repos/%s/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName))
-	path := fmt.Sprintf("%s/pulls/%d", repoPath, pr.PrNumber)
-	var meta, again struct {
-		Head, Base struct{ SHA string }
-		Labels     []struct{ Name string }
-		Commits    int `json:"commits"`
-		Changed    int `json:"changed_files"`
-	}
+	return h.readAgentReviewPRForPass(ctx, client, pr, db.AgentReviewPass{})
+}
+
+func (h *Handler) readAgentReviewPRForPass(ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest, pass db.AgentReviewPass) (agentreview.PR, error) {
+	var meta, again agentReviewPRMeta
+	path := agentReviewPRPath(pr)
+	repoPath := agentReviewRepoPath(pr)
 	var files []struct {
 		Filename string `json:"filename"`
 		Previous string `json:"previous_filename"`
@@ -280,8 +304,16 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 		}
 		return proofErr
 	}
+	var carried map[string]struct{}
+	if pass.BaseRef != "" && pass.BaseRef == meta.Base.Ref &&
+		(pass.HeadSha != meta.Head.SHA || pass.BaseSha != meta.Base.SHA) {
+		carried = agentReviewCarryPass(ctx, read, commits, pass.HeadSha, pass.BaseSha, meta.Head.SHA, meta.Base.SHA)
+	}
 	var botLogin string
 	for _, commit := range commits {
+		if _, clean := carried[commit.SHA]; clean {
+			continue
+		}
 		name := commit.Commit.Author.Name
 		if commit.Author.Type == "Bot" && commit.Author.Login == name && len(commit.Parents) == 2 {
 			if botLogin == "" {
@@ -306,7 +338,8 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	if err != nil {
 		return out, err
 	}
-	out.HeadSHA, out.BaseSHA = meta.Head.SHA, meta.Base.SHA
+	out.HeadSHA, out.BaseSHA, out.BaseRef = meta.Head.SHA, meta.Base.SHA, meta.Base.Ref
+	out.PreviousReviewProven = carried != nil
 	if meta.Labels != nil {
 		out.Labels = []string{}
 	}

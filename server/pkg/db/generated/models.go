@@ -173,6 +173,7 @@ type AgentReviewPass struct {
 	LastStatusKey      string             `json:"last_status_key"`
 	RetryAttempts      int32              `json:"retry_attempts"`
 	Generation         int64              `json:"generation"`
+	BaseRef            string             `json:"base_ref"`
 }
 
 type AgentRuntime struct {
