@@ -147,6 +147,15 @@ beforeEach(() => {
 });
 
 describe("ViewsSection", () => {
+  it("keeps All views in its upstream slot ahead of Pull requests", () => {
+    renderSection();
+
+    const allViews = screen.getByRole("link", { name: "All views" });
+    const pullRequests = screen.getByRole("link", { name: "Pull requests" });
+    expect(allViews.compareDocumentPosition(pullRequests) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pullRequests).toHaveAttribute("href", "/acme/pull-requests");
+  });
+
   it("collapses from the section label", async () => {
     renderSection();
     expect(screen.getByText("All views")).toBeInTheDocument();
