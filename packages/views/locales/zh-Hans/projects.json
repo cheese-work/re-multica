@@ -224,6 +224,7 @@
     }
   },
   "resources": {
+    "folder": "文件夹",
     "verify": "验证检出",
     "checking": "正在验证...",
     "unknown": "无法验证。请重试。",

@@ -36,6 +36,8 @@ test("replays rejected exports and the owner-selected control in Chromium", asyn
     'card grid: action "mở thư mục" is repeated on 5 cards',
   ]);
   const [requirements] = rc1409Manifest.frames;
+  const { cardGrid, ...undeclared } = requirements;
+  await assert.rejects(replay({ ...rc1409Manifest, frames: [undeclared] }), /Declare cardGrid/);
   assert.deepEqual(findings(requirements, { ...rc1409.actual, items: requirements.expectedItems }),
     rc1409.findings.slice(1));
 
@@ -67,12 +69,12 @@ test("a viewport-sized wrapper cannot hide empty space", async t => {
   const browser = await chromium.launch({ executablePath: process.env.DOOP_CHROMIUM });
   t.after(() => browser.close());
   await writeFile(join(directory, "wrapper.html"), `
-    <style>body { margin: 8px } .wrap { height: 100vh } h1 { margin: 0 }</style>
+    <style>body { margin: 8px } .wrap { height: 90vh } h1 { margin: 0 }</style>
     <div class="wrap"><h1>Docs</h1><ul><li>Example page</li></ul></div>
   `);
   const frame = {
     file: "wrapper.html", width: 800, height: 600, heading: "h1", startHeading: "Docs",
-    items: "li", expectedItems: 1, minVisible: 1, content: ".wrap, h1, li",
+    items: "li", expectedItems: 1, minVisible: 1, cardGrid: false, content: ".wrap, h1, li",
   };
   const [result] = await checkFrames(browser, { revision: "test", frames: [frame] }, directory);
   assert.deepEqual(result.findings, ["an empty band exceeds 40% of the viewport"]);

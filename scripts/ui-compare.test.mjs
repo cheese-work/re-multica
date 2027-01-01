@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { compareCaptures } from "./ui-compare.mjs";
+import { compareCaptures, publishUiReport } from "./ui-compare.mjs";
 
 const add = { role: "button", name: "Add", x: 220, y: 80, width: 50, height: 32 };
 const edit = { ...add, name: "Edit", x: 290 };
@@ -32,4 +36,28 @@ test("reports missing captures and allows fork-only screens", () => {
     { screen: "project-overview-1440-light", kind: "capture missing" },
   ]);
   assert.deepEqual(compareCaptures(frame([add]), { ...frame([add]), "pull-requests-1440-light": [] }), []);
+});
+
+test("approves only the reviewed layout shift and machine-count replacement", (t) => {
+  const out = mkdtempSync(join(tmpdir(), "upstream-ui-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const repo = fileURLToPath(new URL("../", import.meta.url));
+  const views = { ...add, role: "link", name: "All views" };
+  const machines = { ...add, name: "Machines 1" };
+  const replacement = { ...machines, name: "Machines 1 · 1 daemons" };
+  const report = (view, machine) => ({
+    status: "ok",
+    captures: {
+      "list-1440-light": view ? [view] : [],
+      "runtimes-1440-light": machine ? [machine] : [],
+    },
+  });
+  const base = report(views, machines);
+  const findings = (head) => publishUiReport(out, base, head, repo).findings;
+
+  assert.deepEqual(findings(report({ ...views, y: 109 }, replacement)), []);
+  assert.deepEqual(findings(report({ ...views, y: 160 })), [
+    { screen: "list-1440-light", kind: "moved", role: "link", name: "All views", approved: undefined },
+    { screen: "runtimes-1440-light", kind: "missing", role: "button", name: "Machines 1", approved: undefined },
+  ]);
 });

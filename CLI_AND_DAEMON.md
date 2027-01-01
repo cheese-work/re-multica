@@ -509,6 +509,8 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | GC artifact TTL (completed tasks) | — | `MULTICA_GC_ARTIFACT_TTL` | `12h` (set `0` to disable) |
 | GC artifact patterns | — | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` |
 | GC disk quota ceiling (`WorkspacesRoot`) | — | `MULTICA_GC_MAX_BYTES` | `50GiB` (accepts bytes or `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`; `0` disables) |
+| Run disk reservation | — | `MULTICA_DAEMON_DISK_RESERVATION` | `log` (observe); `off` disables; `on` limits batch claims |
+| Run folder limit | — | `MULTICA_DAEMON_RUN_FOLDER_LIMIT` | `log` (observe); `off` disables; `on` stops a run at a sampled 5 GiB and preserves its folder |
 | GC shared Go build cache cap (`~/.multica/cache/go-build`) | — | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` (`0` leaves runs on your own `GOCACHE`) |
 | GC low-disk cleanup watermark | — | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` (capped at 15% of volume, never below `MULTICA_GC_DISK_CRITICAL_WATERMARK`; `0` disables) |
 | GC critical-disk claim pause watermark | — | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `20GiB` (default capped at 10% of volume; explicit values apply as set; `0` disables; resuming requires up to 10 GiB above the pause watermark) |
