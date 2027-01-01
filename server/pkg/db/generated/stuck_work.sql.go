@@ -63,12 +63,14 @@ WITH candidates AS (
     WHERE i.workspace_id = $1
       AND i.status NOT IN ('backlog','todo','done','cancelled')
       AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
-      AND greatest(i.updated_at, i.last_activity_at) < $2::timestamptz
-      AND ($3::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($3)))
+      AND (($2::uuid IS NOT NULL AND i.id = $2)
+           OR ($2::uuid IS NULL
+               AND greatest(i.updated_at, i.last_activity_at) < $3::timestamptz))
+      AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4)))
       AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
           AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
 ), fields AS (
-    SELECT i.id,
+    SELECT i.id, i.revision,
         CASE WHEN i.human_wait THEN
             COALESCE(card.has_event, false)
         ELSE
@@ -122,7 +124,7 @@ WITH candidates AS (
                        <> ('pull_request', 'conflicts'))
     ) w ON true
 )
-SELECT id, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
+SELECT id, revision, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
        NOT has_deadline AS missing_deadline
 FROM fields
 WHERE NOT (has_event AND has_owner AND has_deadline)
@@ -131,21 +133,29 @@ ORDER BY id
 
 type ListIncompleteIssueWaitsParams struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
 	IdleBefore  pgtype.Timestamptz `json:"idle_before"`
 	Hidden      []pgtype.UUID      `json:"hidden"`
 }
 
 type ListIncompleteIssueWaitsRow struct {
 	ID              pgtype.UUID `json:"id"`
+	Revision        int64       `json:"revision"`
 	MissingEndEvent pgtype.Bool `json:"missing_end_event"`
 	MissingOwner    pgtype.Bool `json:"missing_owner"`
 	MissingDeadline pgtype.Bool `json:"missing_deadline"`
 }
 
 // One row per idle issue, even when multiple rules lack the same field.
+// For a status change, select a single issue regardless of age.
 // Queued work and unscheduled backlog are outside the wait audit.
 func (q *Queries) ListIncompleteIssueWaits(ctx context.Context, arg ListIncompleteIssueWaitsParams) ([]ListIncompleteIssueWaitsRow, error) {
-	rows, err := q.db.Query(ctx, listIncompleteIssueWaits, arg.WorkspaceID, arg.IdleBefore, arg.Hidden)
+	rows, err := q.db.Query(ctx, listIncompleteIssueWaits,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.IdleBefore,
+		arg.Hidden,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +165,7 @@ func (q *Queries) ListIncompleteIssueWaits(ctx context.Context, arg ListIncomple
 		var i ListIncompleteIssueWaitsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Revision,
 			&i.MissingEndEvent,
 			&i.MissingOwner,
 			&i.MissingDeadline,

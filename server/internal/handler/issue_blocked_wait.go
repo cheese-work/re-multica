@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -60,3 +61,23 @@ const blockedWithoutDeadlineCode = "blocked_without_deadline"
 const blockedWithoutDeadlineHint = "run multica issue wakeup create <issue-id> --until-issue <dependency-id> --expires-at <RFC3339> --on-timeout wake, then multica issue status <issue-id> blocked. For an editable date, run multica issue update <issue-id> --status blocked --due-date <RFC3339> --deadline-basis '<reason>'"
 
 var errBlockedWithoutDeadline = errors.New(blockedWithoutDeadlineHint)
+
+// logIncompleteIssueWait observes the committed move after run admission has
+// settled. The digest uses the same criteria with its normal idle window.
+func (h *Handler) logIncompleteIssueWait(ctx context.Context, issue db.Issue) {
+	rows, err := h.Queries.ListIncompleteIssueWaits(ctx, db.ListIncompleteIssueWaitsParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "issue wait audit failed", "issue_id", issue.ID, "error", err)
+		return
+	}
+	for _, row := range rows {
+		if row.Revision == issue.Revision {
+			slog.InfoContext(ctx, "issue transition would leave incomplete wait",
+				"workspace_id", issue.WorkspaceID, "issue_id", issue.ID, "revision", issue.Revision,
+				"status", issue.Status, "missing_end_event", row.MissingEndEvent.Bool,
+				"missing_owner", row.MissingOwner.Bool, "missing_deadline", row.MissingDeadline.Bool)
+		}
+	}
+}

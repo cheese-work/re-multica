@@ -69,6 +69,7 @@ RETURNING autopilot_id;
 
 -- name: ListIncompleteIssueWaits :many
 -- One row per idle issue, even when multiple rules lack the same field.
+-- For a status change, select a single issue regardless of age.
 -- Queued work and unscheduled backlog are outside the wait audit.
 WITH candidates AS (
     SELECT i.*, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
@@ -78,12 +79,14 @@ WITH candidates AS (
     WHERE i.workspace_id = @workspace_id
       AND i.status NOT IN ('backlog','todo','done','cancelled')
       AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
-      AND greatest(i.updated_at, i.last_activity_at) < @idle_before::timestamptz
+      AND ((sqlc.narg('issue_id')::uuid IS NOT NULL AND i.id = sqlc.narg('issue_id'))
+           OR (sqlc.narg('issue_id')::uuid IS NULL
+               AND greatest(i.updated_at, i.last_activity_at) < sqlc.narg('idle_before')::timestamptz))
       AND (sqlc.narg('hidden')::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY(sqlc.narg('hidden'))))
       AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
           AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
 ), fields AS (
-    SELECT i.id,
+    SELECT i.id, i.revision,
         CASE WHEN i.human_wait THEN
             COALESCE(card.has_event, false)
         ELSE
@@ -137,7 +140,7 @@ WITH candidates AS (
                        <> ('pull_request', 'conflicts'))
     ) w ON true
 )
-SELECT id, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
+SELECT id, revision, NOT has_event AS missing_end_event, NOT has_owner AS missing_owner,
        NOT has_deadline AS missing_deadline
 FROM fields
 WHERE NOT (has_event AND has_owner AND has_deadline)
