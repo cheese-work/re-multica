@@ -8,3 +8,8 @@ test("CI watcher reports only runner incidents and lints hosted jobs", () => {
   assert.match(execFileSync("python3", ["-B", path], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }),
     /runner incidents and hosted policy passed/);
 });
+
+test("main CI reports the exact attempt and routes individual causes", () => {
+  const path = fileURLToPath(new URL("./test_main_ci_incidents.py", import.meta.url));
+  execFileSync("python3", ["-B", path], { stdio: "inherit" });
+});

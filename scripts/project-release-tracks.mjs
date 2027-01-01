@@ -84,9 +84,9 @@ export function syncProject({ get, edit, read, now, apply }) {
   return { changed: Boolean(plan), stale: summary === null, block: plan?.block };
 }
 
-function cli(executable, args) {
+function cli(executable, args, globalArgs = []) {
   try {
-    return execFileSync(executable, args, {
+    return execFileSync(executable, [...globalArgs, ...args], {
       encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -135,7 +135,9 @@ function main() {
     throw new Error("expected config with owner, repositories and two processDocs links");
   }
   const processLinks = `Release process: [setup and releases](${processDocs[0]}) · [playbook](${processDocs[1]}).`;
-  const projectCLI = (...args) => cli(process.env.MULTICA_CLI_PATH || "multica", args);
+  const profile = process.env.METRICS_CLI_PROFILE;
+  const profileArgs = profile ? ["--profile", profile] : [];
+  const projectCLI = (...args) => cli(process.env.MULTICA_CLI_PATH || "multica", args, profileArgs);
   const multica = (...args) => JSON.parse(projectCLI(...args, "--output", "json"));
   const gh = process.env.MULTICA_GH_PATH || "gh";
   const github = (route, pages) => {
