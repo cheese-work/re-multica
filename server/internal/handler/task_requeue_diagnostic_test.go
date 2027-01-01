@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 	runtime := dbfx.Runtime(t, "RC-661 runtime")
 	agent := dbfx.Agent(t, "RC-661 worker", runtime)
 	issue := dbfx.Issue(t, "RC-661 review requeued during process cleanup")
-	id := parseUUID(dbfx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "issue_id": issue, "status": "queued"}))
+	id := parseUUID(dbfx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "issue_id": issue, "status": "queued", "created_at": time.Now().Add(-6 * time.Hour)}))
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched', dispatched_at=clock_timestamp() WHERE id=$1", id)
 	task, err := testHandler.Queries.GetAgentTask(t.Context(), id)
 	if err != nil {
@@ -24,8 +25,9 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 	}
 	noticeKey := uuidToString(id) + "/process cleanup"
 	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE workspace_id=$1 AND details->>'claim_requeue'=$2", testWorkspaceID, noticeKey)
-	for attempt := 1; attempt <= 13; attempt++ {
-		if attempt == 12 {
+	var newer string
+	for attempt := 1; attempt <= 130; attempt++ {
+		if attempt == 11 {
 			t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
 		}
 		dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched', dispatched_at=clock_timestamp() WHERE id=$1", id)
@@ -52,15 +54,29 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 		if _, err := testHandler.TaskService.RequeueTaskForProcessCleanup(t.Context(), task); err == nil {
 			t.Fatal("duplicate delivery of an old claim requeued the task")
 		}
+		if attempt == 12 {
+			newer = dbfx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "issue_id": issue, "status": "running", "started_at": time.Now()})
+		}
+		if attempt == 13 {
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=clock_timestamp() WHERE id=$1", newer)
+		}
 		var count int
-		dbfx.QueryRow(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND details->>'claim_requeue'=$3",
+		dbfx.QueryRow(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND NOT archived AND details->>'claim_requeue'=$3",
 			testWorkspaceID, testUserID, noticeKey).Scan(&count)
 		want := 0
-		if attempt >= 12 {
+		if attempt >= 11 {
 			want = 1
 		}
 		if count != want {
 			t.Fatalf("requeue %d: Inbox notices = %d, want %d", attempt, count, want)
+		}
+	}
+	var body string
+	dbfx.QueryRow(t, "SELECT body FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND NOT archived AND details->>'claim_requeue'=$3 AND issue_id=$4",
+		testWorkspaceID, testUserID, noticeKey, issue).Scan(&body)
+	for _, field := range []string{uuidToString(id), "6h", "process cleanup", "runtime operator"} {
+		if !strings.Contains(body, field) {
+			t.Errorf("notice missing %q: %q", field, body)
 		}
 	}
 }

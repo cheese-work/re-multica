@@ -2,6 +2,7 @@ package execenv
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,18 @@ func runWorktreeOptions(dir string, extraEnv []string) (gitguard.Options, bool) 
 	}, true
 }
 
+// runCheckoutOptions also covers submodules inside a run's worktree. Their own
+// config is filtered, and a linked checkout of another repository is refused.
+func runCheckoutOptions(dir string, extraEnv []string) (gitguard.Options, bool) {
+	root := runWorktreeAround(dir)
+	opts, ok := runWorktreeOptions(root, extraEnv)
+	if ok && filepath.Clean(dir) != root {
+		opts.RequireLinked = false
+		opts.TrustCommonDir = func(string) bool { return false }
+	}
+	return opts, ok
+}
+
 // runWorktreeAround returns the run's worktree that contains dir, or dir itself
 // when there is none.
 func runWorktreeAround(dir string) string {
@@ -55,7 +68,15 @@ func sameDir(a, b string) bool {
 // gitCommand prepares Git in dir: a run's worktree, the user's own repository,
 // or a directory of the daemon's. The caller runs cmd and then calls finish.
 func gitCommand(dir string, extraEnv, args []string) (cmd *exec.Cmd, finish func() error, err error) {
-	if opts, ok := runWorktreeOptions(dir, extraEnv); ok {
+	if opts, ok := runCheckoutOptions(dir, extraEnv); ok {
+		if !opts.RequireLinked {
+			if !withinModuleRoot(runWorktreeAround(dir), dir) {
+				return nil, nil, fmt.Errorf("%w: submodule path %s is outside the task worktree", gitguard.ErrRefused, dir)
+			}
+			if len(args) > 0 && args[0] == "--git-dir="+dir {
+				return gitguard.ReadSubmoduleGitDir(dir, opts, args[1:]...)
+			}
+		}
 		return gitguard.Command(dir, opts, args...)
 	}
 	cmd = exec.Command("git", append([]string{"-C", dir}, args...)...)

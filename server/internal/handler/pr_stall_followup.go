@@ -44,7 +44,7 @@ func (h *Handler) queuePRStallFollowup(ctx context.Context, issue db.Issue, pr d
 	}
 	current.AssigneeID = target
 	current.AssigneeType = pgtype.Text{String: "agent", Valid: true}
-	task, err := h.TaskService.ForIssueHandoffTransaction(tx).EnqueueTaskForIssueWithHandoff(ctx, current, note, pgtype.UUID{})
+	task, err := h.TaskService.ForIssueHandoffTransaction(tx).EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{})
 	if _, declined := service.AdmissionReason(err); declined || errors.Is(err, service.ErrDuplicatePendingTask) {
 		return nil
 	}

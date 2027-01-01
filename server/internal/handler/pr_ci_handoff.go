@@ -180,7 +180,7 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2)`, issueID, note).Scan(&sent); err != nil || sent {
 			return err
 		}
-		task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, pgtype.UUID{})
+		task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{})
 		if err != nil {
 			return err
 		}
@@ -204,9 +204,9 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 	}
 	var task db.AgentTaskQueue
 	if trigger.AssigneeType == "squad" {
-		task, err = tasks.EnqueueTaskForWorkflowSquadLeader(ctx, updated, trigger.AgentID, updated.AssigneeID, ciReviewHandoffNote, pgtype.UUID{})
+		task, err = tasks.EnqueueTaskForWorkflowSquadLeader(ctx, updated, trigger.AgentID, updated.AssigneeID, ciReviewHandoffNote, service.RunActor{})
 	} else {
-		task, err = tasks.EnqueueTaskForWorkflowHandoff(ctx, updated, ciReviewHandoffNote, pgtype.UUID{})
+		task, err = tasks.EnqueueTaskForWorkflowHandoff(ctx, updated, ciReviewHandoffNote, service.RunActor{})
 	}
 	if err != nil {
 		return err

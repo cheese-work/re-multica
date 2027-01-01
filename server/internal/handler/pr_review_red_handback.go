@@ -59,7 +59,7 @@ func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, p
 	current.AssigneeID = author
 	current.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 	tasks := h.TaskService.ForIssueHandoffTransaction(tx)
-	task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, review.OriginatorUserID)
+	task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{UserID: review.OriginatorUserID})
 	if _, declined := service.AdmissionReason(err); declined || errors.Is(err, service.ErrDuplicatePendingTask) {
 		return false, nil
 	}

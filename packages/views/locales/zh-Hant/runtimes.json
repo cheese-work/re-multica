@@ -263,13 +263,18 @@
       "agent": "代理程式",
       "no_issue": "沒有任務的執行",
       "stays_not_an_issue": "不屬於任何任務，無法移動。",
-      "stays_no_backup": "沒有可用的備用機器。請在代理程式頁面設定。",
+      "stays_no_backup": "沒有可用的備用機器。",
       "stays_cannot_steer": "無法請求它提前結束。",
       "stays_follow_up": "它在此任務上的下一個執行已在等待。",
       "stays_no_access": "你無權啟動此代理程式的執行。",
       "stays_project_folder": "它在這台機器上的專案資料夾中工作。",
       "move": "移到 {{name}}",
-      "move_effect": "沒有可用的備用機器。{{name}} 會成為該代理程式的備用機器，執行會在那裡繼續。",
+      "move_effect": "移動執行後，目標機器將成為該代理程式的備用機器，這次執行會在那裡繼續。",
+      "backup_settings": "備用機器設定",
+      "group_backup_or_settled": "已有備用機器、正在轉移或已結束",
+      "group_other_staying": "留在此機器上的其他執行",
+      "run_count_other": "{{count}} 次執行",
+      "affected_other": "{{count}} 次執行受影響",
       "move_failed": "無法移動執行。請再試一次。"
     },
     "shutdown": {
@@ -292,6 +297,20 @@
       "toast_cleared": "已清除機器名稱",
       "toast_failed": "重新命名機器失敗"
     }
+  },
+  "run_verification": {
+    "title": "兩步驟驗證",
+    "require": "執行開始前需要驗證",
+    "scope": "每個人為自己發起的執行驗證，對所有工作區生效。",
+    "window": "再次驗證間隔",
+    "custom": "自訂...",
+    "custom_label": "分鐘（{{min}}-{{max}}）",
+    "required": "執行開始前需要驗證",
+    "verified_until": "你的驗證在 {{time}} 前有效。",
+    "end_now": "立即結束",
+    "save_failed": "無法儲存兩步驟驗證設定",
+    "end_failed": "無法結束你的驗證",
+    "agent_note": "在這台機器上，執行需要通過兩步驟驗證後才會開始。"
   },
   "health": {
     "online": {

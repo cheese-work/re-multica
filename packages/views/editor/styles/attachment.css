@@ -368,7 +368,10 @@
 }
 
 .image-toolbar {
-  /* Keep the resting controls near their image so tabbing to them scrolls it into view. */
+  /* Keep the resting controls near their image so tabbing to them scrolls it into view.
+     Do NOT apply backdrop-filter while hidden: many resting blurred layers inside a
+     tall overflow-clip superellipse comment card exhaust Chromium's compositor tile
+     memory (cc/tiles/tile_manager.cc:1046) and cause blank tiles/flicker on macOS. */
   position: absolute;
   top: 0;
   inset-inline-end: 0;
@@ -396,6 +399,7 @@
   backdrop-filter: blur(8px);
   opacity: 1;
   pointer-events: auto;
+  backdrop-filter: blur(8px);
   transition: opacity 0.15s;
 }
 

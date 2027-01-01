@@ -33,9 +33,6 @@ func chooseReviewRuntime(entries []db.ListRuntimeFallbackEntriesRow, evidence re
 		return independent
 	}
 	var independentLab string
-	singleAuthorLab := !slices.ContainsFunc(evidence.labs, func(lab string) bool {
-		return lab != evidence.labs[0]
-	})
 	for _, entry := range entries {
 		lab := agentreview.LabForProvider(entry.Provider)
 		blocked := service.RuntimeFallbackBlocked(entry)
@@ -43,9 +40,8 @@ func chooseReviewRuntime(entries []db.ListRuntimeFallbackEntriesRow, evidence re
 			continue
 		}
 		if slices.Contains(evidence.labs, lab) {
-			model := strings.ToLower(strings.TrimSpace(entry.Model.String))
-			if !clean.id.Valid && singleAuthorLab && !evidence.ops && evidence.ordinary && agentreview.LabForModel(model) == lab &&
-				len(evidence.models) == len(evidence.labs) && !slices.Contains(evidence.models, "") && !slices.Contains(evidence.models, model) {
+			if !clean.id.Valid && !evidence.ops &&
+				agentreview.CleanSessionAllowed(evidence.ordinary, evidence.labs, evidence.models, lab, entry.Model.String) {
 				clean = reviewRuntimeChoice{entry.RuntimeID, true}
 			}
 			continue
@@ -228,6 +224,16 @@ func (h *Handler) checkReviewRuntime(ctx context.Context, issue db.Issue, task *
 	if err != nil {
 		slog.Warn("review runtime evidence unavailable", "task_id", uuidToString(task.ID), "err", err)
 	}
+	if err == nil && applicable && !choice.id.Valid {
+		requeued, err := h.delayClaimRetry(ctx, task, time.Minute, false, "no eligible review runtime", map[string]any{})
+		if err != nil {
+			return h.rejectClaimSourceLoad(ctx, task, fmt.Errorf("defer review without a runtime: %w", err), "review runtime", uuidToString(issue.ID))
+		}
+		if requeued {
+			slog.Info("task returned to the queue", "reason", "no eligible review runtime", "task_id", uuidToString(task.ID))
+		}
+		return &claimBuildFailure{outcome: "no_eligible_review_runtime", settled: true}
+	}
 	_, delayErr := h.DB.Exec(ctx, `UPDATE agent_task_queue SET not_before=GREATEST(not_before, now()+interval '1 minute')
   WHERE id=$1 AND runtime_id=$2 AND dispatched_at=$3 AND started_at IS NULL`,
 		task.ID, task.RuntimeID, task.DispatchedAt)
@@ -294,7 +300,10 @@ func (h *Handler) routeQueuedReview(ctx context.Context, id pgtype.UUID) error {
 		return err
 	}
 	state := readReviewRuntimeState(task)
-	if applicable && !choice.id.Valid || !applicable && !state.Selected {
+	if applicable && !choice.id.Valid {
+		return h.noticeReviewWithoutRuntime(ctx, issue, task)
+	}
+	if !applicable && !state.Selected {
 		return nil
 	}
 	tx, err := h.TxStarter.Begin(ctx)
