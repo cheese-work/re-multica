@@ -928,3 +928,25 @@ func TestAgentReviewBaseAdvanceAtSameHead(t *testing.T) {
 	f.webhook(t, "edited", nil)
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "another head, base or label set")
 }
+
+func TestAgentReviewRetriesUnreadableCarryCompare(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.base = reviewBaseC
+	})
+	f.webhook(t, "edited", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "Pull request state unreadable")
+
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.objects = map[string]any{
+			"compare/" + reviewBaseB + "..." + reviewBaseC: map[string]any{
+				"merge_base_commit": map[string]string{"sha": reviewBaseB},
+			},
+		}
+	})
+	// Advance the retry clock only if the failed read scheduled a retry.
+	dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1 AND retry_at < 'infinity'`, f.prID)
+	testHandler.RetryAgentReviews(t.Context())
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+}

@@ -345,6 +345,9 @@ func readAgentReviewSourceWithPass(ctx context.Context, client *ghsnapshot.Clien
 	if pass.BaseRef != "" && pass.BaseRef == meta.Base.Ref &&
 		(pass.HeadSha != meta.Head.SHA || pass.BaseSha != meta.Base.SHA) {
 		carried = agentReviewCarryPass(ctx, read, commits, pass.HeadSha, pass.BaseSha, meta.Head.SHA, meta.Base.SHA)
+		if proofErr != nil {
+			return out, proofErr
+		}
 	}
 	var botLogin string
 	for _, commit := range commits {
