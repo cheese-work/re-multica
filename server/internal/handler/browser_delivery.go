@@ -7,15 +7,18 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -40,9 +43,7 @@ func (h *Handler) StartBrowserPush(ctx context.Context, bus *events.Bus) {
 			slog.Warn("browser push capacity reached")
 		}
 	}
-	for _, t := range []string{protocol.EventInboxNew, protocol.EventChatDone, protocol.EventProjectChatActivity} {
-		bus.Subscribe(t, enqueue)
-	}
+	bus.Subscribe(protocol.EventInboxNew, enqueue)
 	for range 8 {
 		go func() {
 			for {
@@ -68,48 +69,48 @@ func (h *Handler) StartBrowserPush(ctx context.Context, bus *events.Bus) {
 				if err := h.Queries.DeleteExpiredBrowserPush(ctx); err != nil {
 					slog.Warn("browser push cleanup failed")
 				}
+				if err := h.Queries.DeleteExpiredBrowserPushReceipts(ctx); err != nil {
+					slog.Warn("browser push receipt cleanup failed")
+				}
 			}
 		}
 	}()
 }
 
 type browserAlert struct {
-	workspace, user, id, chat string
-	project                   bool
+	workspace, user, id string
 }
 
-// Carry only identifiers across the async boundary. A chat completion with
-// no explicit personal notification must never turn into a push.
+// Push is limited to newly created question and approval Inbox rows.
 func browserAlertFor(e events.Event) (browserAlert, bool) {
-	a := browserAlert{workspace: e.WorkspaceID, user: e.ChatSessionOwnerID, chat: e.ChatSessionID}
-	switch e.Type {
-	case protocol.EventInboxNew:
-		p, _ := e.Payload.(map[string]any)
-		i, _ := p["item"].(map[string]any)
-		a.user, _ = i["recipient_id"].(string)
-		a.id, _ = i["id"].(string)
-		a.chat = ""
-		recipientType, _ := i["recipient_type"].(string)
-		if recipientType != "member" {
-			return a, false
-		}
-	case protocol.EventChatDone:
-		p, ok := e.Payload.(protocol.ChatDonePayload)
-		if !ok || p.Notification == nil || p.Notification.WorkspaceID != a.workspace || a.chat == "" || p.ChatSessionID != a.chat {
-			return a, false
-		}
-		a.id = p.MessageID
-	case protocol.EventProjectChatActivity:
-		p, ok := e.Payload.(protocol.ProjectChatActivityPayload)
-		if !ok || p.WorkspaceID != a.workspace || a.chat == "" || p.ChatSessionID != a.chat {
-			return a, false
-		}
-		a.id = p.MessageID
-		a.project = true
-	default:
-		return a, false
+	if e.Type != protocol.EventInboxNew {
+		return browserAlert{}, false
 	}
+	p, _ := e.Payload.(map[string]any)
+	i, _ := p["item"].(map[string]any)
+	recipientType, _ := i["recipient_type"].(string)
+	if recipientType != "member" {
+		return browserAlert{}, false
+	}
+	kind, _ := i["type"].(string)
+	if browserCardAnchor(kind) == "" {
+		return browserAlert{}, false
+	}
+	user, _ := i["recipient_id"].(string)
+	id, _ := i["id"].(string)
+	a := browserAlert{workspace: e.WorkspaceID, user: user, id: id}
 	return a, a.workspace != "" && a.user != "" && a.id != ""
+}
+
+func browserCardAnchor(kind string) string {
+	switch kind {
+	case agentQuestionInboxType:
+		return "#comment-"
+	case connectedapps.NotifActionRequested, connectedapps.NotifConnectRequested:
+		return "#app-request-"
+	default:
+		return ""
+	}
 }
 
 type pushMessage struct {
@@ -130,7 +131,11 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 	if err != nil {
 		return
 	}
-	devices, err := h.Queries.ListBrowserPush(ctx, db.ListBrowserPushParams{WorkspaceID: ws, UserID: uid, ApplicationKey: h.browserPush.public, Chat: a.chat != ""})
+	item, err := h.Queries.GetInboxItemInWorkspace(ctx, db.GetInboxItemInWorkspaceParams{WorkspaceID: ws, ID: id})
+	if err != nil || item.RecipientID != uid || item.RecipientType != "member" || item.Read || item.Archived || inbox.IsSnoozed(item, time.Now()) {
+		return
+	}
+	devices, err := h.Queries.ListBrowserPush(ctx, db.ListBrowserPushParams{WorkspaceID: ws, UserID: uid, ApplicationKey: h.browserPush.public})
 	if err != nil {
 		slog.Warn("browser delivery lookup failed")
 		return
@@ -138,99 +143,106 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 	if len(devices) == 0 || auth.CheckAccountAccess(ctx, a.user, devices[0].Email) != nil {
 		return
 	}
-	action := capability.WorkspaceRead
-	if a.chat != "" {
-		action = capability.WorkspaceReadFull
-	}
-	if !capability.Can(devices[0].Membership, action, capability.Resource{Visible: true, Listed: true}) {
+	if !capability.Can(devices[0].Membership, capability.WorkspaceRead, capability.Resource{Visible: true, Listed: true}) {
 		return
 	}
-	msg := pushMessage{Tag: a.id}
-	root := "/" + url.PathEscape(devices[0].Slug)
-	waiting := false
-	if a.chat == "" {
-		item, err := h.Queries.GetInboxItemInWorkspace(ctx, db.GetInboxItemInWorkspaceParams{WorkspaceID: ws, ID: id})
-		if err != nil || item.RecipientID != uid || item.RecipientType != "member" || item.Read || item.Archived || inbox.IsSnoozed(item, time.Now()) {
-			return
-		}
-		var details struct {
-			To      string `json:"to"`
-			Waiting string `json:"request_waiting"`
-		}
-		_ = json.Unmarshal(item.Details, &details)
-		if item.Type == "status_changed" && details.To == "in_progress" {
-			return
-		}
-		if !h.browserInboxVisible(ctx, ws, uid, item.IssueID) {
-			return
-		}
-		waiting = details.Waiting == "true" && h.newLayoutEnabled(ctx, a.workspace, a.user)
-		key := a.id
-		if item.IssueID.Valid {
-			key = uuidToString(item.IssueID)
-		}
-		msg.Path = root + "/inbox?issue=" + url.QueryEscape(key)
-	} else {
-		chat, err := util.ParseUUID(a.chat)
-		if err != nil {
-			return
-		}
-		if a.project {
-			if !h.newLayoutEnabled(ctx, a.workspace, a.user) {
-				return
-			}
-			targets, err := h.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: ws, CreatorID: uid, TargetSession: chat})
-			if err != nil || len(targets) != 1 || targets[0].Archived || targets[0].MessageID != id {
-				return
-			}
-			msg.Tag = "project:" + a.id
-			msg.Path = root + "/projects/" + uuidToString(targets[0].ProjectID) + "?" + url.Values{"chat": {a.chat}, "alert": {msg.Tag}}.Encode()
-		} else {
-			session, err := h.Queries.GetChatSessionInWorkspace(ctx, db.GetChatSessionInWorkspaceParams{ID: chat, WorkspaceID: ws})
-			if err != nil || session.CreatorID != uid || session.Status != "active" {
-				return
-			}
-			msg.Tag = "chat:" + a.id
-			msg.Path = root + "/chat?session=" + url.QueryEscape(a.chat)
-		}
+	msg, card, ok := h.browserCardMessage(ctx, item, devices[0].Slug)
+	if !ok {
+		return
 	}
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}
+	// A slow endpoint must not use up the delivery window for other devices.
+	var sends sync.WaitGroup
 	for _, d := range devices {
-		if waiting && !d.Classic {
-			continue
-		}
-		h.sendBrowserPush(ctx, d, data)
+		sends.Go(func() {
+			if !pushEndpointAllowed(d.Endpoint) {
+				return
+			}
+			// Claim before calling the provider. An ambiguous transport failure
+			// must not turn a replayed event into a second notification.
+			claimed, err := h.Queries.ClaimBrowserPushReceipt(ctx, db.ClaimBrowserPushReceiptParams{CardID: card, Endpoint: d.Endpoint})
+			if err != nil {
+				slog.Warn("browser push receipt claim failed")
+			}
+			if err == nil && claimed == 1 {
+				h.sendBrowserPush(ctx, d, data)
+			}
+		})
 	}
+	sends.Wait()
 }
 
-func (h *Handler) browserInboxVisible(ctx context.Context, ws, uid, issueID pgtype.UUID) bool {
-	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ws, UserID: uid})
+// Keep retries within the lifetime of a new alert. Receipts are kept longer
+// than this window, so even a replay on another replica cannot resend a card.
+const browserCardMaxAge = 5 * time.Minute
+
+func (h *Handler) browserCardMessage(ctx context.Context, item db.InboxItem, slug string) (pushMessage, pgtype.UUID, bool) {
+	var msg pushMessage
+	var card pgtype.UUID
+	anchor := browserCardAnchor(item.Type)
+	if anchor == "" {
+		return msg, card, false
+	}
+	var details struct {
+		CommentID string `json:"comment_id"`
+		RequestID string `json:"request_id"`
+	}
+	if json.Unmarshal(item.Details, &details) != nil {
+		return msg, card, false
+	}
+	ws := item.WorkspaceID
+	recent := time.Now().Add(-browserCardMaxAge)
+	if item.Type == agentQuestionInboxType {
+		card, _ = util.ParseUUID(details.CommentID)
+		q, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{WorkspaceID: ws, ID: card})
+		if err != nil || q.IssueID != item.IssueID || len(q.Question) == 0 || q.DeletedAt.Valid || q.QuestionAnsweredAt.Valid || q.CreatedAt.Time.Before(recent) {
+			return msg, card, false
+		}
+	} else {
+		card, _ = util.ParseUUID(details.RequestID)
+		r, err := h.Queries.GetAppActionRequest(ctx, db.GetAppActionRequestParams{WorkspaceID: ws, ID: card})
+		if err != nil || r.IssueID != item.IssueID || r.Status != "pending" || !r.ExpiresAt.Time.After(time.Now()) || r.CreatedAt.Time.Before(recent) {
+			return msg, card, false
+		}
+	}
+
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ws, UserID: item.RecipientID})
 	if err != nil {
-		return false
+		return msg, card, false
 	}
 	hidden, err := projectaccess.ForMember(ctx, h.Queries, member)
 	if err != nil {
-		return false
+		return msg, card, false
 	}
-	if !issueID.Valid {
-		return hidden.CanSeeProject(pgtype.UUID{})
+	msg.Tag = uuidToString(card)
+	root := "/" + url.PathEscape(slug)
+	if !item.IssueID.Valid {
+		msg.Path = root + "/inbox?issue=" + uuidToString(item.ID)
+		return msg, card, hidden.CanSeeProject(pgtype.UUID{})
 	}
-	issue, err := h.Queries.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{WorkspaceID: ws, ID: issueID})
-	return err == nil && hidden.CanSeeProject(issue.ProjectID)
+	issue, err := h.Queries.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{WorkspaceID: ws, ID: item.IssueID})
+	if err != nil || !hidden.CanSeeProject(issue.ProjectID) {
+		return msg, card, false
+	}
+	ref := uuidToString(issue.ID)
+	if prefix := h.getIssuePrefix(ctx, ws); prefix != "" {
+		ref = service.IssueIdentifier(prefix, issue.Number)
+	}
+	msg.Path = root + "/issues/" + url.PathEscape(ref) + anchor + msg.Tag
+	return msg, card, true
 }
 
 func (h *Handler) sendBrowserPush(ctx context.Context, d db.ListBrowserPushRow, data []byte) {
 	cfg := h.browserPush
-	if !pushEndpointAllowed(d.Endpoint) {
-		return
-	}
 	send, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	sub := webpush.Subscription{Endpoint: d.Endpoint, Keys: webpush.Keys{Auth: d.AuthSecret, P256dh: d.P256dh}}
-	res, err := webpush.SendNotificationWithContext(send, data, &sub, &webpush.Options{
+	// webpush-go appends padding to the payload. Limit capacity so concurrent
+	// sends allocate their own padding instead of writing to the shared buffer.
+	res, err := webpush.SendNotificationWithContext(send, data[:len(data):len(data)], &sub, &webpush.Options{
 		HTTPClient: cfg.client, Subscriber: cfg.contact,
 		VAPIDPublicKey: cfg.public, VAPIDPrivateKey: cfg.private,
 		TTL: 300, Urgency: webpush.UrgencyHigh,

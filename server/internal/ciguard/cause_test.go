@@ -30,6 +30,9 @@ func TestCausePolicy(t *testing.T) {
 		"Hypothesis: Most likely cause is startup. Disprove if launch is fast.": true,
 		"> Most likely cause is slow startup.":                                  false,
 		"~~~\nMost likely cause is slow startup.\n~~~":                          false,
+		"Most likely cause is slow startup.\n```text\nRun #42\n```":             false,
+		"Most likely cause for 28% of users.\n~~~\nRun #42\n~~~":                true,
+		"Possibly safe.\n~~~\nMost likely cause is slow startup.\n~~~":          false,
 	} {
 		if got := p.finding(text); got != warn {
 			t.Errorf("finding(%q) = %t, want %t", text, got, warn)
