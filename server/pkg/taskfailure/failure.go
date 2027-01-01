@@ -275,6 +275,9 @@ const (
 	// quality issue.
 	ReasonAgentProcessFailure Reason = "agent_error.process_failure"
 
+	// ReasonMemoryLimit identifies a kill reported by the per-run memory scope.
+	ReasonMemoryLimit Reason = "resource_exhausted.memory"
+
 	// ReasonAgentEmptyOrUnparseableOutput: the agent CLI returned
 	// empty output or output we couldn't parse against its known
 	// protocol. Wrapper / protocol robustness issue.
@@ -360,6 +363,7 @@ var allReasons = []Reason{
 
 	// Agent process side: agent / runner errors.
 	ReasonAgentProcessFailure,
+	ReasonMemoryLimit,
 	ReasonAgentEmptyOrUnparseableOutput,
 	ReasonAgentTimeout,
 	ReasonAgentContextOverflow,

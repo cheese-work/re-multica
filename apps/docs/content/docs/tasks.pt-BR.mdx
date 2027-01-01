@@ -221,7 +221,9 @@ Um erro `NOT_FOUND (code 404)` do provedor Antigravity só é tratado como inter
 
 Um erro `workspace routing discovery timed out` do Codex só é tratado como interrupção de rede da ferramenta se nenhuma chamada de ferramenta tiver começado no turno. Se alguma tiver começado, a execução não é repetida automaticamente; confira o registro de execução antes de tentar novamente manualmente.
 
-A nova tentativa automática cobre apenas as falhas transitórias abaixo e se aplica somente a execuções vinculadas a uma tarefa ou a um chat (excluindo o modo **apenas executar** de Automação):
+Se a primeira execução de uma tarefa atingir o limite de memória, o runtime pode tentar novamente uma vez, desde que o trabalho ainda não tenha sido repassado. A nova tentativa pede ao agente que execute as etapas com alto consumo de memória uma por vez. Uma segunda interrupção por falta de memória encerra as tentativas automáticas e registra a falha na tarefa.
+
+As falhas transitórias abaixo podem levar a uma nova tentativa automática em execuções vinculadas a uma tarefa ou a um chat (excluindo o modo **apenas executar** de Automação):
 
 | Motivo de falha elegível para nova tentativa automática | Limite de tentativas |
 | --- | --- |
