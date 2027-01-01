@@ -88,7 +88,7 @@ func RenderAnswer(p Payload, answer AnswerPayload) string {
 	var b strings.Builder
 	switch {
 	case p.RejectsConcept(answer.Answers):
-		b.WriteString("Sai hướng. Stop the linked implementation and release work. Return the proposal to design and get an owner concept decision before coding again. Treat the whole preview as rejected.")
+		b.WriteString(`Sai hướng. Stop the linked implementation and release work. Return the proposal to design and ask a new concept question with "gate": "design". Get an owner concept decision before coding again. Treat the whole preview as rejected.`)
 		b.WriteString("\n\nAnswered the question:")
 	case p.IsPreview():
 		b.WriteString("Answered the appearance review only:")

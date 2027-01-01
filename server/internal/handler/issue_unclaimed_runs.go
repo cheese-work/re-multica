@@ -93,7 +93,7 @@ var afterUnclaimedRunsReconciledHook func(ctx context.Context)
 
 // cancelUnclaimedRuns cancels the unclaimed assignment runs of prev's assignee.
 func (h *Handler) cancelUnclaimedRuns(ctx context.Context, prev, issue db.Issue, actorType, actorID, reason string) {
-	actor := service.TaskCancellationActor{Type: actorType}
+	actor := service.TaskCancellationActor{Type: actorType, Source: runActionSource(ctx)}
 	if id, err := parseUUIDString(actorID); err == nil {
 		actor.ID = id
 		actor.Name = h.actorDisplayName(ctx, issue.WorkspaceID, actorType, id)
