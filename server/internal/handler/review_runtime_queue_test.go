@@ -303,6 +303,7 @@ func TestReviewRuntimeWaitRetriesAuthorHandBack(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReviewQueueFixture(t, 1, 0, 1)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=NULL WHERE agent_id=$1 AND issue_id=$2", f.authorID, f.otherIssue)
 			for _, table := range []string{"inbox_item", "comment", "agent_task_queue"} {
 				dbfx.Cleanup(t, "DELETE FROM "+table+" WHERE issue_id=$1", f.issueID)
 			}
@@ -320,6 +321,11 @@ func TestReviewRuntimeWaitRetriesAuthorHandBack(t *testing.T) {
 			sweep := func() error { return testHandler.routeQueuedReview(t.Context(), parseUUID(f.review)) }
 			dbfx.Exec(t, tc.lose, f.authorID, f.codex)
 			f.route(t)
+			var unknown bool
+			dbfx.QueryRow(t, `SELECT context->'review_unknown_author_lab' = 'true'::jsonb FROM agent_task_queue WHERE id=$1`, f.review).Scan(&unknown)
+			if !unknown {
+				t.Fatal("queued review is missing its unknown author lab marker")
+			}
 			dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_set(context,'{review_runtime_wait,since}',to_jsonb(now()-interval '31 minutes')) WHERE id=$1`, f.review)
 			for range 2 {
 				if err := sweep(); (err != nil) != (tc.runs == 1) {
