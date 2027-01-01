@@ -70,6 +70,7 @@ type AgentResponse struct {
 	// it with a bound-but-offline runtime (a different user story: reconnect the
 	// machine vs. pick a new one).
 	RuntimeBound bool `json:"runtime_bound"`
+	QueueStalled bool `json:"queue_stalled,omitempty"`
 	// RuntimeAvailability is the coarse liveness projection for a runtime that
 	// may be hidden from the caller's runtime list. It deliberately carries no
 	// timestamp, device, owner, configuration, or credential fields; clients
@@ -1716,6 +1717,14 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := h.agentToResponse(agent)
+	queueStalled, err := h.Queries.AgentQueueStalled(r.Context(), db.AgentQueueStalledParams{
+		WorkspaceID: agent.WorkspaceID, AgentID: agent.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent queue status")
+		return
+	}
+	resp.QueueStalled = queueStalled
 	resp.CanGrantRestrictedToolDetailsRead = canGrantRestrictedToolDetailsRead(r, actorType)
 	viewerRole := ""
 	if member, ok := ctxMember(r.Context()); ok {

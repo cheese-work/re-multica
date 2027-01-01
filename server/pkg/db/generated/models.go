@@ -153,8 +153,10 @@ type AgentMcpServer struct {
 }
 
 type AgentQueueStall struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	IncidentID     pgtype.UUID `json:"incident_id"`
+	ActionNotified bool        `json:"action_notified"`
 }
 
 type AgentReviewPass struct {
