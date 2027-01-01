@@ -665,7 +665,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `run-messages <task-id>` | Ver as mensagens de uma única execução | `--since`, `--issue` |
 | | `usage <issue-id>` | Ver uso agregado de tokens | |
 | | `rerun-task <run-id>` | Repetir uma execução específica com seu agente e contexto de disparo originais | `--issue`, `--fresh` |
-| | `cancel-task <task-id>` | Cancelar uma execução em andamento ou na fila | `--issue`, `--reason` |
+| | `cancel-task <task-id>` | Cancelar uma execução em andamento ou na fila | `--issue` |
 | `project` | `get/create/update/delete` | Gerenciar projetos | `create`: `--title` (obrigatório), `--lead`, `--lead-agent` (define seu Lead Agent), `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repetível), `--visibility` (`workspace` ou `private`), `--member` (repetível, com `--visibility private`); `update`: `--lead-agent` (define ou troca), `--clear-lead-agent`, `--visibility`, `--member` (adiciona os membros se o projeto já for privado ou estiver sendo tornado privado). No Multica Cloud, tornar um projeto privado ou adicionar membros exige o plano Business ou Scale |
 | | `list` | Listar e filtrar projetos | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Retornar o projeto, seu progresso, recursos, agentes em execução e atividade recente em uma única leitura | `--output` (`json` por padrão, ou `table`) |
