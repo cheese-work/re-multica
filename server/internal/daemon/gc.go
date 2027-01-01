@@ -1753,7 +1753,7 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 	}
 
 	complete = true
-	splitPaths := make(map[string]string)
+	splitPaths := make(map[string]struct{})
 	protectedGitPaths := make(map[string]struct{})
 	walkErr := filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -1766,7 +1766,12 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 		if path == absRoot {
 			return nil
 		}
+		parent := filepath.Dir(path)
+		_, splitParent := splitPaths[parent]
 		if !entry.IsDir() {
+			if splitParent {
+				stats.keep(path, "unrecognized_cache_child")
+			}
 			return nil
 		}
 		// Never descend into .git — preserves agent commits even if a pattern
@@ -1789,11 +1794,23 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 			return filepath.SkipDir
 		}
 		pattern, ok := matcher.matchDirectory(absRoot, path, entry)
-		if !ok {
-			pattern = splitPaths[filepath.Dir(path)]
-			if pattern == "" {
-				return nil
+		if !ok && splitParent && filepath.Base(parent) == ".cache" {
+			// Box stores use these exact directory names under .cache.
+			switch entry.Name() {
+			case "pnpm-store", "go-build", "go-mod":
+				pattern, ok = entry.Name(), true
 			}
+		}
+		if !ok {
+			if splitParent {
+				reason := "unrecognized_cache_child"
+				if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+					reason = "nested_checkout"
+				}
+				stats.keep(path, reason)
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		rel, relErr := filepath.Rel(absRoot, path)
 		if relErr != nil {
@@ -1817,7 +1834,7 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 				if _, ambiguous := ambiguousArtifactPatterns[entry.Name()]; !ambiguous {
 					// Resolve dependencies before visiting any sibling. Git
 					// storage can sort before the checkout that refers to it.
-					if splitPaths[filepath.Dir(path)] == "" {
+					if !splitParent {
 						if err := protectArtifactGitDependencies(ctx, path, protectedGitPaths); err != nil {
 							stats.keep(path, "undetermined")
 							d.logger.Warn("gc: artifact retained because git dependencies could not be determined", "path", path, "error", err)
@@ -1825,7 +1842,7 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 							return filepath.SkipDir
 						}
 					}
-					splitPaths[path] = pattern
+					splitPaths[path] = struct{}{}
 					return nil
 				}
 			}
