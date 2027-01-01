@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-function measure({ heading, items, content, graph, width, height }) {
+function measure({ heading, items, content, graph, cardGrid, width, height }) {
   const top = document.querySelector(heading)?.textContent.trim() ?? "";
   const controls = [...document.querySelectorAll("a, button, [role=button]")];
   const testerIndex = controls.some(el =>
@@ -49,8 +49,33 @@ function measure({ heading, items, content, graph, width, height }) {
     return !from.some(source => to.some(target => target !== source));
   }).length;
 
+  let cardMetrics;
+  if (cardGrid) {
+    const cards = rendered(cardGrid.cards);
+    const labels = new Set(rendered(cardGrid.actionLabels));
+    const shapes = new Map();
+    const actions = new Map();
+    const structure = el => `${el.localName}:${el.getAttribute("role") ?? ""}`;
+    for (const card of cards) {
+      // Repeated rows inside a section count as one kind of child.
+      const shape = JSON.stringify([...card.children].map(section => [
+        structure(section), ...new Set([...section.children].map(structure)),
+      ]));
+      shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
+
+      const cardActions = new Set([...card.querySelectorAll(cardGrid.actionLabels)]
+        .filter(el => labels.has(el))
+        .map(el => (el.getAttribute("aria-label") || el.textContent).trim()
+          .replace(/\s+/g, " ").toLocaleLowerCase("vi"))
+        .filter(Boolean));
+      for (const action of cardActions) actions.set(action, (actions.get(action) ?? 0) + 1);
+    }
+    const [actionLabel, actionCount = 0] = [...actions].sort((a, b) => b[1] - a[1])[0] ?? [];
+    cardMetrics = { cards: cards.length, matchingCards: Math.max(0, ...shapes.values()), actionLabel, actionCount };
+  }
+
   return { heading: top, testerIndex, items: entries.length, visible: entries.filter(onScreen).length,
-    emptyShare, nodes: nodes.length, edges: edges.length, detached };
+    emptyShare, nodes: nodes.length, edges: edges.length, detached, cardMetrics };
 }
 
 export function findings(frame, actual) {
@@ -63,6 +88,19 @@ export function findings(frame, actual) {
   if (actual.emptyShare > 0.4) issues.push("an empty band exceeds 40% of the viewport");
   if (frame.graph && (actual.nodes < frame.graph.minNodes || !actual.edges || actual.detached)) {
     issues.push(`graph: ${actual.nodes}/${frame.graph.minNodes} visible nodes, ${actual.detached}/${actual.edges} detached edges`);
+  }
+  if (frame.cardGrid) {
+    const metrics = actual.cardMetrics;
+    if (!metrics?.cards) {
+      issues.push("card grid selectors matched no rendered cards");
+    } else {
+      if (metrics.matchingCards >= 5 && metrics.matchingCards / metrics.cards >= 0.8) {
+        issues.push(`card grid: ${metrics.matchingCards}/${metrics.cards} cards share the same structure`);
+      }
+      if (metrics.actionCount >= 5) {
+        issues.push(`card grid: action "${metrics.actionLabel}" is repeated on ${metrics.actionCount} cards`);
+      }
+    }
   }
   return issues;
 }
@@ -83,6 +121,7 @@ export async function checkFrames(browser, manifest, base) {
       }
     }
     if (!frame.items || !frame.content || (frame.startHeading && !frame.heading) ||
+        (frame.cardGrid && (!frame.cardGrid.cards || !frame.cardGrid.actionLabels)) ||
         (frame.graph && (!frame.graph.nodes || !frame.graph.edges ||
         !Number.isInteger(frame.graph.minNodes) || frame.graph.minNodes < 2))) {
       throw new Error(`Missing measurement selectors for ${frame.file}`);

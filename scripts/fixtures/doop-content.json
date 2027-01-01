@@ -98,5 +98,44 @@
         "findings": []
       }
     ]
+  },
+  {
+    "source": "RC-1409",
+    "revision": "TcOPXKtC-2",
+    "frames": [
+      {
+        "requirements": {
+          "startHeading": "Bạn cần tìm gì?",
+          "expectedItems": 73,
+          "minVisible": 6,
+          "cardGrid": {
+            "cards": ".cards .dc",
+            "actionLabels": ".dc-foot .dl-title"
+          }
+        },
+        "file": "EsYPl9cuNj.html",
+        "actual": {
+          "heading": "Bạn cần tìm gì?",
+          "testerIndex": false,
+          "items": 12,
+          "visible": 12,
+          "emptyShare": 0.22013888888888888,
+          "nodes": 0,
+          "edges": 0,
+          "detached": 0,
+          "cardMetrics": {
+            "cards": 5,
+            "matchingCards": 5,
+            "actionLabel": "mở thư mục",
+            "actionCount": 5
+          }
+        },
+        "findings": [
+          "main data: 12/73 items",
+          "card grid: 5/5 cards share the same structure",
+          "card grid: action \"mở thư mục\" is repeated on 5 cards"
+        ]
+      }
+    ]
   }
 ]

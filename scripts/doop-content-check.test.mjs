@@ -23,3 +23,12 @@ test("reports large empty areas and a graph with missing edges", () => {
   ]);
   assert.deepEqual(findings(frame, { ...visual, emptyShare: 0.4, edges: 3 }), []);
 });
+
+test("card structure and repeated actions remain independent of data scale", () => {
+  const frame = fixtures.find(fixture => fixture.source === "RC-1409").frames[0];
+  const actual = { ...frame.actual, items: frame.requirements.expectedItems };
+  assert.deepEqual(findings(frame.requirements, actual), frame.findings.slice(1));
+  assert.deepEqual(findings(frame.requirements, {
+    ...actual, cardMetrics: { ...actual.cardMetrics, matchingCards: 4, actionCount: 4 },
+  }), []);
+});
