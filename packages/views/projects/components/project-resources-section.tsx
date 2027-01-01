@@ -638,6 +638,7 @@ function ResourceRow({
           Safe alignment clips overflow on the right instead of spilling over the chip. */}
       <div className={cn(
         "flex min-w-0 flex-1 items-center justify-end-safe gap-1 text-caption text-muted-foreground",
+        !checkout && "overflow-hidden",
         checkout && "col-span-2 col-start-2 row-start-2 flex-col items-end @min-[34rem]/resources:col-span-1 @min-[34rem]/resources:col-start-3 @min-[34rem]/resources:row-start-1",
       )}>
         {checkout}
