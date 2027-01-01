@@ -1,6 +1,6 @@
 -- name: CreateOwnerDecision :exec
-INSERT INTO owner_decision (workspace_id, issue_id, answer_id, owner_id, gate, scope, question_identity, created_at, expires_at)
-VALUES (@workspace_id, @issue_id, @answer_id, @owner_id, @gate, @scope::jsonb, @question_identity, @created_at, @expires_at)
+INSERT INTO owner_decision (workspace_id, issue_id, project_id, answer_id, owner_id, gate, scope, question_identity, created_at, expires_at)
+VALUES (@workspace_id, @issue_id, @project_id, @answer_id, @owner_id, @gate, @scope::jsonb, @question_identity, @created_at, @expires_at)
 ON CONFLICT (workspace_id, answer_id) DO NOTHING;
 
 -- name: RevokeOwnerDecision :execrows
@@ -13,14 +13,16 @@ WHERE workspace_id = @workspace_id AND answer_id = @answer_id AND owner_id = @ow
 WITH newest AS (
     SELECT DISTINCT ON (d.question_identity) d.*
     FROM owner_decision d
-    JOIN issue i ON i.id = d.issue_id AND i.workspace_id = d.workspace_id
-    WHERE d.workspace_id = @workspace_id AND i.project_id = @project_id
+    LEFT JOIN issue i ON i.id = d.issue_id AND i.workspace_id = d.workspace_id
+    WHERE d.workspace_id = @workspace_id AND COALESCE(d.project_id, i.project_id) = @project_id
       AND d.owner_id = @owner_id AND d.gate = @gate AND d.scope = @scope::jsonb
       AND (@scope::jsonb = 'null'::jsonb OR d.question_identity = @question_identity)
     ORDER BY d.question_identity, d.created_at DESC, d.answer_id DESC
 )
 SELECT newest.answer_id, count(*) OVER () AS candidate_count
 FROM newest
+JOIN issue i ON i.id = newest.issue_id AND i.workspace_id = newest.workspace_id
+  AND i.project_id = @project_id
 JOIN comment c ON c.id = newest.answer_id AND c.workspace_id = newest.workspace_id
   AND c.issue_id = newest.issue_id
 JOIN comment question ON question.id = c.parent_id AND question.issue_id = c.issue_id
