@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,9 +21,8 @@ type previewProcessIdentity struct {
 }
 
 type previewProcess struct {
-	Identity   previewProcessIdentity
-	RSSBytes   int
-	CPUSeconds float64
+	Identity  previewProcessIdentity
+	SessionID int
 }
 
 func inspectPreviewProcess(pid int) *previewProcess {
@@ -42,29 +42,69 @@ func inspectPreviewProcess(pid int) *previewProcess {
 	if err != nil {
 		return nil
 	}
-	stat, err := p.Stat()
-	if err != nil || stat.PID != pid || stat.Starttime == 0 || stat.State == "Z" || stat.State == "X" {
+	stat, ok := liveProcessStat(p)
+	if !ok {
 		return nil
 	}
 	return &previewProcess{
-		Identity:   previewProcessIdentity{BootID: bootID, PIDNamespace: namespace, StartTicks: stat.Starttime},
-		RSSBytes:   stat.ResidentMemory(),
-		CPUSeconds: stat.CPUTime(),
+		Identity:  previewProcessIdentity{BootID: bootID, PIDNamespace: namespace, StartTicks: stat.Starttime},
+		SessionID: stat.Session,
 	}
 }
 
-// PreviewLeaseAudit describes a declared environment's recorded leader. The
-// counters describe that process alone. The audit does not price its tree or
-// the checkout, which has its own retention and cleanup rules.
+func liveProcessStat(p procfs.Proc) (procfs.ProcStat, bool) {
+	stat, err := p.Stat()
+	return stat, err == nil && stat.PID == p.PID && stat.Starttime > 0 && stat.State != "Z" && stat.State != "X"
+}
+
+// PreviewSessionUsage sums counters for visible processes in one Linux
+// session. RSS can include shared pages. CPU seconds are cumulative.
+type PreviewSessionUsage struct {
+	PIDs       []int   `json:"pids"`
+	RSSBytes   int64   `json:"rss_bytes"`
+	CPUSeconds float64 `json:"cpu_seconds"`
+}
+
+func inspectPreviewSession(pid int, expected previewProcessIdentity) *PreviewSessionUsage {
+	leader := inspectPreviewProcess(pid)
+	if leader == nil || leader.Identity != expected || leader.SessionID != pid {
+		return nil
+	}
+	procs, err := procfs.AllProcs()
+	if err != nil {
+		return nil
+	}
+	usage := &PreviewSessionUsage{}
+	sawLeader := false
+	for _, proc := range procs {
+		stat, ok := liveProcessStat(proc)
+		if !ok || stat.Session != pid || stat.Starttime < expected.StartTicks {
+			continue
+		}
+		sawLeader = sawLeader || (proc.PID == pid && stat.Starttime == expected.StartTicks)
+		usage.PIDs = append(usage.PIDs, proc.PID)
+		usage.RSSBytes += int64(stat.ResidentMemory())
+		usage.CPUSeconds += stat.CPUTime()
+	}
+	// The original leader must still anchor the session after sampling.
+	leader = inspectPreviewProcess(pid)
+	if !sawLeader || leader == nil || leader.Identity != expected || leader.SessionID != pid {
+		return nil
+	}
+	sort.Ints(usage.PIDs)
+	return usage
+}
+
+// PreviewLeaseAudit describes a declared environment and its observed session.
+// Checkout retention and disk accounting are owned by the cleaner.
 type PreviewLeaseAudit struct {
-	ID               string    `json:"lease_id"`
-	TaskID           string    `json:"task_id"`
-	IssueID          string    `json:"issue_id"`
-	Kind             string    `json:"kind"`
-	ExpiresAt        time.Time `json:"expires_at"`
-	Decision         string    `json:"decision"`
-	LeaderRSSBytes   *int      `json:"leader_rss_bytes,omitempty"`
-	LeaderCPUSeconds *float64  `json:"leader_cpu_seconds,omitempty"`
+	ID        string               `json:"lease_id"`
+	TaskID    string               `json:"task_id"`
+	IssueID   string               `json:"issue_id"`
+	Kind      string               `json:"kind"`
+	ExpiresAt time.Time            `json:"expires_at"`
+	Decision  string               `json:"decision"`
+	Session   *PreviewSessionUsage `json:"session,omitempty"`
 }
 
 // AuditPreviewLeases reads environment state without adopting processes or
@@ -120,10 +160,9 @@ func AuditPreviewLeases(stateDir string, now time.Time) ([]PreviewLeaseAudit, er
 		case now.Before(rec.ExpiresAt):
 			row.Decision = "retained"
 		case rec.Process != nil && pidClaims[rec.PID] == 1:
-			if process := inspectPreviewProcess(rec.PID); process != nil && process.Identity == *rec.Process {
-				row.Decision = "would_stop_leader"
-				row.LeaderRSSBytes = &process.RSSBytes
-				row.LeaderCPUSeconds = &process.CPUSeconds
+			if session := inspectPreviewSession(rec.PID, *rec.Process); session != nil {
+				row.Decision = "would_stop_session"
+				row.Session = session
 			}
 		}
 		rows = append(rows, row)
