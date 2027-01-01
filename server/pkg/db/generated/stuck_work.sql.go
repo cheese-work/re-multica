@@ -11,6 +11,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimIssueWaitPreview = `-- name: ClaimIssueWaitPreview :one
+INSERT INTO issue_wait_preview (workspace_id, issue_id, reason, episode)
+SELECT i.workspace_id, i.id, $1, $2
+FROM issue i
+WHERE i.workspace_id = $3 AND i.id = $4
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = i.workspace_id FOR KEY SHARE)
+FOR KEY SHARE OF i
+ON CONFLICT DO NOTHING
+RETURNING issue_id
+`
+
+type ClaimIssueWaitPreviewParams struct {
+	Reason      string      `json:"reason"`
+	Episode     string      `json:"episode"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// The unique key prevents two sweeps from logging the same episode.
+func (q *Queries) ClaimIssueWaitPreview(ctx context.Context, arg ClaimIssueWaitPreviewParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, claimIssueWaitPreview,
+		arg.Reason,
+		arg.Episode,
+		arg.WorkspaceID,
+		arg.IssueID,
+	)
+	var issue_id pgtype.UUID
+	err := row.Scan(&issue_id)
+	return issue_id, err
+}
+
 const claimScheduledAutopilotAlert = `-- name: ClaimScheduledAutopilotAlert :one
 INSERT INTO scheduled_autopilot_alert (autopilot_id, incident)
 SELECT a.id, $1::text FROM autopilot a WHERE a.id = $2::uuid
@@ -52,6 +83,54 @@ func (q *Queries) GetStuckWorkDigest(ctx context.Context, arg GetStuckWorkDigest
 	var i GetStuckWorkDigestRow
 	err := row.Scan(&i.DigestDay, &i.StuckCount)
 	return i, err
+}
+
+const listAgentIdleIntakeCandidates = `-- name: ListAgentIdleIntakeCandidates :many
+SELECT a.id AS agent_id, count(*) AS idle_count
+FROM issue i
+JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
+LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND a.archived_at IS NULL
+  AND i.status NOT IN ('backlog','todo','done','cancelled')
+  AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
+  AND i.priority IS DISTINCT FROM 'urgent'
+  AND greatest(i.updated_at, i.last_activity_at) < $2::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+      AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+GROUP BY a.id
+HAVING count(*) > $3::bigint
+ORDER BY a.id
+`
+
+type ListAgentIdleIntakeCandidatesParams struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	IdleBefore    pgtype.Timestamptz `json:"idle_before"`
+	IdleThreshold int64              `json:"idle_threshold"`
+}
+
+type ListAgentIdleIntakeCandidatesRow struct {
+	AgentID   pgtype.UUID `json:"agent_id"`
+	IdleCount int64       `json:"idle_count"`
+}
+
+func (q *Queries) ListAgentIdleIntakeCandidates(ctx context.Context, arg ListAgentIdleIntakeCandidatesParams) ([]ListAgentIdleIntakeCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentIdleIntakeCandidates, arg.WorkspaceID, arg.IdleBefore, arg.IdleThreshold)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentIdleIntakeCandidatesRow{}
+	for rows.Next() {
+		var i ListAgentIdleIntakeCandidatesRow
+		if err := rows.Scan(&i.AgentID, &i.IdleCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listIncompleteIssueWaits = `-- name: ListIncompleteIssueWaits :many
@@ -174,6 +253,57 @@ func (q *Queries) ListIncompleteIssueWaits(ctx context.Context, arg ListIncomple
 			&i.MissingOwner,
 			&i.MissingDeadline,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMergedIssueWaitCandidates = `-- name: ListMergedIssueWaitCandidates :many
+SELECT target.id, extract(epoch FROM target.status_changed_at)::text AS episode
+FROM issue target
+LEFT JOIN issue_status status ON status.workspace_id = target.workspace_id AND status.key = target.status
+WHERE target.workspace_id = $1 AND target.status = 'merged'
+  AND COALESCE(status.category, 'started') NOT IN ('done','closed')
+  AND EXISTS (
+      SELECT 1 FROM issue_wakeup w
+      JOIN issue waiter ON waiter.workspace_id = w.workspace_id AND waiter.id = w.issue_id
+      LEFT JOIN issue_status ws ON ws.workspace_id = waiter.workspace_id AND ws.key = waiter.status
+      WHERE w.workspace_id = target.workspace_id AND w.enabled AND w.kind = 'event'
+        AND (w.expires_at IS NULL OR w.expires_at > $2::timestamptz)
+        AND w.condition->>'type' = 'other_issue' AND w.condition->>'state' = 'done'
+        AND w.condition->>'issue_id' = target.id::text
+        AND waiter.status NOT IN ('done','cancelled')
+        AND COALESCE(ws.category, 'started') NOT IN ('done','closed')
+  )
+ORDER BY target.id
+`
+
+type ListMergedIssueWaitCandidatesParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	AsOf        pgtype.Timestamptz `json:"as_of"`
+}
+
+type ListMergedIssueWaitCandidatesRow struct {
+	ID      pgtype.UUID `json:"id"`
+	Episode string      `json:"episode"`
+}
+
+// Several dependent waits can refer to the same acceptance step.
+func (q *Queries) ListMergedIssueWaitCandidates(ctx context.Context, arg ListMergedIssueWaitCandidatesParams) ([]ListMergedIssueWaitCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listMergedIssueWaitCandidates, arg.WorkspaceID, arg.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMergedIssueWaitCandidatesRow{}
+	for rows.Next() {
+		var i ListMergedIssueWaitCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Episode); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -413,6 +543,73 @@ func (q *Queries) ListStuckWorkOwners(ctx context.Context, arg ListStuckWorkOwne
 	for rows.Next() {
 		var i ListStuckWorkOwnersRow
 		if err := rows.Scan(&i.WorkspaceID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaitingBoardCandidates = `-- name: ListWaitingBoardCandidates :many
+WITH candidates AS (
+    SELECT i.id, extract(epoch FROM i.status_changed_at)::text AS episode,
+        CASE
+        WHEN EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+              AND w.system_rule = 'child_done'
+        ) AND EXISTS (
+            SELECT 1 FROM issue child
+            LEFT JOIN issue_status cs ON cs.workspace_id = child.workspace_id AND cs.key = child.status
+            WHERE child.workspace_id = i.workspace_id AND child.parent_issue_id = i.id
+              AND child.status NOT IN ('done','cancelled')
+              AND COALESCE(cs.category, 'started') NOT IN ('done','closed')
+        ) THEN 'children'
+        WHEN EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+              AND w.kind = 'at' AND w.mode = 'once' AND w.next_fire_at > $1::timestamptz
+        ) AND NOT EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+              AND w.system_rule IS NULL AND w.kind <> 'at'
+        ) AND NOT issue_has_open_blockers(i.workspace_id, i.id) THEN 'dated_check'
+        ELSE ''
+        END::text AS reason
+    FROM issue i
+    WHERE i.workspace_id = $2 AND i.status = 'in_progress'
+      AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+          AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+      AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
+          AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
+)
+SELECT id, episode, reason FROM candidates WHERE reason <> '' ORDER BY id
+`
+
+type ListWaitingBoardCandidatesParams struct {
+	AsOf        pgtype.Timestamptz `json:"as_of"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+}
+
+type ListWaitingBoardCandidatesRow struct {
+	ID      pgtype.UUID `json:"id"`
+	Episode string      `json:"episode"`
+	Reason  string      `json:"reason"`
+}
+
+func (q *Queries) ListWaitingBoardCandidates(ctx context.Context, arg ListWaitingBoardCandidatesParams) ([]ListWaitingBoardCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listWaitingBoardCandidates, arg.AsOf, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWaitingBoardCandidatesRow{}
+	for rows.Next() {
+		var i ListWaitingBoardCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Episode, &i.Reason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

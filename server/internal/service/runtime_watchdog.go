@@ -135,6 +135,12 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 	return err
 }
 
+// NoticeReviewWithoutRuntime tells workspace managers once per reviewed subject.
+func (s *TaskService) NoticeReviewWithoutRuntime(ctx context.Context, issue db.Issue, subject, body string) error {
+	return s.noticeRuntimeManagers(ctx, issue.WorkspaceID, issue.ID, "task_failed", "review_runtime_wait",
+		util.UUIDToString(issue.ID)+"/"+subject, "Review has no eligible runtime", body)
+}
+
 func checksIssueWait(cause string) bool {
 	return cause == "review" || cause == "issue_cancelled"
 }
