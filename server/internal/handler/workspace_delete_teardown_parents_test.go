@@ -20,6 +20,7 @@ var (
 	runSquadRef             = testutil.Reference{Table: "autopilot_run", Column: "squad_id", Parent: "squad"}
 	checkSuitePullRef       = testutil.Reference{Table: "github_pull_request_check_suite", Column: "pr_id", Parent: "github_pull_request"}
 	issueLinkPullRef        = testutil.Reference{Table: "issue_pull_request", Column: "pull_request_id", Parent: "github_pull_request"}
+	ciReviewDelayPullRef    = testutil.Reference{Table: "pr_ci_review_delay", Column: "pull_request_id", Parent: "github_pull_request"}
 )
 
 // insertTeardownPullRequest adds a mirrored GitHub pull request to wsID.
@@ -46,7 +47,7 @@ func TestDeleteWorkspace_ClearsTeardownOnlyParentsWithoutForeignKeys(t *testing.
 	if testPool == nil {
 		t.Skip("database not available")
 	}
-	refs := []testutil.Reference{taskAutopilotRunRef, deliveryAutopilotRunRef, runSquadRef, checkSuitePullRef, issueLinkPullRef}
+	refs := []testutil.Reference{taskAutopilotRunRef, deliveryAutopilotRunRef, runSquadRef, checkSuitePullRef, issueLinkPullRef, ciReviewDelayPullRef}
 	requireNoForeignKeys(t, refs...)
 	ctx := context.Background()
 	f := newWorkspaceDeletePathFixture(t, "fkparents")
@@ -91,7 +92,12 @@ INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`, f.v
 		bg := context.Background()
 		_, _ = testPool.Exec(bg, testutil.DeleteTaskByID, taskID)
 		_, _ = testPool.Exec(bg, `DELETE FROM github_pull_request_check_suite WHERE pr_id = $1`, pullID)
+		_, _ = testPool.Exec(bg, `DELETE FROM pr_ci_review_delay WHERE pull_request_id = $1`, pullID)
 	})
+	if _, err := testPool.Exec(ctx, `
+INSERT INTO pr_ci_review_delay (pull_request_id, head_sha) VALUES ($1, 'abc123')`, pullID); err != nil {
+		t.Fatalf("create CI review delay receipt: %v", err)
+	}
 
 	w := httptest.NewRecorder()
 	req := withURLParam(newRequest("DELETE", "/api/workspaces/"+f.victimID, nil), "id", f.victimID)
@@ -106,6 +112,7 @@ INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`, f.v
 		runSquadRef:             squadID,
 		checkSuitePullRef:       pullID,
 		issueLinkPullRef:        pullID,
+		ciReviewDelayPullRef:    pullID,
 	} {
 		if n := dbfx.References(t, ref, id); n != 0 {
 			t.Errorf("%d rows of %s still point at a deleted row", n, ref)

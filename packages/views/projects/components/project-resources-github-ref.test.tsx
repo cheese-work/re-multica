@@ -3,7 +3,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useModalStore } from "@multica/core/modals";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { renderWithI18n } from "../../test/i18n";
@@ -121,20 +120,21 @@ function renderResources() {
   );
 }
 
-it("checks the same resource again after import and keeps issue creation scoped", async () => {
+it("announces checkout on its resource row and retries the same repository", async () => {
   deleteHookMock.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   const repositoryCheckout = vi.fn().mockResolvedValueOnce("pending").mockResolvedValueOnce("github").mockResolvedValueOnce("readable");
   setApiInstance({ repositoryCheckout } as unknown as ApiClient);
   renderResources();
-  const check = screen.getAllByRole("button", { name: "Verify checkout" })[0]!;
+  const row = within(screen.getByRole("link", { name: "Release line" }).closest("[data-resource-row]")! as HTMLElement);
+  const check = row.getByRole("button", { name: "Verify checkout" });
+  expect(row.getByRole("status")).toHaveTextContent("Checkout not verified.");
+  expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
   fireEvent.click(check);
   expect(await screen.findByText("Repository import is awaiting approval.")).toBeVisible();
   expect(repositoryCheckout).toHaveBeenCalledWith("p1", "res-1", { workspaceId: "workspace-1" });
   fireEvent.click(check);
   expect(await screen.findByText(/Ask the GitHub admin/)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "New issue" }));
-  expect(useModalStore.getState()).toMatchObject({ modal: "create-issue", data: { project_id: "p1" } });
-  useModalStore.getState().close();
+  expect(row.getByRole("button", { name: "Open settings" })).toBeVisible();
   fireEvent.click(check);
   expect(await screen.findByText(/GitHub read verified/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Open settings" })).toBeNull();

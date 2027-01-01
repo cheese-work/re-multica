@@ -207,7 +207,7 @@ The server can check for issues in **In progress** or **Cheese Decision** that n
 
 - The check first starts one run of the assigned agent or squad leader, which is told to continue, add a wakeup, ask with a question card or change the status.
 - An issue that is still stopped afterwards, or has no agent to start, gets the **Stopped (auto)** label. Board cards and list rows show it even when labels are hidden. The label is removed once the issue moves again.
-- One issue is woken at most once a day, and nobody gets an inbox notification.
+- One issue is woken at most once a day. If an agent-assigned issue is in progress and its latest run was cancelled, the check applies **Stopped (auto)** without waiting six hours or starting another run. The runtime watchdog sends workspace managers one Inbox alert for that cancellation.
 
 With `stopped_issue_check` enabled, a completed run or a failed run with no automatic retry left can wake the assignee once immediately when there is no next step.
 

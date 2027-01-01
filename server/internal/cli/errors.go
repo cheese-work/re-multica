@@ -587,6 +587,7 @@ var featureDisabledCodes = map[string]bool{
 	"passkeys_not_available":                    true,
 	"plugin_api_disabled":                       true,
 	"plugin_surfaces_not_configured":            true,
+	"run_verification_not_available":            true,
 	"skill_access_disabled":                     true,
 	"slack_not_configured":                      true,
 	"storage_not_configured":                    true,
@@ -641,9 +642,10 @@ func userMessage(err error, lang Language) string {
 		if kind == KindRateLimited {
 			return rateLimitedMessage(httpErr, lang)
 		}
-		// A turned-off feature is a 403, but "ask an administrator to grant
-		// access" is the wrong instruction for it.
-		if kind == KindForbidden && featureDisabledCodes[ServerErrorCode(err)] {
+		// Feature availability and sign-in requirements carry their own
+		// recovery guidance. Other refusals keep the generic copy.
+		code := ServerErrorCode(httpErr)
+		if kind == KindForbidden && (featureDisabledCodes[code] || code == "session_required" || code == "second_factor_required") {
 			if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
 				return serverMsg
 			}

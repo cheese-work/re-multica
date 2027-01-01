@@ -79,7 +79,7 @@ func TestRESTWriteHeadroom(t *testing.T) {
 				t.Fatalf("allowed read error = %v, GitHub requests = %d", err, coldReads.Load()-before)
 			}
 			before = writes.Load()
-			if err := c.PostCommitStatus(ctx, 1, "/repos/o/r/statuses/sha", "success", "ci", "passed"); err != nil || writes.Load() != before+1 {
+			if err := c.PostCommitStatus(ctx, 1, "/repos/o/r/statuses/sha", "success", "ci", "passed", "https://github.com/o/r/pull/1"); err != nil || writes.Load() != before+1 {
 				t.Fatalf("write error = %v, GitHub requests = %d", err, writes.Load()-before)
 			}
 			if _, err := c.restGet(ctx, 2, "/repos/o/r/pulls/2"); err != nil {
@@ -233,7 +233,7 @@ func TestReviewDecisionGraphQLHeadroom(t *testing.T) {
 	if got := fetchReviewDecision(t.Context(), c, 1, "o", "r", 1, "sha"); got != nil || hits.Load() != 1 {
 		t.Fatalf("below-floor GraphQL decision = %v, requests = %d", got, hits.Load())
 	}
-	if err := c.PostCommitStatus(t.Context(), 1, "/repos/o/r/statuses/sha", "success", "ci", "passed"); err != nil {
+	if err := c.PostCommitStatus(t.Context(), 1, "/repos/o/r/statuses/sha", "success", "ci", "passed", "https://github.com/o/r/pull/1"); err != nil {
 		t.Fatalf("write below floor: %v", err)
 	}
 }

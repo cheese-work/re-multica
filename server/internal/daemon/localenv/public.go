@@ -35,6 +35,11 @@ func ParsePublicHost(raw string) (string, error) {
 	if host == "" {
 		return "", nil
 	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		if ip := net.ParseIP(host[1 : len(host)-1]); ip != nil && strings.Contains(host, ":") {
+			host = host[1 : len(host)-1]
+		}
+	}
 	ip := net.ParseIP(host)
 	if (ip == nil && (len(host) > 253 || !hostName.MatchString(host) || numericTail.MatchString(host))) || isLoopbackHost(host) ||
 		strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsUnspecified()) {

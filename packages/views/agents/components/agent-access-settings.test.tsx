@@ -44,7 +44,9 @@ type UpdateAgent = (id: string, data: Record<string, unknown>) => Promise<void>;
 
 function renderSettings(
   value: Agent,
-  { canEdit = true, onUpdate = vi.fn<UpdateAgent>() }: { canEdit?: boolean; onUpdate?: UpdateAgent } = {},
+  { canEdit = true, onUpdate = vi.fn<UpdateAgent>(), currentUserId = "owner" }: {
+    canEdit?: boolean; onUpdate?: UpdateAgent; currentUserId?: string;
+  } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
@@ -52,7 +54,7 @@ function renderSettings(
       <AgentAccessSettings
         agent={value}
         members={MEMBERS}
-        currentUserId="owner"
+        currentUserId={currentUserId}
         canEdit={canEdit}
         onUpdate={onUpdate}
       />
@@ -132,4 +134,23 @@ describe("AgentAccessSettings run logs", () => {
 
     expect(onUpdate).not.toHaveBeenCalled();
   });
+
+  it("lets a workspace owner grant delegated tool reads", () => {
+    const onUpdate = vi.fn(async () => {});
+    renderSettings(agent({ can_grant_restricted_tool_details_read: true }), { onUpdate });
+    const toggle = screen.getByRole("switch", { name: "May read restricted tool details" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(onUpdate).toHaveBeenCalledWith("a1", { may_read_restricted_tool_details: true });
+  });
+
+  it("disables delegated tool reads for an agent owner who is only a member", () => {
+    const onUpdate = vi.fn(async () => {});
+    renderSettings(agent({ owner_id: "u1" }), { onUpdate, currentUserId: "u1" });
+    const toggle = screen.getByRole("switch", { name: "May read restricted tool details" });
+    expect(toggle).toHaveAttribute("data-disabled");
+    fireEvent.click(toggle);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
 });

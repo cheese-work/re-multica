@@ -169,6 +169,8 @@
     "prop_thinking": "Réflexion",
     "prop_speed": "Vitesse",
     "prop_concurrency": "Parallélisme",
+    "minimal_brief_label": "Instructions d'exécution minimales",
+    "minimal_brief_desc": "Pour les exécutions sur des tâches, réduit les instructions d'exécution à une ligne sur la CLI Multica, aux instructions de l'agent et à la liste des dépôts. Les consignes de workflow de Multica sont omises.",
     "prop_owner": "Propriétaire",
     "prop_created": "Création",
     "avatar_label": "Avatar",
@@ -852,6 +854,8 @@
     "trigger_members_count_one": "{{count}} personne",
     "trigger_members_count_other": "{{count}} personnes",
     "run_logs_title": "Journaux d'exécution",
+    "read_restricted_tool_details_label": "Peut lire les détails restreints des outils",
+    "read_restricted_tool_details_desc": "Cet agent peut lire les entrées et sorties masquées des autres exécutions si une personne a lancé son exécution et que toutes les personnes concernées y ont déjà accès.",
     "restrict_tool_details_label": "Restreindre les détails des outils",
     "restrict_tool_details_desc": "Seuls le propriétaire de l'agent et les administrateurs de l'espace de travail peuvent voir les entrées et sorties des outils dans ses exécutions. Les autres voient quels outils ont été lancés et leur durée."
   },
@@ -951,6 +955,7 @@
     "kind_tool": "Outil",
     "kind_thinking": "Réflexion",
     "kind_error": "Erreur",
+    "kind_notice": "Avertissement",
     "kind_steer": "Message ajouté",
     "group_calls_one": "{{count}} appel",
     "group_calls_other": "{{count}} appels",
@@ -1030,8 +1035,15 @@
     "details_source": "Origine"
   },
   "task_failure": {
+    "memory_limit_gb": "Mémoire insuffisante (limite {{limit, number}} GB)",
+    "memory_limit_mb": "Mémoire insuffisante (limite {{limit, number}} MB)",
+    "memory_retried": "Une relance avec une utilisation réduite de la mémoire a été programmée.",
+    "memory_retry_stopped": "La relance automatique est terminée.",
     "cancelled_by_system": "Annulée par le système",
     "cancelled_by_actor": "Annulée par {{name}}",
+    "stopped_by_script": "Arrêtée par un script utilisant le jeton de {{name}} · {{reason}}",
+    "stopped_with_account": "Arrêtée avec le compte de {{name}}",
+    "no_stop_reason": "aucun motif indiqué",
     "reasons": {
       "queued_expired": "Délai d'attente dans la file expiré",
       "runtime_offline": "Daemon hors ligne",
@@ -1039,6 +1051,8 @@
       "runtime_recovery": "Daemon redémarré",
       "runtime_access_revoked": "Accès au runtime révoqué",
       "project_access_revoked": "Accès au projet perdu",
+      "verification_expired": "Pas validée à temps",
+      "verification_unattributed": "Personne ne pouvait valider cette exécution",
       "timeout": "Délai d'exécution dépassé",
       "cleanup_unconfirmed": "Impossible de confirmer l'arrêt du processus de l'agent",
       "cleanup_blocked": "Exécution précédente peut-être en cours ; relancez",
@@ -1058,6 +1072,7 @@
       "agent_error_provider_network": "Erreur réseau lors de la connexion au fournisseur",
       "agent_error_provider_content_filter": "Bloqué par le filtre de contenu du fournisseur",
       "agent_error_process_failure": "Le processus de l'agent a planté",
+      "resource_exhausted_memory": "Mémoire insuffisante",
       "agent_error_empty_or_unparseable_output": "L'agent n'a renvoyé aucun résultat exploitable",
       "agent_error_agent_timeout": "Délai de l'agent dépassé",
       "agent_error_context_overflow": "Fenêtre de contexte dépassée",
@@ -1079,6 +1094,24 @@
       "manual": "Annulée par l'utilisateur",
       "user_cancelled": "Annulée par l'utilisateur"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "Valider et démarrer",
+    "start_one": "Démarrer {{count}} exécution",
+    "start_other": "Démarrer {{count}} exécutions",
+    "expiry": "Une exécution qui n'a pas démarré sous 24 heures est annulée.",
+    "chat": "Chat",
+    "doc": "Document",
+    "autopilot": "Automatisation",
+    "untitled": "Exécution",
+    "start_failed": "Impossible de démarrer les exécutions",
+    "empty": "Plus aucune exécution en attente.",
+    "load_failed": "Impossible de charger les exécutions.",
+    "retry": "Réessayer",
+    "close": "Fermer",
+    "waiting": "En attente de validation en deux étapes",
+    "waiting_for": "En attente de la validation de {{name}}",
+    "verify": "Valider"
   },
   "last_active": {
     "today": "Aujourd'hui",

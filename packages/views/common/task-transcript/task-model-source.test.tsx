@@ -21,11 +21,11 @@ afterEach(() => {
 
 const cap = "workspace_model_spend_limit: spent 2800000, remaining 2200000, required 2240000 microusd";
 
-function show(error: string, canManage: boolean) {
+function show(error: string, canManage: boolean, machine?: string) {
   settings.mockResolvedValue({ can_manage: canManage });
   renderWithI18n(
     <QueryClientProvider client={new QueryClient()}>
-      <TaskModelSource taskId="task" open models={["claude-opus-5-6"]} error={error} />
+      <TaskModelSource taskId="task" open models={["claude-opus-5-6"]} error={error} machine={machine} />
     </QueryClientProvider>,
   );
 }
@@ -51,4 +51,15 @@ it("does not treat a task error as a connection failure", async () => {
   await screen.findByText(/Multica · claude-opus-5-6/);
   expect(settings).not.toHaveBeenCalled();
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+it.each([true, false])("shows the run machine on failure for admin=%s", async (canManage) => {
+  show("model gateway refused the connection", canManage, "Fixture machine");
+  expect(await screen.findByText(/Machine: Fixture machine/)).toBeTruthy();
+  if (canManage) {
+    expect(await screen.findByRole("link", { name: "Model connections" })).toBeTruthy();
+  } else {
+    expect(await screen.findByText(/Ask a workspace administrator to check it/)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+  }
 });

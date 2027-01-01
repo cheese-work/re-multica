@@ -6,11 +6,12 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
 import { useLocale, useT } from "../../i18n";
 
-export function TaskModelSource({ taskId, open, models, error }: {
+export function TaskModelSource({ taskId, open, models, error, machine }: {
   taskId: string;
   open: boolean;
   models?: string[];
   error: string | null;
+  machine?: string;
 }) {
   const { t } = useT("settings");
   const locale = useLocale();
@@ -40,6 +41,7 @@ export function TaskModelSource({ taskId, open, models, error }: {
   return (
     <section className="shrink-0 space-y-1 border-b border-border px-4 py-2 text-caption" aria-label={t(($) => $.model_connections.run_source)}>
       <p>{t(($) => $.model_connections.run_source)}{observed.length > 0 && ` · ${observed.join(", ")}`}</p>
+      {error && machine && <p>{t(($) => $.model_connections.runtime)}: {machine}</p>}
       {(spend || connectionFailed) && (
         <p role="status">
           {spend ? t(($) => $.model_connections.run_limit, {
