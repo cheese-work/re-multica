@@ -58,6 +58,16 @@ function available(readyAt, now) {
   return minute >= readyMinute;
 }
 
+export function findReviewWait(prototype, waits) {
+  if (UUID.test(prototype.review_wait ?? "")) {
+    return waits.find(wait => wait.id === prototype.review_wait);
+  }
+  const marker = `doop-ux-review:${prototype.version}`;
+  const matching = waits.filter(wait => wait.instruction?.split("\n", 1)[0] === marker);
+  if (matching.length > 1) throw new Error(`Multiple typed UX waits for ${prototype.version}`);
+  return matching[0];
+}
+
 export function ownerNotices({ issue, owner, prototype, wait, run, runs = [], now, host = "doop.design" }) {
   if (!prototype || !UUID.test(issue) || !UUID.test(owner) ||
       !VERSION.test(prototype.version ?? "") || !UUID.test(prototype.screenshot ?? "") ||
@@ -146,10 +156,8 @@ async function main() {
       const draft = ownerNotices(context);
       if (!draft.length) continue;
       await recordNotices(directory, draft);
-      if (!UUID.test(prototype.review_wait ?? "")) continue;
-
       waits ??= read("wakeup", "list", issue.id);
-      const wait = waits.find(rule => rule.id === prototype.review_wait);
+      const wait = findReviewWait(prototype, waits);
       if (!wait?.filter_task_id) continue;
       runs ??= read("runs", issue.id);
       const run = runs.find(task => task.id === wait.filter_task_id);
