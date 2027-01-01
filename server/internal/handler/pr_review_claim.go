@@ -124,7 +124,9 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 			jsonb_build_object('head_sha',$3::text,'review_ci_admitted',$3::text,'review_ci_started_red',$4::bool)
 			WHERE id=$1 AND dispatched_at=$2 AND status IN ('dispatched','waiting_local_directory')`, task.ID, task.DispatchedAt, pr.HeadSha, red)
 		if err != nil {
-			slog.Warn("record review override", "task_id", uuidToString(task.ID), "error", err)
+			// The start confirms a marked review again. Without the mark, a run
+			// with no comment would start on the evidence of this claim alone.
+			return h.rejectClaimSourceLoad(ctx, task, err, "review admission", uuidToString(issue.ID))
 		}
 		return nil
 	}
@@ -182,6 +184,9 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	lastUnavailable := unavailable || (pending && input.Unavailable)
 	fields := map[string]any{
 		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
+	}
+	if unavailable {
+		fields["claim_source_error"] = fmt.Sprintf("load review CI: %v", err)
 	}
 	logRed := result.requiredCIFailed && input.LoggedRedHead != pr.HeadSha
 	if logRed {

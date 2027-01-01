@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"golang.org/x/sync/errgroup"
 )
 
 type reviewRuntimeEvidence struct {
@@ -61,7 +63,7 @@ func chooseReviewRuntime(entries []db.ListRuntimeFallbackEntriesRow, evidence re
 	return clean
 }
 
-func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task db.AgentTaskQueue) (evidence reviewRuntimeEvidence, applicable bool, err error) {
+func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task db.AgentTaskQueue, use reviewEvidenceUse) (evidence reviewRuntimeEvidence, applicable bool, err error) {
 	reviewer, err := h.isWorkflowReviewer(ctx, issue, task)
 	if err != nil || !reviewer {
 		return evidence, false, err
@@ -108,7 +110,11 @@ func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task d
 		if err != nil {
 			return evidence, true, err
 		}
-		live, err := h.readAgentReviewPR(ctx, h.PRRefresh.Client(), pr)
+		source, err := h.reviewSource(ctx, pr, head, use)
+		if err != nil {
+			return evidence, true, err
+		}
+		live, err := h.resolveAgentReviewSource(ctx, pr, source)
 		if err != nil {
 			return evidence, true, err
 		}
@@ -133,12 +139,12 @@ func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task d
 	return evidence, false, nil
 }
 
-func (h *Handler) reviewRuntime(ctx context.Context, issue db.Issue, task db.AgentTaskQueue) (reviewRuntimeChoice, bool, error) {
+func (h *Handler) reviewRuntime(ctx context.Context, issue db.Issue, task db.AgentTaskQueue, use reviewEvidenceUse) (reviewRuntimeChoice, bool, error) {
 	ws, err := h.Queries.GetWorkspace(ctx, issue.WorkspaceID)
 	if err != nil || !runtimeFallbackEnabled(ws) {
 		return reviewRuntimeChoice{}, false, err
 	}
-	evidence, applicable, err := h.reviewRuntimeInput(ctx, issue, task)
+	evidence, applicable, err := h.reviewRuntimeInput(ctx, issue, task, use)
 	if err != nil || !applicable {
 		return reviewRuntimeChoice{}, applicable, err
 	}
@@ -215,40 +221,64 @@ func readReviewRuntimeState(task db.AgentTaskQueue) reviewRuntimeState {
 	return state
 }
 
-func (h *Handler) checkReviewRuntime(ctx context.Context, issue db.Issue, task *db.AgentTaskQueue) *claimBuildFailure {
-	choice, applicable, err := h.reviewRuntime(ctx, issue, *task)
+// checkReviewRuntime returns a review that may not start here to the queue. Only
+// a failed queue write counts as a claim failure; missing evidence does not.
+func (h *Handler) checkReviewRuntime(ctx context.Context, issue db.Issue, task *db.AgentTaskQueue, use reviewEvidenceUse) *claimBuildFailure {
+	lookupCtx, cancel := context.WithTimeout(ctx, reviewClaimLookupTimeout)
+	choice, applicable, err := h.reviewRuntime(lookupCtx, issue, *task, use)
+	cancel()
 	state := readReviewRuntimeState(*task)
 	if err == nil && ((!applicable && !state.Selected) || (applicable && choice.id.Valid && choice.id == task.RuntimeID && choice.cleanSession == state.Clean && (!state.Clean || task.ForceFreshSession))) {
 		return nil
 	}
-	if err != nil {
-		slog.Warn("review runtime evidence unavailable", "task_id", uuidToString(task.ID), "err", err)
-	}
-	if err == nil && applicable && !choice.id.Valid {
-		requeued, err := h.delayClaimRetry(ctx, task, time.Minute, false, "no eligible review runtime", map[string]any{})
-		if err != nil {
-			return h.rejectClaimSourceLoad(ctx, task, fmt.Errorf("defer review without a runtime: %w", err), "review runtime", uuidToString(issue.ID))
+	fields := map[string]any{}
+	outcome, reason := "review_runtime_wait", "review runtime changed"
+	switch {
+	case err != nil:
+		reason = "review evidence is not available"
+		fields["review_runtime_deferred"] = true
+		if !errors.Is(err, errReviewEvidencePending) {
+			slog.Warn("review runtime evidence unavailable", "task_id", uuidToString(task.ID), "err", err)
 		}
-		if requeued {
-			slog.Info("task returned to the queue", "reason", "no eligible review runtime", "task_id", uuidToString(task.ID))
-		}
-		return &claimBuildFailure{outcome: "no_eligible_review_runtime", settled: true}
+	case applicable && !choice.id.Valid:
+		outcome, reason = "no_eligible_review_runtime", "no eligible review runtime"
 	}
-	_, delayErr := h.DB.Exec(ctx, `UPDATE agent_task_queue SET not_before=GREATEST(not_before, now()+interval '1 minute')
-  WHERE id=$1 AND runtime_id=$2 AND dispatched_at=$3 AND started_at IS NULL`,
-		task.ID, task.RuntimeID, task.DispatchedAt)
-	if delayErr == nil {
-		_, delayErr = h.TaskService.RequeueUnstartedClaim(ctx, *task, "review runtime")
-	}
-	if delayErr != nil && !errors.Is(delayErr, pgx.ErrNoRows) {
+	// The write has its own time limit, so it also works after ctx expired.
+	requeued, delayErr := h.delayClaimRetry(ctx, task, time.Minute, false, reason, fields)
+	if delayErr != nil {
 		return h.rejectClaimSourceLoad(ctx, task, fmt.Errorf("defer review runtime: %w", delayErr), "review runtime", uuidToString(issue.ID))
 	}
-	return &claimBuildFailure{outcome: "review_runtime_wait", settled: true}
+	if requeued {
+		slog.Info("task returned to the queue", "reason", reason, "task_id", uuidToString(task.ID))
+		if err != nil {
+			h.prepareReviewRuntime(task.ID)
+		}
+	}
+	return &claimBuildFailure{outcome: outcome, settled: true}
 }
 
+// prepareReviewRuntime reads the evidence after the claim has returned the
+// review, then makes the review due again.
+func (h *Handler) prepareReviewRuntime(taskID pgtype.UUID) {
+	if !h.reviewEvidence.prepareOnce(taskID) {
+		return
+	}
+	go func() {
+		defer h.reviewEvidence.prepared(taskID)
+		if err := h.routeQueuedReview(context.Background(), taskID); err != nil {
+			slog.Warn("review runtime preparation failed", "task_id", uuidToString(taskID), "err", err)
+		}
+	}()
+}
+
+const (
+	reviewSweepWorkers = 4
+	// No review starts after this. Each one may then take reviewClaimLookupTimeout.
+	reviewSweepStart = 25 * time.Second
+)
+
 func (h *Handler) routeQueuedReviews(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
+	stop := time.Now().Add(reviewSweepStart)
 	rows, err := h.DB.Query(ctx, `SELECT t.id FROM agent_task_queue t
   JOIN issue i ON i.id=t.issue_id
   JOIN workspace w ON w.id=i.workspace_id
@@ -267,67 +297,108 @@ func (h *Handler) routeQueuedReviews(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Each review has its own time limit and the longest-unchecked ones come
+	// first, so a slow review delays neither the others nor the next sweep.
+	var group errgroup.Group
+	group.SetLimit(reviewSweepWorkers)
+	var left atomic.Int32
 	for _, id := range ids {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err := h.routeQueuedReview(ctx, id); err != nil && !errors.Is(err, pgx.ErrNoRows) && !service.IsLockNotAvailable(err) {
-			slog.Warn("review runtime routing failed", "task_id", uuidToString(id), "err", err)
-		}
+		group.Go(func() error {
+			if ctx.Err() != nil || time.Now().After(stop) {
+				left.Add(1)
+				return nil
+			}
+			if err := h.routeQueuedReview(ctx, id); err != nil && !errors.Is(err, pgx.ErrNoRows) && !service.IsLockNotAvailable(err) {
+				slog.Warn("review runtime routing failed", "task_id", uuidToString(id), "err", err)
+			}
+			return nil
+		})
+	}
+	_ = group.Wait()
+	if n := left.Load(); n != 0 {
+		return fmt.Errorf("%d of %d queued reviews wait for the next sweep", n, len(ids))
 	}
 	return nil
 }
 
+// routeQueuedReview routes one review, then clears its failures. A claim that
+// waited for this evidence becomes due when a runtime can take the review.
 func (h *Handler) routeQueuedReview(ctx context.Context, id pgtype.UUID) error {
+	ctx, cancel := context.WithTimeout(ctx, reviewClaimLookupTimeout)
+	defer cancel()
+	claimable, err := h.moveQueuedReview(ctx, id)
+	if err != nil {
+		return err
+	}
+	var runtimeID pgtype.UUID
+	err = h.DB.QueryRow(ctx, `UPDATE agent_task_queue SET
+  not_before=CASE WHEN $2 AND context->'review_runtime_deferred'='true'::jsonb THEN now() ELSE not_before END,
+  context=context - ARRAY['review_runtime_deferred','review_runtime_failures','review_runtime_error']
+  WHERE id=$1 AND status='queued' AND started_at IS NULL
+    AND context ?| ARRAY['review_runtime_deferred','review_runtime_failures']
+  RETURNING runtime_id`, id, claimable).Scan(&runtimeID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err == nil && claimable {
+		h.TaskService.NotifyRuntimeMayHaveWork(runtimeID)
+	}
+	return err
+}
+
+// moveQueuedReview reports whether a runtime can take the review.
+func (h *Handler) moveQueuedReview(ctx context.Context, id pgtype.UUID) (bool, error) {
 	// Record the attempt before reading GitHub so transient failures cannot
 	// monopolize the batch ahead of later reviews.
 	tag, err := h.DB.Exec(ctx, `UPDATE agent_task_queue
   SET context=COALESCE(context, '{}') || jsonb_build_object('review_runtime_checked_at', now())
   WHERE id=$1 AND status='queued' AND started_at IS NULL`, id)
 	if err != nil || tag.RowsAffected() == 0 {
-		return err
+		return false, err
 	}
 	task, err := h.Queries.GetAgentTask(ctx, id)
 	if err != nil || task.Status != "queued" {
-		return err
+		return false, err
 	}
 	issue, err := h.Queries.GetIssue(ctx, task.IssueID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	choice, applicable, err := h.reviewRuntime(ctx, issue, task)
+	h.noticeReviewClaimLoadFailures(ctx, issue, task)
+	choice, applicable, err := h.reviewRuntime(ctx, issue, task, reviewEvidenceForSweep)
 	if err != nil {
-		return err
+		h.recordReviewRuntimeFailure(ctx, issue, task, err)
+		return false, err
 	}
 	state := readReviewRuntimeState(task)
 	if applicable && !choice.id.Valid {
-		return h.noticeReviewWithoutRuntime(ctx, issue, task)
+		return false, h.noticeReviewWithoutRuntime(ctx, issue, task)
 	}
 	if !applicable && !state.Selected {
-		return nil
+		return true, nil
 	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback(ctx)
 	q := db.New(tx)
 	agent, err := q.GetAgentForUpdate(ctx, task.AgentID)
 	if err != nil || agent.WorkspaceID != issue.WorkspaceID {
-		return err
+		return false, err
 	}
 	target := choice.id
 	if !applicable {
 		target = agent.RuntimeID
 	}
 	if !target.Valid {
-		return nil
+		return false, nil
 	}
 	if applicable && target == task.RuntimeID && state.Clean == choice.cleanSession {
-		return nil
+		return true, nil
 	}
 	if _, err := q.LockCapacitySpillTask(ctx, id); err != nil {
-		return err
+		return false, err
 	}
 	// Reuse the per-task route and its normal settings loading, access and claim
 	// fences. Only queued reviews are moved; the agent binding stays independent.
@@ -342,13 +413,13 @@ func (h *Handler) routeQueuedReview(ctx context.Context, id pgtype.UUID) error {
     AND lock_task_owner_rows(agent_id, issue_id, $2)`,
 		id, target, agent.RuntimeID, applicable, choice.cleanSession, task.RuntimeID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return false, err
 	}
 	if tag.RowsAffected() != 0 {
 		h.TaskService.NotifyRuntimeMayHaveWork(target)
 	}
-	return nil
+	return true, nil
 }
