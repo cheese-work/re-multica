@@ -10,7 +10,7 @@ import (
 
 func TestRuntimeUsageRollupMigrationOrder(t *testing.T) {
 	const original = "990033_retain_pending_runtime_usage"
-	const repair = "990129_restore_runtime_usage_rollup"
+	const repair = "990140_restore_runtime_usage_rollup"
 
 	ctx := t.Context()
 	readDefinition := func(pool *pgxpool.Pool) string {
