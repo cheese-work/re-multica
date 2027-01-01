@@ -3570,6 +3570,7 @@ func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("update comment: %w", err)
 	}
 
+	reportAskGuardNotice(os.Stderr, result)
 	fmt.Fprintf(os.Stderr, "Comment %s updated.\n", commentID)
 	return printIssueCommentResult(cmd, result)
 }
