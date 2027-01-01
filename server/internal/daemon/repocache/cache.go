@@ -2757,6 +2757,8 @@ COMMIT_SOURCE="$2"
 
 # Use the running task's ID, including when amending a commit from another run.
 if [ -n "${MULTICA_TASK_ID:-}" ]; then
+  # Git can pass a merge message with no final newline.
+  printf '\n' >> "$COMMIT_MSG_FILE" || exit $?
   git interpret-trailers --in-place --if-exists replace --if-missing add \
     --trailer "Multica-Run: $MULTICA_TASK_ID" "$COMMIT_MSG_FILE" || exit $?
 fi
