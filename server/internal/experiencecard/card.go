@@ -47,7 +47,7 @@ func (c Card) Validate() error {
 		if strings.TrimSpace(claim) == "" || utf8.RuneCountInString(claim) > 300 {
 			return errors.New("tried, expected, and happened must each contain 1 to 300 characters")
 		}
-		if strings.ContainsRune(claim, 0) || redact.Prose(claim) != claim {
+		if strings.ContainsRune(claim, 0) || redact.Text(claim) != claim {
 			return errors.New("claims cannot contain credentials or null characters")
 		}
 	}
@@ -64,7 +64,7 @@ func (c Card) Validate() error {
 			return errors.New("scope kind must be repo, path, tool, or area")
 		}
 		if strings.TrimSpace(scope.Value) == "" || utf8.RuneCountInString(scope.Value) > 300 ||
-			strings.IndexFunc(scope.Value, unicode.IsControl) >= 0 || redact.Prose(scope.Value) != scope.Value {
+			strings.IndexFunc(scope.Value, unicode.IsControl) >= 0 || redact.Text(scope.Value) != scope.Value {
 			return errors.New("scope requires a short value without credentials or control characters")
 		}
 	}
@@ -74,12 +74,12 @@ func (c Card) Validate() error {
 	for i, link := range c.Evidence {
 		u, err := url.Parse(link)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-			len(link) > 500 || redact.Prose(link) != link ||
+			len(link) > 500 || redact.Text(link) != link ||
 			strings.IndexFunc(link, unicode.IsSpace) >= 0 {
 			return fmt.Errorf("evidence link %d must be an HTTPS URL without credentials", i+1)
 		}
 		decoded, err := url.PathUnescape(link)
-		if err != nil || redact.Prose(decoded) != decoded || strings.IndexFunc(decoded, unicode.IsControl) >= 0 {
+		if err != nil || redact.Text(decoded) != decoded || strings.IndexFunc(decoded, unicode.IsControl) >= 0 {
 			return fmt.Errorf("evidence link %d contains invalid encoding or credentials", i+1)
 		}
 	}
