@@ -87,7 +87,7 @@ func (q *Queries) GetStuckWorkDigest(ctx context.Context, arg GetStuckWorkDigest
 
 const listIncompleteIssueWaits = `-- name: ListIncompleteIssueWaits :many
 WITH candidates AS (
-    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
+    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card, CASE WHEN i.assignee_type = 'member' THEN i.assignee_id END AS member_assignee_id,
            (COALESCE(i.assignee_type = 'member', false) OR i.status = 'cheese_decision') AS human_wait
     FROM issue i
     LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
