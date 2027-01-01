@@ -779,6 +779,7 @@ type AgentTaskResponse struct {
 	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
 	InitiatorGitEmail    string `json:"initiator_git_email,omitempty"`
 	AgentGitIdentityMode string `json:"agent_git_identity_mode,omitempty"`
+	GitHubReadGrant      bool   `json:"github_read_grant,omitempty"`
 	GitHubBotName        string `json:"github_bot_name,omitempty"`
 	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
 

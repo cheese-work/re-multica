@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestGitHubReadGrantMint(t *testing.T) {
@@ -170,4 +171,66 @@ func TestGitHubReadGrantMint(t *testing.T) {
 		}
 	})
 
+}
+
+func TestGitHubReadGrantClaimCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		header   string
+		policy   bool
+		wantTask bool
+	}{
+		{"old daemon policy on", "", true, false},
+		{"new daemon policy on", protocol.DaemonCapabilityGitHubReadGrantV1, true, true},
+		{"old daemon policy off", "", false, true},
+	} {
+		for _, batch := range []bool{false, true} {
+			name := tc.name + "/single"
+			if batch {
+				name = tc.name + "/batch"
+			}
+			t.Run(name, func(t *testing.T) {
+				dbfx.Exec(t, `UPDATE workspace SET settings = settings || jsonb_build_object(
+					'github_read_grants', jsonb_build_object('revision', 1, 'enabled', $2::boolean))
+					WHERE id=$1`, testWorkspaceID, tc.policy)
+				t.Cleanup(func() {
+					dbfx.Exec(t, `UPDATE workspace SET settings = settings - 'github_read_grants' WHERE id=$1`, testWorkspaceID)
+				})
+				ctx := t.Context()
+				runtimeID := createClaimReclaimRuntime(t, ctx, name)
+				agent, issue := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, name)
+				taskID := seedQueuedIssueTask(t, ctx, agent, runtimeID, issue)
+
+				var got *AgentTaskResponse
+				if batch {
+					body := testutil.Decode[struct{ Tasks []AgentTaskResponse }](t, testHandler.ClaimTasksByRuntime,
+						batchClaimRequest(testWorkspaceID, []string{runtimeID}, 1, tc.header), http.StatusOK)
+					if len(body.Tasks) > 1 {
+						t.Fatalf("claimed %d tasks, want at most one", len(body.Tasks))
+					}
+					if len(body.Tasks) == 1 {
+						got = &body.Tasks[0]
+					}
+				} else {
+					req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
+					req.Header.Set("X-Client-Capabilities", tc.header)
+					body := testutil.Decode[struct{ Task *AgentTaskResponse }](t, testHandler.ClaimTaskByRuntime,
+						withURLParam(req, "runtimeId", runtimeID), http.StatusOK)
+					got = body.Task
+				}
+				if !tc.wantTask {
+					if got != nil {
+						t.Fatal("old daemon received a task while GitHub read grants were enabled")
+					}
+					var status, reason string
+					dbfx.QueryRow(t, `SELECT status, failure_reason FROM agent_task_queue WHERE id=$1`, taskID).Scan(&status, &reason)
+					if status != "failed" || reason != "runtime_access_denied" {
+						t.Fatalf("denied claim settled as %s/%s", status, reason)
+					}
+				} else if got == nil || got.ID != taskID || got.GitHubReadGrant != tc.policy {
+					t.Fatal("supported claim did not deliver the expected task and policy")
+				}
+			})
+		}
+	}
 }

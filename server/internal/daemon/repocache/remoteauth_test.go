@@ -168,3 +168,32 @@ func TestRemoteAuth_TokenStaysOutOfTracesAndErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestRequiredRemoteAuthClearsHostGitCredentialConfig(t *testing.T) {
+	const remote = "https://github.com/example/alpha.git"
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "credential.helper")
+	t.Setenv("GIT_CONFIG_VALUE_0", "fixture-host-helper")
+	t.Setenv("GIT_ASKPASS", "fixture-host-askpass")
+	ctx := WithRequiredRemoteAuth(t.Context(), func(_ context.Context, got string) (string, string, bool, error) {
+		return "x-access-token", "fixture-alpha", got == remote, nil
+	})
+	for _, outside := range []string{"", "https://github.com/example/beta.git"} {
+		if _, err := withRemoteAuthFor(ctx, outside); err == nil {
+			t.Error("required credentials must prevent a host-auth fallback")
+		}
+	}
+	auth, err := withRemoteAuthFor(ctx, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range gitEnvForContext(auth) {
+		if strings.Contains(entry, "fixture-host-") {
+			t.Error("scoped checkout inherited host-side Git credentials")
+		}
+	}
+	out, err := newGitCommandContext(auth, "config", "--get-all", "credential.helper").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("scoped child credential.helper output=%q error=%v", out, err)
+	}
+}

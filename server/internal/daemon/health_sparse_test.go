@@ -64,7 +64,7 @@ func TestRepoCheckoutHandlerSparsePrecedenceAndValidation(t *testing.T) {
 	// 2. Task-level (project github_repo) sparse paths override workspace default.
 	d.registerTaskRepos(workspaceID, taskID, []RepoData{
 		{URL: repoURL, SparsePaths: []string{"services/project-service", "packages/shared"}},
-	})
+	}, false)
 	d.waitBackgroundSyncs()
 
 	rec = callCheckout(repoCheckoutRequest{})

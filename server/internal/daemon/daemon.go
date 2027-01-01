@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math/rand"
 	"net"
 	"net/http"
@@ -3954,10 +3955,35 @@ func (d *Daemon) isTaskBotGitIdentityMode(task Task) bool {
 	return mode == "bot"
 }
 
+// workspaceGitHubReadGrant treats an unreadable stored policy as enabled.
+func (d *Daemon) workspaceGitHubReadGrant(workspaceID string) bool {
+	d.mu.Lock()
+	ws := d.workspaces[workspaceID]
+	var raw json.RawMessage
+	if ws != nil {
+		raw = ws.settings
+	}
+	d.mu.Unlock()
+	var settings map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &settings)
+	data, present := settings["github_read_grants"]
+	if !present {
+		return false
+	}
+	var policy struct {
+		Enabled  *bool `json:"enabled"`
+		Revision int64 `json:"revision"`
+	}
+	return json.Unmarshal(data, &policy) != nil || policy.Enabled == nil || policy.Revision <= 0 || *policy.Enabled
+}
+
 // resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
 // process when the workspace uses Managed Bot Git identity. Used only when the
 // localhost gh proxy shim is unavailable (e.g. health port disabled).
 func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (string, bool) {
+	if task.GitHubReadGrant || d.workspaceGitHubReadGrant(task.WorkspaceID) {
+		return "", true
+	}
 	if !d.isTaskBotGitIdentityMode(task) {
 		return "", false
 	}
@@ -4019,7 +4045,7 @@ func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (
 // idempotent. Called from runTask before the agent spawns so
 // `multica repo checkout` accepts project-only URLs without an extra round
 // trip back to GetWorkspaceRepos (which doesn't carry project resources).
-func (d *Daemon) registerTaskRepos(workspaceID, taskID string, repos []RepoData) {
+func (d *Daemon) registerTaskRepos(workspaceID, taskID string, repos []RepoData, onDemand bool) {
 	if len(repos) == 0 {
 		return
 	}
@@ -4088,7 +4114,7 @@ func (d *Daemon) registerTaskRepos(workspaceID, taskID string, repos []RepoData)
 		toSync = append(toSync, RepoData{URL: candidate.url})
 	}
 
-	if d.repoCache != nil && len(toSync) > 0 {
+	if d.repoCache != nil && len(toSync) > 0 && !onDemand {
 		// Sync in the background — same shape used at workspace registration.
 		// `ensureRepoReady` reports a meaningful error if the cache isn't ready
 		// yet, so the agent's first checkout will surface a sync failure
@@ -4185,6 +4211,9 @@ func (d *Daemon) waitBackgroundSyncs() {
 }
 
 func (d *Daemon) syncWorkspaceRepos(workspaceID string, repos []RepoData) {
+	if d.workspaceGitHubReadGrant(workspaceID) {
+		return
+	}
 	_ = d.syncWorkspaceReposContext(context.Background(), workspaceID, repos)
 }
 
@@ -4734,7 +4763,7 @@ func (d *Daemon) convergeWorkspaceRuntimesToZero(ctx context.Context, workspaceI
 
 // ensureRepoReady returns the registered URL after refreshing authorization
 // and preparing its cache. Callers must carry that URL through the checkout.
-func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL string) (string, error) {
+func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL string, onDemand bool) (string, error) {
 	if d.repoCache == nil {
 		return "", fmt.Errorf("repo cache not initialized")
 	}
@@ -4789,7 +4818,14 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 		return registeredURL, nil
 	}
 
-	syncErr := d.syncWorkspaceReposContext(ctx, workspaceID, resp.Repos)
+	repos := resp.Repos
+	if d.workspaceGitHubReadGrant(workspaceID) && !onDemand {
+		return "", fmt.Errorf("repository checkout requires a task GitHub read grant")
+	}
+	if onDemand {
+		repos = []RepoData{{URL: registeredURL}}
+	}
+	syncErr := d.syncWorkspaceReposContext(ctx, workspaceID, repos)
 	if err := ctx.Err(); err != nil {
 		return "", context.Cause(ctx)
 	}
@@ -7558,6 +7594,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
 		return nil, ""
 	}
+	task.GitHubReadGrant = task.GitHubReadGrant || d.workspaceGitHubReadGrant(task.WorkspaceID)
 	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 	if err != nil {
 		taskLog.Error("local_directory: resolve resource failed", "error", err)
@@ -9807,7 +9844,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// in the per-workspace allowlist and the local cache, otherwise
 	// `multica repo checkout` would reject project-only URLs that aren't also
 	// bound at the workspace level.
-	d.registerTaskRepos(task.WorkspaceID, task.ID, task.Repos)
+	task.GitHubReadGrant = task.GitHubReadGrant || d.workspaceGitHubReadGrant(task.WorkspaceID)
+	if task.GitHubReadGrant {
+		task.PriorWorkDir, task.PriorSessionID = "", ""
+	}
+	// Recheck before preparation in case the workspace policy changed while
+	// handleTask was waiting for the local directory lock.
+	localAssignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	if err != nil {
+		return TaskResult{}, err
+	}
+	d.registerTaskRepos(task.WorkspaceID, task.ID, task.Repos, task.GitHubReadGrant)
 	defer d.clearTaskRepoRefs(task.WorkspaceID, task.ID)
 
 	entry, ok := d.agents()[provider]
@@ -10029,12 +10076,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 
-	// Resolve any local_directory assignment here so runTask knows whether
-	// this run uses worktree mode (which may reuse a prior conversation env
-	// root without creating an empty task directory under resolvedRoot).
-	// handleTask already validated + locked the path for worker tasks; leader
-	// tasks intentionally skip the assignment.
-	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 	taskCtx.ScratchEnabled = !task.CodeVerification && !slices.ContainsFunc(task.ProjectResources, func(resource ProjectResourceData) bool {
 		return resource.ResourceType == localDirectoryResourceType
 	})
@@ -11223,7 +11264,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_ISSUE_IDENTIFIER"] = task.IssueIdentifier
 	}
 	var daemonManagedEnvKeys []string
-	configuredBotMode := task.AgentGitIdentityMode == "bot" || d.taskConfiguredGitIdentityMode(task) == "bot"
+	configuredBotMode := task.GitHubReadGrant || task.AgentGitIdentityMode == "bot" || d.taskConfiguredGitIdentityMode(task) == "bot"
 	githubEnabled := d.workspaceGitHubEnabled(task.WorkspaceID)
 	var agentCustomEnv map[string]string
 	if task.Agent != nil {
@@ -11231,6 +11272,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if managedConfig != "" {
 		agentCustomEnv = agent.ManagedClaudeCustomEnv(agentCustomEnv)
+	}
+	if task.GitHubReadGrant {
+		agentCustomEnv = maps.Clone(agentCustomEnv)
+		for key := range agentCustomEnv {
+			switch strings.ToUpper(key) {
+			case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR":
+				delete(agentCustomEnv, key)
+			}
+		}
 	}
 	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
 	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
@@ -11246,6 +11296,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		} else if ghShimDir != "" && ghShimPath != "" && realGHPath != "" {
 			ghShimReady = true
 		}
+	}
+	if task.GitHubReadGrant && !ghShimReady {
+		return TaskResult{}, errors.New("GitHub read grants require the task GitHub shim")
 	}
 	var managedGHToken string
 	var botMode bool
@@ -11327,6 +11380,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	if task.GitHubReadGrant {
+		agentEnv["GIT_CONFIG_GLOBAL"] = os.DevNull
+		agentEnv["GIT_CONFIG_NOSYSTEM"] = "1"
+		agentEnv["GIT_CONFIG_COUNT"] = "0"
+		agentEnv["GIT_CONFIG_PARAMETERS"] = ""
+		agentEnv["GIT_TERMINAL_PROMPT"] = "0"
+		agentEnv["GIT_ASKPASS"] = ""
+		agentEnv["SSH_ASKPASS"] = ""
+	}
 	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
 	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
 
@@ -11378,7 +11440,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 	}
 	// Keep host config out of every managed path, including failed shim or token setup.
-	if agentEnv[agent.IsolateHostGHEnv] == "1" && !(gitHubCLIAuthMode == execenv.GitHubCLIAuthCustomEnv && customSetsGHConfigDir) {
+	if task.GitHubReadGrant {
+		dir, err := os.MkdirTemp(taskTempDir, "gh-config-")
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("isolate GitHub read grant CLI config: %w", err)
+		}
+		agentEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = dir
+		agentEnv["GH_CONFIG_DIR"] = dir
+	} else if agentEnv[agent.IsolateHostGHEnv] == "1" && !(gitHubCLIAuthMode == execenv.GitHubCLIAuthCustomEnv && customSetsGHConfigDir) {
 		dir := d.ensureEmptyGHConfigDir(taskTempDir)
 		if dir == "" {
 			return TaskResult{}, fmt.Errorf("cannot isolate GitHub CLI configuration")
@@ -11425,7 +11494,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
-	if managedConfig != "" {
+	if managedConfig != "" || task.GitHubReadGrant {
 		taskWarmPool = nil
 	}
 	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
@@ -11833,6 +11902,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		InitiatorGitName:     task.InitiatorGitName,
 		InitiatorGitEmail:    task.InitiatorGitEmail,
 		AgentGitIdentityMode: task.AgentGitIdentityMode,
+		GitHubReadGrant:      task.GitHubReadGrant,
 		GitHubBotName:        task.GitHubBotName,
 		GitHubBotEmail:       task.GitHubBotEmail,
 		RuntimeID:            task.RuntimeID,

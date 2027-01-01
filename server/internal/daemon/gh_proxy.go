@@ -193,7 +193,8 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			return
 		}
 
-		if len(req.ReviewThreadIDs) > 0 {
+		activeTask.GitHubReadGrant = activeTask.GitHubReadGrant || d.workspaceGitHubReadGrant(activeTask.WorkspaceID)
+		if len(req.ReviewThreadIDs) > 0 && !activeTask.GitHubReadGrant {
 			if resp, ok := d.reviewThreadAuth(r.Context(), bearerToken, activeTask, req.ReviewThreadIDs); ok {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(resp)
@@ -211,6 +212,12 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if activeTask.GitHubReadGrant {
+			w.Header().Set("Cache-Control", "no-store")
+			if resp.Mode != "bot" {
+				w.WriteHeader(http.StatusForbidden)
+			}
+		}
 		_ = json.NewEncoder(w).Encode(resp)
 	}
 }
@@ -218,6 +225,39 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask, req ghAuthRequest) ghAuthResponse {
 	resp, _ := d.resolveGHAuthForBearer(ctx, "", task, req)
 	return resp
+}
+
+func (d *Daemon) checkGHReadQuota(ctx context.Context, task activeRepoCheckoutTask, req ghAuthRequest) ghAuthResponse {
+	switch req.ReadBucket {
+	case "":
+		return ghAuthResponse{}
+	case "core", "graphql", "mixed":
+	default:
+		return ghAuthResponse{Mode: "blocked", Reason: "unknown GitHub read quota bucket"}
+	}
+	// Reserve a full token attempt within the CLI's auth deadline.
+	checkCtx, cancel := context.WithTimeout(ctx, ghRepoTokenLimits.budget-ghRepoTokenLimits.attemptTimeout)
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-read/%s", task.WorkspaceID, req.ReadBucket)
+	body := map[string]any{"task_id": task.TaskID, "repo_url": strings.TrimSpace(req.RepoURL)}
+	if task.GitHubReadGrant {
+		body["read_grant"] = true
+	}
+	err := d.client.postJSON(checkCtx, path, body, nil)
+	cancel()
+	// Only legacy workspaces may fall back when quota admission is unavailable.
+	var refused *requestError
+	if errors.As(err, &refused) && refused.StatusCode >= 400 && refused.StatusCode < 500 &&
+		refused.StatusCode != http.StatusNotFound && refused.StatusCode != http.StatusRequestTimeout {
+		blocked := ghAuthResponse{Mode: "blocked", Reason: err.Error()}
+		if refused.StatusCode == http.StatusTooManyRequests {
+			blocked.retryAfter = refused.RetryAfter
+		}
+		return blocked
+	}
+	if task.GitHubReadGrant && err != nil {
+		return ghAuthResponse{Mode: "blocked", Reason: "GitHub read quota unavailable"}
+	}
+	return ghAuthResponse{}
 }
 
 func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string, task activeRepoCheckoutTask, req ghAuthRequest) (ghAuthResponse, bool) {
@@ -229,6 +269,25 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 	}
 	if !checkActive() {
 		return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+	}
+
+	if task.GitHubReadGrant || d.workspaceGitHubReadGrant(task.WorkspaceID) {
+		task.GitHubReadGrant = true
+		if d.client == nil || strings.TrimSpace(req.RepoURL) == "" || len(req.ReviewThreadIDs) != 0 ||
+			(req.OperationKind != "" && req.OperationKind != "repo") {
+			return ghAuthResponse{Mode: "blocked", Reason: "GitHub read grants require one repository"}, true
+		}
+		if blocked := d.checkGHReadQuota(ctx, task, req); blocked.Mode != "" {
+			return blocked, checkActive()
+		}
+		token, err := d.client.issueGitHubRepoTokenWithRetry(ctx, task, req.RepoURL, ghRepoTokenLimits)
+		if !checkActive() {
+			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+		}
+		if err != nil {
+			return ghAuthResponse{Mode: "blocked", Reason: "GitHub read grant unavailable"}, true
+		}
+		return ghAuthResponse{Mode: "bot", Token: token.Token}, true
 	}
 
 	// Respect explicit host compatibility mode, but never let pausing GitHub
@@ -248,28 +307,8 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 
 	repoURL := strings.TrimSpace(req.RepoURL)
 	if repoURL != "" && d.client != nil && strings.Contains(strings.ToLower(repoURL), "github.com") {
-		if req.ReadBucket != "" {
-			switch req.ReadBucket {
-			case "core", "graphql", "mixed":
-			default:
-				return ghAuthResponse{Mode: "blocked", Reason: "unknown GitHub read quota bucket"}, true
-			}
-			// Reserve a full token attempt within the CLI's auth deadline.
-			checkCtx, cancel := context.WithTimeout(ctx, ghRepoTokenLimits.budget-ghRepoTokenLimits.attemptTimeout)
-			path := fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-read/%s", task.WorkspaceID, req.ReadBucket)
-			err := d.client.postJSON(checkCtx, path, map[string]string{"task_id": task.TaskID, "repo_url": repoURL}, nil)
-			cancel()
-			// Honor explicit refusals. An unavailable or older quota service
-			// leaves the normal managed token checks in charge.
-			var refused *requestError
-			if errors.As(err, &refused) && refused.StatusCode >= 400 && refused.StatusCode < 500 &&
-				refused.StatusCode != http.StatusNotFound && refused.StatusCode != http.StatusRequestTimeout {
-				blocked := ghAuthResponse{Mode: "blocked", Reason: err.Error()}
-				if refused.StatusCode == http.StatusTooManyRequests {
-					blocked.retryAfter = refused.RetryAfter
-				}
-				return blocked, checkActive()
-			}
+		if blocked := d.checkGHReadQuota(ctx, task, req); blocked.Mode != "" {
+			return blocked, checkActive()
 		}
 		if tok, ok, active := d.cachedGHRepoTokenIfTaskActive(bearerToken, task.TaskID, repoURL); !active {
 			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false

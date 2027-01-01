@@ -15,6 +15,9 @@ const (
 const (
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
 	DaemonCapabilityCoalescedCommentsV1 = "coalesced-comments-v1"
+	// DaemonCapabilityGitHubReadGrantV1 advertises support for enforcing
+	// workspace GitHub read grants throughout task execution.
+	DaemonCapabilityGitHubReadGrantV1 = "github-read-grant-v1"
 	// DaemonCapabilityLocalWorktreeV1 advertises that the daemon implements
 	// worktree mode for local_directory resources (execution_mode=worktree).
 	//

@@ -122,7 +122,11 @@ func localDirectoryAssignmentForTask(task Task, daemonID string) (*localDirector
 	if task.IsLeaderTask || task.QuickCreatePrompt != "" {
 		return nil, nil
 	}
-	return findLocalDirectoryAssignment(task.ProjectResources, daemonID)
+	assignment, err := findLocalDirectoryAssignment(task.ProjectResources, daemonID)
+	if assignment != nil && task.GitHubReadGrant {
+		return nil, errors.New("local_directory is unavailable when GitHub read grants are enabled")
+	}
+	return assignment, err
 }
 
 // localDirectoryLockExempt reports whether a task may run inside an in_place

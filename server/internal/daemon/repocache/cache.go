@@ -56,7 +56,11 @@ func gitEnv() []string {
 // gitEnvWithConfig is gitEnv plus extra per-command config entries, appended
 // after safe.directory so they apply to this one Git process only.
 func gitEnvWithConfig(extra [][2]string) []string {
-	base := withCMessages(os.Environ())
+	return gitEnvWithBaseConfig(os.Environ(), extra)
+}
+
+func gitEnvWithBaseConfig(base []string, extra [][2]string) []string {
+	base = withCMessages(base)
 
 	// Find the existing GIT_CONFIG_COUNT so we append at the next index
 	// rather than overwriting any env-scoped git config (auth, URL

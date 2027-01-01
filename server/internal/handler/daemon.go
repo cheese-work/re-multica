@@ -5571,6 +5571,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, message, taskfailure.ReasonRuntimeAccessDenied, "qoder_github_read_grant", http.StatusForbidden, message)
 		}
 		resp.WorkspaceSlug = ws.Slug
+		resp.GitHubReadGrant = githubReadGrantPolicy(ws.Settings).Enabled
+		// Managed Qoder enforces policy in its server-side credential resolver.
+		if resp.GitHubReadGrant && runtime.Provider != qoderruntime.Provider &&
+			!requestHasClientCapability(r, protocol.DaemonCapabilityGitHubReadGrantV1) {
+			const message = "Update the daemon to run tasks in this workspace with GitHub read grants enabled"
+			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, message, taskfailure.ReasonRuntimeAccessDenied, "github_read_grant_unsupported", http.StatusForbidden, message)
+		}
 		if issueNumber > 0 {
 			resp.IssueIdentifier = service.IssueIdentifier(ws.IssuePrefix, issueNumber)
 		}
@@ -5595,11 +5602,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	} else if standaloneQoder {
 		return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "workspace", resp.WorkspaceID)
 	} else {
-		slog.Warn("task claim: failed to load workspace for context injection",
-			"task_id", uuidToString(task.ID),
-			"workspace_id", resp.WorkspaceID,
-			"error", err,
-		)
+		failure := h.rejectClaimSourceLoad(r.Context(), task, err, "workspace", resp.WorkspaceID)
+		failure.awaitStaleReclaim = true
+		return resp, nil, nil, 0, 0, failure
 	}
 
 	// Workspace status catalog (MUL-6460): active CUSTOM statuses only, so the

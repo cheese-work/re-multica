@@ -368,6 +368,7 @@ type activeRepoCheckoutTask struct {
 	InitiatorGitName     string
 	InitiatorGitEmail    string
 	AgentGitIdentityMode string
+	GitHubReadGrant      bool
 	GitHubBotName        string
 	GitHubBotEmail       string
 	RuntimeID            string
@@ -951,6 +952,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		req.WorkspaceID = activeTask.WorkspaceID
 		req.TaskID = activeTask.TaskID
 		req.AgentName = activeTask.AgentName
+		activeTask.GitHubReadGrant = activeTask.GitHubReadGrant || d.workspaceGitHubReadGrant(activeTask.WorkspaceID)
 
 		if d.repoCache == nil {
 			http.Error(w, "repo cache not initialized", http.StatusInternalServerError)
@@ -969,10 +971,25 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		checkoutCtx := r.Context()
 		if d.client != nil {
 			managedToken = &managedRepoToken{client: d.client, task: activeTask}
-			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, activeTask, req.URL))
+			auth := d.managedCacheRemoteAuth(managedToken, activeTask, req.URL)
+			if activeTask.GitHubReadGrant {
+				checkoutCtx = repocache.WithRequiredRemoteAuth(checkoutCtx, auth)
+			} else {
+				checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, auth)
+			}
 		}
 
-		registeredURL, err := d.ensureRepoReady(checkoutCtx, req.WorkspaceID, req.URL)
+		if activeTask.GitHubReadGrant {
+			if managedToken == nil || !isManagedGitHubRemote(req.URL) {
+				http.Error(w, "GitHub read grant unavailable", http.StatusForbidden)
+				return
+			}
+			if _, err := managedToken.get(r.Context(), req.URL); err != nil {
+				http.Error(w, "GitHub read grant unavailable", http.StatusForbidden)
+				return
+			}
+		}
+		registeredURL, err := d.ensureRepoReady(checkoutCtx, req.WorkspaceID, req.URL, activeTask.GitHubReadGrant)
 		if err != nil {
 			if r.Context().Err() != nil {
 				d.logger.Debug("repo checkout readiness cancelled", "url", req.URL, "error", err)
@@ -1000,7 +1017,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		}
 		req.URL = registeredURL
 		effectiveGitMode := d.checkoutGitIdentityMode(activeTask)
-		if effectiveGitMode != "bot" {
+		if effectiveGitMode != "bot" && !activeTask.GitHubReadGrant {
 			checkoutCtx = r.Context()
 		}
 
@@ -1030,7 +1047,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		}
 
 		var gitIdentity *repocache.GitIdentityConfig
-		if effectiveGitMode == "bot" && managedToken != nil {
+		if (effectiveGitMode == "bot" || activeTask.GitHubReadGrant) && managedToken != nil {
 			// A cold checkout may already have exhausted the token retries
 			// during cache sync, even if Git could clone without the token.
 			var tokenResp *GitHubRepoTokenResponse
@@ -1190,11 +1207,12 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		activeTask, authResult := d.activeRepoCheckoutTask(r)
+		activeTask, bearer, authResult := d.activeRepoCheckoutTaskWithToken(r)
 		if authResult != repoCheckoutAuthOK {
 			d.writeRepoCheckoutAuthError(w, authResult)
 			return
 		}
+		activeTask.GitHubReadGrant = activeTask.GitHubReadGrant || d.workspaceGitHubReadGrant(activeTask.WorkspaceID)
 		if d.client == nil {
 			http.Error(w, "daemon client unavailable", http.StatusServiceUnavailable)
 			return
@@ -1219,12 +1237,20 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			}
 		}
 		if !strings.EqualFold(host, "github.com") || repoPath == "" {
+			if activeTask.GitHubReadGrant {
+				http.Error(w, "GitHub read grant unavailable", http.StatusForbidden)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		repoURL := "https://github.com/" + repoPath
 		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(r.Context(), activeTask, repoURL, gitCredentialRepoTokenLimits)
 		if err != nil {
+			if activeTask.GitHubReadGrant {
+				http.Error(w, "GitHub read grant unavailable", http.StatusForbidden)
+				return
+			}
 			d.logger.Warn("git credential helper: token fetch failed",
 				"workspace_id", activeTask.WorkspaceID,
 				"task_id", activeTask.TaskID,
@@ -1236,6 +1262,13 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 		if tokenResp == nil || !tokenResp.Managed || tokenResp.Token == "" {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if activeTask.GitHubReadGrant {
+			if !d.isActiveRepoCheckoutTask(bearer, activeTask.TaskID) {
+				http.Error(w, "run is no longer active", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintf(w, "username=x-access-token\npassword=%s\n", tokenResp.Token)
@@ -1269,6 +1302,10 @@ func (d *Daemon) packageRunTokenHandler() http.HandlerFunc {
 		task, auth := d.activeRepoCheckoutTask(r)
 		if auth != repoCheckoutAuthOK {
 			d.writeRepoCheckoutAuthError(w, auth)
+			return
+		}
+		if task.GitHubReadGrant || d.workspaceGitHubReadGrant(task.WorkspaceID) {
+			http.Error(w, "package-run is unavailable with GitHub read grants", http.StatusForbidden)
 			return
 		}
 		var input struct {
