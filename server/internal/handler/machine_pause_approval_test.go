@@ -13,6 +13,29 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
+func TestMachineResumeWithOwnerPAT(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	t.Setenv("MULTICA_CONFIG_WRITE_MODE", "off")
+	owner, _ := newTwoFactorUser(t)
+	dbfx.Member(t, testWorkspaceID, owner, "owner")
+	runtimeID := dbfx.Runtime(t, "pat-resume-machine", testutil.Cols{"owner_id": owner})
+	dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$1, paused_at=clock_timestamp(), pause_reason='Maintenance' WHERE id=$1", runtimeID)
+
+	req := withURLParam(sessionRequest(owner, http.MethodPatch, "/", map[string]bool{
+		"paused": false, "apply_to_machine": true,
+	}), "runtimeId", runtimeID)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	req = req.WithContext(middleware.WithPersonalAccessToken(req.Context(), middleware.PATAuth{UserID: owner}))
+	testutil.Call(t, testHandler.UpdateAgentRuntime, req).Want(http.StatusOK)
+	var resumed bool
+	dbfx.QueryRow(t, "SELECT paused_at IS NULL AND pause_reason IS NULL FROM agent_runtime WHERE id=$1", runtimeID).Scan(&resumed)
+	if !resumed {
+		t.Fatal("machine remained paused after owner CLI resume")
+	}
+}
+
 func TestMachinePausePasskeyApproval(t *testing.T) {
 	enablePasskeys(t)
 	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "machine-pause-test")
@@ -109,7 +132,23 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 		call(testHandler.ApplyConfigApproval, owner, credential, view.ID, approved).Want(http.StatusForbidden)
 	}
 	call(testHandler.ApplyConfigApproval, admin, middleware.CredentialSessionBearer, view.ID, approved).Want(http.StatusForbidden)
-	receipt := ownerCall(testHandler.ApplyConfigApproval, view.ID, approved).Want(http.StatusOK).Map()
+	lock, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(t.Context())
+	if _, err := lock.Exec(t.Context(), "SELECT id FROM agent_runtime WHERE id=$1 FOR NO KEY UPDATE", f.claudeRuntime); err != nil {
+		t.Fatal(err)
+	}
+	busy := ownerCall(testHandler.ApplyConfigApproval, view.ID, approved).Want(http.StatusServiceUnavailable)
+	if !strings.Contains(busy.Body.String(), "try again") {
+		t.Fatalf("machine lock contention must be retryable: %s", busy.Body.String())
+	}
+	if err := lock.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertState(true, "Earlier reason")
+	receipt := ownerCall(testHandler.ApplyConfigApproval, view.ID, proof(view.ID)).Want(http.StatusOK).Map()
 	if receipt["status"] != "applied" || receipt["continuation"].(map[string]any)["state"] != "scheduled" {
 		t.Fatalf("unexpected receipt: %v", receipt)
 	}
@@ -127,4 +166,15 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 	resume, _ := proposalChanges(t, propose("resume", false, "", http.StatusCreated))
 	ownerCall(testHandler.ApplyConfigApproval, resume.ID, proof(resume.ID)).Want(http.StatusOK)
 	assertState(false, "")
+
+	chat := dbfx.ChatSession(t, f.requesterID)
+	f.taskID, _ = f.chatRun(t, chat)
+	dbfx.Cleanup(t, "DELETE FROM agent_config_proposal WHERE task_id=$1", f.taskID)
+	chatProposal, _ := proposalChanges(t, propose("chat-pause", true, exact, http.StatusCreated))
+	var recipients []string
+	dbfx.QueryRow(t, `SELECT array_agg(recipient_id::text) FROM inbox_item
+		WHERE type = 'config_approval_requested' AND details->>'proposal_id' = $1`, chatProposal.ID).Scan(&recipients)
+	if len(recipients) != 1 || recipients[0] != testUserID {
+		t.Fatalf("only the chat owner should receive this approval: %v", recipients)
+	}
 }

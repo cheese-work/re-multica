@@ -226,8 +226,10 @@ func deliverConfigApproval(ctx context.Context, q *db.Queries, notices *inbox.De
 	default:
 		title = "Review an agent profile change"
 	}
+	chatOriginatorOnly := p.Operation.String == workspaceRepoAddOperation ||
+		p.Operation.String == workspaceSettingsOperation || p.Operation.String == machinePauseOperation
 	for _, member := range members {
-		if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
+		if chatOriginatorOnly && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
 			continue
 		}
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {

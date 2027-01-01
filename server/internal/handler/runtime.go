@@ -19,7 +19,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
-	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -627,7 +626,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Paused != nil && (isMachineCredentialActor(r) || middleware.IsPersonalAccessToken(r.Context())) {
+	if req.Paused != nil && isMachineCredentialActor(r) {
 		command := "multica runtime resume " + runtimeID + " --request '<why>'"
 		if *req.Paused {
 			command = "multica runtime pause " + runtimeID + " --reason '<exact pause reason>' --request '<why>'"

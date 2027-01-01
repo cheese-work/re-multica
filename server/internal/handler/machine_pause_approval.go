@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -102,6 +103,9 @@ func machinePauseRevision(ctx context.Context, conn dbExecutor, rt db.AgentRunti
 		ids = append(ids, id)
 		state = append(state, id, paused, reason, resumed)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
 	if !found {
 		return nil, "", errors.New("machine target changed")
 	}
@@ -109,7 +113,7 @@ func machinePauseRevision(ctx context.Context, conn dbExecutor, rt db.AgentRunti
 	if err != nil {
 		return nil, "", err
 	}
-	return ids, sha256Hex(string(raw)), rows.Err()
+	return ids, sha256Hex(string(raw)), nil
 }
 
 func (h *Handler) prepareMachinePause(ctx context.Context, workspace pgtype.UUID, task db.AgentTaskQueue, input machinePauseInput) (machinePauseChange, string, error) {
@@ -161,6 +165,10 @@ func checkMachinePauseApproval(w http.ResponseWriter, ctx context.Context, q *db
 		rt, err := machinePauseTarget(ctx, q, p.WorkspaceID, task.OriginatorUserID, change.RuntimeID)
 		if err == nil && rt.DaemonID.String == change.DaemonID {
 			ids, revision, err := machinePauseRevision(ctx, conn, rt, lock)
+			if service.IsLockNotAvailable(err) {
+				writeError(w, http.StatusServiceUnavailable, "the machine is busy; try again")
+				return params, 0, false
+			}
 			if err == nil && configApprovalCurrent(p, revision, generation) {
 				params = db.SetAgentRuntimesPausedParams{ID: rt.ID, WorkspaceID: rt.WorkspaceID, DaemonID: rt.DaemonID, Paused: *change.Paused}
 				if change.PauseReason != nil {
