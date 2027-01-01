@@ -2,6 +2,7 @@ import { isBuiltInIssueStatus } from "@multica/core/issue-statuses";
 import { formatDateOnly } from "@multica/core/issues/date";
 import { SQUAD_HANDOFF_ROUND_LIMIT, type TimelineEntry } from "@multica/core/types";
 import type { useT } from "../../i18n";
+import { isScriptCredential } from "../../agents/components/tabs/task-failure";
 import { priorityLabel } from "../utils/priority-label";
 
 /** The activity fields the copy reads, shared by issue timelines and the project feed. */
@@ -92,22 +93,24 @@ export function formatActivity(
   if (hasRunActionAttribution(entry)) {
     const name = entry.actor_name || resolveActorName?.(entry.actor_type, entry.actor_id) || entry.actor_id;
     const isWebSession = details.credential_type === "session_cookie" && details.client_platform === "web";
+    const script = isScriptCredential(details.credential_type);
+    const reason = typeof rawDetails.reason === "string" ? rawDetails.reason.trim() : "";
+    let label: string;
     if (entry.action === "task_cancelled") {
-      if (details.credential_type === "pat") {
-        const reason = typeof rawDetails.reason === "string" ? rawDetails.reason.trim() : "";
-        return t(($) => $.activity.stopped_by_script, {
-          name,
-          reason: reason || t(($) => $.activity.no_stop_reason),
-        });
-      }
-      return isWebSession
-        ? t(($) => $.activity.cancelled_by_actor, { name })
-        : t(($) => $.activity.stopped_with_account, { name });
+      label = script
+        ? t(($) => $.activity.stopped_by_script, { name, reason: reason || t(($) => $.activity.no_stop_reason) })
+        : isWebSession
+          ? t(($) => $.activity.cancelled_by_actor, { name })
+          : t(($) => $.activity.stopped_with_account, { name });
+    } else {
+      label = script
+        ? t(($) => $.activity.rerun_by_script, { name })
+        : isWebSession
+          ? t(($) => $.activity.rerun_by_actor, { name })
+          : t(($) => $.activity.rerun_with_account, { name });
     }
-    if (details.credential_type === "pat") return t(($) => $.activity.rerun_by_script, { name });
-    return isWebSession
-      ? t(($) => $.activity.rerun_by_actor, { name })
-      : t(($) => $.activity.rerun_with_account, { name });
+    const agent = details.agent_id && resolveActorName?.("agent", details.agent_id);
+    return agent ? `${label} · ${agent}` : label;
   }
   switch (entry.action) {
     case "created":

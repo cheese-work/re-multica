@@ -1,6 +1,10 @@
 import type { TaskCancellationActor } from "@multica/core/types";
 import type { useT } from "../../../i18n";
 
+export function isScriptCredential(credential: string | undefined): boolean {
+  return credential === "pat" || credential === "mcp_oauth";
+}
+
 type AgentsT = ReturnType<typeof useT<"agents">>["t"];
 
 // Stable translation keys for the canonical server taxonomy, provider-specific
@@ -133,7 +137,7 @@ export function cancellationActorLabel(
   const { credential_type, client_platform, reason } = task.cancelled_by;
   const name = task.cancelled_by.name?.trim();
   if (!name) return null;
-  if (credential_type === "pat") {
+  if (isScriptCredential(credential_type)) {
     return t(($) => $.task_failure.stopped_by_script, {
       name,
       reason: reason?.trim() || t(($) => $.task_failure.no_stop_reason),

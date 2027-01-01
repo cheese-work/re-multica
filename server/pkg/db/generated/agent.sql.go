@@ -1907,9 +1907,10 @@ SET status = 'cancelled',
     cancelled_by_id = $2,
     cancelled_by_name = $3,
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'cancellation_source', $4::jsonb,
         'reassigned_cancelled_task_id', id::text,
-        'reassigned_to_task_id', $4::text,
-        'reassigned_to_agent_id', $5::text,
+        'reassigned_to_task_id', $5::text,
+        'reassigned_to_agent_id', $6::text,
         'cancelled_comment_revisions', COALESCE((
             SELECT jsonb_object_agg(c.id::text, c.revision)
             FROM comment c
@@ -1918,7 +1919,7 @@ SET status = 'cancelled',
               AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
         ), '{}'::jsonb)
     )
-WHERE id = $6::uuid
+WHERE id = $7::uuid
   AND status = 'queued'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
@@ -1927,6 +1928,7 @@ type CancelQueuedIssueTaskForReassignParams struct {
 	CancelledByType     pgtype.Text `json:"cancelled_by_type"`
 	CancelledByID       pgtype.UUID `json:"cancelled_by_id"`
 	CancelledByName     pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource  []byte      `json:"cancellation_source"`
 	ReassignedToTaskID  string      `json:"reassigned_to_task_id"`
 	ReassignedToAgentID string      `json:"reassigned_to_agent_id"`
 	ID                  pgtype.UUID `json:"id"`
@@ -1942,6 +1944,7 @@ func (q *Queries) CancelQueuedIssueTaskForReassign(ctx context.Context, arg Canc
 		arg.CancelledByType,
 		arg.CancelledByID,
 		arg.CancelledByName,
+		arg.CancellationSource,
 		arg.ReassignedToTaskID,
 		arg.ReassignedToAgentID,
 		arg.ID,
@@ -8184,7 +8187,7 @@ SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
        CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
             THEN jsonb_build_object('comment', atq.result->'comment')
        END::jsonb AS result,
-       atq.error, atq.created_at, atq.context, atq.runtime_id, capacity_spill_from_runtime_id, atq.work_dir,
+       atq.error, atq.created_at, atq.context, atq.not_before, atq.runtime_id, capacity_spill_from_runtime_id, atq.work_dir,
        atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
        atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
        atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
@@ -8225,6 +8228,7 @@ type ListIssueTimelineTasksRow struct {
 	Error                      pgtype.Text        `json:"error"`
 	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
 	Context                    []byte             `json:"context"`
+	NotBefore                  pgtype.Timestamptz `json:"not_before"`
 	RuntimeID                  pgtype.UUID        `json:"runtime_id"`
 	CapacitySpillFromRuntimeID pgtype.UUID        `json:"capacity_spill_from_runtime_id"`
 	WorkDir                    pgtype.Text        `json:"work_dir"`
@@ -8297,6 +8301,7 @@ func (q *Queries) ListIssueTimelineTasks(ctx context.Context, arg ListIssueTimel
 			&i.Error,
 			&i.CreatedAt,
 			&i.Context,
+			&i.NotBefore,
 			&i.RuntimeID,
 			&i.CapacitySpillFromRuntimeID,
 			&i.WorkDir,
