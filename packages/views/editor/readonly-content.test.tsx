@@ -1002,9 +1002,9 @@ describe("issue comment shell verification", () => {
     );
     const blocks = container.querySelectorAll(".code-block-wrapper");
     expect(blocks).toHaveLength(2);
-    expect(blocks[0].querySelector('[role="status"]')?.textContent).toBe("Read-only");
-    expect(blocks[0].textContent).toContain("U+202E");
-    expect(blocks[1].querySelector('[role="status"]')).toBeNull();
+    expect(blocks[0]?.querySelector('[role="status"]')?.textContent).toBe("Read-only");
+    expect(blocks[0]?.textContent).toContain("U+202E");
+    expect(blocks[1]?.querySelector('[role="status"]')).toBeNull();
   });
 
   it.each([
