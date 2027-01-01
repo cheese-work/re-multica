@@ -11,6 +11,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimIssueWaitPreview = `-- name: ClaimIssueWaitPreview :one
+INSERT INTO issue_wait_preview (workspace_id, issue_id, reason, episode)
+SELECT i.workspace_id, i.id, $1, $2
+FROM issue i
+WHERE i.workspace_id = $3 AND i.id = $4
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = i.workspace_id FOR KEY SHARE)
+FOR KEY SHARE OF i
+ON CONFLICT DO NOTHING
+RETURNING issue_id
+`
+
+type ClaimIssueWaitPreviewParams struct {
+	Reason      string      `json:"reason"`
+	Episode     string      `json:"episode"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// The unique key prevents two sweeps from logging the same episode.
+func (q *Queries) ClaimIssueWaitPreview(ctx context.Context, arg ClaimIssueWaitPreviewParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, claimIssueWaitPreview,
+		arg.Reason,
+		arg.Episode,
+		arg.WorkspaceID,
+		arg.IssueID,
+	)
+	var issue_id pgtype.UUID
+	err := row.Scan(&issue_id)
+	return issue_id, err
+}
+
 const claimScheduledAutopilotAlert = `-- name: ClaimScheduledAutopilotAlert :one
 INSERT INTO scheduled_autopilot_alert (autopilot_id, incident)
 SELECT a.id, $1::text FROM autopilot a WHERE a.id = $2::uuid
@@ -174,6 +205,57 @@ func (q *Queries) ListIncompleteIssueWaits(ctx context.Context, arg ListIncomple
 			&i.MissingOwner,
 			&i.MissingDeadline,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMergedIssueWaitCandidates = `-- name: ListMergedIssueWaitCandidates :many
+SELECT target.id, extract(epoch FROM target.status_changed_at)::text AS episode
+FROM issue target
+LEFT JOIN issue_status status ON status.workspace_id = target.workspace_id AND status.key = target.status
+WHERE target.workspace_id = $1 AND target.status = 'merged'
+  AND COALESCE(status.category, 'started') NOT IN ('done','closed')
+  AND EXISTS (
+      SELECT 1 FROM issue_wakeup w
+      JOIN issue waiter ON waiter.workspace_id = w.workspace_id AND waiter.id = w.issue_id
+      LEFT JOIN issue_status ws ON ws.workspace_id = waiter.workspace_id AND ws.key = waiter.status
+      WHERE w.workspace_id = target.workspace_id AND w.enabled AND w.kind = 'event'
+        AND (w.expires_at IS NULL OR w.expires_at > $2::timestamptz)
+        AND w.condition->>'type' = 'other_issue' AND w.condition->>'state' = 'done'
+        AND w.condition->>'issue_id' = target.id::text
+        AND waiter.status NOT IN ('done','cancelled')
+        AND COALESCE(ws.category, 'started') NOT IN ('done','closed')
+  )
+ORDER BY target.id
+`
+
+type ListMergedIssueWaitCandidatesParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	AsOf        pgtype.Timestamptz `json:"as_of"`
+}
+
+type ListMergedIssueWaitCandidatesRow struct {
+	ID      pgtype.UUID `json:"id"`
+	Episode string      `json:"episode"`
+}
+
+// Several dependent waits can refer to the same acceptance step.
+func (q *Queries) ListMergedIssueWaitCandidates(ctx context.Context, arg ListMergedIssueWaitCandidatesParams) ([]ListMergedIssueWaitCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listMergedIssueWaitCandidates, arg.WorkspaceID, arg.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMergedIssueWaitCandidatesRow{}
+	for rows.Next() {
+		var i ListMergedIssueWaitCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Episode); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

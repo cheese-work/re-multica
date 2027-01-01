@@ -147,7 +147,7 @@ func TestStuckWorkPreviewsOverdueWakeOnce(t *testing.T) {
 		})
 	}
 	overdue := newIssue("Overdue", "in_progress", "2026-12-31")
-	newIssue("Due today", "in_progress", "2027-01-01")
+	newIssue("Due on second scan", "in_progress", "2027-01-02")
 	newIssue("Closed", "done", "2026-12-31")
 	active := newIssue("Active", "in_progress", "2026-12-31")
 	f.fx.Task(t, f.agentID, testutil.Cols{"issue_id": active, "runtime_id": f.runtimes[0], "status": "running"})
@@ -179,11 +179,50 @@ func TestStuckWorkPreviewsOverdueWakeOnce(t *testing.T) {
 	if err := svc.noticeStuckWork(t.Context(), ws, f.now); err != nil {
 		t.Fatal(err)
 	}
+	for _, scan := range []time.Time{f.now, f.now.AddDate(0, 0, 1)} {
+		if err := svc.noticeStuckWork(t.Context(), ws, scan); err != nil {
+			t.Fatal(err)
+		}
+	}
 	const message = "overdue issue wait would wake assignee"
 	if strings.Count(logs.String(), message) != 1 || !strings.Contains(logs.String(), "issue_id="+overdue) {
 		t.Fatalf("want one overdue issue preview for %s, got %s", overdue, logs.String())
 	}
 	if got := f.fx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", overdue); got != 0 {
 		t.Fatalf("log-only audit queued %d runs", got)
+	}
+}
+
+func TestStuckWorkPreviewsMergedDependencyOnce(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	ws := util.MustParseUUID(f.fx.WorkspaceID)
+	f.exec(`INSERT INTO issue_status(workspace_id,key,name,category,color,position)
+		VALUES ($1,'merged','Merged','started','#888888',60)`, ws)
+	target := f.fx.Issue(t, "Merged target", testutil.Cols{"status": "merged"})
+	done := f.fx.Issue(t, "Accepted target", testutil.Cols{"status": "done"})
+	for _, dependency := range []string{target, target, done} {
+		waiter := f.fx.Issue(t, "Wait for acceptance", testutil.Cols{"status": "blocked"})
+		f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,
+			kind,mode,event_types,condition)
+			VALUES (gen_random_uuid(),$1,$2,$3,$4,'wait for acceptance','event','once','{condition.met}',
+			jsonb_build_object('type','other_issue','state','done','issue_id',$5::text))`,
+			ws, waiter, f.agentID, f.fx.UserID, dependency)
+	}
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	svc := IssueWakeupService{Tasks: f.svc}
+	for _, scan := range []time.Time{f.now, f.now, f.now.AddDate(0, 0, 1)} {
+		if err := svc.noticeStuckWork(t.Context(), ws, scan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const message = "merged issue is still awaited for done"
+	if strings.Count(logs.String(), message) != 1 || !strings.Contains(logs.String(), "issue_id="+target) {
+		t.Fatalf("want one preview for merged issue %s, got %s", target, logs.String())
+	}
+	if got := f.fx.Count(t, "SELECT count(*) FROM issue_wakeup WHERE workspace_id=$1 AND enabled", ws); got != 3 {
+		t.Fatalf("preview changed the active waits: got %d, want 3", got)
 	}
 }
