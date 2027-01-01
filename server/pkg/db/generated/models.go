@@ -1526,6 +1526,7 @@ type Issue struct {
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
 	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
+	ExperienceCard      []byte             `json:"experience_card"`
 }
 
 type IssueBlocker struct {
@@ -1844,6 +1845,13 @@ type IssueViewPreference struct {
 	ScopeID     pgtype.UUID        `json:"scope_id"`
 	Prefs       []byte             `json:"prefs"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type IssueWaitPreview struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Reason      string      `json:"reason"`
+	Episode     string      `json:"episode"`
 }
 
 type IssueWakeup struct {

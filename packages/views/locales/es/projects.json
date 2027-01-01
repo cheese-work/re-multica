@@ -226,6 +226,7 @@
     }
   },
   "resources": {
+    "folder": "Carpeta",
     "verify": "Verificar acceso",
     "checking": "Verificando…",
     "unknown": "No se pudo verificar. Inténtalo de nuevo.",

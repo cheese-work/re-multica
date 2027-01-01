@@ -340,6 +340,9 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr = validateDeadlineEdit(ctx, tx, current, &edit); innerErr != nil {
 			return innerErr
 		}
+		if innerErr = checkExperienceClose(ctx, q, current, params.Status.String); innerErr != nil {
+			return innerErr
+		}
 		issue, cancelledWakeups, innerErr = updateIssueAndRuns(ctx, q, current, params)
 		if innerErr != nil {
 			return innerErr
@@ -3861,6 +3864,12 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := checkExperienceClose(r.Context(), h.Queries, db.Issue{WorkspaceID: wsUUID}, status); err != nil {
+		if !writeExperienceCloseError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to check experience close gate")
+		}
+		return
+	}
 	if !validateIssueEnum(w, "priority", priority, validIssuePriorities) {
 		return
 	}
@@ -4517,6 +4526,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	if err = validateDeadlineEdit(ctx, tx, current, &edit); err != nil {
 		return db.Issue{}, current, false, err
 	}
+	if err = checkExperienceClose(ctx, qtx, current, params.Status.String); err != nil {
+		return db.Issue{}, current, false, err
+	}
 	issue, cancelledWakeups, err := updateIssueAndRuns(ctx, qtx, current, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
@@ -4975,7 +4987,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		if writeAudienceError(w, err) || writeIssueBlockerError(w, err) {
 			return
 		}
-		if writeIssueStatusRaceError(w, err) {
+		if writeIssueStatusRaceError(w, err) || writeExperienceCloseError(w, err) {
 			return
 		}
 		if errors.Is(err, errDeadlineProtected) || errors.Is(err, errDeadlineBasisRequired) {
@@ -5821,6 +5833,16 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	skip := func(issueID, identifier, code, message string) {
 		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeSkipped, Code: code, Message: message})
 	}
+	skipExperienceClose := func(issueID, identifier string, err error) bool {
+		if !errors.Is(err, errExperienceCardRequired) {
+			return false
+		}
+		results = append(results, batchIssueResult{
+			IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeSkipped,
+			Code: experienceCardRequiredCode, Message: experienceCardRequiredHint, Example: experienceExample(),
+		})
+		return true
+	}
 	skipRunChoice := func(issueID, identifier string, err error) bool {
 		var choice *issueCancelRunsRequired
 		if !errors.As(err, &choice) {
@@ -6030,6 +6052,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.Updates.CancelRuns, actorType, actorID, callerRun)
 		}
 		if req.DryRun {
+			err := checkExperienceClose(writeCtx, h.Queries, prevIssue, params.Status.String)
+			if skipExperienceClose(issueID, identifier, err) {
+				continue
+			}
+			if err != nil {
+				skip(issueID, identifier, "internal_error", "failed to check experience close gate")
+				continue
+			}
 			if move, ok := writeCtx.Value(issueProjectMoveKey{}).(issueProjectMove); ok {
 				err := checkProjectMove(writeCtx, h.Queries, wsUUID, move.source, params.ProjectID, move.approval)
 				if denial := audienceError(err); denial != nil {
@@ -6153,6 +6183,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, errDeadlineProtected) || errors.Is(err, errDeadlineBasisRequired) {
 				skip(issueID, identifier, "invalid_due_date", err.Error())
+				continue
+			}
+			if skipExperienceClose(issueID, identifier, err) {
 				continue
 			}
 			if errors.Is(err, errBlockedWithoutTypedWait) {
