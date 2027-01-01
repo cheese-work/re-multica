@@ -84,6 +84,9 @@ const deleteIssuesSQL = `
 WITH doomed_issues AS MATERIALIZED (
     SELECT id FROM issue WHERE <where>
 ),
+deleted_wait_previews AS (
+    DELETE FROM issue_wait_preview WHERE issue_id IN (SELECT id FROM doomed_issues)
+),
 doomed_tasks AS MATERIALIZED (
     SELECT id FROM agent_task_queue WHERE issue_id IN (SELECT id FROM doomed_issues)
 ),` + taskDependents + `,

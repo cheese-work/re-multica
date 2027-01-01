@@ -1,4 +1,18 @@
 {
+  "host": {
+    "title": "호스트 메트릭",
+    "history": "호스트 기록",
+    "no_sample": "호스트 측정값 없음",
+    "empty": "이 기간에 측정값이 없습니다",
+    "loading": "측정값을 불러오는 중...",
+    "usage": "{{name}} 사용량",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "오프라인",
+    "stale": "오래된 데이터",
+    "live": "실시간",
+    "not_measured": "측정 안 됨"
+  },
   "claim_pause": {
     "since": "{{since}}부터",
     "since_unknown": "시작 시각이 보고되지 않음",
@@ -249,13 +263,18 @@
       "agent": "에이전트",
       "no_issue": "태스크 없는 실행",
       "stays_not_an_issue": "태스크에 속하지 않아 옮길 수 없습니다.",
-      "stays_no_backup": "준비된 예비 기기가 없습니다. 에이전트 페이지에서 설정하세요.",
+      "stays_no_backup": "준비된 예비 기기가 없습니다.",
       "stays_cannot_steer": "일찍 끝내도록 요청할 수 없습니다.",
       "stays_follow_up": "이 태스크의 다음 실행이 이미 기다리고 있습니다.",
       "stays_no_access": "이 에이전트의 실행을 시작할 권한이 없습니다.",
       "stays_project_folder": "이 기기에 있는 프로젝트 폴더에서 작업하고 있습니다.",
       "move": "{{name}}(으)로 옮기기",
-      "move_effect": "준비된 예비 기기가 없습니다. {{name}}이(가) 이 에이전트의 예비 기기가 되고 실행은 그곳에서 이어집니다.",
+      "move_effect": "실행을 이동하면 대상 기기가 에이전트의 예비 기기로 지정되고 해당 실행이 그곳에서 계속됩니다.",
+      "backup_settings": "예비 기기 설정",
+      "group_backup_or_settled": "예비 기기가 있거나 이동 중 또는 완료됨",
+      "group_other_staying": "이 기기에 남는 다른 실행",
+      "run_count_other": "실행 {{count}}개",
+      "affected_other": "영향받는 실행 {{count}}개",
       "move_failed": "실행을 옮기지 못했습니다. 다시 시도하세요."
     },
     "shutdown": {
@@ -278,6 +297,20 @@
       "toast_cleared": "기기 이름을 지웠습니다",
       "toast_failed": "기기 이름 변경에 실패했습니다"
     }
+  },
+  "run_verification": {
+    "title": "2단계 인증",
+    "require": "실행 시작 전에 인증",
+    "scope": "각자 자신의 실행에 대해 인증하며, 모든 워크스페이스에 적용됩니다.",
+    "window": "다시 인증하기까지",
+    "custom": "사용자 지정...",
+    "custom_label": "분({{min}}-{{max}})",
+    "required": "실행 시작 전에 필요",
+    "verified_until": "{{time}}까지 인증되어 있습니다.",
+    "end_now": "지금 종료",
+    "save_failed": "2단계 인증 설정을 저장하지 못했습니다",
+    "end_failed": "인증을 종료하지 못했습니다",
+    "agent_note": "이 머신에서는 2단계 인증 후에 실행이 시작됩니다."
   },
   "health": {
     "online": {

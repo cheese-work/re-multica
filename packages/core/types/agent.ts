@@ -234,6 +234,8 @@ export type TaskFailureReason =
   | "runtime_offline"
   | "runtime_access_revoked"
   | "project_access_revoked"
+  | "verification_expired"
+  | "verification_unattributed"
   | "runtime_reconnect_timeout"
   | "runtime_recovery"
   | "manual";
@@ -371,6 +373,8 @@ export interface AgentTask {
     | "completed"
     | "failed"
     | "cancelled";
+  /** Whose two-step verification a `deferred` run waits for; absent when it waits for none. */
+  needs_verification_from?: string;
   priority: number;
   dispatched_at: string | null;
   started_at: string | null;
@@ -624,6 +628,12 @@ export interface MikaBootstrapResponse extends Agent {
 }
 
 /**
+ * An agent the caller may not open but meets in content they can read
+ * (`GET /api/agent-names`): what it takes to show who it is, and no more.
+ */
+export type AgentName = Pick<Agent, "id" | "name" | "avatar_url">;
+
+/**
  * An agent as the agent list returns it: everything that names, places or
  * picks one. Its prompt and the descriptions of its skills are not part of the
  * list; `AgentDetail` (`GET /api/agents/:id`) carries them.
@@ -730,6 +740,8 @@ export interface Agent {
    * who can see the run.
    */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  may_read_restricted_tool_details?: boolean;
+  can_grant_restricted_tool_details_read?: boolean;
   visibility: AgentVisibility;
   /**
    * Authoritative invocation permission mode (MUL-3963). The `visibility`
@@ -946,6 +958,7 @@ export interface UpdateAgentRequest {
   instructions?: string;
   /** Agent owner or workspace owner/admin only. See `Agent.tool_details_visibility`. */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  may_read_restricted_tool_details?: boolean;
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id?: string;

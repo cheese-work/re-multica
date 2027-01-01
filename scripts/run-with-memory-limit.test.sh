@@ -45,6 +45,8 @@ mode = sys.argv[1]
 marker = pathlib.Path("/dev/shm") / os.environ["TEST_MARKER"]
 assert not marker.exists()
 marker.write_bytes(b"private")
+if mode == "exit137":
+    sys.exit(137)
 if mode == "oom":
     blocks = [bytearray(b"x" * (1024 * 1024)) for _ in range(100)]
     sys.exit(0)
@@ -84,8 +86,16 @@ mkfifo ready release
 sibling=$!
 read -r sibling_scope <ready
 status=0
-"$wrapper" oom || status=$?
+"$wrapper" exit137 2>plain.err || status=$?
 test "$status" = 137
+if grep -q 'was killed (memory limit' plain.err; then
+  echo 'FAIL: a plain exit 137 was classified as a memory kill' >&2
+  exit 1
+fi
+status=0
+"$wrapper" oom 2>oom.err || status=$?
+test "$status" = 137
+grep -q 'was killed (memory limit 67108864 bytes)' oom.err
 systemctl --user --quiet is-active "$sibling_scope"
 printf '.' >release
 wait "$sibling"

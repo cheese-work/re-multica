@@ -60,8 +60,11 @@ import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
 import { machineSlotsRuntime } from "./runtime-daemon-slots";
+import { HostHistory, useHostMetrics } from "./host-metrics";
+import { isDesktopShell } from "../../platform/local-directory";
 import { MachinePauseSection } from "./machine-pause-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
+import { RunVerificationSection } from "./run-verification-section";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
 import { canDeleteRuntime } from "./runtime-permissions";
@@ -221,6 +224,8 @@ export function RuntimeDetailPage({
     : null;
   const isAdmin =
     currentMember?.role === "owner" || currentMember?.role === "admin";
+  const hostMetrics = useHostMetrics(wsId, !isDesktopShell() && machine?.mode === "local");
+  const hostID = machine?.runtimes.find((runtime) => typeof runtime.metadata?.host_id === "string")?.metadata?.host_id;
   const canAddRuntime =
     isAdmin && machine?.mode === "local" && !!machine.daemonId;
   const renameTarget = useMemo(() => {
@@ -369,6 +374,7 @@ export function RuntimeDetailPage({
             }
             description={summary}
           />
+          {hostMetrics && <HostHistory workspace={wsId} machine={typeof hostID === "string" ? `host:${hostID}` : machine.id} />}
           <SandboxReadings scope="machine" recovery entries={machine.runtimes.map((runtime) => ({ runtime, name: runtime.name }))} />
 
           <MachineClaimWarnings machine={machine} workload={claimWorkload(tasks)} />
@@ -400,6 +406,8 @@ export function RuntimeDetailPage({
               editableRuntimeId={renameTarget?.runtimeId ?? null}
             />
           )}
+
+          <RunVerificationSection runtimes={machine.runtimes} currentUserId={currentUserId} now={now} />
 
           <ObjectSection
             title={t(($) => $.machine.metrics.runtimes)}

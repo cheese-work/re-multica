@@ -105,6 +105,14 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 		t.Fatalf("invalid source locators: %v", locators)
 	}
 	call(owner, session, testHandler.ListConfigApprovals, http.MethodGet, "/?chat_session_id="+chat, "", nil).Want(http.StatusForbidden)
+	ownerChat := dbfx.ChatSession(t, f.requesterID, testutil.Cols{"creator_id": owner})
+	ownerChatRun, ownerChatMessage := f.chatRun(t, ownerChat, testutil.Cols{"originator_user_id": owner})
+	ownerChatProposal := propose(owner, ownerChatRun, proposal, http.StatusCreated).Map()["id"].(string)
+	locators = nil
+	call(owner, session, testHandler.ListConfigApprovals, http.MethodGet, "/?chat_session_id="+ownerChat, "", nil).Want(http.StatusOK).JSON(&locators)
+	if len(locators) != 1 || locators[0].ID != ownerChatProposal || locators[0].SourceID != ownerChatMessage {
+		t.Fatalf("invalid owner chat locators: %v", locators)
+	}
 	for _, proposalID := range []string{id, chatProposal} {
 		card := call(owner, session, testHandler.GetConfigApproval, http.MethodGet, "/", proposalID, nil).Want(http.StatusOK).Map()
 		if card["changes"] == nil || card["can_decide"] != true || card["source_id"] != nil {

@@ -41,6 +41,7 @@ export interface AgentQuestionItem {
  * card; `text` is the agent's own text shown above it.
  */
 export interface AgentQuestion {
+  concept_decision_url?: string;
   details?: Record<string, string>;
   holds_step?: string;
   text?: string;
@@ -61,6 +62,7 @@ export interface AgentQuestionAnnotation {
 
 /** Set on a member's answer to an agent question. */
 export interface AgentQuestionAnswer {
+  decision_scope?: "appearance";
   question_comment_id: string;
   answers: AgentQuestionAnswerItem[];
   /** The thread's quotes that were submitted with the card (MUL-12053). */
@@ -176,6 +178,9 @@ export interface CommentTriggerOutcome {
   target_id: string;
   status: CommentTriggerStatus | string;
   reason_code: string;
+  // Set only when the comment named no one and the agent it would have started
+  // on its own refused the author. Older servers omit it and stay silent.
+  source?: "issue_assignee" | "thread_parent" | string;
 }
 
 export type CommentTriggerSource =

@@ -36,6 +36,25 @@ func (q *Queries) CheckBrowserPush(ctx context.Context, arg CheckBrowserPushPara
 	return exists, err
 }
 
+const claimBrowserPushReceipt = `-- name: ClaimBrowserPushReceipt :execrows
+INSERT INTO browser_push_receipt (card_id, endpoint_digest)
+VALUES ($1, sha256(convert_to($2::text, 'UTF8')))
+ON CONFLICT DO NOTHING
+`
+
+type ClaimBrowserPushReceiptParams struct {
+	CardID   pgtype.UUID `json:"card_id"`
+	Endpoint string      `json:"endpoint"`
+}
+
+func (q *Queries) ClaimBrowserPushReceipt(ctx context.Context, arg ClaimBrowserPushReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimBrowserPushReceipt, arg.CardID, arg.Endpoint)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteBrowserPush = `-- name: DeleteBrowserPush :exec
 DELETE FROM browser_push WHERE user_id = $1 AND login_id = $2
 AND ($3::text = '' OR endpoint = $3)
@@ -61,6 +80,15 @@ func (q *Queries) DeleteExpiredBrowserPush(ctx context.Context) error {
 	return err
 }
 
+const deleteExpiredBrowserPushReceipts = `-- name: DeleteExpiredBrowserPushReceipts :exec
+DELETE FROM browser_push_receipt WHERE created_at < now() - interval '1 day'
+`
+
+func (q *Queries) DeleteExpiredBrowserPushReceipts(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredBrowserPushReceipts)
+	return err
+}
+
 const listBrowserPush = `-- name: ListBrowserPush :many
 SELECT b.endpoint, b.user_id, b.login_id, b.p256dh, b.auth_secret, b.application_key, b.expires_at, b.focused_tab, b.focused_until, b.classic, w.slug, u.email,
        m.role AS membership
@@ -72,14 +100,12 @@ LEFT JOIN notification_preference n ON n.workspace_id = w.id AND n.user_id = b.u
 WHERE b.user_id = $2 AND b.application_key = $3
 AND b.expires_at > now() AND b.focused_until < now()
 AND (n.preferences->>'system_notifications') IS DISTINCT FROM 'muted'
-AND (NOT $4::boolean OR (n.preferences->>'chat_replies') IS DISTINCT FROM 'muted')
 `
 
 type ListBrowserPushParams struct {
 	WorkspaceID    pgtype.UUID `json:"workspace_id"`
 	UserID         pgtype.UUID `json:"user_id"`
 	ApplicationKey string      `json:"application_key"`
-	Chat           bool        `json:"chat"`
 }
 
 type ListBrowserPushRow struct {
@@ -99,12 +125,7 @@ type ListBrowserPushRow struct {
 }
 
 func (q *Queries) ListBrowserPush(ctx context.Context, arg ListBrowserPushParams) ([]ListBrowserPushRow, error) {
-	rows, err := q.db.Query(ctx, listBrowserPush,
-		arg.WorkspaceID,
-		arg.UserID,
-		arg.ApplicationKey,
-		arg.Chat,
-	)
+	rows, err := q.db.Query(ctx, listBrowserPush, arg.WorkspaceID, arg.UserID, arg.ApplicationKey)
 	if err != nil {
 		return nil, err
 	}

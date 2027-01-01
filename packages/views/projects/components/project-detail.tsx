@@ -4,7 +4,7 @@ import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } fro
 import { createScopedIssueViewStore } from "@multica/core/issues/stores/view-store";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout } from "react-resizable-panels";
-import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Monitor, Pencil, Trash2, Type } from "@multica/ui/icons";
+import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Monitor, Pencil, Plus, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { onlineManager, useQuery } from "@tanstack/react-query";
@@ -15,6 +15,7 @@ import { isFeatureLockedError } from "@multica/core/billing";
 import type { ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
+import { recordProjectUse } from "@multica/core/projects";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
 import { projectDetailOptions, projectSubscriptionOptions } from "@multica/core/projects/queries";
 import { Spinner } from "@multica/ui/components/ui/spinner";
@@ -259,6 +260,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   useRegisterCommandBarContext(
     useMemo(() => (project ? { kind: "project", project } : null), [project]),
   );
+  useEffect(() => {
+    recordProjectUse(userId, wsId, project?.id);
+  }, [userId, wsId, project?.id]);
   const recordRecentContext = useRecentContextStore((s) => s.recordVisit);
   useEffect(() => {
     if (project) {
@@ -700,7 +704,22 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
             tabs={projectTabs}
             menu={projectMenu}
             badge={archived ? <ArchivedProjectTag /> : undefined}
-            trailing={sidebarToggle}
+            trailing={
+              <>
+                {tab === "overview" && !archived && !guest && (
+                  <Button
+                    size="sm"
+                    aria-label={t(($) => $.workbench.new_issue)}
+                    className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                    onClick={() => useModalStore.getState().open("create-issue", { project_id: project.id })}
+                  >
+                    <Plus aria-hidden="true" />
+                    <span className="hidden sm:inline">{t(($) => $.workbench.new_issue)}</span>
+                  </Button>
+                )}
+                {sidebarToggle}
+              </>
+            }
           />
           {archived && (
             <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>

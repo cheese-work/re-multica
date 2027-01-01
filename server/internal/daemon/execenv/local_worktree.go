@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -252,6 +253,9 @@ type LocalWorktree struct {
 	// Set by the daemon when a pre-commit step failed in a way that would make
 	// the committed branch wrong (see AbortWithReason).
 	aborted error
+	// Checkout hooks may have put edits in a submodule before the agent or
+	// provider setup runs, so Discard must keep the worktree.
+	preserveOnDiscard bool
 }
 
 // MarshalJSON / UnmarshalJSON carry this struct's unexported state across the
@@ -272,22 +276,24 @@ func (w *LocalWorktree) MarshalJSON() ([]byte, error) {
 	type wire LocalWorktree
 	return json.Marshal(struct {
 		*wire
-		CreatedBranch   bool        `json:"created_branch"`
-		UserState       string      `json:"user_state"`
-		PriorState      string      `json:"prior_state"`
-		Owner           branchOwner `json:"owner"`
-		TracksState     bool        `json:"tracks_state"`
-		SnapshotPending bool        `json:"snapshot_pending"`
-		TaskID          string      `json:"task_id"`
+		CreatedBranch     bool        `json:"created_branch"`
+		UserState         string      `json:"user_state"`
+		PriorState        string      `json:"prior_state"`
+		Owner             branchOwner `json:"owner"`
+		TracksState       bool        `json:"tracks_state"`
+		SnapshotPending   bool        `json:"snapshot_pending"`
+		TaskID            string      `json:"task_id"`
+		PreserveOnDiscard bool        `json:"preserve_on_discard"`
 	}{
-		wire:            (*wire)(w),
-		CreatedBranch:   w.createdBranch,
-		UserState:       w.userState,
-		PriorState:      w.priorState,
-		Owner:           w.owner,
-		TracksState:     w.tracksState,
-		SnapshotPending: w.snapshotPending,
-		TaskID:          w.taskID,
+		wire:              (*wire)(w),
+		CreatedBranch:     w.createdBranch,
+		UserState:         w.userState,
+		PriorState:        w.priorState,
+		Owner:             w.owner,
+		TracksState:       w.tracksState,
+		SnapshotPending:   w.snapshotPending,
+		TaskID:            w.taskID,
+		PreserveOnDiscard: w.preserveOnDiscard,
 	})
 }
 
@@ -295,13 +301,14 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 	type wire LocalWorktree
 	aux := struct {
 		*wire
-		CreatedBranch   bool        `json:"created_branch"`
-		UserState       string      `json:"user_state"`
-		PriorState      string      `json:"prior_state"`
-		Owner           branchOwner `json:"owner"`
-		TracksState     bool        `json:"tracks_state"`
-		SnapshotPending bool        `json:"snapshot_pending"`
-		TaskID          string      `json:"task_id"`
+		CreatedBranch     bool        `json:"created_branch"`
+		UserState         string      `json:"user_state"`
+		PriorState        string      `json:"prior_state"`
+		Owner             branchOwner `json:"owner"`
+		TracksState       bool        `json:"tracks_state"`
+		SnapshotPending   bool        `json:"snapshot_pending"`
+		TaskID            string      `json:"task_id"`
+		PreserveOnDiscard bool        `json:"preserve_on_discard"`
 	}{wire: (*wire)(w)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -317,6 +324,7 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 		// The helper process made the worktree; this is the daemon learning of it.
 		runWorktrees.Store(filepath.Clean(w.Path), w.GitRoot)
 	}
+	w.preserveOnDiscard = aux.PreserveOnDiscard
 	return nil
 }
 
@@ -474,18 +482,22 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 		tracksState: plan.tracksState && actualBranch == plan.name,
 	}
 
-	// Tear the worktree back down on every failure below. A half-replayed tree
-	// is the worst outcome available: it looks like a working checkout, so
-	// nothing downstream questions it, while the agent silently reads different
-	// code than the user has. The branch goes with it only when this prepare
-	// created it — a continued branch carries earlier turns' work, and dropping
-	// it because THIS turn could not start would destroy the very thing the
-	// task was meant to build on.
-	rollback := func() {
+	// A checkout hook may have populated a submodule before replay. Keep
+	// that work if the remainder of preparation cannot finish.
+	rollback := func(reason error) error {
+		if wt.preserveOnDiscard {
+			return fmt.Errorf("%w; the task worktree is preserved at %s", reason, worktreePath)
+		}
 		removeLocalWorktreeDir(gitRoot, worktreePath, logger)
 		if createdBranch {
 			dropBranch(gitRoot, actualBranch, logger)
 		}
+		return reason
+	}
+	populated, err := hasPopulatedSubmodule(worktreePath)
+	wt.preserveOnDiscard = populated || err != nil
+	if err != nil {
+		return nil, rollback(fmt.Errorf("inspect existing submodule checkouts: %w", err))
 	}
 
 	// Replay the user's directory into the worktree.
@@ -496,8 +508,25 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// changed after that is new information there.
 	replay, replayErr := replayUserState(worktreePath, plan, userState, logger)
 	if replayErr != nil {
-		rollback()
-		return nil, replayErr
+		return nil, rollback(replayErr)
+	}
+	// A conflicted .gitmodules belongs to the agent along with the other
+	// replay conflicts. Its working file cannot be parsed until resolved.
+	if _, err := os.Lstat(filepath.Join(worktreePath, ".gitmodules")); !slices.Contains(replay.conflicts, ".gitmodules") && !errors.Is(err, os.ErrNotExist) {
+		sourceGitDir, err := runGitTrimmed(gitRoot, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return nil, rollback(err)
+		}
+		taskGitDir, err := runGitTrimmed(worktreePath, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return nil, rollback(err)
+		}
+		submodules := taskSubmodules{taskRoot: worktreePath, taskGitDir: taskGitDir}
+		err = submodules.prepare(worktreePath, gitRoot, sourceGitDir, plan.base)
+		wt.preserveOnDiscard = wt.preserveOnDiscard || submodules.existingCheckout
+		if err != nil {
+			return nil, rollback(err)
+		}
 	}
 	lease.mark("replay")
 	wt.ReplayConflicts = replay.conflicts
@@ -521,10 +550,11 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// entries cannot be committed without committing conflict markers, and the
 	// agent has not had its turn at them yet.
 	if len(replay.conflicts) == 0 {
-		dirty, dirtyErr := worktreeIsDirty(worktreePath)
+		// The parent baseline can record gitlink changes. Edits inside a
+		// reused submodule stay in place for the agent and finalization.
+		dirty, dirtyErr := worktreeStatusIsDirty(worktreePath, "dirty")
 		if dirtyErr != nil {
-			rollback()
-			return nil, fmt.Errorf("execenv: could not inspect the prepared worktree for %q: %w", gitRoot, dirtyErr)
+			return nil, rollback(fmt.Errorf("execenv: could not inspect the prepared worktree for %q: %w", gitRoot, dirtyErr))
 		}
 		// A branch this prepare created gets its baseline even when there was
 		// nothing to replay. Two things need it. The empty case is the one that
@@ -539,8 +569,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 				// Without a baseline the task cannot tell the user's work from the
 				// agent's, so it would later commit the user's files as if the agent
 				// had produced them. Refuse rather than deliver a misleading branch.
-				rollback()
-				return nil, fmt.Errorf("execenv: could not record a baseline commit for the replayed state of %q: %w", gitRoot, baseErr)
+				return nil, rollback(fmt.Errorf("execenv: could not record a baseline commit for the replayed state of %q: %w", gitRoot, baseErr))
 			}
 			// The branch now stands on a commit that carries this turn's snapshot,
 			// and everything downstream measures the delivery against it.
@@ -719,6 +748,13 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, err
 				"the worktree is preserved at %s (listed by `git worktree list` in %s) — resolve the conflict there, "+
 				"or re-run the task and let the agent finish the merge",
 			w.Branch, quotedPaths(unmerged), w.Path, w.GitRoot)
+	}
+
+	// Persist submodule commits before the parent stages their gitlinks.
+	if err := w.saveSubmodules(); err != nil {
+		outcome.Branch = ""
+		outcome.PreservedPath = w.Path
+		return outcome, fmt.Errorf("%w; the work is preserved in the worktree at %s", err, w.Path)
 	}
 
 	// Treat "can't tell" like "dirty": committing costs an empty commit at
@@ -901,6 +937,12 @@ func (w *LocalWorktree) Discard(logger *slog.Logger) {
 	if err := w.RestoreRuntimeConfigTracking(); err != nil {
 		if logger != nil {
 			logger.Warn("execenv: could not restore runtime config tracking before discarding worktree", "error", err)
+		}
+		return
+	}
+	if w.preserveOnDiscard {
+		if logger != nil {
+			logger.Warn("execenv: kept task worktree containing pre-existing submodule work", "path", w.Path, "branch", w.Branch)
 		}
 		return
 	}
@@ -1195,14 +1237,18 @@ func commitIdentityArgs(dir string) []string {
 }
 
 func worktreeIsDirty(worktreePath string) (bool, error) {
-	out, err := runGit(worktreePath, "status", "--porcelain")
+	return worktreeStatusIsDirty(worktreePath, "none")
+}
+
+func worktreeStatusIsDirty(worktreePath, ignoreSubmodules string) (bool, error) {
+	out, err := runGit(worktreePath, "status", "--porcelain", "--ignore-submodules="+ignoreSubmodules)
 	if err != nil {
 		return false, fmt.Errorf("git status: %s: %w", strings.TrimSpace(out), err)
 	}
-	if strings.TrimSpace(out) != "" {
-		return true, nil
+	if strings.TrimSpace(out) != "" || ignoreSubmodules == "dirty" {
+		return strings.TrimSpace(out) != "", nil
 	}
-	opts, ok := runWorktreeOptions(worktreePath, nil)
+	opts, ok := runCheckoutOptions(worktreePath, nil)
 	if !ok {
 		return false, nil
 	}
@@ -2799,13 +2845,15 @@ func runGit(dir string, args ...string) (string, error) {
 // runGitEnv is runGit with extra environment entries, for the one caller that
 // has to redirect GIT_INDEX_FILE.
 func runGitEnv(dir string, extraEnv []string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
+	return collectGitOutput(gitCommand(dir, extraEnv, args))
+}
 
-	cmd, finish, err := gitCommand(dir, extraEnv, args)
+func collectGitOutput(cmd *exec.Cmd, finish func() error, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
 	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
 	return string(out), errors.Join(err, finish())
 }

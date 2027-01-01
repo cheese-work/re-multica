@@ -175,7 +175,7 @@ func TestSetupQuarantineIssueStartServices(t *testing.T) {
 	marker := quarantineWorkspace(t)
 	_, err = testHandler.TaskService.EnqueueTaskForIssue(t.Context(), issue)
 	wantSetupQuarantine(t, err)
-	_, err = testHandler.TaskService.EnqueueTaskForWorkflowHandoff(t.Context(), issue, "Guard", parseUUID(testUserID))
+	_, err = testHandler.TaskService.EnqueueTaskForWorkflowHandoff(t.Context(), issue, "Guard", service.RunActor{UserID: parseUUID(testUserID)})
 	wantSetupQuarantine(t, err)
 	_, err = testHandler.TaskService.EnqueueTaskForThreadParent(t.Context(), issue, parseUUID(agent), parseUUID(commentID))
 	wantSetupQuarantine(t, err)

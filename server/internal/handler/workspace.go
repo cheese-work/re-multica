@@ -38,6 +38,13 @@ var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9]`)
 var workspaceSlugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 var issuePrefixPattern = regexp.MustCompile(`^[A-Z0-9]{1,10}$`)
 
+// Member join sources persisted on member.join_source (MUL-12580).
+const (
+	memberJoinSourceCreator     = "creator"
+	memberJoinSourceEmailInvite = "email_invite"
+	memberJoinSourceShareLink   = "share_link"
+)
+
 // defaultIssuePrefixFromSlug derives a new workspace's default issue prefix
 // from its slug: alphanumerics only, first 4 chars, uppercased.
 // Examples: "acme" → "ACME", "front-end" → "FRON", "team-2" → "TEAM".
@@ -460,6 +467,7 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: ws.ID,
 		UserID:      parseUUID(userID),
 		Role:        "owner",
+		JoinSource:  pgtype.Text{String: memberJoinSourceCreator, Valid: true},
 	})
 	if err != nil {
 		slog.Warn("add owner failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -1086,6 +1094,7 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(target.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(target.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1135,6 +1144,7 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(member.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(member.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1926,7 +1936,12 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		},
 		{
 			name: "delete pull requests",
-			run:  func() error { return qtx.DeleteWorkspacePullRequests(ctx, wsID) },
+			run: func() error {
+				if err := qtx.LockWorkspaceGitHubPullRequestsForDelete(ctx, wsID); err != nil {
+					return err
+				}
+				return qtx.DeleteWorkspacePullRequests(ctx, wsID)
+			},
 		},
 		{
 			name: "delete integrations",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readdirSync, existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1376,7 +1376,7 @@ test("PR migration check fails visibly for an unknown trigger and passes after r
   assert.match(result.stderr, /::error::Scheduled deploy.*990600_trigger.up.sql/);
   git(h.dir, "checkout", "-q", h.marked);
   assert.equal(check().status, 0);
-  assert.match(result.stderr, /split out.*approval/i);
+  assert.match(result.stderr, /only after Cheese approves.*blocks later scheduled deploys/i);
 });
 
 test("migration approval failure is isolated from required CI jobs", () => {
@@ -1385,18 +1385,41 @@ test("migration approval failure is isolated from required CI jobs", () => {
   const strict = jobs.filter(job => job.includes("cd-deploy.mjs migrations"));
   assert.deepEqual(strict.map(job => job.split(":")[0]), ["migration-compatibility"]);
   assert.match(strict[0], /^    if: github\.event_name == 'pull_request'$/m);
-  assert.match(strict[0], /fetch-depth: 2[\s\S]*node scripts\/cd-deploy\.mjs migrations HEAD\^1 --strict/);
+  assert.match(strict[0], /fetch-depth: 2/);
+  assert.match(strict[0], /contains\(github\.event\.pull_request\.labels\.\*\.name, 'migration-deploy-approved'\)/);
+  assert.match(ci, /pull_request:\n    branches: \[main\]\n    types: \[[^\]\n]*\blabeled\b/);
   // No direct or transitive dependency from changes, backend, frontend or their tests.
   assert.equal(ci.match(/\bmigration-compatibility\b/g)?.length, 1);
 });
 
-test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {
-  const h = history();
-  const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
-  git(h.dir, "checkout", "-q", h.trigger);
-  assert.match(notice(), /::notice::.*server\/migrations\/990600_trigger.up.sql/);
-  git(h.dir, "checkout", "-q", h.marked);
-  assert.doesNotMatch(notice(), /::notice::/);
+test("migration CI label preserves the warning and the scheduled deploy approval gate", async () => {
+  const ci = readFileSync(repoFile(".github/workflows/ci.yml"), "utf8");
+  const job = ci.split(/^  (?=[\w-]+:\s*$)/m).find(part => part.startsWith("migration-compatibility:\n"));
+  assert.ok(job, "migration compatibility job");
+  const step = job.match(/^        run: \|\n((?:^          .*\n)+)/m);
+  assert.ok(step, "migration compatibility shell step");
+  const script = step[1].replace(/^ {10}/gm, "");
+  const e = e5();
+  const migration = /server\/migrations\/990600_trigger\.up\.sql/;
+  const summary = join(e.state, "migration-summary");
+  git(e.h.dir, "checkout", "-q", e.h.trigger);
+  symlinkSync(repoFile("scripts"), join(e.h.dir, "scripts"), "junction");
+
+  for (const approved of ["false", "true"]) {
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+      cwd: e.h.dir,
+      encoding: "utf8",
+      env: { ...process.env, MIGRATION_DEPLOY_APPROVED: approved, GITHUB_STEP_SUMMARY: summary },
+    });
+    assert.equal(result.status, approved === "true" ? 0 : 1, result.stderr);
+    if (approved === "true") {
+      assert.match(result.stdout, migration);
+      assert.match(readFileSync(summary, "utf8"), migration);
+    } else {
+      assert.match(result.stderr, migration);
+    }
+    assert.equal(await e.go({ sha: e.h.trigger, slot: true, automatic: true, plan: true, dryRun: true }), "approval");
+  }
 });
 
 

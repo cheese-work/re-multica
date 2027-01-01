@@ -58,7 +58,7 @@ func (q *Queries) GetAgentReviewPass(ctx context.Context, arg GetAgentReviewPass
 }
 
 const listAgentReviewRetries = `-- name: ListAgentReviewRetries :many
-SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.deployments, p.delivery_class, p.delivery_class_attempted_at, p.queue_state, p.dequeue_reason, p.review_decision FROM github_pull_request p
+SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.local_reporter_id, p.local_merged_head_sha, p.deployments, p.delivery_class, p.delivery_class_attempted_at, p.queue_state, p.dequeue_reason, p.review_decision FROM github_pull_request p
 JOIN agent_review_pass r ON r.pull_request_id = p.id AND r.workspace_id = p.workspace_id
 WHERE p.state = 'open' AND r.retry_at <= now()
 ORDER BY r.retry_at, p.id LIMIT 50
@@ -102,6 +102,8 @@ func (q *Queries) ListAgentReviewRetries(ctx context.Context) ([]GithubPullReque
 			&i.ChecksRollupState,
 			&i.SnapshotHeadSha,
 			&i.SnapshotFetchedAt,
+			&i.LocalReporterID,
+			&i.LocalMergedHeadSha,
 			&i.Deployments,
 			&i.DeliveryClass,
 			&i.DeliveryClassAttemptedAt,
@@ -145,7 +147,8 @@ WITH linked_issues AS (
 SELECT DISTINCT n.commit_index::bigint AS commit_index, n.canonical_author,
     -- A non-running task with no end time cannot establish a lab.
     CASE WHEN t.completed_at IS NOT NULL OR t.status = 'running'
-         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider
+         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider,
+    COALESCE(receipt.receipt->>'model', '')::text AS model
 FROM names n
 JOIN agent_task_queue t ON t.agent_id = n.id
     AND t.issue_id IN (SELECT id FROM author_issues)
@@ -154,6 +157,7 @@ JOIN agent_task_queue t ON t.agent_id = n.id
     AND t.started_at < n.committed_at + interval '1 second'
     AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
 LEFT JOIN agent_runtime r ON r.id = t.runtime_id
+LEFT JOIN task_context_receipt receipt ON receipt.task_id = t.id AND receipt.workspace_id = $2
 WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
 `
 
@@ -169,6 +173,7 @@ type ListPullRequestAuthorProvidersRow struct {
 	CommitIndex     int64  `json:"commit_index"`
 	CanonicalAuthor string `json:"canonical_author"`
 	Provider        string `json:"provider"`
+	Model           string `json:"model"`
 }
 
 func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPullRequestAuthorProvidersParams) ([]ListPullRequestAuthorProvidersRow, error) {
@@ -186,7 +191,12 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 	items := []ListPullRequestAuthorProvidersRow{}
 	for rows.Next() {
 		var i ListPullRequestAuthorProvidersRow
-		if err := rows.Scan(&i.CommitIndex, &i.CanonicalAuthor, &i.Provider); err != nil {
+		if err := rows.Scan(
+			&i.CommitIndex,
+			&i.CanonicalAuthor,
+			&i.Provider,
+			&i.Model,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

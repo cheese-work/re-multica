@@ -207,7 +207,7 @@ O servidor pode procurar tarefas **In progress** ou **Cheese Decision** que nada
 
 - A verificação primeiro inicia uma execução do agente responsável ou do líder do squad, orientado a continuar, adicionar um despertar, perguntar com um cartão de pergunta ou mudar o status.
 - Uma tarefa que continua parada depois disso, ou sem agente para iniciar, recebe o label **Stopped (auto)**. Os cartões do quadro e as linhas da lista o exibem mesmo com os labels ocultos. Ele é removido quando a tarefa volta a andar.
-- Cada tarefa é despertada no máximo uma vez por dia, e ninguém recebe notificação na caixa de entrada.
+- Cada tarefa é despertada no máximo uma vez por dia. Se a última execução de uma tarefa em andamento atribuída a um agente foi cancelada, a verificação aplica o label **Stopped (auto)** sem esperar seis horas nem iniciar outra execução. O monitor de runtime envia um único alerta para a caixa de entrada dos responsáveis pelo workspace.
 
 Com `stopped_issue_check` ativado, uma execução concluída ou uma execução com falha sem novas tentativas automáticas pode acordar o responsável imediatamente uma vez quando não há próximo passo.
 

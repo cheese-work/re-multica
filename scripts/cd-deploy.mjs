@@ -814,7 +814,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       if (unsafe.length) {
         const message = "Scheduled deploy needs approval for migrations: " + unsafe.join(", ");
         if (process.argv[4] === "--strict") {
-          throw new GateError(message + ". Use additive SQL or split out the migration for separate deployment approval.");
+          throw new GateError(message
+            + ". Use additive SQL or split out the migration for separate deployment approval."
+            + " Add migration-deploy-approved only after Cheese approves the deploy."
+            + " Merging blocks later scheduled deploys until an authorized actor reruns the slot.");
         }
         console.log("::notice::" + message);
       }

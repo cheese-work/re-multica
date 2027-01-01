@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"runtime/debug"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -88,10 +89,34 @@ func (c *client) runHeartbeats() {
 // processHeartbeat invokes the hub's heartbeat handler for one queued beat and
 // writes back a daemon:heartbeat_ack.
 func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload) {
+	// The worker runs outside the HTTP middleware chain, so an unrecovered panic
+	// would take down the whole server process. Recover per beat, not around the
+	// worker loop: the beat goes unacknowledged and the queue keeps draining.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("daemon websocket heartbeat handler panicked",
+				"daemon_id", c.identity.DaemonID,
+				"runtime_id", payload.RuntimeID,
+				"panic", r,
+				"stack", string(debug.Stack()))
+		}
+	}()
 	// The runtime may have been invalidated (deleted, membership revoked)
 	// while this beat waited in the queue; refreshing its liveness now would
 	// keep a runtime alive that the server already let go.
-	if !c.allowsRuntime(payload.RuntimeID) {
+	c.runtimeMu.RLock()
+	_, allowed := c.runtimes[payload.RuntimeID]
+	identity := c.identity
+	if allowed && len(payload.Resources) > 0 {
+		// Resource samples apply to the daemon, but only active runtimes
+		// may receive them. The upgrade's lease map retains removed entries.
+		identity.RuntimeIDs = make([]string, 0, len(c.runtimes))
+		for id := range c.runtimes {
+			identity.RuntimeIDs = append(identity.RuntimeIDs, id)
+		}
+	}
+	c.runtimeMu.RUnlock()
+	if !allowed {
 		return
 	}
 	handler := c.hub.heartbeatHandler()
@@ -105,7 +130,7 @@ func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload
 	// cannot be safely un-run if the client cancels mid-script — the same
 	// invariant that keeps the HTTP heartbeat from putting a per-call timeout
 	// on PopPending. The natural bound is Redis's own server-side limits.
-	ack, err := handler(context.Background(), c.identity, payload.RuntimeID, payload)
+	ack, err := handler(context.Background(), identity, payload.RuntimeID, payload)
 	if err != nil {
 		slog.Warn("daemon websocket heartbeat handler failed",
 			"error", err,

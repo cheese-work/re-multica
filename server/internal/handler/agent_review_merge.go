@@ -13,6 +13,7 @@ import (
 type agentReviewGitObject struct{ SHA string }
 
 type agentReviewCommit struct {
+	SHA       string
 	Author    struct{ Login, Type string }
 	Committer struct{ Login string }
 	Parents   []agentReviewGitObject
