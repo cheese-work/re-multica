@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
-import type { AgentRuntime } from "@multica/core/types";
+import type { AgentRuntime, AgentTask } from "@multica/core/types";
 import { useLocale, useT } from "../../i18n";
 import { claimWorkload, claimsStatus, queuedClaimReason } from "./claim-status";
 import { runtimeMachineId, runtimeRowLabel, type RuntimeMachine } from "./runtime-machines";
@@ -69,15 +69,34 @@ export function MachineClaimWarnings({ machine, workload }: {
   );
 }
 
+export function useQueueWaitText() {
+  const t = useClaimText();
+  const locale = useLocale();
+  return (wait: NonNullable<AgentTask["queue_wait"]>) => {
+    const reason = wait.reason === "review_evidence_timeout" || wait.reason === "review_evidence_unavailable" ||
+      wait.reason === "claim_input_unavailable" || wait.reason === "review_checks" ? wait.reason : "claim_failed";
+    const parts = [t(($) => $.claim_pause.task_wait[reason])];
+    if (wait.attempts) parts.push(t(($) => $.claim_pause.task_wait.attempts, { count: wait.attempts }));
+    const next = Date.parse(wait.next_try_at ?? "");
+    if (Number.isFinite(next)) {
+      const at = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(next);
+      parts.push(t(($) => $.claim_pause.task_wait.next_try, { at }));
+    }
+    return parts.join(" · ");
+  };
+}
+
 export function AgentClaimWarning({ agentId, runtimes }: { agentId: string; runtimes: AgentRuntime[] }) {
   const wsId = useWorkspaceId();
   const t = useClaimText();
+  const queueWaitText = useQueueWaitText();
   const { data: tasks } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: false });
   if (!tasks?.some((task) => task.agent_id === agentId && task.status === "queued")) return null;
   const { active } = claimWorkload(tasks);
-  const reasons = new Set(tasks.filter((task) => task.agent_id === agentId).flatMap((task) => {
+  const reasons = new Set(tasks.filter((task) => task.agent_id === agentId && task.status === "queued" && !task.restricted).map((task) => {
+    if (task.queue_wait) return queueWaitText(task.queue_wait);
     const reason = queuedClaimReason(task, runtimes.find((runtime) => runtime.id === task.runtime_id), active.get(task.runtime_id));
-    return reason ? [t(($) => $.claim_pause.reason[reason])] : [];
+    return t(($) => $.claim_pause.reason[reason ?? "unknown"]);
   }));
   return reasons.size > 0 ? (
     <p className="text-caption text-warning">

@@ -2957,6 +2957,11 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  queue_wait: z.object({
+    reason: z.string(),
+    attempts: z.number().int().positive().optional().catch(undefined),
+    next_try_at: z.string().optional().catch(undefined),
+  }).optional().catch(undefined),
   provider_wait_reason: z.string().optional().catch(undefined),
   capacity_spill_from_runtime_id: z.string().optional(),
   capacity_spill_reason: z.string().optional(),

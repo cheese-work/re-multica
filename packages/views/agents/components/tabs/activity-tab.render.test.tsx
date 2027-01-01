@@ -17,7 +17,11 @@ import {
   type NavigationAdapter,
 } from "../../../navigation";
 
-const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents } };
+import enRuntimes from "../../../locales/en/runtimes.json";
+import { AgentClaimWarning } from "../../../runtimes/components/claim-warnings";
+import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
+
+const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents, runtimes: enRuntimes } };
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
@@ -77,10 +81,11 @@ function WorkSections({ onViewAll }: { onViewAll: () => void }) {
   </div>;
 }
 
-function renderTab(performance = false, onViewAll = vi.fn()) {
+function renderTab(performance = false, onViewAll = vi.fn(), showWarning = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (showWarning) queryClient.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, snapshotRef.current);
   const navigation: NavigationAdapter = {
     push: vi.fn(),
     replace: vi.fn(),
@@ -95,6 +100,7 @@ function renderTab(performance = false, onViewAll = vi.fn()) {
       <NavigationProvider value={navigation}>
         <QueryClientProvider client={queryClient}>
           <WorkspaceSlugProvider slug="acme">
+            {showWarning && <AgentClaimWarning agentId={baseAgent.id} runtimes={[]} />}
             {performance && <AgentPerformanceSummary agent={baseAgent} />}
             <VirtuosoMockContext.Provider value={{ viewportHeight: 1600, itemHeight: 40 }}>
               <WorkSections onViewAll={onViewAll} />
@@ -393,4 +399,15 @@ describe("AgentWorkSections failure label", () => {
     expect(label).not.toHaveClass("shrink-0");
     expect(await screen.findByText("Issue issue-1")).toBeInTheDocument();
   });
+});
+
+it("shows the stored claim failure on the agent page and queued run row", async () => {
+  snapshotRef.current = [{
+    ...historyTask(0), status: "queued", completed_at: null,
+    queue_wait: { reason: "review_evidence_timeout", attempts: 3, next_try_at: "2030-01-01T16:00:00Z" },
+  } as AgentTask];
+  renderTab(false, vi.fn(), true);
+  await screen.findByText(/^Waiting.*Reading pull request evidence timed out/);
+  expect(await screen.findByText(/^Reading pull request evidence timed out/)).toHaveTextContent(/3 failed claims.*Next try/);
+  expect(screen.queryByText(/Reason not reported/)).not.toBeInTheDocument();
 });
