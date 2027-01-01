@@ -15,6 +15,10 @@ function retainsSize(a, b) {
   return b.width >= a.width / 2 && b.height >= a.height / 2;
 }
 
+function retainsText(a, b) {
+  return a.textClipped || !b.textClipped;
+}
+
 function samePlacement(a, b) {
   return displacement(a, b) <= tolerance && retainsSize(a, b);
 }
@@ -58,7 +62,10 @@ export function compareCaptures(base, head) {
     const fork = byIdentity(head[screen]);
     for (const [key, expected] of byIdentity(upstream)) {
       const { role, name } = expected[0];
-      const counts = matchOccurrences(expected, fork.get(key) ?? []);
+      const actual = fork.get(key) ?? [];
+      const counts = matchOccurrences(expected, actual);
+      const intact = matchOccurrences(expected, actual, (a, b) => samePlacement(a, b) && retainsText(a, b));
+      counts.clipped = intact.moved - counts.moved;
       for (const [kind, count] of Object.entries(counts)) {
         for (let i = 0; i < count; i += 1) findings.push({ screen, kind, role, name });
       }
@@ -97,13 +104,14 @@ function matchesApprovedLayout({ role, name, offset, replacement }, upstream, fo
   const expected = upstream.filter((control) => control.role === role && control.name === name);
   if (replacement) {
     return expected.length === 1 && fork.some((control) => (
-      control.role === role && control.name === replacement && samePlacement(expected[0], control)
+      control.role === role && control.name === replacement && samePlacement(expected[0], control) &&
+      retainsText(expected[0], control)
     ));
   }
   const actual = fork.filter((control) => control.role === role && control.name === name);
   const [dx, dy] = offset;
   const shifted = (a, b) => samePlacement(a, b) || (
-    Math.abs(b.x - a.x - dx) <= 2 && Math.abs(b.y - a.y - dy) <= 2 && retainsSize(a, b)
+    Math.abs(b.x - a.x - dx) <= 2 && Math.abs(b.y - a.y - dy) <= 2 && retainsSize(a, b) && retainsText(a, b)
   );
   return matchOccurrences(expected, actual, shifted).moved < matchOccurrences(expected, actual).moved;
 }

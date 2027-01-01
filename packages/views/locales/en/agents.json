@@ -1041,6 +1041,9 @@
     "memory_retry_stopped": "Automatic retry stopped.",
     "cancelled_by_system": "Cancelled by the system",
     "cancelled_by_actor": "Cancelled by {{name}}",
+    "stopped_by_script": "Stopped by a script using {{name}}'s token · {{reason}}",
+    "stopped_with_account": "Stopped with {{name}}'s account",
+    "no_stop_reason": "no reason given",
     "reasons": {
       "queued_expired": "Expired in queue",
       "runtime_offline": "Daemon offline",

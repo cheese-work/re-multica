@@ -146,6 +146,8 @@
     ".github/ci-paths.json"
   ],
   "scripts": [
+    "scripts/hold-release.py",
+    "scripts/hold-release.test.mjs",
     "scripts/human-preflight*",
     "scripts/preflight-trial*",
     ".goreleaser.yml",
