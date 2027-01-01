@@ -235,13 +235,22 @@ func TestStuckWorkPreviewsWaitingAndIdleLoad(t *testing.T) {
 		"last_activity_at": now.Add(-24 * time.Hour), "updated_at": now.Add(-24 * time.Hour)}
 	parent := f.fx.Issue(t, "Parent", cols)
 	timer := f.fx.Issue(t, "Dated check", cols)
+	deadlineOnly := f.fx.Issue(t, "Issue deadline only", cols)
 	child := f.fx.Issue(t, "Open child", testutil.Cols{"parent_issue_id": parent, "status": "todo"})
 	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types,system_rule)
 		VALUES (gen_random_uuid(),$1,$2,$3,$4,'children','event','continuous','{condition.met}','child_done')
 		ON CONFLICT DO NOTHING`, ws, parent, f.agentID, f.fx.UserID)
 	f.exec(`INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,event_types,next_fire_at)
 		VALUES (gen_random_uuid(),$1,$2,$3,$4,'dated check','at','once','{}',$5)`, ws, timer, f.agentID, f.fx.UserID, now.Add(time.Hour))
-	for range 18 {
+	for _, issueID := range []string{deadlineOnly, timer} {
+		f.exec(`WITH deadline_wakeup AS (
+			INSERT INTO issue_wakeup (id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode,next_fire_at)
+			VALUES (gen_random_uuid(),$1,$2,$3,$4,'issue deadline','at','once',$5) RETURNING id
+		)
+		INSERT INTO issue_deadline (workspace_id,issue_id,basis,member_set,wakeup_id)
+		SELECT $1,$2,'',true,id FROM deadline_wakeup`, ws, issueID, f.agentID, f.fx.UserID, now.Add(time.Hour))
+	}
+	for range 17 {
 		f.fx.Issue(t, "Idle", cols)
 	}
 	urgent := f.fx.Issue(t, "Urgent", cols)
