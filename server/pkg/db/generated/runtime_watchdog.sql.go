@@ -14,6 +14,11 @@ import (
 const listRuntimeStalls = `-- name: ListRuntimeStalls :many
 WITH queue_candidates AS (
     SELECT a.workspace_id, a.id AS agent_id, t.created_at,
+           -- Retry timing affects opening and notice counts, but never closes an incident.
+           (t.not_before IS NULL OR t.not_before <= $2::timestamptz
+           OR (i.status = 'agent_review' AND t.context->'review_ci_delayed' = 'true'::jsonb)
+           OR (jsonb_typeof(t.context->'claim_source_failures') = 'number'
+               AND t.context->'claim_source_failures' > '0'::jsonb)) IS TRUE AS retry_eligible,
            CASE WHEN t.created_at <= $2::timestamptz - interval '10 minutes' THEN (
                 -- A dispatched candidate already owns its own slot.
                 (SELECT count(*) FROM agent_task_queue active
@@ -40,11 +45,6 @@ WITH queue_candidates AS (
            AND t.context->'review_ci_delayed' = 'true'::jsonb
            AND t.context->'review_ci_unavailable' = 'false'::jsonb
            AND t.created_at > $2::timestamptz - interval '30 minutes') IS NOT TRUE
-      -- Claim retries postpone the next attempt without resetting the wait.
-      AND (t.not_before IS NULL OR t.not_before <= $2::timestamptz
-           OR (i.status = 'agent_review' AND t.context->'review_ci_delayed' = 'true'::jsonb)
-           OR (jsonb_typeof(t.context->'claim_source_failures') = 'number'
-               AND t.context->'claim_source_failures' > '0'::jsonb))
       AND (t.issue_id IS NULL OR (i.status NOT IN ('backlog','blocked','cheese_decision','done','cancelled')
           AND i.triage_state IS NULL AND NOT issue_has_open_blockers(i.workspace_id, i.id)))
       AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = t.issue_id AND c.deleted_at IS NULL
@@ -63,9 +63,9 @@ WITH queue_candidates AS (
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
       AND ($1::uuid IS NULL OR a.workspace_id = $1)
 ), waiting AS (
-    SELECT workspace_id, agent_id, count(*) AS queued_count,
-           min(created_at)::timestamptz AS oldest_queued_at,
-           bool_or(can_open)::bool AS can_open
+    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible) AS queued_count,
+           (min(created_at) FILTER (WHERE retry_eligible))::timestamptz AS oldest_queued_at,
+           bool_or(can_open AND retry_eligible)::bool AS can_open
     FROM queue_candidates
     GROUP BY workspace_id, agent_id
     HAVING min(created_at) <= $2::timestamptz - interval '10 minutes'

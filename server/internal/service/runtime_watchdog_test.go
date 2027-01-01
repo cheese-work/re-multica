@@ -245,6 +245,31 @@ func TestRuntimeWatchdogQueueIncidentSurvivesTaskTurnover(t *testing.T) {
 	f.watchdog(1)
 }
 
+func TestRuntimeWatchdogQueueIncidentSurvivesReviewRetryDelay(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	old := f.now.Add(-12 * time.Minute)
+	review := f.fx.Issue(t, "review retry", testutil.Cols{"status": "agent_review", "status_changed_at": old})
+	task := f.queue("queued", testutil.Cols{
+		"issue_id": review, "created_at": old, "not_before": f.now.Add(time.Minute),
+	})
+	f.watchdog(0)
+	f.now = f.now.Add(time.Minute)
+	f.watchdog(1)
+
+	for range 3 {
+		// Review runtime retries can defer the run without marking a source failure.
+		f.exec("UPDATE agent_task_queue SET not_before=$2 WHERE id=$1", task, f.now.Add(time.Minute))
+		f.watchdog(1)
+		f.now = f.now.Add(time.Minute)
+		f.watchdog(1)
+	}
+
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", task, f.now)
+	f.watchdog(2)
+	f.queueNotice("recovered", "fallback-agent's queue stall cleared")
+	f.watchdog(2)
+}
+
 func TestRuntimeWatchdogQueueIncidentReplayJanuary1(t *testing.T) {
 	f := newFallbackFixture(t, true)
 	ict := time.FixedZone("ICT", 7*60*60)
