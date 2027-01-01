@@ -6,7 +6,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import type { Agent, AgentActivityBucket, AgentTask } from "@multica/core/types";
+import type { Agent, AgentActivityBucket, AgentRuntime, AgentTask } from "@multica/core/types";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { signInForTest } from "../../../test/session";
@@ -72,6 +72,10 @@ const baseAgent = {
   name: "Agent",
 } as unknown as Agent;
 
+const runtimeWithoutReason = {
+  id: "runtime-1", status: "online", runtime_mode: "local", metadata: {},
+} as AgentRuntime;
+
 const EMPTY_RECENT = "This agent hasn't completed anything yet.";
 
 function WorkSections({ onViewAll }: { onViewAll: () => void }) {
@@ -100,7 +104,7 @@ function renderTab(performance = false, onViewAll = vi.fn(), showWarning = false
       <NavigationProvider value={navigation}>
         <QueryClientProvider client={queryClient}>
           <WorkspaceSlugProvider slug="acme">
-            {showWarning && <AgentClaimWarning agentId={baseAgent.id} runtimes={[]} />}
+            {showWarning && <AgentClaimWarning agentId={baseAgent.id} runtimes={[runtimeWithoutReason]} />}
             {performance && <AgentPerformanceSummary agent={baseAgent} />}
             <VirtuosoMockContext.Provider value={{ viewportHeight: 1600, itemHeight: 40 }}>
               <WorkSections onViewAll={onViewAll} />
@@ -410,4 +414,10 @@ it("shows the stored claim failure on the agent page and queued run row", async 
   await screen.findByText(/^Waiting.*Reading pull request evidence timed out/);
   expect(await screen.findByText(/^Reading pull request evidence timed out/)).toHaveTextContent(/3 failed claims.*Next try/);
   expect(screen.queryByText(/Reason not reported/)).not.toBeInTheDocument();
+});
+
+it("shows the fallback for a queued run with no reported reason", async () => {
+  snapshotRef.current = [{ ...historyTask(0), status: "queued", completed_at: null }];
+  renderTab(false, vi.fn(), true);
+  expect(await screen.findByText("Waiting · Reason not reported")).toBeVisible();
 });
