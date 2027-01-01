@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { ownerNotices, recordNotices } from "./doop-owner-notice.mjs";
+
+const issue = "01000000-0000-0000-0000-000000000001";
+const owner = "01000000-0000-0000-0000-000000000002";
+const task = "01000000-0000-0000-0000-000000000003";
+const prototype = {
+  version: "v1", problems: 0, interactions: 4, ready_at: "2027-01-01T00:00:00Z",
+  host: "doop.design", canvas: "example", start: "home",
+  screenshot: "01000000-0000-0000-0000-000000000004",
+};
+const wait = {
+  filter_task_id: task, agent_id: owner, on_timeout: "wake",
+  event_types: ["task.failed", "task.cancelled"], expires_at: "2027-01-01T12:00:00Z",
+};
+const run = { id: task, issue_id: issue, status: "running" };
+const initial = { issue, owner, prototype, wait, run, now: new Date("2027-01-01T02:00:00Z") };
+const cancelled = {
+  ...initial,
+  run: { ...run, status: "cancelled", completed_at: "2027-01-01T03:30:00Z" },
+  now: new Date("2027-01-01T07:00:00Z"),
+};
+
+test("logs one draft with a pending review and one cancellation even with concurrent retries", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "doop-owner-notice-"));
+  try {
+    const pending = ownerNotices(initial);
+    assert.deepEqual(pending.map(notice => notice.kind), ["draft"]);
+    await Promise.all([recordNotices(directory, pending), recordNotices(directory, pending)]);
+    assert.equal((await readdir(directory)).length, 1);
+    const after = ownerNotices(cancelled);
+    assert.deepEqual(after.map(notice => notice.kind), ["draft", "review-interrupted"]);
+    await Promise.all([recordNotices(directory, after), recordNotices(directory, after)]);
+    const files = await readdir(directory);
+    assert.equal(files.length, 2);
+    assert.deepEqual(await Promise.all(files.map(async file =>
+      JSON.parse(await readFile(join(directory, file))))), after);
+    assert.equal(after[0].screenshot, prototype.screenshot);
+    assert.equal(after[0].url, "https://doop.design/c/example/proto?frame=home");
+    assert.equal((after[1].message.match(/\?/g) ?? []).length, 1);
+    await recordNotices(directory, ownerNotices({ ...initial, prototype: { ...prototype, version: "v2" } }));
+    assert.equal((await readdir(directory)).length, 3);
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+});
+
+test("checks delivery hours, evening rollover and the native wait identity", () => {
+  assert.equal(ownerNotices({ ...initial, now: new Date("2027-01-01T01:59:59Z") }).length, 0);
+  assert.equal(ownerNotices({ ...initial, now: new Date("2027-01-01T14:00:00Z") }).length, 0);
+  const overnight = { ...prototype, ready_at: "2027-01-01T16:00:00Z" };
+  assert.equal(ownerNotices({ ...initial, prototype: overnight, wait: undefined, now: new Date("2027-01-02T02:00:00Z") }).length, 1);
+  assert.equal(ownerNotices({ ...cancelled, now: new Date("2027-01-01T06:59:59Z") }).length, 1);
+  assert.equal(ownerNotices({ ...cancelled, wait: { ...wait, filter_task_id: owner } }).length, 1);
+  assert.equal(ownerNotices({ ...cancelled, wait: { ...wait, expires_at: null } }).length, 1);
+  assert.equal(ownerNotices({ ...cancelled, run: { ...run, status: "completed" } }).length, 1);
+  assert.equal(ownerNotices({ ...initial, now: new Date("2027-01-01T12:00:00Z") }).length, 2);
+});
+
+test("requires a checked clickable prototype with a picture on the configured host", () => {
+  for (const change of [{ problems: 1 }, { problems: undefined }, { screenshot: "" },
+    { interactions: 0 }, { host: "other.example" }, { start: "home&other=1" }]) {
+    assert.equal(ownerNotices({ ...initial, prototype: { ...prototype, ...change } }).length, 0);
+  }
+});
