@@ -41,18 +41,20 @@ type activeTaskLabels struct {
 }
 
 type BusinessMetrics struct {
-	taskEnqueued          *prometheus.CounterVec
-	taskDispatched        *prometheus.CounterVec
-	taskStarted           *prometheus.CounterVec
-	taskTerminal          *prometheus.CounterVec
-	taskFailed            *prometheus.CounterVec
-	taskQueueWait         *prometheus.HistogramVec
+	taskEnqueued      *prometheus.CounterVec
+	taskDispatched    *prometheus.CounterVec
+	taskStarted       *prometheus.CounterVec
+	taskTerminal      *prometheus.CounterVec
+	taskFailed        *prometheus.CounterVec
+	taskQueueWait     *prometheus.HistogramVec
+	taskClaimableWait *prometheus.HistogramVec
+	taskRunSeconds    *prometheus.HistogramVec
+	taskTotalSeconds  *prometheus.HistogramVec
+	taskInProgress    *prometheus.GaugeVec
+	taskIterations    *prometheus.HistogramVec
+
 	unexplainedQueueWaits prometheus.Counter
-	taskClaimableWait     *prometheus.HistogramVec
-	taskRunSeconds        *prometheus.HistogramVec
-	taskTotalSeconds      *prometheus.HistogramVec
-	taskInProgress        *prometheus.GaugeVec
-	taskIterations        *prometheus.HistogramVec
+
 	// taskClaimDecision counts claim-path decisions by the poll path that
 	// made them, the outcome, and the reason; one increment per claim
 	// attempt or per poll-level decision that never enters a claim attempt.

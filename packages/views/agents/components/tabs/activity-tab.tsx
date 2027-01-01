@@ -734,10 +734,13 @@ function LiveTaskRow({
         <div className="flex min-w-0">
           <TaskTitle task={task} title={title} />
         </div>
+        {machineWait && <p className="mt-1 wrap-anywhere text-caption text-muted-foreground">{machineWait}</p>}
       </div>
-      <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
-        {machineWait ?? activeTaskTimeText(task, t, timeAgo)}
-      </span>
+      {!machineWait && (
+        <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
+          {activeTaskTimeText(task, t, timeAgo)}
+        </span>
+      )}
       <div className={HOVER_ACTIONS_CLASS}>
         {hasIssue && task.started_at && <TimelineIconLink task={task} />}
         {showTranscript && (

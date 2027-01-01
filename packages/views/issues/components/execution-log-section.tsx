@@ -291,6 +291,7 @@ export function ActiveTaskRow({
   const tone = STATUS_TONE[task.status];
   const held = useHeldRun(task);
   const statusLabel = useStatusLabel(task.status);
+  const machineWait = useRunMachineQueueWait(task);
   const label = held?.label ?? statusLabel;
   const trigger = useTriggerText(task);
 
@@ -361,15 +362,15 @@ export function ActiveTaskRow({
           <TaskCommentCoverage task={task} />
         </>
       )}
-      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held}>
+      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={machineWait ?? label} wrap={!!held || !!machineWait}>
         {task.status === "running" ? (
           <>
             <span className="text-info tabular-nums">{elapsed}</span>
             <span className="sr-only">{label}</span>
           </>
         ) : (
-          <span className={`${tone} min-w-0 truncate`} title={task.provider_wait_reason}>
-            {task.status === "queued" ? <QueuedTaskLabel task={task} label={label} /> : label}
+          <span className={cn(tone, "min-w-0", machineWait ? "wrap-anywhere" : "truncate")} title={task.provider_wait_reason}>
+            {machineWait ?? (task.status === "queued" ? <QueuedTaskLabel task={task} label={label} /> : label)}
             {task.status === "queued" && task.provider_wait_reason && ` · ${task.provider_wait_reason}`}
           </span>
         )}
@@ -425,10 +426,9 @@ export function ActiveTaskRow({
 function QueuedTaskLabel({ task, label }: { task: AgentTask; label: string }) {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const { t } = useT("runtimes");
-  const machineWait = useRunMachineQueueWait(task);
   const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
   const reason = queuedClaimReason(task, runtimes?.find((runtime) => runtime.id === task.runtime_id));
-  return machineWait ?? (reason && reason !== "unknown" ? t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason]) }) : label);
+  return reason && reason !== "unknown" ? t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason]) }) : label;
 }
 
 // ─── Queued group ──────────────────────────────────────────────────────────
