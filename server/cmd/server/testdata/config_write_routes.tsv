@@ -495,6 +495,7 @@ http	PUT	/api/comments/{commentId}/	non-config	UpdateComment
 http	PUT	/api/issue-view-preferences	non-config	PutIssueViewPreference
 http	PUT	/api/issue-workflows/{id}/handoffs/{status}	gated	SetIssueWorkflowHandoff
 http	PUT	/api/issues/{id}/	non-config	UpdateIssue
+http	PUT	/api/issues/{id}/experience-card	non-config	PutIssueExperienceCard
 http	PUT	/api/issues/{id}/metadata/{key}	non-config	SetIssueMetadataKey
 http	PUT	/api/issues/{id}/pr-auto-complete	non-config	SetIssuePRAutoComplete
 http	PUT	/api/issues/{id}/properties/{propertyId}	non-config	SetIssueProperty

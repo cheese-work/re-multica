@@ -224,6 +224,7 @@
     }
   },
   "resources": {
+    "folder": "資料夾",
     "verify": "驗證簽出",
     "checking": "正在驗證…",
     "unknown": "無法驗證。請重試。",

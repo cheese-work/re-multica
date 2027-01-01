@@ -162,6 +162,7 @@ export function SettingsPage({
   const navigationGroups = groups.map((group) => group.key === "workspace" ? {
     ...group,
     subgroups: group.subgroups.flatMap((subgroup) => subgroup.key === "connections" ? [
+      subgroup,
       {
         key: "capabilities",
         label: tl(($) => $.v1.settings_capabilities),
@@ -170,7 +171,6 @@ export function SettingsPage({
           ...(appsAvailable ? [{ value: "apps", label: tl(($) => $.nav.apps), icon: Plug }] : []),
         ],
       },
-      subgroup,
     ] : [subgroup]),
   } : group);
   const location = resolveSettingsLocation(navigation.searchParams);
