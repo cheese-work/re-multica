@@ -66,7 +66,13 @@ export function ProjectTabs({
         variant="line"
         className="min-w-0 max-w-full justify-start gap-0 overflow-x-auto p-0 group-data-horizontal/tabs:h-full"
       >
-        <TabsTrigger value="overview" className={TAB_TRIGGER_CLASS}>
+        <TabsTrigger
+          value="overview"
+          className={cn(
+            TAB_TRIGGER_CLASS,
+            tab === "overview" && "max-sm:px-1.5 max-sm:[@media(pointer:coarse)]:px-0.5",
+          )}
+        >
           {t(($) => $.detail.tab_overview)}
         </TabsTrigger>
         <TabsTrigger
@@ -101,10 +107,10 @@ export function ProjectOverviewHeader({
   compact?: boolean;
 }) {
   return (
-    <PageHeader className={compact ? "max-sm:gap-1" : undefined}>
-      <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
+    <PageHeader className={compact ? "max-sm:gap-0" : undefined}>
+      <div className={cn("flex min-w-0 flex-1 items-center gap-1 self-stretch", compact && "max-sm:ml-1")}>
         <DropdownMenu>
-          <h1 className="flex min-w-20">
+          <h1 className={cn("flex min-w-20", compact && "max-sm:max-w-[6.75rem]")}>
             <DropdownMenuTrigger
               render={
                 <Button
