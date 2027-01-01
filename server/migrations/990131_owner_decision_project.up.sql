@@ -1,3 +1,4 @@
+-- old-version-safe: Backfill only the new nullable project_id column. The previous server reads and writes the original columns and leaves project_id unset on new rows.
 -- Keep the lookup namespace after the source issue is deleted.
 ALTER TABLE owner_decision ADD COLUMN IF NOT EXISTS project_id uuid;
 
