@@ -13,7 +13,14 @@
     "agent": "AI 代理",
     "access": "查看權限",
     "reach": "查看範圍",
-    "agents": "你可以呼叫的 AI 代理"
+    "agents": "你可以呼叫的 AI 代理",
+    "view_as": "以他人身分檢視",
+    "switch_person": "切換人員",
+    "exit_view": "結束檢視",
+    "search_people": "搜尋人員",
+    "you": "{{name}}（你）",
+    "viewing_as": "正在以 {{name}} 的視角檢視 · 唯讀",
+    "hidden_access": "部分存取權限可能已隱藏。"
   },
   "lead_reply": "主管有新回覆",
   "lead_failed": "主管執行失敗",

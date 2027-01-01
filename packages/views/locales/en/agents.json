@@ -852,6 +852,8 @@
     "trigger_members_count_one": "{{count}} person",
     "trigger_members_count_other": "{{count}} people",
     "run_logs_title": "Run logs",
+    "read_restricted_tool_details_label": "May read restricted tool details",
+    "read_restricted_tool_details_desc": "Lets this agent read hidden tool inputs and outputs in other runs when a person started its run and everyone behind that run already has access.",
     "restrict_tool_details_label": "Restrict tool details",
     "restrict_tool_details_desc": "Only the agent's owner and workspace admins can see tool inputs and outputs in its runs. Everyone else sees which tools ran and how long they took."
   },

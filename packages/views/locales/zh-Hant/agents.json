@@ -826,6 +826,8 @@
     "composio_switch_hint": "提示：該 AI 代理已啟用已連接的應用程式。共享後，有權存取此 AI 代理的人都將可以透過它使用這些應用程式。",
     "trigger_members_count_other": "{{count}} 人",
     "run_logs_title": "執行紀錄",
+    "read_restricted_tool_details_label": "可以讀取受限的工具詳情",
+    "read_restricted_tool_details_desc": "當此代理的執行由人發起，且所有相關人員已有存取權限時，此代理可以讀取其他執行中隱藏的工具輸入和輸出。",
     "restrict_tool_details_label": "限制查看工具詳情",
     "restrict_tool_details_desc": "開啟後，只有 AI 代理的所有者和工作區管理員能查看其執行中的工具輸入與輸出，其他成員只能看到呼叫了哪些工具及耗時。"
   },

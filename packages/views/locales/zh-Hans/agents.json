@@ -826,6 +826,8 @@
     "composio_switch_hint": "注意：该智能体已启用已连接应用。共享后，所有有权限运行该智能体的成员都可以通过它使用这些应用。",
     "trigger_members_count_other": "{{count}} 人",
     "run_logs_title": "运行日志",
+    "read_restricted_tool_details_label": "可以读取受限的工具详情",
+    "read_restricted_tool_details_desc": "当此智能体的运行由人发起，且所有相关人员已有访问权限时，此智能体可以读取其他运行中隐藏的工具输入和输出。",
     "restrict_tool_details_label": "限制查看工具详情",
     "restrict_tool_details_desc": "开启后，只有智能体的所有者和工作区管理员能查看其运行中的工具输入与输出，其他成员只能看到调用了哪些工具及耗时。"
   },

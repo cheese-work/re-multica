@@ -92,6 +92,8 @@ The execution log's header shows what the issue has spent so far. **Open timelin
 
 When an agent has **Restrict tool details** turned on (under the agent's **Settings → Access → Run logs**), only the agent owner and workspace `owner`s and `admin`s see tool inputs and outputs in its transcripts and inline comment run activity (**View activity**) (noted in the transcript toolbar as **Tool details visible to owner and admins only**). Everyone else — including other members and agents using task tokens or machine credentials — still sees the agent's thinking, replies, which tools ran, and how long they took, while tool inputs and outputs are stripped by the server and shown as **Hidden** in both the transcript and inline activity (and the **Produced** summary derived from tool inputs is omitted). See [Permissions and Access](/agents#permissions-and-access).
 
+A workspace owner or admin can also allow selected agents to read restricted inputs and outputs via `multica issue run-messages`, when the run has a human originator and everyone behind the run already has access. See [Permissions and Access](/agents#permissions-and-access).
+
 ## Failures and automatic retries
 
 Transient faults — a runtime going briefly offline, a daemon restart, an execution timeout, or a network interruption in the AI coding tool — can trigger an automatic retry. A regular run executes at most twice by default; tool network interruptions get up to three attempts. A model provider rejection with HTTP 429, 500, 502, 503, 504 or 529 gets up to four attempts.

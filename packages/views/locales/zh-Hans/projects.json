@@ -13,7 +13,14 @@
     "agent": "智能体",
     "access": "查看权限",
     "reach": "查看范围",
-    "agents": "你可以调用的智能体"
+    "agents": "你可以调用的智能体",
+    "view_as": "以他人身份查看",
+    "switch_person": "切换人员",
+    "exit_view": "退出查看",
+    "search_people": "搜索人员",
+    "you": "{{name}}（你）",
+    "viewing_as": "正在以 {{name}} 的视角查看 · 只读",
+    "hidden_access": "部分访问权限可能已隐藏。"
   },
   "lead_reply": "主管有新回复",
   "lead_failed": "主管执行失败",
