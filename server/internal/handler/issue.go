@@ -413,6 +413,11 @@ func updateIssueAndRuns(ctx context.Context, q *db.Queries, prev db.Issue, param
 		}
 		cancelled = append(cancelled, stopped...)
 	}
+	stopped, err := stopPATPreviousAssigneeRuns(ctx, q, prev, issue)
+	if err != nil {
+		return db.Issue{}, nil, err
+	}
+	cancelled = append(cancelled, stopped...)
 	if err := service.RecordPATRunCancellations(ctx, q, pgtype.UUID{}, cancelled...); err != nil {
 		return db.Issue{}, nil, err
 	}
@@ -4964,6 +4969,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	deadline.member = parseUUID(userID)
 	writeCtx = context.WithValue(writeCtx, deadlineEditKey{}, deadline)
 	writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.CancelRuns, callerType, callerID, callerRun)
+	writeCtx = h.withPATHandoffStop(writeCtx, handoff, req.StopPreviousAssigneeRuns, callerType, callerID)
 	var issue db.Issue
 	attachmentsChanged := false
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
@@ -6056,6 +6062,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if params.Status.String == issuestatus.Cancelled {
 			actorType, actorID := h.resolveActor(r, userID, workspaceID)
 			writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.Updates.CancelRuns, actorType, actorID, callerRun)
+		} else if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
+			actorType, actorID := h.resolveActor(r, userID, workspaceID)
+			writeCtx = h.withPATHandoffStop(writeCtx, handoff, true, actorType, actorID)
 		}
 		if req.DryRun {
 			err := checkExperienceClose(writeCtx, h.Queries, prevIssue, params.Status.String)
