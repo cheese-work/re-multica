@@ -5,12 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
 func TestGHReadyBillingWaiver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("system billing policy is disabled on Windows")
+	}
+	const callerPolicyEnv = "MULTICA_GH_READY_BILLING_CONFIG"
 	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const branch = "RC-1490/test"
@@ -60,8 +67,9 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 		wantCalls              []string
 	}{
 		{name: "billing refusal", wantReady: true, wantCalls: []string{"ready", "billing", "jobs", "diff", "billing"}},
-		{name: "missing config", source: "unset-config", wantCalls: []string{"ready"}},
-		{name: "missing file", source: "missing-file", wantCalls: []string{"ready"}},
+		{name: "caller policy ignored when system policy is absent", source: "missing-file", wantCalls: []string{"ready"}},
+		{name: "writable system policy rejected", source: "writable", wantCalls: []string{"ready"}},
+		{name: "symlinked system policy rejected", source: "symlink", wantCalls: []string{"ready"}},
 		{name: "config cannot be read as a file", source: "directory", wantCalls: []string{"ready"}},
 		{name: "invalid JSON", source: "config", old: policy, new: "{", wantCalls: []string{"ready"}},
 		{name: "stale config", source: "config", old: base, new: head, wantCalls: []string{"ready"}},
@@ -103,8 +111,6 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 			dir := t.TempDir()
 			configPath := filepath.Join(dir, "billing.json")
 			switch tc.source {
-			case "unset-config":
-				configPath = ""
 			case "directory":
 				configPath = dir
 			case "missing-file":
@@ -116,8 +122,20 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 						t.Fatal("config fixture was not changed")
 					}
 				}
-				if err := os.WriteFile(configPath, []byte(body), 0600); err != nil {
+				fixture := configPath
+				if tc.source == "symlink" {
+					fixture = filepath.Join(dir, "target.json")
+					if err := os.Symlink(fixture, configPath); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(fixture, []byte(body), 0600); err != nil {
 					t.Fatal(err)
+				}
+				if tc.source == "writable" {
+					if err := os.Chmod(fixture, 0660); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			var calls []string
@@ -150,7 +168,25 @@ func TestGHReadyBillingWaiver(t *testing.T) {
 				}
 				return []byte(body), nil
 			}
-			err := checkGHReady([]string{"pr", "ready", "7", "-R", name}, mapEnv(map[string]string{readyBillingConfigEnv: configPath}), read)
+			loadPolicy := func(path, repo, base string) *readyBillingPolicy {
+				if path != readyBillingPolicyPath {
+					t.Errorf("policy lookup used %q, want %q", path, readyBillingPolicyPath)
+					return nil
+				}
+				return readReadyBillingPolicy(configPath, repo, base)
+			}
+			env := map[string]string{}
+			for _, key := range execenv.CodexShellEnvAllowlist([]string{callerPolicyEnv + "=" + configPath}, nil, nil) {
+				env[key] = configPath
+			}
+			if tc.source == "missing-file" {
+				callerPath := filepath.Join(dir, "caller.json")
+				if err := os.WriteFile(callerPath, []byte(policy), 0600); err != nil {
+					t.Fatal(err)
+				}
+				env[callerPolicyEnv] = callerPath
+			}
+			err := checkGHReadyWithPolicy([]string{"pr", "ready", "7", "-R", name}, mapEnv(env), read, loadPolicy)
 			if (err == nil) != tc.wantReady || err != nil && !strings.Contains(err.Error(), "green CI") {
 				t.Fatalf("readiness = %v, want ready %v (reads %v)", err, tc.wantReady, calls)
 			}

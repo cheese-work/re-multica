@@ -7,13 +7,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 )
 
-const readyBillingConfigEnv = "MULTICA_GH_READY_BILLING_CONFIG"
+const readyBillingPolicyPath = "/etc/multica-ready-billing.json"
+
 const readyBillingMessage = "The job was not started because recent account payments have failed or your spending limit needs to be increased. " +
 	"Please check the 'Billing & plans' section in your settings"
 
@@ -32,11 +33,11 @@ type readyBillingJob struct {
 }
 
 func readReadyBillingPolicy(path, repo, base string) *readyBillingPolicy {
-	if !filepath.IsAbs(path) {
+	if runtime.GOOS == "windows" {
 		return nil
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
 		return nil
 	}
 	raw, err := os.ReadFile(path)
@@ -149,11 +150,11 @@ type billingEvidence struct {
 	}
 }
 
-func readyBillingWaiver(configPath, repo string, read func([]string) ([]byte, error), pr readyPR) bool {
+func readyBillingWaiver(repo string, read func([]string) ([]byte, error), pr readyPR, loadPolicy func(string, string, string) *readyBillingPolicy) bool {
 	if pr.HeadRefName == "" || pr.BaseRefName != "main" {
 		return false
 	}
-	policy := readReadyBillingPolicy(configPath, repo, pr.BaseRefOid)
+	policy := loadPolicy(readyBillingPolicyPath, repo, pr.BaseRefOid)
 	if policy == nil {
 		return false
 	}

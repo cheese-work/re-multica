@@ -147,6 +147,10 @@ type readyPR struct {
 }
 
 func checkGHReady(args []string, getenv func(string) string, read func([]string) ([]byte, error)) error {
+	return checkGHReadyWithPolicy(args, getenv, read, readReadyBillingPolicy)
+}
+
+func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func([]string) ([]byte, error), loadPolicy func(string, string, string) *readyBillingPolicy) error {
 	call, err := prtitle.ParseGH(args)
 	if call.Command != "ready" || call.Help {
 		return nil
@@ -189,7 +193,7 @@ func checkGHReady(args []string, getenv func(string) string, read func([]string)
 	err = pr.readiness()
 	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
 		pr.Head.Nodes[0].Commit.OID == pr.HeadRefOid && pr.Head.Nodes[0].Commit.StatusCheckRollup.State == "FAILURE" &&
-		pr.passed() && readyBillingWaiver(getenv(readyBillingConfigEnv), repo, read, pr) {
+		pr.passed() && readyBillingWaiver(repo, read, pr, loadPolicy) {
 		return nil
 	}
 	return err
