@@ -5,7 +5,10 @@ const tolerance = 24;
 const identity = ({ role, name }) => JSON.stringify([role, name]);
 
 function displacement(a, b) {
-  return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const vertical = a.bottomOffset !== undefined && b.bottomOffset !== undefined
+    ? Math.abs(a.bottomOffset - b.bottomOffset)
+    : Math.abs(a.y - b.y);
+  return Math.max(Math.abs(a.x - b.x), vertical);
 }
 
 function samePlacement(a, b) {

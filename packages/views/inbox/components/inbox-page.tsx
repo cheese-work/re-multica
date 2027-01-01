@@ -189,6 +189,7 @@ export function InboxPage() {
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
   const { t: tIssues } = useT("issues");
+  const { t: tAgents } = useT("agents");
   const { searchParams, replace, push } = useNavigation();
   const urlIssue = searchParams.get("issue") ?? "";
   const wsPaths = useWorkspacePaths();
@@ -1890,6 +1891,11 @@ export function InboxPage() {
           {detailItem.body}
         </div>
       ) : null}
+      {detailItem.type === "runtime_queue_notice" && detailItem.details?.agent_id && (
+        <AppLink className="mt-4 inline-block text-body underline" href={wsPaths.agentDetail(detailItem.details.agent_id)}>
+          {tAgents(($) => $.creation_studio.done.open_agent)}
+        </AppLink>
+      )}
       {detailItem.type === "account_security" && (
         <AppLink className="mt-4 inline-block text-body underline" href={`${wsPaths.settings()}?tab=profile&section=two-step-verification`}>
           {t(($) => $.detail.open_security_settings)}
