@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"strings"
@@ -95,12 +96,8 @@ func (s *environmentService) captureScreen(ctx context.Context, issueID, taskID,
 // screenEnvironment requires s.mu so ownership is checked after waiting.
 func (s *environmentService) screenEnvironment(issueID, taskID, key string) (localenv.Environment, bool) {
 	for _, env := range s.detected {
-		// The reported owner remains sticky when a later run reuses the checkout.
-		owner := s.sticky[key]
-		if owner == "" {
-			owner = env.TaskID
-		}
-		if env.Key == key && owner == taskID && env.IssueID == issueID && env.Kind == localenv.KindAndroidScreen {
+		if env.Key == key && env.IssueID == issueID && env.Kind == localenv.KindAndroidScreen &&
+			cmp.Or(s.sticky[key], env.TaskID) == taskID {
 			return env, true
 		}
 	}
