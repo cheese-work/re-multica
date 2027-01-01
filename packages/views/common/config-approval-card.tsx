@@ -64,6 +64,7 @@ const brakeImpactKey = (impact: NonNullable<BrakePreview["provider_brake_impacts
   `${impact.provider}/${impact.agent_id}`;
 
 function ProviderBrakePreview({ data }: { data: BrakePreview }) {
+  const locale = useLocale();
   const { t } = useT("common");
   const limits = data.changes.after.provider_limits;
   if (!limits.enabled) return <p className="mt-3">{t(($) => $.config_approval.clear_provider_limits)}</p>;
@@ -72,7 +73,7 @@ function ProviderBrakePreview({ data }: { data: BrakePreview }) {
       const limit = limits[provider];
       const destination = provider === "claude" ? "codex" : "claude";
       return limit && <li key={provider} className="break-words">
-        <strong>{brakeProviders[provider]}</strong>{": "}{limit.mode === "stop" ? t(($) => $.config_approval.provider_stop_new_runs) : limit.mode} · <time dateTime={limit.until}>{new Date(limit.until).toLocaleString()}</time>
+        <strong>{brakeProviders[provider]}</strong>{": "}{limit.mode === "stop" ? t(($) => $.config_approval.provider_stop_new_runs) : limit.mode} · <time dateTime={limit.until}>{new Date(limit.until).toLocaleString(locale)}</time>
         <p>{limit.reason}</p>
         {limit.mode !== "normal" && <p>{t(($) => $.config_approval.provider_route_destination, { provider: brakeProviders[destination] })}</p>}
       </li>;
