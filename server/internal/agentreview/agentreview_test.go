@@ -252,3 +252,24 @@ func TestDecideCleanSessionStillRejectsSelfReview(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDecideMixedLabCleanSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, state string
+		files              []string
+		authorModels       []string
+	}{
+		{"ordinary with another model", "claude-sonnet-5-6", StateSuccess, []string{"docs/a.md"}, []string{"claude-opus-5-5", "gpt-6"}},
+		{"higher risk", "claude-sonnet-5-6", StateFailure, []string{"server/migrations/a.sql"}, []string{"claude-opus-5-5", "gpt-6"}},
+		{"author model", "Claude-Opus-5-5", StateFailure, []string{"docs/a.md"}, []string{"claude-opus-5-5", "gpt-6"}},
+		{"unproven reviewer model", "", StateFailure, []string{"docs/a.md"}, []string{"claude-opus-5-5", "gpt-6"}},
+		{"unknown author model", "claude-sonnet-5-6", StateFailure, []string{"docs/a.md"}, []string{"claude-opus-5-5", ""}},
+	} {
+		pr, pass := greenPR(), greenPass()
+		pr.Files, pr.AuthorLabs, pr.AuthorModels = tc.files, []string{"anthropic", "openai"}, tc.authorModels
+		pass.ReviewerLab, pass.ReviewerName, pass.ReviewerModel, pass.SameLabCleanSession = "anthropic", "Reviewer (Multica)", tc.model, true
+		if got := Decide(pr, pass); got.State != tc.state || len(got.Description) > 140 {
+			t.Errorf("%s: %+v, want %s", tc.name, got, tc.state)
+		}
+	}
+}
