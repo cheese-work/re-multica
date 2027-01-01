@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { startBrowserPush, useBrowserPush } from "./browser-push";
-import { showSystemNotification } from "./system-notification";
+import { showSystemNotification, type SystemNotificationPayload } from "./system-notification";
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("../api", () => ({ api: { browserPush: request } }));
@@ -36,15 +36,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("does not auto-subscribe, and only suppresses live banners after registration", async () => {
+it("does not auto-subscribe and keeps live alerts after unsubscribing", async () => {
   stop = startBrowserPush("member");
   const { result } = renderHook(useBrowserPush);
   await waitFor(() => expect(result.current.mode).toBe("available"));
   expect(worker.pushManager.subscribe).not.toHaveBeenCalled();
   await act(async () => { await result.current.toggle?.(); });
   expect(result.current.mode).toBe("active");
-  showSystemNotification(alert);
-  expect(worker.showNotification).not.toHaveBeenCalled();
   await act(async () => { await result.current.toggle?.(); });
   expect(unsubscribe).toHaveBeenCalledOnce();
   expect(result.current.mode).toBe("available");
@@ -54,6 +52,30 @@ it("does not auto-subscribe, and only suppresses live banners after registration
   expect(worker.showNotification).toHaveBeenCalledWith("Title", expect.objectContaining({
     data: expect.objectContaining({ path: "/source/chat?session=session" }),
   }));
+});
+
+it("keeps online alerts and suppresses only push card alerts on a subscribed browser", async () => {
+  worker.pushManager.getSubscription.mockResolvedValue(sub);
+  request.mockResolvedValue({ public_key: "key", active: true });
+  stop = startBrowserPush("subscribed-member");
+  const { result } = renderHook(useBrowserPush);
+  await waitFor(() => expect(result.current.mode).toBe("active"));
+
+  const onlineAlerts: SystemNotificationPayload[] = [
+    alert,
+    { ...alert, itemId: "project-message", projectId: "project" },
+    { slug: "source", itemId: "mention", inboxType: "mentioned", title: "Mention", body: "" },
+    { slug: "source", itemId: "failed", inboxType: "task_failed", title: "Failed run", body: "" },
+  ];
+  await act(async () => {
+    showSystemNotification({ ...alert, itemId: "question", inboxType: "agent_question" });
+    showSystemNotification({ ...alert, itemId: "action", inboxType: "app_action_requested" });
+    showSystemNotification({ ...alert, itemId: "connect", inboxType: "app_connect_requested" });
+    for (const notification of onlineAlerts) showSystemNotification(notification);
+  });
+  expect(worker.showNotification.mock.calls.map(([, options]) => options.tag).sort()).toEqual([
+    "failed", "mention", "message", "project-message",
+  ]);
 });
 
 it("removes a subscription which does not belong to this login", async () => {

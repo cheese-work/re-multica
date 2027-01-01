@@ -511,6 +511,15 @@ describe("InlineCommentRun", () => {
     expect(await screen.findByText("task cancelled by server")).toBeInTheDocument();
   });
 
+  it("shows the recorded memory limit and that automatic retries stopped", () => {
+    const error = "claude exited with error: exit status 137\n"
+      + "multica memory scope: multica-run-00000000-0000-4000-8000-000000000001.scope was killed (memory limit 1140850688 bytes)";
+    const { rerender } = setup(task({ status: "failed", failure_reason: "agent_error.process_failure", error }));
+    expect(screen.getByText("Out of memory (limit 1.1 GB)")).toBeInTheDocument();
+    rerender(task({ status: "failed", failure_reason: "resource_exhausted.memory", error }));
+    expect(screen.getByText("Automatic retry stopped.")).toBeInTheDocument();
+  });
+
   it("keeps the raw error in view when recovery needs a configuration change", () => {
     setup(task({ status: "failed", failure_reason: "agent_error.provider_auth_or_access",
       error: "Invalid API key · Please run /login", completed_at: "2026-09-07T00:00:06Z" }));

@@ -10,6 +10,7 @@
       "minVisible": 6,
       "content": ".machinebar, .grouphead, .mrl",
       "heading": ".runhead h2",
+      "cardGrid": false,
       "startHeading": "Runs on this machine"
     }
   ]

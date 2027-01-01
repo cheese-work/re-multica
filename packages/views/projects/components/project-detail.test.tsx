@@ -501,6 +501,18 @@ describe("ProjectDetail tabs", () => {
   });
 });
 
+it("opens a project-scoped New issue from the Overview header", async () => {
+  renderProjectDetail("tab=overview");
+
+  const header = screen.getByRole("banner");
+  await userEvent.click(within(header).getByRole("button", { name: "New issue" }));
+
+  expect(useModalStore.getState()).toMatchObject({
+    modal: "create-issue",
+    data: { project_id: PROJECT.id },
+  });
+});
+
 describe("ProjectDetail rename", () => {
   it("opens the rename dialog with the current name from the header menu", async () => {
     const user = userEvent.setup();

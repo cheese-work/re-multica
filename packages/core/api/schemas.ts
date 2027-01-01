@@ -1478,6 +1478,7 @@ const AgentQuestionItemSchema = z.object({
 });
 
 const AgentQuestionSchema = z.object({
+  concept_decision_url: z.string().regex(/^https?:\/\/[^\s<>]+$/).optional().catch(undefined),
   details: z.record(z.string(), z.string()).optional().catch(undefined),
   holds_step: z.string().optional().catch(undefined),
   text: z.string().optional().catch(undefined),
@@ -1485,6 +1486,7 @@ const AgentQuestionSchema = z.object({
 }).nullable().optional().catch(undefined);
 
 const AgentQuestionAnswerSchema = z.object({
+  decision_scope: z.literal("appearance").optional().catch(undefined),
   question_comment_id: z.string(),
   answers: z.array(z.object({
     question_id: z.string(),

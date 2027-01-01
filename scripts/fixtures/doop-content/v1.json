@@ -10,6 +10,7 @@
       "minVisible": 0,
       "content": "h1, .entry, .subsection",
       "heading": "h1",
+      "cardGrid": false,
       "startHeading": "Tri thức"
     },
     {

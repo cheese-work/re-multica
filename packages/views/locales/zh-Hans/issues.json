@@ -862,6 +862,8 @@
       "not_answered": "未回答",
       "answered_by": "已由 {{name}} 回答",
       "answered_question_of": "回答了 {{name}} 的提问",
+      "appearance_review": "外观审核",
+      "owner_concept_decision": "所有者对设计方向的决定",
       "list_separator": "、",
       "dock_single": "{{name}} 有 1 个待回答问题",
       "dock_count_other": "{{count}} 个待回答问题",

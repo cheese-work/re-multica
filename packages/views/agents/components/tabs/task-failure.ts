@@ -46,6 +46,7 @@ export const FAILURE_REASON_I18N_KEYS = {
 
   // Agent process side — agent / runner.
   "agent_error.process_failure": "agent_error_process_failure",
+  "resource_exhausted.memory": "resource_exhausted_memory",
   "agent_error.empty_or_unparseable_output":
     "agent_error_empty_or_unparseable_output",
   "agent_error.agent_timeout": "agent_error_agent_timeout",
@@ -193,6 +194,18 @@ export function failureNeedsAction(task: TaskOutcome): boolean {
  * else who cancelled it. Null when only the plain status is known.
  */
 export function runOutcomeLabel(task: TaskOutcome, t: AgentsT): string | null {
-  if (task.status === "failed") return failureReasonLabel(task.failure_reason, t);
+  if (task.status === "failed") {
+    const bytes = task.error?.match(/^multica memory scope: multica-run-[0-9a-f-]{36}\.scope was killed \(memory limit ([1-9][0-9]{7,9}) bytes\)\r?$/m)?.[1];
+    const memoryLimit = task.failure_reason === "resource_exhausted.memory"
+      || (task.failure_reason === "agent_error.process_failure" && bytes);
+    if (memoryLimit) {
+      if (!bytes) return t(($) => $.task_failure.reasons.resource_exhausted_memory);
+      const gb = Number(bytes) / 1e9;
+      return gb >= 1
+        ? t(($) => $.task_failure.memory_limit_gb, { limit: Math.round(gb * 10) / 10 })
+        : t(($) => $.task_failure.memory_limit_mb, { limit: Math.round(gb * 1000) });
+    }
+    return failureReasonLabel(task.failure_reason, t);
+  }
   return cancelReasonLabel(task, t) ?? cancellationActorLabel(task, t);
 }

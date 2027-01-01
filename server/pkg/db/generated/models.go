@@ -173,6 +173,7 @@ type AgentReviewPass struct {
 	LastStatusKey      string             `json:"last_status_key"`
 	RetryAttempts      int32              `json:"retry_attempts"`
 	Generation         int64              `json:"generation"`
+	BaseRef            string             `json:"base_ref"`
 }
 
 type AgentRuntime struct {
@@ -622,6 +623,12 @@ type BrowserPush struct {
 	FocusedTab     string             `json:"focused_tab"`
 	FocusedUntil   pgtype.Timestamptz `json:"focused_until"`
 	Classic        bool               `json:"classic"`
+}
+
+type BrowserPushReceipt struct {
+	CardID         pgtype.UUID        `json:"card_id"`
+	EndpointDigest []byte             `json:"endpoint_digest"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
 type BurnDecision struct {
@@ -2988,6 +2995,12 @@ type TaskUsageHourlyRollupState struct {
 type TaskUsageRuntime struct {
 	TaskID    pgtype.UUID `json:"task_id"`
 	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
+type TeamConnectionAccess struct {
+	MemberID pgtype.UUID `json:"member_id"`
+	Enabled  bool        `json:"enabled"`
+	Revision int64       `json:"revision"`
 }
 
 type ThemeStoreDownload struct {

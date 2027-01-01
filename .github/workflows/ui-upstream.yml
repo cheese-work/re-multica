@@ -86,8 +86,8 @@ jobs:
       - name: Install capture runner
         run: pnpm --filter multica install --frozen-lockfile
 
-      - name: Test below-the-fold detection
-        run: node --test scripts/ui-compare-scroll.browser.mjs
+      - name: Test UI comparisons
+        run: node --test scripts/ui-compare.test.mjs scripts/ui-compare-scroll.browser.mjs
 
       - id: baseline-cache
         uses: actions/cache@v6.1.0
