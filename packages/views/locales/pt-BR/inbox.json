@@ -109,6 +109,7 @@
   "types": {
     "account_security": "Segurança da conta",
     "stuck_work_digest": "Trabalho parado do dia",
+    "runtime_queue_notice": "Fila do agente",
     "scheduled_autopilot_failed": "O piloto automático agendado falhou duas vezes",
     "read_volume_alert": "Volume de leitura incomum",
     "issue_assigned": "Atribuída",

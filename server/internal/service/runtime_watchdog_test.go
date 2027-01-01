@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -25,9 +26,79 @@ func (f *fallbackFixture) watchdog(want int) {
 func TestRuntimeWatchdogQueue(t *testing.T) {
 	f := newFallbackFixture(t, true)
 	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
-	f.watchdog(1)
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- f.svc.noticeRuntimeStalls(t.Context(), f.now, util.MustParseUUID(f.fx.WorkspaceID)) }()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.watchdog(1)
 }
+func (f *fallbackFixture) queueNotice(phase, title string) {
+	f.t.Helper()
+	var gotTitle, body string
+	err := f.pool.QueryRow(f.t.Context(), `SELECT title, body FROM inbox_item
+		WHERE workspace_id=$1 AND recipient_id=$2 AND type='runtime_queue_notice'
+		  AND details->>'runtime_stall'=$3 ORDER BY id DESC LIMIT 1`,
+		f.fx.WorkspaceID, f.fx.UserID, "queue/"+phase).Scan(&gotTitle, &body)
+	if err != nil || gotTitle != title || !strings.Contains(body, "capacity") {
+		f.t.Fatalf("queue notice: title=%q body=%q err=%v", gotTitle, body, err)
+	}
+}
+
+func TestRuntimeWatchdogDelayedReviewQueueLifecycle(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	old := f.now.Add(-12 * time.Minute)
+	review := f.fx.Issue(t, "delayed review", testutil.Cols{"status": "agent_review", "status_changed_at": old})
+	task := f.queue("queued", testutil.Cols{
+		"issue_id": review, "created_at": old, "not_before": f.now.Add(time.Minute),
+		"context": `{"review_ci_delayed":true,"review_ci_unavailable":false}`,
+	})
+	admin := f.fx.User(t, "watchdog-admin", "watchdog-"+review+"@example.com")
+	f.fx.Member(t, f.fx.WorkspaceID, admin, "admin")
+	f.watchdog(0)
+	// A retry that is due, or has an old source failure, is still waiting for CI.
+	f.exec(`UPDATE agent_task_queue SET not_before=$2,
+		context=context || '{"claim_source_failures":3}'::jsonb WHERE id=$1`, task, f.now)
+	f.watchdog(0)
+	f.exec(`UPDATE agent_task_queue SET not_before=$2,
+		context=context || '{"review_ci_unavailable":true}'::jsonb WHERE id=$1`, task, f.now.Add(time.Minute))
+	f.watchdog(1)
+	f.queueNotice("stalled", "fallback-agent's queue is stalled")
+	f.now = f.now.Add(time.Minute)
+	f.exec("UPDATE agent_task_queue SET not_before=$2 WHERE id=$1", task, f.now.Add(time.Minute))
+	f.watchdog(1)
+	f.exec("UPDATE agent_task_queue SET status='cancelled', completed_at=$2 WHERE id=$1", task, f.now)
+	f.watchdog(2)
+	f.queueNotice("recovered", "fallback-agent's queue stall cleared")
+	f.watchdog(2)
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.watchdog(3)
+	f.watchdog(3)
+}
+
+func TestRuntimeWatchdogQueueFullCapacity(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	f.exec("UPDATE agent SET max_concurrent_tasks=1 WHERE id=$1", f.agentID)
+	f.exec("UPDATE agent_runtime SET max_concurrent_tasks=1 WHERE id=$1", f.runtimes[0])
+	active := f.queue("dispatched", nil)
+	f.queue("queued", testutil.Cols{
+		"created_at": f.now.Add(-12 * time.Minute),
+		"not_before": f.now.Add(5 * time.Minute),
+		"context":    `{"claim_source_failures":3}`,
+	})
+	f.watchdog(0)
+	f.exec("UPDATE agent SET max_concurrent_tasks=2 WHERE id=$1", f.agentID)
+	f.watchdog(0)
+	f.exec("UPDATE agent_runtime SET max_concurrent_tasks=2 WHERE id=$1", f.runtimes[0])
+	f.watchdog(1)
+	f.exec("UPDATE agent_task_queue SET status='running', started_at=$2 WHERE id=$1", active, f.now)
+	f.watchdog(2)
+}
+
 func TestRuntimeWatchdogReview(t *testing.T) {
 	f := newFallbackFixture(t, true)
 	f.fx.Issue(t, "review", testutil.Cols{"status": "agent_review", "assignee_type": "agent", "assignee_id": f.agentID, "status_changed_at": f.now.Add(-12 * time.Minute)})
@@ -146,11 +217,12 @@ func TestRuntimeWatchdogPrivateIssue(t *testing.T) {
 	if err := f.svc.noticeRuntimeStalls(t.Context(), f.now, util.MustParseUUID(f.fx.WorkspaceID)); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND details ? 'runtime_stall'", f.fx.WorkspaceID, f.fx.UserID); n != 0 {
-		t.Fatalf("private notices for non-member manager = %d, want 0", n)
+	if n := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND issue_id IS NOT NULL AND details ? 'runtime_stall'", f.fx.WorkspaceID, f.fx.UserID); n != 0 {
+		t.Fatalf("private issue notices for non-member owner = %d, want 0", n)
 	}
-	if n := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND issue_id IN ($3,$4) AND details ? 'runtime_stall'", f.fx.WorkspaceID, admin, review, queued); n != 2 {
-		t.Fatalf("issue-bound notices for project member = %d, want 2", n)
+	f.queueNotice("stalled", "fallback-agent's queue is stalled")
+	if n := f.fx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND recipient_id=$2 AND issue_id=$3 AND details ? 'runtime_stall'", f.fx.WorkspaceID, admin, review); n != 1 {
+		t.Fatalf("issue-bound review notices for project member = %d, want 1", n)
 	}
 }
 
@@ -162,7 +234,7 @@ func TestRuntimeWatchdogQueueIncidentSurvivesTaskTurnover(t *testing.T) {
 	f.exec("UPDATE agent_task_queue SET status='failed', completed_at=$2 WHERE id=$1", oldest, f.now)
 	f.watchdog(1)
 	f.run(0, "")
-	f.watchdog(1)
-	f.now = f.now.Add(11 * time.Minute)
 	f.watchdog(2)
+	f.now = f.now.Add(11 * time.Minute)
+	f.watchdog(3)
 }

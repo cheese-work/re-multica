@@ -139,6 +139,11 @@ type AgentMcpServer struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgentQueueStall struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+}
+
 type AgentReviewPass struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	PullRequestID      pgtype.UUID        `json:"pull_request_id"`
