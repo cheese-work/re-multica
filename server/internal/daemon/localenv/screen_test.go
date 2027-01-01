@@ -4,10 +4,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestScreenADBWithoutPATH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix SDK layout and executable permissions")
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", t.TempDir())

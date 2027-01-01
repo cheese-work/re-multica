@@ -29,7 +29,12 @@ func TestCloseScreenRequestsBothCapture(t *testing.T) {
 	frames := make(chan []byte, 2)
 	request := func() { frames <- s.captureScreen(ctx, "issue", "task", "device", capture) }
 	go request()
-	first := <-starts
+	var first time.Time
+	select {
+	case first = <-starts:
+	case <-ctx.Done():
+		t.Fatal("first capture did not start")
+	}
 	go request()
 	close(release)
 	for range 2 {
