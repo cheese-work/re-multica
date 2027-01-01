@@ -32,13 +32,14 @@ export function EnvironmentScreenDialog({ issueId, environmentId, title, onClose
         timer = setTimeout(read, Math.max(0, 500 - (performance.now() - started)));
       } catch (error) {
         if (controller.signal.aborted) return;
+        setFailed(true);
+        if (error instanceof ApiError && error.status === 503) {
+          timer = setTimeout(read, 1_000 * 2 ** Math.min(failures++, 3));
+          return;
+        }
         if (url) URL.revokeObjectURL(url);
         url = null;
         setFrame(null);
-        setFailed(true);
-        if (error instanceof ApiError && error.status === 503 && ++failures < 3) {
-          timer = setTimeout(read, 1_000);
-        }
       }
     };
     void read();

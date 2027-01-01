@@ -77,7 +77,10 @@ const apiMock = vi.hoisted(() => ({
   getIssueEnvironmentScreen: vi.fn(),
   getIssueEnvironmentCommand: vi.fn(),
 }));
-vi.mock("@multica/core/api", () => ({ api: apiMock }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/api")>(),
+  api: apiMock,
+}));
 const copyText = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -732,4 +735,28 @@ it("opens a detected device screen and aborts capture on close", async () => {
   expect(signal?.aborted).toBe(false);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(signal?.aborted).toBe(true));
+});
+
+it("keeps the last screen during a 503 and requests another frame", async () => {
+  const { ApiError } = await import("@multica/core/api");
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  const createURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pixel");
+  const revokeURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const request = apiMock.getIssueEnvironmentScreen.mockReset()
+    .mockResolvedValueOnce(new Blob())
+    .mockRejectedValueOnce(new ApiError("screen unavailable", 503, "Service Unavailable"))
+    .mockImplementation(() => new Promise(() => {}));
+  const view = renderSection();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+    expect(await screen.findByRole("img", { name: "Pixel" })).toHaveAttribute("src", "blob:pixel");
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("img", { name: "Pixel" })).toHaveAttribute("src", "blob:pixel");
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3), { timeout: 2_000 });
+  } finally {
+    view.unmount();
+    createURL.mockRestore();
+    revokeURL.mockRestore();
+    request.mockReset();
+  }
 });

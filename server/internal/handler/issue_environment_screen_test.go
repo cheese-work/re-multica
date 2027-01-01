@@ -23,9 +23,9 @@ func TestIssueEnvironmentScreenAuthorizationAndRelay(t *testing.T) {
 		testIssueEnvironmentScreen(t, &EnvironmentScreens{}, nil)
 	})
 	t.Run("separate API replicas through Redis", func(t *testing.T) {
-		url := os.Getenv("REDIS_URL")
+		url := os.Getenv("REDIS_TEST_URL")
 		if url == "" {
-			t.Skip("requires REDIS_URL")
+			t.Skip("requires REDIS_TEST_URL")
 		}
 		opts, err := redis.ParseURL(url)
 		if err != nil {

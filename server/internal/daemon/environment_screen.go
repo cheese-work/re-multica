@@ -43,35 +43,57 @@ func (d *Daemon) handleEnvironmentScreen(ctx context.Context, runtimeID, hint st
 		return
 	}
 	defer s.screenRequests.Delete(requestKey)
-	data := s.captureScreen(ctx, fields[2], fields[3], fields[4])
+	data := s.captureScreen(ctx, fields[2], fields[3], fields[4], s.detector.ScreenFrame)
 	_ = d.client.postJSON(ctx, "/api/daemon/runtimes/"+runtimeID+"/environment-screen/"+requestID.String(), data, nil)
 }
 
-func (s *environmentService) captureScreen(ctx context.Context, issueID, taskID, key string) []byte {
-	started := time.Now()
-	env, ok := s.beginScreenCapture(ctx, issueID, taskID, key)
-	if !ok {
-		return nil
-	}
-	defer func() {
-		s.mu.Lock()
-		// The capture has finished. Allow the next one at 2 fps at most.
-		s.screenCapture[key] = started.Add(500 * time.Millisecond)
-		s.mu.Unlock()
-	}()
-	data, err := s.detector.ScreenFrame(ctx, env)
-	if err != nil {
-		return nil
-	}
-	return data
+type screenSlot struct {
+	next time.Time
+	done chan struct{}
 }
 
-func (s *environmentService) beginScreenCapture(ctx context.Context, issueID, taskID, key string) (localenv.Environment, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ctx.Err() != nil || time.Now().Before(s.screenCapture[key]) {
-		return localenv.Environment{}, false
+func (s *environmentService) captureScreen(ctx context.Context, issueID, taskID, key string, capture func(context.Context, localenv.Environment) ([]byte, error)) []byte {
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		slot := s.screenCapture[key]
+		if slot.done == nil && !time.Now().Before(slot.next) {
+			env, ok := s.screenEnvironment(issueID, taskID, key)
+			if !ok {
+				s.mu.Unlock()
+				return nil
+			}
+			slot = screenSlot{next: time.Now().Add(500 * time.Millisecond), done: make(chan struct{})}
+			if s.screenCapture == nil {
+				s.screenCapture = make(map[string]screenSlot)
+			}
+			s.screenCapture[key] = slot
+			s.mu.Unlock()
+			data, err := capture(ctx, env)
+			s.mu.Lock()
+			s.screenCapture[key] = screenSlot{next: slot.next}
+			close(slot.done)
+			s.mu.Unlock()
+			if err == nil {
+				return data
+			}
+			return nil
+		}
+		s.mu.Unlock()
+		var ready <-chan time.Time
+		if slot.done == nil {
+			ready = time.After(time.Until(slot.next))
+		}
+		select {
+		case <-ctx.Done():
+		case <-slot.done:
+		case <-ready:
+		}
 	}
+	return nil
+}
+
+// screenEnvironment requires s.mu so ownership is checked after waiting.
+func (s *environmentService) screenEnvironment(issueID, taskID, key string) (localenv.Environment, bool) {
 	for _, env := range s.detected {
 		// The reported owner remains sticky when a later run reuses the checkout.
 		owner := s.sticky[key]
@@ -79,11 +101,6 @@ func (s *environmentService) beginScreenCapture(ctx context.Context, issueID, ta
 			owner = env.TaskID
 		}
 		if env.Key == key && owner == taskID && env.IssueID == issueID && env.Kind == localenv.KindAndroidScreen {
-			if s.screenCapture == nil {
-				s.screenCapture = make(map[string]time.Time)
-			}
-			// Protect against overlapping capture even with multiple viewers.
-			s.screenCapture[key] = time.Now().Add(protocol.ScreenRequestTimeout)
 			return env, true
 		}
 	}

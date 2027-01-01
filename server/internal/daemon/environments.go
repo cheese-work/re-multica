@@ -77,7 +77,7 @@ type environmentService struct {
 	// sticky keeps a detected server on the task that first reported it when
 	// a later task reuses the same directory.
 	sticky         map[string]string
-	screenCapture  map[string]time.Time
+	screenCapture  map[string]screenSlot
 	screenRequests sync.Map // active request key -> context.CancelFunc
 	// reported is owned by the report loop: task ID → the last snapshot sent.
 	reported map[string]reportedSnapshot
@@ -407,8 +407,8 @@ func (s *environmentService) detect(ctx context.Context) bool {
 	}
 	s.mu.Lock()
 	s.detected, s.owned = found, s.detector.OwnedPorts()
-	for key, until := range s.screenCapture {
-		if !time.Now().Before(until) {
+	for key, slot := range s.screenCapture {
+		if slot.done == nil && !time.Now().Before(slot.next) {
 			delete(s.screenCapture, key)
 		}
 	}

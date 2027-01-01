@@ -142,7 +142,11 @@ func (d *Detector) ScreenFrame(ctx context.Context, env Environment) ([]byte, er
 	if env.Kind != KindAndroidScreen || env.screen.started == 0 || !current() {
 		return nil, ErrUnknown
 	}
-	cmd := exec.CommandContext(ctx, "adb", "-H", "127.0.0.1", "-P", "5037", "-s", env.screen.serial, "exec-out", "screencap", "-p")
+	adb, err := screenADB()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, adb, "-H", "127.0.0.1", "-P", "5037", "-s", env.screen.serial, "exec-out", "screencap", "-p")
 	frame, err := readScreenPNG(cmd)
 	if err != nil {
 		return nil, err
@@ -151,6 +155,19 @@ func (d *Detector) ScreenFrame(ctx context.Context, env Environment) ([]byte, er
 		return nil, ErrUnknown
 	}
 	return frame, nil
+}
+
+func screenADB() (string, error) {
+	home, _ := os.UserHomeDir()
+	for _, sdk := range []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT"), filepath.Join(home, "Android", "Sdk")} {
+		if !filepath.IsAbs(sdk) {
+			continue
+		}
+		if adb, err := exec.LookPath(filepath.Join(sdk, "platform-tools", "adb")); err == nil {
+			return adb, nil
+		}
+	}
+	return exec.LookPath("adb")
 }
 
 func screenSerial(owned []Listener, proc Process) string {

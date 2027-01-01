@@ -2,8 +2,28 @@ package localenv
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestScreenADBWithoutPATH(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("ANDROID_HOME", "")
+	t.Setenv("ANDROID_SDK_ROOT", "")
+	adb := filepath.Join(home, "Android", "Sdk", "platform-tools", "adb")
+	if err := os.MkdirAll(filepath.Dir(adb), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adb, nil, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := screenADB(); err != nil || got != adb {
+		t.Fatalf("screenADB() = %q, %v; want %q", got, err, adb)
+	}
+}
 
 func TestAndroidScreenPort(t *testing.T) {
 	listener := func(address string) Listener {
