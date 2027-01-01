@@ -87,7 +87,7 @@ WITH candidates AS (
           AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
 ), fields AS (
     SELECT i.id, i.revision, i.status,
-        CASE WHEN i.human_wait OR COALESCE(card.has_event, false) THEN
+        CASE WHEN i.human_wait OR (COALESCE(card.has_event, false) AND NOT COALESCE(w.has_event, false)) THEN
             COALESCE(card.has_event, false)
         ELSE
             COALESCE(w.has_event, false)
@@ -102,7 +102,7 @@ WITH candidates AS (
                       WHERE cs.workspace_id = child.workspace_id AND cs.key = child.status
                         AND cs.category IN ('done','closed'))))
         END AS has_event,
-        CASE WHEN i.human_wait OR COALESCE(card.has_event, false) THEN
+        CASE WHEN i.human_wait OR (COALESCE(card.has_event, false) AND NOT COALESCE(w.has_event, false)) THEN
             COALESCE(card.has_recipient, false)
             OR EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = i.workspace_id
                 AND m.user_id = i.member_assignee_id)
@@ -112,7 +112,7 @@ WITH candidates AS (
                 AND a.id = i.assignee_id AND i.assignee_type = 'agent')
         END AS has_owner,
         i.due_date IS NOT NULL OR (
-            NOT i.human_wait AND NOT COALESCE(card.has_event, false)
+            NOT i.human_wait
             AND COALESCE(w.has_deadline, false)
         ) AS has_deadline
     FROM candidates i
@@ -147,3 +147,24 @@ SELECT id, revision, status, NOT has_event AS missing_end_event, NOT has_owner A
 FROM fields
 WHERE NOT (has_event AND has_owner AND has_deadline)
 ORDER BY id;
+
+-- name: ListOverdueIssueWaitCandidates :many
+-- Preview issue-date follow-ups that have no scheduled native wake.
+SELECT i.id, i.assignee_id, i.due_date
+FROM issue i
+JOIN agent a ON a.workspace_id = i.workspace_id AND a.id = i.assignee_id
+LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+WHERE i.workspace_id = @workspace_id
+  AND i.assignee_type = 'agent' AND a.archived_at IS NULL
+  AND i.status NOT IN ('backlog','todo','done','cancelled','cheese_decision')
+  AND COALESCE(s.category, 'started') NOT IN ('unstarted','done','closed')
+  AND i.due_date < @today::date
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = i.id
+      AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))
+  AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
+      AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM issue_wakeup w
+      WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.enabled
+        AND ((w.kind IN ('at','every','cron') AND w.next_fire_at IS NOT NULL)
+          OR (w.kind = 'event' AND w.expires_at IS NOT NULL AND w.on_timeout = 'wake')))
+ORDER BY i.id;
