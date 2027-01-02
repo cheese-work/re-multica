@@ -78,6 +78,33 @@ const forkPoint = (ledgerPath, base) => gitLines(ledgerPath, "merge-base", base,
 const atBase = (ledgerPath, base, path) =>
   gitLines(ledgerPath, "ls-tree", "--name-only", base, "--", path).length ? gitIn(ledgerPath, "show", `${base}:./${path}`) : "";
 
+// The base tree is authoritative even when the new entry adds its own titles.
+export function forkTitleMatches(ledgerPath, base, entries) {
+  const files = gitLines(ledgerPath, "ls-tree", "-r", "--name-only", base, "--", "packages/views/locales/en")
+    .filter((path) => /^packages\/views\/locales\/en\/[^/]+[.]json$/.test(path));
+  const titles = new Map();
+  function collect(tree, file, prefix = "") {
+    for (const [key, value] of Object.entries(tree)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (typeof value === "string" && /(?:^|_)title$/i.test(key)) {
+        const title = unitKey(value);
+        if (title && !titles.has(title)) titles.set(title, { title: value, file, key: path });
+      } else if (value && typeof value === "object" && !Array.isArray(value)) {
+        collect(value, file, path);
+      }
+    }
+  }
+  for (const file of files) collect(JSON.parse(gitIn(ledgerPath, "show", `${base}:./${file}`)), file);
+  return entries.flatMap(({ name, body }) => {
+    const search = field(body, "Upstream checked").match(/; nearest: none \(searched: ([^)]+)\); lacks:/)?.[1];
+    if (!search) return [];
+    return [...new Set(search.split(",").map(unitKey).filter(Boolean))].flatMap((term) =>
+      [...titles].filter(([title]) => title === term || (term.includes(" ") && ` ${title} `.includes(` ${term} `)))
+        .map(([, title]) => ({ entry: name, term, ...title })),
+    );
+  });
+}
+
 // needsUpstreamCheck drops the entries whose only change is their Status or PR:
 // recording a merge is not new work.
 export function needsUpstreamCheck(ledgerPath, base) {
@@ -274,5 +301,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   for (const e of errors) console.error(e);
   if (errors.length) process.exit(1);
+  if (values.base) {
+    const from = forkPoint(path, values.base);
+    const touched = touchedEntries(path, values.base);
+    const added = entries.filter(({ name }) => touched.has(name) && !atBase(path, from, entryPath(name)));
+    if (added.length > 0) {
+      try {
+        for (const match of forkTitleMatches(path, values.base, added)) {
+          console.log(`Existing UI (report only): ${match.entry} · "${match.term}" → "${match.title}" (${match.file}:${match.key})`);
+        }
+      } catch (error) {
+        console.warn(`Existing UI report unavailable: ${error.message.split("\n")[0]}`);
+      }
+    }
+  }
   console.log(`${path}: ok, feature rows ${featureShare(text, entries)}`);
 }
