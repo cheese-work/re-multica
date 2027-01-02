@@ -21,6 +21,7 @@ import type {
   ListIssuesParams,
   ListIssuesCache,
   ListIssuesResponse,
+  TimelineEntry,
 } from "../types";
 import type { SidebarIssuesRequest } from "./sidebar-list";
 import { ALL_STATUSES } from "./config";
@@ -769,6 +770,12 @@ export function childrenByParentsOptions(
  */
 export const issueTimelineTruncationKey = (issueId: string) => [...issueKeys.timeline(issueId), "comments-truncated"] as const;
 
+function verificationPollInterval(entries?: Pick<TimelineEntry, "code_block_verifications">[]) {
+  return entries?.some((entry) => entry.code_block_verifications?.some(
+    (record) => record.state === "checking" || record.state === "waiting",
+  )) ? 5_000 : false;
+}
+
 export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
@@ -776,9 +783,7 @@ export function issueTimelineOptions(issueId: string) {
       signal,
       onCommentTruncation: (truncated) => client.setQueryData(issueTimelineTruncationKey(issueId), truncated),
     }),
-    refetchInterval: (query) => query.state.data?.some((entry) =>
-      entry.code_block_verifications?.some((record) => record.state === "checking"),
-    ) ? 5_000 : false,
+    refetchInterval: (query) => verificationPollInterval(query.state.data),
     // Keep focus freshness aligned with issueTasksOptions so returning to a
     // window after sleep or a missed WS event never shows a newly completed
     // task card without its conclusion comment and activities.
@@ -857,6 +862,7 @@ export function issueCommentThreadOptions(issueId: string, commentId: string) {
       }
       return comments;
     },
+    refetchInterval: (query) => verificationPollInterval(query.state.data),
   });
 }
 

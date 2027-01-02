@@ -717,3 +717,11 @@ func (fakeAudienceQuerier) ListDocProjectIDs(context.Context, []pgtype.UUID) ([]
 func (*countingTaskAudienceQuerier) ListDocProjectIDs(context.Context, []pgtype.UUID) ([]db.ListDocProjectIDsRow, error) {
 	return nil, nil
 }
+
+func (fakeAudienceQuerier) ListCodeVerificationTaskProjects(context.Context, []pgtype.UUID) ([]db.ListCodeVerificationTaskProjectsRow, error) {
+	return nil, nil
+}
+
+func (*countingTaskAudienceQuerier) ListCodeVerificationTaskProjects(context.Context, []pgtype.UUID) ([]db.ListCodeVerificationTaskProjectsRow, error) {
+	return nil, nil
+}

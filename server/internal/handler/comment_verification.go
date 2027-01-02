@@ -20,7 +20,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -40,6 +39,7 @@ type commentCodeBlock struct {
 }
 
 type codeVerificationVerdict struct {
+	waitingRevision pgtype.Int8
 	State           string `json:"state"`
 	Reads           string `json:"reads,omitempty"`
 	Writes          string `json:"writes,omitempty"`
@@ -183,19 +183,19 @@ func codeReviewRunLab(ctx context.Context, q *db.Queries, taskID, workspaceID pg
 	return agentreview.LabForProvider(receipt.Runtime)
 }
 
-func (h *Handler) codeReviewer(ctx context.Context, c db.Comment, actor pgtype.UUID) (db.Agent, string) {
+func codeReviewer(ctx context.Context, q *db.Queries, c db.Comment, actor pgtype.UUID) (db.Agent, string) {
 	var authorLab string
 	if c.AuthorType == "agent" {
-		task, err := h.Queries.GetAgentTask(ctx, c.SourceTaskID)
+		task, err := q.GetAgentTask(ctx, c.SourceTaskID)
 		if err != nil || task.AgentID != c.AuthorID || task.IssueID != c.IssueID {
 			return db.Agent{}, ""
 		}
-		authorLab = codeReviewRunLab(ctx, h.Queries, task.ID, c.WorkspaceID)
+		authorLab = codeReviewRunLab(ctx, q, task.ID, c.WorkspaceID)
 		if authorLab == "" {
 			return db.Agent{}, ""
 		}
 	}
-	agents, err := h.Queries.ListAgents(ctx, c.WorkspaceID)
+	agents, err := q.ListAgents(ctx, c.WorkspaceID)
 	if err != nil || !actor.Valid {
 		return db.Agent{}, authorLab
 	}
@@ -203,85 +203,32 @@ func (h *Handler) codeReviewer(ctx context.Context, c db.Comment, actor pgtype.U
 		if (c.AuthorType == "agent" && agent.ID == c.AuthorID) || !agent.RuntimeID.Valid {
 			continue
 		}
-		runtime, err := h.Queries.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{ID: agent.RuntimeID, WorkspaceID: c.WorkspaceID})
-		lab := agentreview.LabForProvider(runtime.Provider)
-		if err == nil && runtime.Status == "online" && !runtime.PausedAt.Valid && lab != "" && lab != authorLab &&
-			runtimeHasCapability(runtime.Metadata, protocol.DaemonCapabilityCodeVerificationV1) &&
-			h.codeReviewAccess(ctx, c, agent, actor, runtime.OwnerID) {
+		runtime, err := q.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{ID: agent.RuntimeID, WorkspaceID: c.WorkspaceID})
+		if err == nil && codeReviewerRuntimeEligible(runtime, authorLab) &&
+			codeReviewAccess(ctx, q, c, agent, actor, runtime.OwnerID) {
 			return agent, authorLab
 		}
 	}
 	return db.Agent{}, authorLab
 }
 
-func (h *Handler) codeReviewAccess(ctx context.Context, c db.Comment, agent db.Agent, actor, runtimeOwner pgtype.UUID) bool {
-	allowed, err := agentinvoke.DecideForMember(ctx, h.Queries, agent, actor)
+func codeReviewerRuntimeEligible(runtime db.AgentRuntime, authorLab string) bool {
+	lab := agentreview.LabForProvider(runtime.Provider)
+	return runtime.Status == "online" && !runtime.PausedAt.Valid && lab != "" && lab != authorLab &&
+		runtimeHasCapability(runtime.Metadata, protocol.DaemonCapabilityCodeVerificationV1)
+}
+
+func codeReviewAccess(ctx context.Context, q *db.Queries, c db.Comment, agent db.Agent, actor, runtimeOwner pgtype.UUID) bool {
+	allowed, err := agentinvoke.DecideForMember(ctx, q, agent, actor)
 	if err != nil || !allowed {
 		return false
 	}
-	issue, err := h.Queries.GetIssue(ctx, c.IssueID)
+	issue, err := q.GetIssue(ctx, c.IssueID)
 	if err != nil || issue.WorkspaceID != c.WorkspaceID {
 		return false
 	}
-	hidden, err := projectaccess.ForPrincipals(ctx, h.Queries, c.WorkspaceID, actor, agent.OwnerID, runtimeOwner)
+	hidden, err := projectaccess.ForPrincipals(ctx, q, c.WorkspaceID, actor, agent.OwnerID, runtimeOwner)
 	return err == nil && hidden.CanSeeProject(issue.ProjectID)
-}
-
-func (h *Handler) requestCodeVerification(ctx context.Context, c db.Comment, block commentCodeBlock, actor pgtype.UUID) error {
-	reviewer, lab := h.codeReviewer(ctx, c, actor)
-	tx, err := h.TxStarter.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	var workspace pgtype.UUID
-	if err := tx.QueryRow(ctx, `SELECT id FROM workspace WHERE id=$1 FOR KEY SHARE`, c.WorkspaceID).Scan(&workspace); err != nil {
-		return err
-	}
-	qtx := h.Queries.WithTx(tx)
-	current, err := qtx.LockLiveComment(ctx, db.LockLiveCommentParams{ID: c.ID, WorkspaceID: c.WorkspaceID})
-	if err != nil {
-		return err
-	}
-	if current.Revision != c.Revision {
-		return pgx.ErrNoRows
-	}
-	tag, err := tx.Exec(ctx, `INSERT INTO comment_code_verification (comment_id, sha256, language, host, run_user, author_lab)
-		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (comment_id,sha256,language,host,run_user)
-		DO UPDATE SET author_lab=excluded.author_lab WHERE comment_code_verification.verdict IS NULL
-		AND NOT EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.id=comment_code_verification.task_id
-			AND t.status NOT IN ('completed','failed','cancelled'))`, c.ID, block.SHA256, block.Language, block.Host, block.User, lab)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 || !reviewer.ID.Valid {
-		return tx.Commit(ctx)
-	}
-	payload, _ := json.Marshal(service.QuickCreateContext{
-		Type: service.QuickCreateContextType, WorkspaceID: uuidToString(c.WorkspaceID),
-		RequesterID: uuidToString(actor), CodeVerification: true,
-	})
-	task, err := qtx.CreateQuickCreateTask(ctx, db.CreateQuickCreateTaskParams{
-		ID: dbid.NewV7(), AgentID: reviewer.ID, RuntimeID: reviewer.RuntimeID, Context: payload,
-		OriginatorUserID: actor, AccountableUserID: actor,
-		OriginatorSource: pgtype.Text{String: "comment_source", Valid: true},
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE agent_task_queue SET force_fresh_session=true, max_attempts=1 WHERE id=$1`, task.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE comment_code_verification SET task_id=$1
-		WHERE comment_id=$2 AND sha256=$3 AND language=$4 AND host=$5 AND run_user=$6`,
-		task.ID, c.ID, block.SHA256, block.Language, block.Host, block.User); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	h.TaskService.NotifyTaskEnqueued(ctx, task)
-	return nil
 }
 
 // A review task contains no comment, issue, or project input. Resolve its
@@ -300,7 +247,7 @@ func (h *Handler) codeVerificationPrompt(ctx context.Context, task db.AgentTaskQ
 	lab := agentreview.LabForProvider(runtime.Provider)
 	if err != nil || c.DeletedAt.Valid || lab == "" || lab == authorLab ||
 		(c.AuthorType == "agent" && (agent.ID == c.AuthorID || authorLab == "")) ||
-		!h.codeReviewAccess(ctx, c, agent, task.OriginatorUserID, runtime.OwnerID) {
+		!codeReviewAccess(ctx, h.Queries, c, agent, task.OriginatorUserID, runtime.OwnerID) {
 		return "", pgx.ErrNoRows
 	}
 	for _, block := range shellCodeBlocks(c.Content) {
@@ -374,6 +321,9 @@ func (h *Handler) commentCodeVerifications(ctx context.Context, comments []db.Co
 			if !ok {
 				verdict.State = "unchecked"
 			}
+			if verdict.State == "unchecked" && verdict.waitingRevision.Valid && verdict.waitingRevision.Int64 == c.Revision {
+				verdict.State = "waiting"
+			}
 			result[c.ID] = append(result[c.ID], codeBlockVerification{
 				BlockIndex: index, BlockOffset: block.offset, SHA256: block.SHA256, Language: block.Language, Host: block.Host, User: block.User,
 				Source: block.source, Code: block.code, codeVerificationVerdict: verdict,
@@ -384,8 +334,8 @@ func (h *Handler) commentCodeVerifications(ctx context.Context, comments []db.Co
 }
 
 func (h *Handler) loadCodeVerificationVerdicts(ctx context.Context, ids []pgtype.UUID) map[pgtype.UUID]map[codeBlockKey]codeVerificationVerdict {
-	rows, err := h.DB.Query(ctx, `SELECT v.comment_id, v.sha256, v.language, v.host, v.run_user, v.verdict,
-		COALESCE(t.status IN ('queued','dispatched','running'), false)
+	rows, err := h.DB.Query(ctx, `SELECT v.comment_id, v.sha256, v.language, v.host, v.run_user, v.verdict, v.requested_revision,
+		COALESCE(t.status NOT IN ('completed','failed','cancelled'), false)
 		FROM comment_code_verification v LEFT JOIN agent_task_queue t ON t.id=v.task_id WHERE v.comment_id=ANY($1::uuid[])`, ids)
 	if err != nil {
 		return nil
@@ -396,11 +346,12 @@ func (h *Handler) loadCodeVerificationVerdicts(ctx context.Context, ids []pgtype
 		var id pgtype.UUID
 		var key codeBlockKey
 		var verdict []byte
+		var revision pgtype.Int8
 		var active bool
-		if err := rows.Scan(&id, &key.SHA256, &key.Language, &key.Host, &key.User, &verdict, &active); err != nil {
+		if err := rows.Scan(&id, &key.SHA256, &key.Language, &key.Host, &key.User, &verdict, &revision, &active); err != nil {
 			return nil
 		}
-		value := codeVerificationVerdict{State: "unchecked"}
+		value := codeVerificationVerdict{State: "unchecked", waitingRevision: revision}
 		if active {
 			value.State = "checking"
 		}

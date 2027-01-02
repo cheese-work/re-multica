@@ -417,6 +417,43 @@ func (q *Queries) ListAutopilotRunProjectIDs(ctx context.Context, ids []pgtype.U
 	return items, nil
 }
 
+const listCodeVerificationTaskProjects = `-- name: ListCodeVerificationTaskProjects :many
+SELECT t.id, i.project_id
+FROM agent_task_queue t
+JOIN agent a ON a.id = t.agent_id
+LEFT JOIN comment_code_verification v ON v.task_id = t.id
+JOIN comment c ON c.id = COALESCE((t.context->>'code_verification_comment_id')::uuid, v.comment_id)
+              AND c.workspace_id = a.workspace_id AND c.deleted_at IS NULL
+JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
+WHERE t.id = ANY($1::uuid[])
+`
+
+type ListCodeVerificationTaskProjectsRow struct {
+	ID        pgtype.UUID `json:"id"`
+	ProjectID pgtype.UUID `json:"project_id"`
+}
+
+// Resolve the live source. The assignment join covers runs written by older servers.
+func (q *Queries) ListCodeVerificationTaskProjects(ctx context.Context, ids []pgtype.UUID) ([]ListCodeVerificationTaskProjectsRow, error) {
+	rows, err := q.db.Query(ctx, listCodeVerificationTaskProjects, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCodeVerificationTaskProjectsRow{}
+	for rows.Next() {
+		var i ListCodeVerificationTaskProjectsRow
+		if err := rows.Scan(&i.ID, &i.ProjectID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGuestProjects = `-- name: ListGuestProjects :many
 SELECT pm.user_id, pm.project_id
 FROM project_member pm

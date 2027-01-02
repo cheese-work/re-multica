@@ -183,7 +183,7 @@ func (h *Handler) requireTaskVisible(w http.ResponseWriter, r *http.Request, wor
 	if !ok {
 		return false
 	}
-	if hidden.Empty() {
+	if hidden.Empty() && !projectaccess.IsCodeVerificationTask(task) {
 		return true
 	}
 	projects, err := projectaccess.TaskProjects(r.Context(), h.Queries, task)

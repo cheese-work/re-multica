@@ -49,7 +49,7 @@ export function VerificationHeader({
   });
 
   const reviewed = record?.reviewer_agent_id && record.reviewer_lab;
-  const state = check.isPending ? "checking"
+  const state = check.isPending || record?.state === "waiting" ? "checking"
     : record && (reviewed || record.state === "checking") ? record.state : "unchecked";
   const canCheck = record !== undefined && revision !== undefined && (state === "unchecked" || state === "checking");
   const checkFocused = useRef(false);
@@ -106,7 +106,7 @@ export function VerificationHeader({
 export function VerificationDetails({ record }: { record: CodeBlockVerification }) {
   const { t } = useT("editor");
   if (!record.reviewer_agent_id || !record.reviewer_lab ||
-    record.state === "checking" || record.state === "unchecked") return null;
+    record.state === "checking" || record.state === "waiting" || record.state === "unchecked") return null;
   const summary = [record.reads && t(($) => $.code_verification.reads) + ": " + record.reads, record.writes && t(($) => $.code_verification.writes_summary) + ": " + record.writes,
     record.network && t(($) => $.code_verification.network) + ": " + record.network, record.note].filter(Boolean).join(" · ");
   return (

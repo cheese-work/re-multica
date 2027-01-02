@@ -1548,7 +1548,7 @@ const CodeBlockVerificationSchema = z.object({
   block_offset: z.number().int().nonnegative().optional().catch(undefined),
   source: z.string().min(1),
   code: z.string(),
-  state: z.enum(["unchecked", "checking", "read_only", "writes", "unsafe"]),
+  state: z.enum(["unchecked", "waiting", "checking", "read_only", "writes", "unsafe"]).catch("unchecked"),
   host: z.string(),
   user: z.string(),
   reviewer_agent_id: z.string().uuid().optional().catch(undefined),

@@ -1066,6 +1066,20 @@ describe("issue comment shell verification", () => {
     expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
   });
 
+  it("uses the checking layout for a queued verification request", () => {
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{
+        issueId: "issue", commentId: "comment", revision: 2,
+        records: [{ ...record, state: "waiting", reviewer_agent_id: undefined, reviewer_lab: undefined }],
+      }}>
+        <ReadonlyContent content={markdown} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Checking...");
+    expect(screen.getByText("Waiting for an independent reviewer.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Checking..." })).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("fails closed when review metadata is missing", () => {
     renderWithQuery(
       <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [{ ...record, reviewer_lab: undefined }] }}>

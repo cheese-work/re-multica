@@ -150,6 +150,9 @@ func (a *dbPrivateProjectAudience) Audience(ctx context.Context, e *outboundEven
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, true, err
 		}
+		if projectaccess.IsCodeVerificationTask(task) {
+			return a.codeVerificationAudience(ctx, e.WorkspaceID, task)
+		}
 		if task.DocID.Valid {
 			q, ok := a.q.(*db.Queries)
 			if !ok {
@@ -203,6 +206,30 @@ func (a *dbPrivateProjectAudience) Audience(ctx context.Context, e *outboundEven
 		return nil, false, nil
 	}
 	return members, true, nil
+}
+
+// Resolve the source and membership for each verification event so a move or
+// an access change on another replica takes effect on the next event.
+func (a *dbPrivateProjectAudience) codeVerificationAudience(ctx context.Context, workspace string, task db.AgentTaskQueue) ([]string, bool, error) {
+	projects, err := projectaccess.TaskProjects(ctx, a.q, task)
+	if err != nil || !(projectaccess.Hidden{}).CanSeeProjects(projects) {
+		return nil, true, err
+	}
+	rows, err := a.q.ListPrivateProjectAudience(ctx, parseAudienceUUID(workspace))
+	if err != nil {
+		return nil, true, err
+	}
+	var members []string
+	private := false
+	for _, row := range rows {
+		if slices.Contains(projects, row.ProjectID) {
+			private = true
+			if row.UserID.Valid {
+				members = append(members, util.UUIDToString(row.UserID))
+			}
+		}
+	}
+	return members, private, nil
 }
 
 func (a *dbPrivateProjectAudience) ChatOwnerMayRead(ctx context.Context, e events.Event) (bool, error) {
