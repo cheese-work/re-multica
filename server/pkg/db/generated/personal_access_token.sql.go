@@ -101,6 +101,37 @@ func (q *Queries) CreatePersonalAccessToken(ctx context.Context, arg CreatePerso
 	return i, err
 }
 
+const deleteWorkspacePersonalAccessTokensByUser = `-- name: DeleteWorkspacePersonalAccessTokensByUser :many
+DELETE FROM personal_access_token
+WHERE workspace_id = $1 AND user_id = $2
+RETURNING token_hash
+`
+
+type DeleteWorkspacePersonalAccessTokensByUserParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteWorkspacePersonalAccessTokensByUser(ctx context.Context, arg DeleteWorkspacePersonalAccessTokensByUserParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteWorkspacePersonalAccessTokensByUser, arg.WorkspaceID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var token_hash string
+		if err := rows.Scan(&token_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, token_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const extendPersonalAccessTokenExpiry = `-- name: ExtendPersonalAccessTokenExpiry :one
 UPDATE personal_access_token
 SET expires_at = $1

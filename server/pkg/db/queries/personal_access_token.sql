@@ -63,3 +63,8 @@ RETURNING token_hash;
 -- name: SetPATRunCancellationCaller :exec
 SELECT set_config('multica.cancel_pat_id', COALESCE(sqlc.narg(token_id)::uuid::text, 'missing'), true),
        set_config('multica.cancel_chat_id', COALESCE(sqlc.narg(chat_id)::uuid::text, ''), true);
+
+-- name: DeleteWorkspacePersonalAccessTokensByUser :many
+DELETE FROM personal_access_token
+WHERE workspace_id = $1 AND user_id = $2
+RETURNING token_hash;

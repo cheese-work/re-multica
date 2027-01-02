@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -18,8 +19,8 @@ import (
 // agent pinned to one of those runtimes is archived, every in-flight task on
 // those runtimes is cancelled (cancelled rather than failed so the daemon's
 // per-task status poller interrupts the running agent gracefully), the
-// member's durable subscriptions and daemon_token rows are deleted, and
-// finally the member row itself is removed.
+// member's durable subscriptions, daemon_token rows and workspace-bound PATs
+// are deleted along with the member row.
 //
 // All DB writes run inside a single transaction so a partial revocation never
 // leaves the workspace half-converged — e.g. a member who is "gone" but whose
@@ -411,6 +412,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	if err != nil {
 		return empty, err
 	}
+	var revokedPATHashes []string
 	if demote {
 		if _, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: memberID, Role: projectaccess.RoleGuest}); err != nil {
 			return empty, err
@@ -427,6 +429,15 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		}
 	} else {
 		if err := qtx.DeleteMember(ctx, memberID); err != nil {
+			return empty, err
+		}
+		// Scoped PAT creation and scope changes lock the member row. Delete
+		// tokens in a separate statement after deleting the member so we see
+		// any token writes that committed while waiting for that row lock.
+		revokedPATHashes, err = qtx.DeleteWorkspacePersonalAccessTokensByUser(ctx, db.DeleteWorkspacePersonalAccessTokensByUserParams{
+			WorkspaceID: workspaceID, UserID: userID,
+		})
+		if err != nil {
 			return empty, err
 		}
 		// No foreign key cascades from member any more (MUL-11572).
@@ -475,6 +486,14 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 
 	if err := tx.Commit(ctx); err != nil {
 		return empty, err
+	}
+	if !demote {
+		cacheCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		h.MembershipCache.Invalidate(cacheCtx, uuidToString(userID), uuidToString(workspaceID))
+		for _, hash := range revokedPATHashes {
+			h.PATCache.Invalidate(cacheCtx, hash)
+		}
 	}
 	limitAdmission.record(ctx)
 	// After commit, like publishRevocation: admins are told about what is
