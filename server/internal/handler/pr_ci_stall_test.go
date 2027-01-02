@@ -23,7 +23,8 @@ func TestDraftCIStallSource(t *testing.T) {
 	const branch = "agent/requeue-fixture"
 	const head = "75a0a00000000000000000000000000000000001"
 	task := parseUUID(dbfx.Task(t, worker, testutil.Cols{
-		"issue_id": issue, "runtime_id": runtime, "status": "completed", "started_at": time.Now(), "branch_name": branch,
+		"issue_id": issue, "runtime_id": runtime, "status": "completed", "started_at": time.Now().Add(-time.Minute),
+		"completed_at": time.Now().Add(-time.Second), "branch_name": branch,
 	}))
 	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
 		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: 8758187, RepoOwner: "acme", RepoName: "draft-ci",
@@ -84,6 +85,24 @@ func TestDraftCIStallSource(t *testing.T) {
 	old := testHandler.PRRefresh
 	testHandler.PRRefresh = testHandler.newPRRefresh(ghsnapshot.NewClient("424242", key, "https://api.github.com", fixture))
 	t.Cleanup(func() { testHandler.PRRefresh = old })
+	t.Run("member stop suppresses draft recovery", func(t *testing.T) {
+		t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+		stopped := parseUUID(dbfx.Task(t, worker, testutil.Cols{
+			"issue_id": issue, "runtime_id": runtime, "status": "running", "started_at": time.Now(), "branch_name": branch,
+		}))
+		_, err := testHandler.Queries.CancelAgentTaskByUser(t.Context(), db.CancelAgentTaskByUserParams{
+			ID: stopped, CancelledByType: pgtype.Text{String: "member", Valid: true}, CancelledByID: parseUUID(testUserID),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		testHandler.reviewIssuesForCISnapshot(t.Context(), pr.ID, false)
+		var runs int
+		dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue).Scan(&runs)
+		if runs != 2 {
+			t.Fatalf("red draft has %d runs after Stop, want the original two", runs)
+		}
+	})
 	for range 2 {
 		if err := testHandler.observeDraftCIStall(ctx, parseUUID(issue), pr); err != nil {
 			t.Fatal(err)
