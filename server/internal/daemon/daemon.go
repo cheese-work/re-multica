@@ -3462,7 +3462,6 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 	}
 
 	req["sandboxes"] = d.registerSandboxReports(runtimes)
-	req["switches"] = d.switchReport()
 	resp, err := d.client.Register(ctx, req)
 	if err != nil {
 		return nil, "", fmt.Errorf("register runtimes: %w", err)
@@ -3514,7 +3513,6 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 		"failed_profiles": []map[string]string{},
 	}
 	req["sandboxes"] = d.registerSandboxReports(runtimes)
-	req["switches"] = d.switchReport()
 	resp, err := d.client.Register(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("register builtin runtimes: %w", err)

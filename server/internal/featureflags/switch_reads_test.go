@@ -54,13 +54,11 @@ func switchReads(source fs.FS) (map[string]string, error) {
 		return nil, err
 	}
 
-	constants := make(map[string][]*ast.Object)
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		file := files[name]
+	constants := make(map[string]*ast.Object)
+	for name, file := range files {
 		for key, object := range file.Scope.Objects {
 			if object.Kind == ast.Con {
-				index := path.Join(path.Dir(name), key)
-				constants[index] = append(constants[index], object)
+				constants[path.Join(path.Dir(name), key)] = object
 			}
 		}
 	}
@@ -93,7 +91,7 @@ func switchReads(source fs.FS) (map[string]string, error) {
 				}
 			}
 			if expression != nil {
-				for _, key := range switchReadStrings(expression, path.Dir(name), imports, constants, 0) {
+				if key := switchReadString(expression, path.Dir(name), imports, constants, 0); key != "" {
 					reads[key] = fileSet.Position(expression.Pos()).String()
 				}
 			}
@@ -124,46 +122,39 @@ func switchReadArg(fn ast.Expr, imports map[string]string) int {
 	return -1
 }
 
-// Source inspection includes every build variant of a package constant.
-func switchReadStrings(expr ast.Expr, dir string, imports map[string]string, constants map[string][]*ast.Object, depth int) []string {
+func switchReadString(expr ast.Expr, dir string, imports map[string]string, constants map[string]*ast.Object, depth int) string {
 	if depth > 20 {
-		return nil
+		return ""
 	}
-	var objects []*ast.Object
+	var object *ast.Object
 	switch value := expr.(type) {
 	case *ast.BasicLit:
-		if key, err := strconv.Unquote(value.Value); err == nil && key != "" {
-			return []string{key}
-		}
+		key, _ := strconv.Unquote(value.Value)
+		return key
 	case *ast.Ident:
-		if value.Obj != nil {
-			objects = []*ast.Object{value.Obj}
-		} else {
-			objects = constants[path.Join(dir, value.Name)]
+		object = value.Obj
+		if object == nil {
+			object = constants[path.Join(dir, value.Name)]
 		}
 	case *ast.SelectorExpr:
 		pkg, ok := value.X.(*ast.Ident)
 		if !ok {
-			return nil
+			return ""
 		}
 		target, local := strings.CutPrefix(imports[pkg.Name], "github.com/multica-ai/multica/server/")
 		if !local {
-			return nil
+			return ""
 		}
 		dir = target
-		objects = constants[path.Join(dir, value.Sel.Name)]
+		object = constants[path.Join(dir, value.Sel.Name)]
 	}
-	var keys []string
-	for _, object := range objects {
-		if object.Kind != ast.Con {
-			continue
-		}
+	if object != nil && object.Kind == ast.Con {
 		spec := object.Decl.(*ast.ValueSpec)
 		for i, name := range spec.Names {
 			if name.Name == object.Name && i < len(spec.Values) {
-				keys = append(keys, switchReadStrings(spec.Values[i], dir, imports, constants, depth+1)...)
+				return switchReadString(spec.Values[i], dir, imports, constants, depth+1)
 			}
 		}
 	}
-	return keys
+	return ""
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 
@@ -47,7 +48,7 @@ func (h *Handler) observeDraftCIStall(ctx context.Context, issueID pgtype.UUID, 
 }
 
 func (h *Handler) checkDraftCIStall(ctx context.Context, issueID pgtype.UUID, pr db.GithubPullRequest, completing pgtype.UUID) error {
-	active := flowRecoveryEnabled()
+	active := os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
 	note := reviewCITimeoutNote(pr.PrNumber, pr.HeadSha)
 	var source pgtype.UUID
 	err := h.DB.QueryRow(ctx, draftCIStallSource, issueID, pr.ID, pr.HeadSha, active, note, completing, pgtype.UUID{}).Scan(&source)
@@ -145,7 +146,7 @@ func (h *Handler) draftCIHeadAuthor(ctx context.Context, issueID pgtype.UUID, pr
 // Protect the handoff before acknowledging a successful terminal report. A CI
 // failure discovered after this point is handled by the snapshot callback.
 func (h *Handler) checkDraftCIBeforeCompletion(ctx context.Context, task db.AgentTaskQueue) error {
-	if !flowRecoveryEnabled() || !h.PRRefresh.Enabled() ||
+	if os.Getenv("MULTICA_FLOW_RECOVERY") != "enabled" || !h.PRRefresh.Enabled() ||
 		task.Status != "running" || !task.IssueID.Valid {
 		return nil
 	}

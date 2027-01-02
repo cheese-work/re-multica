@@ -542,7 +542,6 @@ func main() {
 	var shardedReadRedis redis.UniversalClient
 	var legacyReadRedis redis.UniversalClient
 	var relay realtime.ManagedRelay
-	var relayStreamTTLEnabled bool
 	// stopRelay halts the relay readers and drains the WeCom dispatcher. It is
 	// called from the shutdown BODY, before the channel supervisor is torn
 	// down — the dispatcher's drain sends over the sockets the supervisor
@@ -621,7 +620,6 @@ func main() {
 			relayWriteRedis = newNamedRedisClient(opts, "realtime-write")
 
 			relayConfig := shardedRelayConfigFromEnv()
-			relayStreamTTLEnabled = relayConfig.StreamTTLEnabled
 			switch relayMode {
 			case "legacy":
 				relayReadRedis = newNamedRedisClient(opts, "realtime-read")
@@ -808,7 +806,6 @@ func main() {
 	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountStateLookup(queries)))
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
-		StreamTTLEnabled:    relayStreamTTLEnabled,
 		AgentSecrets:        agentSecrets,
 		InboxReadMetrics:    inboxReadMetrics,
 		HTTPMetrics:         httpMetrics,

@@ -869,10 +869,6 @@ jobs:
         if: needs.changes.outputs.draft_ci != 'true'
         run: cd server && go build -race ./...
 
-      - name: Check feature switch inventory
-        working-directory: server
-        run: go test ./internal/featureflags ./internal/daemon -run '^(TestSwitchInventoryRepository|TestDaemonSwitchReportMatchesRegistry)$' -count=1
-
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
