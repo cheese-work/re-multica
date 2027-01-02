@@ -144,6 +144,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		"836_issue_child_event_child_idx",
 		"837_issue_child_event_parent_idx",
 		"990097_issue_provider_refusal",
+		"990158_github_push_evidence",
 	}
 	indexes := []string{
 		"idx_task_supplement_capability_issue",

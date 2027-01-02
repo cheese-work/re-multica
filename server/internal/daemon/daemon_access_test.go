@@ -36,6 +36,8 @@ func TestDaemonRouteAccess(t *testing.T) {
 		"/disk-usage":                  {http.MethodGet, controlAccess},
 		"/storage/clean":               {http.MethodPost, controlAccess},
 		"/repo/checkout":               {http.MethodPost, taskAccess},
+		gitPushProxyPath:               {http.MethodGet, taskAccess},
+		"/repo/git-push-evidence":      {http.MethodGet, taskAccess},
 		"/repo/git-credential":         {http.MethodPost, taskAccess},
 		"/repo/package-token":          {http.MethodPost, taskAccess},
 		"/repo/gh-auth":                {http.MethodPost, taskAccess},
@@ -61,11 +63,18 @@ func TestDaemonRouteAccess(t *testing.T) {
 			if rule.access == publicAccess {
 				want = http.StatusOK
 			}
+			requestPath := route.path
+			switch route.path {
+			case gitPushProxyPath:
+				requestPath += "tevo-studio/fixture.git/info/refs?service=git-receive-pack"
+			case "/repo/git-push-evidence":
+				want = http.StatusForbidden
+			}
 			for _, credential := range []string{"", "Bearer fixture-task"} {
 				if rule.access == taskAccess && credential != "" {
 					credential = "Bearer " + token
 				}
-				req := httptest.NewRequest(rule.method, route.path, nil)
+				req := httptest.NewRequest(rule.method, requestPath, nil)
 				req.Header.Set("Authorization", credential)
 				rec := httptest.NewRecorder()
 				mux.ServeHTTP(rec, req)

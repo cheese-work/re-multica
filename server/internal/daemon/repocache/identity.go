@@ -38,6 +38,7 @@ type GitIdentityConfig struct {
 	GitHubOwner         string
 	GitHubRepo          string
 	CredentialHelperURL string
+	PushProxyURL        string
 	CoAuthorTrailer     string
 }
 
@@ -163,7 +164,11 @@ func writeManagedGitIdentityConfig(b *strings.Builder, gitDir string, gitID *Git
 		// (which compare raw remote.origin.url against the bare cache) keep
 		// matching; use pushurl + url.<https>.insteadOf so fetch and push both
 		// route over HTTPS (including mixed-case or ssh:// SSH remotes).
-		fmt.Fprintf(b, "[remote \"origin\"]\n\tpushurl = %s\n", quoteGitConfig(gitID.RemoteHTTPSURL))
+		pushURL := gitID.RemoteHTTPSURL
+		if gitID.PushProxyURL != "" {
+			pushURL = gitID.PushProxyURL
+		}
+		fmt.Fprintf(b, "[remote \"origin\"]\n\tpushurl = %s\n", quoteGitConfig(pushURL))
 		seen := make(map[string]struct{})
 		var insteadOfs []string
 		addInsteadOf := func(raw string) {
@@ -201,6 +206,11 @@ func writeManagedGitIdentityConfig(b *strings.Builder, gitDir string, gitID *Git
 		b.WriteString("\tuseHttpPath = true\n")
 		b.WriteString("\thelper = \n")
 		fmt.Fprintf(b, "\thelper = %s\n", quoteGitConfig("!"+shellSingleQuoted(helperPath)))
+		if gitID.PushProxyURL != "" {
+			fmt.Fprintf(b, "[http %s]\n\tproxy = \n\tfollowRedirects = false\n", quoteGitConfig(gitID.PushProxyURL))
+			fmt.Fprintf(b, "[credential %s]\n\tuseHttpPath = true\n\thelper = \n\thelper = %s\n",
+				quoteGitConfig(gitID.PushProxyURL), quoteGitConfig("!"+shellSingleQuoted(helperPath)+" push-proxy"))
+		}
 	}
 }
 
@@ -216,6 +226,8 @@ func writeManagedCredentialHelper(checkoutPath, endpointURL string) error {
 	script := fmt.Sprintf(`#!/bin/sh
 # Multica managed Bot credential helper. Fetches a short-lived repository token
 # from the local daemon using MULTICA_TOKEN; no repository token is stored on disk.
+mode="${1:-}"
+if [ "$mode" = "push-proxy" ]; then shift; fi
 [ "$1" = "get" ] || exit 0
 # A pooled session outlives its tasks, so the running task's MULTICA_TOKEN is in
 # this JSON file instead of the environment. The file wins, as in the CLI, and an
@@ -224,6 +236,10 @@ if [ -n "$MULTICA_TASK_ENV_FILE" ]; then
   MULTICA_TOKEN=$(sed -n '/"active":true/s/.*"MULTICA_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE" 2>/dev/null)
 fi
 [ -n "$MULTICA_TOKEN" ] || exit 0
+if [ "$mode" = "push-proxy" ]; then
+  printf 'username=multica\npassword=%%s\n' "$MULTICA_TOKEN"
+  exit 0
+fi
 exec curl -fsS --max-time 10 -X POST \
   -H "Authorization: Bearer $MULTICA_TOKEN" \
   -H "Content-Type: text/plain" \

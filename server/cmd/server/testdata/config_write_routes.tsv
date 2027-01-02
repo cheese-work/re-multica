@@ -227,6 +227,7 @@ http	POST	/api/daemon/tasks/{taskId}/context-receipt	protocol	ReportTaskContextR
 http	POST	/api/daemon/tasks/{taskId}/environment-configs	protocol	ReportTaskEnvironmentConfigs
 http	POST	/api/daemon/tasks/{taskId}/environments	protocol	ReportTaskEnvironments
 http	POST	/api/daemon/tasks/{taskId}/fail	protocol	FailTask
+http	POST	/api/daemon/tasks/{taskId}/github/pushes	protocol	RecordGitHubPushes
 http	POST	/api/daemon/tasks/{taskId}/messages	protocol	ReportTaskMessages
 http	POST	/api/daemon/tasks/{taskId}/model-lease	protocol	ControlModelLease
 http	POST	/api/daemon/tasks/{taskId}/process-cleanup-confirmed	protocol	ConfirmTaskProcessCleanup

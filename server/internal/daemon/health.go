@@ -820,6 +820,8 @@ func (d *Daemon) healthRoutes(startedAt time.Time) []daemonRoute {
 		{"/storage/clean", controlAccess, d.storageCleanHandler()},
 		{"/repo/checkout", taskAccess, d.repoCheckoutHandler()},
 		{"/repo/git-credential", taskAccess, d.gitCredentialHandler()},
+		{gitPushProxyPath, taskAccess, d.gitPushProxy},
+		{"/repo/git-push-evidence", taskAccess, d.gitPushEvidence},
 		{"/repo/package-token", taskAccess, d.packageRunTokenHandler()},
 		{"/repo/gh-auth", taskAccess, d.ghAuthHandler()},
 		{"/repo/app-scope-policy", taskAccess, d.appScopePolicyHandler},
@@ -1109,6 +1111,10 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 					gitIdentity.AuthorName, gitIdentity.AuthorEmail = name, email
 					gitIdentity.CommitterName, gitIdentity.CommitterEmail = name, email
 					gitIdentity.CoAuthorTrailer = repocache.CoAuthorTrailerNone
+					if credHelperURL != "" {
+						gitIdentity.PushProxyURL = fmt.Sprintf("http://127.0.0.1:%d%s%s/%s.git",
+							d.cfg.HealthPort, gitPushProxyPath, tokenResp.Owner, tokenResp.Repo)
+					}
 					identityGuidance = execenv.TevoGitIdentityGuidance
 				}
 			} else if isCrossUserUnconnectedTrigger(activeTask) {
