@@ -90,7 +90,10 @@ ORDER BY id
 FOR UPDATE;
 
 -- name: DeleteMember :exec
-DELETE FROM member WHERE id = $1;
+WITH deleted_access AS (
+    DELETE FROM team_connection_access WHERE member_id = sqlc.arg(id)
+)
+DELETE FROM member WHERE id = sqlc.arg(id);
 
 -- name: DeleteLegacyLarkUserBindingsByMember :exec
 -- Replaces the ON DELETE CASCADE of lark_user_binding's (workspace_id,

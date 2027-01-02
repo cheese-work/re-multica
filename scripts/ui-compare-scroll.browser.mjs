@@ -61,3 +61,27 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     }
   });
 }
+
+test("reports the project Issues count clipped by the mobile header", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.UI_CHROMIUM_EXECUTABLE });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const capture = async (width) => {
+      await page.setContent(`
+        <div style="overflow-x: auto; width: ${width}px">
+          <button role="tab" style="display: flex; gap: 6px; width: 75px; padding: 10px; box-sizing: border-box">
+            Issues <span>1</span>
+          </button>
+        </div>`);
+      return { "project-overview-390-light": await captureUiScreen(page) };
+    };
+    const upstream = await capture(75);
+    const clipped = await capture(50);
+    assert.deepEqual(compareCaptures(upstream, clipped), [
+      { screen: "project-overview-390-light", kind: "clipped", role: "tab", name: "Issues 1" },
+    ]);
+    assert.deepEqual(compareCaptures(clipped, clipped), []);
+  } finally {
+    await browser.close();
+  }
+});

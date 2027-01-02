@@ -342,6 +342,9 @@ export interface TaskCancellationActor {
   type: string;
   id?: string;
   name?: string;
+  credential_type?: string;
+  client_platform?: string;
+  reason?: string;
 }
 
 export interface AgentTask {

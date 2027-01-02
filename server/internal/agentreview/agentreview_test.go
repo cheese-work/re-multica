@@ -273,3 +273,15 @@ func TestDecideMixedLabCleanSession(t *testing.T) {
 		}
 	}
 }
+
+func TestDecideHoldRemovalPreservesPass(t *testing.T) {
+	pr, pass := greenPR(), greenPass()
+	pass.Labels = append(pass.Labels, " HOLD ")
+	if got := Decide(pr, pass); got.State != StateSuccess {
+		t.Fatalf("after removing hold: %+v, want success", got)
+	}
+	pr.Labels = append(pr.Labels, "tier-2")
+	if got := Decide(pr, pass); got.State != StatePending {
+		t.Fatalf("after adding a scope label: %+v, want pending", got)
+	}
+}

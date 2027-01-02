@@ -79,6 +79,9 @@ type dbExecutor interface {
 }
 
 type Config struct {
+	// DispatchFollowupEnabled arms a deadline for explicit comment delegations.
+	DispatchFollowupEnabled bool
+
 	AllowSignup         bool
 	AllowedEmails       []string
 	AllowedEmailDomains []string
@@ -535,6 +538,7 @@ type Handler struct {
 	// Wired in cmd/server/router.go after New.
 	PRRefresh          *ghsnapshot.Manager
 	reviewClaimLookups *reviewClaimLookups
+	reviewEvidence     *reviewEvidenceStore
 	// DeployAncestry checks whether a deployed commit contains a merged pull
 	// request (RC-308). Nil without the GitHub App client.
 	DeployAncestry  deploymentAncestry
@@ -679,6 +683,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	h.PRRefresh = h.newPRRefresh(ghClient)
 	h.reviewClaimLookups = &reviewClaimLookups{}
+	h.reviewEvidence = newReviewEvidenceStore()
 	if ghClient.Enabled() {
 		h.DeployAncestry = ghClient
 	}

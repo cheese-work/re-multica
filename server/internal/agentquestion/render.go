@@ -17,6 +17,12 @@ func RenderQuestion(p Payload) string {
 		b.WriteString(t)
 		b.WriteString("\n\n")
 	}
+	if p.IsPreview() {
+		b.WriteString("Use this card to review the appearance shown.\n\n")
+		if p.ConceptDecisionURL != "" {
+			b.WriteString("**Owner concept decision** <" + p.ConceptDecisionURL + ">\n\n")
+		}
+	}
 	if p.Details != nil {
 		for _, field := range p.Details.Fields() {
 			if *field.Value != "" {
@@ -80,7 +86,15 @@ func RenderAnswer(p Payload, answer AnswerPayload) string {
 		byID[a.QuestionID] = a
 	}
 	var b strings.Builder
-	b.WriteString("Answered the question:")
+	switch {
+	case p.RejectsConcept(answer.Answers):
+		b.WriteString(`Sai hướng. Stop the linked implementation and release work. Return the proposal to design and ask a new concept question with "gate": "design". Get an owner concept decision before coding again. Treat the whole preview as rejected.`)
+		b.WriteString("\n\nAnswered the question:")
+	case p.IsPreview():
+		b.WriteString("Answered the appearance review only:")
+	default:
+		b.WriteString("Answered the question:")
+	}
 	unanswered := false
 	for _, q := range p.Questions {
 		// The title stays plain text: this body is also the run's one-line
@@ -109,7 +123,7 @@ func RenderAnswer(p Payload, answer AnswerPayload) string {
 			b.WriteString(escapeInline(a.Other))
 		}
 	}
-	if unanswered {
+	if unanswered && !p.IsPreview() {
 		b.WriteString("\n\n")
 		b.WriteString(unansweredGuidance)
 	}

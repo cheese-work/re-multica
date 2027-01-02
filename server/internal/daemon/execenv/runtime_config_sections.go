@@ -269,6 +269,14 @@ func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin,
 // CLI entrypoint instructions stay consistent with the turn's actual runtime
 // auth setup (MUL-10855, MUL-11662).
 func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string, ghAuthMode GitHubCLIAuthMode) string {
+	return BuildGitIdentityBlockForScope(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle, ghAuthMode, false, true)
+}
+
+// TevoGitIdentityGuidance applies to GitHub PR destinations and Managed Bot checkouts.
+const TevoGitIdentityGuidance = "For github.com/tevo-studio destinations, keep the issue key in the branch name only and omit attribution from the PR. Managed Bot checkouts use a neutral commit identity and add no Co-authored-by trailer. In your board issue handoff, record the repository, each commit SHA created in this run, agent identifier, provider, model and run ID before requesting review."
+
+// BuildGitIdentityBlockForScope renders the policies for the turn's known destinations.
+func BuildGitIdentityBlockForScope(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string, ghAuthMode GitHubCLIAuthMode, tevo, other bool) string {
 	if mode != "bot" {
 		return ""
 	}
@@ -278,20 +286,29 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	}
 	var b strings.Builder
 	b.WriteString("## Managed Git Identity\n\n")
-	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
-	var parts []string
-	parts = append(parts, fmt.Sprintf("Agent: %s", cmp.Or(prAttributionName(agentName), "Multica Agent")))
-	if login := prAttributionName(initiatorGitHubLogin); login != "" {
-		parts = append(parts, fmt.Sprintf("Requested by: %s", login))
-	} else if name := prAttributionName(initiatorName); name != "" {
-		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
-	} else if title := prAttributionName(autopilotTitle); title != "" {
-		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
+	if tevo {
+		b.WriteString(TevoGitIdentityGuidance)
+		b.WriteString(" Keep the configured author and committer.")
+		if other {
+			b.WriteString("\n\nFor other destinations, follow the instructions below.\n")
+		}
 	}
-	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
-		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
+	if other {
+		fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
+		var parts []string
+		parts = append(parts, fmt.Sprintf("Agent: %s", cmp.Or(prAttributionName(agentName), "Multica Agent")))
+		if login := prAttributionName(initiatorGitHubLogin); login != "" {
+			parts = append(parts, fmt.Sprintf("Requested by: %s", login))
+		} else if name := prAttributionName(initiatorName); name != "" {
+			parts = append(parts, fmt.Sprintf("Requested by: %s", name))
+		} else if title := prAttributionName(autopilotTitle); title != "" {
+			parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
+		}
+		if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
+			parts = append(parts, fmt.Sprintf("Issue: %s", ident))
+		}
+		fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Do not put an `@` in front of a name in it: a mention would email that person on every later push and comment.", strings.Join(parts, " · "))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Do not put an `@` in front of a name in it: a mention would email that person on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside the workspace GitHub App scope are blocked. Use a workspace connector or hand the operation to a person.", multicaGHCommand(), multicaCLICommand())

@@ -129,5 +129,11 @@ func (d *Daemon) claimsPausedReason() string {
 	if reason := d.updateGate.holdReason(); reason != "" {
 		return reason
 	}
-	return cmp.Or(d.claimsPausedForDisk(), d.memoryPauseReason())
+	if reason := cmp.Or(d.claimsPausedForDisk(), d.memoryPauseReason()); reason != "" {
+		return reason
+	}
+	if d.runDiskClaimPaused() {
+		return "insufficient disk space for another run after accounting for outstanding reservations"
+	}
+	return ""
 }

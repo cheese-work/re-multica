@@ -130,6 +130,9 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
       {(question.text || entry.attachments?.length) ? <ReadonlyContent content={question.text ?? ""} attachments={entry.attachments} /> : null}
+      {question.concept_decision_url ? (
+        <ReadonlyContent content={`${t(($) => $.comment.question.appearance_review)} · [${t(($) => $.comment.question.owner_concept_decision)}](<${question.concept_decision_url}>)`} />
+      ) : null}
       {QUESTION_DETAIL_FIELDS.map((key) => question.details?.[key] && (
         <p key={key} className="text-body wrap-anywhere">
           <strong>{t(($) => $.comment.question[key])}</strong>{" "}{question.details[key]}
@@ -750,6 +753,7 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
       <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
         <CornerUpLeft className="size-3" />
         {t(($) => $.comment.question.answered_question_of, { name: asker })}
+        {entry.question_answer.decision_scope === "appearance" ? <span>{`· ${t(($) => $.comment.question.appearance_review)}`}</span> : null}
       </div>
       <div className="mt-1 space-y-0.5">
         {question.questions.map((q) => (

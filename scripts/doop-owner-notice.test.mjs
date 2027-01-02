@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ownerNotices, recordNotices } from "./doop-owner-notice.mjs";
+import { findReviewWait, ownerNotices, recordNotices } from "./doop-owner-notice.mjs";
 
 const issue = "01000000-0000-0000-0000-000000000001";
 const owner = "01000000-0000-0000-0000-000000000002";
@@ -97,4 +97,26 @@ test("RC-1424: a failed lock run after the completed review rerun cannot prompt 
   const lock = { id: owner, issue_id: issue, status: "failed" };
   assert.deepEqual(ownerNotices({ ...cancelled, runs: [lock, rerun, cancelled.run] }).map(n => n.kind),
     ["draft"]);
+});
+
+test("a cancelled review is found through its typed wait without a stored wait ID", () => {
+  const tagged = { ...wait, instruction: "doop-ux-review:v1\nReview was interrupted." };
+  const otherVersion = { ...tagged, instruction: "doop-ux-review:v10" };
+  const found = findReviewWait(prototype, [otherVersion, tagged]);
+  assert.deepEqual(ownerNotices({ ...cancelled, wait: found }).map(n => n.kind),
+    ["draft", "review-interrupted"]);
+  assert.equal(findReviewWait(prototype, [otherVersion]), undefined);
+});
+
+test("a re-dispatched review uses the newest wait for the same version", () => {
+  const first = { ...wait, id: owner, instruction: "doop-ux-review:v1" };
+  const latest = { ...first, id: issue, filter_task_id: prototype.screenshot };
+  const found = findReviewWait({ ...prototype, review_wait: first.id }, [first, latest]);
+  assert.equal(found, latest);
+  assert.deepEqual(ownerNotices({
+    ...cancelled, wait: found, run: { ...cancelled.run, id: latest.filter_task_id },
+  }).map(n => n.kind), ["draft", "review-interrupted"]);
+  assert.deepEqual(ownerNotices({
+    ...cancelled, wait: found, run: { ...run, id: latest.filter_task_id },
+  }).map(n => n.kind), ["draft"]);
 });

@@ -197,6 +197,21 @@ func (s *TaskService) NoticeReviewWithoutRuntime(ctx context.Context, issue db.I
 		util.UUIDToString(issue.ID)+"/"+subject, "Review has no eligible runtime", body)
 }
 
+// NoticeReviewClaimFailing tells workspace managers once per review run that it
+// keeps failing before it can start, and why. The mark commits with the inbox
+// rows and stays on the run, so a manager who deletes the notice does not get it
+// again. It holds the run ID because a retry copies the context of its parent.
+func (s *TaskService) NoticeReviewClaimFailing(ctx context.Context, issue db.Issue, taskID pgtype.UUID, reason string) error {
+	return s.noticeRuntimeManagers(ctx, issue.WorkspaceID, issue.ID, "task_failed", "review_claim_failing", util.UUIDToString(taskID),
+		"Review cannot start", "A queued review failed at least 3 times before it could start. It stays queued and retries. Last reason: "+reason,
+		func(tx pgx.Tx) (bool, error) {
+			tag, err := tx.Exec(ctx, `UPDATE agent_task_queue
+				SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('review_claim_notified',id)
+				WHERE id=$1 AND context->>'review_claim_notified' IS DISTINCT FROM id::text`, taskID)
+			return tag.RowsAffected() == 1, err
+		})
+}
+
 func checksIssueWait(cause string) bool {
 	return cause == "review" || cause == "issue_cancelled"
 }
