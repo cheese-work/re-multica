@@ -353,8 +353,15 @@ func TestRuntimeWatchdogQueueInboxRequiresAction(t *testing.T) {
 			f.now = at(14, 59, 0)
 			task := f.queue("queued", testutil.Cols{"created_at": at(0, 7, 0)})
 			want := 0
+			var incidentID string
 			if action {
 				f.exec("UPDATE agent_runtime_pool_member SET position=NULL WHERE agent_id=$1 AND runtime_id<>$2", f.agentID, f.runtimes[0])
+				f.setOnline(0, true)
+				f.queueIncident(true)
+				if err := f.pool.QueryRow(t.Context(), `SELECT incident_id::text FROM agent_queue_stall
+					WHERE workspace_id=$1 AND agent_id=$2`, f.fx.WorkspaceID, f.agentID).Scan(&incidentID); err != nil {
+					t.Fatal(err)
+				}
 				f.exec("UPDATE agent_runtime SET paused_at=$2 WHERE id=$1", f.runtimes[0], f.now)
 				want = 1
 			}
@@ -371,9 +378,13 @@ func TestRuntimeWatchdogQueueInboxRequiresAction(t *testing.T) {
 			var id string
 			if action {
 				var body string
-				if err := f.pool.QueryRow(t.Context(), `SELECT id, body FROM inbox_item
-					WHERE workspace_id=$1 AND type='runtime_queue_notice' AND NOT read`, f.fx.WorkspaceID).Scan(&id, &body); err != nil || !strings.Contains(body, "Resume") {
-					t.Fatalf("action notice: id=%q body=%q err=%v", id, body, err)
+				if err := f.pool.QueryRow(t.Context(), `SELECT notice.id, notice.body FROM inbox_item notice
+					JOIN agent_queue_stall stall ON stall.workspace_id=notice.workspace_id AND stall.agent_id=$2
+					WHERE notice.workspace_id=$1 AND notice.type='runtime_queue_notice' AND NOT notice.read
+					AND stall.incident_id::text=$4 AND notice.details->>'incident_id'=stall.incident_id::text
+					AND notice.details->>'runtime_stall'='queue/stalled'
+					AND notice.details->>'runtime_id'=$3`, f.fx.WorkspaceID, f.agentID, f.runtimes[0], incidentID).Scan(&id, &body); err != nil || !strings.Contains(body, `Resume "machine-0"`) {
+					t.Fatalf("open paused incident: notice=%q body=%q err=%v", id, body, err)
 				}
 				f.exec("UPDATE agent_runtime SET paused_at=NULL WHERE id=$1", f.runtimes[0])
 				f.watchdog(1)
