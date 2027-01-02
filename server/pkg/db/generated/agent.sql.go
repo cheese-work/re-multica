@@ -12111,7 +12111,7 @@ UPDATE agent_task_queue
 SET context = COALESCE(context, '{}'::jsonb) ||
     jsonb_build_object('sandbox_launch', $1::jsonb || jsonb_build_object('task_id', id::text))
 WHERE id = $2 AND runtime_id = $3 AND started_at IS NOT NULL
-  AND context #>> '{sandbox_launch,task_id}' IS DISTINCT FROM id::text;
+  AND context #>> '{sandbox_launch,task_id}' IS DISTINCT FROM id::text
 `
 
 type RecordTaskSandboxLaunchParams struct {

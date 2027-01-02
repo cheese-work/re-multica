@@ -39,7 +39,7 @@ ParentIssue ConfirmedAnswers RequestingUserName RequestingUserProfileDescription
 InitiatorID InitiatorName InitiatorEmail Kind Attribution Usage Preset stepPreset ChatFeishuSource
 RuntimeMode RuntimeOwnerID AccountableUserID InitiatorGitHubLogin InitiatorGitName InitiatorGitEmail
 AgentGitIdentityMode GitHubBotName GitHubBotEmail CodeVerification CapacitySpillFromRuntimeID CapacitySpillReason
-NeedsVerificationFrom`},
+NeedsVerificationFrom SandboxLaunch`},
 		{reflect.TypeOf(TaskAgentData{}),
 			`ID Name Instructions Model ThinkingLevel ServiceTier`,
 			`Skills SkillRefs CustomEnv CustomArgs McpConfig DisabledRuntimeSkills RuntimeConfig AppsOverlayMerged
