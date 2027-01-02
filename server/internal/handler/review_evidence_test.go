@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -328,7 +329,7 @@ func TestReviewRuntimeLockedTaskStillWritesDelay(t *testing.T) {
 		unlocked <- lock.Rollback(t.Context())
 	}()
 
-	requeued, retryErr := testHandler.delayClaimRetry(t.Context(), &task, time.Minute, true, "claim source load", nil)
+	requeued, retryErr := testHandler.delayClaimRetry(t.Context(), &task, time.Minute, claimRetryBackoff, "claim source load", nil)
 	if err := <-unlocked; err != nil {
 		t.Fatal(err)
 	}
@@ -342,6 +343,104 @@ func TestReviewRuntimeLockedTaskStillWritesDelay(t *testing.T) {
 	claimed := f.claimReviewBatch(t, 2, []string{})
 	if claimed[f.review] || !claimed[reviews[1]] {
 		t.Errorf("next review polls: delayed task claimed=%v next review claimed=%v", claimed[f.review], claimed[reviews[1]])
+	}
+}
+
+type countClaimRetryTx struct {
+	start  func(context.Context) (pgx.Tx, error)
+	writes int
+}
+
+func (c *countClaimRetryTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	c.writes++
+	return c.start(ctx)
+}
+
+func TestReviewRuntimeLockedDelayLimitsFallbackWrites(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	reviews := f.queueReviewCopies(t, 1)
+	t.Cleanup(func() { waitPrepared(t) })
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched',dispatched_at=now() WHERE id=$1", f.review)
+	if err := testHandler.routeQueuedReview(t.Context(), parseUUID(reviews[1])); err != nil {
+		t.Fatal(err)
+	}
+	task := f.task(t)
+	issue, err := testHandler.Queries.GetIssue(t.Context(), task.IssueID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(t.Context())
+	if _, err := lock.Exec(t.Context(), "SELECT id FROM agent_task_queue WHERE id=$1 FOR UPDATE", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	h := *testHandler
+	counter := &countClaimRetryTx{start: testPool.Begin}
+	h.TxStarter = counter
+	failure := h.checkReviewRuntime(t.Context(), issue, &task, reviewEvidenceForClaim)
+	if failure == nil || failure.settled {
+		t.Fatalf("locked review should yield an unsettled failure: %+v", failure)
+	}
+	if counter.writes != 3 {
+		t.Errorf("locked review attempted %d writes, want 3", counter.writes)
+	}
+	if !failure.awaitStaleReclaim {
+		t.Error("locked review would be written again by batch recovery")
+	}
+
+	// The locked dispatch stays in the daemon's inventory. Another review
+	// must still be claimable and start while that row remains locked.
+	dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$1 WHERE id=$2", batchClaimTestDaemonID, f.claude)
+	claimed := f.claimReviewBatch(t, 2, []string{f.review})
+	if claimed[f.review] || !claimed[reviews[1]] {
+		t.Fatalf("locked review claimed=%v next review claimed=%v", claimed[f.review], claimed[reviews[1]])
+	}
+	start := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+reviews[1]+"/start", nil), "taskId", reviews[1])
+	testutil.Call(t, testHandler.StartTask, start).Want(http.StatusOK)
+}
+
+func TestReviewRuntimeNormalWaitClearsClaimSourceFailure(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	t.Cleanup(func() { waitPrepared(t) })
+	dbfx.Exec(t, "UPDATE agent_task_queue SET trigger_evidence_kind='rerun' WHERE id=$1", f.review)
+	markDispatched := func() db.AgentTaskQueue {
+		dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched',dispatched_at=now(),not_before=NULL WHERE id=$1", f.review)
+		return f.task(t)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		task := markDispatched()
+		dispatchedAt := task.DispatchedAt.Time
+		failure := testHandler.rejectClaimSourceLoad(t.Context(), &task, context.DeadlineExceeded, "review runtime", "")
+		if !failure.settled {
+			t.Fatal("could not requeue source failure")
+		}
+		task = f.task(t)
+		var state struct {
+			Failures int    `json:"claim_source_failures"`
+			Error    string `json:"claim_source_error"`
+		}
+		wantDelay := time.Duration(attempt) * 15 * time.Second
+		if err := json.Unmarshal(task.Context, &state); err != nil || state.Failures != attempt ||
+			state.Error == "" || task.NotBefore.Time.Sub(dispatchedAt) < wantDelay {
+			t.Fatalf("attempt %d: context=%s not_before=%v err=%v", attempt, task.Context, task.NotBefore.Time, err)
+		}
+	}
+
+	task := markDispatched()
+	issue, err := testHandler.Queries.GetIssue(t.Context(), task.IssueID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := testHandler.checkReviewRuntime(t.Context(), issue, &task, reviewEvidenceForClaim)
+	if failure == nil || !failure.settled || failure.outcome != "review_runtime_wait" {
+		t.Fatalf("expected a normal review wait: %+v", failure)
+	}
+	task = f.task(t)
+	if strings.Contains(string(task.Context), "claim_source_error") || strings.Contains(string(task.Context), "claim_source_failures") {
+		t.Errorf("normal wait retained source failure: %s", task.Context)
 	}
 }
 

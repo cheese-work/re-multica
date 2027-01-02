@@ -20,7 +20,7 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requeued, err := testHandler.delayClaimRetry(t.Context(), &task, time.Second, false, "review CI wait", map[string]any{}); err != nil || !requeued {
+	if requeued, err := testHandler.delayClaimRetry(t.Context(), &task, time.Second, claimRetryClearFailure, "review CI wait", map[string]any{}); err != nil || !requeued {
 		t.Fatalf("delay claim retry: requeued=%t err=%v", requeued, err)
 	}
 	noticeKey := uuidToString(id) + "/process cleanup"
