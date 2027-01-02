@@ -388,10 +388,24 @@ func TestSub2APIMissingAndStaleAreNull(t *testing.T) {
 	got := []string{}
 	for _, row := range rows {
 		got = append(got, fmt.Sprintf("%v/%v=%v", row["account_id"], row["window"], row["used_percent"]))
-		for _, p := range c.Queries[0].Points(row, contractNow) {
-			if (p.Value == nil) != (row["used_percent"] == nil) {
-				t.Errorf("point for %v has value %v", row, p.Value)
+		points := c.Queries[0].Points(row, contractNow)
+		window := row["window"].(string)
+		if len(points) != 2 || points[0].Metric != "sub2api_quota_used_percent_"+window ||
+			points[1].Metric != "sub2api_quota_pace_"+window {
+			t.Fatalf("unexpected quota points for %v: %+v", row, points)
+		}
+		used, hasReading := row["used_percent"].(float64)
+		if value := points[0].Value; hasReading != (value != nil) || value != nil && *value != used {
+			t.Errorf("used-percent point does not match reading for %v", row)
+		}
+		// Account 1 has one day left in its seven-day window. Account 5 has
+		// a reading but its reset is outside the five-hour window.
+		if value := points[1].Value; row["account_id"] == int64(1) {
+			if value == nil || *value != 7.0/15.0 {
+				t.Errorf("expected pace 7/15 for %v, got %+v", row, points[1])
 			}
+		} else if value != nil {
+			t.Errorf("expected null pace for %v, got %v", row, *value)
 		}
 	}
 	// 2 is stale, 3 has reset since, 4 and 7 have no reading, 6 cannot be read,

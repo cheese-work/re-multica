@@ -69,6 +69,22 @@ func TestConfigWriteGateOnRESTRouter(t *testing.T) {
 	}
 
 	router := makeRouter("enforce")
+	const pagePath = "/api/dashboard/page"
+	f.Cleanup(t, "DELETE FROM dashboard_spec WHERE workspace_id = $1 AND page = 'workspace'", testWorkspaceID)
+	delivery := map[string]string{"source": `root = Column([Number("Cost", "delivery.usd_per_merged_pr")])`}
+	for name, bearer := range map[string]string{"owner PAT": pat, "agent task": taskToken} {
+		t.Run("dashboard delivery "+name, func(t *testing.T) {
+			call(t, router, bearer, http.MethodPut, pagePath, delivery).Want(http.StatusOK)
+		})
+	}
+	t.Run("dashboard quota agent task", func(t *testing.T) {
+		quota := map[string]string{"source": `root = Column([Status("Pace", "sub2api.quota_pace_7d")])`}
+		resp := call(t, router, taskToken, http.MethodPut, pagePath, quota).Want(http.StatusForbidden)
+		if !strings.Contains(resp.Body.String(), "you may not read this metric") {
+			t.Fatalf("expected dashboard metric refusal, got %s", resp.Body.String())
+		}
+	})
+
 	agentPath := "/api/agents/" + agentID
 	update := map[string]any{"max_concurrent_tasks": 3}
 	for name, bearer := range map[string]string{"owner PAT": pat, "agent task": taskToken} {

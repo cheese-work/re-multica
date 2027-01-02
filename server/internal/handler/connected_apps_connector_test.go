@@ -68,7 +68,7 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	stored := func() string {
 		var out string
 		if err := testPool.QueryRow(ctx, `
-			SELECT COALESCE(string_agg(metric || ':' || scope_id || '=' || COALESCE(value::text, 'null'), ',' ORDER BY metric), '')
+			SELECT COALESCE(string_agg(metric || ':' || scope_id || '=' || COALESCE(CASE WHEN metric LIKE 'sub2api_quota_pace_%' THEN round(value::numeric, 3)::text ELSE value::text END, 'null'), ',' ORDER BY metric), '')
 			FROM metric_point WHERE workspace_id = $1 AND source LIKE 'sub2api.%'
 		`, testWorkspaceID).Scan(&out); err != nil {
 			t.Fatal(err)
@@ -225,7 +225,7 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	}
 
 	f.h.ConnectedApps.CollectConnectorMetrics(ctx)
-	want := "sub2api_key_requests:9=36789,sub2api_key_tokens:9=1200,sub2api_quota_used_percent_7d:4=55"
+	want := "sub2api_key_requests:9=36789,sub2api_key_tokens:9=1200,sub2api_quota_pace_7d:4=0.642,sub2api_quota_used_percent_7d:4=55"
 	if got := stored(); got != want {
 		t.Fatalf("stored = %s, want %s", got, want)
 	}
@@ -244,7 +244,7 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 		!afterFailure.ConnectedAt.Time.Equal(beforeFailure.ConnectedAt.Time) {
 		t.Fatalf("failed read changed the existing account: %v", err)
 	}
-	want = "sub2api_key_requests:9=null,sub2api_key_tokens:9=null,sub2api_quota_used_percent_7d:4=null"
+	want = "sub2api_key_requests:9=null,sub2api_key_tokens:9=null,sub2api_quota_pace_7d:4=null,sub2api_quota_used_percent_7d:4=null"
 	if got := stored(); got != want {
 		t.Fatalf("after failure stored = %s, want %s", got, want)
 	}
