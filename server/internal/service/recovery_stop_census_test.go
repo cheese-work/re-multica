@@ -13,15 +13,14 @@ import (
 
 func TestFlowRecoveryEnqueueCensus(t *testing.T) {
 	type site struct{ file, function, call string }
-	// The empty prerequisite entries are either guarded delegates or the
-	// pre-existing timeout and review paths. New enqueue sites need a guard.
+	// The empty prerequisite entries are guarded delegates. New enqueue sites need a guard.
 	expected := map[site]string{
 		{"pr_ci_stall.go", "checkDraftCIStall", "queuePRStallFollowup"}:                            "",
 		{"pr_merge_stall.go", "observeMergeStalls", "queuePRStallFollowup"}:                        "",
 		{"pr_review_claim.go", "checkGitHubReviewClaim", "returnRedReviewToAuthor"}:                "",
 		{"pr_review_claim.go", "checkGitHubReviewClaim", "returnReviewCIToAuthor"}:                 "",
 		{"pr_review_claim.go", "returnReviewCIToAuthor", "returnReviewToAuthor"}:                   "",
-		{"pr_review_claim.go", "returnReviewToAuthor", "EnqueueTaskForIssueWithHandoff"}:           "",
+		{"pr_review_claim.go", "returnReviewToAuthor", "EnqueueTaskForIssueWithHandoff"}:           "RecoveryAllowed",
 		{"pr_review_red_handback.go", "returnRedReviewToAuthor", "EnqueueTaskForIssueWithHandoff"}: "RecoveryAllowed",
 		{"pr_stall_followup.go", "queuePRStallFollowup", "EnqueueTaskForIssueWithHandoff"}:         "RecoveryAllowed",
 		{"issue_wakeup.go", "dispatch", "CreateWakeupTask"}:                                        "RecoveryAllowed",

@@ -6597,7 +6597,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.checkDraftCIBeforeCompletion(r.Context(), currentTask, req.BranchName); err != nil {
+	if err := h.checkDraftCIBeforeCompletion(r.Context(), currentTask); err != nil {
 		slog.Warn("draft CI completion guard", "task_id", taskID, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "draft CI follow-up unavailable")
 		return
