@@ -24,3 +24,16 @@ func TestExperienceCardsReachOpeningBrief(t *testing.T) {
 		}
 	}
 }
+
+func TestExperienceDisposition(t *testing.T) {
+	for output, want := range map[string]string{
+		"Experience source: used":                                  "used",
+		"Report\nExperience source: not relevant\n":                "not relevant",
+		"Experience another: used":                                 "unreported",
+		"Experience source: used\nExperience source: not relevant": "unreported",
+	} {
+		if got := experienceDisposition(output, "source"); got != want {
+			t.Errorf("disposition for %q = %q, want %q", output, got, want)
+		}
+	}
+}

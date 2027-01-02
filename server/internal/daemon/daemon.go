@@ -7389,6 +7389,12 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 		d.observeProviderOutcome(task, result.Status == "completed", reason, result.Comment)
 	}
+	if result.Status == "completed" {
+		for _, card := range task.ExperienceCards {
+			taskLog.Info("experience card disposition", "source_issue_id", card.IssueID,
+				"disposition", experienceDisposition(result.Comment, card.IssueID))
+		}
+	}
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
 	// Write GC metadata after the task finishes so the periodic GC loop

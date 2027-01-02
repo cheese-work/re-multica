@@ -20,3 +20,23 @@ func buildExperienceCardsBlock(task Task) string {
 	}
 	return b.String() + "\n"
 }
+
+// Only an explicit, unambiguous line for a delivered source counts.
+func experienceDisposition(output, issueID string) string {
+	prefix := "Experience " + issueID + ": "
+	disposition := ""
+	for line := range strings.SplitSeq(output, "\n") {
+		reported, ok := strings.CutPrefix(strings.TrimSpace(line), prefix)
+		if !ok || (reported != "used" && reported != "not relevant") {
+			continue
+		}
+		if disposition != "" && disposition != reported {
+			return "unreported"
+		}
+		disposition = reported
+	}
+	if disposition == "" {
+		return "unreported"
+	}
+	return disposition
+}

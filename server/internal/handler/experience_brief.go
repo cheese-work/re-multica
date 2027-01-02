@@ -41,11 +41,8 @@ WHERE target.id = $1 AND target.workspace_id = $2
   ))
 `
 
-func (h *Handler) claimExperienceCards(ctx context.Context, task db.AgentTaskQueue, workspaceID, ownerID pgtype.UUID, trigger, projectTitle string, repos []RepoData) []experiencecard.BriefCandidate {
-	workspace, err := h.Queries.GetWorkspace(ctx, workspaceID)
-	if err != nil {
-		return nil
-	}
+func (h *Handler) claimExperienceCards(ctx context.Context, task db.AgentTaskQueue, workspace db.Workspace, ownerID pgtype.UUID, trigger, projectTitle string, repos []RepoData) []experiencecard.BriefCandidate {
+	workspaceID := workspace.ID
 	var settings struct {
 		Enabled bool `json:"experience_start_gate"`
 	}
