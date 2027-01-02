@@ -1,4 +1,35 @@
 {
+  "ga4": {
+    "add_viewer": "在 GA4 中授予 Multica 访问权限",
+    "ask_owner": "请向工作区所有者申请权限。",
+    "check": "检查访问权限",
+    "checking": "正在检查访问权限...",
+    "copied": "邮箱已复制",
+    "copy_email": "复制邮箱",
+    "copy_failed": "无法复制邮箱",
+    "empty": "找不到可读取的媒体资源。请检查查看者权限后重试。",
+    "failed": "无法检查访问权限。请重试。",
+    "grant": "授予权限",
+    "grant_hint": "授予权限后，此成员可以连接团队应用。",
+    "granted": "已授予团队应用权限",
+    "instructions": "在 GA4 中打开媒体资源访问权限管理，将此邮箱添加为查看者。",
+    "load_access_failed": "无法加载团队应用权限",
+    "not_placed": "尚未放置",
+    "numbers_manager": "拥有连接器权限的 Numbers 房间管理员可以放置这些媒体资源。",
+    "off": "关闭",
+    "offline": "你已离线。请重新连接后重试。",
+    "on": "开启",
+    "open_ga4": "打开 Google Analytics",
+    "partial": "已验证部分媒体资源。检查尚未完成，请重试。",
+    "remove": "撤销权限",
+    "remove_hint": "要撤销此成员连接团队应用的权限吗？",
+    "removed": "已撤销团队应用权限",
+    "save_failed": "无法保存团队应用权限",
+    "team_access": "连接团队应用",
+    "unavailable": "此服务器不提供 Google Analytics。",
+    "verified": "已验证查看者权限",
+    "viewer_denied": "Google Analytics 拒绝了访问。请检查查看者权限后重试。"
+  },
   "model_connections": {
     "key_saved": "已保存密钥。",
     "key_replacement": "更换密钥会使 {{count}} 个进行中的运行失去访问权限。请测试新密钥以恢复后续运行的访问。",
@@ -1539,6 +1570,8 @@
       "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
+    "main_ci_repair_project_missing": "未配置修复项目，main 的 CI 修复未启用。",
+    "main_ci_repair_connected_user_ineligible": "连接 GitHub 的用户无权管理仓库，main 的 CI 修复未启用。",
     "permissions_update_needed": "待更新权限",
     "permissions_update_action": "前往授权",
     "permissions_missing_workflows": "暂缺 CI 工作流修改权限，授权后可直接更新 CI 配置",
@@ -3039,6 +3072,51 @@
       "1h": "1 小时后",
       "4h": "4 小时后",
       "tomorrow": "明天早上"
+    }
+  },
+  "email": {
+    "title": "邮件",
+    "description": "配置此服务器发送的邮件。",
+    "fallback": "已保存的发件人 {{saved}} 发送失败，现使用 {{active}}。",
+    "reload": "重新加载已保存的设置",
+    "reset_field": "重置{{field}}",
+    "reset": "重置",
+    "override": "已保存的值 · {{value}}",
+    "server": "服务器默认值 · {{value}}",
+    "preview": "预览邮件",
+    "phone": "手机宽度",
+    "dark": "深色预览",
+    "preview_error": "检查输入内容以预览邮件。",
+    "from": "发件人 {{name}} <{{address}}>",
+    "test": "发送测试邮件给我",
+    "save": "使用通行密钥保存",
+    "passkey": "请在个人资料中添加通行密钥以保存更改。",
+    "saved": "已保存设置。",
+    "sent": "邮件服务器已接受测试邮件。",
+    "failed": "无法更新邮件设置。",
+    "history": "更改历史",
+    "empty_history": "暂无更改。",
+    "fields": {
+      "name": "发件人名称",
+      "address": "发件人地址",
+      "support": "支持联系方式",
+      "logo": "徽标网址",
+      "footer": "页脚文本"
+    },
+    "fields_default": {
+      "name": "未设置",
+      "address": "未设置",
+      "support": "工作区所有者",
+      "logo": "Multica 字标",
+      "footer": "空白"
+    },
+    "kinds": {
+      "verification": "登录验证码",
+      "invitation": "工作区邀请",
+      "deletion": "账号删除验证码",
+      "deleted": "账号已删除",
+      "setup": "两步验证设置验证码",
+      "notice": "两步验证安全通知"
     }
   }
 }

@@ -24,6 +24,7 @@ interface PromptRequest {
   /** Sends the refused request again. Rejects to keep asking. */
   attempt: (proof: TwoFactorVerification) => Promise<void>;
   cancel: () => void;
+  beginPasskey?: Parameters<typeof useSecondFactor>[1];
 }
 
 /**
@@ -44,7 +45,7 @@ export function SecondFactorPromptHost() {
   useEffect(() => {
     const pending = waiting.current;
     const uninstall = api.setSecondFactorPrompt(
-      (attempt) =>
+      (attempt, beginPasskey) =>
         new Promise((resolve, reject) => {
           const id = nextId.current++;
           const settle = () => {
@@ -53,6 +54,7 @@ export function SecondFactorPromptHost() {
           };
           const request: PromptRequest = {
             id,
+            beginPasskey,
             attempt: (proof) =>
               attempt(proof).then(
                 (answer) => {
@@ -98,7 +100,7 @@ export function SecondFactorPromptHost() {
       }}
     >
       {({ setLocked, locked, close }) => (
-        <PromptFlow attempt={shown.attempt} setLocked={setLocked} locked={locked} onClose={close} />
+        <PromptFlow attempt={shown.attempt} beginPasskey={shown.beginPasskey} setLocked={setLocked} locked={locked} onClose={close} />
       )}
     </TwoFactorDialogShell>
   );
@@ -106,17 +108,19 @@ export function SecondFactorPromptHost() {
 
 function PromptFlow({
   attempt,
+  beginPasskey,
   setLocked,
   locked,
   onClose,
 }: {
   attempt: PromptRequest["attempt"];
+  beginPasskey: PromptRequest["beginPasskey"];
   setLocked: (locked: boolean) => void;
   locked: boolean;
   onClose: () => void;
 }) {
   const { t } = useT("auth");
-  const factor = useSecondFactor(attempt);
+  const factor = useSecondFactor(attempt, beginPasskey);
   const { entry } = factor;
   useDialogLock(setLocked, entry.busy);
   return (

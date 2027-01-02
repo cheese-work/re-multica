@@ -183,7 +183,14 @@ func TestPreviewWithoutComparisonFromUnrecognizedClient(t *testing.T) {
 			f := newSupplementFixture(t, "claude", "running", false)
 			body := exportQuestionBody(f.triggerID)
 			q := body["question"].(map[string]any)
-			q["concept_decision_url"] = "https://example.test/issues/design#owner"
+			const decisionURL = "https://example.test/issues/design#owner"
+			if version == "" {
+				// The older CLI sends its card text as comment content.
+				body["content"] = "Review this preview.\n\nConcept decision: " + decisionURL
+			} else {
+				q["concept_decision_url"] = decisionURL
+			}
+			dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
 			q["decision_kind"] = "gate2_preview"
 			req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
 			if version != "" {
@@ -192,8 +199,19 @@ func TestPreviewWithoutComparisonFromUnrecognizedClient(t *testing.T) {
 			var card CommentResponse
 			testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&card)
 			var question agentquestion.Payload
-			if err := json.Unmarshal(card.Question, &question); err != nil || !question.IsPreview() || question.UIComparison != nil {
-				t.Fatalf("stored card must count as a preview with missing comparison: %s (%v)", card.Question, err)
+			if err := json.Unmarshal(card.Question, &question); err != nil || !question.IsPreview() || question.UIComparison != nil || question.ConceptDecisionURL != decisionURL {
+				t.Fatalf("stored card must count as a preview with a concept link and no comparison: %s (%v)", card.Question, err)
+			}
+			options := question.Questions[0].Options
+			if option := options[len(options)-1]; option.ID != agentquestion.WrongConceptOptionID || option.Label != "Sai hướng" {
+				t.Fatalf("missing the fixed wrong-concept choice: %+v", options)
+			}
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+			answerQuestion(t, card.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{agentquestion.WrongConceptOptionID}}}).
+				Want(http.StatusCreated)
+			if got := issueStatusOf(t, f.issueID); got != cheeseDecisionStatus {
+				t.Fatalf("after rejecting the concept, status = %q, want %q", got, cheeseDecisionStatus)
 			}
 		})
 	}

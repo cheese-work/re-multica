@@ -241,6 +241,9 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
+	// FileProjectOnCreate is wired by the project folders extension at startup.
+	FileProjectOnCreate    func(context.Context, pgx.Tx, db.Project, pgtype.UUID, string) (pgtype.UUID, error)
+	EnvironmentScreens     *EnvironmentScreens
 	browserPush            *browserPushConfig
 	InboxReads             *inboxread.Guard
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
@@ -618,6 +621,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	taskSvc.QuickActions = llmClient
 	taskSvc.RollingSummary = llmClient
 	h := &Handler{
+		EnvironmentScreens:           &EnvironmentScreens{},
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),
 		DB:                           executor,

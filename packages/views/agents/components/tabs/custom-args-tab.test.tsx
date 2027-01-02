@@ -78,6 +78,12 @@ describe("CustomArgsTab", () => {
     expect(screen.getByText("codex app-server --profile research")).toBeInTheDocument();
   });
 
+  it("shows the effective threshold received from the server", () => {
+    renderTab({ compaction_limit: 150_000 });
+
+    expect(screen.getByText(/Compacts at 150,000 tokens/)).toBeInTheDocument();
+  });
+
   it("uses one editor to add one argument token", async () => {
     const user = userEvent.setup();
     renderTab({ custom_args: [] });

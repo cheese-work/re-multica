@@ -161,6 +161,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+A personal access token can cancel up to three runs in any ten-minute period. The limit is shared across workspaces for that token. Stops from a signed-in browser are exempt.
+
 Add a comment to a run that is still working, instead of queueing a follow-up run (only runs that accept additional messages; you can steer an agent exactly when your comment could start it):
 
 ```bash
@@ -475,6 +477,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 `multica workspace update --ask-guard-mode block` stops agents from tagging people for nothing: an ordinary agent comment no longer notifies the people it names, and a question card must say what needs a person (`gate`; `multica issue question ask --help` lists the values). `warn` only tells the agent; `off` is the default.
 
 `project create --workflow <id|name|default>` selects the workflow at creation. An ID prefix or exact name is accepted; omit the flag or pass `default` to use the workspace default. Invalid or ambiguous references fail before creating the project.
+
+Use project folders to group projects in the current workspace. A folder reference can be an ID, a unique name, or a full path. Repeat a folder create to reuse the same folder. Repeating project creation with the same title and explicit folder returns a conflict with the existing project ID. Run folder moves separately from other project updates.
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
 
 - `--lead` takes the name of a member or an agent. `--default-branch-hint` only tells the agent the repository's default branch; it does not switch branches.
 - A workspace's `--context` is provided to every agent in the workspace. `--slug` cannot be changed after creation. `--issue-prefix` is uppercased; changing it renumbers every existing issue, and old identifiers in external references stop resolving.

@@ -1,4 +1,35 @@
 {
+  "ga4": {
+    "add_viewer": "GA4에서 Multica에 액세스 허용",
+    "ask_owner": "워크스페이스 소유자에게 액세스를 요청하세요.",
+    "check": "액세스 확인",
+    "checking": "액세스 확인 중…",
+    "copied": "이메일 복사됨",
+    "copy_email": "이메일 복사",
+    "copy_failed": "이메일을 복사할 수 없습니다",
+    "empty": "읽을 수 있는 속성을 찾지 못했습니다. 뷰어 권한을 확인하고 다시 시도하세요.",
+    "failed": "액세스를 확인할 수 없습니다. 다시 시도하세요.",
+    "grant": "액세스 부여",
+    "grant_hint": "액세스를 부여하면 이 멤버가 팀 앱을 연결할 수 있습니다.",
+    "granted": "팀 앱 액세스가 부여되었습니다",
+    "instructions": "GA4에서 속성 액세스 관리를 열고 이 이메일을 뷰어로 추가하세요.",
+    "load_access_failed": "팀 앱 액세스를 불러올 수 없습니다",
+    "not_placed": "아직 배치되지 않음",
+    "numbers_manager": "커넥터 권한이 있는 Numbers 룸 관리자가 이 속성을 배치할 수 있습니다.",
+    "off": "꺼짐",
+    "offline": "오프라인 상태입니다. 다시 연결한 후 시도하세요.",
+    "on": "켜짐",
+    "open_ga4": "Google Analytics 열기",
+    "partial": "일부 속성을 확인했습니다. 확인을 완료하지 못했습니다. 다시 시도하세요.",
+    "remove": "액세스 삭제",
+    "remove_hint": "이 멤버의 팀 앱 연결 권한을 삭제하시겠습니까?",
+    "removed": "팀 앱 액세스가 삭제되었습니다",
+    "save_failed": "팀 앱 액세스를 저장할 수 없습니다",
+    "team_access": "팀 앱 연결",
+    "unavailable": "이 서버에서는 Google Analytics를 사용할 수 없습니다.",
+    "verified": "뷰어 액세스 확인됨",
+    "viewer_denied": "Google Analytics가 액세스를 거부했습니다. 뷰어 권한을 확인하고 다시 시도하세요."
+  },
   "model_connections": {
     "key_saved": "저장된 키가 있습니다.",
     "key_replacement": "키를 교체하면 진행 중인 실행 {{count}}개가 액세스를 잃습니다. 새 실행을 허용하려면 새 키를 검사하세요.",
@@ -1539,6 +1570,8 @@
       "admin_required": "워크스페이스 소유자나 관리자만 GitHub를 연결할 수 있습니다. 설정 → 코드에서 연결해 달라고 요청하세요."
     },
     "feature_co_author_bot_description": "관리형 Bot 모드에서는 이 스위치가 비관리 저장소(미연결 저장소 또는 자체 호스팅 Git)에만 적용됩니다. 연결된 GitHub 저장소에서는 설정 → 프로필에 등록된 트리거 사용자의 신원이 독립적으로 적용됩니다.",
+    "main_ci_repair_project_missing": "복구 프로젝트가 설정되지 않아 main의 CI 복구가 비활성화되어 있습니다.",
+    "main_ci_repair_connected_user_ineligible": "GitHub를 연결한 사용자에게 저장소 관리 권한이 없어 main의 CI 복구가 비활성화되어 있습니다.",
     "permissions_update_needed": "권한 업데이트 필요",
     "permissions_update_action": "권한 업데이트",
     "permissions_missing_workflows": "CI 워크플로 권한이 없습니다. GitHub에서 승인하면 CI 설정을 바로 업데이트할 수 있습니다",
@@ -3039,6 +3072,51 @@
       "1h": "1시간 후",
       "4h": "4시간 후",
       "tomorrow": "내일 아침"
+    }
+  },
+  "email": {
+    "title": "이메일",
+    "description": "이 서버에서 보내는 이메일을 설정합니다.",
+    "fallback": "저장한 발신자 {{saved}}로 보낼 수 없어 {{active}}로 보냅니다.",
+    "reload": "저장한 설정 다시 불러오기",
+    "reset_field": "{{field}} 초기화",
+    "reset": "초기화",
+    "override": "저장한 값 · {{value}}",
+    "server": "서버 기본값 · {{value}}",
+    "preview": "이메일 미리보기",
+    "phone": "휴대전화 너비",
+    "dark": "어두운 모드 미리보기",
+    "preview_error": "미리보려면 입력 내용을 확인하세요.",
+    "from": "보낸 사람 {{name}} <{{address}}>",
+    "test": "나에게 테스트 보내기",
+    "save": "패스키로 저장",
+    "passkey": "저장하려면 프로필에 패스키를 추가하세요.",
+    "saved": "설정을 저장했습니다.",
+    "sent": "메일 서버가 테스트 메일을 수락했습니다.",
+    "failed": "이메일 설정을 업데이트할 수 없습니다.",
+    "history": "변경 이력",
+    "empty_history": "변경 사항이 없습니다.",
+    "fields": {
+      "name": "보낸 사람 이름",
+      "address": "보낸 사람 주소",
+      "support": "지원 연락처",
+      "logo": "로고 URL",
+      "footer": "바닥글"
+    },
+    "fields_default": {
+      "name": "미설정",
+      "address": "미설정",
+      "support": "워크스페이스 소유자",
+      "logo": "Multica 워드마크",
+      "footer": "비어 있음"
+    },
+    "kinds": {
+      "verification": "로그인 코드",
+      "invitation": "워크스페이스 초대",
+      "deletion": "계정 삭제 코드",
+      "deleted": "계정 삭제 완료",
+      "setup": "2단계 인증 설정 코드",
+      "notice": "2단계 인증 보안 알림"
     }
   }
 }

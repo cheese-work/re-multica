@@ -1,6 +1,5 @@
 "use client";
 
-import { useQueueWaitText } from "../../../runtimes/components/claim-warnings";
 
 import type { ReactNode } from "react";
 import { forwardRef, memo, useCallback, useMemo, useState } from "react";
@@ -39,7 +38,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { isHeldRun } from "@multica/core/run-verification";
 import { AppLink } from "../../../navigation";
-import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
+import { TranscriptButton } from "../../../common/task-transcript";
 import { useIsCoarsePointer } from "@multica/ui/hooks/use-mobile";
 import { VirtuosoSeed } from "../../../common/virtuoso-seed";
 import { AttributionBadge } from "../../../issues/components/attribution-badge";
@@ -50,6 +49,7 @@ import {
 } from "../../../layout/object-page";
 import { HeldRunVerifyButton, useHeldRun } from "../../../run-verification/held-run";
 import { taskStatusConfig } from "../../config";
+import { useQueuedRunExplanation } from "../../../runtimes/components/claim-warnings";
 import { runTimelineSearch } from "../../run-timeline";
 import { isScriptCredential, cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
 import { Sparkline } from "../sparkline";
@@ -391,11 +391,10 @@ function RecentWorkSection({
   const { t } = useT("agents");
   const [transcript, setTranscript] = useState<{
     task: AgentTask;
-    items: TimelineItem[];
     fromKeyboard: boolean;
   } | null>(null);
-  const openTranscript = useCallback((task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => {
-    setTranscript({ task, items, fromKeyboard });
+  const openTranscript = useCallback((task: AgentTask, fromKeyboard: boolean) => {
+    setTranscript({ task, fromKeyboard });
   }, []);
   const closeTranscript = useCallback((open: boolean) => {
     if (!open) setTranscript(null);
@@ -456,7 +455,6 @@ function RecentWorkSection({
         <TranscriptButton
           task={transcript.task}
           agentName={agent.name}
-          items={transcript.items}
           renderButton={false}
           open
           finalFocus={transcript.fromKeyboard}
@@ -676,6 +674,7 @@ function LiveTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
+  const machineWait = useQueuedRunExplanation(task, agent);
   const [cancelling, setCancelling] = useState(false);
   const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel, held } =
     useTaskRowModel(task);
@@ -684,7 +683,6 @@ function LiveTaskRow({
   // Queued tasks have no messages yet — hiding the transcript button avoids
   // a guaranteed "No execution data recorded." dialog open.
   const showTranscript = task.status !== "queued" && !held;
-  const queueWaitText = useQueueWaitText();
   const showCancel =
     !!held ||
     task.status === "queued" ||
@@ -735,13 +733,13 @@ function LiveTaskRow({
         <div className="flex min-w-0">
           <TaskTitle task={task} title={title} />
         </div>
-        {task.status === "queued" && task.queue_wait && (
-          <p className="text-caption text-muted-foreground">{queueWaitText(task.queue_wait)}</p>
-        )}
+        {machineWait && <p className="mt-1 wrap-anywhere text-caption text-muted-foreground">{machineWait}</p>}
       </div>
-      <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
-        {activeTaskTimeText(task, t, timeAgo)}
-      </span>
+      {!machineWait && (
+        <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
+          {activeTaskTimeText(task, t, timeAgo)}
+        </span>
+      )}
       <div className={HOVER_ACTIONS_CLASS}>
         {hasIssue && task.started_at && <TimelineIconLink task={task} />}
         {showTranscript && (
@@ -797,7 +795,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
 }: {
   task: AgentTask;
   agentName: string;
-  onOpenTranscript: (task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => void;
+  onOpenTranscript: (task: AgentTask, fromKeyboard: boolean) => void;
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
@@ -867,7 +865,9 @@ const RecentTaskRow = memo(function RecentTaskRow({
           task={task}
           agentName={agentName}
           isLive={false}
-          onOpenTranscript={(items, fromKeyboard) => onOpenTranscript(task, items, fromKeyboard)}
+          onOpenChange={(open, fromKeyboard) => {
+            if (open) onOpenTranscript(task, fromKeyboard ?? false);
+          }}
           title={t(($) => $.tab_body.activity.transcript_tooltip)}
           className={TOUCH_ACTION_CLASS}
         />

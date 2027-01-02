@@ -2340,6 +2340,14 @@
     }
   },
   "environments": {
+    "view_screen": "Ver tela",
+    "screen_waiting": "Aguardando a tela do dispositivo...",
+    "screen_unavailable": "A tela do dispositivo está indisponível.",
+    "screen_audience": "Somente quem pode ver esta tarefa pode ver esta tela.",
+    "screen_agent": "Agente: {{name}}",
+    "screen_view_only": "Somente visualização",
+    "screen_expired": "O tempo de visualização da tela acabou. Selecione Ver tela para abri-la novamente.",
+    "screen_atd": "A tela do ATD está indisponível. Use um AVD do Google APIs com gráficos ativados.",
     "section_title": "Ambientes",
     "running_count_one": "{{count}} em execução",
     "running_count_other": "{{count}} em execução",

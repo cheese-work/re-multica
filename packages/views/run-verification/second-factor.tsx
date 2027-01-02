@@ -41,14 +41,19 @@ export interface SecondFactor {
 }
 
 /** One question for the account's second step, with the methods that work here. */
-export function useSecondFactor(onProof: (proof: TwoFactorVerification) => Promise<void>): SecondFactor {
+export function useSecondFactor(
+  onProof: (proof: TwoFactorVerification) => Promise<void>,
+  scopedPasskey?: ReturnType<typeof useBeginPasskeyProof>,
+): SecondFactor {
   const userId = useAuthStore((s) => s.user?.id ?? "");
   const { data: status, isError, refetch } = useQuery({
     ...twoFactorStatusOptions(userId),
     enabled: !!userId,
   });
-  const methods = verificationMethods(status, usePasskeysUsable());
-  const beginPasskey = useBeginPasskeyProof();
+  const available = verificationMethods(status, usePasskeysUsable());
+  const methods = scopedPasskey ? available.filter((method) => method === "passkey") : available;
+  const defaultBeginPasskey = useBeginPasskeyProof();
+  const beginPasskey = scopedPasskey ?? defaultBeginPasskey;
   const entry = useTwoFactorProofEntry({ methods, beginPasskey, onProof });
   return {
     state: !status

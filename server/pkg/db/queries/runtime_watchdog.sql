@@ -181,8 +181,10 @@ WITH workspaces AS MATERIALIZED (
         SELECT 1 FROM inbox_item notice
         WHERE notice.workspace_id = agent_queue_stall.workspace_id
           AND notice.type = 'runtime_queue_notice'
-          AND notice.details->>'incident_id' = agent_queue_stall.incident_id::text
-          AND notice.details->>'runtime_stall' = 'queue/action_done'))
+          AND ((NOT notice.details ? 'machine_queue_key'
+                AND notice.details->>'incident_id' = agent_queue_stall.incident_id::text
+                AND notice.details->>'runtime_stall' = 'queue/action_done')
+            OR notice.details->>('queue_member_' || agent_queue_stall.incident_id::text) = 'queue/action_done')))
     RETURNING workspace_id, agent_id, incident_id, action_notified
 ), cleared AS (
     DELETE FROM agent_queue_stall s USING workspaces w
@@ -229,8 +231,9 @@ WITH legacy_latest AS (
 )
 UPDATE inbox_item AS notice SET read = true, severity = 'info',
     title = sqlc.arg('title'), body = sqlc.arg('body'),
-    details = jsonb_set(details - 'runtime_id', '{runtime_stall}', to_jsonb(sqlc.arg('phase')::text))
+    details = jsonb_set(details - 'runtime_id' - 'machine_queue_wait', '{runtime_stall}', to_jsonb(sqlc.arg('phase')::text))
 WHERE notice.workspace_id = sqlc.arg('workspace_id') AND notice.type = 'runtime_queue_notice'
+  AND NOT details ? 'machine_queue_key'
   AND details->>'agent_id' = sqlc.arg('agent_id')::text
   AND (details->>'runtime_stall' = 'queue/stalled'
        OR (sqlc.arg('phase')::text = 'queue/recovered' AND details->>'runtime_stall' = 'queue/action_done'))
@@ -258,6 +261,126 @@ SET title = sqlc.arg('title'), body = sqlc.arg('body'),
     details = sqlc.arg('details'), severity = 'attention', read = false, archived = false
 WHERE workspace_id = sqlc.arg('workspace_id') AND recipient_id = sqlc.arg('recipient_id')
   AND type = 'runtime_queue_notice'
+  AND NOT details ? 'machine_queue_key'
   AND details->>'incident_id' = sqlc.arg('incident_id')::text
   AND details->>'runtime_stall' = 'queue/action_done'
 RETURNING id;
+
+-- name: ListOrphanedMachineQueueMembers :many
+-- Teardown may delete an incident before the watchdog can emit its transition.
+SELECT DISTINCT notice.workspace_id, member.key::text AS member_key
+FROM inbox_item notice
+CROSS JOIN LATERAL jsonb_object_keys(notice.details) member(key)
+WHERE notice.type = 'runtime_queue_notice' AND notice.recipient_type = 'member'
+  AND notice.details ? 'machine_queue_key'
+  AND notice.details->>'runtime_stall' IN ('queue/stalled', 'queue/action_done')
+  AND (sqlc.narg('scope')::uuid IS NULL OR notice.workspace_id = sqlc.narg('scope'))
+  AND starts_with(member.key, 'queue_member_')
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_queue_stall stall
+      WHERE stall.workspace_id = notice.workspace_id
+        AND 'queue_member_' || stall.incident_id::text = member.key
+  );
+
+-- name: UpdateMachineQueueNotice :many
+-- The watchdog lock serializes joins, transitions and new notice creation.
+WITH input AS (
+    SELECT sqlc.arg('phase')::text AS phase, sqlc.arg('member_key')::text AS member_key,
+           sqlc.arg('machine_key')::text AS machine_key
+), candidates AS (
+    SELECT item.id, item.details, item.details->>'runtime_stall' AS previous_phase,
+           item.details ? input.member_key AS existing_member, input.phase, input.member_key
+    FROM inbox_item item CROSS JOIN input
+    WHERE item.workspace_id = sqlc.arg('workspace_id') AND item.type = 'runtime_queue_notice'
+      AND item.recipient_type = 'member' AND item.details ? 'machine_queue_key'
+      AND item.details->>'runtime_stall' IN ('queue/stalled', 'queue/action_done')
+      AND CASE WHEN input.phase = 'queue/stalled' THEN
+          item.recipient_id = sqlc.narg('recipient_id')::uuid
+          AND item.details->>'machine_queue_key' = input.machine_key
+      ELSE item.details ? input.member_key AND item.details->>input.member_key <> input.phase END
+), selected AS (
+    SELECT * FROM candidates
+    ORDER BY id DESC
+    LIMIT (CASE WHEN sqlc.arg('phase')::text = 'queue/stalled' THEN 1 END)
+), members AS (
+    SELECT *, CASE WHEN phase = 'queue/recovered' THEN details - member_key
+                   ELSE jsonb_set(details, ARRAY[member_key], to_jsonb(phase)) END AS updated_details
+    FROM selected
+), aggregate AS (
+    SELECT members.*, phase_counts.next_phase
+    FROM members CROSS JOIN LATERAL (
+        SELECT CASE WHEN bool_or(entry.value = 'queue/stalled') THEN 'queue/stalled'
+                    WHEN count(*) > 0 THEN 'queue/action_done'
+                    ELSE 'queue/recovered' END AS next_phase
+        FROM jsonb_each_text(members.updated_details) entry
+        WHERE starts_with(entry.key, 'queue_member_')
+    ) phase_counts
+), transitions AS (
+    SELECT *, (previous_phase = 'queue/action_done' AND next_phase = 'queue/stalled') AS reopened
+    FROM aggregate
+)
+UPDATE inbox_item notice SET
+    details = jsonb_set(CASE
+        WHEN tr.next_phase <> 'queue/stalled' THEN tr.updated_details - 'runtime_id' - 'machine_queue_wait'
+        WHEN tr.phase = 'queue/stalled' THEN
+            (CASE WHEN tr.existing_member THEN tr.updated_details ELSE tr.updated_details - 'agent_id' END)
+            || sqlc.arg('display_details')::jsonb
+        ELSE tr.updated_details END, '{runtime_stall}', to_jsonb(tr.next_phase)),
+    title = CASE tr.next_phase WHEN 'queue/stalled' THEN 'Machine queue is stalled'
+                              WHEN 'queue/action_done' THEN 'Machine queue can resume'
+                              ELSE 'Machine queue stall cleared' END,
+    body = CASE WHEN tr.next_phase = 'queue/recovered' THEN 'No eligible run has been waiting for 10 minutes.'
+                WHEN tr.next_phase = 'queue/action_done' THEN 'Queued runs are still waiting to start.'
+                WHEN tr.phase = 'queue/stalled' THEN sqlc.arg('stalled_body')::text ELSE notice.body END,
+    severity = CASE WHEN tr.next_phase = 'queue/stalled' THEN 'attention' ELSE 'info' END,
+    read = CASE WHEN tr.reopened THEN false
+                WHEN tr.next_phase <> 'queue/stalled' AND tr.next_phase <> tr.previous_phase THEN true
+                ELSE notice.read END,
+    archived = CASE WHEN tr.reopened THEN false ELSE notice.archived END
+FROM transitions tr WHERE notice.id = tr.id
+RETURNING notice.id, notice.recipient_id, coalesce(tr.reopened, false)::bool AS reopened,
+          (tr.next_phase <> 'queue/stalled' AND tr.next_phase <> tr.previous_phase)::bool AS settled;
+
+-- name: ListRuntimeQueueFacts :many
+SELECT r.id AS runtime_id, waiting.total, waiting.unexplained_over_five, waiting.oldest, waiting.known_reason, waiting.mixed,
+       greatest(started.at, dispatched.at)::timestamptz AS last_claim
+FROM agent_runtime r
+CROSS JOIN LATERAL (
+    SELECT count(*) AS total, min(queued.created_at)::timestamptz AS oldest,
+           count(*) FILTER (WHERE queued.reason = '' AND queued.created_at <= statement_timestamp() - interval '5 minutes') AS unexplained_over_five,
+           coalesce(CASE WHEN min(queued.reason) = max(queued.reason) THEN min(queued.reason) END, '')::text AS known_reason,
+           coalesce(min(queued.reason) <> max(queued.reason), false)::bool AS mixed
+    FROM (
+        SELECT t.created_at, CASE
+            WHEN provider_wait_reason(t, r) IS NOT NULL THEN 'quota'
+            WHEN r.max_concurrent_tasks IS NOT NULL AND (SELECT count(*) FROM agent_task_queue active
+                WHERE active.runtime_id = r.id AND active.status IN ('dispatched','running','waiting_local_directory')) >= r.max_concurrent_tasks THEN 'busy'
+            WHEN (SELECT count(*) FROM agent_task_queue active WHERE active.agent_id = t.agent_id
+                AND active.status IN ('dispatched','running','waiting_local_directory')) >= a.max_concurrent_tasks
+                OR EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.agent_id = t.agent_id
+                    AND active.status IN ('dispatched','running','waiting_local_directory')
+                    AND active.issue_id IS NOT DISTINCT FROM t.issue_id
+                    AND active.chat_session_id IS NOT DISTINCT FROM t.chat_session_id
+                    AND active.doc_id IS NOT DISTINCT FROM t.doc_id
+                    AND active.autopilot_run_id IS NULL AND t.autopilot_run_id IS NULL
+                    AND coalesce(t.issue_id, t.chat_session_id, t.doc_id) IS NOT NULL) THEN 'agent_busy'
+            ELSE ''
+        END AS reason
+        FROM agent_task_queue t
+        JOIN agent a ON a.id = t.agent_id AND a.workspace_id = r.workspace_id
+        WHERE t.runtime_id = r.id AND t.status = 'queued' AND t.started_at IS NULL AND t.completed_at IS NULL
+    ) queued
+) waiting
+LEFT JOIN LATERAL (
+    SELECT t.started_at AS at
+    FROM agent_task_queue t
+    WHERE t.runtime_id = r.id AND t.started_at IS NOT NULL
+    ORDER BY started_at DESC
+    LIMIT 1
+) started ON true
+CROSS JOIN LATERAL (
+    SELECT max(coalesce(t.first_dispatched_at, t.dispatched_at))::timestamptz AS at
+    FROM agent_task_queue t
+    WHERE t.runtime_id = r.id AND t.status = 'dispatched'
+) dispatched
+WHERE r.id = ANY(sqlc.arg('runtime_ids')::uuid[]);

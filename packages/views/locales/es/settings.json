@@ -1,4 +1,35 @@
 {
+  "ga4": {
+    "add_viewer": "Da acceso a Multica en GA4",
+    "ask_owner": "Pide acceso a un propietario del espacio de trabajo.",
+    "check": "Comprobar acceso",
+    "checking": "Comprobando acceso…",
+    "copied": "Correo copiado",
+    "copy_email": "Copiar correo",
+    "copy_failed": "No se pudo copiar el correo",
+    "empty": "No se encontraron propiedades legibles. Revisa el permiso de lector y vuelve a intentarlo.",
+    "failed": "No se pudo comprobar el acceso. Vuelve a intentarlo.",
+    "grant": "Conceder acceso",
+    "grant_hint": "Conceder acceso permite que este miembro conecte apps del equipo.",
+    "granted": "Acceso a las apps del equipo concedido",
+    "instructions": "En GA4, abre la gestión de acceso a la propiedad y añade este correo como lector.",
+    "load_access_failed": "No se pudo cargar el acceso a las apps del equipo",
+    "not_placed": "Sin ubicar",
+    "numbers_manager": "Un gestor de la sala Numbers con permisos de conector puede ubicar estas propiedades.",
+    "off": "Desactivado",
+    "offline": "No tienes conexión. Vuelve a conectarte e inténtalo de nuevo.",
+    "on": "Activado",
+    "open_ga4": "Abrir Google Analytics",
+    "partial": "Se verificaron algunas propiedades. La comprobación quedó incompleta. Vuelve a intentarlo.",
+    "remove": "Retirar acceso",
+    "remove_hint": "¿Retirar el permiso de este miembro para conectar apps del equipo?",
+    "removed": "Acceso a las apps del equipo retirado",
+    "save_failed": "No se pudo guardar el acceso a las apps del equipo",
+    "team_access": "Conectar apps del equipo",
+    "unavailable": "Google Analytics no está disponible en este servidor.",
+    "verified": "Acceso de lector verificado",
+    "viewer_denied": "Google Analytics rechazó el acceso. Revisa el permiso de lector y vuelve a intentarlo."
+  },
   "model_connections": {
     "key_saved": "Hay una clave guardada.",
     "key_replacement": "Al sustituir la clave, {{count}} ejecuciones activas perderán acceso. Comprueba la nueva clave para habilitar las próximas ejecuciones.",
@@ -1552,6 +1583,8 @@
       "admin_required": "Solo un propietario o administrador del espacio de trabajo puede conectar GitHub. Pídele que inicie la conexión desde Configuración → Código."
     },
     "feature_co_author_bot_description": "En modo Bot gestionado, esto solo aplica a repositorios no gestionados (no conectados o Git autoalojado). Los repositorios de GitHub conectados atribuyen al solicitante desde Ajustes → Perfil de forma independiente.",
+    "main_ci_repair_project_missing": "La reparación de CI de main está inactiva porque no se ha configurado un proyecto de reparación.",
+    "main_ci_repair_connected_user_ineligible": "La reparación de CI de main está inactiva porque el usuario que conectó GitHub no puede gestionar repositorios.",
     "permissions_update_needed": "Se requiere actualizar permisos",
     "permissions_update_action": "Actualizar permisos",
     "permissions_missing_workflows": "Falta el permiso de Workflows; apruébalo en GitHub para actualizar la configuración de CI",
@@ -3066,6 +3099,51 @@
       "1h": "En 1 hora",
       "4h": "En 4 horas",
       "tomorrow": "Mañana por la mañana"
+    }
+  },
+  "email": {
+    "title": "Correo",
+    "description": "Configura los correos que envía este servidor.",
+    "fallback": "Falló el remitente guardado {{saved}}. Se usa {{active}}.",
+    "reload": "Recargar ajustes",
+    "reset_field": "Restablecer {{field}}",
+    "reset": "Restablecer",
+    "override": "Valor guardado · {{value}}",
+    "server": "Valor del servidor · {{value}}",
+    "preview": "Vista previa",
+    "phone": "Ancho de móvil",
+    "dark": "Vista oscura",
+    "preview_error": "Revisa los campos para ver el correo.",
+    "from": "De {{name}} <{{address}}>",
+    "test": "Enviarme una prueba",
+    "save": "Guardar con llave de acceso",
+    "passkey": "Añade una llave de acceso en tu perfil para guardar.",
+    "saved": "Ajustes guardados.",
+    "sent": "El servidor de correo aceptó la prueba.",
+    "failed": "No se pudieron guardar los ajustes.",
+    "history": "Historial de cambios",
+    "empty_history": "Aún no hay cambios.",
+    "fields": {
+      "name": "Nombre del remitente",
+      "address": "Dirección del remitente",
+      "support": "Contacto de soporte",
+      "logo": "URL del logotipo",
+      "footer": "Pie del correo"
+    },
+    "fields_default": {
+      "name": "Sin configurar",
+      "address": "Sin configurar",
+      "support": "Propietario del espacio",
+      "logo": "Marca Multica",
+      "footer": "Vacío"
+    },
+    "kinds": {
+      "verification": "Código de inicio de sesión",
+      "invitation": "Invitación al espacio",
+      "deletion": "Código de eliminación de cuenta",
+      "deleted": "Cuenta eliminada",
+      "setup": "Código de verificación en dos pasos",
+      "notice": "Aviso de seguridad"
     }
   }
 }

@@ -52,6 +52,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
 	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
+	"issues/{issueRef}":                func(f *privateRouteFixture, _ string) string { return f.issue() },
 	"comments/{commentId}":             func(f *privateRouteFixture, _ string) string { return f.comment() },
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
 	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },
@@ -186,11 +187,18 @@ var privateProjectRoutesNotProbed = map[string]string{
 // object with a more specific one.
 type privateRouteRequest struct {
 	ownerOnly bool
+	patOnly   bool
 	body      func(f *privateRouteFixture, caller string) string
 	params    map[string]privateRouteResolver
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"POST /api/workspaces/{id}/issues/{issueRef}/context-proposals": {
+		ownerOnly: true, patOnly: true,
+		body: func(*privateRouteFixture, string) string {
+			return `{"context":"Example Agent context","reason":"Check source visibility"}`
+		},
+	},
 	"GET /api/apps/connectors/{slug}/project": {params: map[string]privateRouteResolver{
 		"connectors/{slug}": func(f *privateRouteFixture, _ string) string { return f.connectorLink() },
 	}},
@@ -605,6 +613,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	fx.Cleanup(t, dbfx.DeleteAutopilotsWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, dbfx.DeleteIssuesWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM issue_source_context WHERE workspace_id = $1`, fx.WorkspaceID)
+	fx.Cleanup(t, `DELETE FROM agent_config_proposal WHERE workspace_id = $1 AND source_kind = 'issue'`, fx.WorkspaceID)
 
 	// Both callers are admins, so role checks pass and only project
 	// membership tells them apart: a workspace role grants no visibility.
@@ -702,6 +711,10 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		if shape.ownerOnly {
 			insiderID, insiderToken = newCaller(t, "Private routes owner insider", "owner")
 			outsiderID, outsiderToken = newCaller(t, "Private routes owner outsider", "owner")
+		}
+		if shape.patOnly {
+			insiderToken = mintScopedPATDirect(t, insiderID, []string{auth.PATScopeFull}, fx.WorkspaceID)
+			outsiderToken = mintScopedPATDirect(t, outsiderID, []string{auth.PATScopeFull}, fx.WorkspaceID)
 		}
 		f := &privateRouteFixture{t: t, fx: fx, shared: shared, ids: map[string]string{}}
 		f.projectID = fx.Project(t, "Private route probe project", dbfx.Cols{"visibility": projectaccess.VisibilityPrivate})

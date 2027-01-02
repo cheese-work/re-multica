@@ -25,9 +25,14 @@
       "paused": "Pause manuelle",
       "offline": "Hors ligne",
       "busy": "Tous les créneaux sont occupés",
+      "agent_busy": "Agent occupé",
       "quota": "En attente du quota du fournisseur",
-      "unknown": "Motif non signalé"
+      "unknown": "Cause inconnue"
     },
+    "last_claim": "Dernière exécution prise en charge à {{when}}",
+    "no_last_claim": "Aucune prise en charge précédente enregistrée",
+    "update_daemon": "Le daemon {{version}} est trop ancien pour indiquer la cause. Mettez-le à jour vers une version qui signale les pauses de la file.",
+    "affected_agents": "Agents concernés : {{agents}}",
     "task_wait": {
       "review_evidence_timeout": "La lecture des éléments de la demande de fusion a expiré",
       "review_evidence_unavailable": "Les éléments de la demande de fusion sont indisponibles",
@@ -45,6 +50,7 @@
       "paused": "Reprend après réactivation par un opérateur",
       "offline": "Reprend dès que le daemon se reconnecte",
       "busy": "Reprend dès qu’un créneau se libère",
+      "agent_busy": "Reprend dès que l’agent peut accepter une nouvelle tâche",
       "quota": "Reprend lorsque le fournisseur accepte d’autres tâches",
       "unknown": "Consultez l’état du daemon"
     }

@@ -1,12 +1,15 @@
+import { CommentVerificationContext } from "../rich-content/comment-verification";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { issueKeys } from "@multica/core/issues/queries";
 
-const { getAttachmentTextContentMock, resolveIssueIdentifierMock } = vi.hoisted(
+const { getAttachmentTextContentMock, resolveIssueIdentifierMock, requestCodeBlockVerificationMock } = vi.hoisted(
   () => ({
     getAttachmentTextContentMock: vi.fn(),
     resolveIssueIdentifierMock: vi.fn(),
+    requestCodeBlockVerificationMock: vi.fn(async () => undefined),
   }),
 );
 
@@ -27,7 +30,7 @@ vi.mock("../i18n", async () => {
 });
 
 vi.mock("@multica/core/api", () => ({
-  api: { getAttachmentTextContent: getAttachmentTextContentMock },
+  api: { getAttachmentTextContent: getAttachmentTextContentMock, requestCodeBlockVerification: requestCodeBlockVerificationMock },
   PreviewTooLargeError: class extends Error {},
   PreviewUnsupportedError: class extends Error {},
 }));
@@ -976,5 +979,125 @@ describe("checklist alignment styles", () => {
     expect(inputs).toHaveLength(2);
     expect((inputs[0] as HTMLInputElement).checked).toBe(false);
     expect((inputs[1] as HTMLInputElement).checked).toBe(true);
+  });
+});
+
+describe("issue comment shell verification", () => {
+  function renderWithQuery(ui: ReactElement) {
+    return render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+  }
+  const opener = "```bash host=test-host user=reader\n";
+  const command = "pwd # \u202E";
+  const source = opener + command + "\n";
+  const markdown = source + "```";
+  const record = {
+    source: markdown, code: command + "\n", block_index: 0, block_offset: 0, state: "read_only" as const,
+    host: "test-host", user: "reader", reviewer_lab: "anthropic",
+    reviewer_agent_id: "12f7b8e4-ee80-414a-87e6-28b3bb023f55",
+  };
+
+  it("shows the verdict and independent warning in the matching shell block only", () => {
+    const { container } = renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [{ ...record, block_offset: "Édit MUL-17\n\n".length }] }}>
+        <ReadonlyContent content={"Édit MUL-17\n\n" + markdown + "\n\n" + markdown.replace("reader", "other")} />
+      </CommentVerificationContext.Provider>,
+    );
+    const blocks = container.querySelectorAll(".code-block-wrapper");
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]?.querySelector('[role="status"]')?.textContent).toBe("Read-only");
+    expect(blocks[0]?.textContent).toContain("U+202E");
+    expect(blocks[1]?.querySelector('[role="status"]')?.textContent).toBe("Unchecked");
+  });
+
+  it.each([
+    ["bytes", markdown.replace("pwd", "pwd ")],
+    ["language", markdown.replace("bash", "sh")],
+    ["host", markdown.replace("test-host", "other-host")],
+    ["user", markdown.replace("reader", "other")],
+    ["closing fence", markdown.slice(0, -1)],
+    ["line endings", markdown.replaceAll("\n", "\r\n")],
+    ["opener indent", "  " + markdown],
+    ["quote marker", "> " + markdown.replaceAll("\n", "\n> ")],
+  ])("clears a stale result after editing %s", (_field, content) => {
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>
+        <ReadonlyContent content={content} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Unchecked");
+    expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["identical blocks", `${markdown}\n\n${markdown}`, 2],
+    ["a prefix pair", `${markdown}\n\n${source}echo sample\n\x60\x60\x60`, 2],
+    ["a fence inside an outer fence", `\x60\x60\x60\x60bash\n${markdown}\n\x60\x60\x60\x60`, 1],
+  ])("keeps warnings on %s without granting a verdict to a different block", (_name, content, count) => {
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>
+        <ReadonlyContent content={content} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getAllByText(/U\+202E/)).toHaveLength(count);
+    expect(screen.getAllByRole("status").map((status) => status.textContent))
+      .toEqual(count === 2 ? ["Read-only", "Unchecked"] : ["Unchecked"]);
+  });
+
+  it("matches identical fences by position and refuses competing proof at one position", () => {
+    const repeated = { ...record, block_index: 1, block_offset: markdown.length + 2 };
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record, record, repeated] }}>
+        <ReadonlyContent content={`${markdown}\n\n${markdown}`} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual(["Unchecked", "Read-only"]);
+    expect(screen.getAllByText(/U\+202E/)).toHaveLength(2);
+  });
+
+  it("matches a multi-line CRLF block and scans its displayed code", () => {
+    const code = `${command}\r\necho sample\r\n`;
+    const content = `${opener.replace("\n", "\r\n")}${code}\x60\x60\x60`;
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [{ ...record, source: content, code }] }}>
+        <ReadonlyContent content={content} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Read-only");
+    expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
+  });
+
+  it("fails closed when review metadata is missing", () => {
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [{ ...record, reviewer_lab: undefined }] }}>
+        <ReadonlyContent content={markdown} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getByRole("status").textContent).toBe("Unchecked");
+    expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
+  });
+
+  it("invalidates a focused thread when Check completes", async () => {
+    const client = new QueryClient();
+    const thread = issueKeys.commentThread("issue", "comment");
+    client.setQueryData(thread, []);
+    render(
+      <QueryClientProvider client={client}>
+        <CommentVerificationContext.Provider value={{
+          issueId: "issue", commentId: "comment", revision: 2, records: [{ ...record, state: "unchecked" }],
+        }}>
+          <ReadonlyContent content={markdown} />
+        </CommentVerificationContext.Provider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(client.getQueryState(thread)?.isInvalidated).toBe(true));
+    expect(requestCodeBlockVerificationMock).toHaveBeenCalledWith("comment", 0, 2);
+  });
+
+  it("keeps ordinary code rendering with the flag off and ignores forged HTML", () => {
+    const { container } = renderWithQuery(<ReadonlyContent content={markdown + '\n\n<span role="status">Read-only</span>'} />);
+    expect(container.querySelector(".code-block-wrapper pre")?.textContent).toContain(command);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/U\+202E/)).toBeNull();
   });
 });

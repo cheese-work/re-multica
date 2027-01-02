@@ -513,8 +513,10 @@ export async function cutover(o, deps = {}) {
   // When a job ends, its runner kills every process whose environment holds the job's tracking id.
   // conmon and rootlessport inherit the environment of whatever starts a container.
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
+  const invoke = (cmd, args, timeout) =>
+    run(cmd, args, { encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, env });
   const exec = (cmd, args, trim = true, timeout = 900_000) => {
-    const r = run(cmd, args, { encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, env });
+    const r = invoke(cmd, args, timeout);
     if (r.error || r.status !== 0) {
       const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").pop();
       throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${detail}`, { cause: r.error });
@@ -611,15 +613,56 @@ export async function cutover(o, deps = {}) {
     fail(!/^[a-f0-9]{12,64}$/.test(id) ? [`expected one Postgres container in Compose project ${name}`] : []);
     return id;
   };
+  const logSchedulerContext = () => {
+    let systemdRun = "unavailable";
+    try {
+      const lookup = run("/bin/sh", ["-c", "command -v systemd-run"],
+        { encoding: "utf8", env, timeout: 1_000, maxBuffer: 4096 });
+      if (!lookup.error && lookup.status === 0) systemdRun = lookup.stdout.trim();
+    } catch {
+      // The lookup is diagnostic only.
+    }
+    const fields = [
+      ["DISABLE_HC_SYSTEMD", env.DISABLE_HC_SYSTEMD, /^(?:true|false|[01])$/i],
+      ["XDG_RUNTIME_DIR", env.XDG_RUNTIME_DIR, /^\/run\/user\/\d+$/],
+      ["DBUS_SESSION_BUS_ADDRESS", env.DBUS_SESSION_BUS_ADDRESS, /^unix:path=\/run\/user\/\d+\/bus(?:,guid=[a-f0-9]{32})?$/i],
+      ["systemd-run", systemdRun, /^(?:unavailable|\/[\w./-]{1,240}\/systemd-run)$/],
+    ];
+    const context = fields.map(([key, value, safe]) =>
+      `${key}=${JSON.stringify(value == null ? "unset" : value === "" || safe.test(value) ? value : "[redacted]")}`);
+    log(`Podman health scheduler context: ${context.join(" ")}`);
+  };
+  const logSchedulerStderr = (stderr) => {
+    // Actions logs are public. Drop credential-looking lines and mask inherited values
+    // before truncating, so a truncated credential cannot escape the check.
+    const privateValues = Object.entries(env)
+      .filter(([key, value]) => value && (value.length >= 8 || /token|secret|password|credential|key/i.test(key)))
+      .flatMap(([, value]) => value.split(/\r?\n/).filter(Boolean))
+      .sort((a, b) => b.length - a.length);
+    let count = 0;
+    for (const line of (stderr ?? "").split(/\r?\n/)) {
+      if (!/health|timer|systemd|dbus|level=(warning|error)/i.test(line)) continue;
+      if (/::|[\x00-\x1f\x7f]|authorization|credential|password|secret|token|:\/\/[^ /]*@/i.test(line)) continue;
+      const redacted = privateValues.reduce((message, value) => message.replaceAll(value, "[redacted]"), line);
+      log(`Podman preflight stderr: ${redacted.slice(0, 500)}`);
+      if (++count === 20) break;
+    }
+  };
   const checkScheduler = async (name) => {
     const id = postgres(name);
     const image = exec(podman, ["inspect", id, "--format", "{{.Image}}"], true, 5_000);
     const probeName = `cd-health-${randomUUID()}`;
     let status = "unknown|0";
     try {
-      exec(podman, ["run", "--detach", "--rm", "--name", probeName, "--pull=never", "--network=none",
-        "--image-volume=ignore", "--entrypoint", "/bin/sleep",
-        "--health-cmd=/bin/true", "--health-interval=2s", image, "30"], true, 15_000);
+      try { logSchedulerContext(); } catch { /* Best effort. */ }
+      const start = invoke(podman, ["--log-level=debug", "run", "--detach", "--rm", "--name", probeName,
+        "--pull=never", "--network=none", "--image-volume=ignore", "--entrypoint", "/bin/sleep",
+        "--health-cmd=/bin/true", "--health-interval=2s", image, "30"], 15_000);
+      try { logSchedulerStderr(start.stderr); } catch { /* Best effort. */ }
+      if (start.error || start.status !== 0) {
+        const detail = start.error?.code ?? (start.status == null ? "no exit status" : `exit ${start.status}`);
+        throw new GateError(`Podman probe start failed: ${detail}`, { cause: start.error });
+      }
       for (let i = 0; i < 4; i++) {
         status = exec(podman, ["inspect", probeName, "--format",
           "{{.State.Health.Status}}|{{len .State.Health.Log}}"], true, 5_000);

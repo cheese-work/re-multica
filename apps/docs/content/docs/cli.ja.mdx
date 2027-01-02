@@ -161,6 +161,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+個人アクセストークンで停止できる実行は、10 分間に最大 3 件です。同じトークンの上限はワークスペースをまたいで適用されます。ログイン済みのブラウザでの停止は対象外です。
+
 後続の実行をキューに入れる代わりに、進行中の実行にコメントを追加する（追加メッセージを受け付ける実行のみ。コメントで起動できるエージェントに限る）:
 
 ```bash
@@ -452,6 +454,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 `multica workspace update --ask-guard-mode block` は、エージェントが不要に人をメンションするのを止めます。エージェントの通常のコメントはメンションしたメンバーに通知されなくなり、質問カードは人の判断が必要な理由を `gate` で示す必要があります（値の一覧は `multica issue question ask --help`）。`warn` はエージェントに知らせるだけで、既定値は `off` です。
 
 `project create --workflow <id|name|default>` で作成時のワークフローを選べます。ID の接頭辞または完全一致の名前も指定できます。省略するか `default` を指定すると、ワークスペースの既定値を使います。無効または曖昧な参照ではプロジェクトを作成しません。
+
+プロジェクトフォルダーは現在のワークスペース内のプロジェクトを整理します。ID、一意の名前、または完全なパスで指定できます。フォルダー作成を再実行すると既存のフォルダーを再利用します。同じタイトルと明示的なフォルダーでプロジェクト作成を再実行すると、競合と既存のプロジェクト ID が返ります。フォルダーの移動は他の更新と分けて実行してください。
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
 
 - `--lead` にはメンバーまたはエージェントの名前を指定します。`--default-branch-hint` はリポジトリの既定ブランチをエージェントに伝えるだけで、ブランチは切り替えません。
 - ワークスペースの `--context` は、ワークスペース内のすべてのエージェントに渡されます。`--slug` は作成後に変更できません。`--issue-prefix` は大文字に変換され、変更すると既存のすべてのタスクが振り直され、外部から参照している古い番号は使えなくなります。

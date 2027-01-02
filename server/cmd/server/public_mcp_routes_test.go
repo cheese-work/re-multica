@@ -27,6 +27,7 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 	}
 
 	fx := dbfx.New(testPool, testWorkspaceID, testUserID)
+	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "mcp-context-test")
 	wsASlug := "mcp-a-" + uuid.NewString()[:8]
 	wsA := fx.Workspace(t, "MCP Workspace A", wsASlug)
 	fx.Member(t, wsA, fx.UserID, "owner")
@@ -153,6 +154,23 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 		t.Fatalf("create_issue failed: %v", createdIssue)
 	}
 	issueIdent := createdIssue["issue"].(map[string]any)["identifier"].(string)
+
+	args := map[string]any{"issue": issueIdent, "context": "Synthetic agent context", "reason": "Test issue filing", "request_key": "context"}
+	rpc := map[string]any{"jsonrpc": "2.0", "id": 20, "method": "tools/call",
+		"params": map[string]any{"name": "propose_agent_context", "arguments": args}}
+	_, filed, failed := callMCP(ownerRWToken, "/w/"+wsASlug+"/mcp", rpc)
+	if failed || filed["status"] != "pending" || !strings.Contains(filed["url"].(string), "#config-approval-") {
+		t.Fatalf("unexpected MCP filing: %v", filed)
+	}
+	_, retry, failed := callMCP(ownerRWToken, "/w/"+wsASlug+"/mcp", rpc)
+	if failed || retry["id"] != filed["id"] {
+		t.Fatalf("unexpected MCP filing replay: %v", retry)
+	}
+	_, blocked, failed := callMCP(ownerROToken, "/w/"+wsASlug+"/mcp", rpc)
+	if !failed || !strings.Contains(blocked["error"].(string), "mcp:write") {
+		t.Fatalf("read-only token could file: %v", blocked)
+	}
+	dbfx.New(testPool, wsA, fx.UserID).Cleanup(t, "DELETE FROM agent_config_proposal WHERE id=$1", filed["id"])
 
 	_, addedComment, commentErr := callMCP(ownerRWToken, "/w/"+wsASlug+"/mcp", map[string]any{
 		"jsonrpc": "2.0",

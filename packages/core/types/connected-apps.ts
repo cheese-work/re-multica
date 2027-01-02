@@ -69,6 +69,8 @@ export interface AppsOverview {
   allowed_toolkits?: string[];
   /** Whether the caller administers team accounts and catalog settings. */
   can_manage: boolean;
+  can_connect_team_apps?: boolean;
+  ga4_viewer_email?: string;
   team: AppConnection[];
   personal: AppConnection[];
   agent_apps: AgentApp[];

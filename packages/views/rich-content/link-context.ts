@@ -13,3 +13,6 @@ export const RichLinkContext = createContext<ResolveRichLink | null>(null);
  * hover card still has to show and copy what the author wrote.
  */
 export const RICH_LINK_TARGET_ATTRIBUTE = "data-rich-link-target";
+
+/** A generated reference can reuse the current issue's landing logic without a route transition. */
+export const IssueReferenceActivateContext = createContext<((href: string) => boolean) | null>(null);

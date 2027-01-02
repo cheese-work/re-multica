@@ -16,7 +16,7 @@ WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1';
 
 -- name: GetConfigApproval :one
 SELECT * FROM agent_config_proposal
-WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1', 'agent.runtime-order.update.v1', 'agent.profile.update.v1', 'workspace.settings.patch.v1');
+WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1', 'agent.runtime-order.update.v1', 'agent.profile.update.v1', 'workspace.settings.patch.v1', 'machine.pause.update.v1');
 
 -- name: RecordConfigApproval :one
 UPDATE agent_config_proposal
@@ -29,7 +29,7 @@ RETURNING *;
 -- name: DeclineWorkspaceConfigApproval :execrows
 UPDATE agent_config_proposal
 SET status = 'declined'
-WHERE id = @id AND workspace_id = @workspace_id AND operation IN ('workspace.repo.add.v1', 'agent.profile.update.v1', 'workspace.settings.patch.v1')
+WHERE id = @id AND workspace_id = @workspace_id AND operation IN ('workspace.repo.add.v1', 'agent.profile.update.v1', 'workspace.settings.patch.v1', 'machine.pause.update.v1')
     AND approval_generation = @approval_generation AND status = 'pending'
     AND expires_at > clock_timestamp();
 

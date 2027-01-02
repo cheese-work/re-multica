@@ -1,4 +1,35 @@
 {
+  "ga4": {
+    "add_viewer": "GA4 で Multica にアクセスを許可",
+    "ask_owner": "ワークスペースのオーナーにアクセスを依頼してください。",
+    "check": "アクセスを確認",
+    "checking": "アクセスを確認しています…",
+    "copied": "メールアドレスをコピーしました",
+    "copy_email": "メールアドレスをコピー",
+    "copy_failed": "メールアドレスをコピーできませんでした",
+    "empty": "読み取れるプロパティが見つかりません。閲覧者権限を確認して再試行してください。",
+    "failed": "アクセスを確認できませんでした。再試行してください。",
+    "grant": "アクセスを許可",
+    "grant_hint": "アクセスを許可すると、このメンバーはチームアプリを接続できます。",
+    "granted": "チームアプリへのアクセスを許可しました",
+    "instructions": "GA4 でプロパティのアクセス管理を開き、このメールアドレスを閲覧者として追加してください。",
+    "load_access_failed": "チームアプリへのアクセス設定を読み込めませんでした",
+    "not_placed": "未配置",
+    "numbers_manager": "コネクター権限を持つ Numbers ルームの管理者がこれらのプロパティを配置できます。",
+    "off": "オフ",
+    "offline": "オフラインです。再接続して再試行してください。",
+    "on": "オン",
+    "open_ga4": "Google Analytics を開く",
+    "partial": "一部のプロパティを確認しました。確認が完了していません。再試行してください。",
+    "remove": "アクセスを取り消す",
+    "remove_hint": "このメンバーのチームアプリ接続権限を取り消しますか？",
+    "removed": "チームアプリへのアクセスを取り消しました",
+    "save_failed": "チームアプリへのアクセス設定を保存できませんでした",
+    "team_access": "チームアプリを接続",
+    "unavailable": "このサーバーでは Google Analytics を利用できません。",
+    "verified": "閲覧者アクセスを確認済み",
+    "viewer_denied": "Google Analytics がアクセスを拒否しました。閲覧者権限を確認して再試行してください。"
+  },
   "model_connections": {
     "key_saved": "キーが保存されています。",
     "key_replacement": "キーを交換すると、進行中の {{count}} 件がモデルにアクセスできなくなります。新しい実行を開始するには新しいキーをテストしてください。",
@@ -1539,6 +1570,8 @@
       "admin_required": "GitHub を接続できるのは、ワークスペースの owner または admin だけです。設定 → コードから接続するよう依頼してください。"
     },
     "feature_co_author_bot_description": "マネージド Bot モードでは、この切り替えは非管理リポジトリ（未連携またはセルフホスト Git）にのみ適用されます。連携済み GitHub リポジトリでは、設定 → プロフィールのトリガー者 ID が独立して付与されます。",
+    "main_ci_repair_project_missing": "修復プロジェクトが設定されていないため、main の CI 修復は無効です。",
+    "main_ci_repair_connected_user_ineligible": "GitHub を接続したユーザーにリポジトリの管理権限がないため、main の CI 修復は無効です。",
     "permissions_update_needed": "権限の更新が必要",
     "permissions_update_action": "権限を更新",
     "permissions_missing_workflows": "CI ワークフロー権限がありません。GitHub で承認すると CI 設定を更新できます",
@@ -3039,6 +3072,51 @@
       "1h": "1 時間後",
       "4h": "4 時間後",
       "tomorrow": "明日の朝"
+    }
+  },
+  "email": {
+    "title": "メール",
+    "description": "このサーバーが送信するメールを設定します。",
+    "fallback": "保存済みの送信元 {{saved}} で送信できず、{{active}} を使用しています。",
+    "reload": "保存済みの設定を再読み込み",
+    "reset_field": "{{field}}をリセット",
+    "reset": "リセット",
+    "override": "保存済みの値 · {{value}}",
+    "server": "サーバー設定 · {{value}}",
+    "preview": "メールのプレビュー",
+    "phone": "スマートフォン幅",
+    "dark": "ダーク表示",
+    "preview_error": "プレビューを表示するには入力を確認してください。",
+    "from": "差出人 {{name}} <{{address}}>",
+    "test": "自分にテスト送信",
+    "save": "パスキーで保存",
+    "passkey": "保存するにはプロフィールにパスキーを追加してください。",
+    "saved": "設定を保存しました。",
+    "sent": "メールサーバーがテストを受け付けました。",
+    "failed": "メール設定を更新できませんでした。",
+    "history": "変更履歴",
+    "empty_history": "変更はまだありません。",
+    "fields": {
+      "name": "差出人名",
+      "address": "送信元アドレス",
+      "support": "サポート窓口",
+      "logo": "ロゴ URL",
+      "footer": "フッター"
+    },
+    "fields_default": {
+      "name": "未設定",
+      "address": "未設定",
+      "support": "ワークスペースのオーナー",
+      "logo": "Multica のワードマーク",
+      "footer": "空欄"
+    },
+    "kinds": {
+      "verification": "ログインコード",
+      "invitation": "ワークスペースへの招待",
+      "deletion": "アカウント削除コード",
+      "deleted": "アカウント削除完了",
+      "setup": "2 段階認証設定コード",
+      "notice": "2 段階認証の通知"
     }
   }
 }

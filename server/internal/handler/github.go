@@ -53,16 +53,17 @@ const githubAPIResponseLimit = 4 << 20
 // no per-recipient view (admins re-query the list endpoint on invalidation
 // to recover the management handle).
 type GitHubInstallationResponse struct {
-	ID                 string   `json:"id"`
-	WorkspaceID        string   `json:"workspace_id"`
-	InstallationID     *int64   `json:"installation_id,omitempty"`
-	AccountLogin       string   `json:"account_login"`
-	AccountType        string   `json:"account_type"`
-	AccountAvatarURL   *string  `json:"account_avatar_url"`
-	CreatedAt          string   `json:"created_at"`
-	ConnectedBy        string   `json:"connected_by,omitempty"`
-	MissingPermissions []string `json:"missing_permissions,omitempty"`
-	PermissionsURL     string   `json:"permissions_url,omitempty"`
+	ID                  string   `json:"id"`
+	WorkspaceID         string   `json:"workspace_id"`
+	InstallationID      *int64   `json:"installation_id,omitempty"`
+	AccountLogin        string   `json:"account_login"`
+	AccountType         string   `json:"account_type"`
+	AccountAvatarURL    *string  `json:"account_avatar_url"`
+	CreatedAt           string   `json:"created_at"`
+	ConnectedBy         string   `json:"connected_by,omitempty"`
+	MissingPermissions  []string `json:"missing_permissions,omitempty"`
+	PermissionsURL      string   `json:"permissions_url,omitempty"`
+	MainCIRepairBlocker string   `json:"main_ci_repair_blocker,omitempty"`
 }
 
 type GitHubPullRequestResponse struct {
@@ -811,12 +812,19 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to list installations")
 		return
 	}
+	mainCIOwnerLogin, _, _ := strings.Cut(mainCIRepo, "/")
 	out := make([]GitHubInstallationResponse, 0, len(rows))
 	for _, row := range rows {
 		resp := githubInstallationToResponse(row.GithubInstallation)
 		resp.ConnectedBy = row.ConnectedBy
 		if !canManage {
 			resp.InstallationID = nil
+		} else if strings.EqualFold(resp.AccountLogin, mainCIOwnerLogin) {
+			_, reason, err := h.mainCIRepairTarget(r.Context(), row.GithubInstallation, parseUUID(mainCIProject))
+			if err != nil {
+				slog.Warn("github: failed to read main CI repair eligibility", "err", err)
+			}
+			resp.MainCIRepairBlocker = reason
 		}
 		out = append(out, resp)
 	}
@@ -1656,7 +1664,21 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "deployment not recorded")
 			return
 		}
-	case "check_suite", "check_run", "status", "workflow_run":
+	case "workflow_run":
+		h.queueMainCIIncident(ctx, body)
+		var payload struct {
+			Run struct {
+				ID         int64  `json:"id"`
+				Attempt    int    `json:"run_attempt"`
+				Conclusion string `json:"conclusion"`
+			} `json:"workflow_run"`
+		}
+		if err := json.Unmarshal(body, &payload); err == nil && payload.Run.ID > 0 {
+			slog.Info("github: received workflow_run",
+				"run_id", payload.Run.ID, "attempt", payload.Run.Attempt, "conclusion", payload.Run.Conclusion)
+		}
+		h.triggerPRRefreshFromCIEvent(ctx, body)
+	case "check_suite", "check_run", "status":
 		// CI events are pure triggers under Plan C (MUL-5265): their payload is
 		// never read for display. Each just asks the API pipeline to re-fetch
 		// the authoritative snapshot for the PR(s) it concerns.

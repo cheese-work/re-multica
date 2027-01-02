@@ -3260,10 +3260,22 @@ func (h *Handler) finalizeClaimDelivery(
 			}
 		}
 		if response != nil && response.observeDifficulty != nil {
-			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
-				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
-			}
+			observe := response.observeDifficulty
 			response.observeDifficulty = nil
+			delivered := *response
+			if delivered.Agent != nil {
+				agent := *delivered.Agent
+				delivered.Agent = &agent
+			}
+			taskID := uuidToString(task.ID)
+			// Delivery has committed. Keep telemetry off both claim budgets.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				if err := observe(ctx, &delivered); err != nil {
+					slog.Warn("observe difficulty routing", "task_id", taskID, "error", err)
+				}
+			}()
 		}
 		return receipt, nil, nil
 	}
@@ -3396,7 +3408,7 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 		}
 	}
 	failure := claimSourceLoadFailure(task, err, source, sourceID)
-	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, map[string]any{
+	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, "claim source load", map[string]any{
 		"claim_source_error": fmt.Sprintf("load %s: %v", source, err)})
 	if retryErr != nil {
 		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
@@ -3415,11 +3427,30 @@ func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID
 	}
 }
 
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
+	recovery := context.WithoutCancel(ctx)
+	attempt, cancel := context.WithTimeout(recovery, batchClaimRecoveryTimeout)
+	requeued, err := h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		return requeued, err
+	}
+
+	// A row lock or WAL flush can outlast one recovery attempt. Retry the
+	// transaction once within the remaining request budget. The dispatch CAS
+	// also protects against replay when the first commit's result was lost.
+	deadline := time.Now().Add(batchClaimRecoveryTimeout)
+	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
+		deadline = requestDeadline
+	}
+	attempt, cancel = context.WithDeadline(recovery, deadline)
+	defer cancel()
+	return h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+}
+
 // Commit the release and its delay together. The cleanup query matches the
 // exact dispatch and handles parked claims whose pending slot was taken.
-func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, fields map[string]any) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
-	defer cancel()
+func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -3427,7 +3458,7 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	defer tx.Rollback(ctx)
 
 	requeued, err := h.Queries.WithTx(tx).RequeueTaskForProcessCleanup(ctx, db.RequeueTaskForProcessCleanupParams{
-		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt,
+		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt, RequeueReason: reason,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -3457,7 +3488,7 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
-	h.TaskService.PublishRequeuedClaim(ctx, requeued)
+	h.TaskService.PublishRequeuedClaim(ctx, requeued, reason)
 	return true, nil
 }
 
@@ -4093,6 +4124,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
+	supportsCompactionLimit := requestHasClientCapability(r, protocol.DaemonCapabilityCodexCompactionGuardV1)
+	if runtime.Provider == "claude" {
+		supportsCompactionLimit = claudeRuntimeSupportsAutocompact(runtime.Metadata)
+	}
+	customArgs, _ = compactionArgs(runtime.Provider, customArgs, supportsCompactionLimit)
 	if err := errors.Join(envErr, argsErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
@@ -4873,8 +4909,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		claimed := *task
 		resp.observeDifficulty = func(ctx context.Context, delivered *AgentTaskResponse) error {
-			return h.recordDifficultyRouting(ctx, task, issue, agent, runtime, delivered)
+			return h.recordDifficultyRouting(ctx, &claimed, issue, agent, runtime, delivered)
 		}
 
 		// A cold start on an issue nobody has commented on gets the issue
@@ -6317,7 +6354,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 			if !startTask.StartedAt.Valid {
 				cacheHeld, checkErr := h.Queries.RuntimeCacheHeld(r.Context(), db.RuntimeCacheHeldParams{ID: startTask.RuntimeID})
 				if checkErr == nil && cacheHeld {
-					if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					if _, err := h.TaskService.RequeueUnstartedClaim(r.Context(), startTask, "prompt cache hold"); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 						writeError(w, http.StatusInternalServerError, "failed to requeue task during prompt cache hold")
 						return
 					}
@@ -6530,7 +6567,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
 
 	// Verify the caller owns this task's workspace.
-	_, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
+	currentTask, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
 	if !ok {
 		return
 	}
@@ -6582,6 +6619,11 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.checkDraftCIBeforeCompletion(r.Context(), currentTask); err != nil {
+		slog.Warn("draft CI completion guard", "task_id", taskID, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "draft CI follow-up unavailable")
+		return
+	}
 	result, _ := json.Marshal(req)
 	// MUL-5305: SessionRolloutMissing is applied inside CompleteTask's terminal
 	// transaction (force session_id NULL + flag the row), so an auto-retry the
@@ -7962,6 +8004,9 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	actor := h.taskCancellationActor(r.Context(), actorType, actorID)
 	actor.Source = source
 	task, err := h.TaskService.CancelTaskByUser(r.Context(), existing.ID, actor)
+	if writePATCancelError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("cancel task failed", "task_id", taskID, "error", err)
 		writeError(w, http.StatusBadRequest, err.Error())

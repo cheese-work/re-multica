@@ -106,6 +106,7 @@ export interface RuntimeDevice {
    * The daemon's machine-wide task limit and current use, shared by every
    * runtime on the machine. Absent when offline or the daemon cannot report it.
    */
+  machine_queue_wait?: import("../runtimes/schema").RuntimeQueueWait;
   daemon_slots?: {
     max: number;
     active: number;
@@ -673,6 +674,8 @@ export interface Agent {
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
   custom_args: string[];
+  compaction_limit?: number;
+  compaction_limit_unsupported?: boolean;
   /**
    * True when the server replaced credential values in `custom_args` with
    * "****" because the caller lacks permission to see secrets. Sending the

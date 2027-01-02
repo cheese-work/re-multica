@@ -32,7 +32,8 @@ func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectac
 	if hidden, ok := reads.get(wsUUID); ok {
 		return hidden, nil
 	}
-	hidden, err := h.resolveHiddenProjects(r, wsUUID, workspaceID)
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	hidden, err := resolveHiddenProjects(r, h.Queries, wsUUID, actorType, actorID)
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
@@ -40,26 +41,29 @@ func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectac
 	return hidden, nil
 }
 
-func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, workspaceID string) (projectaccess.Hidden, error) {
+func resolveHiddenProjects(r *http.Request, q *db.Queries, wsUUID pgtype.UUID, actorType, actorID string) (projectaccess.Hidden, error) {
 	ctx := r.Context()
 	userID := requestUserID(r)
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if actorType == "agent" {
-		return h.hiddenProjectsForAgentRun(ctx, wsUUID, actorID, r.Header.Get("X-Task-ID"))
+		return hiddenProjectsForAgentRun(ctx, q, wsUUID, actorID, r.Header.Get("X-Task-ID"))
 	}
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
-		return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID)
+		return projectaccess.ForPrincipals(ctx, q, wsUUID)
 	}
 	if m, ok := ctxMember(ctx); ok && m.WorkspaceID == wsUUID && m.UserID == userUUID {
-		return projectaccess.ForMember(ctx, h.Queries, m)
+		return projectaccess.ForMember(ctx, q, m)
 	}
-	return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID, userUUID)
+	return projectaccess.ForPrincipals(ctx, q, wsUUID, userUUID)
 }
 
 func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
+	return hiddenProjectsForAgentRun(ctx, h.Queries, workspaceID, agentID, taskID)
+}
+
+func hiddenProjectsForAgentRun(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
 	// Most workspaces have no private project; skip the run lookups there.
-	private, err := h.Queries.ListPrivateProjectIDs(ctx, workspaceID)
+	private, err := q.ListPrivateProjectIDs(ctx, workspaceID)
 	reads := requestReadsFrom(ctx)
 	if err != nil || len(private) == 0 {
 		if err == nil && reads != nil {
@@ -70,18 +74,18 @@ func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgt
 	agentUUID, agentErr := util.ParseUUID(agentID)
 	taskUUID, taskErr := util.ParseUUID(taskID)
 	if agentErr != nil || taskErr != nil {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
-	task, err := h.Queries.GetAgentTask(ctx, taskUUID)
+	task, err := q.GetAgentTask(ctx, taskUUID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
-	agent, err := h.Queries.GetAgent(ctx, agentUUID)
+	agent, err := q.GetAgent(ctx, agentUUID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
@@ -89,7 +93,7 @@ func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgt
 	if reads != nil {
 		reads.runRoomByWorkspace.set(workspaceID, runRoomRead{task: task, private: private})
 	}
-	return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
+	return projectaccess.ForPrincipals(ctx, q, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
 }
 
 // requestHiddenProjects is hiddenProjects for handlers: it writes a 500 and

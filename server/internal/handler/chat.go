@@ -710,6 +710,12 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, session.ID); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind chat cancellation caller")
+		}
+		return
+	}
 
 	updated, err := qtx.SetChatSessionArchived(r.Context(), db.SetChatSessionArchivedParams{
 		ID:       session.ID,
@@ -751,7 +757,9 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 			// below rather than being discarded.
 			cancelled, err = qtx.CancelAgentTasksByChatSession(r.Context(), session.ID)
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to cancel queued tasks for the archived session")
+				if !writePATCancelError(w, err) {
+					writeError(w, http.StatusInternalServerError, "failed to cancel queued tasks for the archived session")
+				}
 				return
 			}
 			if err = service.SettleTerminalTaskStateDeferredAutopilot(r.Context(), qtx, cancelled...); err != nil {
@@ -849,10 +857,20 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
-	deleted, err := service.DeleteChatSessionRows(r.Context(), h.Queries.WithTx(tx), session)
+	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, session.ID); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind chat cancellation caller")
+		}
+		return
+	}
+	deleted, err := service.DeleteChatSessionRows(r.Context(), qtx, session)
 	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
 		// Already gone — treat as idempotent success.
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if writePATCancelError(w, err) {
 		return
 	}
 	var stepErr service.ChatDeleteStepError
@@ -2345,6 +2363,9 @@ func (h *Handler) ClearQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deletedURLs, err := h.TaskService.CancelQueuedChatTasks(r.Context(), session.ID, session.AgentID)
+	if writePATCancelError(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear queued tasks")
 		return
@@ -2494,6 +2515,15 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := h.taskCancellationActor(r.Context(), actorType, actorID)
 	actor.Source = source
+	if source.CredentialType == string(middleware.CredentialPAT) && task.ChatSessionID.Valid && !queuedOnly {
+		if namedSession := r.URL.Query().Get("chat_session_id"); namedSession != "" {
+			var ok bool
+			expectedSession, ok = parseUUIDOrBadRequest(w, namedSession, "chat_session_id")
+			if !ok {
+				return
+			}
+		}
+	}
 	cancelled, err := h.TaskService.CancelTaskWithResult(r.Context(), taskUUID, service.CancelTaskOptions{
 		ClientSupportsDraftRestore: requestHasClientCapability(r, protocol.AppCapabilityChatDraftRestoreV1),
 		QueuedOnly:                 queuedOnly,
@@ -2502,6 +2532,9 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 		CancelledBy:                actor,
 		UserInitiated:              true,
 	})
+	if writePATCancelError(w, err) {
+		return
+	}
 	if errors.Is(err, service.ErrTaskNoLongerQueued) {
 		writeError(w, http.StatusConflict, err.Error())
 		return

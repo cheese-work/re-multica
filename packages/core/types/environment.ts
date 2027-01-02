@@ -5,7 +5,7 @@ export type IssueEnvironmentSource = "config" | "detected";
 
 /** A `server` opens at its URL; an `app` is a desktop app with no URL, whose
  *  window only Desktop on the machine running it can bring forward. */
-export type IssueEnvironmentKind = "server" | "app";
+export type IssueEnvironmentKind = "server" | "app" | "android_screen" | "android_atd";
 
 /** `unreachable` is derived by the server when the daemon that reported a
  *  live environment has gone quiet. */

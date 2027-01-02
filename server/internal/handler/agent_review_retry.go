@@ -42,6 +42,9 @@ func (h *Handler) RunAgentReviewRetries(ctx context.Context) {
 				slog.Warn("review runtime sweep failed", "err", err)
 			}
 			h.RetryAgentReviews(ctx)
+			if err := h.observeMergeStalls(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("passed PR merge observation failed", "err", err)
+			}
 		}
 	}
 }
