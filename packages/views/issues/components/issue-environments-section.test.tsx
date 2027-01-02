@@ -737,20 +737,22 @@ it("opens a detected device screen and aborts capture on close", async () => {
   await waitFor(() => expect(signal?.aborted).toBe(true));
 });
 
-it("keeps the last screen during a 503 and requests another frame", async () => {
+it.each([503, 502, 504, 429, "network"])("keeps the last screen and retries after %s", async (failure) => {
   const { ApiError } = await import("@multica/core/api");
   mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
   const createURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pixel");
   const revokeURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const request = apiMock.getIssueEnvironmentScreen.mockReset()
     .mockResolvedValueOnce(new Blob())
-    .mockRejectedValueOnce(new ApiError("screen unavailable", 503, "Service Unavailable"))
+    .mockRejectedValueOnce(typeof failure === "number"
+      ? new ApiError("screen unavailable", failure, "Service Unavailable")
+      : new TypeError("Failed to fetch"))
     .mockImplementation(() => new Promise(() => {}));
   const view = renderSection();
   try {
     fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
     expect(await screen.findByRole("img", { name: "Pixel" })).toHaveAttribute("src", "blob:pixel");
-    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("The device screen is unavailable.")).toBeVisible();
     expect(screen.getByRole("img", { name: "Pixel" })).toHaveAttribute("src", "blob:pixel");
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3), { timeout: 2_000 });
   } finally {

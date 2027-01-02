@@ -33,7 +33,8 @@ export function EnvironmentScreenDialog({ issueId, environmentId, title, onClose
       } catch (error) {
         if (controller.signal.aborted) return;
         setFailed(true);
-        if (error instanceof ApiError && error.status === 503) {
+        if (error instanceof TypeError ||
+          (error instanceof ApiError && (error.status === 429 || error.status >= 500))) {
           timer = setTimeout(read, 1_000 * 2 ** Math.min(failures++, 3));
           return;
         }
@@ -56,7 +57,8 @@ export function EnvironmentScreenDialog({ issueId, environmentId, title, onClose
         <DialogDescription className="sr-only">{t(($) => $.environments.view_screen)}</DialogDescription>
         {frame ? (
           <img src={frame} alt={title} className="mx-auto max-h-[75dvh] max-w-full object-contain" />
-        ) : (
+        ) : null}
+        {(failed || !frame) && (
           <p role="status">{failed ? t(($) => $.environments.screen_unavailable) : t(($) => $.environments.screen_waiting)}</p>
         )}
       </DialogContent>

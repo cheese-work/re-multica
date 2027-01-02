@@ -33,9 +33,15 @@ func (d *Daemon) handleEnvironmentScreen(ctx context.Context, runtimeID, hint st
 		return
 	}
 	millis, err := strconv.ParseInt(fields[5], 10, 64)
+	now := time.Now()
 	deadline := time.UnixMilli(millis)
-	if err != nil || time.Until(deadline) > protocol.ScreenRequestTimeout || !time.Now().Before(deadline) {
+	if err != nil || !now.Before(deadline) {
 		return
+	}
+	// A server clock ahead of this daemon must not extend the capture budget.
+	localLimit := now.Add(protocol.ScreenRequestTimeout)
+	if deadline.After(localLimit) {
+		deadline = localLimit
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()

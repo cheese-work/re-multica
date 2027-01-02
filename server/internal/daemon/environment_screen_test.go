@@ -2,10 +2,16 @@ package daemon
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestCloseScreenRequestsBothCapture(t *testing.T) {
@@ -44,5 +50,27 @@ func TestCloseScreenRequestsBothCapture(t *testing.T) {
 	}
 	if elapsed := (<-starts).Sub(first); elapsed < 450*time.Millisecond {
 		t.Fatalf("captured again after %s", elapsed)
+	}
+}
+
+func TestEnvironmentScreenReportsResultWithClockSkew(t *testing.T) {
+	requestID := uuid.NewString()
+	posted := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posted <- r.Method + " " + r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	d := &Daemon{client: NewClient(server.URL), environments: &environmentService{detector: localenv.NewDetector(nil)}}
+	deadline := time.Now().Add(protocol.ScreenRequestTimeout + 2*time.Second)
+	hint := "screen/" + requestID + "/issue/task/device/" + strconv.FormatInt(deadline.UnixMilli(), 10)
+	d.handleEnvironmentScreen(t.Context(), "runtime", hint)
+	select {
+	case got := <-posted:
+		if want := "POST /api/daemon/runtimes/runtime/environment-screen/" + requestID; got != want {
+			t.Fatalf("request = %q, want %q", got, want)
+		}
+	default:
+		t.Fatal("no result reported for the screen request")
 	}
 }
