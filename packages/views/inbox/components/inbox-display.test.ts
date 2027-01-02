@@ -159,6 +159,7 @@ describe("inbox display helpers", () => {
 
   // Titled in the reader's locale, not by the stored English fallback.
   it("titles limit notices, new instructions, and runs without an issue that wait, from their type", () => {
+    expect(isTitledByType(item({ type: "autopilot_report", issue_id: "issue-1" }))).toBe(true);
     expect(isTitledByType(item({ type: "autopilot_quota_exceeded" }))).toBe(true);
     expect(isTitledByType(item({ type: "app_tool_calls_quota_exceeded" }))).toBe(true);
     expect(isTitledByType(item({ type: "storage_quota_exceeded" }))).toBe(true);
