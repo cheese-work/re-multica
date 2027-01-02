@@ -107,6 +107,7 @@
     "account_security": "アカウントのセキュリティ",
     "stuck_work_digest": "作業の停滞状況",
     "runtime_queue_notice": "エージェントのキュー",
+    "autopilot_report": "オートパイロットのレポート",
     "scheduled_autopilot_failed": "スケジュール済みの自動操縦が2回失敗しました",
     "read_volume_alert": "異常な読み取り量",
     "issue_assigned": "割り当て済み",

@@ -47,6 +47,7 @@ export type InboxItemType =
   | "stuck_work_digest"
   | "runtime_queue_notice"
   | "scheduled_autopilot_failed"
+  | "autopilot_report"
   | "read_volume_alert"
   // An upload was refused at the storage limit; sent to owners and admins.
   | "storage_quota_exceeded"

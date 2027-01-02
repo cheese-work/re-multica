@@ -1413,6 +1413,9 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 	})
 
 	// task:completed — deliver the reports of finished requests (MUL-10815).
+	bus.Subscribe(protocol.EventAutopilotRunDone, func(e events.Event) {
+		settleCompletedAutopilotReport(ctx, pool, queries, bus, e)
+	})
 	bus.Subscribe(protocol.EventTaskCompleted, func(e events.Event) {
 		settleCompletedTask(ctx, pool, queries, bus, e)
 	})

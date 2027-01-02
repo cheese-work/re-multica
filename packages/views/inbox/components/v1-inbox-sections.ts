@@ -135,6 +135,7 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   agent_blocked: "ask",
 
   new_comment: "news",
+  autopilot_report: "news",
   doc_comment: "news",
   issue_subscribed: "news",
   issue_created: "news",

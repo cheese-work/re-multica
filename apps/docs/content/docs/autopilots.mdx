@@ -24,6 +24,7 @@ Open **Auto** in the app rail, pick a template or start from scratch, then confi
 - **Project**: optional; puts auto-created issues into a specific project;
 - **Execution mode**: create an issue, or run only;
 - **Subscribers**: members to notify after an issue is auto-created;
+  In Run only mode, a completed scheduled run that posts an issue comment sends subscribers an inbox item linking to the comment. Set subscribers for this mode with `autopilot update <id> --subscriber <member>`.
 - **Triggers**: a schedule or a webhook.
 
 An autopilot is enabled by default after saving. **Run now** executes the full flow once at any time, without waiting for the schedule.

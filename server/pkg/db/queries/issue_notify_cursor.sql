@@ -264,7 +264,7 @@ SELECT recipient_id,
 FROM inbox_item
 WHERE issue_id = @issue_id
   AND recipient_type = 'member'
-  AND type IN ('new_comment', 'mentioned')
+  AND type IN ('new_comment', 'mentioned', 'autopilot_report', 'agent_question')
   AND details->>'comment_id' = sqlc.arg('comment_id')::uuid::text;
 
 -- name: MarkHandoffAsResult :exec
@@ -444,3 +444,21 @@ WHERE issue_id = @issue_id::uuid
   AND deleted_at IS NULL
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
+
+-- name: GetScheduledAutopilotReportRun :one
+SELECT r.autopilot_id, r.status
+FROM comment c
+JOIN agent_task_queue t ON t.id = c.source_task_id
+JOIN autopilot_run r ON r.id = t.autopilot_run_id
+JOIN autopilot a ON a.id = r.autopilot_id AND a.workspace_id = c.workspace_id
+WHERE c.id = $1 AND r.source = 'schedule' AND a.execution_mode = 'run_only';
+
+-- name: ListPendingIssuesForScheduledAutopilotRun :many
+SELECT DISTINCT c.issue_id
+FROM autopilot_run r
+JOIN autopilot a ON a.id = r.autopilot_id
+JOIN agent_task_queue t ON t.autopilot_run_id = r.id
+JOIN comment c ON c.source_task_id = t.id AND c.workspace_id = a.workspace_id
+JOIN issue_pending_report p ON p.issue_id = c.issue_id AND p.comment_id = c.id
+WHERE r.id = sqlc.arg(run_id) AND a.workspace_id = sqlc.arg(workspace_id)
+  AND r.source = 'schedule' AND r.status = 'completed' AND a.execution_mode = 'run_only';
