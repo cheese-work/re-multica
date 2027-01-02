@@ -1,4 +1,35 @@
 {
+  "ga4": {
+    "add_viewer": "Donner à Multica l’accès à GA4",
+    "ask_owner": "Demandez l’accès à un propriétaire de l’espace de travail.",
+    "check": "Vérifier l’accès",
+    "checking": "Vérification de l’accès…",
+    "copied": "Adresse copiée",
+    "copy_email": "Copier l’adresse",
+    "copy_failed": "Impossible de copier l’adresse",
+    "empty": "Aucune propriété lisible trouvée. Vérifiez le rôle de lecteur et réessayez.",
+    "failed": "Impossible de vérifier l’accès. Réessayez.",
+    "grant": "Accorder l’accès",
+    "grant_hint": "Accorder l’accès permet à ce membre de connecter des applications d’équipe.",
+    "granted": "Accès aux applications d’équipe accordé",
+    "instructions": "Dans GA4, ouvrez la gestion des accès à la propriété et ajoutez cette adresse comme lecteur.",
+    "load_access_failed": "Impossible de charger l’accès aux applications d’équipe",
+    "not_placed": "Pas encore placée",
+    "numbers_manager": "Un gestionnaire de la salle Numbers autorisé à gérer les connecteurs peut y placer ces propriétés.",
+    "off": "Désactivé",
+    "offline": "Vous êtes hors ligne. Reconnectez-vous et réessayez.",
+    "on": "Activé",
+    "open_ga4": "Ouvrir Google Analytics",
+    "partial": "Certaines propriétés ont été vérifiées. La vérification est incomplète. Réessayez.",
+    "remove": "Retirer l’accès",
+    "remove_hint": "Retirer à ce membre l’autorisation de connecter des applications d’équipe ?",
+    "removed": "Accès aux applications d’équipe retiré",
+    "save_failed": "Impossible d’enregistrer l’accès aux applications d’équipe",
+    "team_access": "Connecter des applications d’équipe",
+    "unavailable": "Google Analytics est indisponible sur ce serveur.",
+    "verified": "Accès en lecture vérifié",
+    "viewer_denied": "Google Analytics a refusé l’accès. Vérifiez le rôle de lecteur et réessayez."
+  },
   "model_connections": {
     "key_saved": "Une clé est enregistrée.",
     "key_replacement": "Le remplacement de la clé coupe l’accès pour {{count}} exécutions actives. Testez la nouvelle clé pour rétablir l’accès aux prochaines exécutions.",
@@ -3071,6 +3102,51 @@
       "1h": "Dans 1 heure",
       "4h": "Dans 4 heures",
       "tomorrow": "Demain matin"
+    }
+  },
+  "email": {
+    "title": "E-mails",
+    "description": "Configurez les e-mails envoyés par ce serveur.",
+    "fallback": "Échec de l’expéditeur {{saved}}. Les e-mails partent de {{active}}.",
+    "reload": "Recharger les paramètres",
+    "reset_field": "Réinitialiser {{field}}",
+    "reset": "Réinitialiser",
+    "override": "Valeur enregistrée · {{value}}",
+    "server": "Valeur du serveur · {{value}}",
+    "preview": "Aperçu de l’e-mail",
+    "phone": "Largeur mobile",
+    "dark": "Aperçu sombre",
+    "preview_error": "Vérifiez les champs pour afficher l’aperçu.",
+    "from": "De {{name}} <{{address}}>",
+    "test": "M’envoyer un test",
+    "save": "Enregistrer avec une clé d’accès",
+    "passkey": "Ajoutez une clé d’accès dans votre profil pour enregistrer.",
+    "saved": "Paramètres enregistrés.",
+    "sent": "Le serveur de messagerie a accepté le test.",
+    "failed": "Impossible de mettre à jour les paramètres.",
+    "history": "Historique des modifications",
+    "empty_history": "Aucune modification.",
+    "fields": {
+      "name": "Nom de l’expéditeur",
+      "address": "Adresse de l’expéditeur",
+      "support": "Contact d’assistance",
+      "logo": "URL du logo",
+      "footer": "Pied de page"
+    },
+    "fields_default": {
+      "name": "Non défini",
+      "address": "Non défini",
+      "support": "Propriétaire de l’espace",
+      "logo": "Mot-symbole Multica",
+      "footer": "Vide"
+    },
+    "kinds": {
+      "verification": "Code de connexion",
+      "invitation": "Invitation à l’espace",
+      "deletion": "Code de suppression de compte",
+      "deleted": "Compte supprimé",
+      "setup": "Code de validation en deux étapes",
+      "notice": "Avis de sécurité"
     }
   }
 }

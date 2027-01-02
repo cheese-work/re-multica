@@ -62,6 +62,8 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 		res, err = s.handleCreateIssue(ctx, cc, ws, args)
 	case toolUpdateIssue:
 		res, err = s.handleUpdateIssue(ctx, cc, ws, args)
+	case toolProposeAgentContext:
+		res, err = s.handleProposeAgentContext(ctx, cc, ws, args)
 	case toolAddComment:
 		res, err = s.handleAddComment(ctx, cc, ws, args)
 	case toolCreateDoc:
@@ -1262,4 +1264,24 @@ func clampInt(v, minVal, maxVal int) int {
 		return maxVal
 	}
 	return v
+}
+
+func (s *Service) handleProposeAgentContext(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	issue := strings.TrimSpace(stringArg(args, "issue"))
+	if issue == "" {
+		return nil, fmt.Errorf("issue is required")
+	}
+	payload := make(map[string]any)
+	for field, value := range args {
+		if field != "issue" && field != "workspace" {
+			payload[field] = value
+		}
+	}
+	path := "/api/workspaces/" + url.PathEscape(ws.ID) + "/issues/" + url.PathEscape(issue) + "/context-proposals"
+	var result map[string]string
+	if err := s.invokeJSON(ctx, cc, http.MethodPost, path, ws.ID, payload, nil, &result); err != nil {
+		return nil, err
+	}
+	result["url"] = strings.TrimRight(s.appURL, "/") + result["url"]
+	return result, nil
 }

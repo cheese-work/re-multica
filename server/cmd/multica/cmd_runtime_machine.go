@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -51,6 +52,9 @@ var runtimeDrainCmd = &cobra.Command{
 
 func init() {
 	runtimePauseCmd.Flags().String("reason", "", "Note shown while the machine is paused")
+	for _, cmd := range []*cobra.Command{runtimePauseCmd, runtimeResumeCmd} {
+		cmd.Flags().String("request", "", "File a passkey approval card with this justification")
+	}
 	for _, cmd := range []*cobra.Command{runtimePauseCmd, runtimeResumeCmd, runtimeDrainCmd} {
 		cmd.Flags().String("output", "table", "Output format: table or json")
 		runtimeCmd.AddCommand(cmd)
@@ -58,6 +62,9 @@ func init() {
 }
 
 func runRuntimeSetPaused(cmd *cobra.Command, runtimeID string, paused bool) error {
+	if cmd.Flags().Changed("request") {
+		return runMachinePauseProposal(cmd, runtimeID, paused)
+	}
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
@@ -71,6 +78,13 @@ func runRuntimeSetPaused(cmd *cobra.Command, runtimeID string, paused bool) erro
 	}
 	var rt map[string]any
 	if err := client.PatchJSON(ctx, "/api/runtimes/"+runtimeID, body, &rt); err != nil {
+		if cli.ServerErrorCode(err) == "unsupported_confirmation_operation" {
+			command := "multica runtime " + cmd.Name() + " " + runtimeID
+			if paused {
+				command += " --reason '<exact pause reason>'"
+			}
+			return cli.WithUserMessage("File a machine approval card with: "+command+" --request '<why>'", err)
+		}
 		return refusalMessage(fmt.Errorf("%s machine: %w", cmd.Name(), err))
 	}
 	// An older server ignores the unknown field and answers 200.
@@ -91,6 +105,25 @@ func runRuntimeSetPaused(cmd *cobra.Command, runtimeID string, paused bool) erro
 		fmt.Fprintln(os.Stderr, what+" takes runs again.")
 	}
 	return nil
+}
+
+func runMachinePauseProposal(cmd *cobra.Command, runtimeID string, paused bool) error {
+	client, workspaceID, err := repoCommandClient(cmd)
+	if err != nil {
+		return err
+	}
+	reason, _ := cmd.Flags().GetString("request")
+	body := map[string]any{"runtime_id": runtimeID, "paused": paused, "reason": reason}
+	if paused {
+		body["pause_reason"], _ = cmd.Flags().GetString("reason")
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	var proposal json.RawMessage
+	if err := client.PostJSON(ctx, "/api/workspaces/"+workspaceID+"/machine-pause-proposals", body, &proposal); err != nil {
+		return refusalMessage(fmt.Errorf("file machine approval card: %w", err))
+	}
+	return cli.PrintJSON(cmd.OutOrStdout(), proposal)
 }
 
 // machineShutdownState mirrors GET /api/runtimes/{id}/shutdown-state. Pointers,

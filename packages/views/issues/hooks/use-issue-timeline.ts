@@ -88,6 +88,10 @@ function applyCommentSnapshot(
             ...commentToTimelineEntry(
               mode === "reopen" ? { ...entry, ...comment } : comment,
             ),
+            // Resolve and other partial snapshots can omit this field. Keep
+            // it only while the rendered comment still has the same source.
+            code_block_verifications: comment.code_block_verifications ??
+              (comment.content === entry.content && !comment.deleted_at ? entry.code_block_verifications : undefined),
             actor_name: entry.actor_name,
             actor_avatar_url: entry.actor_avatar_url,
           }

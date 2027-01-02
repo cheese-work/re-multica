@@ -113,6 +113,13 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to archive project")
+		}
+		return
+	}
+
 	archived, err := qtx.ArchiveProject(r.Context(), db.ArchiveProjectParams{
 		ID:             project.ID,
 		WorkspaceID:    project.WorkspaceID,
@@ -160,7 +167,9 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 		}
 		cancelled, err := qtx.CancelPendingProjectCheckinTasksForSession(r.Context(), sess.ID)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to cancel pending project check-ins")
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to cancel pending project check-ins")
+			}
 			return
 		}
 		for _, t := range cancelled {

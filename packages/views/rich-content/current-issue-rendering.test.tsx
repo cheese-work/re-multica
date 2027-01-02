@@ -25,6 +25,7 @@ vi.mock("../issues/hooks", () => ({
 
 vi.mock("../issues/components/issue-chip", () => ({
   useChipIssue: () => undefined,
+  ISSUE_CHIP_CLASS: "issue-mention",
   IssueChip: ({
     issueId,
     children,
@@ -71,6 +72,7 @@ vi.mock("mermaid", () => ({
 }));
 
 import { RichContent } from "./rich-content";
+import { createIssueReferenceResolver } from "./issue-reference-links";
 
 const APP_ORIGIN = "https://app.example";
 const CURRENT_ID = "11111111-1111-4111-8111-111111111111";
@@ -192,4 +194,82 @@ describe("RichContent current-issue rendering", () => {
       expect(chip).toHaveAttribute("data-current", "false");
     }
   });
+});
+
+it("links unique issue references in prose and inline code, skipping fenced code and links", () => {
+  const content = [
+    "See 11111111, `499f152f`, 22222222, deadbeef, abcdef99, and f2222222.",
+    "",
+    "[11111111](/existing) https://example.com/11111111",
+    "",
+    "```text",
+    "11111111",
+    "```",
+  ].join("\n");
+  const resolveReference = createIssueReferenceResolver([
+    { id: "11111111-1111-4111-8111-111111111111", kind: "comment", label: "Ada · Earlier comment", href: "/acme/issues/MUL-7#comment-11111111-1111-4111-8111-111111111111" },
+    { id: "f1111111-0000", sha256: "499f152fabc", kind: "file", label: "release-plan.md", href: "/api/attachments/f1111111-0000/download" },
+    { id: "f2222222-0000", sha256: "499f152fabc", kind: "file", label: "old-plan.md", href: "/api/attachments/f2222222-0000/download" },
+    { id: "22222222-0000", kind: "comment", href: "/acme/issues/MUL-7#comment-22222222-0000" },
+    { id: "22222222-1111", kind: "comment", href: "/acme/issues/MUL-7#comment-22222222-1111" },
+    { id: "abcdef99-0000", kind: "run", href: "/acme/issues/MUL-7#comment-abcdef99-0000" },
+  ]);
+  const { container } = renderWithI18n(
+    <NavigationProvider value={adapter()}>
+      <RichContent content={content} resolveReference={resolveReference} />
+    </NavigationProvider>,
+  );
+  expect(Array.from(container.querySelectorAll("a[data-issue-reference]"), (link) => link.textContent))
+    .toEqual(["Ada · Earlier comment", "release-plan.md", "abcdef99", "old-plan.md"]);
+  expect(screen.getByRole("link", { name: "release-plan.md" })).toHaveAttribute("href", "/api/attachments/f1111111-0000/download");
+  expect(screen.getByRole("link", { name: "old-plan.md" })).toHaveAttribute("href", "/api/attachments/f2222222-0000/download");
+  expect(container.querySelector("pre")).toHaveTextContent("11111111");
+  expect(container.querySelector('a[href="/existing"]')).toHaveTextContent("11111111");
+  expect(container.querySelector('a[href="https://example.com/11111111"]')).toBeInTheDocument();
+});
+
+it("keeps legacy uploads addressable by ID and rejects digest collisions with comments", () => {
+  const legacy = { id: "abcdef12-0000", kind: "file", href: "/legacy" } as const;
+  const resolve = createIssueReferenceResolver([legacy]);
+  expect(resolve("499f152f")).toBeUndefined();
+  expect(resolve("abcdef12")?.href).toBe("/legacy");
+
+  const uploaded = { ...legacy, sha256: "499f152f".padEnd(64, "0") };
+  const resolveWithComment = createIssueReferenceResolver([
+    uploaded,
+    { id: "499f152f-1111", kind: "comment", href: "#comment" },
+  ]);
+  expect(resolveWithComment("499f152f")).toBeUndefined();
+  expect(resolveWithComment("499f152f0")?.href).toBe("/legacy");
+});
+
+it("preserves a highlighted code selection when issue references refresh", () => {
+  const content = "See abcdef99.\n\n```javascript\nconst value = 42;\n```";
+  const navigation = adapter();
+  const renderContent = (label: string) => (
+    <NavigationProvider value={navigation}>
+      <RichContent
+        content={content}
+        resolveReference={createIssueReferenceResolver([
+          { id: "abcdef99-0000", kind: "run", label, href: "#comment-abcdef99-0000" },
+        ])}
+      />
+    </NavigationProvider>
+  );
+  const { container, rerender } = renderWithI18n(renderContent("Old run label"));
+  expect(screen.getByRole("link", { name: "Old run label" })).toBeInTheDocument();
+  const keyword = container.querySelector("pre code .hljs-keyword")!;
+  const selection = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(keyword);
+  selection.addRange(range);
+  try {
+    expect(selection.toString()).toBe("const");
+    rerender(renderContent("Updated run label"));
+    expect(screen.getByRole("link", { name: "Updated run label" })).toBeInTheDocument();
+    expect(container.querySelector("pre code .hljs-keyword")).toBe(keyword);
+    expect(selection.toString()).toBe("const");
+  } finally {
+    selection.removeAllRanges();
+  }
 });

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -75,13 +76,15 @@ func TestDifficultyRoutingBatchObserverSurvivesCancellation(t *testing.T) {
 
 func TestDifficultyRoutingLateWrite(t *testing.T) {
 	for _, tc := range []struct {
-		name, status, generation string
-		want                     bool
+		name, status, generation  string
+		want, credits, routeFirst bool
 	}{
-		{"running with early usage", "running", "dispatched_at", true},
-		{"completed with early usage", "completed", "dispatched_at", true},
-		{"requeued", "queued", "dispatched_at", false},
-		{"newer claim", "dispatched", "dispatched_at + interval '1 second'", false},
+		{"running with early usage", "running", "dispatched_at", true, false, false},
+		{"completed with early usage", "completed", "dispatched_at", true, false, false},
+		{"credits before routing", "running", "dispatched_at", true, true, false},
+		{"credits after routing", "running", "dispatched_at", true, true, true},
+		{"requeued", "queued", "dispatched_at", false, false, false},
+		{"newer claim", "dispatched", "dispatched_at + interval '1 second'", false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -107,20 +110,45 @@ func TestDifficultyRoutingLateWrite(t *testing.T) {
 			}
 			dbfx.Exec(t, `UPDATE agent_task_queue SET status=$2, dispatched_at=`+tc.generation+` WHERE id=$1`, id, tc.status)
 			const actual = "claude-sonnet-5-6"
+			resp := &AgentTaskResponse{Agent: &TaskAgentData{Model: actual}}
+			observe := func() {
+				t.Helper()
+				if err := testHandler.recordDifficultyRouting(ctx, &task, issue, agent, runtime, resp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.routeFirst {
+				observe()
+			}
+			// Reported zero credits are still credit-billing evidence.
+			credits := pgtype.Int8{Valid: tc.credits}
 			if _, err := testHandler.Queries.UpsertTaskUsage(ctx, db.UpsertTaskUsageParams{
-				TaskID: task.ID, Provider: "claude", Model: actual, OutputTokens: 1000,
+				TaskID: task.ID, Provider: "claude", Model: actual, OutputTokens: 1000, CreditsMicros: credits,
 			}); err != nil {
 				t.Fatal(err)
 			}
-			resp := &AgentTaskResponse{Agent: &TaskAgentData{Model: actual}}
-			if err := testHandler.recordDifficultyRouting(ctx, &task, issue, agent, runtime, resp); err != nil {
-				t.Fatal(err)
+			if tc.routeFirst {
+				if err := testHandler.recordDifficultyCost(ctx, task, []TaskUsagePayload{{
+					Provider: "claude", Model: actual, OutputTokens: 1000, CreditsMicros: &credits.Int64,
+				}}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				observe()
 			}
-			var proposal *string
+			var proposal, reason *string
 			var delta *float64
 			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'proposed_model',
-				(context->'difficulty_routing'->>'usd_difference')::float8 FROM agent_task_queue WHERE id=$1`, id).Scan(&proposal, &delta)
+				(context->'difficulty_routing'->>'usd_difference')::float8, context->'difficulty_routing'->>'usd_reason'
+				FROM agent_task_queue WHERE id=$1`, id).Scan(&proposal, &delta, &reason)
 			if tc.want {
+				if tc.credits {
+					if proposal == nil || *proposal != "claude-opus-5-6" || delta != nil || reason == nil || *reason != "token_evidence_missing" {
+						t.Fatalf("credit-billed routing must have no USD delta and reason token_evidence_missing, got proposal=%v delta=%v reason=%v",
+							proposal, delta, reason)
+					}
+					return
+				}
 				if proposal == nil || *proposal != "claude-opus-5-6" || delta == nil || math.Abs(*delta-0.01) > 1e-9 {
 					t.Fatalf("expected an Opus proposal and USD delta of 0.01, got %v / %v", proposal, delta)
 				}
@@ -133,18 +161,22 @@ func TestDifficultyRoutingLateWrite(t *testing.T) {
 
 func waitForDifficultyRecord(t *testing.T, id string) {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		var logged bool
-		dbfx.QueryRow(t, `SELECT coalesce(context->'difficulty_routing'->>'run' = id::text,false)
-			FROM agent_task_queue WHERE id=$1`, id).Scan(&logged)
+		if err := testPool.QueryRow(ctx, `SELECT coalesce(context->'difficulty_routing'->>'run' = id::text,false)
+			FROM agent_task_queue WHERE id=$1`, id).Scan(&logged); err != nil {
+			t.Fatalf("waiting for routing record for %s: %v", id, err)
+		}
 		if logged {
 			return
 		}
 		select {
-		case <-t.Context().Done():
-			t.Fatalf("missing routing record for %s", id)
+		case <-ctx.Done():
+			t.Fatalf("missing routing record for %s: %v", id, ctx.Err())
 		case <-ticker.C:
 		}
 	}

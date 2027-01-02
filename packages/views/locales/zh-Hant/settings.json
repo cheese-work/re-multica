@@ -1,4 +1,35 @@
 {
+  "ga4": {
+    "add_viewer": "在 GA4 中授予 Multica 存取權限",
+    "ask_owner": "請向工作區擁有者申請權限。",
+    "check": "檢查存取權限",
+    "checking": "正在檢查存取權限…",
+    "copied": "已複製電子郵件",
+    "copy_email": "複製電子郵件",
+    "copy_failed": "無法複製電子郵件",
+    "empty": "找不到可讀取的資源。請檢查檢視者權限後重試。",
+    "failed": "無法檢查存取權限。請重試。",
+    "grant": "授予權限",
+    "grant_hint": "授予權限後，此成員可以連接團隊應用程式。",
+    "granted": "已授予團隊應用程式權限",
+    "instructions": "在 GA4 中開啟資源存取權管理，將此電子郵件新增為檢視者。",
+    "load_access_failed": "無法載入團隊應用程式權限",
+    "not_placed": "尚未放置",
+    "numbers_manager": "擁有連接器權限的 Numbers 房間管理員可放置這些資源。",
+    "off": "關閉",
+    "offline": "你已離線。請重新連線後重試。",
+    "on": "開啟",
+    "open_ga4": "開啟 Google Analytics",
+    "partial": "已驗證部分資源。檢查尚未完成，請重試。",
+    "remove": "撤銷權限",
+    "remove_hint": "要撤銷此成員連接團隊應用程式的權限嗎？",
+    "removed": "已撤銷團隊應用程式權限",
+    "save_failed": "無法儲存團隊應用程式權限",
+    "team_access": "連接團隊應用程式",
+    "unavailable": "此伺服器未提供 Google Analytics。",
+    "verified": "已驗證檢視者權限",
+    "viewer_denied": "Google Analytics 拒絕了存取。請檢查檢視者權限後重試。"
+  },
   "model_connections": {
     "key_saved": "已儲存金鑰。",
     "key_replacement": "更換金鑰會使 {{count}} 個進行中的執行失去存取權限。請測試新金鑰以恢復後續執行的存取。",
@@ -3041,6 +3072,51 @@
       "1h": "1 小時後",
       "4h": "4 小時後",
       "tomorrow": "明天早上"
+    }
+  },
+  "email": {
+    "title": "郵件",
+    "description": "設定此伺服器寄送的郵件。",
+    "fallback": "已儲存的寄件者 {{saved}} 寄送失敗，目前使用 {{active}}。",
+    "reload": "重新載入已儲存的設定",
+    "reset_field": "重設{{field}}",
+    "reset": "重設",
+    "override": "已儲存的值 · {{value}}",
+    "server": "伺服器預設值 · {{value}}",
+    "preview": "預覽郵件",
+    "phone": "手機寬度",
+    "dark": "深色預覽",
+    "preview_error": "請檢查欄位以預覽郵件。",
+    "from": "寄件者 {{name}} <{{address}}>",
+    "test": "傳送測試郵件給我",
+    "save": "使用通行密鑰儲存",
+    "passkey": "請在個人資料中新增通行密鑰以儲存變更。",
+    "saved": "已儲存設定。",
+    "sent": "郵件伺服器已接受測試郵件。",
+    "failed": "無法更新郵件設定。",
+    "history": "變更記錄",
+    "empty_history": "目前沒有變更。",
+    "fields": {
+      "name": "寄件者名稱",
+      "address": "寄件者地址",
+      "support": "支援聯絡方式",
+      "logo": "標誌網址",
+      "footer": "頁尾文字"
+    },
+    "fields_default": {
+      "name": "未設定",
+      "address": "未設定",
+      "support": "工作區擁有者",
+      "logo": "Multica 字標",
+      "footer": "空白"
+    },
+    "kinds": {
+      "verification": "登入驗證碼",
+      "invitation": "工作區邀請",
+      "deletion": "帳號刪除驗證碼",
+      "deleted": "帳號已刪除",
+      "setup": "兩步驟驗證設定驗證碼",
+      "notice": "兩步驟驗證安全通知"
     }
   }
 }
