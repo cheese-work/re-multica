@@ -58,11 +58,16 @@ export function AgentHealthNotices({
 
   const checkedOn = useBackedRuntimeName(agent, runtime, !!warning);
 
-  if (!streak && !warning) return null;
+  if (!streak && !warning && !agent.queue_stalled) return null;
   const icon = <AlertCircle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />;
 
   return (
     <div className="space-y-2">
+      {agent.queue_stalled && (
+        <Notice tone="warning" icon={icon}>
+          {runtime?.paused_at ? t(($) => $.health.queue_paused) : t(($) => $.health.queue_stalled)}
+        </Notice>
+      )}
       {warning && (
         <Notice
           tone={warning.kind === "unverified" ? "neutral" : "warning"}

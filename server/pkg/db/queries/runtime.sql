@@ -600,19 +600,37 @@ WHERE runtime_id = $1 AND completed_at IS NOT NULL;
 -- execution infrastructure with no UI to rebind them (see
 -- LockSystemAgentsByRuntime), so leaving them unbound would strand rows no
 -- one can repair.
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT a.id, a.runtime_id, a.workspace_id, a.custom_args, a.custom_args_sealed FROM agent a
+    WHERE a.runtime_id = @runtime_id AND a.kind = 'user'
+    FOR UPDATE
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    RETURNING agent_id
+)
 UPDATE agent
-SET runtime_id = NULL, updated_at = now()
-WHERE runtime_id = $1 AND kind = 'user'
+SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
+WHERE id IN (SELECT agent_id FROM saved)
 RETURNING *;
 
 -- name: UnbindNonOwnerAgentsFromRuntime :many
 -- Companion to CancelNonOwnerTasksByRuntime: preserve agents belonging to
 -- the runtime owner or to recipients who retain access.
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT a.id, a.runtime_id, a.workspace_id, a.custom_args, a.custom_args_sealed FROM agent a
+    WHERE a.runtime_id = @runtime_id
+      AND a.owner_id IS DISTINCT FROM @runtime_owner_id
+      AND NOT COALESCE(a.owner_id = ANY(@shared_with::uuid[]), false)
+    FOR UPDATE
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    RETURNING agent_id
+)
 UPDATE agent
-SET runtime_id = NULL, updated_at = now()
-WHERE runtime_id = @runtime_id
-  AND owner_id IS DISTINCT FROM @runtime_owner_id
-  AND NOT COALESCE(owner_id = ANY(@shared_with::uuid[]), false)
+SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
+WHERE id IN (SELECT agent_id FROM saved)
 RETURNING *;
 
 -- name: DeleteAgentRuntime :exec

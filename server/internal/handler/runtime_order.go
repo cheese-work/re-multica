@@ -278,6 +278,16 @@ func (h *Handler) PutAgentRuntimeOrder(w http.ResponseWriter, r *http.Request) {
 		keepSettings := e.KeepSettings && listed
 		if keepSettings {
 			e = known
+		} else if !listed {
+			// A runtime added to the order may already have arguments from a manual move.
+			known.CustomArgs, err = h.runtimeArgs(r.Context(), h.Queries, a, runtimeID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to read existing custom_args")
+				return
+			}
+			if e.CustomArgs == nil || (e.KeepSettings && len(e.CustomArgs) == 0) {
+				e.CustomArgs = known.CustomArgs
+			}
 		}
 		e.Model = strings.TrimSpace(e.Model)
 		args := agentsecret.RestoreMaskedArgs(e.CustomArgs, known.CustomArgs)
