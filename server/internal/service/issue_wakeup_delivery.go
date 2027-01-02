@@ -598,9 +598,9 @@ func (s *TaskService) notifyIssueRunsEnded(tasks ...db.AgentTaskQueue) {
 		}
 		// Failure paths have already committed retry and delegation decisions.
 		// Check for recovery before reporting the child as idle to its parent.
-		if task.Status == "failed" {
+		if task.Status == "failed" || task.Status == "cancelled" {
 			if err := wakeups.RecoverFinishedIssue(ctx, task); err != nil {
-				slog.Warn("failed-issue recovery could not enqueue a run", "task_id", util.UUIDToString(task.ID), "error", err)
+				slog.Warn("interrupted-issue recovery could not schedule a follow-up", "task_id", util.UUIDToString(task.ID), "error", err)
 			}
 		}
 	}
