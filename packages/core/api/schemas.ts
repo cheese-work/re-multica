@@ -394,6 +394,7 @@ export const GitHubInstallationSchema = z.object({
   connected_by: z.string().optional(),
   missing_permissions: z.array(z.string()).optional().catch(undefined),
   permissions_url: z.string().optional().catch(undefined),
+  main_ci_repair_blocker: z.enum(["repair_project_missing", "connected_user_ineligible"]).optional().catch(undefined),
 }).loose();
 
 export const ListGitHubInstallationsResponseSchema = z.object({
@@ -6279,6 +6280,7 @@ export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("property"), property_id: z.string(), value: z.unknown() }),
   z.object({ type: z.literal("children_done"), stage: z.number().int().nullish(), timing: SubIssueWakeTimingSchema }),
   z.object({ type: z.literal("pull_request"), event: z.enum(["checks_finished", "merged", "conflicts"]) }),
+  z.object({ type: z.literal("provider_route") }),
   z.object({ type: z.literal("other_issue"), issue_id: z.string(), state: z.enum(["done", "ended", "in_review", "blocked"]), identifier: z.string().optional() }),
 ]);
 

@@ -35,6 +35,7 @@ var ErrHeadChanged = errors.New("ghsnapshot: pull request head changed during fe
 // API returned — no incremental inference from webhook events.
 type PRSnapshot struct {
 	BaseRef          string
+	BaseSHA          string
 	Body             string
 	Labels           []struct{ Name string }
 	HeadSHA          string
@@ -98,7 +99,7 @@ type restPullRequest struct {
 		Label string         `json:"label"`
 		Repo  restRepository `json:"repo"`
 	} `json:"head"`
-	Base           struct{ Ref string }
+	Base           struct{ Ref, SHA string }
 	Body           string
 	Labels         []struct{ Name string }
 	Mergeable      *bool  `json:"mergeable"`
@@ -259,7 +260,7 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 	if latest.Head.SHA != snap.HeadSHA {
 		return nil, ErrHeadChanged
 	}
-	snap.BaseRef, snap.Body, snap.Labels = latest.Base.Ref, latest.Body, latest.Labels
+	snap.BaseRef, snap.BaseSHA, snap.Body, snap.Labels = latest.Base.Ref, latest.Base.SHA, latest.Body, latest.Labels
 	snap.Mergeable = "UNKNOWN"
 	if latest.Mergeable != nil {
 		if *latest.Mergeable {

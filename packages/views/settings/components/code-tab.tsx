@@ -342,6 +342,11 @@ export function CodeTab() {
                 ? t(($) => $.github.connected_by, { name: installation.connected_by })
                 : null,
               permissionDetail,
+              installation.main_ci_repair_blocker === "repair_project_missing"
+                ? t(($) => $.github.main_ci_repair_project_missing)
+                : installation.main_ci_repair_blocker === "connected_user_ineligible"
+                  ? t(($) => $.github.main_ci_repair_connected_user_ineligible)
+                  : null,
             ].filter(Boolean);
 
             return (

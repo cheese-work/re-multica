@@ -61,6 +61,7 @@ export interface GitHubInstallation {
   /** Direct GitHub settings URL to review/approve missing permissions.
    * Admin-only and omitted when `missing_permissions` is empty. */
   permissions_url?: string;
+  main_ci_repair_blocker?: "repair_project_missing" | "connected_user_ineligible";
 }
 
 /** Why a PR is on an issue: linked by hand, or matched in its title / branch.

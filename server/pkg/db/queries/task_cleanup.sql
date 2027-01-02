@@ -112,7 +112,11 @@ SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
     first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
     wait_reason = NULL,
-    context = task.context - 'channel_issue_media_pending',
+    context = CASE WHEN sqlc.arg(requeue_reason)::text = '' THEN task.context - 'channel_issue_media_pending'
+        ELSE COALESCE(task.context - 'channel_issue_media_pending', '{}'::jsonb) || jsonb_build_object(
+            'claim_requeue_counts', COALESCE(task.context->'claim_requeue_counts', '{}'::jsonb) || jsonb_build_object(
+                sqlc.arg(requeue_reason)::text, LEAST(12, 1 + COALESCE(
+                    (task.context->'claim_requeue_counts'->>sqlc.arg(requeue_reason)::text)::integer, 0)))) END,
     delivered_comment_ids = '{}'
 FROM enqueue_agent
 WHERE task.id = @task_id

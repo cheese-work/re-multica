@@ -93,7 +93,7 @@ const responses = {
 
 export { user, workspace, projectId };
 
-export function uiResponse(pathname) {
+export function uiResponse(pathname, role) {
   if (Object.hasOwn(responses, pathname)) return responses[pathname];
   switch (pathname) {
     case "/api/config": return { feature_flags: {}, allow_signup: true };
@@ -115,7 +115,12 @@ export function uiResponse(pathname) {
     case "/api/inbox/unread-summary": case "/api/pins": case "/api/chat/sessions":
       return [];
     case "/api/chat/pending-tasks/has-any": return { has_pending: false };
-    case `/api/workspaces/${ws}/members`: return [];
+    case `/api/workspaces/${ws}/members`: return role ? [{
+      id: user, user_id: user, workspace_id: ws, role, user: me,
+      name: me.name, email: me.email, avatar_url: null, created_at: at, updated_at: at,
+    }] : [];
+    case "/api/projects/private": return { projects: [], total: 0 };
+    case "/api/runtimes/mirror": return { state: "unavailable" };
     case "/api/projects": return { projects: [], total: 0 };
     case "/api/issues": return { issues: [], total: 0 };
     case "/api/issue-statuses": return { statuses: [] };

@@ -22,22 +22,26 @@ func isReviewInput(name string) bool {
 }
 
 func (h *Handler) liveReviewCI(ctx context.Context, installation int64, owner, name string, number int32, head string) (*ghsnapshot.PRSnapshot, bool, error) {
-	return fetchLiveReviewCI(ctx, h.PRRefresh, installation, owner, name, number, head)
+	snapshot, ready, _, err := fetchLiveReviewCI(ctx, h.PRRefresh, installation, owner, name, number, head)
+	return snapshot, ready, err
 }
 
-func fetchLiveReviewCI(ctx context.Context, refresh *ghsnapshot.Manager, installation int64, owner, name string, number int32, head string) (*ghsnapshot.PRSnapshot, bool, error) {
+func fetchLiveReviewCI(ctx context.Context, refresh *ghsnapshot.Manager, installation int64, owner, name string, number int32, head string) (*ghsnapshot.PRSnapshot, bool, bool, error) {
 	if !refresh.Enabled() {
-		return nil, false, errors.New("GitHub checks are unavailable")
+		return nil, false, false, errors.New("GitHub checks are unavailable")
 	}
 	client := refresh.Client()
 	snapshot, err := ghsnapshot.FetchPRSnapshot(ctx, client, installation, owner, name, number)
-	if err != nil || snapshot.HeadSHA != head || snapshot.BaseRef == "" || snapshot.Mergeable != "MERGEABLE" ||
+	if err != nil || snapshot.HeadSHA != head || snapshot.BaseRef == "" ||
 		snapshot.Lifecycle == nil || (snapshot.Lifecycle.State != "open" && snapshot.Lifecycle.State != "draft") {
-		return snapshot, false, err
+		return snapshot, false, false, err
 	}
 	repo := fmt.Sprintf("/repos/%s/%s", url.PathEscape(owner), url.PathEscape(name))
 	required, err := requiredReviewChecks(ctx, client, installation, repo, snapshot.BaseRef)
-	return snapshot, err == nil && greenCIForReview(snapshot.Contexts, required), err
+	if err != nil {
+		return snapshot, false, false, err
+	}
+	return snapshot, snapshot.Mergeable == "MERGEABLE" && greenCIForReview(snapshot.Contexts, required), failedRequiredReviewCI(snapshot.Contexts, required), nil
 }
 
 func requiredReviewChecks(ctx context.Context, client *ghsnapshot.Client, installationID int64, repo, branch string) ([]reviewCheck, error) {
@@ -114,6 +118,26 @@ func greenCIForReview(checks []ghsnapshot.CheckContext, required []reviewCheck) 
 		}
 	}
 	return true
+}
+
+// A missing or pending check can keep review waiting. Only a terminal
+// failure on a matching required context is evidence for an early hand-back.
+func failedRequiredReviewCI(checks []ghsnapshot.CheckContext, required []reviewCheck) bool {
+	for _, requirement := range required {
+		if !isReviewInput(requirement.Name) {
+			continue
+		}
+		for _, check := range checks {
+			if check.Name != requirement.Name || (requirement.AppID > 0 && requirement.AppID != check.AppID) || check.Status != "completed" {
+				continue
+			}
+			switch check.Conclusion {
+			case "failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale", "error":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func passingReviewCheck(check ghsnapshot.CheckContext) bool {

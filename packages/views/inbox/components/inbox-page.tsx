@@ -1,5 +1,7 @@
 "use client";
 
+import { RuntimeQueueWaitSchema } from "@multica/core/runtimes";
+import { useMachineQueueWaitText } from "../../runtimes/components/claim-warnings";
 import {
   useState,
   useEffect,
@@ -183,6 +185,21 @@ import { useT } from "../../i18n";
 
 /** The phone's Inbox list, apart from the Work panel section's. */
 const INBOX_PAGE_LIST = "page";
+
+function parseMachineQueueWait(raw?: string) {
+  if (!raw) return undefined;
+  try {
+    const parsed = RuntimeQueueWaitSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function MachineQueueNotice({ wait }: { wait: NonNullable<ReturnType<typeof parseMachineQueueWait>> }) {
+  const format = useMachineQueueWaitText();
+  return <p className="mt-2 text-body leading-relaxed text-foreground">{format(wait)}</p>;
+}
 
 export function InboxPage() {
   const queryClient = useQueryClient();
@@ -557,6 +574,9 @@ export function InboxPage() {
   const detailKey = useDeferredValue(selectedKey);
   const detailSwapping = detailKey !== selectedKey;
   const detailItem = resolveDetailItem(selectionItems, selectedKey, detailKey);
+  const machineWait = detailItem?.type === "runtime_queue_notice"
+    ? parseMachineQueueWait(detailItem.details?.machine_queue_wait)
+    : undefined;
 
   // The gap above is invisible to the navigation adapter — the inbox stays on
   // the same route and only rewrites `?issue=` — so report it explicitly and
@@ -1892,6 +1912,7 @@ export function InboxPage() {
           {detailItem.body}
         </div>
       ) : null}
+      {machineWait && <MachineQueueNotice wait={machineWait} />}
       {detailItem.type === "runtime_queue_notice" && (detailItem.details?.runtime_id || detailItem.details?.agent_id) && (
         <div className="mt-4 flex flex-wrap gap-4 text-body">
           {detailItem.details?.runtime_id && (

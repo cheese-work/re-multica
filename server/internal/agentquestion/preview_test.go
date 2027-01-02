@@ -22,9 +22,13 @@ func TestRC638PreviewRefused(t *testing.T) {
 	}
 }
 
+func newPageComparison() *UIComparison {
+	return &UIComparison{UISurface: UISurface{Route: "/new-page", Role: "owner", Width: 1440}, DraftScreenshot: "draft.png", NewPage: true}
+}
+
 func TestPreviewOptionAndAnswer(t *testing.T) {
 	card, err := Normalize(Payload{
-		Gate: "preview", ConceptDecisionURL: "https://example.test/issues/design#owner",
+		Gate: "preview", UIComparison: newPageComparison(), ConceptDecisionURL: "https://example.test/issues/design#owner",
 		Questions: []Question{{
 			ID: "look", Title: "Approve the appearance?",
 			Options: []Option{{ID: "approve", Label: "Duyệt giao diện"}, {ID: "change", Label: "Cần sửa trước"}},
