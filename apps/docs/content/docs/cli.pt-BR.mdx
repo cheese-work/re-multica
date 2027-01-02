@@ -451,6 +451,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 
 `project create --workflow <id|name|default>` define o fluxo de trabalho na criação. Aceita um prefixo de ID ou nome exato; omita a opção ou use `default` para usar o padrão do espaço de trabalho. Referências inválidas ou ambíguas são rejeitadas antes de criar o projeto.
 
+As pastas agrupam projetos no espaço de trabalho atual. Informe o ID, um nome único ou o caminho completo. Repetir a criação de uma pasta reutiliza a pasta existente. Repetir a criação de um projeto com o mesmo título e pasta explícita retorna um conflito com o ID do projeto existente. Mova o projeto em um comando separado das outras atualizações.
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
+
 - `--lead` aceita o nome de um membro ou agente. `--default-branch-hint` apenas informa ao agente o branch padrão do repositório; não troca de branch.
 - O `--context` de um espaço de trabalho é fornecido a todos os agentes do espaço de trabalho. `--slug` não pode ser alterado após a criação. `--issue-prefix` é convertido para maiúsculas; alterá-lo renumera todas as tarefas existentes, e identificadores antigos em referências externas deixam de resolver.
 - `workspace setup` cria um espaço de trabalho com os agentes, as skills e os squads de um que você já tem no mesmo servidor e espera um agente concluir uma tarefa de verificação. O runtime de cada agente precisa estar online e ser seu antes de qualquer criação. Variáveis de ambiente, configurações de MCP e configurações de runtime nunca são copiadas; `--copy-context` também copia o contexto. Execute de novo com `--resume` para terminar uma configuração interrompida.

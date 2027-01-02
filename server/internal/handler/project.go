@@ -854,6 +854,9 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request, fromRepo
 			}
 		}
 	}
+	if explicitFolder.Valid && !h.allowExplicitFolderProjectCreate(w, r, tx, project, workspaceID, actorType, actorID) {
+		return
+	}
 	appended, err := appendSidebarProject(r.Context(), tx, project)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to append sidebar project")
@@ -912,6 +915,42 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request, fromRepo
 		FolderID:        uuidToPtr(project.FolderID),
 		FolderNotice:    folderNotice,
 	})
+}
+
+// The folder extension holds its workspace tree lock until this transaction
+// ends. Check for an active project with the same title in the requested folder
+// under that lock, so two simultaneous creates cannot both succeed.
+func (h *Handler) allowExplicitFolderProjectCreate(w http.ResponseWriter, r *http.Request, tx pgx.Tx, project db.Project, workspaceID, actorType, actorID string) bool {
+	rows, err := tx.Query(r.Context(), `SELECT id FROM project
+WHERE workspace_id = $1 AND folder_id = $2 AND id <> $3 AND archived_at IS NULL
+  AND lower(btrim(title)) = lower(btrim($4))
+ORDER BY id`, project.WorkspaceID, project.FolderID, project.ID, project.Title)
+	if err != nil {
+		h.writeProjectWriteError(w, r, err, "check folder for existing")
+		return false
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+	if err != nil {
+		h.writeProjectWriteError(w, r, err, "check folder for existing")
+		return false
+	}
+	if len(ids) == 0 {
+		return true
+	}
+	// Resolve access after taking the folder lock to include any private
+	// project committed by a competing create that just released the lock.
+	hidden, err := resolveHiddenProjects(r, h.Queries.WithTx(tx), project.WorkspaceID, actorType, actorID)
+	if err != nil {
+		writeProjectAccessError(w, r, workspaceID, err)
+		return false
+	}
+	for _, id := range ids {
+		if hidden.CanSeeProject(id) {
+			writeError(w, http.StatusConflict, "a project with this title already exists in the folder: "+uuidToString(id))
+			return false
+		}
+	}
+	return true
 }
 
 // A project with repositories from different GitHub owners has no default folder.

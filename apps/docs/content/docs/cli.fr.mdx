@@ -455,6 +455,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 
 `project create --workflow <id|name|default>` choisit le workflow dès la création. Un préfixe d’ID ou un nom exact est accepté ; sans ce paramètre, ou avec `default`, le projet utilise le workflow par défaut de l’espace de travail. Une référence invalide ou ambiguë est refusée avant la création du projet.
 
+Les dossiers regroupent les projets de l’espace de travail courant. Indiquez leur ID, leur nom unique ou leur chemin complet. Relancer la création d’un dossier réutilise le dossier existant. Recréer un projet avec le même titre et le même dossier explicite renvoie un conflit avec l’ID du projet existant. Déplacez un projet séparément de ses autres modifications.
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
+
 - `--lead` prend le nom d'un membre ou d'un agent. `--default-branch-hint` indique seulement à l'agent la branche par défaut du dépôt ; il ne change pas de branche.
 - Le `--context` d'un espace de travail est fourni à tous ses agents. `--slug` ne peut plus être modifié après la création. `--issue-prefix` est mis en majuscules ; le changer renumérote toutes les tâches existantes, et les anciens identifiants cités ailleurs ne mènent plus nulle part.
 - `workspace setup` crée un espace de travail avec les agents, les skills et les squads d'un espace que vous avez déjà sur le même serveur, puis attend qu'un agent termine une tâche de vérification. Le runtime de chaque agent doit être en ligne et vous appartenir avant toute création. Les variables d'environnement, les configurations MCP et les configurations de runtime ne sont jamais copiées ; `--copy-context` copie aussi le contexte. Relancez la commande avec `--resume` pour terminer une configuration interrompue.
