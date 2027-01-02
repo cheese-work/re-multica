@@ -2,9 +2,11 @@ package agent
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -65,5 +67,58 @@ func TestClaudeCompactionFlagMinimum(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestClaudeCompactionFlagValues(t *testing.T) {
+	data, err := os.ReadFile("testdata/claude_compaction.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Value             string
+		Tokens, Effective int
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	backend := claudeBackend{cfg: Config{Env: map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir(), "CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""}}}
+	for _, tc := range cases {
+		t.Run(strconv.Quote(tc.Value), func(t *testing.T) {
+			if tokens := claudeCompactionFlagTokens(tc.Value); tokens != tc.Tokens {
+				t.Fatalf("parsed %d tokens, want %d", tokens, tc.Tokens)
+			}
+			if tc.Tokens == 0 && tc.Value != "auto" {
+				legacy := ExecOptions{CustomArgs: []string{"--verbose", "--autocompact", tc.Value}}
+				if got := backend.preserveClaudeCompactionLimit(legacy); !slices.Equal(got, []string{"--verbose"}) {
+					t.Errorf("invalid legacy pair reached launch args %q", got)
+				}
+			}
+			for _, source := range []string{"profile", "extra args"} {
+				t.Run(source, func(t *testing.T) {
+					profile, extra := "text", "text"
+					if source == "profile" {
+						profile = tc.Value
+					} else {
+						extra = tc.Value
+					}
+					backend.cfg.LaunchPrefix = []string{"--autocompact=" + profile}
+					opts := ExecOptions{
+						ExtraArgs:  []string{"--autocompact", extra, "--autocompact", "--max-budget-usd", "1.00"},
+						CustomArgs: []string{"--autocompact", "200000"},
+					}
+					opts.CustomArgs = backend.preserveClaudeCompactionLimit(opts)
+					args := backend.claudeCommandAt("claude", opts).Argv(buildClaudeArgs(opts, slog.Default())...)
+					want := []string{"--max-budget-usd", "1.00", "--autocompact", strconv.Itoa(tc.Effective)}
+					if !slices.Equal(args[len(args)-len(want):], want) {
+						t.Errorf("launch args = %q, want suffix %q", args, want)
+					}
+					withoutFlag, _ := SplitClaudeCompactionArgs(args)
+					if len(args)-len(withoutFlag) != 2 {
+						t.Errorf("launch args = %q, want one compaction flag", args)
+					}
+				})
+			}
+		})
 	}
 }

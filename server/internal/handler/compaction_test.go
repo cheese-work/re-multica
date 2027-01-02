@@ -3,7 +3,9 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,6 +128,30 @@ func TestCompactionArgs(t *testing.T) {
 		if !slices.Equal(got, tc.want) || !slices.Equal(before, tc.args) {
 			t.Errorf("%s %q -> %q, want %q", tc.provider, before, got, tc.want)
 		}
+	}
+}
+
+func TestClaudeCompactionFlagValues(t *testing.T) {
+	data, err := os.ReadFile("../../pkg/agent/testdata/claude_compaction.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Value     string
+		Effective int
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(strconv.Quote(tc.Value), func(t *testing.T) {
+			args := []string{"--autocompact=" + tc.Value, "--autocompact", tc.Value, "--autocompact", "--verbose"}
+			got, limit := compactionArgs("claude", args, true)
+			want := []string{"--verbose", "--autocompact", strconv.Itoa(tc.Effective)}
+			if limit != tc.Effective || !slices.Equal(got, want) {
+				t.Errorf("got %q at %d tokens, want %q at %d tokens", got, limit, want, tc.Effective)
+			}
+		})
 	}
 }
 

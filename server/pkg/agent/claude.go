@@ -2021,7 +2021,11 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		}
 		blockedArgs["--settings"] = blockedWithValue
 	}
-	args = append(args, filterCustomArgs(opts.ExtraArgs, blockedArgs, logger)...)
+	extraArgs := opts.ExtraArgs
+	if _, limit := claudeClaimCompactionPair(opts.CustomArgs); limit > 0 {
+		extraArgs, _ = SplitClaudeCompactionArgs(extraArgs)
+	}
+	args = append(args, filterCustomArgs(extraArgs, blockedArgs, logger)...)
 	args = append(args, filterCustomArgs(opts.CustomArgs, blockedArgs, logger)...)
 	if opts.ClaudeSettingsPath != "" {
 		args = append(args, "--settings", opts.ClaudeSettingsPath)
