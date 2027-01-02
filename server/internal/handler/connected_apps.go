@@ -508,19 +508,16 @@ func writeConnectError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // ConnectTeamApp (POST /api/apps/team/connect) starts connecting the
-// workspace's team account for an app. Admins only.
+// workspace's team account for an app.
 func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
 	}
-	member, workspaceID, isAdmin, ok := h.appsMember(w, r)
+	member, ok := h.teamConnectionActor(w, r)
 	if !ok {
 		return
 	}
-	if !isAdmin {
-		writeError(w, http.StatusForbidden, "only workspace admins can connect team accounts")
-		return
-	}
+	workspaceID := member.WorkspaceID
 	req, ok := h.decodeAppSlug(w, r, workspaceID)
 	if !ok {
 		return
@@ -604,19 +601,16 @@ func (h *Handler) ConnectPersonalApp(w http.ResponseWriter, r *http.Request) {
 }
 
 // DisconnectTeamApp (DELETE /api/apps/team/connections/{id}) revokes a team
-// account and cancels the requests waiting on it. Admins only.
+// account and cancels the requests waiting on it.
 func (h *Handler) DisconnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
 	}
-	_, workspaceID, isAdmin, ok := h.appsMember(w, r)
+	member, ok := h.teamConnectionActor(w, r)
 	if !ok {
 		return
 	}
-	if !isAdmin {
-		writeError(w, http.StatusForbidden, "only workspace admins can disconnect team accounts")
-		return
-	}
+	workspaceID := member.WorkspaceID
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "connection id")
 	if !ok {
 		return

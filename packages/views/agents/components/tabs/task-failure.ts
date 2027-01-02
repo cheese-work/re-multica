@@ -1,4 +1,9 @@
+import type { TaskCancellationActor } from "@multica/core/types";
 import type { useT } from "../../../i18n";
+
+export function isScriptCredential(credential: string | undefined): boolean {
+  return credential === "pat" || credential === "mcp_oauth";
+}
 
 type AgentsT = ReturnType<typeof useT<"agents">>["t"];
 
@@ -12,6 +17,8 @@ export const FAILURE_REASON_I18N_KEYS = {
   runtime_offline: "runtime_offline",
   runtime_access_revoked: "runtime_access_revoked",
   project_access_revoked: "project_access_revoked",
+  verification_expired: "verification_expired",
+  verification_unattributed: "verification_unattributed",
   runtime_reconnect_timeout: "runtime_reconnect_timeout",
   runtime_recovery: "runtime_recovery",
   timeout: "timeout",
@@ -39,6 +46,7 @@ export const FAILURE_REASON_I18N_KEYS = {
 
   // Agent process side — agent / runner.
   "agent_error.process_failure": "agent_error_process_failure",
+  "resource_exhausted.memory": "resource_exhausted_memory",
   "agent_error.empty_or_unparseable_output":
     "agent_error_empty_or_unparseable_output",
   "agent_error.agent_timeout": "agent_error_agent_timeout",
@@ -117,7 +125,7 @@ export function cancelReasonLabel(
 export function cancellationActorLabel(
   task: {
     status: string;
-    cancelled_by?: { type: string; name?: string };
+    cancelled_by?: TaskCancellationActor;
   },
   t: AgentsT,
 ): string | null {
@@ -127,10 +135,19 @@ export function cancellationActorLabel(
   if (type === "system") {
     return t(($) => $.task_failure.cancelled_by_system);
   }
+  const { credential_type, client_platform, reason } = task.cancelled_by;
   const name = task.cancelled_by.name?.trim();
-  return name
-    ? t(($) => $.task_failure.cancelled_by_actor, { name })
-    : null;
+  if (!name) return null;
+  if (isScriptCredential(credential_type)) {
+    return t(($) => $.task_failure.stopped_by_script, {
+      name,
+      reason: reason?.trim() || t(($) => $.task_failure.no_stop_reason),
+    });
+  }
+  if (type === "agent" || (credential_type === "session_cookie" && client_platform === "web")) {
+    return t(($) => $.task_failure.cancelled_by_actor, { name });
+  }
+  return t(($) => $.task_failure.stopped_with_account, { name });
 }
 
 // Wire values that record a cancellation, not an error. A run the platform
@@ -158,7 +175,7 @@ type TaskOutcome = {
   status: string;
   error?: string | null;
   failure_reason?: string | null;
-  cancelled_by?: { type: string; name?: string };
+  cancelled_by?: TaskCancellationActor;
 };
 
 /** A run that was stopped rather than one that broke. */
@@ -177,6 +194,18 @@ export function failureNeedsAction(task: TaskOutcome): boolean {
  * else who cancelled it. Null when only the plain status is known.
  */
 export function runOutcomeLabel(task: TaskOutcome, t: AgentsT): string | null {
-  if (task.status === "failed") return failureReasonLabel(task.failure_reason, t);
+  if (task.status === "failed") {
+    const bytes = task.error?.match(/^multica memory scope: multica-run-[0-9a-f-]{36}\.scope was killed \(memory limit ([1-9][0-9]{7,9}) bytes\)\r?$/m)?.[1];
+    const memoryLimit = task.failure_reason === "resource_exhausted.memory"
+      || (task.failure_reason === "agent_error.process_failure" && bytes);
+    if (memoryLimit) {
+      if (!bytes) return t(($) => $.task_failure.reasons.resource_exhausted_memory);
+      const gb = Number(bytes) / 1e9;
+      return gb >= 1
+        ? t(($) => $.task_failure.memory_limit_gb, { limit: Math.round(gb * 10) / 10 })
+        : t(($) => $.task_failure.memory_limit_mb, { limit: Math.round(gb * 1000) });
+    }
+    return failureReasonLabel(task.failure_reason, t);
+  }
   return cancelReasonLabel(task, t) ?? cancellationActorLabel(task, t);
 }

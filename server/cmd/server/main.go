@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dbstartup"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
@@ -387,6 +388,14 @@ func newMainHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
+// Keep upstream run verification separate from the fork's passkey and
+// runtime approval policies, even when an upstream flag file is reused.
+func forkServerFlags(configured *featureflag.Service) *featureflag.Service {
+	policy := featureflag.NewStaticProvider()
+	policy.Set(featureflags.TwoFactorRuns, featureflag.Rule{Default: false})
+	return featureflag.NewService(featureflag.NewChainProvider(policy, configured.Provider()), featureflag.WithLogger(slog.Default()))
+}
+
 func main() {
 	logger.Init()
 	if res, err := processhardening.Apply(os.Getenv); err != nil {
@@ -443,7 +452,7 @@ func main() {
 		slog.Error("feature flag configuration failed to load", "error", err)
 		os.Exit(1)
 	}
-	_ = flags // adopted by the router (opts.FeatureFlags) and server-side toggle points; see server/pkg/featureflag
+	flags = forkServerFlags(flags)
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -779,15 +788,22 @@ func main() {
 	}
 	auth.SetAccessAllowlist(accessAllowlist)
 
-	agentSecrets, err := loadAgentSecrets(context.Background(), queries)
+	dataKeyPool, err := newDataKeyDBPool(context.Background(), dbURL, startupSettings.ConnectTimeout)
+	if err != nil {
+		slog.Error("unable to configure the data key database pool", "error", err)
+		os.Exit(1)
+	}
+	defer dataKeyPool.Close()
+	agentSecrets, err := loadAgentSecrets(context.Background(), queries, db.New(dataKeyPool))
 	if err != nil {
 		slog.Error("refusing to start: " + err.Error() + "; see docs/agent-secret-encryption.md")
 		os.Exit(1)
 	}
 
-	// Every credential check refuses a deleted account (MUL-10578). Set
-	// before the router starts serving, like the access allowlist above.
-	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountDeletedLookup(queries)))
+	// Every credential check refuses a deleted (MUL-10578) or suspended
+	// account. Set before the router starts serving, like the access allowlist
+	// above.
+	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountStateLookup(queries)))
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
@@ -833,7 +849,7 @@ func main() {
 	srv := newMainHTTPServer(":"+port, r)
 	collabCallbackServer := newCollabCallbackServer(h, os.Getenv("COLLAB_CALLBACK_ADDR"))
 	profilingServer := profiling.NewServer()
-	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}))
+	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}), h)
 	if maintenanceErr != nil {
 		slog.Error("maintenance listener disabled", "error", maintenanceErr)
 	}
@@ -851,6 +867,7 @@ func main() {
 	// claim until the cache TTL expires.
 	taskSvc, autopilotSvc := backgroundServices(h)
 	registerAutopilotListeners(bus, autopilotSvc)
+	registerScheduledAutopilotAlerts(bus, taskSvc)
 	registerAdmissionListeners(bus, taskSvc)
 
 	// Construct a LivenessStore that mirrors the one wired into the HTTP
@@ -990,6 +1007,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.SearchIndexChangePruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register search index change prune job", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.RuntimeHostSamplePruneJob(pool)); err != nil {
+		slog.Warn("scheduler: failed to register runtime host sample prune job", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.MCPCallLogPruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register mcp call log prune job", "error", err)
 	}
@@ -1002,6 +1022,13 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.StoppedIssueCheckJob((&service.IssueWakeupService{Tasks: taskSvc}).CheckStoppedIssues)); err != nil {
 		slog.Error("scheduler: register stopped-issue check", "error", err)
 	}
+	wakeups := &service.IssueWakeupService{Tasks: taskSvc}
+	if err := schedulerMgr.Register(scheduler.StuckWorkDigestJob(wakeups.NoticeStuckWork)); err != nil {
+		slog.Error("scheduler: register stuck work digest", "error", err)
+	}
+	if err := schedulerMgr.Register(scheduler.ScheduledAutopilotFailureJob(taskSvc.NoticeScheduledAutopilotFailures)); err != nil {
+		slog.Error("scheduler: register scheduled autopilot failure alerts", "error", err)
+	}
 	if h.ConnectedApps != nil {
 		governor := service.BurnGovernor{Queries: queries, Source: h.ConnectedApps}
 		if err := schedulerMgr.Register(scheduler.BurnGovernorJob(governor.Tick)); err != nil {
@@ -1011,7 +1038,7 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
-	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags})); err != nil {
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register project checkins", "error", err)
 	}
 	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
@@ -1062,6 +1089,21 @@ func main() {
 		return sweepExpiredQueuedTasks(ctx, taskSvc, runtimeReconnectGrace, queuedExpireBatchSize)
 	})); err != nil {
 		slog.Error("scheduler: register queued task expiry", "error", err)
+	}
+	// MUL-12583: cancels runs nobody verified for a day, and drops new
+	// instructions nobody confirmed. It does not depend on the feature switch,
+	// so turning that off leaves nothing waiting forever.
+	if err := schedulerMgr.Register(scheduler.HeldRunExpiryJob(func(ctx context.Context) (int, error) {
+		runs, runsErr := taskSvc.ExpireHeldRuns(ctx)
+		changes, changesErr := taskSvc.ExpireInstructionChanges(ctx)
+		return runs + changes, errors.Join(runsErr, changesErr)
+	})); err != nil {
+		slog.Error("scheduler: register held run expiry", "error", err)
+	}
+	// MUL-12648: deletes verification code rows that are no longer used. Its
+	// deletes read rows of every address, so they run here and not in a request.
+	if err := schedulerMgr.Register(scheduler.VerificationCodeCleanupJob(queries)); err != nil {
+		slog.Error("scheduler: register verification code cleanup", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

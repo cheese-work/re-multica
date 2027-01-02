@@ -458,7 +458,7 @@ export function useIssueSurfaceController({
   const activeGroupingProperty = groupingPropertyId
     ? workspaceProperties.find(
         (property) =>
-          property.id === groupingPropertyId && property.type === "select",
+          property.id === groupingPropertyId && (property.type === "select" || (property.type === "multi_select" && property.name === "Milestone")),
       ) ?? null
     : null;
   const effectiveGrouping =

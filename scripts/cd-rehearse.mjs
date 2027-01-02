@@ -3,8 +3,9 @@
 // It first reproduces the runner cleanup that killed a finished deployment, then repeats a cutover
 // under load: requests to the published ports fail for a while, requests through deploy/cd/proxy must not. Run by .github/workflows/cd-rehearsal.yml. Never run it on a host
 // that serves anyone: it kills processes and recreates containers.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { isIPv4 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,6 +96,55 @@ export function measure(targets) {
   return async () => (child.stdin.end(), await closed, JSON.parse(out));
 }
 
+// Observe the replacement while it is starting, before its DNS recovers
+// or the next round replaces it. Sample a passing round the same way.
+function observeDNS(round, previousBackend, env) {
+  const run = (cmd, args) => new Promise((resolve) => {
+    execFile(cmd, args, { env, timeout: 3_000, maxBuffer: 16_384 }, (err, stdout, stderr) => {
+      resolve({ code: err?.code ?? err?.signal ?? 0, output: (stdout + stderr).trim() });
+    });
+  });
+  const inspect = (name) => run("podman", ["inspect", "--format",
+    "{{.Id}}|{{.State.Status}}|{{json .NetworkSettings.Networks}}", name]);
+  let sampling;
+  const sample = async () => {
+    const backend = await inspect(CONTAINERS[0]);
+    const [id, state, networks] = backend.output.split("|");
+    if (backend.code || id === previousBackend || state !== "running") return;
+
+    const at = new Date().toISOString();
+    const [postgres, daemon, resolver] = await Promise.all([
+      inspect("rehearsal_postgres_1"),
+      run("ps", ["-C", "aardvark-dns", "-o", "pid=,args="]),
+      run("podman", ["exec", id, "/bin/sh", "-c",
+        "cat /etc/resolv.conf && timeout 2 nslookup -type=A postgres"]),
+    ]);
+    const config = daemon.output.match(/(?:^|\s)--config[= ](\S+)/)?.[1];
+    const registry = {};
+    if (config) {
+      for (const network of Object.keys(JSON.parse(networks))) {
+        try {
+          registry[network] = readFileSync(join(config, network), "utf8").trim();
+        } catch (err) {
+          registry[network] = err.code ?? "unavailable";
+        }
+      }
+    }
+    console.log(JSON.stringify({ round, at, backend: backend.output, postgres, daemon, registry, resolver }));
+  };
+  const tick = () => {
+    sampling ??= sample().catch(err => {
+      console.log(JSON.stringify({ round, dnsObservationError: err.message }));
+    }).finally(() => { sampling = undefined; });
+  };
+  tick();
+  const timer = setInterval(tick, 2_000);
+  return async () => {
+    clearInterval(timer);
+    await sampling;
+  };
+}
+
 // What is wrong with one measured cutover. One backend stops before the next starts, so requests to its
 // own port must fail; through the proxy none may.
 export function judge(measured) {
@@ -133,6 +183,11 @@ export function startupTimeline(logs) {
   });
 }
 
+export function postgresHostsOverride(address) {
+  assert(isIPv4(address), "Postgres has no rehearsal IPv4 address");
+  return `services:\n  backend:\n    extra_hosts:\n      - "postgres:${address}"\n`;
+}
+
 const answers = async (url) => (await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null))?.ok ?? false;
 const serving = async () => (await answers(`${API}/readyz`)) && (await answers(`${WEB}/api/config`));
 async function until(what, check, seconds = 180) {
@@ -142,7 +197,9 @@ async function until(what, check, seconds = 180) {
 
 async function main() {
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
-  const sh = (cmd, args, e = env) => execFileSync(cmd, args, { encoding: "utf8", env: e, stdio: ["ignore", "pipe", "inherit"], timeout: 600_000 }).trim();
+  const sh = (cmd, args, e = env, options = {}) => execFileSync(cmd, args, {
+    encoding: "utf8", env: e, stdio: ["ignore", "pipe", "inherit"], timeout: 600_000, ...options,
+  }).trim();
   for (const [tool, want] of Object.entries(PINS)) {
     const got = sh(tool, ["--version"]);
     assert(got.split(/\s+/).includes(want), `${tool} is not ${want}, the version this rehearsal stands for: ${got}`);
@@ -155,7 +212,8 @@ async function main() {
   const send = (to) => (writeFileSync(join(state, "upstream.tmp"), `${to}\n`), renameSync(join(state, "upstream.tmp"), join(state, "upstream")));
   send("127.0.0.1");
   const envFile = file("stack.env", "JWT_SECRET=rehearsal-only-0123456789abcdef0123456789\nBACKEND_PORT=18080\nFRONTEND_PORT=13000\n");
-  const compose = file("compose", `#!/bin/sh\ncd '${root}' && exec podman-compose --env-file '${envFile}' -p rehearsal -f docker-compose.selfhost.yml "$@"\n`, 0o700);
+  const composeWrapper = (extra = "") => file("compose", `#!/bin/sh\ncd '${root}' && exec podman-compose --env-file '${envFile}' -p rehearsal -f docker-compose.selfhost.yml${extra} "$@"\n`, 0o700);
+  const compose = composeWrapper();
   const config = file("host.env", `COMPOSE=${compose}\nBACKUP=true\nHEALTH_URL=${API}/health\nREADY_URL=${API}/readyz\nSTATE_DIR=${dir}/state\nBACKEND_CONTAINER=${CONTAINERS[0]}\nWEB_CONTAINER=${CONTAINERS[1]}\nOBSERVE_SECONDS=10\nPROXY_STATE_DIR=${state}\n`);
   mkdirSync(join(dir, "state"));
   const images = file("from.yml", `services:\n  backend:\n    image: ${FROM.backend}\n  frontend:\n    image: ${FROM.web}\n`);
@@ -174,6 +232,22 @@ async function main() {
   // The database predates the job, as it does on a real host.
   sh(compose, ["up", "-d", "postgres"]);
   await until("Postgres", () => { try { sh("podman", ["healthcheck", "run", "rehearsal_postgres_1"]); return true; } catch { return false; } }, 60);
+
+  // Postgres stays up across this rehearsal. Bind its inspected address in the
+  // backend so a transient resolver outage cannot stall the database connection.
+  const postgresAddress = () => sh("podman", ["inspect", "rehearsal_postgres_1", "--format",
+    '{{(index .NetworkSettings.Networks "rehearsal_default").IPAddress}}']);
+  const databaseIP = postgresAddress();
+  const hosts = file("postgres-host.yml", postgresHostsOverride(databaseIP));
+  composeWrapper(` -f '${hosts}'`);
+  const checkDatabaseHost = () => {
+    assert(postgresAddress() === databaseIP, "Postgres changed address during the rehearsal");
+    const entries = sh("podman", ["exec", CONTAINERS[0], "cat", "/etc/hosts"])
+      .split("\n").map((line) => line.trim().split(/\s+/));
+    assert(entries.some(([ip, ...names]) => ip === databaseIP && names.includes("postgres")),
+      "the replacement backend lacks the rehearsal Postgres host entry");
+  };
+  console.log(`Rehearsal backend maps postgres to ${databaseIP}`);
 
   console.log("== outage: containers started the old way die with the job");
   sh(compose, ["-f", images, "up", "-d", "--no-build", "backend", "frontend"], { ...env, RUNNER_TRACKING_ID: TRACKING_ID });
@@ -225,22 +299,33 @@ async function main() {
       ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`],
       ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`], ["Proxy: web to API", `${PROXY_WEB}/api/config`]]);
     await sleep(3000);
+    const stopDNS = observeDNS(round, before[0], env);
     const outcome = await deploy(TO).catch((err) => err.message);
-    const measured = await stop();
+    const [measured] = await Promise.all([stop(), stopDNS()]);
     console.log(JSON.stringify(measured));
     const failures = judge(measured);
     // Capture the failed round before the next compose up replaces this
     // container. Its last 60 lines usually consist only of load requests.
     if (outcome !== "deployed" || failures.length) {
       try {
-        const startedAt = sh("podman", ["inspect", CONTAINERS[0], "--format", "{{.State.StartedAt}}"]);
-        const logs = sh("sh", ["-c", 'exec podman logs --timestamps "$1" 2>&1', "sh", CONTAINERS[0]]);
-        console.log(JSON.stringify({ round, loadStartedAt, backendStartedAt: startedAt, startup: startupTimeline(logs) }));
+        const [backendStartedAt, backendRevision] = sh("podman", ["inspect", CONTAINERS[0], "--format",
+          '{{.State.StartedAt}}|{{index .Config.Labels "org.opencontainers.image.revision"}}',
+        ]).split("|");
+        const logs = sh("sh", ["-c", 'exec podman logs --timestamps "$1" 2>&1', "sh", CONTAINERS[0]],
+          env, { maxBuffer: 64 * 1024 * 1024 });
+        // After an unsuccessful attempt the observed backend may be the rollback release.
+        const backendObserved = outcome === "deployed" ? "after cutover" : "after unsuccessful cutover";
+        console.log(JSON.stringify({
+          round, loadStartedAt, backendObserved, backendStartedAt,
+          backendRevision: /^[a-f0-9]{40}$/.test(backendRevision) ? backendRevision : null,
+          startup: startupTimeline(logs),
+        }));
       } catch {
         console.log(`cutover ${round}: backend startup diagnostics unavailable`);
       }
     }
     assert(outcome === "deployed", `cutover ${round} ended as ${outcome}`);
+    checkDatabaseHost();
     const after = ids();
     assert(before.every((id, i) => id !== after[i]), "a container was not replaced, so there was no cutover to measure");
     errors.push(...failures.map((e) => `cutover ${round}: ${e}`));

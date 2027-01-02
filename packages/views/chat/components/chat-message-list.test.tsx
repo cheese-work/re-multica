@@ -7,6 +7,7 @@ import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import type { Attachment, ChatMessage, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
+import enAgents from "../../locales/en/agents.json";
 import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
 import zhHansChat from "../../locales/zh-Hans/chat.json";
@@ -51,7 +52,7 @@ vi.mock("./chat-virtual-list", () => ({
 import { ChatMessageList, extractUserBubbleMedia } from "./chat-message-list";
 import { markSteeredMessageId, resetChatViewMemory } from "./chat-view-memory";
 
-const TEST_RESOURCES = { en: { chat: enChat } };
+const TEST_RESOURCES = { en: { chat: enChat, agents: enAgents } };
 const TASK_ID = "6af44cbe-80ab-4dfe-b07d-bd3cfd588f4d";
 
 function taskMsg(
@@ -2939,4 +2940,32 @@ describe("UserMessageBubble steer pending state and media layout (U2/U3)", () =>
     expect(divider).toHaveTextContent(enChat.message_list.context_compacted_notice);
     expect(screen.getByTestId("project-chat-notice")).toHaveTextContent("Switched Lead Agent to Emacs.");
   });
+});
+
+it("shows who stopped a turn and resends its own prompt", async () => {
+  const input: ChatMessage = {
+    id: "prompt", chat_session_id: "s1", role: "user", content: "Check the build",
+    task_id: "original-run", created_at: "2027-01-01T12:00:00Z",
+  };
+  const resend = vi.fn();
+  render(
+    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatMessageList
+          messages={[input, {
+            ...input, id: "stopped", role: "assistant", content: "Stopped.",
+            task_id: "retry-run", input_task_id: "original-run", failure_reason: "cancelled",
+            cancelled_by: { type: "member", id: "ada", name: "Ada", credential_type: "pat" },
+          } as ChatMessage]}
+          pendingTask={undefined}
+          availability="online"
+          onResendMessage={resend}
+        />
+      </QueryClientProvider>
+    </I18nProvider>,
+  );
+  const stopLabel = await screen.findByText(/script.*Ada/);
+  const outcome = stopLabel.closest('[data-failure-category="stopped"]')!;
+  fireEvent.click(within(outcome as HTMLElement).getByRole("button", { name: enChat.message_list.resend_action }));
+  expect(resend).toHaveBeenCalledExactlyOnceWith(input);
 });

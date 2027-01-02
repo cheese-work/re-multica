@@ -24,7 +24,7 @@ func TestProviderLimitMove(t *testing.T) {
 	f.limit("codex", "stop", f.now.Add(time.Hour))
 	for range 3 {
 		f.sweep(time.Minute)
-		f.wantAt(2, "both limited")
+		f.wantAt(0, "priority work can run on the alternate saver without flapping")
 	}
 }
 

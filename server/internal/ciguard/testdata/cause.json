@@ -1,0 +1,15 @@
+{
+  "guess": "(?i)most likely|probably|I suspect|có lẽ",
+  "rank": "(?i)most likely",
+  "cause": "(?i)cause|nguyên nhân",
+  "evidence": "(?i)run #\\d+",
+  "link": "https?://\\S+",
+  "file_line": "source.go:123",
+  "product_number": "[0-9]+%",
+  "period": "(?i)last 7 days",
+  "version": "(?i)version 2.3",
+  "hypothesis": "^Hypothesis:",
+  "falsifier": "Disprove if ",
+  "inline_example": "quoted example",
+  "raw_failure": "^tool error"
+}

@@ -425,7 +425,7 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, tx pgx.Tx, ws d
 	}
 
 	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)
-	resp := issueToResponse(updated, prefix)
+	resp := h.issueWithDeadline(ctx, updated, prefix)
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	payload := map[string]any{
 		"issue":          resp,
@@ -448,7 +448,7 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, tx pgx.Tx, ws d
 	}
 	h.publish(protocol.EventIssueUpdated, uuidToString(workspaceID), "system", "", payload)
 	if willRun {
-		h.dispatchIssueRun(ctx, updated, trigger, "system", "", "")
+		h.dispatchIssueRun(ctx, updated, trigger, "system", "", service.RunActor{}, "")
 	}
 	if hand != nil {
 		h.followHandoffStep(ctx, issue, updated)
@@ -729,6 +729,9 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_linked", pr.activityDetails())
 		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}
+	if pr.github {
+		h.syncMilestone(r.Context(), issue.ID)
+	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)
 }
@@ -813,6 +816,9 @@ func (h *Handler) UnlinkIssuePullRequest(w http.ResponseWriter, r *http.Request)
 		}
 		// Removing the last unmerged PR can leave only merged ones behind.
 		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
+	}
+	if pr.github {
+		h.syncMilestone(r.Context(), issue.ID)
 	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)

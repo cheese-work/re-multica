@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, useRef, useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, useRef, useLayoutEffect, useSyncExternalStore } from "react";
+import { QueryClient, useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { projectResourceKeys } from "@multica/core/projects";
 import type { Project } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@multica/ui/components/ui/dialog";
+import { Input } from "@multica/ui/components/ui/input";
 import { Bot, FolderGit, FolderOpen, User } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { repoShortLabel } from "../../common/github-url";
@@ -46,19 +47,107 @@ function Room({ project: { workspace_id: ws, id }, viewer }: { project: Project;
   const { t } = useT("projects");
   const { t: common } = useT("common");
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
+  const [target, setTarget] = useState<Access["people"][number] | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [search, setSearch] = useState("");
+  const [previewClient] = useState(() => new QueryClient());
+  const focusEntry = useRef(false);
+  const entryRef = useRef<HTMLButtonElement>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const scroll = useRef<{ panel: HTMLElement; top: number } | null>(null);
   const query = useQuery({
     queryKey: [...projectResourceKeys.list(ws, id), "access-map", viewer],
     queryFn: ({ signal }) => api.getProjectAccessMap(ws, id, viewer, signal),
     enabled: online, retry: false, gcTime: 0, staleTime: 0, networkMode: "always", refetchOnMount: "always",
   });
-  if (query.isFetching) return <p role="status">{common(($) => $.loading)}</p>;
-  if (!online || query.isError || !query.data) return (
-    <div role="alert" className="space-y-2">
-      <p>{t(($) => $.one_app.failed)}</p>
-      <Button variant="outline" className="min-h-11" onClick={() => void query.refetch()}>{t(($) => $.access.retry)}</Button>
-    </div>
-  );
-  return <AccessMap data={query.data} />;
+  const room = online && !query.isFetching && !query.isError ? query.data : null;
+  const canPreview = !!room?.can_view_as;
+  const eligible = canPreview && !!target && room.people.some((p) => p.kind === "person" && p.id === target.id);
+  const preview = useQuery({
+    queryKey: ["preview", ws, id, viewer, target?.id, query.dataUpdatedAt],
+    queryFn: ({ signal }) => api.getProjectAccessMap(ws, id, viewer, signal, target!.id),
+    enabled: eligible, retry: false, gcTime: 0, networkMode: "always",
+  }, previewClient);
+  const data = target ? (eligible && !preview.isFetching && !preview.isError ? preview.data : null) : room;
+  const loading = online && (query.isFetching || (eligible && preview.isFetching));
+  const choosing = canPreview && picking;
+
+  useLayoutEffect(() => {
+    if (choosing) searchRef.current?.focus();
+    else if (focusEntry.current && entryRef.current) {
+      entryRef.current.focus({ preventScroll: true });
+      focusEntry.current = false;
+      if (scroll.current && !target) {
+        scroll.current.panel.scrollTop = scroll.current.top;
+        scroll.current = null;
+      }
+    }
+  }, [choosing, canPreview, target]);
+
+  useLayoutEffect(() => {
+    if (target) statusRef.current?.focus();
+  }, [target]);
+
+  function closePicker() {
+    focusEntry.current = true;
+    setPicking(false);
+  }
+
+  return <>
+    {(canPreview || target) && <div className="sticky -top-4 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-raised px-2 py-2 sm:-top-6">
+      {target && <div className="min-w-0 flex-1">
+        <p ref={statusRef} tabIndex={-1} role="status" className="break-words font-semibold">
+          {t(($) => $.one_app.viewing_as, { name: target.name })}
+        </p>
+        <p className="text-caption text-muted-foreground">{t(($) => $.one_app.hidden_access)}</p>
+      </div>}
+      {canPreview && <Button ref={entryRef} variant="outline" className="min-h-11" onClick={(event) => {
+        const panel = event.currentTarget.closest<HTMLElement>('[data-slot="dialog-content"]');
+        if (panel && !target) scroll.current = { panel, top: panel.scrollTop };
+        setSearch("");
+        setPicking(true);
+      }}>{target ? t(($) => $.one_app.switch_person) : t(($) => $.one_app.view_as)}</Button>}
+      {target && <Button variant="outline" className="min-h-11" onClick={() => {
+        focusEntry.current = true;
+        setPicking(false);
+        setTarget(null);
+      }}>{t(($) => $.one_app.exit_view)}</Button>}
+    </div>}
+    {choosing && <section aria-label={t(($) => $.one_app.view_as)} className="space-y-2" onKeyDown={(event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (search) setSearch("");
+      else closePicker();
+    }}>
+      <Input ref={searchRef} type="search" aria-label={t(($) => $.one_app.search_people)}
+        placeholder={t(($) => $.one_app.search_people)} className="min-h-11"
+        value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
+      <div className="max-h-64 space-y-1 overflow-y-auto">
+        {room.people.filter((p) => p.kind === "person" && p.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map((p) => (
+          <Button key={p.id} variant="ghost" className="h-auto min-h-11 w-full justify-start whitespace-normal break-all text-left" onClick={() => {
+            if (target?.id === p.id) closePicker();
+            else {
+              setTarget(p);
+              setPicking(false);
+            }
+          }}>{p.id === viewer ? t(($) => $.one_app.you, { name: p.name }) : p.name}</Button>
+        ))}
+      </div>
+      <Button variant="outline" className="min-h-11" onClick={closePicker}>{common(($) => $.cancel)}</Button>
+    </section>}
+    {loading ? <p role="status">{common(($) => $.loading)}</p> : data ? (
+      <div hidden={choosing}><AccessMap key={target?.id ?? ""} data={data} /></div>
+    ) : (
+      <div role="alert" className="space-y-2">
+        <p>{t(($) => $.one_app.failed)}</p>
+        <Button variant="outline" className="min-h-11" onClick={() => {
+          if (navigator.onLine) void query.refetch();
+        }}>{t(($) => $.access.retry)}</Button>
+      </div>
+    )}
+  </>;
 }
 
 function AccessMap({ data }: { data: Access }) {

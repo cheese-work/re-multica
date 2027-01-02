@@ -24,6 +24,7 @@ type ModalType =
   | "inbox-snooze"
   | "issue-workflow-handoff"
   | "keyboard-shortcuts"
+  | "held-runs"
   | "theme-store"
   | null;
 

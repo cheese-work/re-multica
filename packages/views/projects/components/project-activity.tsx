@@ -13,7 +13,7 @@ import { projectActivityOptions } from "@multica/core/projects/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AppLink } from "../../navigation";
-import { formatActivity } from "../../issues/components/activity-text";
+import { formatActivity, hasRunActionAttribution } from "../../issues/components/activity-text";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useIssuePeekClick } from "../../issues/surface/peek-context";
 import { useStatusLabel } from "../../issues/utils/status-label";
@@ -138,7 +138,8 @@ function ActivityRow({ entry, dense }: { entry: ProjectActivityEntry; dense: boo
       <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="sm" />
       <div className="min-w-0 flex-1">
         <p className={cn("text-muted-foreground", dense ? "text-caption" : "text-body")}>
-          <span className="font-medium text-foreground">{actor}</span> {text}
+          {!hasRunActionAttribution(entry) && <span className="font-medium text-foreground">{actor} </span>}
+          {text}
         </p>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <AppLink

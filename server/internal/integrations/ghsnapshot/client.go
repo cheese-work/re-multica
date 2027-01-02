@@ -377,7 +377,7 @@ func (c *Client) GetFreshJSON(ctx context.Context, installationID int64, path st
 }
 
 // PostCommitStatus sets one commit status at path, only with a statuses:write grant.
-func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, path, state, statusContext, description string) error {
+func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, path, state, statusContext, description, targetURL string) error {
 	grant, err := c.installationGrant(ctx, installationID)
 	if err != nil {
 		return err
@@ -385,7 +385,7 @@ func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, pat
 	if granted := grant.permissions["statuses"]; granted != "write" && granted != "admin" {
 		return ErrStatusesNotWritable
 	}
-	body, _ := json.Marshal(map[string]string{"state": state, "context": statusContext, "description": description})
+	body, _ := json.Marshal(map[string]string{"state": state, "context": statusContext, "description": description, "target_url": targetURL})
 	_, err = c.restDo(ctx, installationID, http.MethodPost, path, body, cachedRead{})
 	return err
 }

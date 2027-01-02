@@ -1008,7 +1008,7 @@ func (q *Queries) ListDocReadableProjectIDs(ctx context.Context, arg ListDocRead
 }
 
 const listDocReaders = `-- name: ListDocReaders :many
-SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.custom_role_id, m.user_id::text AS reader_id FROM member m
+SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.join_source, m.join_source_id, m.invited_by, m.custom_role_id, m.user_id::text AS reader_id FROM member m
 WHERE m.workspace_id = $1
   AND ($2::text = 'workspace' OR ($2::text = 'private' AND m.user_id = $3::uuid)
     OR ($2::text = 'project' AND EXISTS (
@@ -1031,6 +1031,9 @@ type ListDocReadersRow struct {
 	Role         string             `json:"role"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	PinnedAt     pgtype.Timestamptz `json:"pinned_at"`
+	JoinSource   pgtype.Text        `json:"join_source"`
+	JoinSourceID pgtype.UUID        `json:"join_source_id"`
+	InvitedBy    pgtype.UUID        `json:"invited_by"`
 	CustomRoleID pgtype.UUID        `json:"custom_role_id"`
 	ReaderID     string             `json:"reader_id"`
 }
@@ -1056,6 +1059,9 @@ func (q *Queries) ListDocReaders(ctx context.Context, arg ListDocReadersParams) 
 			&i.Role,
 			&i.CreatedAt,
 			&i.PinnedAt,
+			&i.JoinSource,
+			&i.JoinSourceID,
+			&i.InvitedBy,
 			&i.CustomRoleID,
 			&i.ReaderID,
 		); err != nil {

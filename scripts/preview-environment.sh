@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
 mode=${1:-}
@@ -18,6 +19,15 @@ if [[ $mode != build ]]; then
   fi
   mkdir -p -- "$(dirname "$state")"
   exec 9>"$state.lock"
+  if [[ $mode == approve-phone ]]; then
+    [[ $# == 2 && $2 =~ ^[a-f0-9]{32}$ ]] ||
+      { echo "Supply the request ID displayed by the tester's browser." >&2; exit 2; }
+    flock 9
+    [[ -f $state/code ]] || { echo "No active preview at this port." >&2; exit 2; }
+    touch -- "$state/phone-$2"
+    echo "Request approved. Ask the tester to check approval in their browser."
+    exit
+  fi
 fi
 
 cleanup() (
@@ -33,7 +43,7 @@ cleanup() (
 case "$mode" in
   stop) cleanup; exit ;;
   build|start) ;;
-  *) echo "Usage: $0 {build|start|stop|share-code <recipient-public.pem>}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {build|start|stop|approve-phone <request-id>|share-code <recipient-public.pem>}" >&2; exit 2 ;;
 esac
 
 sha=$(git rev-parse HEAD)
@@ -107,16 +117,15 @@ LOCAL_UPLOAD_BASE_URL=$origin
 AUTH_TOKEN_TTL=2h
 DO_NOT_TRACK=true
 ENV
-printf '%s\n' "POSTGRES_PASSWORD=$password" > "$state/db.env"
 
 podman pod create --exit-policy stop --name "$instance" \
   --publish "127.0.0.1:$web_port:3000" --publish "127.0.0.1:$api_port:8080" >/dev/null
 run() { podman run --detach --rm --timeout 7200 --pod "$instance" "$@" >/dev/null; }
-run --name "$instance-db" --env-file "$state/db.env" --env POSTGRES_DB=preview --env POSTGRES_USER=preview \
-  --tmpfs /var/lib/postgresql/data:rw,size=512m docker.io/pgvector/pgvector:pg17
+TEST_DB_ENGINE=podman POSTGRES_PASSWORD="$password" POSTGRES_DB=preview POSTGRES_USER=preview \
+  bash "$script_dir/test-db.sh" start-in-pod "$instance-db" "$instance"
 run --name "$instance-api" --env-file "$state/api.env" --tmpfs /app/data/uploads:rw,size=128m "$api_image"
 run --name "$instance-web" --env REMOTE_API_URL=http://127.0.0.1:8080 "$web_image"
-rm -f -- "$state/api.env" "$state/db.env"
+rm -f -- "$state/api.env"
 flock -u 9
 
 ready() {
@@ -134,5 +143,6 @@ if ((attempt == 90)); then
 fi
 printf 'Preview %s (%s). Sign-in code file (operator only): %s/code\n' "$version" "$sha" "$state"
 printf 'Share with an approved tester: MULTICA_ENVIRONMENT=preview MULTICA_PORT=%s bash scripts/preview-environment.sh share-code recipient-public.pem > preview-code.enc\n' "$port"
-node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" "$$" "$((7200 - SECONDS))" 9>&- &
+printf 'Approve a known tester’s browser request: MULTICA_ENVIRONMENT=preview MULTICA_PORT=%s bash scripts/preview-environment.sh approve-phone REQUEST_ID\n' "$port"
+node scripts/preview-gateway.mjs "$port" "$web_port" "$api_port" "$dns" "$ip" "$$" "$((7200 - SECONDS))" "$state" 9>&- &
 wait "$!"
