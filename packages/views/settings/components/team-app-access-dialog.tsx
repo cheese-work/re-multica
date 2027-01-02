@@ -23,7 +23,11 @@ export function TeamAppAccessDialog({ wsId, member, close }: {
     retry: false, refetchOnMount: "always",
   });
   const save = useMutation({
-    mutationFn: (enabled: boolean) => api.setTeamAppAccess(wsId, member.id, enabled),
+    networkMode: "always",
+    mutationFn: (enabled: boolean) => {
+      if (!navigator.onLine) throw new Error("offline");
+      return api.setTeamAppAccess(wsId, member.id, enabled);
+    },
     onSuccess: (enabled) => {
       client.setQueryData(queryKey, enabled);
       void client.invalidateQueries({ queryKey: connectedAppsKeys.overview(wsId) });

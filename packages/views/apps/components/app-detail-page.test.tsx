@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -418,14 +418,18 @@ describe("Google Analytics setup", () => {
   });
   it("does not call GA4 offline", async () => {
     configured();
+    renderPage("ga4");
+    const check = await screen.findByRole("button", { name: "Check access" });
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     try {
-      renderPage("ga4");
-      await userEvent.click(await screen.findByRole("button", { name: "Check access" }));
+      act(() => window.dispatchEvent(new Event("offline")));
+      await userEvent.click(check);
       expect(await screen.findByRole("alert")).toHaveTextContent(/offline/i);
+      expect(check).toBeEnabled();
       expect(api.checkGA4Access).not.toHaveBeenCalled();
     } finally {
       online.mockRestore();
+      act(() => window.dispatchEvent(new Event("online")));
     }
   });
 });

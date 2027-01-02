@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
@@ -66,3 +66,28 @@ it.each([new Error("failed"), new SecondFactorCancelledError("cancelled")])(
     expect(await screen.findByText("Off")).toBeVisible();
   },
 );
+
+it.each([
+  { enabled: false, choice: "Grant access", confirmed: "Off" },
+  { enabled: true, choice: "Remove access", confirmed: "On" },
+])("fails $choice offline and preserves $confirmed after reconnecting", async ({ enabled, choice, confirmed }) => {
+  vi.mocked(api.getTeamAppAccess).mockResolvedValue(enabled);
+  const user = userEvent.setup();
+  renderDialog();
+  expect(await screen.findByText(confirmed)).toBeVisible();
+  if (enabled) await user.click(screen.getByRole("button", { name: choice }));
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    act(() => window.dispatchEvent(new Event("offline")));
+    await user.click(screen.getByRole("button", { name: choice }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not save team app access"));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(api.setTeamAppAccess).not.toHaveBeenCalled();
+  } finally {
+    online.mockRestore();
+    act(() => window.dispatchEvent(new Event("online")));
+  }
+  await user.click(screen.getByRole("button", { name: "Reopen access" }));
+  expect(await screen.findByText(confirmed)).toBeVisible();
+  expect(api.setTeamAppAccess).not.toHaveBeenCalled();
+});

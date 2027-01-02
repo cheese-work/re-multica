@@ -18,6 +18,7 @@ export function GA4Setup({ wsId, email, canConnect, refresh }: {
 }) {
   const { t } = useT("settings");
   const check = useMutation({
+    networkMode: "always",
     mutationFn: () => {
       if (!navigator.onLine) throw new Error("offline");
       return api.checkGA4Access(wsId);
