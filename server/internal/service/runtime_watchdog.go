@@ -110,11 +110,21 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 				actionStats[row.AgentID] = row
 			}
 		}
+		// Snapshot discarded members before this tick clears ordinary incidents.
+		orphans, err := q.ListOrphanedMachineQueueMembers(ctx, scope)
+		if err != nil {
+			return err
+		}
 		changes, err := q.SyncRuntimeQueueIncidents(ctx, db.SyncRuntimeQueueIncidentsParams{
 			Scope: scope, StalledAgentIds: stalled, ActionAgentIds: action, WaitingAgentIds: waiting,
 		})
 		if err != nil {
 			return err
+		}
+		for _, orphan := range orphans {
+			if err := settleMachineQueueMember(ctx, q, &pending, orphan.WorkspaceID, orphan.MemberKey, "queue/recovered"); err != nil {
+				return err
+			}
 		}
 		// Register everybody waiting on the machine before resolving any member.
 		for _, change := range changes {
@@ -282,17 +292,9 @@ func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries
 
 func recoverQueueNotice(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow) error {
 	if change.IncidentID.Valid {
-		rows, err := q.UpdateMachineQueueNotice(ctx, db.UpdateMachineQueueNoticeParams{
-			WorkspaceID: change.WorkspaceID, MemberKey: "queue_member_" + util.UUIDToString(change.IncidentID),
-			Phase: "queue/" + change.CTransition, DisplayDetails: []byte("{}"),
-		})
-		if err != nil {
+		memberKey := "queue_member_" + util.UUIDToString(change.IncidentID)
+		if err := settleMachineQueueMember(ctx, q, pending, change.WorkspaceID, memberKey, "queue/"+change.CTransition); err != nil {
 			return err
-		}
-		for _, row := range rows {
-			if row.Settled {
-				publishQueueNoticeChange(pending, protocol.EventInboxRead, change.WorkspaceID, row.ID, row.RecipientID)
-			}
 		}
 	}
 	title, body := change.AgentName+"'s queue stall cleared", "No eligible run has been waiting for 10 minutes."
@@ -309,6 +311,21 @@ func recoverQueueNotice(ctx context.Context, q *db.Queries, pending *inbox.Defer
 	}
 	for _, row := range rows {
 		publishQueueNoticeChange(pending, protocol.EventInboxRead, change.WorkspaceID, row.ID, row.RecipientID)
+	}
+	return nil
+}
+
+func settleMachineQueueMember(ctx context.Context, q *db.Queries, pending *inbox.Deferred, workspaceID pgtype.UUID, memberKey, phase string) error {
+	rows, err := q.UpdateMachineQueueNotice(ctx, db.UpdateMachineQueueNoticeParams{
+		WorkspaceID: workspaceID, MemberKey: memberKey, Phase: phase, DisplayDetails: []byte("{}"),
+	})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Settled {
+			publishQueueNoticeChange(pending, protocol.EventInboxRead, workspaceID, row.ID, row.RecipientID)
+		}
 	}
 	return nil
 }

@@ -65,6 +65,48 @@ func (q *Queries) AgentQueueStalled(ctx context.Context, arg AgentQueueStalledPa
 	return exists, err
 }
 
+const listOrphanedMachineQueueMembers = `-- name: ListOrphanedMachineQueueMembers :many
+SELECT DISTINCT notice.workspace_id, member.key::text AS member_key
+FROM inbox_item notice
+CROSS JOIN LATERAL jsonb_object_keys(notice.details) member(key)
+WHERE notice.type = 'runtime_queue_notice' AND notice.recipient_type = 'member'
+  AND notice.details ? 'machine_queue_key'
+  AND notice.details->>'runtime_stall' IN ('queue/stalled', 'queue/action_done')
+  AND ($1::uuid IS NULL OR notice.workspace_id = $1)
+  AND starts_with(member.key, 'queue_member_')
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_queue_stall stall
+      WHERE stall.workspace_id = notice.workspace_id
+        AND 'queue_member_' || stall.incident_id::text = member.key
+  )
+`
+
+type ListOrphanedMachineQueueMembersRow struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	MemberKey   string      `json:"member_key"`
+}
+
+// Teardown may delete an incident before the watchdog can emit its transition.
+func (q *Queries) ListOrphanedMachineQueueMembers(ctx context.Context, scope pgtype.UUID) ([]ListOrphanedMachineQueueMembersRow, error) {
+	rows, err := q.db.Query(ctx, listOrphanedMachineQueueMembers, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrphanedMachineQueueMembersRow{}
+	for rows.Next() {
+		var i ListOrphanedMachineQueueMembersRow
+		if err := rows.Scan(&i.WorkspaceID, &i.MemberKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeQueueFacts = `-- name: ListRuntimeQueueFacts :many
 SELECT r.id AS runtime_id, waiting.total, waiting.unexplained_over_five, waiting.oldest, waiting.known_reason, waiting.mixed,
        greatest(started.at, dispatched.at)::timestamptz AS last_claim

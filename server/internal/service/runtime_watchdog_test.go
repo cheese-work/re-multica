@@ -690,3 +690,56 @@ func TestRuntimeWatchdogNewAgentReopensActionDoneMachineNotice(t *testing.T) {
 		t.Fatalf("reopened notice rows = %d, unread events = %d, want one each", n, unread)
 	}
 }
+
+func TestRuntimeWatchdogDiscardedBuilderSettlesMachineNotice(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-machine"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
+	f.setOnline(0, false)
+	f.setOnline(1, false)
+	first := f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.watchdog(1)
+	var notice string
+	if err := f.pool.QueryRow(t.Context(), `UPDATE inbox_item SET read=true, archived=true
+		WHERE workspace_id=$1 AND details->>'runtime_stall'='queue/stalled' RETURNING id`, f.fx.WorkspaceID).Scan(&notice); err != nil {
+		t.Fatal(err)
+	}
+
+	builder := f.fx.Agent(t, "builder", f.runtimes[1], testutil.Cols{
+		"kind": "system", "system_key": "agent_builder:" + f.fx.UserID,
+	})
+	chatID := f.fx.ChatSession(t, builder)
+	f.fx.Task(t, builder, testutil.Cols{
+		"runtime_id": f.runtimes[1], "chat_session_id": chatID, "status": "queued", "created_at": f.now.Add(-11 * time.Minute),
+	})
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_queue_stall WHERE workspace_id=$1 AND agent_id=$2`, f.fx.WorkspaceID, builder); n != 1 {
+		t.Fatal("the Builder must join the machine incident before discard")
+	}
+	if err := f.svc.runInTx(t.Context(), func(q *db.Queries) error {
+		chat, err := q.GetChatSession(t.Context(), util.MustParseUUID(chatID))
+		if err != nil {
+			return err
+		}
+		_, err = DeleteChatSessionRows(t.Context(), q, chat)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE id=$1 AND details->>'runtime_stall'='queue/stalled'`, notice); n != 1 {
+		t.Fatal("discarding the Builder must keep the remaining agent's notice stalled")
+	}
+
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", first, f.now)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE id=$1 AND details->>'runtime_stall'='queue/recovered'`, notice); n != 1 {
+		t.Fatal("finishing the last run must clear the notice after the Builder was discarded")
+	}
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.watchdog(2)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id<>$2 AND NOT read AND NOT archived
+		AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("the next stall on the machine must produce a new unread notice")
+	}
+}

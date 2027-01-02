@@ -266,6 +266,22 @@ WHERE workspace_id = sqlc.arg('workspace_id') AND recipient_id = sqlc.arg('recip
   AND details->>'runtime_stall' = 'queue/action_done'
 RETURNING id;
 
+-- name: ListOrphanedMachineQueueMembers :many
+-- Teardown may delete an incident before the watchdog can emit its transition.
+SELECT DISTINCT notice.workspace_id, member.key::text AS member_key
+FROM inbox_item notice
+CROSS JOIN LATERAL jsonb_object_keys(notice.details) member(key)
+WHERE notice.type = 'runtime_queue_notice' AND notice.recipient_type = 'member'
+  AND notice.details ? 'machine_queue_key'
+  AND notice.details->>'runtime_stall' IN ('queue/stalled', 'queue/action_done')
+  AND (sqlc.narg('scope')::uuid IS NULL OR notice.workspace_id = sqlc.narg('scope'))
+  AND starts_with(member.key, 'queue_member_')
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_queue_stall stall
+      WHERE stall.workspace_id = notice.workspace_id
+        AND 'queue_member_' || stall.incident_id::text = member.key
+  );
+
 -- name: UpdateMachineQueueNotice :many
 -- The watchdog lock serializes joins, transitions and new notice creation.
 WITH input AS (
