@@ -87,6 +87,8 @@ A adição de chaves de dados protegidas por KMS, rotação, rollout e rollback 
 | `WEB_PUSH_PRIVATE_KEY` | vazio (desativado) | Chave privada EC P-256 em base64url sem padding (somente API), opcional, para notificações Web Push no navegador após fechar a página; o servidor deriva a chave pública. Mantenha a mesma chave em todas as réplicas da API de uma implantação e gere uma chave separada por implantação independente. Veja [Notificações no navegador](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications) |
 | `WEB_PUSH_CONTACT` | vazio (desativado) | Endereço de e-mail de administrador monitorado (endereço simples sem prefixo `mailto:`) pareado com `WEB_PUSH_PRIVATE_KEY`. Ambos precisam ser válidos ou o push no navegador permanece desativado, mantendo apenas alertas online |
 
+Cada configuração também aceita um caminho de arquivo via `WEB_PUSH_PRIVATE_KEY_FILE` ou `WEB_PUSH_CONTACT_FILE`. Um valor direto não vazio tem prioridade.
+
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` é retornada pelo endpoint não autenticado `/api/config` e fica visível para os clientes. Trate-a como configuração pública; nunca coloque credenciais, tokens ou outros segredos nela.
 </Callout>

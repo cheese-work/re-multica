@@ -87,6 +87,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `WEB_PUSH_PRIVATE_KEY` | 空（關閉） | 可選的未填充 base64url 編碼 P-256 EC 私鑰（僅限 API），用於在關閉頁面後透過 Web Push 推送瀏覽器通知；服務端會自動推導公鑰。同一部署的每個 API 副本使用相同金鑰，不同獨立部署請各自產生。詳見[瀏覽器通知](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications) |
 | `WEB_PUSH_CONTACT` | 空（關閉） | 與 `WEB_PUSH_PRIVATE_KEY` 配套的受監控管理員電子郵件（純信箱地址，不要加 `mailto:` 前綴）。兩項皆有效時才啟用瀏覽器推送，否則僅保留線上提醒 |
 
+每項設定也可透過 `WEB_PUSH_PRIVATE_KEY_FILE` 或 `WEB_PUSH_CONTACT_FILE` 指定檔案路徑。非空的直接設定值優先。
+
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` 會由無需認證的 `/api/config` 介面返回，客戶端可以讀取。請將它視為公開配置，切勿填入憑據、令牌或其他金鑰。
 </Callout>

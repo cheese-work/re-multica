@@ -1068,6 +1068,8 @@ Online alerts use the existing realtime connection. To also deliver notification
    ```
 
 2. Set `WEB_PUSH_PRIVATE_KEY` to that base64url value and `WEB_PUSH_CONTACT` to a monitored administrator email address (without a mailto prefix). The server derives the public key. With Compose, set both in the deployment environment and recreate the API container. Never expose the private key to the frontend or commit it.
+   To keep both values in files, mount their containing directory read-only in the API container and set `WEB_PUSH_PRIVATE_KEY_FILE` and `WEB_PUSH_CONTACT_FILE` to their container paths. Each non-empty direct variable takes precedence over its corresponding file. The API reads the files at startup and accepts a trailing newline. If a configured file is missing, unreadable, empty, or invalid, startup continues with browser push off. When enabled, `public_key_fingerprint` is the first eight bytes of SHA-256 over the raw uncompressed P-256 public key, encoded as lowercase hex.
+
 3. Allow outbound HTTPS on port 443 to `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com` and `*.notify.windows.com` (Windows Push Notification Services for Edge). Preserve the public origin and serve `/notifications.js` as JavaScript without a login redirect. In split-host setups the browser and API need working session cookies and CSRF configuration. Use separate web origins for separate installations.
 4. Sign in on the site and enable push under **Settings → Notifications**. On iOS or iPadOS 16.4+, first install to the Home Screen and launch from there. Close the page and trigger a mention from a different account. Check that the alert opens the right site and workspace.
 

@@ -87,6 +87,8 @@ Adding KMS-wrapped data keys, rotation, rollout, and rollback (`./agent_secrets 
 | `WEB_PUSH_PRIVATE_KEY` | empty (off) | Optional raw base64url P-256 EC private key (API only) for Web Push browser notifications after the page closes; the server derives the public key. Keep the same key across every API replica of one deployment and use a separate key per independent deployment. See [Browser notifications](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications) |
 | `WEB_PUSH_CONTACT` | empty (off) | Monitored administrator email address (plain address without `mailto:`) paired with `WEB_PUSH_PRIVATE_KEY`. Both must be valid or browser push stays off and browsers keep online-only alerts |
 
+Each setting also accepts a file path via `WEB_PUSH_PRIVATE_KEY_FILE` or `WEB_PUSH_CONTACT_FILE`. A non-empty direct value takes precedence.
+
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` is returned by the unauthenticated `/api/config` endpoint and is visible to clients. Treat it as public configuration; never put credentials, tokens, or other secrets in it.
 </Callout>

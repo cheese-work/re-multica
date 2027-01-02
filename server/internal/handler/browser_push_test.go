@@ -1,11 +1,16 @@
 package handler
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +26,88 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+func TestLoadBrowserPush(t *testing.T) {
+	private, public, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawPublic, err := base64.RawURLEncoding.DecodeString(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(rawPublic)
+	fingerprint := fmt.Sprintf("%x", digest[:8])
+	const contact = "admin@example.org"
+
+	dir := t.TempDir()
+	write := func(name, value string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	keyFile := write("key", private+"\n")
+	contactFile := write("contact", contact+"\r\n")
+	empty := write("empty", "")
+	const invalid = "invalid-secret-marker"
+	bad := write("invalid", invalid)
+	missing := filepath.Join(dir, "missing")
+	for _, tc := range []struct {
+		name, key, contact, keyFile, contactFile string
+		enabled, warn                            bool
+	}{
+		{name: "unconfigured"},
+		{name: "files", keyFile: keyFile, contactFile: contactFile, enabled: true},
+		{name: "direct only", key: private, contact: contact, enabled: true},
+		{name: "direct wins", key: private, contact: contact, keyFile: missing, contactFile: bad, enabled: true},
+		{name: "mixed", key: private, keyFile: missing, contactFile: contactFile, enabled: true},
+		{name: "invalid direct wins", key: invalid, keyFile: keyFile, contactFile: contactFile, warn: true},
+		{name: "one path unset", keyFile: keyFile, warn: true},
+		{name: "missing", keyFile: missing, contactFile: missing, warn: true},
+		{name: "unreadable", keyFile: keyFile, contactFile: dir, warn: true},
+		{name: "empty key", keyFile: empty, contactFile: contactFile, warn: true},
+		{name: "empty contact", keyFile: keyFile, contactFile: empty, warn: true},
+		{name: "invalid key", keyFile: bad, contactFile: contactFile, warn: true},
+		{name: "invalid contact", keyFile: keyFile, contactFile: bad, warn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WEB_PUSH_PRIVATE_KEY", tc.key)
+			t.Setenv("WEB_PUSH_CONTACT", tc.contact)
+			t.Setenv("WEB_PUSH_PRIVATE_KEY_FILE", tc.keyFile)
+			t.Setenv("WEB_PUSH_CONTACT_FILE", tc.contactFile)
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			cfg := loadBrowserPush()
+			if (cfg != nil) != tc.enabled {
+				t.Fatalf("push enabled = %t, want %t", cfg != nil, tc.enabled)
+			}
+			if cfg != nil && (cfg.private != private || cfg.public != public || cfg.contact != contact) {
+				t.Fatal("incorrect push settings")
+			}
+			log := logs.String()
+			if strings.Contains(log, private) || strings.Contains(log, contact) || strings.Contains(log, invalid) || strings.Contains(log, dir) {
+				t.Fatal("push startup log leaked configuration")
+			}
+			if tc.warn {
+				if strings.Count(log, "\n") != 1 || !strings.Contains(log, "level=WARN msg=\"browser push disabled") {
+					t.Fatal("expected one warning")
+				}
+			} else if tc.enabled {
+				if strings.Count(log, "\n") != 1 || !strings.Contains(log, "public_key_fingerprint="+fingerprint) {
+					t.Fatal("expected one log with the public key fingerprint")
+				}
+			} else if log != "" {
+				t.Fatal("expected no logs for unconfigured push")
+			}
+		})
+	}
+}
 
 func TestBrowserPushDestination(t *testing.T) {
 	for _, raw := range []string{
