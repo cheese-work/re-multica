@@ -7,7 +7,10 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -34,10 +37,10 @@ func TestIsolatedEgressMint(t *testing.T) {
 	payload := func(profile string) map[string]any {
 		return map[string]any{"task_id": task, "repo_url": repo, "purpose": "isolated-egress", "profile": profile}
 	}
-	request := func(t *testing.T, r *http.Request, status int, wantToken bool) {
+	request := func(t *testing.T, handler http.Handler, r *http.Request, status int, wantToken bool) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		testHandler.IssueDaemonGitHubRepoToken(w, withURLParam(r, "workspaceId", testWorkspaceID))
+		handler.ServeHTTP(w, withURLParam(r, "workspaceId", testWorkspaceID))
 		var response daemonGitHubRepoTokenResponse
 		_ = json.Unmarshal(w.Body.Bytes(), &response)
 		if w.Code != status || (response.Token != "") != wantToken ||
@@ -46,9 +49,10 @@ func TestIsolatedEgressMint(t *testing.T) {
 				w.Code, response.Token != "", response.Managed, response.Repo, status, wantToken)
 		}
 	}
+	mintHandler := http.HandlerFunc(testHandler.IssueDaemonGitHubRepoToken)
 	send := func(t *testing.T, fields map[string]any, runtime string, status int, wantToken bool) {
 		t.Helper()
-		request(t, newDaemonTokenRequest(http.MethodPost, "/github/repo-token", fields, testWorkspaceID, runtime), status, wantToken)
+		request(t, mintHandler, newDaemonTokenRequest(http.MethodPost, "/github/repo-token", fields, testWorkspaceID, runtime), status, wantToken)
 	}
 
 	for _, tc := range []struct {
@@ -105,7 +109,7 @@ func TestIsolatedEgressMint(t *testing.T) {
 		fields["repo_url"] = repo
 		fields["repo_urls"] = []string{repo}
 		send(t, fields, daemonID, http.StatusBadRequest, false)
-		request(t, newRequest(http.MethodPost, "/github/repo-token", payload("push")), http.StatusForbidden, false)
+		request(t, mintHandler, newRequest(http.MethodPost, "/github/repo-token", payload("push")), http.StatusForbidden, false)
 		if len(fake.requests) != before {
 			t.Fatal("refused requests reached GitHub")
 		}
@@ -120,6 +124,37 @@ func TestIsolatedEgressMint(t *testing.T) {
 		if len(fake.requests) != before {
 			t.Fatal("isolated profile bypassed workspace read grant policy")
 		}
+	})
+	t.Run("daemon auth credentials", func(t *testing.T) {
+		pat, _ := insertTestPAT(t, time.Time{})
+		user, err := testHandler.Queries.GetUser(t.Context(), parseUUID(testUserID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		jwt, err := testHandler.issueJWT(user, auth.SessionClientLogin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint := middleware.DaemonAuth(testHandler.Queries, nil, nil)(mintHandler)
+		send := func(t *testing.T, token string, fields map[string]any, status int, wantToken bool) {
+			t.Helper()
+			r := newRequest(http.MethodPost, "/github/repo-token", fields)
+			r.Header.Set("Authorization", "Bearer "+token)
+			request(t, endpoint, r, status, wantToken)
+		}
+		t.Run("ordinary PAT", func(t *testing.T) {
+			send(t, pat, map[string]any{"task_id": task, "repo_url": repo}, http.StatusOK, true)
+		})
+		t.Run("isolated PAT", func(t *testing.T) {
+			send(t, pat, payload("read"), http.StatusOK, true)
+		})
+		t.Run("isolated JWT", func(t *testing.T) {
+			before := len(fake.requests)
+			send(t, jwt, payload("read"), http.StatusForbidden, false)
+			if len(fake.requests) != before {
+				t.Fatal("JWT-authenticated request reached GitHub")
+			}
+		})
 	})
 	t.Run("ordinary mint", func(t *testing.T) {
 		before := len(fake.requests)

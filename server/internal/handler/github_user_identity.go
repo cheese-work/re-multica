@@ -1146,8 +1146,10 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusBadRequest, "invalid isolated egress token request")
 			return
 		}
-		if middleware.DaemonWorkspaceIDFromContext(r.Context()) == "" {
-			writeError(w, http.StatusForbidden, "isolated egress requires a daemon credential")
+		switch middleware.DaemonAuthPathFromContext(r.Context()) {
+		case middleware.DaemonAuthPathPAT, middleware.DaemonAuthPathDaemonToken:
+		default:
+			writeError(w, http.StatusForbidden, "isolated egress requires a daemon PAT or daemon token")
 			return
 		}
 	} else if req.Profile != "" {
