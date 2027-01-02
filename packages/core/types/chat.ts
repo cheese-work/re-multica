@@ -1,4 +1,4 @@
-import type { AgentTask } from "./agent";
+import type { AgentTask, TaskCancellationActor } from "./agent";
 
 /** A user's pinned "quick agent" for the Chat list top bar. */
 export interface ChatPinnedAgent {
@@ -171,6 +171,7 @@ export interface ChatMessage {
    * check-in input row's `task_id`. Absent when identical or on older servers.
    */
   input_task_id?: string | null;
+  cancelled_by?: TaskCancellationActor;
   created_at: string;
   /**
    * Attachments linked to this message via the attachment table's

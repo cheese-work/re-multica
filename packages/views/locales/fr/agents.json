@@ -202,6 +202,8 @@
     "model_unlisted": "{{model}} ne figure pas dans la liste des modèles de l'environnement d'exécution. Les exécutions peuvent échouer.",
     "model_unverified": "Impossible de vérifier {{model}} dans la liste des modèles de l'environnement d'exécution.",
     "check_again": "Revérifier",
+    "queue_stalled": "Des exécutions en retard attendent de démarrer.",
+    "queue_paused": "Des exécutions en retard attendent l’environnement mis en pause.",
     "runs_failing": "Les {{runs}} dernières exécutions ont échoué : {{reason}}. Premier échec : {{time}}.",
     "checked_on": "Vérifié sur {{name}}."
   },

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -52,12 +53,6 @@ func backendResumeContinuityNotice(task Task) string {
 	return sessionContinuityNoticeFor(task)
 }
 
-func isTevoGitHubRepository(repoURL string) bool {
-	host, path, _ := strings.Cut(repoIdentity(repoURL), "/")
-	owner, name, _ := strings.Cut(path, "/")
-	return host == "github.com" && strings.EqualFold(owner, "tevo-studio") && name != "" && !strings.Contains(name, "/")
-}
-
 func taskGitIdentityBlock(task Task, mode execenv.GitHubCLIAuthMode) string {
 	agentName := ""
 	if task.Agent != nil {
@@ -69,7 +64,7 @@ func taskGitIdentityBlock(task Task, mode execenv.GitHubCLIAuthMode) string {
 	}
 	var tevo, other bool
 	for _, repo := range strings.Split(repos, "\n") {
-		if isTevoGitHubRepository(repo) {
+		if repocache.IsTevoGitHubRepository(repo) {
 			tevo = true
 		} else {
 			other = true

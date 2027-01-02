@@ -348,6 +348,7 @@ export interface TaskCancellationActor {
 }
 
 export interface AgentTask {
+  queue_wait?: { reason: string; attempts?: number; next_try_at?: string };
   provider_wait_reason?: string;
   capacity_spill_from_runtime_id?: string;
   capacity_spill_reason?: string;
@@ -654,6 +655,7 @@ export interface Agent {
   runtime_id: string;
   /** False exactly when the agent has no runtime. Older backends omit it. */
   runtime_bound?: boolean;
+  queue_stalled?: boolean;
   /** Privacy-safe coarse liveness for a runtime hidden from the runtime list. */
   runtime_availability?: "online" | "unstable" | "offline";
   /** On list reads, for people who may manage the agent. Read it through

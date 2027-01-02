@@ -54,6 +54,7 @@ type daemonSyncGitHubPRItem struct {
 	Draft             bool                         `json:"draft,omitempty"`
 	Merged            bool                         `json:"merged,omitempty"`
 	HTMLURL           string                       `json:"html_url"`
+	BaseRef           string                       `json:"base_ref,omitempty"`
 	Branch            string                       `json:"branch,omitempty"`
 	AuthorLogin       string                       `json:"author_login,omitempty"`
 	AuthorAvatarURL   string                       `json:"author_avatar_url,omitempty"`
@@ -287,6 +288,7 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		State:           state,
 		HtmlUrl:         htmlURL,
 		Branch:          ptrToText(strPtrOrNil(item.Branch)),
+		BaseRef:         item.BaseRef,
 		AuthorLogin:     ptrToText(strPtrOrNil(item.AuthorLogin)),
 		AuthorAvatarUrl: ptrToText(strPtrOrNil(item.AuthorAvatarURL)),
 		MergedAt:        parseGHTime(item.MergedAt),
@@ -450,6 +452,7 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	// The merge is known only from this daemon's report, so an issue it
 	// completes is completed by the daemon's owner.
 	completeCtx := withMemberWakeupActor(ctx, ownerUUID)
+	h.syncMilestonePR(ctx, pr, touched)
 	for issueID := range touched {
 		h.maybeAutoCompleteIssue(completeCtx, ws.ID, issueID, resolver)
 	}
@@ -669,6 +672,7 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 			AvatarURL string `json:"avatar_url"`
 		} `json:"user"`
 		Base struct {
+			Ref  string
 			Repo struct {
 				Name  string `json:"name"`
 				Owner struct {
@@ -697,6 +701,7 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 			State:               state,
 			HtmlUrl:             htmlURL,
 			Branch:              ptrToText(strPtrOrNil(payload.Head.Ref)),
+			BaseRef:             payload.Base.Ref,
 			AuthorLogin:         ptrToText(strPtrOrNil(payload.User.Login)),
 			AuthorAvatarUrl:     ptrToText(strPtrOrNil(payload.User.AvatarURL)),
 			MergedAt:            parseGHTime(payload.MergedAt),
@@ -720,6 +725,7 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 			State:           state,
 			HtmlUrl:         htmlURL,
 			Branch:          ptrToText(strPtrOrNil(payload.Head.Ref)),
+			BaseRef:         payload.Base.Ref,
 			AuthorLogin:     ptrToText(strPtrOrNil(payload.User.Login)),
 			AuthorAvatarUrl: ptrToText(strPtrOrNil(payload.User.AvatarURL)),
 			MergedAt:        parseGHTime(payload.MergedAt),

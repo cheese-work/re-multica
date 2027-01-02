@@ -156,7 +156,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   // and it resolves a direct link to an agent the list doesn't have, telling
   // 403/404 apart from a transient failure. Creation hydrates this same key,
   // so a newly-created agent renders immediately.
-  const detailQuery = useQuery(agentDetailOptions(wsId, agentId));
+  const detailQuery = useQuery({ ...agentDetailOptions(wsId, agentId), refetchInterval: 30_000 });
   const detailError = detailQuery.error;
   const isForbidden =
     detailError instanceof ApiError && detailError.status === 403;

@@ -132,6 +132,17 @@
     "error_unknown": "Something went wrong. Try again, and if the problem persists, contact the workspace admin."
   },
   "config_approval": {
+    "waiting_title": "Waiting for approval",
+    "waiting_owner": "{{name}} · Workspace owner",
+    "ask_shared_issue": "Ask in a shared issue",
+    "ask_shared_issue_hint": "File a new request in an issue the workspace owner can open.",
+    "remind": "Remind",
+    "remind_sending": "Sending...",
+    "remind_retry": "Try again",
+    "remind_failed": "Couldn’t send the reminder.",
+    "remind_sent": "Reminder sent.",
+    "remind_already": "Already reminded.",
+    "remind_next": "Next reminder available {{time}}.",
     "provider_limits": "Provider limits",
     "clear_provider_limits": "Lift both provider limits.",
     "provider_routes_changed": "Provider routes changed. Check routes again and confirm the updated list.",

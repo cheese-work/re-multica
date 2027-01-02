@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,8 +14,7 @@ import (
 
 // Keep every database-backed suite on the explicit opt-in path.
 func TestDatabaseTestsHaveNoDefaultURL(t *testing.T) {
-	_, source, _, _ := runtime.Caller(0)
-	err := filepath.WalkDir(filepath.Join(filepath.Dir(source), "../.."), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join("..", ".."), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

@@ -190,6 +190,8 @@
     "model_unlisted": "运行时的模型列表中没有 {{model}}。运行可能失败。",
     "model_unverified": "无法根据运行时的模型列表检查 {{model}}。",
     "check_again": "重新检查",
+    "queue_stalled": "超时的运行正在等待启动。",
+    "queue_paused": "超时的运行正在等待已暂停的运行环境恢复。",
     "runs_failing": "最近 {{runs}} 次运行均失败：{{reason}}。首次失败于{{time}}。",
     "checked_on": "已在 {{name}} 上检查。"
   },

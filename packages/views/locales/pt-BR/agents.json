@@ -202,6 +202,8 @@
     "model_unlisted": "{{model}} não está na lista de modelos do ambiente de execução. As execuções podem falhar.",
     "model_unverified": "Não foi possível verificar {{model}} na lista de modelos do ambiente de execução.",
     "check_again": "Verificar novamente",
+    "queue_stalled": "Há execuções atrasadas aguardando para começar.",
+    "queue_paused": "Há execuções atrasadas aguardando o ambiente pausado.",
     "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}.",
     "checked_on": "Verificado em {{name}}."
   },
