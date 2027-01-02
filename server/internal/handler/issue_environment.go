@@ -129,7 +129,11 @@ func validateIssueEnvironmentReport(env *IssueEnvironmentReport, now time.Time) 
 	}
 	// A daemon older than kinds sends none, and one newer than this server may
 	// send a kind it does not know; both are shown as a server.
-	if env.Kind != issueEnvironmentKindApp {
+	switch env.Kind {
+	case protocol.EnvironmentKindAndroidScreen, protocol.EnvironmentKindAndroidATD:
+		env.URL = ""
+	case issueEnvironmentKindApp:
+	default:
 		env.Kind = issueEnvironmentKindServer
 	}
 	switch {

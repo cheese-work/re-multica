@@ -5663,6 +5663,10 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 		// Not one of ours (stale relay fanout, or the runtime was just pruned).
 		return
 	}
+	if strings.HasPrefix(kind, protocol.PendingWorkKindScreen+"/") {
+		d.handleEnvironmentScreen(d.recoveryContext(), runtimeID, kind)
+		return
+	}
 	// Environment commands have their own claim, and are answered by a member
 	// waiting in the sidebar, so they skip the heartbeat and its rate limit.
 	if kind == protocol.PendingWorkKindEnvironmentCommand {

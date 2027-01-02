@@ -2236,6 +2236,12 @@
     }
   },
   "environments": {
+    "view_screen": "画面を表示",
+    "screen_waiting": "デバイスの画面を待機しています...",
+    "screen_unavailable": "デバイスの画面を表示できません。",
+    "screen_audience": "この課題を閲覧できる人だけが、この画面を表示できます。",
+    "screen_ended": "エージェントの実行が終了しました。",
+    "screen_atd": "ATD の画面は表示できません。グラフィックスを有効にした Google APIs の AVD を使用してください。",
     "section_title": "環境",
     "running_count_other": "{{count}} 件実行中",
     "this_machine": "このマシン",

@@ -588,7 +588,7 @@ export const IssueEnvironmentSchema = z.object({
   agent_id: z.string().nullable().optional().default(null),
   local_key: z.string().catch(""),
   source: z.enum(["config", "detected"]).catch("detected"),
-  kind: z.enum(["server", "app"]).catch("server"),
+  kind: z.enum(["server", "app", "android_screen", "android_atd"]).catch("server"),
   repo: z.string().optional().default(""),
   name: z.string(),
   label: z.string().optional().default(""),
