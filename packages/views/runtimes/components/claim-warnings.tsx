@@ -204,7 +204,7 @@ export function AgentClaimWarning({ agentId, runtimes }: { agentId: string; runt
     const reason = queuedRunReason(task, runtime, active.get(task.runtime_id), agent, tasks);
     const wait = runtime?.machine_queue_wait;
     if (wait && (!reason || wait.reason === reason)) return [formatWait(wait)];
-    return reason ? [t(($) => $.claim_pause.reason[reason])] : [];
+    return [t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason ?? "unknown"]) })];
   }));
   return reasons.size > 0 ? (
     <p className="text-caption text-warning">

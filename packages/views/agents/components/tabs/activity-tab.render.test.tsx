@@ -19,6 +19,7 @@ import {
 
 import enRuntimes from "../../../locales/en/runtimes.json";
 import { AgentClaimWarning } from "../../../runtimes/components/claim-warnings";
+import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
 
 const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents, runtimes: enRuntimes } };
@@ -89,7 +90,13 @@ function renderTab(performance = false, onViewAll = vi.fn(), showWarning = false
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  if (showWarning) queryClient.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, snapshotRef.current);
+  if (showWarning) {
+    queryClient.setQueryData(workspaceListOptions().queryKey, [{
+      id: "ws-1", slug: "acme", name: "Acme", description: null, context: null,
+      settings: {}, repos: [], issue_prefix: "TEST", avatar_url: null, created_at: "", updated_at: "",
+    }]);
+    queryClient.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, snapshotRef.current);
+  }
   const navigation: NavigationAdapter = {
     push: vi.fn(),
     replace: vi.fn(),
@@ -413,11 +420,11 @@ it("shows the stored claim failure on the agent page and queued run row", async 
   renderTab(false, vi.fn(), true);
   await screen.findByText(/^Waiting.*Reading pull request evidence timed out/);
   expect(await screen.findByText(/^Reading pull request evidence timed out/)).toHaveTextContent(/3 failed claims.*Next try/);
-  expect(screen.queryByText(/Reason not reported/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Cause unknown/)).not.toBeInTheDocument();
 });
 
 it("shows the fallback for a queued run with no reported reason", async () => {
   snapshotRef.current = [{ ...historyTask(0), status: "queued", completed_at: null }];
   renderTab(false, vi.fn(), true);
-  expect(await screen.findByText("Waiting · Reason not reported")).toBeVisible();
+  expect(await screen.findByText("Waiting · Cause unknown")).toBeVisible();
 });
