@@ -2589,6 +2589,11 @@
       }
     },
     "app_page": {
+      "project_access": "프로젝트 액세스",
+      "project_access_hint": "연결된 프로젝트의 실행은 이 커넥터를 읽을 수 있습니다.",
+      "project_link": "프로젝트 연결",
+      "project_unlink": "프로젝트 연결 해제",
+      "project_error": "프로젝트 연결을 불러오거나 변경할 수 없습니다.",
       "agents_title": "에이전트",
       "agents_empty": "이 워크스페이스에 아직 에이전트가 없습니다.",
       "source_label": "{{agent}}이(가) {{app}}에 사용하는 계정",

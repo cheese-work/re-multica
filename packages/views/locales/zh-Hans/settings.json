@@ -2589,6 +2589,11 @@
       }
     },
     "app_page": {
+      "project_access": "项目访问权限",
+      "project_access_hint": "关联项目中的运行可以读取此连接器。",
+      "project_link": "关联项目",
+      "project_unlink": "取消关联项目",
+      "project_error": "无法加载或更改项目关联。",
       "agents_title": "智能体",
       "agents_empty": "此工作区还没有智能体。",
       "source_label": "{{agent}} 使用 {{app}} 时用的账号",

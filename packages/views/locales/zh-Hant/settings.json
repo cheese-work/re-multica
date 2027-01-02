@@ -2589,6 +2589,11 @@
       }
     },
     "app_page": {
+      "project_access": "專案存取權",
+      "project_access_hint": "已連結專案中的執行可以讀取此連接器。",
+      "project_link": "連結專案",
+      "project_unlink": "解除專案連結",
+      "project_error": "無法載入或變更專案連結。",
       "agents_title": "AI 代理",
       "agents_empty": "此工作區還沒有 AI 代理。",
       "source_label": "{{agent}} 使用 {{app}} 時用的帳號",
