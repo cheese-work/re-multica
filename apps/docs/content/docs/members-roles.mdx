@@ -23,7 +23,7 @@ A workspace must always keep at least one `owner`: the last `owner` cannot be de
 
 <RolesDemo />
 
-In **Settings → Members**, owners and admins can review the permissions and restrictions shown for each available role. Members see the permitted actions shown for their own role.
+In **Settings → Members**, owners and admins can review the permissions and restrictions shown for each available role. By default, members and guests see only actions allowed for their own role when they can open this page. Owners and admins can turn off **Show role permissions to members and guests** for the workspace. This hides the summary without changing access. A role with no actions to show has no summary card.
 
 <Callout type="info">
 Guests cannot run agents. Each agent has its own Access scope, and `owner` and `admin` cannot bypass it to run agents they were not granted. See [Agents](/agents#permissions-and-access).
@@ -43,7 +43,7 @@ The invitee accepts by logging in with that email — no prior signup is needed.
 
 Click **Copy personal link** after sending, or **Copy link** next to the address under **Pending invitations**. Send it privately if the email gets missed. Only the invited account can accept. Copying uses the same invitation without sending another email, reserving another seat, or extending the expiry.
 
-To invite a group, choose a role and expiry under **General links**. Anyone with the link can sign in and join with that role until it expires or you revoke it. Replacing it immediately disables the previous general link. Personal invitations are unaffected.
+To invite a group, choose a role and expiry under **General links**. Anyone with the link can sign in and join with that role until it expires or you revoke it. A link lasts 7 days by default and 30 days at most, and lets in up to 100 people. Replacing it immediately disables the previous general link, and so does removing a member or making one a guest: create a new one if you still need it. Personal invitations are unaffected.
 
 <Callout type="info">
 **Multica Cloud**: members and pending invitations count toward the plan's member limit: up to 2 on Free, the seats you have bought on Pro and Business, and no limit on Scale. Guests don't count. See [Plans and billing](/billing#members).

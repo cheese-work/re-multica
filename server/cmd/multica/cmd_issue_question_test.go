@@ -30,6 +30,7 @@ func newIssueQuestionAskTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ask"}
 	cmd.Flags().String("file", "", "")
 	cmd.Flags().String("decision-kind", "", "")
+	cmd.Flags().String("concept-decision-url", "", "")
 	cmd.Flags().String("change-summary", "", "")
 	cmd.Flags().String("content", "", "")
 	cmd.Flags().Bool("content-stdin", false, "")
@@ -49,7 +50,7 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		parentID = "33333333-3333-4333-8333-333333333333"
 	)
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("questions.json", []byte(questionFileJSON), 0o644); err != nil {
+	if err := os.WriteFile("questions.json", []byte(strings.Replace(questionFileJSON, "{", `{"ui_comparison":{"route":"/new-page","role":"owner","width":1440,"draft_screenshot":"draft.png","new_page":true},`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile("why.md", []byte("The filter decides how this is built.\n"), 0o644); err != nil {
@@ -63,6 +64,9 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID:
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TST-1"})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/comments":
+			if got := r.Header.Get(agentquestion.UIComparisonHeader); got != agentquestion.UIComparisonVersion {
+				t.Errorf("UI comparison capability = %q", got)
+			}
 			keys = append(keys, r.Header.Get("Idempotency-Key"))
 			_ = json.NewDecoder(r.Body).Decode(&gotBody)
 			w.WriteHeader(http.StatusCreated)
@@ -84,6 +88,7 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		_ = cmd.Flags().Set("content-file", "why.md")
 		_ = cmd.Flags().Set("parent", parentID)
 		_ = cmd.Flags().Set("decision-kind", "gate2_preview")
+		_ = cmd.Flags().Set("concept-decision-url", "https://example.test/issues/design#decision")
 		_ = cmd.Flags().Set("change-summary", "  Hai bản xem trước  ")
 		_ = cmd.Flags().Set("output", output)
 		stderr := captureStderr(t)
@@ -268,6 +273,21 @@ func TestRunIssueQuestionAskRejectsInvalidFileBeforeSending(t *testing.T) {
 	err := runIssueQuestionAsk(cmd, []string{"TST-1"})
 	if err == nil || !strings.Contains(err.Error(), "options[1].id") {
 		t.Fatalf("expected the duplicate option id to be named, got %v", err)
+	}
+}
+
+func TestRunIssueQuestionAskExplainsMissingPreviewEvidence(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("questions.json", []byte(questionFileJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newIssueQuestionAskTestCmd()
+	_ = cmd.Flags().Set("file", "questions.json")
+	_ = cmd.Flags().Set("decision-kind", "gate2_preview")
+	_ = cmd.Flags().Set("concept-decision-url", "https://example.test/issues/design#decision")
+	err := runIssueQuestionAsk(cmd, []string{"TST-1"})
+	if err == nil || !strings.Contains(err.Error(), "ui_comparison.new_page") || !strings.Contains(err.Error(), "--attachment") {
+		t.Fatalf("expected instructions for adding preview evidence, got %v", err)
 	}
 }
 

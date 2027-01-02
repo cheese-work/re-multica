@@ -28,7 +28,7 @@ func TestGuestWorkspaceResponseOmitsConfiguration(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	workspaceID := dbfx.Workspace(t, "Guest shell "+suffix, "guest-shell-"+suffix, testutil.Cols{
 		"context":  "internal agent instructions",
-		"settings": `{"github_enabled": true, "github_pr_sidebar_enabled": false, "internal_flag": "x"}`,
+		"settings": `{"github_enabled": true, "github_pr_sidebar_enabled": false, "show_member_permissions": false, "internal_flag": "x"}`,
 		"repos":    `[{"url": "https://github.com/acme/private"}]`,
 	})
 	dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1`, workspaceID)
@@ -73,8 +73,8 @@ func TestGuestWorkspaceResponseOmitsConfiguration(t *testing.T) {
 			t.Errorf("guest %s: repos = %v, want empty", name, ws.Repos)
 		}
 		settings, _ := ws.Settings.(map[string]any)
-		if fmt.Sprint(settings) != "map[github_enabled:true github_pr_sidebar_enabled:false]" {
-			t.Errorf("guest %s: settings = %v, want only the GitHub display flags", name, ws.Settings)
+		if fmt.Sprint(settings) != "map[github_enabled:true github_pr_sidebar_enabled:false show_member_permissions:false]" {
+			t.Errorf("guest %s: settings = %v, want only the display flags", name, ws.Settings)
 		}
 	}
 
@@ -418,7 +418,7 @@ func TestJoinShareLinkWithGuestInvitationTakesANewSlot(t *testing.T) {
 	pendingInvitation(t, workspaceID, "other-"+uuid.NewString()+"@multica.ai", "") // the fifth slot
 	useMemberLimit(t, workspaceID, entitlement.ActionEnforce, 5)
 
-	wantMemberLimitReached(t, joinWorkspaceByLink(t, link.Code, userID))
+	wantMemberLimitReached(t, joinWorkspaceByLink(t, link.Code.String, userID))
 	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID); n != 0 {
 		t.Fatalf("refused join created %d members", n)
 	}

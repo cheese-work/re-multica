@@ -10,7 +10,7 @@ once a URL or concrete target exists.
 - [The invariant](#the-invariant)
 - [Supported URL source families](#supported-url-source-families)
 - [Local archive or directory import](#local-archive-or-directory-import)
-- [Direct URL flow](#direct-url-flow)
+- [Local import results](#local-import-results)
 - [Additive add vs replace-all set](#additive-add-vs-replace-all-set)
 - [Reserved SKILL.md supporting file](#reserved-skillmd-supporting-file)
 - [Same-name conflicts: --on-conflict](#same-name-conflicts---on-conflict)
@@ -23,11 +23,10 @@ once a URL or concrete target exists.
 
 A skill is installed for Multica only when it exists in the current workspace's
 skill database. The single supported path that puts it there is the workspace
-import endpoint. It accepts either a hosted URL or an uploaded local archive
-(`.skill` / `.zip`), driven by this CLI:
+import endpoint. Only the workspace owner signed in through the web app
+can import or refresh hosted skills. CLI imports support local files and directories.
 
 ```bash
-multica skill import --url <url> --output json                # hosted source
 multica skill import --file <path-to.skill> --output json     # local archive
 multica skill import --dir <path-to-skill-dir> --output json  # local directory, packed by the CLI
 ```
@@ -49,22 +48,8 @@ environment, not the Multica workspace DB, so Multica cannot manage or bind it.
 
 ## Supported URL source families
 
-The import endpoint accepts these hosts (and `www.` variants). Pass any of these
-forms to `multica skill import --url <url> --output json`:
-
-```bash
-multica skill import --url clawhub.ai/owner/skill --output json
-multica skill import --url skills.sh/owner/repo/skill --output json
-multica skill import --url github.com/owner/repo --output json
-multica skill import --url github.com/owner/repo/tree/main/path/to/skill --output json
-multica skill import --url github.com/owner/repo/blob/main/path/to/SKILL.md --output json
-```
-
-- `clawhub.ai`, `skills.sh`, `github.com` are the recognized hosts.
-- A GitHub URL may be a bare `owner/repo`, a `/tree/{ref}/...` directory, or a
-  `/blob/{ref}/.../SKILL.md` file.
-- A bare ClawHub slug (no host) is accepted and routed to ClawHub.
-- Any other host is rejected with a 400 naming the supported sources.
+The owner can import from `github.com` (excluding Vercel repositories) or
+`clawhub.ai` in the web app. Do not repackage a blocked URL as a local import.
 
 URL imports and refreshes require every directory listing and eligible
 supporting-file download to succeed before saving the bundle. A failed refresh
@@ -100,19 +85,9 @@ applies. While packing it skips `.git`, `node_modules`, `__MACOSX`,
 `.DS_Store`, `._*` files, symlinks, and binary or non-UTF-8 files, and it fails
 when `SKILL.md` is missing or the directory has more than 512 supporting files.
 
-Any source that is neither a local archive nor a local directory goes through
-`--url`.
+## Local import results
 
-## Direct URL flow
-
-1. When the request contains a concrete URL, the import endpoint can be called
-directly; search is not required by the API:
-
-```bash
-multica skill import --url <url> --output json
-```
-
-2. Treat the response as the source of truth. Current CLI imports use the
+Treat the response as the source of truth. Current CLI imports use the
 structured import result envelope:
 
 ```json
@@ -139,7 +114,7 @@ array of its supporting files. Report the relevant fields:
 Because the response is structured, read these returned fields instead of guessing
 whether the import succeeded.
 
-3. Agent-skill binding is a separate mutable operation. `add` preserves existing
+Agent-skill binding is a separate mutable operation. `add` preserves existing
 assignments and appends the new id:
 
 ```bash
@@ -178,7 +153,7 @@ for the primary skill content" — only fires on the dedicated single-file endpo
 
 ## Same-name conflicts: --on-conflict
 
-Default behavior is safe: `multica skill import --url <url>` is equivalent to
+Default behavior is safe: `multica skill import --file review-helper.skill` is equivalent to
 `--on-conflict fail`. If the imported skill name already exists, the command
 prints a structured `conflict` result and exits non-zero; no skill is created or
 updated.
@@ -202,16 +177,16 @@ Concrete examples:
 
 ```bash
 # Safe default. Fails with status=conflict if review-helper already exists.
-multica skill import --url https://skills.sh/acme/repo/review-helper --output json
+multica skill import --file review-helper.skill --output json
 
 # Replace the existing same-name skill, preserving its ID and agent bindings.
-multica skill import --url https://skills.sh/acme/repo/review-helper --on-conflict overwrite --output json
+multica skill import --file review-helper.skill --on-conflict overwrite --output json
 
 # Keep the existing skill and import a copy such as review-helper-2.
-multica skill import --url https://skills.sh/acme/repo/review-helper --on-conflict rename --output json
+multica skill import --file review-helper.skill --on-conflict rename --output json
 
 # Batch-friendly behavior: leave the existing skill alone and mark it skipped.
-multica skill import --url https://skills.sh/acme/repo/review-helper --on-conflict skip --output json
+multica skill import --file review-helper.skill --on-conflict skip --output json
 ```
 
 Legacy compatibility: clients that do not send `on_conflict` keep the old
@@ -251,24 +226,16 @@ dodge the conflict.
 
 ## Updating an already-imported skill
 
-When the goal is to pull the latest version of a skill that is already in the
-workspace, prefer `refresh` over re-typing the import URL:
-
-```bash
-multica skill refresh <skill-id> --output json
-```
-
+For hosted skills the workspace owner selects Update in the web app.
 It sends `POST /api/skills/{id}/refresh` (empty body). The server re-downloads
 the bundle from the provenance stored in the skill's `config.origin`
-(`github`, `skills_sh`, or `clawhub` with its `source_url`) and overwrites the
+(`github` or `clawhub` with its `source_url`) and overwrites the
 skill in place:
 
 - Preserved: skill ID, `created_by`, `created_at`, agent-skill bindings, and
   labels — agents keep the skill without re-adding it.
 - Replaced: name (an upstream rename is adopted), description, `SKILL.md`
   content, provenance config, and the full supporting-file set.
-- Permission: the skill's creator or a workspace `owner`/`admin` — broader than
-  `import --on-conflict overwrite`, which stays creator-only.
 
 The success response is the plain skill-with-files shape (same as
 `multica skill get --with-content`), not the import result envelope. Failure
@@ -279,7 +246,7 @@ modes to report instead of retrying in a loop:
   Re-import instead.
 - `409`: the upstream renamed the skill and another workspace skill already
   uses that name; nothing was changed.
-- `403`: caller is neither the creator nor a workspace admin.
+- `403`: the source is blocked or the caller lacks an owner browser session.
 - `502` / `503` / `504` / `413`: upstream fetch failed (gone, unavailable,
   timed out, or now exceeds import caps); the skill is left untouched.
 
@@ -332,14 +299,6 @@ column names the file.
 
 ## Incorrect to correct
 
-Incorrect (bypasses Multica):
-
-```bash
-npx skills add https://skills.sh/owner/repo/skill
-```
-
-The skill may exist locally, but Multica cannot manage it as a workspace skill.
-
 Incorrect agent binding for a normal add (replaces every existing assignment):
 using `set` with only the new skill id wipes the agent's other skills. For an
 add, use `add`.
@@ -347,7 +306,7 @@ add, use `add`.
 Correct import:
 
 ```bash
-multica skill import --url https://skills.sh/owner/repo/skill --output json
+multica skill import --file review-helper.skill --output json
 ```
 
 Agent binding after import, when the caller intentionally wants to mutate that

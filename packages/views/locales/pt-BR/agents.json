@@ -169,6 +169,8 @@
     "prop_thinking": "Raciocínio",
     "prop_speed": "Velocidade",
     "prop_concurrency": "Concorrência",
+    "minimal_brief_label": "Resumo do runtime mínimo",
+    "minimal_brief_desc": "Nas execuções de tarefas, reduz o resumo do runtime a uma linha sobre a CLI do Multica, às instruções do agente e à lista de repositórios. As orientações de fluxo de trabalho do Multica ficam de fora.",
     "prop_owner": "Proprietário",
     "prop_created": "Criado",
     "avatar_label": "Avatar",
@@ -200,6 +202,8 @@
     "model_unlisted": "{{model}} não está na lista de modelos do ambiente de execução. As execuções podem falhar.",
     "model_unverified": "Não foi possível verificar {{model}} na lista de modelos do ambiente de execução.",
     "check_again": "Verificar novamente",
+    "queue_stalled": "Há execuções atrasadas aguardando para começar.",
+    "queue_paused": "Há execuções atrasadas aguardando o ambiente pausado.",
     "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}.",
     "checked_on": "Verificado em {{name}}."
   },
@@ -564,6 +568,8 @@
     "custom_args": {
       "intro": "Adicione argumentos de CLI passados quando este agente inicia.",
       "arguments_label": "Argumentos",
+      "compaction_limit": "Compacta ao atingir {{limit, number}} tokens.",
+      "compaction_limit_unsupported": "Nenhum limite de compactação é aplicado porque este ambiente não informou uma versão compatível da CLI do Claude.",
       "arguments_description": "Cada item é passado como um token. A ordem da lista é preservada.",
       "add_argument_action": "Adicionar argumento",
       "add_action": "Adicionar",
@@ -852,6 +858,8 @@
     "trigger_members_count_one": "{{count}} pessoa",
     "trigger_members_count_other": "{{count}} pessoas",
     "run_logs_title": "Logs de execução",
+    "read_restricted_tool_details_label": "Pode ler detalhes restritos de ferramentas",
+    "read_restricted_tool_details_desc": "Permite que este agente leia entradas e saídas ocultas de outras execuções quando uma pessoa iniciou a execução do agente e todos os envolvidos já têm acesso.",
     "restrict_tool_details_label": "Restringir detalhes de ferramentas",
     "restrict_tool_details_desc": "Apenas o proprietário do agente e os administradores do espaço de trabalho podem ver as entradas e saídas das ferramentas nas execuções. Os demais veem quais ferramentas foram executadas e quanto tempo levaram."
   },
@@ -951,6 +959,7 @@
     "kind_tool": "Ferramenta",
     "kind_thinking": "Raciocínio",
     "kind_error": "Erro",
+    "kind_notice": "Aviso",
     "kind_steer": "Mensagem adicionada",
     "group_calls_one": "{{count}} chamada",
     "group_calls_other": "{{count}} chamadas",
@@ -1030,8 +1039,15 @@
     "details_source": "Origem"
   },
   "task_failure": {
+    "memory_limit_gb": "Memória esgotada (limite {{limit, number}} GB)",
+    "memory_limit_mb": "Memória esgotada (limite {{limit, number}} MB)",
+    "memory_retried": "Uma nova tentativa com menos uso de memória foi iniciada.",
+    "memory_retry_stopped": "A repetição automática foi encerrada.",
     "cancelled_by_system": "Cancelada pelo sistema",
     "cancelled_by_actor": "Cancelada por {{name}}",
+    "stopped_by_script": "Interrompida por um script usando o token de {{name}} · {{reason}}",
+    "stopped_with_account": "Interrompida com a conta de {{name}}",
+    "no_stop_reason": "nenhum motivo informado",
     "reasons": {
       "queued_expired": "Expirou na fila",
       "runtime_offline": "Daemon offline",
@@ -1039,6 +1055,8 @@
       "runtime_recovery": "Daemon reiniciado",
       "runtime_access_revoked": "Acesso ao runtime revogado",
       "project_access_revoked": "Acesso ao projeto perdido",
+      "verification_expired": "Não verificada a tempo",
+      "verification_unattributed": "Ninguém podia verificar esta execução",
       "timeout": "Tempo limite da execução excedido",
       "cleanup_unconfirmed": "Não foi possível confirmar se o processo do agente parou",
       "cleanup_blocked": "A execução anterior pode ainda estar ativa; execute novamente manualmente",
@@ -1058,6 +1076,7 @@
       "agent_error_provider_network": "Erro de rede ao acessar o provedor",
       "agent_error_provider_content_filter": "Bloqueado pelo filtro de conteúdo do provedor",
       "agent_error_process_failure": "O processo do agente travou",
+      "resource_exhausted_memory": "Memória esgotada",
       "agent_error_empty_or_unparseable_output": "O agente não retornou saída utilizável",
       "agent_error_agent_timeout": "Tempo limite do agente excedido",
       "agent_error_context_overflow": "Janela de contexto excedida",
@@ -1079,6 +1098,24 @@
       "manual": "Cancelada pelo usuário",
       "user_cancelled": "Cancelada pelo usuário"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "Verificar e iniciar",
+    "start_one": "Iniciar {{count}} execução",
+    "start_other": "Iniciar {{count}} execuções",
+    "expiry": "Execuções não iniciadas em 24 horas são canceladas.",
+    "chat": "Chat",
+    "doc": "Documento",
+    "autopilot": "Automação",
+    "untitled": "Execução",
+    "start_failed": "Não foi possível iniciar as execuções",
+    "empty": "Não há mais execuções aguardando.",
+    "load_failed": "Não foi possível carregar as execuções.",
+    "retry": "Tentar novamente",
+    "close": "Fechar",
+    "waiting": "Aguardando a verificação em duas etapas",
+    "waiting_for": "Aguardando a verificação de {{name}}",
+    "verify": "Verificar"
   },
   "last_active": {
     "today": "Hoje",
@@ -1237,6 +1274,7 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "run_timeline": {
+    "checkout_unverified": "A execução ficou nesta máquina porque não foi possível confirmar o envio das alterações ao repositório remoto.",
     "spill_disk": "Faltava espaço em disco em {{from}}. A execução foi movida para {{to}}.",
     "spill_memory": "Faltava memória em {{from}}. A execução foi movida para {{to}}.",
     "capacity_spill": "{{from}} estava sem capacidade. A execução foi movida para {{to}}.",

@@ -13,12 +13,12 @@ WITH inserted AS (
   INSERT INTO attachment (
     id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id, doc_id,
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
-    width, height
+    width, height, sha256
   )
   SELECT
     $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id), sqlc.narg(doc_id),
     $3, $4, $5, $6, $7, $8,
-    sqlc.narg(width), sqlc.narg(height)
+    sqlc.narg(width), sqlc.narg(height), sqlc.narg(sha256)
   WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
     AND (sqlc.narg(doc_id)::uuid IS NULL OR EXISTS (SELECT 1 FROM doc WHERE doc.id = sqlc.narg(doc_id) AND doc.workspace_id = $2 FOR SHARE))
     AND (sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (

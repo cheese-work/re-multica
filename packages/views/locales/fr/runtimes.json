@@ -1,4 +1,60 @@
 {
+  "host": {
+    "title": "Métriques de la machine",
+    "history": "Historique de la machine",
+    "no_sample": "Aucune mesure de la machine",
+    "empty": "Aucune mesure sur cette période",
+    "loading": "Chargement des mesures...",
+    "usage": "Utilisation de {{name}}",
+    "capacity": "{{used}} / {{total}} Gio",
+    "temperature": "{{value}} °C",
+    "offline": "Hors ligne",
+    "stale": "Données anciennes",
+    "live": "En direct",
+    "not_measured": "Non mesuré"
+  },
+  "claim_pause": {
+    "since": "Depuis le {{since}}",
+    "since_unknown": "Heure de début non signalée",
+    "waiting": "En attente · {{reason}}",
+    "banner": "Exécutions en attente de {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "Espace disque insuffisant",
+      "low_memory": "Mémoire insuffisante",
+      "update_hold": "Mise à jour en cours",
+      "paused": "Pause manuelle",
+      "offline": "Hors ligne",
+      "busy": "Tous les créneaux sont occupés",
+      "agent_busy": "Agent occupé",
+      "quota": "En attente du quota du fournisseur",
+      "unknown": "Cause inconnue"
+    },
+    "last_claim": "Dernière exécution prise en charge à {{when}}",
+    "no_last_claim": "Aucune prise en charge précédente enregistrée",
+    "update_daemon": "Le daemon {{version}} est trop ancien pour indiquer la cause. Mettez-le à jour vers une version qui signale les pauses de la file.",
+    "affected_agents": "Agents concernés : {{agents}}",
+    "task_wait": {
+      "review_evidence_timeout": "La lecture des éléments de la demande de fusion a expiré",
+      "review_evidence_unavailable": "Les éléments de la demande de fusion sont indisponibles",
+      "claim_input_unavailable": "Impossible de charger les données de cette exécution",
+      "review_checks": "En attente des vérifications de la demande de fusion",
+      "claim_failed": "L’exécution n’a pas pu démarrer",
+      "attempts_one": "{{count}} tentative de démarrage échouée",
+      "attempts_other": "{{count}} tentatives de démarrage échouées",
+      "next_try": "Prochain essai à {{at}}"
+    },
+    "resume": {
+      "low_disk": "Reprend dès que de l’espace disque est disponible",
+      "low_memory": "Reprend dès que de la mémoire est disponible",
+      "update_hold": "Reprend à la fin de la mise à jour",
+      "paused": "Reprend après réactivation par un opérateur",
+      "offline": "Reprend dès que le daemon se reconnecte",
+      "busy": "Reprend dès qu’un créneau se libère",
+      "agent_busy": "Reprend dès que l’agent peut accepter une nouvelle tâche",
+      "quota": "Reprend lorsque le fournisseur accepte d’autres tâches",
+      "unknown": "Consultez l’état du daemon"
+    }
+  },
   "sandbox": {
     "blocked": "Bac à sable requis · Exécutions bloquées",
     "daemon_sandbox": "Bac à sable",
@@ -224,13 +280,20 @@
       "agent": "Agent",
       "no_issue": "Exécution sans tâche",
       "stays_not_an_issue": "Elle n'est liée à aucune tâche et ne peut pas être déplacée.",
-      "stays_no_backup": "Aucune machine de secours n'est prête. Définissez-en une sur la page de l'agent.",
+      "stays_no_backup": "Aucune machine de secours n’est prête.",
       "stays_cannot_steer": "Impossible de lui demander de s'arrêter plus tôt.",
       "stays_follow_up": "Sa prochaine exécution sur cette tâche est déjà en attente.",
       "stays_no_access": "Vous ne pouvez pas lancer d'exécutions pour cet agent.",
       "stays_project_folder": "Elle travaille dans un dossier du projet sur cette machine.",
       "move": "Déplacer vers {{name}}",
-      "move_effect": "Aucune machine de secours n'est prête. {{name}} devient une machine de secours de l'agent et l'exécution continue là-bas.",
+      "move_effect": "Déplacer une exécution définit sa destination comme machine de secours de l’agent et poursuit l’exécution sur cette machine.",
+      "backup_settings": "Paramètres de secours",
+      "group_backup_or_settled": "Avec une machine de secours ou une issue connue",
+      "group_other_staying": "Autres exécutions qui restent ici",
+      "run_count_one": "{{count}} exécution",
+      "run_count_other": "{{count}} exécutions",
+      "affected_one": "{{count}} exécution concernée",
+      "affected_other": "{{count}} exécutions concernées",
       "move_failed": "Impossible de déplacer l'exécution. Réessayez."
     },
     "shutdown": {
@@ -254,6 +317,20 @@
       "toast_cleared": "Nom de la machine effacé",
       "toast_failed": "Échec du renommage de la machine"
     }
+  },
+  "run_verification": {
+    "title": "Validation en deux étapes",
+    "require": "Valider avant le début des exécutions",
+    "scope": "Chacun valide pour ses propres exécutions, dans tous les espaces de travail.",
+    "window": "Redemander après",
+    "custom": "Personnalisé...",
+    "custom_label": "Minutes ({{min}}-{{max}})",
+    "required": "Requise avant le début des exécutions",
+    "verified_until": "Votre validation est valable jusqu'à {{time}}.",
+    "end_now": "Terminer maintenant",
+    "save_failed": "Impossible d'enregistrer la validation en deux étapes",
+    "end_failed": "Impossible de mettre fin à votre validation",
+    "agent_note": "Sur cette machine, les exécutions démarrent après la validation en deux étapes."
   },
   "health": {
     "online": {

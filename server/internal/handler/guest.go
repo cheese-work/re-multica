@@ -412,6 +412,9 @@ func (h *Handler) demoteMemberToGuest(w http.ResponseWriter, r *http.Request, re
 	}
 	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role, guestLimit)
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return db.Member{}, false
+		}
 		if !isLimitReached(err) {
 			slog.Warn("demote member to guest failed", append(logger.RequestAttrs(r), "error", err, "member_id", uuidToString(target.ID))...)
 		}
@@ -465,6 +468,7 @@ func (h *Handler) promoteGuest(w http.ResponseWriter, r *http.Request, target db
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 	if err := memberLimit.lock(ctx, qtx); err != nil {
+		_ = tx.Rollback(ctx)
 		return fail()
 	}
 	// Re-check under the row lock that the target is still a guest: a
@@ -488,11 +492,13 @@ func (h *Handler) promoteGuest(w http.ResponseWriter, r *http.Request, target db
 	}
 	updated, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: target.ID, Role: role})
 	if err != nil {
+		_ = tx.Rollback(ctx)
 		return fail()
 	}
 	// The new member sees projects and project-less content its local
 	// search copy never received as a guest.
 	if err := markSearchAccessChanged(ctx, qtx, target.WorkspaceID, target.UserID); err != nil {
+		_ = tx.Rollback(ctx)
 		return fail()
 	}
 	if token != uuid.Nil {

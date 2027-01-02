@@ -11,10 +11,12 @@ import { formatExpectedDate } from "../../test/expected-date";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockCreateMember = vi.hoisted(() => vi.fn());
+const mockCreateShareLink = vi.hoisted(() => vi.fn());
 const refetchMembers = vi.hoisted(() => vi.fn());
 const refetchInvitations = vi.hoisted(() => vi.fn());
 const refetchShareLinks = vi.hoisted(() => vi.fn());
 const mockRevokeInvitation = vi.hoisted(() => vi.fn());
+const updateWorkspace = vi.hoisted(() => vi.fn());
 const mockUpdateMember = vi.hoisted(() => vi.fn());
 // The URL the settings router holds; `setSearch` stands in for navigation.
 const url = vi.hoisted(() => {
@@ -33,6 +35,7 @@ const url = vi.hoisted(() => {
   };
 });
 const data = vi.hoisted(() => ({
+  settings: {} as Record<string, unknown>,
   members: [] as Array<Record<string, unknown>>,
   invitations: [] as Array<Record<string, unknown>>,
   shareLinks: [] as Array<Record<string, unknown>>,
@@ -54,7 +57,8 @@ const data = vi.hoisted(() => ({
 const mockInvalidateQueries = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const mockStartTrial = vi.hoisted(() => vi.fn());
 
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async () => ({
+  ...await mutationHooks(),
   queryOptions: <T,>(opts: T) => opts,
   useQuery: (opts: { queryKey: unknown[] }) => {
     const key = JSON.stringify(opts.queryKey);
@@ -102,9 +106,19 @@ vi.mock("@tanstack/react-query", () => ({
   },
   useQueryClient: () => ({
     invalidateQueries: mockInvalidateQueries,
+    setQueryData: (_key: unknown, update: (list: { id: string; settings: typeof data.settings }[]) => { settings: typeof data.settings }[]) => {
+      const [workspace] = update([{ id: "ws-1", settings: data.settings }]);
+      if (!workspace) throw new Error("Expected the seeded workspace in the cache");
+      data.settings = workspace.settings;
+    },
     fetchQuery: vi.fn(),
   }),
 }));
+async function mutationHooks() {
+  const { QueryClient, useMutation } = await vi.importActual<typeof import("@tanstack/react-query")>("@tanstack/react-query");
+  const client = new QueryClient();
+  return { useMutation: (options: Parameters<typeof useMutation>[0]) => useMutation(options, client) };
+}
 vi.mock("@multica/core/billing", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/billing")>()),
   usePreviewWorkspaceSeatPurchase: () => ({ mutateAsync: vi.fn() }),
@@ -119,14 +133,17 @@ const copy = vi.hoisted(() => vi.fn());
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copy }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
+  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme", settings: data.settings }),
 }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
     createMember: mockCreateMember,
+    createShareLink: mockCreateShareLink,
     revokeInvitation: mockRevokeInvitation,
     updateMember: mockUpdateMember,
+    listWorkspaces: async () => [{ id: "ws-1", settings: { ...data.settings, github_enabled: true } }],
+    updateWorkspace,
   },
 }));
 vi.mock("@multica/core/auth", () => {
@@ -169,6 +186,7 @@ const member = (id: string, name: string, role: string) => ({
   user_id: id,
   workspace_id: "ws-1",
   role,
+  can_edit_team_app_access: false,
   name,
   email: `${name.toLowerCase().split(" ")[0]}@acme.dev`,
   avatar_url: null,
@@ -180,8 +198,11 @@ beforeEach(() => {
   // clearAllMocks keeps implementations; a rejection set by one test must not
   // leak into the next.
   mockCreateMember.mockReset();
+  mockCreateShareLink.mockReset();
   mockRevokeInvitation.mockReset();
   mockUpdateMember.mockReset();
+  data.settings = {};
+  updateWorkspace.mockReset();
   mockStartTrial.mockReset();
   url.set("tab=members");
   data.members = [
@@ -256,6 +277,66 @@ describe("MembersTab", () => {
     expect(screen.queryByText("Cannot manage members")).toBeNull();
     expect(screen.queryByText("Cannot open agent secrets")).toBeNull();
     expect(Boolean(screen.queryByText("Can open secrets only on their own agents"))).toBe(ownPermission);
+    if (role === "guest") expect(screen.getAllByText("Guest")).toHaveLength(1);
+  });
+
+  it.each(["member", "guest"])("hides the permissions card and switch for %s when disabled", (role) => {
+    data.members[0] = member("user-1", "Ada Lovelace", role);
+    data.settings.show_member_permissions = false;
+    renderWithI18n(<MembersTab />);
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Can open secrets only on their own agents")).toBeNull();
+    expect(screen.getAllByText(role === "guest" ? "Guest" : "Member")).toHaveLength(role === "guest" ? 1 : 2);
+    expect(screen.getByText("Ada Lovelace")).toBeVisible();
+  });
+
+  it.each(["owner", "admin"])("lets the %s switch off permissions without replacing other settings", async (role) => {
+    data.members[0] = member("user-1", "Ada Lovelace", role);
+    data.settings = { github_enabled: false };
+    renderWithI18n(<MembersTab />);
+    const control = screen.getByRole("switch", { name: /Show role permissions/ });
+    expect(control).toBeChecked();
+    await userEvent.setup().click(control);
+    await waitFor(() => expect(updateWorkspace).toHaveBeenCalledWith("ws-1", {
+      settings: { github_enabled: true, show_member_permissions: false },
+    }));
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces", "list"] });
+  });
+
+  it.each([
+    { initial: true, displayed: "shown", saved: "Saved. The role summary is hidden from members and guests." },
+    { initial: false, displayed: "hidden", saved: "Saved. Members and guests can see their role summary." },
+  ])("keeps the last saved value ($displayed) until a retry succeeds", async ({ initial, displayed, saved }) => {
+    data.settings.show_member_permissions = initial;
+    const attempt = Promise.withResolvers<void>();
+    updateWorkspace.mockReturnValueOnce(attempt.promise);
+    renderWithI18n(<MembersTab />);
+    const control = screen.getByRole("switch", { name: /Show role permissions/ });
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    expect(screen.getByText("When on, each person sees the actions their role allows.")).toBeVisible();
+    expect(screen.getByText("Cannot manage members")).toBeVisible();
+
+    const user = userEvent.setup();
+    control.focus();
+    await user.keyboard("[Space]");
+    await waitFor(() => expect(control).toHaveAttribute("aria-disabled", "true"));
+    expect(control).toHaveFocus();
+    expect(control).toHaveAttribute("aria-checked", String(initial));
+    expect(status).toHaveTextContent("Saving...");
+    await user.keyboard("[Enter][Space]");
+    expect(updateWorkspace).toHaveBeenCalledTimes(1);
+
+    await act(async () => attempt.reject(new Error("offline")));
+    expect(await screen.findByText(`Couldn’t save. The summary is still ${displayed}.`)).toBe(status);
+    expect(control).toHaveFocus();
+    expect(control).toHaveAttribute("aria-checked", String(initial));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(control).toHaveFocus();
+    expect(updateWorkspace).toHaveBeenCalledTimes(2);
+    expect(updateWorkspace).toHaveBeenLastCalledWith("ws-1", { settings: { github_enabled: true, show_member_permissions: !initial } });
+    expect(await screen.findByText(saved)).toBe(status);
+    expect(control).toHaveAttribute("aria-checked", String(!initial));
   });
 
   it("discloses the generated Admin secret grant where the role is chosen", async () => {
@@ -425,6 +506,33 @@ describe("MembersTab", () => {
     expect(screen.getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
   });
 
+  it("creates general links with the limits the dialog shows", async () => {
+    url.set("tab=members&section=links");
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Create general link" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create general link" });
+    expect(dialog).toHaveTextContent("until it expires, 100 people have joined, or you revoke it");
+
+    const expiry = within(dialog).getByRole("combobox", { name: "Expires after" });
+    expect(expiry).toHaveTextContent("7 days");
+    await user.click(expiry);
+    // Every link ends, so there is no "never" to pick.
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "24 hours",
+      "7 days",
+      "30 days",
+    ]);
+    await user.click(screen.getByRole("option", { name: "7 days" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Generate" }));
+    expect(mockCreateShareLink).toHaveBeenCalledWith("ws-1", {
+      role: "member",
+      expires_in: 168,
+      max_uses: 100,
+    });
+  });
+
   it("keeps the invite dialog open when sending fails", async () => {
     mockCreateMember.mockRejectedValue(new Error("nope"));
     const user = userEvent.setup();
@@ -451,6 +559,23 @@ describe("MembersTab", () => {
       "href",
       "/acme/settings?tab=billing",
     );
+  });
+
+  it.each(["owner", "admin", "member", "guest"])("limits team app access editing to the owner (%s)", async (role) => {
+    data.members[0] = member("user-1", "Ada Lovelace", role);
+    data.members[2] = { ...member("user-3", "Alan Turing", "member"), can_edit_team_app_access: role === "owner" };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    const actions = screen.queryByRole("button", { name: "Actions for Alan Turing" });
+    if (role === "owner" || role === "admin") {
+      await user.click(actions!);
+      expect(await screen.findByRole("menu")).toBeVisible();
+    } else {
+      expect(actions).not.toBeInTheDocument();
+    }
+    const access = screen.queryByRole("menuitem", { name: "Connect team apps" });
+    if (role === "owner") expect(access).toBeVisible();
+    else expect(access).not.toBeInTheDocument();
   });
 
   it("tells a manager a removed member's paid seat stops being billed at the renewal", async () => {

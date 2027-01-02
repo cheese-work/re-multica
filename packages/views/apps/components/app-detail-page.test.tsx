@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
-import type { AppsOverview, MemberRole } from "@multica/core/types";
+import { api, ApiError } from "@multica/core/api";
+import type { AppsOverview, MemberRole, Project } from "@multica/core/types";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AppDetailPage } from "./app-detail-page";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("@multica/core/api", () => ({ ApiError: class ApiError extends Error {}, api: {
+vi.mock("@multica/core/api", async (original) => ({ ...(await original<object>()), api: {
+  checkGA4Access: vi.fn(), listMembers: vi.fn(),
   getAppsOverview: vi.fn(), listAppCatalog: vi.fn(), listAgents: vi.fn(), updateAgentApps: vi.fn(),
+  listProjects: vi.fn(), getConnectorProject: vi.fn(), setConnectorProject: vi.fn(),
   listAppActivity: vi.fn(), getIssue: vi.fn(), requestTeamApp: vi.fn(), dismissTeamAppRequests: vi.fn(),
   connectApp: vi.fn(), getLarkAppDomains: vi.fn(), beginLarkAppAuth: vi.fn(),
 } }));
@@ -41,6 +43,7 @@ vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 let overview: AppsOverview;
 
 beforeEach(() => {
+  vi.mocked(api.listMembers).mockResolvedValue([{ can_approve_workspace_config: true, name: "Ada" }] as never);
   viewer.role = "member";
   overview = {
     catalog_mode: "all", can_manage: false, personal: [],
@@ -105,6 +108,43 @@ function renderPage(slug = "notion", searchParams = new URLSearchParams()) {
 const agentSwitch = (agent: string) => screen.getByRole("switch", { name: `Let ${agent} use Notion` });
 
 describe("AppDetailPage", () => {
+  it("links and unlinks a connector from an active project after each successful write", async () => {
+    viewer.role = "admin";
+    overview.can_manage = true;
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "sub2api", name: "Sub2API", curated: true, team_only: true, project_linkable: true },
+    ] });
+    const projects = [
+      { id: "project-1", title: "Usage", archived_at: null },
+      { id: "archived", title: "Archived", archived_at: "2026-01-01T00:00:00Z" },
+    ] as Project[];
+    vi.mocked(api.listProjects).mockResolvedValue({ projects, total: projects.length });
+    let linked: string | null = null;
+    vi.mocked(api.getConnectorProject).mockImplementation(async () => ({ project_id: linked }));
+    vi.mocked(api.setConnectorProject).mockImplementation(async (_workspace, _slug, project, shouldLink) => {
+      linked = shouldLink ? project : null;
+    });
+
+    const user = userEvent.setup();
+    renderPage("sub2api");
+
+    const picker = await screen.findByRole("combobox", { name: "Project" });
+    const link = screen.getByRole("button", { name: "Link project" });
+    expect(link).toBeDisabled();
+    await user.click(picker);
+    const option = await screen.findByRole("option", { name: "Usage" });
+    expect(screen.queryByRole("option", { name: "Archived" })).not.toBeInTheDocument();
+    await user.click(option);
+    await user.click(link);
+    expect(api.setConnectorProject).toHaveBeenNthCalledWith(1, "ws-1", "sub2api", "project-1", true);
+    const unlink = await screen.findByRole("button", { name: "Unlink project" });
+    expect(screen.getByText("Usage")).toBeVisible();
+
+    await user.click(unlink);
+    expect(api.setConnectorProject).toHaveBeenNthCalledWith(2, "ws-1", "sub2api", "project-1", false);
+    expect(await screen.findByRole("button", { name: "Link project" })).toBeDisabled();
+  });
+
   it("shows the last connector read and a read-only Connect dialog without server-key copy", async () => {
     const user = userEvent.setup();
     const lastRead = "2026-12-29T04:01:00Z";
@@ -330,5 +370,66 @@ describe("AppDetailPage", () => {
     expect(within(team).getByRole("button", { name: "Connect" })).toBeInTheDocument();
     await user.click(within(team).getByRole("button", { name: "Decline" }));
     await waitFor(() => expect(api.dismissTeamAppRequests).toHaveBeenCalledWith("notion"));
+  });
+});
+
+describe("Google Analytics setup", () => {
+  const property = { property: "properties/1", display_name: "Storefront" };
+  const configured = () => {
+    overview.can_connect_team_apps = true;
+    overview.ga4_viewer_email = "viewer@example.test";
+  };
+  it.each([
+    { partial: false, properties: [], message: /no readable properties/i },
+    { partial: false, properties: [property], message: /viewer access verified/i },
+    { partial: true, properties: [property], message: /some properties verified/i },
+  ])("reports discovery result $message", async ({ partial, properties, message }) => {
+    configured();
+    vi.mocked(api.checkGA4Access).mockResolvedValue({ partial, properties });
+    renderPage("ga4");
+    await userEvent.click(await screen.findByRole("button", { name: "Check access" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryAllByText("Not placed yet")).toHaveLength(properties.length);
+    expect(api.getConnectorProject).not.toHaveBeenCalled();
+    expect(api.listAppActivity).not.toHaveBeenCalled();
+  });
+  it.each([
+    [new ApiError("forbidden", 403, ""), /ask a workspace owner/i],
+    [new ApiError("denied", 502, "", { code: "ga4_viewer_denied" }), /rejected access/i],
+    [new ApiError("failed", 502, ""), /could not check access/i],
+    [new ApiError("unavailable", 404, ""), /unavailable on this server/i],
+  ] as const)("explains %s", async (error, message) => {
+    configured();
+    vi.mocked(api.checkGA4Access).mockRejectedValue(error);
+    renderPage("ga4");
+    await userEvent.click(await screen.findByRole("button", { name: "Check access" }));
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+  it("names the owner when the member lacks the right", async () => {
+    renderPage("ga4");
+    expect(await screen.findByText(/ask a workspace owner.*Ada/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check access" })).not.toBeInTheDocument();
+  });
+  it("offers no check on an unconfigured server", async () => {
+    overview.can_connect_team_apps = true;
+    renderPage("ga4");
+    expect(await screen.findByText(/unavailable on this server/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check access" })).not.toBeInTheDocument();
+  });
+  it("does not call GA4 offline", async () => {
+    configured();
+    renderPage("ga4");
+    const check = await screen.findByRole("button", { name: "Check access" });
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      act(() => window.dispatchEvent(new Event("offline")));
+      await userEvent.click(check);
+      expect(await screen.findByRole("alert")).toHaveTextContent(/offline/i);
+      expect(check).toBeEnabled();
+      expect(api.checkGA4Access).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+      act(() => window.dispatchEvent(new Event("online")));
+    }
   });
 });

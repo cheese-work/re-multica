@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2 } from "@multica/ui/icons";
@@ -8,7 +8,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
-import { ApiError } from "@multica/core/api";
+import { ApiError, isMissingRouteError } from "@multica/core/api/errors";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useAnswerCommentQuestion, useDismissCommentQuestion, usePendingQuestionRequest } from "@multica/core/issues/mutations";
 import {
@@ -22,10 +22,14 @@ import {
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { EMPTY_REPLY_ANNOTATIONS, trimQuoteBlankLines } from "@multica/core/drafts/reply-annotation";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { CommentVerificationContext } from "../../rich-content/comment-verification";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ReadonlyContent } from "../../editor";
+import type { IssueReferenceResolver } from "../../rich-content/issue-reference-links";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-question";
@@ -92,6 +96,13 @@ export function commentVisibleText(entry: TimelineEntry): string {
   return entry.content ?? "";
 }
 
+export const IssueCommentReferenceContext = createContext<IssueReferenceResolver | undefined>(undefined);
+
+function CommentMarkdown({ content, attachments }: Pick<ComponentProps<typeof ReadonlyContent>, "content" | "attachments">) {
+  const resolveReference = useContext(IssueCommentReferenceContext);
+  return <ReadonlyContent content={content} attachments={attachments} resolveReference={resolveReference} />;
+}
+
 /**
  * A comment body: the question card for an agent question, the answer summary
  * for an answer, and the Markdown content for everything else.
@@ -100,7 +111,24 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
   const question = commentQuestion(entry);
   if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
   if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
-  return <ReadonlyContent content={commentVisibleText(entry)} attachments={entry.attachments} />;
+  const body = <CommentMarkdown content={commentVisibleText(entry)} attachments={entry.attachments} />;
+  if (entry.code_block_verifications === undefined || isDeletedComment(entry)) return body;
+  return <CommentVerificationProvider issueId={issueId} entry={entry}>{body}</CommentVerificationProvider>;
+}
+
+function CommentVerificationProvider({
+  issueId, entry, children,
+}: { issueId: string; entry: TimelineEntry; children: ReactNode }) {
+  const workspace = useCurrentWorkspace();
+  const isGuest = useIsGuest(workspace?.id);
+  return (
+    <CommentVerificationContext.Provider value={{
+      issueId, commentId: entry.id, revision: isGuest ? undefined : entry.revision,
+      records: entry.code_block_verifications ?? [],
+    }}>
+      {children}
+    </CommentVerificationContext.Provider>
+  );
 }
 
 /**
@@ -126,10 +154,19 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
     useQuestionDraftStore.getState().clearCard(draftKey);
   }, [closed, request, dataUpdatedAt, qc, issueId, draftKey]);
 
+  const prose = <CommentMarkdown content={question.text ?? ""} attachments={entry.attachments} />;
+
   return (
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
-      {(question.text || entry.attachments?.length) ? <ReadonlyContent content={question.text ?? ""} attachments={entry.attachments} /> : null}
+      {question.text || entry.attachments?.length ? (
+        entry.code_block_verifications !== undefined
+          ? <CommentVerificationProvider issueId={issueId} entry={entry}>{prose}</CommentVerificationProvider>
+          : prose
+      ) : null}
+      {question.concept_decision_url ? (
+        <ReadonlyContent content={`${t(($) => $.comment.question.appearance_review)} · [${t(($) => $.comment.question.owner_concept_decision)}](<${question.concept_decision_url}>)`} />
+      ) : null}
       {QUESTION_DETAIL_FIELDS.map((key) => question.details?.[key] && (
         <p key={key} className="text-body wrap-anywhere">
           <strong>{t(($) => $.comment.question[key])}</strong>{" "}{question.details[key]}
@@ -514,6 +551,8 @@ function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): strin
     if (err.status === 403) return t(($) => $.comment.question.dismiss_not_allowed, { name: agentName });
     const closed = closedFirst(err);
     if (closed) return closedMessage(closed, t);
+    // Servers before v0.17.2 cannot dismiss, so retrying never helps.
+    if (isMissingRouteError(err)) return t(($) => $.comment.question.dismiss_unsupported);
   }
   return t(($) => $.comment.question.dismiss_failed);
 }
@@ -739,7 +778,7 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
   const questionEntry = useTimelineEntry(issueId, entry.question_answer?.question_comment_id);
   const question = questionEntry ? questionEntry.question : undefined;
   if (!question?.questions?.length || !entry.question_answer) {
-    return <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />;
+    return <CommentMarkdown content={entry.content ?? ""} attachments={entry.attachments} />;
   }
   const asker = questionEntry!.actor_name || getActorName(questionEntry!.actor_type, questionEntry!.actor_id);
   const answers = entry.question_answer.answers;
@@ -748,6 +787,7 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
       <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
         <CornerUpLeft className="size-3" />
         {t(($) => $.comment.question.answered_question_of, { name: asker })}
+        {entry.question_answer.decision_scope === "appearance" ? <span>{`· ${t(($) => $.comment.question.appearance_review)}`}</span> : null}
       </div>
       <div className="mt-1 space-y-0.5">
         {question.questions.map((q) => (

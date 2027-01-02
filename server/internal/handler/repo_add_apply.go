@@ -28,8 +28,11 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var proof SecondFactorRequest
-	raw, proofErr := decodeConfigProposalObject(r.Body, "ceremony", "credential")
+	var proof struct {
+		SecondFactorRequest
+		ProviderBrakeConfirmations []string `json:"provider_brake_confirmations"`
+	}
+	raw, proofErr := decodeConfigProposalObject(r.Body, "ceremony", "credential", "provider_brake_confirmations")
 	validProof := proofErr == nil && json.Unmarshal(raw, &proof) == nil && proof.Ceremony != "" && len(proof.Credential) != 0
 	ctx := r.Context()
 	locator, err := h.Queries.GetConfigApproval(ctx, db.GetConfigApprovalParams{ID: id, WorkspaceID: member.WorkspaceID})
@@ -39,6 +42,10 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
+		return
+	}
+	if locator.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(locator.Changes) {
+		writeError(w, http.StatusConflict, workspaceSettingsWaiting)
 		return
 	}
 	var catalog *agentApprovalCatalog
@@ -74,6 +81,14 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to lock agent settings")
+			return
+		}
+	}
+	if locator.Operation.String == workspaceSettingsOperation {
+		// Hold the same policy fence as the eventual write while taking
+		// the snapshot, so a fallback sweep cannot change bindings in between.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':provider_limits', 0))`, member.WorkspaceID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock provider policy")
 			return
 		}
 	}
@@ -115,7 +130,14 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	var settings approvedAgentSettings
 	var stored []workspaceRepoRef
 	var workspaceSettings db.UpdateWorkspaceParams
-	if proposal.Operation.String == agentRuntimeOrderOperation {
+	var pause db.SetAgentRuntimesPausedParams
+	var pauseCount int
+	if proposal.Operation.String == machinePauseOperation {
+		pause, pauseCount, ok = checkMachinePauseApproval(w, ctx, q, tx, proposal, task, generation, true)
+		if !ok {
+			return
+		}
+	} else if proposal.Operation.String == agentRuntimeOrderOperation {
 		settings, ok = h.checkRuntimeOrderApproval(w, r, q, tx, proposal, target, task, member, generation)
 		if !ok {
 			return
@@ -135,6 +157,26 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		workspaceSettings, ok = h.checkWorkspaceConfigApproval(w, r, q, tx, proposal, workspace, generation)
 		if !ok {
 			return
+		}
+		var change workspaceConfigChange
+		if json.Unmarshal(proposal.Changes, &change) != nil {
+			writeError(w, http.StatusConflict, "workspace settings proposal is no longer valid")
+			return
+		}
+		plan, err := h.planProviderBrake(ctx, q, member, change.After.Limits)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check provider routes")
+			return
+		}
+		if !confirmProviderBrake(w, plan.Impacts, proof.ProviderBrakeConfirmations) {
+			return
+		}
+		if len(plan.HoldAgents) > 0 {
+			workspaceSettings.Settings, err = recordProviderBrakeHolds(workspaceSettings.Settings, plan.HoldAgents)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to record provider brake confirmations")
+				return
+			}
 		}
 	} else {
 		if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
@@ -159,7 +201,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !h.requirePasskeysAvailable(w) {
 		return
 	}
-	accepted, err := h.acceptPasskeyWith(ctx, q, member.UserID, configApprovalScope(proposal, sessionID, period), proof)
+	accepted, err := h.acceptPasskeyWith(ctx, q, member.UserID, configApprovalScope(proposal, sessionID, period), proof.SecondFactorRequest)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to verify passkey assertion")
 		return
@@ -193,7 +235,25 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	var updated db.Workspace
 	title, instruction := "Workspace settings approved", "Verify the workspace context and settings before continuing the original task."
-	if proposal.Operation.String == workspaceSettingsOperation {
+	var pausedRuntimes []db.AgentRuntime
+	if proposal.Operation.String == machinePauseOperation {
+		rows, err := writeRuntimePause(ctx, q, pause)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update machine pause state")
+			return
+		}
+		if len(rows) != pauseCount || slices.ContainsFunc(rows, func(rt db.AgentRuntime) bool {
+			return rt.PausedAt.Valid != pause.Paused || rt.PauseReason != pause.PauseReason
+		}) {
+			writeError(w, http.StatusConflict, "the machine changed during approval; file a new request")
+			return
+		}
+		pausedRuntimes = rows
+		title, instruction = "Machine resumed", "The machine resumed taking work. Continue the original task."
+		if pause.Paused {
+			title, instruction = "Machine paused", "The machine was paused with the stored reason. Check active runs before continuing the original task."
+		}
+	} else if proposal.Operation.String == workspaceSettingsOperation {
 		result, err := q.ApplyApprovedWorkspaceSettings(ctx, db.ApplyApprovedWorkspaceSettingsParams{
 			ID: workspace.ID, Context: workspaceSettings.Context, Settings: workspaceSettings.Settings,
 		})
@@ -231,6 +291,12 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to apply configuration proposal")
 		return
 	}
+	if proposal.Operation.String == machinePauseOperation {
+		h.notifyRuntimeResume(pause.Paused, pausedRuntimes)
+		h.publish(protocol.EventDaemonRegister, uuidToString(proposal.WorkspaceID), string(publicapiv1.ActorMember), uuidToString(member.UserID), map[string]any{"action": "update"})
+		writeAgentSettingsReceipt(w, receipt, &next)
+		return
+	}
 	h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
 		map[string]any{"workspace": h.workspaceToResponse(updated)})
 	if proposal.Operation.String == workspaceSettingsOperation {
@@ -241,6 +307,10 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 func lockConfigApprovalSource(ctx context.Context, tx pgx.Tx, proposal db.AgentConfigProposal) error {
+	if proposal.SourceKind == "issue" {
+		_, err := tx.Exec(ctx, `SELECT 1 FROM issue WHERE id = $1 AND workspace_id = $2 FOR SHARE`, proposal.SourceID, proposal.WorkspaceID)
+		return err
+	}
 	// Use the source-before-task lock order shared by proposal creation and deletion.
 	for _, lock := range []struct {
 		sql string

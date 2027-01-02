@@ -3,7 +3,6 @@
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
   type RenderResult,
@@ -20,6 +19,7 @@ import {
 import type { AgentTask } from "@multica/core/types/agent";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderWithI18n } from "../../test/i18n";
 import { TranscriptButton } from "./transcript-button";
 import type { TimelineItem } from "./build-timeline";
 
@@ -66,18 +66,23 @@ vi.mock("./agent-transcript-dialog", () => ({
     open,
     onOpenChange,
     items,
+    contentState,
   }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     items: TimelineItem[];
+    contentState?: React.ReactNode;
   }) =>
     open ? (
       <div role="dialog" data-testid="transcript-dialog">
         <button type="button" onClick={() => onOpenChange(false)}>
           Close
         </button>
+        {contentState}
         {items.map((item) => (
-          <div key={item.seq} data-testid="event" data-seq={item.seq} />
+          <div key={item.seq} data-testid="event" data-seq={item.seq}>
+            {item.type === "text" ? item.content : null}
+          </div>
         ))}
       </div>
     ) : null,
@@ -116,7 +121,7 @@ function newClient() {
 }
 
 function renderWith(qc: QueryClient, ui: React.ReactNode): RenderResult {
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+  return renderWithI18n(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
 const listTaskMessages = vi.mocked(api.listTaskMessages);
@@ -228,6 +233,29 @@ describe("TranscriptButton", () => {
     expect(subscription.taskId).toBeNull();
   });
 
+  it("loads a finished run opened without a trigger and retries a failed request", async () => {
+    listTaskMessages.mockRejectedValueOnce(new Error("Network unavailable"));
+    listTaskMessages.mockResolvedValueOnce([{
+      task_id: LIVE_TASK_ID,
+      issue_id: "issue-1",
+      seq: 1,
+      type: "text",
+      content: "Finished preparing the release plan.",
+    }]);
+    renderWith(newClient(), <TranscriptButton
+      task={{ ...baseTask, status: "completed" }}
+      agentName="Codex"
+      renderButton={false}
+      open
+    />);
+
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load activity.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Finished preparing the release plan.")).toBeInTheDocument();
+    expect(listTaskMessages).toHaveBeenCalledTimes(2);
+  });
+
   it("terminal mode: fetches once on open and does not subscribe to the cache", async () => {
     const qc = newClient();
     listTaskMessages.mockResolvedValue([msg(1, "Bash")]);
@@ -305,23 +333,19 @@ describe("TranscriptButton", () => {
 
 
 describe("TranscriptButton hosted terminal dialog", () => {
-  it("hands the loaded timeline and keyboard intent to the list owner", async () => {
-    listTaskMessages.mockResolvedValue([msg(1, "Read")]);
-    const onOpenTranscript = vi.fn();
+  it("hands keyboard intent to the list owner so the hosted dialog can load the transcript", () => {
+    const onOpenChange = vi.fn();
     renderWith(newClient(), <TranscriptButton
       task={{ ...baseTask, status: "completed" }}
       agentName="Demo agent"
-      onOpenTranscript={onOpenTranscript}
+      onOpenChange={onOpenChange}
     />);
     fireEvent.click(screen.getByRole("button", { name: "View transcript" }), { detail: 0 });
-    await waitFor(() => expect(onOpenTranscript).toHaveBeenCalledTimes(1));
-    expect(onOpenTranscript.mock.calls[0]?.[0]).toHaveLength(1);
-    expect(onOpenTranscript.mock.calls[0]?.[1]).toBe(true);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenLastCalledWith(true, true);
     fireEvent.click(screen.getByRole("button", { name: "View transcript" }), { detail: 1 });
-    expect(onOpenTranscript).toHaveBeenCalledTimes(2);
-    expect(onOpenTranscript.mock.calls[1]?.[1]).toBe(false);
-    expect(listTaskMessages).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true, false);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(listTaskMessages).not.toHaveBeenCalled();
   });
 
   it("polls persisted messages while live and realtime is disconnected, then stops when connected", async () => {

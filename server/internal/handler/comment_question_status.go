@@ -112,9 +112,9 @@ func moveIssueStatus(ctx context.Context, q *db.Queries, issue db.Issue, status 
 
 // restoreIssueAfterAnswer runs in the transaction that closes a question by
 // answer, dismissal or delete, after the question is closed. When the issue
-// still waits in cheese_decision and no other question is open, it returns to
-// the status the card recorded; nothing recorded and a status that is gone or
-// ended become in_progress. agentResumes is set for an answer, which starts the
+// still waits in cheese_decision, it returns to the recorded status once
+// all cards are closed and any concept rejection is resolved. Missing, gone
+// or ended statuses become in_progress. agentResumes is set for an answer, which starts the
 // asking agent, so todo and backlog become in_progress too. The second result
 // is false when the issue was left alone. The status set, or none when a
 // person had moved the issue, is recorded for a later delete of an answer.
@@ -136,13 +136,13 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	if current.Status != cheeseDecisionStatus {
 		return current, false, record("")
 	}
-	open, err := q.CountOpenQuestionsOnIssue(ctx, db.CountOpenQuestionsOnIssueParams{IssueID: current.ID, WorkspaceID: current.WorkspaceID})
-	if err != nil || open > 0 {
+	blocked, err := q.QuestionReleaseBlocked(ctx, db.QuestionReleaseBlockedParams{
+		IssueID: current.ID, WorkspaceID: current.WorkspaceID, StatusChangedAt: current.StatusChangedAt,
+	})
+	if err != nil || blocked.Bool {
 		return current, false, err
 	}
-	var p agentquestion.Payload
-	_ = json.Unmarshal(question.Question, &p)
-	status := statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, agentResumes)
+	status := statusAfterQuestion(ctx, q, current.WorkspaceID, card.PriorStatus, agentResumes)
 	// RC-343: the candidate may have gone stale while the question was open.
 	// A workspace can gate in_progress too, so the fallback is checked the same
 	// way; when both are refused the issue stays in cheese_decision.
@@ -201,7 +201,7 @@ func reparkForReopenedQuestion(ctx context.Context, q *db.Queries, question db.C
 // publishQuestionStatus tells clients the question or its answer moved the
 // issue, after the transaction committed.
 func (h *Handler) publishQuestionStatus(ctx context.Context, prev, updated db.Issue, actorType, actorID string) {
-	resp := issueToResponse(updated, h.getIssuePrefix(ctx, updated.WorkspaceID))
+	resp := h.issueWithDeadline(ctx, updated, h.getIssuePrefix(ctx, updated.WorkspaceID))
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	h.publish(protocol.EventIssueUpdated, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{
 		"issue":          resp,

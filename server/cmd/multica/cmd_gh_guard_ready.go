@@ -56,10 +56,11 @@ func checkDraftCommand(call prtitle.Call, args []string) error {
 }
 
 func ghReadyReader(gh string, env, prefix []string) func([]string) ([]byte, error) {
+	deadline := time.Now().Add(27 * time.Second)
 	return func(args []string) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), min(time.Until(deadline), 15*time.Second))
 		defer cancel()
-		cmd := exec.CommandContext(ctx, gh, append(prefix, args...)...)
+		cmd := exec.CommandContext(ctx, gh, append(append([]string(nil), prefix...), args...)...)
 		cmd.Env = env
 		return cmd.Output()
 	}
@@ -73,11 +74,12 @@ func checkManagedGHReady(args []string, prefix ...string) error {
 		args = args[1:]
 	}
 	executable, err := os.Executable()
+	read := ghReadyReader(executable, nil, prefix)
 	return checkGHReady(args, os.Getenv, func(readArgs []string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ghReadyReader(executable, nil, prefix)(readArgs)
+		return read(readArgs)
 	})
 }
 
@@ -92,15 +94,18 @@ var readyAttribution = regexp.MustCompile(`Reviewer: ([^\n(·]+) \(([^\n)]+)\) �
 var readyLab = regexp.MustCompile(`(?i)\b(?:OpenAI|Anthropic|Google)\b`)
 var readyCleanSession = regexp.MustCompile(`(?im)(?:^| · )same lab, clean session\b`)
 
-const readyQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
- nameWithOwner pullRequest(number:$n){number isDraft state headRefOid baseRefOid mergeable
+const readyFields = `number isDraft state headRefOid baseRefOid headRefName baseRefName mergeable
  labels(first:100){pageInfo{hasNextPage} nodes{name}}
  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
  comments(last:100){nodes{author{login __typename} body createdAt}}
  timelineItems(last:1,itemTypes:[CONVERT_TO_DRAFT_EVENT]){nodes{... on ConvertToDraftEvent{createdAt}}}
  commits(first:100){pageInfo{hasNextPage} nodes{commit{author{name}}}}
- head:commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}
-}}}`
+ head:commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}`
+
+const readyQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
+ nameWithOwner pullRequest(number:$n){` + readyFields + `}}}`
+
+var errReadyCI = errors.New("Multica requires green CI on the current head")
 
 type readyPage[T any] struct {
 	PageInfo struct{ HasNextPage *bool }
@@ -124,6 +129,7 @@ type readyPR struct {
 	Number                        int
 	IsDraft                       bool
 	State, HeadRefOid, BaseRefOid string
+	HeadRefName, BaseRefName      string
 	Mergeable                     string
 	Labels                        readyPage[struct{ Name string }]
 	ReviewThreads                 readyPage[struct{ IsResolved *bool }]
@@ -141,6 +147,10 @@ type readyPR struct {
 }
 
 func checkGHReady(args []string, getenv func(string) string, read func([]string) ([]byte, error)) error {
+	return checkGHReadyWithPolicy(args, getenv, read, readReadyBillingPolicy)
+}
+
+func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func([]string) ([]byte, error), loadPolicy func(string, string, string) *readyBillingPolicy) error {
 	call, err := prtitle.ParseGH(args)
 	if call.Command != "ready" || call.Help {
 		return nil
@@ -160,9 +170,6 @@ func checkGHReady(args []string, getenv func(string) string, read func([]string)
 		return fmt.Errorf("Multica could not identify the pull request to check. Use %s", readyCommand)
 	}
 	owner, name, _ := strings.Cut(repo, "/")
-	if strings.EqualFold(owner, "tevo-studio") && !strings.EqualFold(name, "fc001-ai-video") {
-		return errors.New("a human must mark this tevo-studio pull request ready in GitHub")
-	}
 	raw, err := read([]string{"api", "graphql", "--hostname", "github.com", "-f", "query=" + readyQuery,
 		"-f", "owner=" + owner, "-f", "name=" + name, "-F", "n=" + strconv.Itoa(number)})
 	var response struct {
@@ -179,7 +186,20 @@ func checkGHReady(args []string, getenv func(string) string, read func([]string)
 		!strings.EqualFold(result.NameWithOwner, repo) || result.PullRequest.Number != number {
 		return errors.New("Multica could not read readiness evidence from GitHub")
 	}
-	return result.PullRequest.readiness()
+	pr := result.PullRequest
+	if pr.HeadRefName == "" || pr.BaseRefName == "" {
+		return errors.New("Multica could not read pull request branches from GitHub")
+	}
+	if strings.HasPrefix(strings.ToLower(pr.HeadRefName), "release/") {
+		return errors.New("a human must mark a release pull request ready in GitHub")
+	}
+	err = pr.readiness()
+	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
+		pr.Head.Nodes[0].Commit.OID == pr.HeadRefOid && pr.Head.Nodes[0].Commit.StatusCheckRollup.State == "FAILURE" &&
+		pr.passed() && readyBillingWaiver(repo, read, pr, loadPolicy) {
+		return nil
+	}
+	return err
 }
 
 func (p readyPR) readiness() error {
@@ -204,7 +224,7 @@ func (p readyPR) readiness() error {
 	}
 	if len(p.Head.Nodes) != 1 || p.Head.Nodes[0].Commit.OID != p.HeadRefOid ||
 		p.Head.Nodes[0].Commit.StatusCheckRollup.State != "SUCCESS" {
-		return errors.New("Multica requires green CI on the current head")
+		return errReadyCI
 	}
 	if !p.passed() {
 		return errors.New("Multica requires a current cross-lab PASS or a same-lab clean-session PASS on this head and base")

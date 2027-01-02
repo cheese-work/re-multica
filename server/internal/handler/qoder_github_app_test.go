@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // withQoderGitHubApp wires the App identity and a stubbed GitHub API for
@@ -100,6 +102,18 @@ func TestIssueQoderRepositoryTokenSingleRepositoryScope(t *testing.T) {
 			"expires_at":   "2026-11-09T12:00:00Z",
 			"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
 		})
+	})
+
+	t.Run("read grants enabled", func(t *testing.T) {
+		dbfx.Exec(t, `UPDATE workspace SET settings = settings || '{"github_read_grants":{"revision":1,"enabled":true}}' WHERE id=$1`, testWorkspaceID)
+		t.Cleanup(func() {
+			dbfx.Exec(t, `UPDATE workspace SET settings = settings - 'github_read_grants' WHERE id=$1`, testWorkspaceID)
+		})
+		token, installation, err := testHandler.issueQoderRepositoryToken(context.Background(), testWorkspaceID, "acme", "app")
+		if err == nil || token != "" || installation != 0 || len(requestBodies) != 0 {
+			t.Errorf("read grants did not block the Qoder App mint, err=%v, mint requests=%d", err, len(requestBodies))
+		}
+		requestBodies = nil
 	})
 
 	token, gotInstallation, err := testHandler.issueQoderRepositoryToken(context.Background(), testWorkspaceID, "acme", "app")
@@ -190,7 +204,7 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 					"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
 				})
 			})
-			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, nil)
+			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, false, nil, nil)
 			if err != nil || grant.Token != "ghs_granted" {
 				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", grant.Token, err)
 			}
@@ -251,7 +265,7 @@ func TestManagedAgentRepositoryTokenUnreadableInstallation(t *testing.T) {
 				})
 			})
 
-			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, nil)
+			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, false, nil, nil)
 			if err != nil || grant.Token != tc.wantToken {
 				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", grant.Token, err)
 			}
@@ -374,5 +388,55 @@ func TestIssueQoderRepositoryTokenRejectsWiderScope(t *testing.T) {
 	})
 	if token, _, err := testHandler.issueQoderRepositoryToken(context.Background(), testWorkspaceID, "acme", "app"); err == nil || token != "" {
 		t.Fatalf("wide-scope token accepted: token=%q err=%v", token, err)
+	}
+}
+
+func TestStandaloneQoderClaimGitHubReadGrantPolicy(t *testing.T) {
+	ctx := context.Background()
+	runtimeID := dbfx.Runtime(t, "Standalone Qoder claim", testutil.Cols{
+		"provider":  qoderruntime.Provider,
+		"daemon_id": "qoder-standalone-fixture",
+	})
+	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "Standalone Qoder claim")
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{
+		{"policy on", true},
+		{"policy off", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dbfx.Exec(t, `UPDATE workspace SET settings = settings || jsonb_build_object('github_read_grants', jsonb_build_object('revision', 1, 'enabled', $2::boolean)) WHERE id=$1`, testWorkspaceID, tc.enabled)
+			t.Cleanup(func() {
+				dbfx.Exec(t, `UPDATE workspace SET settings = settings - 'github_read_grants' WHERE id=$1`, testWorkspaceID)
+			})
+			taskID := createDispatchedClaimFixtureTask(t, ctx, agentID, runtimeID, issueID, "120 seconds", false)
+			req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
+			res := httptest.NewRecorder()
+			testHandler.ClaimTaskByRuntime(res, withURLParam(req, "runtimeId", runtimeID))
+			if res.Code != http.StatusOK {
+				t.Fatalf("Qoder claim returned HTTP %d, want 200", res.Code)
+			}
+			var body struct {
+				Task *AgentTaskResponse `json:"task"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.enabled {
+				if body.Task == nil || body.Task.ID != taskID {
+					t.Fatalf("expected the standalone Qoder task %s", taskID)
+				}
+				return
+			}
+			if body.Task != nil {
+				t.Fatal("standalone Qoder received a task with read grants enabled")
+			}
+			var status, reason string
+			dbfx.QueryRow(t, `SELECT status, failure_reason FROM agent_task_queue WHERE id=$1`, taskID).Scan(&status, &reason)
+			if status != "failed" || reason != taskfailure.ReasonRuntimeAccessDenied.String() {
+				t.Fatalf("standalone Qoder task settled as %s/%s", status, reason)
+			}
+		})
 	}
 }

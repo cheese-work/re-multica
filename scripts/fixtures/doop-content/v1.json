@@ -1,0 +1,40 @@
+{
+  "revision": "5878557f9564bd2da53f113bdf44c74bcb99ae3c9b939c5ce44577fb6bf4f8be",
+  "frames": [
+    {
+      "file": "vUv-9aDMS2.html",
+      "width": 1060,
+      "height": 630,
+      "items": ".rows .row",
+      "expectedItems": 0,
+      "minVisible": 0,
+      "content": "h1, .entry, .subsection",
+      "heading": "h1",
+      "cardGrid": false,
+      "startHeading": "Tri thức"
+    },
+    {
+      "file": "a_hwiVu2QB.html",
+      "width": 1280,
+      "height": 780,
+      "items": ".rows .row",
+      "expectedItems": 180,
+      "minVisible": 6,
+      "content": "h1, .metrics, .rows .row"
+    },
+    {
+      "file": "67cPG9dGz3.html",
+      "width": 1280,
+      "height": 780,
+      "items": ".rows .row",
+      "expectedItems": 6,
+      "minVisible": 6,
+      "content": "h1, .rows .row, .graph .action",
+      "graph": {
+        "nodes": ".graph .action",
+        "edges": ".graph svg path",
+        "minNodes": 8
+      }
+    }
+  ]
+}

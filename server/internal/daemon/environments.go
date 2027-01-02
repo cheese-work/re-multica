@@ -76,7 +76,9 @@ type environmentService struct {
 	owned    map[localenv.Owned][]localenv.Listener // from the last detection
 	// sticky keeps a detected server on the task that first reported it when
 	// a later task reuses the same directory.
-	sticky map[string]string
+	sticky         map[string]string
+	screenCapture  map[string]screenSlot
+	screenRequests sync.Map // active request key -> context.CancelFunc
 	// reported is owned by the report loop: task ID → the last snapshot sent.
 	reported map[string]reportedSnapshot
 	// changesOnly, also the report loop's, is the server's last answer on
@@ -103,16 +105,20 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
 	publicHost, bridge, bridgeTLS := environmentPublicAccess(cfg, logger)
-	manager := localenv.NewManager(stateDir, logger)
+	manager, detector := localenv.NewManager(stateDir, logger), localenv.NewDetector(ignoreCommands)
 	if hostCommandsRestricted(cfg.Agents) {
 		manager.BlockCommands()
+	}
+	if bridge == nil && publicHost != "" {
+		urlHost := strings.TrimSuffix(net.JoinHostPort(publicHost, ""), ":")
+		manager.PublicHost, detector.PublicHost = urlHost, urlHost
 	}
 	return &environmentService{
 		publicHost:     publicHost,
 		bridge:         bridge,
 		bridgeTLS:      bridgeTLS,
 		manager:        manager,
-		detector:       localenv.NewDetector(ignoreCommands),
+		detector:       detector,
 		client:         client,
 		logger:         logger,
 		workspacesRoot: root,
@@ -353,6 +359,14 @@ func (s *environmentService) nudge() {
 	}
 }
 
+// LoadLocalEnvironmentsReadOnly loads live persisted environments without disk writes or goroutines.
+func (d *Daemon) LoadLocalEnvironmentsReadOnly() error {
+	if d == nil || d.environments == nil || d.environments.manager == nil {
+		return nil
+	}
+	return d.environments.manager.LoadReadOnly()
+}
+
 func (s *environmentService) run(ctx context.Context) {
 	if s == nil {
 		return
@@ -393,6 +407,11 @@ func (s *environmentService) detect(ctx context.Context) bool {
 	}
 	s.mu.Lock()
 	s.detected, s.owned = found, s.detector.OwnedPorts()
+	for key, slot := range s.screenCapture {
+		if slot.done == nil && !time.Now().Before(slot.next) {
+			delete(s.screenCapture, key)
+		}
+	}
 	s.mu.Unlock()
 	return true
 }

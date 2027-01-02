@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -44,6 +46,11 @@ type workflowHandoff struct {
 // applyIssueWorkflow runs the workflow rules, then the transition check on the resulting status.
 func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
 	hand, err := h.applyIssueWorkflowRules(ctx, prev, params, statusExplicit, assigneeTouched, enterOnMove, run)
+	target := cmp.Or(params.Status.String, prev.Status)
+	queued := target == "todo" && (params.AssigneeType.String == "agent" || params.AssigneeType.String == "squad")
+	if err == nil && (target == "in_progress" && target != prev.Status || queued && (target != prev.Status || prev.AssigneeID != params.AssigneeID)) {
+		err = h.startMilestone(ctx, prev.WorkspaceID, params.ProjectID, prev.Properties, prev.ID, target)
+	}
 	if err == nil && params.Status.Valid {
 		err = transitiongate.Check(ctx, h.Queries, prev.WorkspaceID, prev.ID, prev.Status, params.Status.String, transitiongate.DecisionKindFrom(ctx))
 		if err == nil && ctx.Value(releaseCandidatesContextKey{}) == nil && params.Status.String != prev.Status {
@@ -361,7 +368,42 @@ func (h *Handler) actorDisplayName(ctx context.Context, wsUUID pgtype.UUID, acto
 // when the caller asked for it. A handoff back to the same handler keeps its
 // run, and the agent making the handoff keeps its own: that run is the one
 // making this write.
+type patHandoffStopKey struct{}
+
+func (h *Handler) withPATHandoffStop(ctx context.Context, handoff *workflowHandoff, stop bool, actorType, actorID string) context.Context {
+	principal, _ := middleware.PrincipalFromContext(ctx)
+	if handoff == nil || !stop || principal.CredentialType != middleware.CredentialPAT {
+		return ctx
+	}
+	return context.WithValue(ctx, patHandoffStopKey{}, h.taskCancellationActor(ctx, actorType, actorID))
+}
+
+func stopPATPreviousAssigneeRuns(ctx context.Context, q *db.Queries, prev, issue db.Issue) ([]db.AgentTaskQueue, error) {
+	actor, ok := ctx.Value(patHandoffStopKey{}).(service.TaskCancellationActor)
+	if !ok || issue.Status == issuestatus.Cancelled || !prev.AssigneeID.Valid ||
+		(prev.AssigneeType == issue.AssigneeType && prev.AssigneeID == issue.AssigneeID) {
+		return nil, nil
+	}
+	tasks, err := q.ListAssigneeRunsForHandoff(ctx, db.ListAssigneeRunsForHandoffParams{
+		IssueID: issue.ID, AssigneeType: prev.AssigneeType.String, AssigneeID: prev.AssigneeID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]pgtype.UUID, 0, len(tasks))
+	for _, task := range tasks {
+		if actor.Type != "agent" || task.AgentID != actor.ID {
+			ids = append(ids, task.ID)
+		}
+	}
+	return service.CancelIssueRunsByUser(ctx, q, ids, actor)
+}
+
 func (h *Handler) stopPreviousAssigneeRuns(ctx context.Context, prev, issue db.Issue, actorType, actorID string) {
+	principal, _ := middleware.PrincipalFromContext(ctx)
+	if principal.CredentialType == middleware.CredentialPAT {
+		return // PAT handoff stops are committed with the issue update.
+	}
 	if issue.AssigneeType == prev.AssigneeType && issue.AssigneeID == prev.AssigneeID {
 		return
 	}
@@ -369,7 +411,7 @@ func (h *Handler) stopPreviousAssigneeRuns(ctx context.Context, prev, issue db.I
 	if len(tasks) == 0 {
 		return
 	}
-	actor := service.TaskCancellationActor{Type: actorType}
+	actor := service.TaskCancellationActor{Type: actorType, Source: runActionSource(ctx)}
 	if id, err := parseUUIDString(actorID); err == nil {
 		actor.ID = id
 		actor.Name = h.actorDisplayName(ctx, issue.WorkspaceID, actorType, id)

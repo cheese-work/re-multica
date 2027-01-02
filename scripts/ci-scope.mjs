@@ -18,29 +18,35 @@ export const e2ePrExcludes = JSON.parse(
 );
 
 const SHA = /^[0-9a-f]{40}$/;
-const MAIN_PUSH_RUNS = "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100";
+const RUNS_PER_PAGE = 100;
+const MAIN_PUSH_RUNS = `actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=${RUNS_PER_PAGE}`;
 const BATCH_PERIOD_MS = 120 * 60_000;
 // The deploy slots are at 07:17, 15:17 and 23:17 UTC. Close the last
 // batch before each slot 45 minutes early to give CI time to finish.
 const BATCH_OFFSET_MS = 32 * 60_000;
 
 export async function latestGreenMain(request, cutoff = Infinity) {
-  const { workflow_runs: runs } = await request(MAIN_PUSH_RUNS);
-  const eligible = runs.filter((run) => SHA.test(run.head_sha) && Date.parse(run.updated_at) <= cutoff);
-  for (const run of eligible.sort((a, b) => b.run_number - a.run_number)) {
-    // A failed-job rerun reuses successful jobs from earlier attempts. Take
-    // the latest result for each gate from this run and this exact commit.
-    const pending = new Set(["backend", "frontend"]);
-    for (let attempt = run.run_attempt; attempt > 0 && pending.size; attempt--) {
-      const { jobs } = await request(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`);
-      for (const job of jobs) {
-        if (!pending.has(job.name)) continue;
-        if (job.head_sha !== run.head_sha || job.conclusion !== "success") break;
-        pending.delete(job.name);
+  // GitHub returns up to 1,000 runs for a filtered workflow run search.
+  for (let page = 1; page <= 1000 / RUNS_PER_PAGE; page++) {
+    const path = page === 1 ? MAIN_PUSH_RUNS : `${MAIN_PUSH_RUNS}&page=${page}`;
+    const { workflow_runs: runs } = await request(path);
+    const eligible = runs.filter((run) => SHA.test(run.head_sha) && Date.parse(run.updated_at) <= cutoff);
+    for (const run of eligible.sort((a, b) => b.run_number - a.run_number)) {
+      // A failed-job rerun reuses successful jobs from earlier attempts. Take
+      // the latest result for each gate from this run and this exact commit.
+      const pending = new Set(["backend", "frontend"]);
+      for (let attempt = run.run_attempt; attempt > 0 && pending.size; attempt--) {
+        const { jobs } = await request(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`);
+        for (const job of jobs) {
+          if (!pending.has(job.name)) continue;
+          if (job.head_sha !== run.head_sha || job.conclusion !== "success") break;
+          pending.delete(job.name);
+        }
+        if (jobs.some((job) => pending.has(job.name))) break;
       }
-      if (jobs.some((job) => pending.has(job.name))) break;
+      if (!pending.size) return run;
     }
-    if (!pending.size) return run;
+    if (runs.length < RUNS_PER_PAGE) return;
   }
 }
 
@@ -129,6 +135,9 @@ function readChangedFiles(event) {
 export function checkGate(needs, jobScopes) {
   if (needs.changes?.result !== "success") {
     throw new Error("Path filtering did not succeed");
+  }
+  if (needs.changes.outputs?.draft_ci === "true") {
+    throw new Error("Draft CI is advisory. Add codex-review or mark the PR ready to run merge checks.");
   }
   for (const [job, scope] of Object.entries(jobScopes)) {
     const selected = needs.changes.outputs?.[scope];

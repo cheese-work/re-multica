@@ -243,6 +243,7 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 		t.Fatalf("cache.Fetch: %v", err)
 	}
 
+	useLiveGCOrigin(t, unchangedWT)
 	d.runGC(context.Background())
 
 	// Verify unchanged checkout: workdir/<repo> removed, logs & output kept.
@@ -347,6 +348,7 @@ func TestGC_ActiveChatIdleCheckoutReclamation(t *testing.T) {
 	activeChatDir, activeChatWT := makeChat("chat-active", "cs-5", "55555555-5555-5555-5555-555555555555", oldTime)
 	defer d.markActiveEnvRoot(activeChatDir)()
 
+	useLiveGCOrigin(t, idleCleanWT)
 	d.runGC(context.Background())
 
 	if _, err := os.Stat(idleCleanWT); !os.IsNotExist(err) {
@@ -492,6 +494,8 @@ func TestGC_DiskQuotaLRUPriorityAndProtections(t *testing.T) {
 		d.environments.mu.Unlock()
 	}()
 	_ = localEnvDir
+
+	useLiveGCOrigin(t, unchangedWT)
 
 	// Dry-run with a tiny quota (1 byte) must preview all 4 tiers in exact order
 	// without deleting a single file.
@@ -866,7 +870,7 @@ func TestCleanTaskArtifacts_ProtectsNonGitAmbiguousAndNonWorkdirDirs(t *testing.
 		ChatSessionID:  "cs-local",
 		WorkspaceID:    "ws1",
 		LocalDirectory: true,
-		CompletedAt:    time.Now(),
+		CompletedAt:    time.Now().Add(-time.Hour),
 	})
 	writeFile(t, filepath.Join(localDir, "workdir", "node_modules", "stay.js"), 256)
 	writeFile(t, filepath.Join(localDir, "codex-home", ".sandbox-bin", "codex"), 256)
@@ -961,6 +965,7 @@ func TestInspectCheckoutGitState_ReadOnlySyncNotMergedAndTOCTOUReverify(t *testi
 		t.Fatalf("cache.Fetch: %v", err)
 	}
 
+	useLiveGCOrigin(t, res.Path)
 	meta, _ := execenv.ReadGCMeta(taskDir)
 	if !d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta) {
 		t.Fatal("expected clean merged task dir to pass re-verification")

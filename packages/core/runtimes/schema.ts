@@ -1,6 +1,16 @@
 import { z } from "zod";
 import type { AgentRuntime } from "../types";
 
+export const RuntimeQueueWaitSchema = z.object({
+  machine: z.string().min(1),
+  version: z.string().optional(),
+  reason: z.enum(["low_disk", "low_memory", "update_hold", "paused", "offline", "busy", "quota", "agent_busy", "unknown", "old_daemon"]),
+  since: z.string().optional(),
+  last_claim: z.string().optional(),
+  waiting: z.number().int().nonnegative(),
+});
+export type RuntimeQueueWait = z.infer<typeof RuntimeQueueWaitSchema>;
+
 export const AgentRuntimeSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
@@ -21,9 +31,17 @@ export const AgentRuntimeSchema = z.object({
   paused_at: z.string().nullable().catch(null),
   pause_reason: z.string().nullable().catch(null),
   daemon_slots: z
-    .object({ max: z.number().int(), active: z.number().int(), pending_max: z.number().int().optional() })
+    .object({
+      max: z.number().int(),
+      active: z.number().int(),
+      pending_max: z.number().int().optional(),
+      claim_pause_reported: z.boolean().optional().catch(undefined),
+      claims_paused_reason: z.string().optional().catch(undefined),
+      claims_paused_since: z.string().optional().catch(undefined),
+    })
     .optional()
     .catch(undefined),
+  machine_queue_wait: RuntimeQueueWaitSchema.optional().catch(undefined),
   last_seen_at: z.string().nullable().catch(null),
   created_at: z.string().catch(""),
   updated_at: z.string().catch(""),

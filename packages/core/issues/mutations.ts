@@ -152,14 +152,9 @@ function resolveReactionActorId(actorId?: string): string {
 }
 
 function findFreshCachedIssueTasks(qc: QueryClient, issueId: string): AgentTask[] | null {
-  for (const key of [
-    issueKeys.tasks(issueId),
-    [...issueKeys.tasks(issueId), "history"] as const,
-  ]) {
-    const state = qc.getQueryState<AgentTask[]>(key);
-    if (state && !state.isInvalidated && Array.isArray(state.data)) {
-      return state.data;
-    }
+  const state = qc.getQueryState<AgentTask[]>(issueKeys.tasks(issueId));
+  if (state && !state.isInvalidated && Array.isArray(state.data)) {
+    return state.data;
   }
   return null;
 }
@@ -1503,6 +1498,16 @@ function settleQuestionInbox(qc: QueryClient, wsId: string, issueId: string, com
   void refreshInboxFromPrimary(qc, wsId);
 }
 
+function updateClosedQuestion(entry: TimelineEntry, question: TimelineEntry): TimelineEntry {
+  return {
+    ...question,
+    actor_name: entry.actor_name,
+    actor_avatar_url: entry.actor_avatar_url,
+    code_block_verifications: question.code_block_verifications ??
+      (question.content === entry.content && !question.deleted_at ? entry.code_block_verifications : undefined),
+  };
+}
+
 /**
  * Answer an agent question card (MUL-7067). The server answers with the
  * question, now marked answered, and the member's answer comment; both go
@@ -1538,7 +1543,7 @@ export function useAnswerCommentQuestion(issueId: string) {
         if (!old) return old;
         const next = old.map((e) =>
           e.id === questionEntry.id
-            ? { ...questionEntry, actor_name: e.actor_name, actor_avatar_url: e.actor_avatar_url }
+            ? updateClosedQuestion(e, questionEntry)
             : e,
         );
         return next.some((e) => e.id === answerEntry.id) ? next : sortTimelineEntriesAsc([...next, answerEntry]);
@@ -1576,7 +1581,7 @@ export function useDismissCommentQuestion(issueId: string) {
       qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) =>
         old?.map((e) =>
           e.id === questionEntry.id
-            ? { ...questionEntry, actor_name: e.actor_name, actor_avatar_url: e.actor_avatar_url }
+            ? updateClosedQuestion(e, questionEntry)
             : e,
         ),
       );

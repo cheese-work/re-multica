@@ -66,7 +66,7 @@ func (h *Handler) GetConfigApprovalReceipt(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	if proposal.Operation.String == agentRuntimeOrderOperation || proposal.Operation.String == workspaceSettingsOperation {
+	if proposal.Operation.String == agentRuntimeOrderOperation || proposal.Operation.String == workspaceSettingsOperation || proposal.Operation.String == machinePauseOperation {
 		writeRecoveredAgentContinuationReceipt(w, r, h.Queries, proposal, task)
 		return
 	}

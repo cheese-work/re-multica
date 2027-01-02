@@ -23,9 +23,11 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"activity_log":                       workspaceDelete,
 	"agent":                              workspaceDelete,
 	"agent_builder_draft":                workspaceDelete,
+	"agent_instruction_change":           workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_config_proposal":              workspaceDelete,
 	"agent_review_pass":                  workspaceDelete,
+	"runtime_host_sample":                workspaceDelete,
 	"metric_point":                       workspaceDelete,
 	"model_connection":                   workspaceDelete,
 	"model_run_budget":                   workspaceDelete,
@@ -42,6 +44,10 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_task_run_preset_attempt":      workspaceDelete,
 	"agent_to_label":                     workspaceDelete,
 	"attachment":                         workspaceDelete,
+	"scheduled_autopilot_alert":          workspaceDelete,
+	"agent_queue_stall":                  workspaceDelete,
+	"issue_wait_preview":                 workspaceDelete,
+	"stuck_work_digest":                  workspaceDelete,
 	"autopilot":                          workspaceDelete,
 	"autopilot_collaborator":             workspaceDelete,
 	"autopilot_quota_period":             workspaceDelete,
@@ -51,6 +57,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"autopilot_subscriber":               workspaceDelete,
 	"autopilot_trigger":                  workspaceDelete,
 	"browser_push":                       workspaceDeleteKeep, // A browser login receives alerts across workspaces. Account deletion removes it.
+	"browser_push_receipt":               workspaceDeleteKeep, // Short-lived opaque push deduplication receipts.
 	"channel_binding_token":              workspaceDelete,
 	"channel_chat_context_generation":    workspaceDelete,
 	"channel_chat_session_binding":       workspaceDelete,
@@ -76,6 +83,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
 	"comment_code_verification":          workspaceDelete, // DeleteWorkspaceComments.
+	"owner_decision":                     workspaceDelete,
 	"confirmed_answer":                   workspaceDelete,
 	"preview_proof":                      workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
@@ -105,9 +113,13 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_pull_request":                workspaceDelete,
 	"github_pull_request_check_run":      workspaceDelete,
 	"github_pull_request_check_suite":    workspaceDelete,
+	"pr_ci_review_delay":                 workspaceDelete, // DeleteWorkspacePullRequests.
 	"inbox_item":                         workspaceDelete,
+	"instance_email_revision":            workspaceDeleteKeep, // Shared settings retained across workspace deletions.
+	"instance_email_test":                workspaceDeleteKeep, // Account-scoped receipts erased on account deletion.
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,
+	"issue_deadline":                     workspaceDelete, // The issue deletion trigger removes its deadline.
 	"issue_wakeup":                       workspaceDelete,
 	"issue_wakeup_receipt":               workspaceDelete,
 	"issue_child_event":                  workspaceDelete,
@@ -135,6 +147,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_to_label":                     workspaceDelete,
 	"issue_unread":                       workspaceDelete,
 	"issue_vcs_pull_request":             workspaceDelete,
+	"job_role":                           workspaceDelete,
+	"job_role_holder":                    workspaceDelete,
 	"lark_binding_token":                 workspaceDelete,
 	"lark_chat_session_binding":          workspaceDelete,
 	"lark_inbound_audit":                 workspaceDelete,
@@ -146,6 +160,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	// Teardown triggers queue grants for revocation or expiry.
 	"managed_github_grant":               workspaceDeleteSettle,
 	"member":                             workspaceDelete,
+	"team_connection_access":             workspaceDelete,
 	"member_search_access":               workspaceDelete,
 	"push_subscription":                  workspaceDeleteKeep, // A person's browser across all workspaces, not workspace-owned.
 	"member_delegation_day":              workspaceDeleteKeep, // user-scoped telemetry ledger, no workspace_id
@@ -210,14 +225,19 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"task_usage_hourly_dirty":            workspaceDelete,
 	"task_usage_hourly_rollup_state":     workspaceDeleteKeep,
 	"user":                               workspaceDeleteKeep,
-	"user_composio_connection":           workspaceDelete, // personal accounts made in the workspace; older rows have no workspace and stay
+	"user_acquisition":                   workspaceDeleteKeep, // Account-scoped first-touch signup attribution; account deletion removes it.
+	"user_composio_connection":           workspaceDelete,     // personal accounts made in the workspace; older rows have no workspace and stay
 	"vcs_commit_status":                  workspaceDelete,
 	"vcs_connection":                     workspaceDelete,
 	"vcs_pull_request":                   workspaceDelete,
 	"verification_code":                  workspaceDeleteKeep,
 	"account_deletion":                   workspaceDeleteKeep, // Account-scoped deletion audit, not workspace-owned.
 	"verification_code_lockout":          workspaceDeleteKeep,
+	"verification_code_send":             workspaceDeleteKeep,
 	"user_two_factor":                    workspaceDeleteKeep, // Account-scoped two-step verification; account deletion removes it.
+	"two_factor_policy":                  workspaceDeleteKeep, // Account-scoped: protects the owner's machine in every workspace.
+	"two_factor_policy_change":           workspaceDeleteKeep, // Account-scoped history of two_factor_policy; account deletion removes it.
+	"two_factor_grant":                   workspaceDeleteKeep, // Account-scoped verification of a machine; account deletion removes it.
 	"user_totp":                          workspaceDeleteKeep, // Account-scoped authenticator secret; account deletion removes it.
 	"user_recovery_code":                 workspaceDeleteKeep, // Account-scoped recovery codes; account deletion removes them.
 	"auth_login_challenge":               workspaceDeleteKeep, // Account-scoped pending sign-ins; account deletion removes them.

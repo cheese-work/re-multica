@@ -11,12 +11,7 @@ import (
 	"strings"
 )
 
-// mergeAgentClaudeSettings folds the agent's own --settings values (a file
-// path, relative to the task cwd, or inline JSON) into the daemon-owned
-// settings file, which buildClaudeArgs then passes as the only --settings.
-// The agent's permissions, env and hooks survive beside the managed ones; on a
-// conflicting scalar the managed value wins. Running it again is a no-op.
-func mergeAgentClaudeSettings(managedPath, cwd string, argLists ...[]string) error {
+func claudeSettingsValues(argLists ...[]string) []string {
 	var values []string
 	for _, args := range argLists {
 		for i := 0; i < len(args); i++ {
@@ -28,6 +23,16 @@ func mergeAgentClaudeSettings(managedPath, cwd string, argLists ...[]string) err
 			}
 		}
 	}
+	return values
+}
+
+// mergeAgentClaudeSettings folds the agent's own --settings values (a file
+// path, relative to the task cwd, or inline JSON) into the daemon-owned
+// settings file, which buildClaudeArgs then passes as the only --settings.
+// The agent's permissions, env and hooks survive beside the managed ones; on a
+// conflicting scalar the managed value wins. Running it again is a no-op.
+func mergeAgentClaudeSettings(managedPath, cwd string, argLists ...[]string) error {
+	values := claudeSettingsValues(argLists...)
 	if len(values) == 0 {
 		return nil
 	}

@@ -108,14 +108,14 @@ SELECT * FROM github_pending_installation WHERE installation_id = $1
 -- workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
-    title, state, html_url, branch, author_login, author_avatar_url,
+    title, state, html_url, branch, base_ref, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
     additions, deletions, changed_files, queue_state, dequeue_reason
 )
 SELECT
     $1, $2, $3, $4, $5,
-    $6, $7, $8, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
+    $6, $7, $8, sqlc.narg('branch'), sqlc.arg('base_ref'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
     sqlc.narg('merged_at'), sqlc.narg('closed_at'), $9, $10,
     $11, sqlc.narg('mergeable_state'),
     $12, $13, $14, sqlc.narg('queue_state'), sqlc.narg('dequeue_reason')
@@ -126,6 +126,7 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     state = EXCLUDED.state,
     html_url = EXCLUDED.html_url,
     branch = EXCLUDED.branch,
+    base_ref = COALESCE(NULLIF(EXCLUDED.base_ref,''),github_pull_request.base_ref),
     author_login = EXCLUDED.author_login,
     author_avatar_url = EXCLUDED.author_avatar_url,
     merged_at = EXCLUDED.merged_at,
@@ -169,23 +170,26 @@ RETURNING *;
 -- still accepted — matching UpsertGitHubPullRequest.
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
-    title, state, html_url, branch, author_login, author_avatar_url,
+    title, state, html_url, branch, base_ref, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
-    additions, deletions, changed_files
+    additions, deletions, changed_files,
+    local_reporter_id, local_merged_head_sha
 )
 SELECT
     $1, 0, $2, $3, $4,
-    $5, $6, $7, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
+    $5, $6, $7, sqlc.narg('branch'), sqlc.arg('base_ref'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
     sqlc.narg('merged_at'), sqlc.narg('closed_at'), $8, $9,
     $10, NULL,
-    $11, $12, $13
+    $11, $12, $13,
+    sqlc.arg('owner_id'), CASE WHEN $6 = 'merged' THEN $10 END
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     title = EXCLUDED.title,
     state = EXCLUDED.state,
     html_url = EXCLUDED.html_url,
     branch = EXCLUDED.branch,
+    base_ref = COALESCE(NULLIF(EXCLUDED.base_ref,''),github_pull_request.base_ref),
     author_login = EXCLUDED.author_login,
     author_avatar_url = EXCLUDED.author_avatar_url,
     merged_at = EXCLUDED.merged_at,
@@ -195,6 +199,8 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     additions     = EXCLUDED.additions,
     deletions     = EXCLUDED.deletions,
     changed_files = EXCLUDED.changed_files,
+    local_reporter_id = EXCLUDED.local_reporter_id,
+    local_merged_head_sha = EXCLUDED.local_merged_head_sha,
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
   AND (EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
@@ -258,7 +264,7 @@ checks AS (
 )
 SELECT
     pr.id, pr.workspace_id, pr.installation_id, pr.repo_owner, pr.repo_name,
-    pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.author_login,
+    pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.base_ref, pr.author_login,
     pr.author_avatar_url, pr.merged_at, pr.closed_at, pr.pr_created_at,
     pr.pr_updated_at, pr.head_sha, pr.mergeable_state,
     pr.additions, pr.deletions, pr.changed_files,
@@ -488,3 +494,40 @@ SELECT EXISTS (
     SELECT 1 FROM github_pull_request pr
     WHERE pr.workspace_id = $1 AND pr.installation_id = 0
 )::boolean AS has_local_source;
+
+-- name: ListMergedPullRequestHeads :many
+-- Daemon GC lookup: the last commit of every pull request merged in the
+-- workspace since the given time, newest first, across GitHub and the
+-- self-hosted providers. GitLab webhooks carry no merge time, so the last
+-- update stands in for it. The daemon deletes local work on this evidence, so a
+-- GitHub row no App covers (installation_id = 0) counts only for the member who
+-- reported this commit as merged. Pull requests linked only to issues in projects the caller
+-- cannot see are left out; an unlinked one is outside any project. That check
+-- is one indexed lookup per pull request: as EXISTS, the planner hashes the
+-- links of every workspace.
+SELECT head_sha FROM (
+    SELECT gh.head_sha, COALESCE(gh.merged_at, gh.pr_updated_at) AS merged_at
+    FROM github_pull_request gh
+    WHERE gh.workspace_id = sqlc.arg('workspace_id') AND gh.state = 'merged' AND gh.head_sha <> ''
+      AND (gh.installation_id > 0
+           OR (gh.local_reporter_id = sqlc.narg('caller_id')::uuid AND gh.local_merged_head_sha = gh.head_sha))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR COALESCE(
+          (SELECT bool_or(i.id IS NOT NULL AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+           FROM issue_pull_request link LEFT JOIN issue i ON i.id = link.issue_id
+           WHERE link.pull_request_id = gh.id),
+          NOT ('00000000-0000-0000-0000-000000000000'::uuid = ANY(sqlc.narg('hidden_project_ids')::uuid[]))
+      ))
+    UNION ALL
+    SELECT vcs.head_sha, COALESCE(vcs.merged_at, vcs.pr_updated_at) AS merged_at
+    FROM vcs_pull_request vcs
+    WHERE vcs.workspace_id = sqlc.arg('workspace_id') AND vcs.state = 'merged' AND vcs.head_sha <> ''
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR COALESCE(
+          (SELECT bool_or(i.id IS NOT NULL AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+           FROM issue_vcs_pull_request link LEFT JOIN issue i ON i.id = link.issue_id
+           WHERE link.pull_request_id = vcs.id),
+          NOT ('00000000-0000-0000-0000-000000000000'::uuid = ANY(sqlc.narg('hidden_project_ids')::uuid[]))
+      ))
+) merged
+WHERE merged.merged_at >= sqlc.arg('merged_since')::timestamptz
+ORDER BY merged.merged_at DESC
+LIMIT sqlc.arg('max_heads')::int;

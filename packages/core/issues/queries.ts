@@ -26,13 +26,11 @@ import type { SidebarIssuesRequest } from "./sidebar-list";
 import { ALL_STATUSES } from "./config";
 import { issueColumnCategory } from "./status-category";
 
-export function issueTasksOptions(issueId: string, includeDescendants = false, view: "timeline" | "history" = "timeline") {
+export function issueTasksOptions(issueId: string, includeDescendants = false) {
   const key = includeDescendants ? issueKeys.subtreeTasks(issueId) : issueKeys.tasks(issueId);
   return queryOptions({
-    queryKey: view === "history" ? [...key, "history"] : key,
-    queryFn: () => view === "timeline"
-      ? api.listTasksByIssue(issueId, includeDescendants, { view })
-      : api.listTasksByIssue(issueId, includeDescendants),
+    queryKey: key,
+    queryFn: () => api.listTasksByIssue(issueId, includeDescendants, { view: "timeline" }),
     enabled: !!issueId,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
@@ -769,10 +767,18 @@ export function childrenByParentsOptions(
  * entries per issue) it added complexity without a UX win and broke reply
  * threads at page boundaries.
  */
+export const issueTimelineTruncationKey = (issueId: string) => [...issueKeys.timeline(issueId), "comments-truncated"] as const;
+
 export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
-    queryFn: ({ signal }) => api.listTimeline(issueId, { signal }),
+    queryFn: ({ signal, client }) => api.listTimeline(issueId, {
+      signal,
+      onCommentTruncation: (truncated) => client.setQueryData(issueTimelineTruncationKey(issueId), truncated),
+    }),
+    refetchInterval: (query) => query.state.data?.some((entry) =>
+      entry.code_block_verifications?.some((record) => record.state === "checking"),
+    ) ? 5_000 : false,
     // Keep focus freshness aligned with issueTasksOptions so returning to a
     // window after sleep or a missed WS event never shows a newly completed
     // task card without its conclusion comment and activities.

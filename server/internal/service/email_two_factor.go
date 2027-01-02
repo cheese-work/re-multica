@@ -27,6 +27,8 @@ const (
 	TwoFactorPasskeyRemoved       TwoFactorEvent = "passkey_removed"
 	TwoFactorAuthenticatorAdded   TwoFactorEvent = "authenticator_added"
 	TwoFactorAuthenticatorRemoved TwoFactorEvent = "authenticator_removed"
+	// Runs on one of the account's machines no longer ask for a second step.
+	TwoFactorRunsDisabled TwoFactorEvent = "runs_disabled"
 )
 
 // TwoFactorCodeEmail is the input of SendTwoFactorSetupCode.
@@ -53,17 +55,19 @@ type TwoFactorNoticeEmail struct {
 // before two-step verification is turned on. Like the sign-in code, it is
 // printed to stdout only when no email backend is configured.
 func (s *EmailService) SendTwoFactorSetupCode(msg TwoFactorCodeEmail) error {
-	subject, body := buildTwoFactorSetupCodeEmail(msg, s.appURL)
+	settings := s.emailSettings()
+	subject, body := buildTwoFactorSetupCodeEmail(msg, s.appURL, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body, Code: msg.Code},
-		fmt.Sprintf("[DEV] Two-step verification setup code for %s: %s", msg.To, msg.Code))
+		fmt.Sprintf("[DEV] Two-step verification setup code for %s: %s", msg.To, msg.Code), settings)
 }
 
 // SendTwoFactorNotice tells the account owner that their two-step
 // verification changed or that a recovery code was used.
 func (s *EmailService) SendTwoFactorNotice(msg TwoFactorNoticeEmail) error {
-	subject, body := buildTwoFactorNoticeEmail(msg, s.appURL)
+	settings := s.emailSettings()
+	subject, body := buildTwoFactorNoticeEmail(msg, s.appURL, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
-		fmt.Sprintf("[DEV] Two-step verification notice (%s) to %s", msg.Event, msg.To))
+		fmt.Sprintf("[DEV] Two-step verification notice (%s) to %s", msg.Event, msg.To), settings)
 }
 
 type twoFactorNoticeCopy struct {
@@ -163,6 +167,11 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 			title:   "The authenticator app was removed",
 			body:    "Codes from the authenticator app for %s no longer work.",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "Two-step verification for runs was turned off on a machine",
+			title:   "Two-step verification for runs was turned off",
+			body:    "Agents can now run on one of the machines of %s without two-step verification.",
+		},
 	},
 	codesLeft:      "You have %d recovery codes left.",
 	codesLeftOne:   "You have 1 recovery code left. Generate a new set in Settings.",
@@ -226,6 +235,11 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 			title:   "已移除身份验证器应用",
 			body:    "%s 的身份验证器应用验证码已失效。",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "你的一台机器已关闭运行前的两步验证",
+			title:   "运行前的两步验证已关闭",
+			body:    "Agent 现在可以在 %s 的一台机器上直接运行，不再需要两步验证。",
+		},
 	},
 	codesLeft:      "你还剩 %d 个恢复码。",
 	codesLeftNone:  "你的恢复码已用完，请在设置中重新生成。",
@@ -288,6 +302,11 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 			title:   "已移除驗證器應用",
 			body:    "%s 的驗證器應用驗證碼已失效。",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "你的一台機器已關閉執行前的兩步驟驗證",
+			title:   "執行前的兩步驟驗證已關閉",
+			body:    "Agent 現在可以在 %s 的一台機器上直接執行，不再需要兩步驟驗證。",
+		},
 	},
 	codesLeft:      "你還剩 %d 個復原碼。",
 	codesLeftNone:  "你的復原碼已用完，請在設定中重新產生。",
@@ -298,7 +317,7 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 	timeLayout:     "2006年1月2日 15:04 (UTC)",
 }
 
-func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string) (subject, body string) {
+func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string, settings ...EmailSettings) (subject, body string) {
 	c := twoFactorEmailLocale(msg.Language)
 	minutes := int(msg.ExpiresIn.Round(time.Minute) / time.Minute)
 	if minutes < 1 {
@@ -316,10 +335,10 @@ func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail, appURL string) (subjec
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.codeHint, minutes)))
 	writeTwoFactorNotYou(&b, c.codeNotYouTitle, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(appURL, c.securityAction))
 
-	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), html.EscapeString(c.codeFooter))
+	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), html.EscapeString(c.codeFooter), settings...)
 }
 
-func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string) (subject, body string) {
+func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string, settings ...EmailSettings) (subject, body string) {
 	c := twoFactorEmailLocale(msg.Language)
 	notice, ok := c.notices[msg.Event]
 	if !ok {
@@ -344,7 +363,7 @@ func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail, appURL string) (subject
 	writeTwoFactorNotYou(&b, c.noticeNotYou, emailSecurityButton(appURL, c.securityAction))
 
 	footer := html.EscapeString(fmt.Sprintf(c.noticeFooter, msg.To))
-	return notice.subject, accountEmailLayout(c.lang, notice.title, b.String(), footer)
+	return notice.subject, accountEmailLayout(c.lang, notice.title, b.String(), footer, settings...)
 }
 
 func (c twoFactorEmailCopy) recoveryCodesLeft(n int) string {

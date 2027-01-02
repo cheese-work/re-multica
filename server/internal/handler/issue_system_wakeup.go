@@ -296,6 +296,9 @@ func (h *Handler) UpdateIssueSystemWakeup(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).UpdateChildDoneRule(r.Context(), issue.ID, member.UserID, in); err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		if errors.Is(err, service.ErrWakeupInput) || errors.Is(err, service.ErrWakeupAgentNotInvocable) {
 			wakeupError(w, err)
 			return

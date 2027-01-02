@@ -4,10 +4,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/multica-ai/multica/server/pkg/db/generated"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -155,6 +155,70 @@ func attachmentDownloadCapabilityPath(attachmentID string, now time.Time) string
 		"&dl=1"
 }
 
+func signAttachmentCapabilityActor(attachmentID string, exp int64, intent, userID, taskID string) string {
+	mac := hmac.New(sha256.New, attachmentCapabilitySigningKey())
+	mac.Write([]byte(attachmentCapabilityVersion))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(attachmentID))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(strconv.FormatInt(exp, 10)))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(intent))
+	mac.Write([]byte("|uid="))
+	mac.Write([]byte(userID))
+	mac.Write([]byte("|tid="))
+	mac.Write([]byte(taskID))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// attachmentActorCapabilityPath builds a site-relative capability URL bound to
+// the authenticated actor (userID and, for task tokens, taskID) so redemption
+// re-verifies live membership and project access before streaming bytes. Used
+// for project-chat attachments across every storage mode so revoking project
+// access invalidates already-minted preview and download links immediately.
+func attachmentActorCapabilityPath(attachmentID, userID, taskID string, now time.Time, forceDownload bool) string {
+	exp := now.Add(attachmentCapabilityTTL).Unix()
+	intent := ""
+	if forceDownload {
+		intent = attachmentCapabilityDownloadIntent
+	}
+	q := url.Values{}
+	q.Set("exp", strconv.FormatInt(exp, 10))
+	if userID != "" {
+		q.Set("uid", userID)
+	}
+	if taskID != "" {
+		q.Set("tid", taskID)
+	}
+	if forceDownload {
+		q.Set("dl", "1")
+	}
+	q.Set("sig", signAttachmentCapabilityActor(attachmentID, exp, intent, userID, taskID))
+	return "/api/attachments/" + attachmentID + "/signed-download?" + q.Encode()
+}
+
+func verifyAttachmentActorCapability(attachmentID, rawExp, rawSig, intent, userID, taskID string, now time.Time) bool {
+	if attachmentID == "" || rawExp == "" || rawSig == "" || (userID == "" && taskID == "") {
+		return false
+	}
+	exp, err := strconv.ParseInt(rawExp, 10, 64)
+	if err != nil {
+		return false
+	}
+	if now.Unix() > exp {
+		return false
+	}
+	got, err := hex.DecodeString(rawSig)
+	if err != nil {
+		return false
+	}
+	want, err := hex.DecodeString(signAttachmentCapabilityActor(attachmentID, exp, intent, userID, taskID))
+	if err != nil {
+		return false
+	}
+	return hmac.Equal(got, want)
+}
+
 // verifyAttachmentCapability fails closed on every path: a missing field, an
 // unparseable expiry, an elapsed expiry, a malformed signature, and a
 // signature minted for a different attachment all return false.
@@ -206,7 +270,16 @@ func (h *Handler) DownloadAttachmentWithCapability(w http.ResponseWriter, r *htt
 	if query.Get("dl") == "1" {
 		intent = attachmentCapabilityDownloadIntent
 	}
-	if !verifyAttachmentCapability(attachmentID, query.Get("exp"), query.Get("sig"), docCapabilityIntent(intent, query), time.Now()) {
+	actorUserID := strings.TrimSpace(query.Get("uid"))
+	actorTaskID := strings.TrimSpace(query.Get("tid"))
+	hasActor := actorUserID != "" || actorTaskID != ""
+	var validSig bool
+	if hasActor {
+		validSig = verifyAttachmentActorCapability(attachmentID, query.Get("exp"), query.Get("sig"), intent, actorUserID, actorTaskID, time.Now())
+	} else {
+		validSig = verifyAttachmentCapability(attachmentID, query.Get("exp"), query.Get("sig"), docCapabilityIntent(intent, query), time.Now())
+	}
+	if !validSig {
 		// One generic rejection for every reason, so a caller cannot
 		// distinguish "expired" from "forged" from "wrong attachment"
 		// and use the difference to probe the signer.
@@ -224,19 +297,52 @@ func (h *Handler) DownloadAttachmentWithCapability(w http.ResponseWriter, r *htt
 		return
 	}
 	if att.DocID.Valid {
-		if query.Get("doc_user") == "" && query.Get("doc_task") == "" {
+		if !hasActor {
+			actorUserID, actorTaskID = query.Get("doc_user"), query.Get("doc_task")
+			hasActor = actorUserID != "" || actorTaskID != ""
+		}
+		if !hasActor {
 			writeError(w, 404, "attachment not found")
 			return
 		}
 		// Use a separate request so callers cannot inject authenticated actor headers.
 		actor := r.Clone(r.Context())
 		actor.Header = make(http.Header)
-		actor.Header.Set("X-User-ID", query.Get("doc_user"))
-		if query.Get("doc_task") != "" {
+		actor.Header.Set("X-User-ID", actorUserID)
+		if actorTaskID != "" {
 			actor.Header.Set("X-Actor-Source", "task_token")
-			actor.Header.Set("X-Task-ID", query.Get("doc_task"))
+			actor.Header.Set("X-Task-ID", actorTaskID)
 		}
 		if !h.requireAttachmentVisible(w, actor, uuidToString(att.WorkspaceID), att) {
+			return
+		}
+	}
+	projectChat, err := h.isProjectMainChatAttachment(r.Context(), att)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+		return
+	}
+	if projectChat {
+		// Project-chat capabilities must carry a signed actor identity and pass
+		// a live workspace + project visibility check at redemption time so
+		// revoking access invalidates already-minted links immediately.
+		if !hasActor {
+			writeError(w, http.StatusNotFound, "attachment not found")
+			return
+		}
+		if actorTaskID == "" {
+			if _, err := h.getWorkspaceMember(r.Context(), actorUserID, uuidToString(att.WorkspaceID)); err != nil {
+				writeError(w, http.StatusNotFound, "attachment not found")
+				return
+			}
+		}
+		allowed, err := h.canReadProjectChatAttachmentForActor(r.Context(), att, actorUserID, actorTaskID != "", actorTaskID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusNotFound, "attachment not found")
 			return
 		}
 	}
@@ -254,26 +360,10 @@ func (h *Handler) DownloadAttachmentWithCapability(w http.ResponseWriter, r *htt
 	h.proxyAttachmentDownload(w, r, att, h.Storage.KeyFromURL(att.Url), intent == attachmentCapabilityDownloadIntent)
 }
 
-// A doc capability names the authenticated human or run and rechecks current access.
+// docCapabilityIntent verifies Docs links minted before actor capabilities were shared.
 func docCapabilityIntent(intent string, query url.Values) string {
 	if query.Get("doc_user") == "" && query.Get("doc_task") == "" {
 		return intent
 	}
 	return intent + "|doc_user:" + query.Get("doc_user") + "|doc_task:" + query.Get("doc_task")
-}
-
-func (h *Handler) docAttachmentCapability(r *http.Request, att db.Attachment, download bool) string {
-	query := url.Values{"doc_user": {requestUserID(r)}}
-	if isTaskTokenRequest(r) {
-		query.Set("doc_task", r.Header.Get("X-Task-ID"))
-	}
-	intent := ""
-	if download {
-		intent = attachmentCapabilityDownloadIntent
-		query.Set("dl", "1")
-	}
-	exp := time.Now().Add(attachmentCapabilityTTL).Unix()
-	query.Set("exp", strconv.FormatInt(exp, 10))
-	query.Set("sig", signAttachmentCapabilityIntent(uuidToString(att.ID), exp, docCapabilityIntent(intent, query)))
-	return "/api/attachments/" + uuidToString(att.ID) + "/signed-download?" + query.Encode()
 }

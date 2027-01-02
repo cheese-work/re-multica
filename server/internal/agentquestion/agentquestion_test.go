@@ -448,6 +448,10 @@ func TestQuestionDecisionKind(t *testing.T) {
 			if err := json.Unmarshal([]byte(`{"decision_kind":"`+kind+`","questions":[{"id":"q","title":"Proceed?","options":[{"id":"yes","label":"Yes"},{"id":"no","label":"No"}]}]}`), &input); err != nil {
 				t.Fatal(err)
 			}
+			if kind == "gate2_preview" {
+				input.ConceptDecisionURL = "https://example.test/issues/design"
+				input.UIComparison = newPageComparison()
+			}
 			normalized, err := Normalize(input)
 			if kind == "unknown" {
 				if err == nil {

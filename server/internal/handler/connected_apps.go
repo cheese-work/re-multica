@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -66,6 +67,9 @@ type AppTeamRequestResponse struct {
 
 // AppsOverviewResponse backs Settings › Apps.
 type AppsOverviewResponse struct {
+	CanConnectTeamApps bool   `json:"can_connect_team_apps"`
+	GA4ViewerEmail     string `json:"ga4_viewer_email,omitempty"`
+
 	CatalogMode     string                   `json:"catalog_mode"`
 	AllowedToolkits []string                 `json:"allowed_toolkits"`
 	TeamOnlySlugs   []string                 `json:"team_only_toolkits"`
@@ -84,6 +88,7 @@ type AppCatalogEntry struct {
 	Category         string `json:"category,omitempty"`
 	CategoryID       string `json:"category_id,omitempty"`
 	Curated          bool   `json:"curated"`
+	ProjectLinkable  bool   `json:"project_linkable,omitempty"`
 	TeamOnly         bool   `json:"team_only,omitempty"`
 	ServerConfigured bool   `json:"server_configured,omitempty"`
 	RecommendedScope string `json:"recommended_scope,omitempty"`
@@ -332,6 +337,10 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		AgentApps:       make([]AgentAppResponse, 0, len(agentApps)),
 		TeamRequests:    make([]AppTeamRequestResponse, 0, len(teamRequests)),
 	}
+	resp.CanConnectTeamApps = middleware.IsPrimaryLoginSession(ctx) && h.canManageTeamConnection(ctx, member)
+	if resp.CanConnectTeamApps {
+		resp.GA4ViewerEmail = h.GA4.ViewerEmail(uuidToString(workspaceID))
+	}
 	for _, app := range h.ConnectedApps.RemoteApps() {
 		if app.TeamOnly() && app.ServesWorkspace(uuidToString(workspaceID)) {
 			resp.TeamOnlySlugs = append(resp.TeamOnlySlugs, app.Slug)
@@ -415,6 +424,7 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 			entry.Curated, entry.RecommendedScope = true, curated.Scope
 		}
 		entry.TeamOnly = app.TeamOnly()
+		entry.ProjectLinkable = app.CanLinkProject()
 		entry.ServerConfigured = app.ServerConfigured()
 		if entry.TeamOnly {
 			entry.RecommendedScope = connectedapps.ScopeTeam
@@ -506,19 +516,16 @@ func writeConnectError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // ConnectTeamApp (POST /api/apps/team/connect) starts connecting the
-// workspace's team account for an app. Admins only.
+// workspace's team account for an app.
 func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
 	}
-	member, workspaceID, isAdmin, ok := h.appsMember(w, r)
+	member, ok := h.teamConnectionActor(w, r)
 	if !ok {
 		return
 	}
-	if !isAdmin {
-		writeError(w, http.StatusForbidden, "only workspace admins can connect team accounts")
-		return
-	}
+	workspaceID := member.WorkspaceID
 	req, ok := h.decodeAppSlug(w, r, workspaceID)
 	if !ok {
 		return
@@ -602,19 +609,16 @@ func (h *Handler) ConnectPersonalApp(w http.ResponseWriter, r *http.Request) {
 }
 
 // DisconnectTeamApp (DELETE /api/apps/team/connections/{id}) revokes a team
-// account and cancels the requests waiting on it. Admins only.
+// account and cancels the requests waiting on it.
 func (h *Handler) DisconnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
 	}
-	_, workspaceID, isAdmin, ok := h.appsMember(w, r)
+	member, ok := h.teamConnectionActor(w, r)
 	if !ok {
 		return
 	}
-	if !isAdmin {
-		writeError(w, http.StatusForbidden, "only workspace admins can disconnect team accounts")
-		return
-	}
+	workspaceID := member.WorkspaceID
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "connection id")
 	if !ok {
 		return

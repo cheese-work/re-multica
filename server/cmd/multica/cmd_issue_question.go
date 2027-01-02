@@ -79,6 +79,7 @@ func init() {
 	issueQuestionCmd.AddCommand(issueQuestionRevokeCmd)
 
 	f := issueQuestionAskCmd.Flags()
+	f.String("concept-decision-url", "", "Link to the owner's concept decision (required for a preview)")
 	f.String("decision-kind", "", "Decision route: gate1_design, gate2_preview or risk (required when parking under the evidence gate)")
 	for _, field := range (&agentquestion.Details{}).Fields() {
 		f.String(strings.ReplaceAll(field.Name, "_", "-"), "", field.Label)
@@ -87,6 +88,9 @@ func init() {
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
 	f.String("content-file", "", "Read the text shown above the card from a UTF-8 file inside the current working directory")
+	issueQuestionAskCmd.Long += "\n\nWeb previews accept ui_comparison in the JSON file. Provide draft_screenshot " +
+		"(the PNG filename), plus current_page from scripts/capture-upstream-ui.mjs in approval mode. " +
+		"Attach both named PNGs. Set new_page=true for a new page or adds_control=true to ask about control placement."
 	f.StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the text (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting")
 	f.Bool("allow-external-file", false, "Allow --file / --content-file / --attachment to read a path outside the current working directory (MUL-4252).")
 	f.String("scope-file", "", "A file in a repository checkout that the questions are about. The member's answer is repeated to later runs that name the file, until it changes")
@@ -119,6 +123,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	payload.Text = text
+	if cmd.Flags().Changed("concept-decision-url") {
+		payload.ConceptDecisionURL, _ = cmd.Flags().GetString("concept-decision-url")
+	}
 	if cmd.Flags().Changed("decision-kind") {
 		raw, _ := cmd.Flags().GetString("decision-kind")
 		kind, err := transitiongate.ParseDecisionKind(raw)
@@ -134,7 +141,7 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	}
 	// The same rules the server applies, so a bad file fails here with the
 	// field that needs fixing instead of as an HTTP 400.
-	normalized, err := agentquestion.Normalize(payload)
+	normalized, err := agentquestion.NormalizeWithUIComparison(payload, true)
 	if err != nil {
 		return fmt.Errorf("invalid question: %w", err)
 	}
@@ -192,9 +199,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	if len(attachmentIDs) > 0 {
 		body["attachment_ids"] = attachmentIDs
 	}
-	var headers map[string]string
+	headers := map[string]string{agentquestion.UIComparisonHeader: agentquestion.UIComparisonVersion}
 	if idempotencyKey != "" {
-		headers = map[string]string{"Idempotency-Key": idempotencyKey}
+		headers["Idempotency-Key"] = idempotencyKey
 	}
 	var result map[string]any
 	respHeaders, err := client.PostJSONWithHeaders(ctx, "/api/issues/"+issueRef.ID+"/comments", body, headers, &result)

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiClient } from "./client";
+import { ApiClient, SecondFactorCancelledError } from "./client";
 import { EMPTY_APPS_OVERVIEW, EMPTY_LARK_DOMAINS_RESPONSE } from "./schemas";
 
 afterEach(() => {
@@ -37,6 +37,43 @@ const request = {
 };
 
 describe("Connected Apps API parsing", () => {
+  it("keeps team connection permission separate from apps management", async () => {
+    const { client } = respondWith({ can_manage: false, can_connect_team_apps: true, ga4_viewer_email: "viewer@example.test" });
+    expect(await client.getAppsOverview()).toMatchObject({
+      can_manage: false, can_connect_team_apps: true, ga4_viewer_email: "viewer@example.test",
+    });
+    const old = respondWith({ can_manage: true }).client;
+    expect(await old.getAppsOverview()).toHaveProperty("can_connect_team_apps", false);
+  });
+
+  it.each([true, false])("binds the passkey ceremony to the requested access value %s", async (enabled) => {
+    const { client, fetchMock } = respondWith({});
+    const json = (value: unknown) => new Response(JSON.stringify(value), {
+      headers: { "Content-Type": "application/json" },
+    });
+    fetchMock.mockResolvedValueOnce(json({ ceremony: "challenge", options: { challenge: "YQ" } }))
+      .mockResolvedValueOnce(json({ enabled }));
+    const credential = { id: "credential", type: "public-key", rawId: "YQ", response: {} } as const;
+    client.setSecondFactorPrompt(async (attempt, begin) => {
+      const ceremony = await begin!();
+      return attempt({ method: "passkey", ceremony: ceremony.ceremony, credential });
+    });
+    await expect(client.setTeamAppAccess("workspace", "member", enabled)).resolves.toBe(enabled);
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method, JSON.parse(init.body)])).toEqual([
+      ["https://api.example.test/api/apps/team/access/member", "PUT", { enabled }],
+      ["https://api.example.test/api/apps/team/access/member", "PUT", {
+        enabled, proof: { method: "passkey", ceremony: "challenge", credential },
+      }],
+    ]);
+  });
+
+  it("does not write access when the prompt is cancelled", async () => {
+    const { client, fetchMock } = respondWith({});
+    client.setSecondFactorPrompt(async () => { throw new SecondFactorCancelledError("Cancelled"); });
+    await expect(client.setTeamAppAccess("workspace", "member", true)).rejects.toBeInstanceOf(SecondFactorCancelledError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("reads the overview and falls back to empty when it is malformed", async () => {
     let { client } = respondWith({
       catalog_mode: "custom",

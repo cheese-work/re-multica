@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -47,8 +48,17 @@ func (w *rpcResponseCapture) Write(b []byte) (int, error) {
 // with a synthetic in-process request carrying the WS connection's identity.
 // The connection is already authenticated and pinned to its daemon + runtime
 // set at connect, so the reused handler's per-runtime daemon/workspace checks
-// see the same scope as the HTTP path.
+// see the same scope as the HTTP path. The account behind it can be deleted or
+// suspended while the connection is open, so that is checked on every call, as
+// the auth middleware does on every HTTP request.
 func (h *Handler) DaemonRPCHandler(ctx context.Context, identity daemonws.ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
+	if err := auth.CheckAccountState(ctx, daemonConnectionPrincipal(identity)); err != nil {
+		if errors.Is(err, auth.ErrAccountDeleted) || errors.Is(err, auth.ErrAccountSuspended) {
+			return http.StatusForbidden, nil, err
+		}
+		slog.Error("daemon rpc: account state check failed", "method", method, "error", err)
+		return http.StatusServiceUnavailable, nil, errors.New("failed to verify account access")
+	}
 	if p := identity.Pilot; p != nil {
 		if _, err := h.Queries.LockPilotAccess(ctx, *p); err != nil {
 			return http.StatusForbidden, nil, errors.New("pilot access denied")
@@ -71,7 +81,10 @@ func (h *Handler) DaemonRPCHandler(ctx context.Context, identity daemonws.Client
 // newDaemonRPCRequest builds the in-process request an RPC runs as: the WS
 // connection's identity, in the form the HTTP auth middleware leaves it.
 func newDaemonRPCRequest(ctx context.Context, identity daemonws.ClientIdentity, path string, body json.RawMessage) (*http.Request, error) {
-	reqCtx := ctx
+	principal, _ := middleware.PrincipalFromContext(ctx)
+	principal.DaemonID = identity.DaemonID
+	principal.UserID = identity.UserID
+	reqCtx := middleware.WithDaemonPrincipal(ctx, principal)
 	// A daemon-token connection is workspace-scoped: pin the daemon context so
 	// the reused handler's daemon_id + workspace checks behave exactly like the
 	// HTTP path. A PAT/cloud connection (no daemon id) authorizes per-workspace

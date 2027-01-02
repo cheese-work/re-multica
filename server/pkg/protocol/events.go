@@ -69,10 +69,10 @@ const (
 	EventWorkspaceUpdated = "workspace:updated"
 	EventWorkspaceDeleted = "workspace:deleted"
 
-	// Account events. account:deleted is delivered only to the deleted
-	// account's own connections, which every node then closes. Payload:
-	// `user_id`.
-	EventAccountDeleted = "account:deleted"
+	// Account events. Both are delivered only to the account's own
+	// connections, which every node then closes. Payload: `user_id`.
+	EventAccountDeleted   = "account:deleted"
+	EventAccountSuspended = "account:suspended"
 
 	// Member events
 	EventMemberAdded   = "member:added"
@@ -116,6 +116,7 @@ const (
 
 	// Project events
 	EventProjectCreated         = "project:created"
+	EventProjectFolderFiled     = "project_folder:filed"
 	EventProjectUpdated         = "project:updated"
 	EventProjectDeleted         = "project:deleted"
 	EventProjectResourceCreated = "project_resource:created"

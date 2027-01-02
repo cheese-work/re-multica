@@ -56,6 +56,7 @@ type batchIssueResult struct {
 	// RunOutcome is set on an updated item whose write could have started a
 	// run; see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	Example    any              `json:"example,omitempty"`
 }
 
 // batchSkipError ends one issue's write with a reason the caller can act on,
@@ -219,7 +220,7 @@ func (h *Handler) resolveBatchPropertyPlan(w http.ResponseWriter, r *http.Reques
 				writeError(w, http.StatusBadRequest, err.Error())
 				return nil, false
 			}
-			if status, msg := h.resolveActorRefs(r, uuidToString(workspaceID), refs); status != 0 {
+			if status, msg := resolveActorRefs(r.Context(), h.Queries, uuidToString(workspaceID), refs); status != 0 {
 				writeError(w, status, msg)
 				return nil, false
 			}
@@ -262,20 +263,60 @@ type batchIssueWrite struct {
 	propertyChanges   []batchPropertyChange
 }
 
+type issueWriteBatchKey struct{}
+
+type issueWriteBatch struct {
+	tx          pgx.Tx
+	afterCommit []func()
+}
+
+func (h *Handler) beginIssueWrite(ctx context.Context) (pgx.Tx, error) {
+	batch, _ := ctx.Value(issueWriteBatchKey{}).(*issueWriteBatch)
+	if batch == nil {
+		return h.beginWakeupWrite(ctx)
+	}
+	// Savepoints preserve per-issue skips while the outer transaction remains
+	// responsible for committing or rolling back the whole PAT request.
+	tx, err := batch.tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	agent, _ := ctx.Value(wakeupHandedToKey{}).(string)
+	if _, err = tx.Exec(ctx, `SELECT set_config('multica.handed_to_agent',$1,true)`, agent); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
+func (h *Handler) afterIssueWrite(ctx context.Context, fn func()) {
+	if batch, ok := ctx.Value(issueWriteBatchKey{}).(*issueWriteBatch); ok {
+		batch.afterCommit = append(batch.afterCommit, fn)
+		return
+	}
+	fn()
+}
+
 // writeBatchIssue applies one issue's field update, label operations and
 // property operations in a single transaction, so an issue is either written
 // in full or skipped in full. params is nil when the batch changes no field.
 func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, prev db.Issue, params *db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool, statusKey string, labels *batchLabelPlan, properties *batchPropertyPlan) (batchIssueWrite, error) {
 	out := batchIssueWrite{issue: prev, prev: prev}
-	tx, err := h.beginWakeupWrite(ctx)
+	tx, err := h.beginIssueWrite(ctx)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
 
-	// Property locks first, then the status catalog lock, then row locks —
-	// the order SetIssueProperty and the status guard each take theirs in.
+	// The graph lock first, then property locks, then the status catalog lock,
+	// then row locks — the order issue creation, SetIssueProperty and the status
+	// guard each take theirs in.
+	if params != nil {
+		if err := lockAndCheckIssueGraph(ctx, q, workspaceID, *params, rawFields); err != nil {
+			return out, err
+		}
+	}
 	if properties != nil {
 		for _, key := range properties.lockKeys {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
@@ -293,11 +334,21 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		if err != nil {
 			return out, err
 		}
-		out.issue, cancelled, err = updateIssueAndRuns(ctx, q, out.prev, *params)
+		edit, _ := ctx.Value(deadlineEditKey{}).(deadlineEdit)
+		if err = validateDeadlineEdit(ctx, tx, out.prev, &edit); err != nil {
+			return out, err
+		}
+		if err = checkExperienceClose(ctx, q, out.prev, params.Status.String); err != nil {
+			return out, err
+		}
+		out.issue, cancelled, err = updateIssueAndRuns(ctx, q, out.prev, *params, workflowAssignee)
 		if err != nil {
 			return out, err
 		}
-		if err = checkAgentBlockedWait(ctx, q, out.prev, out.issue.Status); err != nil {
+		if err = storeDeadlineEdit(ctx, tx, out.issue, edit); err != nil {
+			return out, err
+		}
+		if err = checkAgentBlockedWait(ctx, q, tx, out.prev, out.issue.Status); err != nil {
 			return out, err
 		}
 	}
@@ -319,7 +370,7 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}
-	h.broadcastCancelledWakeups(ctx, workspaceID, cancelled)
+	h.afterIssueWrite(ctx, func() { h.broadcastCancelledWakeups(ctx, workspaceID, cancelled) })
 	return out, nil
 }
 

@@ -9,6 +9,8 @@ import { RuntimeOfflineDemo } from "@/components/demos/runtime-offline-demo";
 
 Multica records and coordinates the work; connected computers execute it. The **daemon** on a computer claims runs and invokes the AI coding tools installed on that machine.
 
+On the Runtimes page and each machine page, a warning shows why a daemon is holding new work, the queued run count, and when it can resume. The start time is shown when available. Older daemons may show **Reason not reported**.
+
 ## Daemon vs runtime
 
 - The **daemon** is the Multica background process running on one computer. It connects to the server, discovers local tools, claims runs, and reports results back.
@@ -56,6 +58,8 @@ The daemon runs in the background by default. Common commands:
 | `multica daemon restart` | Restart the daemon and re-detect local tools |
 | `multica daemon stop` | Stop the daemon |
 | `multica daemon start --foreground` | Run in the current terminal, for debugging |
+
+When a local process holds the profile lock and the health endpoint is unavailable, `daemon stop` exits with an error. Check `daemon status` before forcing a shutdown.
 
 If the daemon stops responding, `multica daemon stop --force` waits for a graceful shutdown before forcing it to exit. On macOS and Linux, after a forced exit the CLI tries to stop the agent process groups recorded for that daemon and reports an error if it cannot confirm cleanup. After a crash, the daemon checks for leftover groups on startup before recovering runs.
 
@@ -172,6 +176,8 @@ Antigravity, CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configu
 
 The merge happens on the runtime's computer; the commands, URLs, headers, and environment values of local servers are never uploaded. The "Inherited from runtime" list on the agent's **MCP** tab shows only each server's name, transport, source, and whether it is enabled; one shadowed by a same-named agent server is marked "Overridden by Multica" (for Antigravity, "Name conflict"). If a local configuration file cannot be parsed, the daemon logs a warning and that run uses only the agent's configuration.
 
+When Claude Code reports at startup that a server needs authentication or failed to start, the run continues without that server's tools and its transcript shows a notice naming the server. The agent itself is not told.
+
 ### Cursor MCP logins [#cursor-mcp-login]
 
 Cursor stores MCP OAuth logins per project directory, and every run has its own directory. The daemon therefore keeps one login file per Cursor agent on the runtime's computer, `cursor-mcp-auth/<agent-id>/mcp-auth.json` in the Multica config directory, and gives each run a copy of it. The daemon merges the changes Cursor makes to that copy back into the agent's file every few seconds and when the run ends, so a token one run refreshes reaches the agent's later runs. Log in to a server such as Mobbin once and the agent's later runs on that computer use the login. It is separate from the logins of your own Cursor projects, so a run never signs you out there. Every run of the agent on that computer uses it, including runs other members trigger.
@@ -245,7 +251,7 @@ When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (
 
 The daemon also reads the free space of the volume holding the workspaces root every minute. Below `MULTICA_GC_DISK_LOW_WATERMARK` (`30GiB` by default, capped at 15% of the volume but never below the critical watermark; `0` disables), it runs cleanup right away instead of waiting for the next pass: the Go build cache that runs share is trimmed first, then the quota tiers above reclaim what is still missing. Below `MULTICA_GC_DISK_CRITICAL_WATERMARK` (`20GiB` by default, or 10% of the volume if that is less; a value you set applies as is; `0` disables), it stops claiming new tasks until space is back; running tasks continue, and `multica daemon status` shows the reason. After a pause, claiming resumes at the stop watermark plus up to 10 GiB. The extra headroom is limited to 10% of the volume and half the capacity above the stop watermark.
 
-Before removing a whole directory to meet the quota or reclaim a merged branch, the daemon checks the Git repositories it finds, including nested repositories and initialized submodules. It skips the directory if it cannot confirm the work is clean and pushed. **Time-based expiration can still discard local changes.** Push your commits and copy any other files you need outside the run directory before it expires.
+Before automatically removing a whole directory, including at retention expiry, the daemon checks the Git repositories it finds, including nested repositories and initialized submodules. It skips the directory if it cannot confirm the work is clean and pushed. Copy other files you need outside the run directory before it expires.
 
 When a run works in place, its working directory is your project directory. The daemon leaves it alone during cleanup. Its record directory keeps daemon logs and `output/`. After `MULTICA_GC_COMPLETED_TASK_TTL` (14 days by default), the daemon removes its entire `codex-home` if session history is stored outside the record directory. Homes with task-local session history are retained. Set the variable to `0` to disable home expiry. A later run rebuilds the home and reconnects the conversation store; that store still follows its own session retention policy below.
 
@@ -357,6 +363,7 @@ The table lists the variables that custom runtimes can use today. It is intentio
 | `MULTICA_REPO_CHECKOUT_MODE` | Set to `isolated` only in Codex runs on Linux and Windows, so `multica repo checkout` creates a standalone clone with `.git` inside the work directory; unset in other runs | Informational |
 | `TMPDIR` | Private temporary directory for the active task; also supplied as `TMP` and `TEMP` except on Windows, where tasks inherit the user's temp paths for Git Bash's shared `/tmp`; Windows Claude Code defaults `CLAUDE_CODE_TMPDIR` to the task temp directory | Informational |
 | `GOCACHE` | Go build cache shared by this daemon's runs, kept under a size cap by the daemon; an agent's custom environment can override it. Not set when you chose a Go build cache yourself or set `MULTICA_GC_GO_CACHE_MAX_BYTES=0` | Informational |
+| `GOFLAGS` | Defaults to `-trimpath` with the daemon's shared Go build cache when neither the environment nor `go env -w` sets `GOFLAGS`. An agent's custom environment takes precedence. | Informational |
 
 The server determines authorship for requests made with `MULTICA_TOKEN`; writes such as issue comments are attributed to the assigned agent and active task. For the token's complete binding, permissions, attribution, 24-hour maximum lifetime, and cleanup behavior, see [Temporary tokens for agent runs](/auth-tokens#temporary-tokens-for-agent-runs).
 

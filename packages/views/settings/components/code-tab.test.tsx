@@ -34,6 +34,7 @@ const installationsRef = vi.hoisted(() => ({
       connected_by?: string;
       missing_permissions?: string[];
       permissions_url?: string;
+      main_ci_repair_blocker?: "repair_project_missing" | "connected_user_ineligible";
     }[],
     configured: true,
     can_manage: true as boolean,
@@ -63,6 +64,11 @@ vi.mock("../../navigation", () => ({
       {children}
     </a>
   ),
+  useNavigation: () => ({
+    pathname: "/acme/settings",
+    searchParams: new URLSearchParams("tab=code"),
+    replace: vi.fn(),
+  }),
 }));
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({
@@ -153,6 +159,16 @@ function connect() {
 }
 
 describe("CodeTab — GitHub", () => {
+  it("shows why main CI repair is inactive alongside each GitHub connection", () => {
+    installationsRef.current.installations = [
+      { id: "missing-project", account_login: "octo-org", main_ci_repair_blocker: "repair_project_missing" },
+      { id: "ineligible-connector", account_login: "octocat", main_ci_repair_blocker: "connected_user_ineligible" },
+    ];
+    render(<CodeTab />, { wrapper: Wrapper });
+    expect(screen.getByText(enSettings.github.main_ci_repair_project_missing)).toBeTruthy();
+    expect(screen.getByText(enSettings.github.main_ci_repair_connected_user_ineligible)).toBeTruthy();
+  });
+
   it("offers to connect GitHub through the shared connection action", async () => {
     const user = userEvent.setup();
     render(<CodeTab />, { wrapper: Wrapper });
@@ -532,4 +548,18 @@ describe("CodeTab — pull requests", () => {
       });
     },
   );
+
+  it("keeps the GitHub connection status single-line without clipping action focus rings", () => {
+    installationsRef.current = { installations: [], configured: false, can_manage: true };
+    workspaceRef.current.settings = {};
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    const status = screen.getByText("Not connected");
+    expect(status).toHaveClass("shrink-0", "whitespace-nowrap");
+    const row = status.closest('[data-settings-anchor="github"]');
+    expect(row).toHaveClass("flex-wrap");
+    const actionsBtn = screen.getByRole("button", { name: "GitHub actions" });
+    expect(actionsBtn.closest(".overflow-x-auto")).toBeNull();
+  });
 });

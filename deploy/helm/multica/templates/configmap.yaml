@@ -17,6 +17,7 @@ data:
   CORS_ALLOWED_ORIGINS: {{ .Values.backend.config.corsAllowedOrigins | quote }}
   COOKIE_DOMAIN: {{ .Values.backend.config.cookieDomain | quote }}
   MULTICA_SUPPORT_EMAIL: {{ .Values.backend.config.supportEmail | quote }}
+  MULTICA_EMAIL_OPERATOR_WORKSPACE_ID: {{ .Values.backend.config.emailOperatorWorkspaceId | quote }}
   RESEND_FROM_EMAIL: {{ .Values.backend.config.resendFromEmail | quote }}
   ALLOW_SIGNUP: {{ .Values.backend.config.allowSignup | quote }}
   ALLOWED_EMAILS: {{ .Values.backend.config.allowedEmails | quote }}

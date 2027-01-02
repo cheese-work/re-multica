@@ -1,5 +1,6 @@
 "use client";
 
+import { TeamAppAccessDialog } from "./team-app-access-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -29,6 +30,7 @@ import type {
   MemberWithUser,
   PurchaseWorkspaceSeatsRequest,
   ShareLink,
+  Workspace,
   WorkspaceSeatPurchasePreview,
 } from "@multica/core/types";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -76,8 +78,9 @@ import {
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { toast } from "sonner";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import {
   capturePaywallSeen,
@@ -119,6 +122,7 @@ import { ObjectSectionEmpty } from "../../layout/object-page";
 import {
   SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
+  SettingsRow,
   SettingsLoadError,
   SettingsReadOnlyNotice,
   SettingsSkeleton,
@@ -140,6 +144,10 @@ import {
 } from "./seat-invite-purchase";
 
 const SEAT_PURCHASE_CONFIRM_TIMEOUT_MS = 2 * 60_000;
+
+// Sent with every general link and shown in the dialog. It matches the server's
+// default; sending it keeps the dialog true on servers without that default.
+const SHARE_LINK_MAX_USES = 100;
 
 // Sending a held invitation right after its upgrade retries a member-limit
 // refusal this many times, this far apart: past the server's five-second
@@ -174,13 +182,6 @@ function createSeatPurchaseKey(workspaceId: string): string {
     `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `invite-seat-${workspaceId}-${suffix}`.slice(0, 200);
 }
-
-const ROLE_ICONS: Record<MemberRole, typeof Crown> = {
-  owner: Crown,
-  admin: Shield,
-  member: User,
-  guest: Eye,
-};
 
 // Desktop's renderer origin isn't the public web origin.
 function shareableUrl(navigation: ReturnType<typeof useOptionalNavigation>, path: string) {
@@ -239,22 +240,10 @@ function CopyLink({ url, primary = false, disabled = false }: {
 function useRoleLabels() {
   const { t } = useT("settings");
   return {
-    owner: {
-      label: t(($) => $.members.roles.owner.label),
-      icon: ROLE_ICONS.owner,
-    },
-    admin: {
-      label: t(($) => $.members.roles.admin.label),
-      icon: ROLE_ICONS.admin,
-    },
-    member: {
-      label: t(($) => $.members.roles.member.label),
-      icon: ROLE_ICONS.member,
-    },
-    guest: {
-      label: t(($) => $.members.roles.guest.label),
-      icon: ROLE_ICONS.guest,
-    },
+    owner: { label: t(($) => $.members.roles.owner.label), icon: Crown },
+    admin: { label: t(($) => $.members.roles.admin.label), icon: Shield },
+    member: { label: t(($) => $.members.roles.member.label), icon: User },
+    guest: { label: t(($) => $.members.roles.guest.label), icon: Eye },
   } as const;
 }
 
@@ -277,6 +266,7 @@ function MemberRow({
   member,
   canManage,
   canManageOwners,
+  onTeamAppAccess,
   guestsEnabled,
   projectNames,
   ownerCount,
@@ -289,6 +279,7 @@ function MemberRow({
   member: MemberWithUser;
   canManage: boolean;
   canManageOwners: boolean;
+  onTeamAppAccess?: () => void;
   /** Whether a member can be turned into a guest. */
   guestsEnabled: boolean;
   /** A guest's projects, shown beside its name. */
@@ -308,10 +299,8 @@ function MemberRow({
   const rc = roleConfig[member.role];
   const RoleIcon = rc.icon;
   const canEditRole = canManage && !isSelf && (member.role !== "owner" || canManageOwners);
-  const canRemove = canManage && !isSelf && (member.role !== "owner" || canManageOwners);
   const isLastOwner = member.role === "owner" && ownerCount <= 1;
   const isGuest = member.role === "guest";
-  const showMenu = canEditRole || canRemove;
   // A guest becomes a member or admin first; ownership is not handed over
   // in the same step.
   const roleOptions = (Object.keys(roleConfig) as MemberRole[]).filter(
@@ -349,7 +338,7 @@ function MemberRow({
         {rc.label}
       </span>
       <span className="flex size-7 shrink-0 items-center justify-center">
-      {showMenu && (
+      {canEditRole && (
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -364,45 +353,43 @@ function MemberRow({
             }
           />
           <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
-            {canEditRole && (
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{t(($) => $.members.change_role)}</DropdownMenuLabel>
-                {roleOptions.map((role) => {
-                  const Icon = roleConfig[role].icon;
-                  const current = member.role === role;
-                  const wouldDemoteLastOwner = isLastOwner && role !== "owner";
-                  // Moving across the guest line takes or frees a seat.
-                  const seatHint =
-                    isGuest && role === "member"
-                      ? t(($) => $.members.takes_seat)
-                      : !isGuest && role === "guest"
-                        ? t(($) => $.members.frees_seat)
-                        : null;
-                  return (
-                    <DropdownMenuItem
-                      key={role}
-                      onClick={() => {
-                        if (!current && !wouldDemoteLastOwner) onRoleChange(role);
-                      }}
-                      disabled={wouldDemoteLastOwner}
-                      title={wouldDemoteLastOwner ? t(($) => $.members.cannot_demote_last_owner_title) : undefined}
-                    >
-                      {current ? <Check className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
-                      <span>
-                        {isGuest && role === "member"
-                          ? t(($) => $.members.make_member)
-                          : roleConfig[role].label}
-                        <RolePermissions facts={roleFacts[role]} />
-                      </span>
-                      {seatHint ? (
-                        <span className="ml-auto pl-3 text-caption text-muted-foreground">{seatHint}</span>
-                      ) : null}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuGroup>
-            )}
-            {canEditRole && isGuest && (
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{t(($) => $.members.change_role)}</DropdownMenuLabel>
+              {roleOptions.map((role) => {
+                const Icon = roleConfig[role].icon;
+                const current = member.role === role;
+                const wouldDemoteLastOwner = isLastOwner && role !== "owner";
+                // Moving across the guest line takes or frees a seat.
+                const seatHint =
+                  isGuest && role === "member"
+                    ? t(($) => $.members.takes_seat)
+                    : !isGuest && role === "guest"
+                      ? t(($) => $.members.frees_seat)
+                      : null;
+                return (
+                  <DropdownMenuItem
+                    key={role}
+                    onClick={() => {
+                      if (!current && !wouldDemoteLastOwner) onRoleChange(role);
+                    }}
+                    disabled={wouldDemoteLastOwner}
+                    title={wouldDemoteLastOwner ? t(($) => $.members.cannot_demote_last_owner_title) : undefined}
+                  >
+                    {current ? <Check className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
+                    <span>
+                      {isGuest && role === "member"
+                        ? t(($) => $.members.make_member)
+                        : roleConfig[role].label}
+                      <RolePermissions facts={roleFacts[role]} />
+                    </span>
+                    {seatHint ? (
+                      <span className="ml-auto pl-3 text-caption text-muted-foreground">{seatHint}</span>
+                    ) : null}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuGroup>
+            {isGuest && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={onManageProjects}>
@@ -411,13 +398,16 @@ function MemberRow({
                 </DropdownMenuItem>
               </>
             )}
-            {canEditRole && canRemove && <DropdownMenuSeparator />}
-            {canRemove && (
-              <DropdownMenuItem variant="destructive" onClick={onRemove}>
-                <UserMinus className="h-3.5 w-3.5" />
-                {t(($) => $.members.remove_action)}
+            <DropdownMenuSeparator />
+            {onTeamAppAccess && (
+              <DropdownMenuItem className="min-h-11" onClick={onTeamAppAccess}>
+                {t(($) => $.ga4.team_access)}
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem variant="destructive" onClick={onRemove}>
+              <UserMinus className="h-3.5 w-3.5" />
+              {t(($) => $.members.remove_action)}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -491,8 +481,7 @@ function ShareLinkRow({
 }) {
   const { t } = useT("settings");
   const locale = useLocale();
-  const roleConfig = useRoleLabels();
-  const rc = roleConfig[link.role];
+  const rc = useRoleLabels()[link.role];
   const joinUrl = shareableUrl(useOptionalNavigation(), `/join?code=${encodeURIComponent(link.code)}`);
 
   return (
@@ -638,6 +627,7 @@ export function MembersTab() {
   const workspace = useCurrentWorkspace();
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const [accessMemberId, setAccessMemberId] = useState<string | null>(null);
   const navigation = useOptionalNavigation();
   const memberListQuery = useQuery(memberListOptions(wsId));
   const invitationListQuery = useQuery(invitationListOptions(wsId));
@@ -729,6 +719,39 @@ export function MembersTab() {
   const currentMember = members.find((m) => m.user_id === user?.id) ?? null;
   const canManageWorkspace = currentMember?.role === "owner" || currentMember?.role === "admin";
 
+  const showPermissions = workspace?.settings?.show_member_permissions !== false;
+  const ownFacts = currentMember && roleFacts[currentMember.role];
+  const hasOwnPermissions = ownFacts && Object.values(ownFacts).some(Boolean);
+  const visibilityLabel = t(($) => $.members.show_permissions);
+  const visibilitySwitch = useRef<HTMLButtonElement>(null);
+  const visibility = useMutation({
+    mutationFn: async (visible: boolean) => {
+      const fresh = (await api.listWorkspaces()).find((ws) => ws.id === wsId);
+      if (!fresh) throw new Error("Workspace unavailable");
+      return api.updateWorkspace(wsId, { settings: { ...fresh.settings, show_member_permissions: visible } });
+    },
+    onSuccess: (_workspace, visible) => {
+      qc.setQueryData<Workspace[]>(workspaceKeys.list(), (list) => list?.map((item) => (
+        item.id === wsId
+          ? { ...item, settings: { ...item.settings, show_member_permissions: visible } }
+          : item
+      )));
+      void qc.invalidateQueries({ queryKey: workspaceKeys.list() });
+    },
+  });
+  let visibilityMessage = "";
+  if (visibility.isPending) {
+    visibilityMessage = t(($) => $.workspace.saving);
+  } else if (visibility.isSuccess) {
+    visibilityMessage = showPermissions
+      ? t(($) => $.members.permissions_saved_shown)
+      : t(($) => $.members.permissions_saved_hidden);
+  } else if (visibility.isError) {
+    visibilityMessage = showPermissions
+      ? t(($) => $.members.permissions_failed_shown)
+      : t(($) => $.members.permissions_failed_hidden);
+  }
+
   // The Team panel's invite button links here with `?invite=1`; it waits for
   // the member list so only managers get the dialog. Billing links back with
   // `?invite=resume&held_invite=<token>` once the upgrade started for that
@@ -758,6 +781,7 @@ export function MembersTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once the role is known
   }, [inviteRequest, heldInviteToken, currentMember?.role, workspace?.slug]);
   const isOwner = currentMember?.role === "owner";
+  const accessMember = memberListQuery.data?.find((m) => m.id === accessMemberId && m.can_edit_team_app_access === true);
   const ownerCount = members.filter((m) => m.role === "owner").length;
   // Only owners/admins may list share links; skip the request for plain
   // members (the server would 403) once the current member's role is known.
@@ -1455,7 +1479,11 @@ export function MembersTab() {
     if (!workspace) return;
     setShareLinkLoading(true);
     try {
-      await api.createShareLink(workspace.id, { role: shareLinkRole, expires_in: parseInt(shareLinkExpiry) || undefined });
+      await api.createShareLink(workspace.id, {
+        role: shareLinkRole,
+        expires_in: Number(shareLinkExpiry),
+        max_uses: SHARE_LINK_MAX_USES,
+      });
       qc.invalidateQueries({ queryKey: workspaceKeys.shareLinks(wsId) });
       setShareLinkOpen(false);
       toast.success(t(($) => $.members.toast_share_link_created));
@@ -1490,7 +1518,6 @@ export function MembersTab() {
     { value: "24", label: t(($) => $.members.expiry_24h) },
     { value: "168", label: t(($) => $.members.expiry_7d) },
     { value: "720", label: t(($) => $.members.expiry_30d) },
-    { value: "0", label: t(($) => $.members.expiry_never) },
   ];
   const inviteRoles: MemberRole[] = guestsEnabled ? ["member", "admin", "guest"] : ["member", "admin"];
   const guestInviteLocked = inviteRole === "guest" && !canAddGuests;
@@ -1628,8 +1655,49 @@ export function MembersTab() {
           </div>
         </div>
 
-        {isPeopleView && currentMember && (
+        {isPeopleView && currentMember && (canManageWorkspace || (showPermissions && hasOwnPermissions)) && (
           <SettingsCard>
+            {canManageWorkspace && (
+              <SettingsRow
+                label={visibilityLabel}
+                description={(
+                  <>
+                    {t(($) => $.members.show_permissions_help)}
+                    <span className="flex flex-wrap items-center gap-x-2">
+                      <span role="status" aria-atomic="true" className={visibility.isError ? "text-destructive" : undefined}>
+                        {visibilityMessage}
+                      </span>
+                      {visibility.isError && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="px-0"
+                          onClick={() => {
+                            visibilitySwitch.current?.focus();
+                            visibility.mutate(visibility.variables);
+                          }}
+                        >
+                          {t(($) => $.members.retry)}
+                        </Button>
+                      )}
+                    </span>
+                  </>
+                )}
+              >
+                <Switch
+                  ref={visibilitySwitch}
+                  render={<button type="button" />}
+                  nativeButton
+                  className="after:-inset-y-3.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  aria-label={visibilityLabel}
+                  aria-disabled={visibility.isPending || undefined}
+                  checked={showPermissions}
+                  readOnly={visibility.isPending}
+                  onCheckedChange={(value) => visibility.mutate(value)}
+                />
+              </SettingsRow>
+            )}
             <div className="grid gap-3 p-4 sm:grid-cols-2">
               {(Object.keys(roleConfig) as MemberRole[]).filter((role) =>
                 canManageWorkspace ? role !== "guest" || guestsEnabled : role === currentMember?.role,
@@ -1669,6 +1737,7 @@ export function MembersTab() {
                         member={m}
                         canManage={canManageWorkspace}
                         canManageOwners={isOwner}
+                        onTeamAppAccess={m.can_edit_team_app_access === true ? () => setAccessMemberId(m.id) : undefined}
                         guestsEnabled={canAddGuests}
                         projectNames={(m.project_ids ?? []).flatMap((id) => projectTitles.get(id) ?? [])}
                         ownerCount={ownerCount}
@@ -2052,7 +2121,7 @@ export function MembersTab() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{linkTitle}</DialogTitle>
-            <DialogDescription>{t(($) => $.members.share_links_description)}</DialogDescription>
+            <DialogDescription>{t(($) => $.members.share_links_description, { max: SHARE_LINK_MAX_USES })}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
@@ -2246,6 +2315,9 @@ export function MembersTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {accessMember && <TeamAppAccessDialog key={accessMember.id} wsId={wsId} member={accessMember}
+        close={() => setAccessMemberId(null)} />}
 
       <GuestProjectsDialog
         open={projectsDialog !== null}

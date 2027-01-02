@@ -15,3 +15,5 @@ export * from "./custom-pricing-store";
 export * from "./commands";
 export * from "./use-daemon-setup-commands";
 export * from "./server-package";
+
+export { RuntimeQueueWaitSchema, type RuntimeQueueWait } from "./schema";

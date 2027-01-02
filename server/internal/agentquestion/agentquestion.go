@@ -17,7 +17,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/transitiongate"
@@ -98,7 +100,9 @@ type Payload struct {
 	Details *Details `json:"details,omitempty"`
 
 	// Gate names the decision this card asks for that only a person can make.
-	Gate string `json:"gate,omitempty"`
+	Gate               string        `json:"gate,omitempty"`
+	ConceptDecisionURL string        `json:"concept_decision_url,omitempty"`
+	UIComparison       *UIComparison `json:"ui_comparison,omitempty"`
 	// Scope, when set, keeps the member's answer for one repository file.
 	Scope *Scope `json:"scope,omitempty"`
 }
@@ -120,6 +124,9 @@ type Annotation struct {
 
 // AnswerPayload is stored on the member's answer comment.
 type AnswerPayload struct {
+	// DecisionExpiresAt is set by the server for owner decision pilot answers.
+	DecisionScope     string       `json:"decision_scope,omitempty"`
+	DecisionExpiresAt *time.Time   `json:"decision_expires_at,omitempty"`
 	QuestionCommentID string       `json:"question_comment_id"`
 	Answers           []Answer     `json:"answers"`
 	Annotations       []Annotation `json:"annotations,omitempty"`
@@ -135,6 +142,12 @@ func (q Question) OtherAllowed() bool {
 // returns the normalized payload or an error naming the first problem, worded
 // for the agent that has to fix its file.
 func Normalize(p Payload) (Payload, error) {
+	return NormalizeWithUIComparison(p, false)
+}
+
+// NormalizeWithUIComparison requires evidence on preview cards from clients
+// that advertise support. Any evidence supplied is validated for every client.
+func NormalizeWithUIComparison(p Payload, required bool) (Payload, error) {
 	if len(p.Questions) == 0 {
 		return Payload{}, errors.New("questions: at least one question is required")
 	}
@@ -160,6 +173,41 @@ func Normalize(p Payload) (Payload, error) {
 	}
 	if err := out.setGate(p.Gate); err != nil {
 		return Payload{}, err
+	}
+	out.ConceptDecisionURL = strings.TrimSpace(p.ConceptDecisionURL)
+	if out.IsPreview() && p.ConceptDecisionURL == "" {
+		for line := range strings.SplitSeq(p.Text, "\n") {
+			if link, ok := strings.CutPrefix(line, "Concept decision: "); ok {
+				out.ConceptDecisionURL = strings.TrimSpace(link)
+				break
+			}
+		}
+	}
+	if err := out.validatePreview(); err != nil {
+		return Payload{}, err
+	}
+	if out.IsPreview() && (required || p.UIComparison != nil) {
+		if err := p.UIComparison.Validate(); err != nil {
+			return Payload{}, err
+		}
+		out.UIComparison = p.UIComparison
+		if p.UIComparison.AddsControl && !p.UIComparison.NewPage {
+			found := false
+			for i := range p.Questions {
+				if p.Questions[i].ID == controlPlacement.ID {
+					p.Questions = slices.Clone(p.Questions)
+					p.Questions[i] = controlPlacement
+					found = true
+					break
+				}
+			}
+			if !found {
+				if len(p.Questions) == MaxQuestions {
+					return Payload{}, errors.New("questions: leave one slot for the control placement decision")
+				}
+				p.Questions = append(slices.Clone(p.Questions), controlPlacement)
+			}
+		}
 	}
 	scope, err := normalizeScope(p.Scope)
 	if err != nil {
@@ -223,6 +271,9 @@ func Normalize(p Payload) (Payload, error) {
 			if err := normalizeDetail(oat+".weak_point", &o.WeakPoint, MaxOptionDescriptionRunes); err != nil {
 				return Payload{}, err
 			}
+			if out.IsPreview() && o.ID == WrongConceptOptionID {
+				o = wrongConceptOption
+			}
 			if o.Recommended {
 				recommended++
 				out.ReviewCandidate = out.ReviewCandidate || (out.Gate == "" && out.DecisionKind == "")
@@ -231,6 +282,12 @@ func Normalize(p Payload) (Payload, error) {
 		}
 		if q.Type == TypeSingle && recommended > 1 {
 			return Payload{}, fmt.Errorf("%s.options: a single-choice question can recommend at most one option", at)
+		}
+		if out.IsPreview() && !seenOption[WrongConceptOptionID] {
+			if len(opts) == MaxOptions {
+				return Payload{}, fmt.Errorf("%s.options: leave one slot for Sai hướng", at)
+			}
+			opts = append(opts, wrongConceptOption)
 		}
 		q.Options = opts
 		allow := q.OtherAllowed()

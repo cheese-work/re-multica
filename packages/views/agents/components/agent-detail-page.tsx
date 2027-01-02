@@ -29,6 +29,7 @@ import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useFeatureEnabled } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
+import { AgentClaimWarning } from "../../runtimes/components/claim-warnings";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { refreshFeaturesOnLockedError } from "@multica/core/billing";
 import { useModalStore } from "@multica/core/modals";
@@ -155,7 +156,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   // and it resolves a direct link to an agent the list doesn't have, telling
   // 403/404 apart from a transient failure. Creation hydrates this same key,
   // so a newly-created agent renders immediately.
-  const detailQuery = useQuery(agentDetailOptions(wsId, agentId));
+  const detailQuery = useQuery({ ...agentDetailOptions(wsId, agentId), refetchInterval: 30_000 });
   const detailError = detailQuery.error;
   const isForbidden =
     detailError instanceof ApiError && detailError.status === 403;
@@ -715,6 +716,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
               }
             />
             <AgentDetailSandboxReading agent={agent} runtimes={runtimes} />
+            {!isArchived && queuedCount > 0 && <AgentClaimWarning agentId={agent.id} runtimes={runtimes} />}
             <AgentChannelLinks agent={agent} />
             {notices.length > 0 && <div className="space-y-2">{notices}</div>}
             {!isArchived && (
@@ -773,7 +775,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
       </ObjectPage>
 
       <AgentAdvancedSettings
-        agent={advancedSection === "env" ? detailAgent ?? agent : agent}
+        agent={advancedSection === "env" || advancedSection === "custom_args" ? detailAgent ?? agent : agent}
         onEnvChanged={detailQuery.refetch}
         runtime={runtime}
         runtimes={runtimes}

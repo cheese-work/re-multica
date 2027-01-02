@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,7 +32,8 @@ func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectac
 	if hidden, ok := reads.get(wsUUID); ok {
 		return hidden, nil
 	}
-	hidden, err := h.resolveHiddenProjects(r, wsUUID, workspaceID)
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	hidden, err := resolveHiddenProjects(r, h.Queries, wsUUID, actorType, actorID)
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
@@ -39,26 +41,29 @@ func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectac
 	return hidden, nil
 }
 
-func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, workspaceID string) (projectaccess.Hidden, error) {
+func resolveHiddenProjects(r *http.Request, q *db.Queries, wsUUID pgtype.UUID, actorType, actorID string) (projectaccess.Hidden, error) {
 	ctx := r.Context()
 	userID := requestUserID(r)
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if actorType == "agent" {
-		return h.hiddenProjectsForAgentRun(ctx, wsUUID, actorID, r.Header.Get("X-Task-ID"))
+		return hiddenProjectsForAgentRun(ctx, q, wsUUID, actorID, r.Header.Get("X-Task-ID"))
 	}
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
-		return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID)
+		return projectaccess.ForPrincipals(ctx, q, wsUUID)
 	}
 	if m, ok := ctxMember(ctx); ok && m.WorkspaceID == wsUUID && m.UserID == userUUID {
-		return projectaccess.ForMember(ctx, h.Queries, m)
+		return projectaccess.ForMember(ctx, q, m)
 	}
-	return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID, userUUID)
+	return projectaccess.ForPrincipals(ctx, q, wsUUID, userUUID)
 }
 
 func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
+	return hiddenProjectsForAgentRun(ctx, h.Queries, workspaceID, agentID, taskID)
+}
+
+func hiddenProjectsForAgentRun(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
 	// Most workspaces have no private project; skip the run lookups there.
-	private, err := h.Queries.ListPrivateProjectIDs(ctx, workspaceID)
+	private, err := q.ListPrivateProjectIDs(ctx, workspaceID)
 	reads := requestReadsFrom(ctx)
 	if err != nil || len(private) == 0 {
 		if err == nil && reads != nil {
@@ -69,18 +74,18 @@ func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgt
 	agentUUID, agentErr := util.ParseUUID(agentID)
 	taskUUID, taskErr := util.ParseUUID(taskID)
 	if agentErr != nil || taskErr != nil {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
-	task, err := h.Queries.GetAgentTask(ctx, taskUUID)
+	task, err := q.GetAgentTask(ctx, taskUUID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
-	agent, err := h.Queries.GetAgent(ctx, agentUUID)
+	agent, err := q.GetAgent(ctx, agentUUID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
@@ -88,7 +93,7 @@ func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgt
 	if reads != nil {
 		reads.runRoomByWorkspace.set(workspaceID, runRoomRead{task: task, private: private})
 	}
-	return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
+	return projectaccess.ForPrincipals(ctx, q, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
 }
 
 // requestHiddenProjects is hiddenProjects for handlers: it writes a 500 and
@@ -343,7 +348,8 @@ func (h *Handler) attachmentInHiddenProject(ctx context.Context, hidden projecta
 }
 
 // requireAttachmentVisible 404s an attachment on an issue (or a comment on an
-// issue) in a project the caller cannot see.
+// issue) in a project the caller cannot see, or a private project chat file
+// belonging to another member or a project the caller can no longer see.
 func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
 	refs, err := h.Queries.ListAttachmentDocScopes(r.Context(), att.ID)
 	if err != nil {
@@ -368,14 +374,14 @@ func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Reques
 			return false
 		}
 	}
+	if ok, err := h.canReadProjectChatAttachment(r, att); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+		return false
+	} else if !ok {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return false
+	}
 	if !att.IssueID.Valid && !att.CommentID.Valid {
-		if ok, err := h.canReadProjectChatAttachment(r, att); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
-			return false
-		} else if !ok {
-			writeError(w, http.StatusNotFound, "attachment not found")
-			return false
-		}
 		// Outside any issue (docs, chat): a guest (MUL-9420) sees nothing
 		// outside its projects, except what it uploaded itself, such as an
 		// image in a comment it has not posted yet.
@@ -403,16 +409,53 @@ func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
+// isProjectMainChatAttachment reports whether att belongs to a member's
+// private project chat (or references a missing chat session, failing closed).
+// Attachments outside a chat session return false without touching the DB.
+func (h *Handler) isProjectMainChatAttachment(ctx context.Context, att db.Attachment) (bool, error) {
+	if !att.ChatSessionID.Valid || h.Queries == nil {
+		return false, nil
+	}
+	session, err := h.Queries.GetChatSession(ctx, att.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	return session.IsProjectMain, nil
+}
+
 // canReadProjectChatAttachment keeps a file in a project chat as private as the
-// chat (MUL-12129): its owner reads it while they can see the project, and so
-// does a run that works for that owner. Other attachments pass.
+// chat (MUL-12129, MUL-12470): from the initial draft upload onward, its owner
+// reads it while they can see the project. Member drafts (unsent, removed, or
+// cancel-detached) are human-only and never readable by any agent task; sent
+// files and an agent's own in-progress artifact remain readable to authorized
+// runs while the owner and agent owner can see the project. Missing sessions
+// fail closed. Other attachments pass.
 func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachment) (bool, error) {
 	if !att.ChatSessionID.Valid {
 		return true, nil
 	}
-	session, err := h.Queries.GetChatSession(r.Context(), att.ChatSessionID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	isTask := isTaskTokenRequest(r)
+	taskID := ""
+	if isTask {
+		taskID = strings.TrimSpace(r.Header.Get("X-Task-ID"))
+	}
+	return h.canReadProjectChatAttachmentForActor(r.Context(), att, requestUserID(r), isTask, taskID)
+}
+
+// canReadProjectChatAttachmentForActor is the request-free core of
+// canReadProjectChatAttachment so both authenticated routes and live
+// capability redemptions (/api/attachments/{id}/signed-download) enforce the
+// exact same project-chat and member-draft policy.
+func (h *Handler) canReadProjectChatAttachmentForActor(ctx context.Context, att db.Attachment, userID string, isTask bool, taskID string) (bool, error) {
+	if !att.ChatSessionID.Valid {
 		return true, nil
+	}
+	session, err := h.Queries.GetChatSession(ctx, att.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
 	if err != nil {
 		return false, err
@@ -420,9 +463,13 @@ func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachmen
 	if !session.IsProjectMain {
 		return true, nil
 	}
-	readerID := parseUUIDOrInvalid(requestUserID(r))
-	if isTaskTokenRequest(r) {
-		task, err := h.Queries.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
+	readerID := parseUUIDOrInvalid(userID)
+	principals := []pgtype.UUID{readerID}
+	if isTask {
+		if taskID == "" {
+			return false, nil
+		}
+		task, err := h.Queries.GetAgentTask(ctx, parseUUIDOrInvalid(taskID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
@@ -432,7 +479,38 @@ func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachmen
 		if task.ChatSessionID != session.ID && task.OriginatorUserID != session.CreatorID {
 			return false, nil
 		}
+		if !att.ChatMessageID.Valid {
+			// Member drafts (unsent, removed, or cancel-detached) are strictly
+			// human-only — never readable by any agent task, even in the same
+			// session. Only the producing task may read its own in-progress
+			// agent upload before CompleteTask binds chat_message_id.
+			if att.UploaderType != "agent" || !att.TaskID.Valid || att.TaskID != task.ID || task.ChatSessionID != session.ID {
+				return false, nil
+			}
+		}
+		if _, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+			UserID:      session.CreatorID,
+			WorkspaceID: session.WorkspaceID,
+		}); errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		agent, err := h.Queries.GetAgent(ctx, task.AgentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if agent.WorkspaceID != session.WorkspaceID {
+			return false, nil
+		}
 		readerID = session.CreatorID
+		principals = []pgtype.UUID{session.CreatorID}
+		if agent.OwnerID.Valid {
+			principals = append(principals, agent.OwnerID)
+		}
 	}
 	if readerID != session.CreatorID {
 		return false, nil
@@ -440,7 +518,7 @@ func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachmen
 	if !session.ProjectID.Valid {
 		return true, nil
 	}
-	hidden, err := projectaccess.ForPrincipals(r.Context(), h.Queries, session.WorkspaceID, readerID)
+	hidden, err := projectaccess.ForPrincipals(ctx, h.Queries, session.WorkspaceID, principals...)
 	if err != nil {
 		return false, err
 	}

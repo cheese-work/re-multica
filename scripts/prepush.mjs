@@ -30,6 +30,7 @@ export const GUARDS = [
 const NAMED_GUARDS = [
   ["./cmd/multica", "TestRootHelpListsEveryCommand"],
   ["./internal/capability", "TestServerCheckCoverage"],
+  ["./internal/capability", "TestLegacyServerRoleParity"],
   ["./cmd/migrate", "TestEveryConcurrentUpBuildHasCleanup"],
 ];
 
@@ -43,6 +44,23 @@ const bash = (name, script, ...args) => ({ name, command: "bash", args: ["-c", s
 const node = (name, ...args) => ({ name, command: process.execPath, args });
 const goTest = (name, ...args) =>
   bash(name, 'cd server && exec ../scripts/go-test-with-agent-cli-guard.sh -- go test "$@"', ...args);
+
+// Go exits successfully when a -run selector matches no tests.
+const namedGoGuard = (name, ...targets) => bash(`Guard ${name}`, `
+  cd server || exit
+  name=$1
+  shift
+  if output=$(../scripts/go-test-with-agent-cli-guard.sh -- go test "$@" 2>&1); then
+    printf '%s\\n' "$output"
+    grep -Fxq "=== RUN   $name" <<< "$output" || {
+      echo "Go did not run $name" >&2
+      exit 1
+    }
+  else
+    status=$?
+    printf '%s\\n' "$output" >&2
+    exit "$status"
+  fi`, name, "-v", "-count=1", "-run", `^${name}$`, ...targets);
 
 function unitTests(root, goFiles) {
   const [fast, slow, skipped] = [[], [], []];
@@ -69,7 +87,7 @@ function unitTests(root, goFiles) {
 export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   const touches = (pattern) => files.some((file) => pattern.test(file));
   const inScope = (scope) => files.some((file) => filters[scope].some((glob) => matchesGlob(file, glob)));
-  const checks = [];
+  const checks = [node("Service adapter guard", "scripts/check-service-adapters.mjs", base, "--fetch-upstream")];
   const goFiles = files.filter((file) => /^server\/.+\.go$/.test(file));
   const units = unitTests(root, goFiles);
   if (touches(/^server\/(.+\.go|go\.(mod|sum))$/)) {
@@ -104,6 +122,8 @@ export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
     const upstream = hasUpstream ? ["--upstream", "upstream/main"] : [];
     checks.push(node("Migration numbers", "scripts/check-migration-numbers.mjs", "--base", base));
     checks.push(node("Fork migration range", "scripts/check-fork-migration-range.mjs", "--base", base, ...upstream));
+    checks.push(namedGoGuard("TestMigrationsNoForeignKeysOrCascades",
+      "internal/migrations/migrations_lint_test.go", "internal/migrations/concurrent_index.go"));
   }
   if (inScope("quality")) {
     // Replaces `pnpm test:scripts`, which starts one process per core.
@@ -116,12 +136,16 @@ export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
     checks.push({ name: "Typecheck and lint changed packages", command: "pnpm", args: ["exec", "turbo", "typecheck", "lint",
       "--concurrency=2", `--filter=[${base}]`, "--filter=!@multica/desktop", "--filter=!@multica/mobile"] });
   }
+  if (touches(/^packages\/views\//)) {
+    checks.push({ name: "Views copy hygiene", command: "pnpm",
+      args: ["--filter", "@multica/views", "test", "locales/copy-hygiene.test.ts"] });
+  }
   // No short timeout: the agentsecret guard compiles packages while it runs.
   checks.push(...GUARDS.map((guard) => goTest(`Guard ${basename(guard[0])}`, "-count=1", ...guard)));
   if (files.includes(".multica/environments.toml")) {
-    checks.push(goTest("Guard TestRepositoryConfigParses", "-count=1", "-run", "^TestRepositoryConfigParses$", "./internal/daemon/localenv"));
+    checks.push(namedGoGuard("TestRepositoryConfigParses", "./internal/daemon/localenv"));
   }
-  checks.push(...NAMED_GUARDS.map(([pkg, name]) => goTest(`Guard ${name}`, "-count=1", "-run", `^${name}$`, pkg)));
+  checks.push(...NAMED_GUARDS.map(([pkg, name]) => namedGoGuard(name, pkg)));
   return { checks, skipped: units.skipped };
 }
 

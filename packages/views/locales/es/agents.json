@@ -168,6 +168,8 @@
     "prop_thinking": "Razonamiento",
     "prop_speed": "Velocidad",
     "prop_concurrency": "Concurrencia",
+    "minimal_brief_label": "Instrucciones de ejecución mínimas",
+    "minimal_brief_desc": "En las ejecuciones de tareas, reduce las instrucciones de ejecución a una línea sobre la CLI de Multica, las instrucciones del agente y la lista de repositorios. Se omiten las pautas de flujo de trabajo de Multica.",
     "prop_owner": "Propietario",
     "prop_created": "Creado",
     "avatar_label": "Avatar",
@@ -531,6 +533,8 @@
     "custom_args": {
       "intro": "Añade argumentos de CLI que se pasan al arrancar este agente.",
       "arguments_label": "Argumentos",
+      "compaction_limit": "Compacta el contexto al alcanzar {{limit, number}} tokens.",
+      "compaction_limit_unsupported": "No se aplica un límite de compactación porque este entorno no ha informado de una versión compatible de Claude CLI.",
       "arguments_description": "Cada elemento se pasa como un token. Se conserva el orden de la lista.",
       "add_argument_action": "Añadir argumento",
       "add_action": "Añadir",
@@ -819,6 +823,8 @@
     "trigger_members_count_one": "{{count}} persona",
     "trigger_members_count_other": "{{count}} personas",
     "run_logs_title": "Registros de ejecución",
+    "read_restricted_tool_details_label": "Puede leer detalles restringidos de herramientas",
+    "read_restricted_tool_details_desc": "Permite a este agente leer las entradas y salidas ocultas de otras ejecuciones si una persona inició su ejecución y todas las personas implicadas ya tienen acceso.",
     "restrict_tool_details_label": "Restringir detalles de herramientas",
     "restrict_tool_details_desc": "Solo el propietario del agente y los administradores del espacio de trabajo pueden ver las entradas y salidas de las herramientas en sus ejecuciones. Los demás ven qué herramientas se ejecutaron y cuánto tardaron."
   },
@@ -917,6 +923,7 @@
     "kind_tool": "Herramienta",
     "kind_thinking": "Razonamiento",
     "kind_error": "Error",
+    "kind_notice": "Aviso",
     "kind_steer": "Mensaje añadido",
     "group_calls_one": "{{count}} llamada",
     "group_calls_other": "{{count}} llamadas",
@@ -997,8 +1004,15 @@
     "details_source": "Origen"
   },
   "task_failure": {
+    "memory_limit_gb": "Memoria agotada (límite {{limit, number}} GB)",
+    "memory_limit_mb": "Memoria agotada (límite {{limit, number}} MB)",
+    "memory_retried": "Se reintentó una vez con menor uso de memoria.",
+    "memory_retry_stopped": "El reintento automático se detuvo.",
     "cancelled_by_system": "Cancelada por el sistema",
     "cancelled_by_actor": "Cancelada por {{name}}",
+    "stopped_by_script": "Detenida por un script con el token de {{name}} · {{reason}}",
+    "stopped_with_account": "Detenida con la cuenta de {{name}}",
+    "no_stop_reason": "sin motivo indicado",
     "reasons": {
       "queued_expired": "Caducó en cola",
       "runtime_offline": "Daemon desconectado",
@@ -1006,6 +1020,8 @@
       "runtime_recovery": "El daemon se reinició",
       "runtime_access_revoked": "Acceso al runtime revocado",
       "project_access_revoked": "Acceso al proyecto perdido",
+      "verification_expired": "No se verificó a tiempo",
+      "verification_unattributed": "Nadie podía verificar esta ejecución",
       "timeout": "La ejecución agotó el tiempo",
       "cleanup_unconfirmed": "No se pudo confirmar que el proceso del agente se detuvo",
       "cleanup_blocked": "Una ejecución previa puede seguir activa; reinicia a mano",
@@ -1025,6 +1041,7 @@
       "agent_error_provider_network": "Error de red al contactar con el proveedor",
       "agent_error_provider_content_filter": "Bloqueado por el filtro de contenido del proveedor",
       "agent_error_process_failure": "El proceso del agente falló",
+      "resource_exhausted_memory": "Memoria agotada",
       "agent_error_empty_or_unparseable_output": "El agente no devolvió salida utilizable",
       "agent_error_agent_timeout": "El agente agotó el tiempo",
       "agent_error_context_overflow": "Se excedió la ventana de contexto",
@@ -1046,6 +1063,24 @@
       "manual": "Cancelada por el usuario",
       "user_cancelled": "Cancelada por el usuario"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "Verificar e iniciar",
+    "start_one": "Iniciar {{count}} ejecución",
+    "start_other": "Iniciar {{count}} ejecuciones",
+    "expiry": "Las ejecuciones que no empiecen en 24 horas se cancelan.",
+    "chat": "Chat",
+    "doc": "Documento",
+    "autopilot": "Automatización",
+    "untitled": "Ejecución",
+    "start_failed": "No se pudieron iniciar las ejecuciones",
+    "empty": "Ya no hay ejecuciones en espera.",
+    "load_failed": "No se pudieron cargar las ejecuciones.",
+    "retry": "Reintentar",
+    "close": "Cerrar",
+    "waiting": "Esperando la verificación en dos pasos",
+    "waiting_for": "Esperando la verificación de {{name}}",
+    "verify": "Verificar"
   },
   "last_active": {
     "today": "Hoy",
@@ -1077,6 +1112,8 @@
     "model_unlisted": "{{model}} no está en la lista de modelos del entorno de ejecución. Las ejecuciones pueden fallar.",
     "model_unverified": "No se pudo comprobar {{model}} en la lista de modelos del entorno de ejecución.",
     "check_again": "Comprobar de nuevo",
+    "queue_stalled": "Hay ejecuciones atrasadas pendientes de inicio.",
+    "queue_paused": "Hay ejecuciones atrasadas esperando al entorno pausado.",
     "runs_failing": "Las últimas {{runs}} ejecuciones fallaron: {{reason}}. Primer fallo: {{time}}.",
     "checked_on": "Comprobado en {{name}}."
   },
@@ -1237,6 +1274,7 @@
     "unrecorded_other": "{{count}} sin uso registrado"
   },
   "run_timeline": {
+    "checkout_unverified": "La ejecución sigue en este equipo porque no se pudo verificar el envío de los cambios al repositorio remoto.",
     "spill_disk": "Faltaba espacio en disco en {{from}}. La ejecución se trasladó a {{to}}.",
     "spill_memory": "Faltaba memoria en {{from}}. La ejecución se trasladó a {{to}}.",
     "capacity_spill": "{{from}} no tenía capacidad. La ejecución se trasladó a {{to}}.",

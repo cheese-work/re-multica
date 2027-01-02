@@ -49,6 +49,17 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   theirs). With `block`, a card without a gate is refused; with `warn`, you are
   only told. A merge or a next step your instructions already let you take has
   no gate: do it and say what you chose.
+- For `gate: preview` or `decision_kind: gate2_preview`, supply
+  `--concept-decision-url` or `concept_decision_url` in the question file. Link
+  directly to the owner's words or recorded concept decision. With an older
+  CLI that does not support this field, put a standalone line in the card
+  text (`--content-file`) in the form `Concept decision: https://example.com/decision`.
+  If both are supplied, the explicit field takes precedence. If a decision
+  is missing, ask with `gate: design` before coding.
+- A preview answer applies to the appearance shown. Leave one option slot
+  per question for the built-in **Sai hướng** choice. That choice sends the
+  card back to the asking agent for redesign and keeps a parked issue from
+  automatically resuming. Stop the linked work when that answer arrives.
 - In `block` mode, a 422 names every missing part of a gated card:
   - `preview` needs an image via `--attachment`, `--change-summary` and
     `--weak-point`.

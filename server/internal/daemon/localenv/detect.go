@@ -33,6 +33,9 @@ type Listener struct {
 // declared, so a repository with no environments file still shows what its
 // agent started.
 type Detector struct {
+	// PublicHost is the host in a server's URL, as ParsePublicHost returns it.
+	PublicHost string
+
 	// ignore holds command names that are never an environment: the agent
 	// CLIs themselves and the multica binary.
 	ignore  map[string]bool
@@ -95,7 +98,8 @@ func NewDetector(ignoreCommands []string) *Detector {
 		}
 	}
 	return &Detector{
-		ignore: ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, webScheme: probeWeb, now: time.Now,
+		PublicHost: DefaultHost,
+		ignore:     ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, webScheme: probeWeb, now: time.Now,
 		seen: make(map[string]*sighting), procs: make(map[int]Process), cdp: make(map[[2]int]bool),
 		procChecks: make(map[int]*recheck), probeChecks: make(map[[2]int]*recheck),
 		web: make(map[[2]int]string), webChecks: make(map[[2]int]*recheck),
@@ -129,12 +133,20 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	// through another candidate with the same port on a different address.
 	noProbePorts := make(map[int]bool)
 	var candidates []candidate
+	pids := make([]int, 0, len(listeners))
+	deviceListeners := make(map[int][]Listener)
 	for _, l := range listeners {
 		command := strings.ToLower(l.Command)
-		if command == "adb" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
+		if command == "apksim" || command == "java" || strings.HasPrefix(command, "qemu-system-") {
+			deviceListeners[l.PID] = append(deviceListeners[l.PID], l)
+		}
+		if command == "apksim" || command == "adb" || command == "netsimd" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
 			noProbePorts[l.Port] = true
 		}
-		if l.Cwd == "" || d.ignore[command] {
+		if command == "java" {
+			pids = append(pids, l.PID)
+		}
+		if l.Cwd == "" || command == "netsimd" || d.ignore[command] {
 			continue
 		}
 		task, ok := resolve(l.Cwd)
@@ -143,11 +155,15 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		}
 		candidates = append(candidates, candidate{l, task, owner(l.PID)})
 	}
-	pids := make([]int, 0, len(candidates))
 	for _, c := range candidates {
 		pids = append(pids, c.PID)
 	}
 	procs := d.processes(ctx, pids)
+	for _, l := range listeners {
+		if isAPKSIM(l.Command, procs[l.PID].Args) {
+			noProbePorts[l.Port] = true
+		}
+	}
 	var servers [][2]int
 	for _, c := range candidates {
 		if c.owner == "" && !noProbePorts[c.Port] && !procs[c.PID].debugs(c.Port) {
@@ -172,6 +188,32 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 					Key: c.owner, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceConfig, Kind: KindApp,
 					Name: truncateName(proc.App), State: StateRunning, Dir: c.task.RootDir,
 					pid: c.PID, bundle: proc.Bundle,
+				}
+			}
+			continue
+		}
+		name := androidEmulatorName(c.Command, proc.Args)
+		if isAPKSIM(c.Command, proc.Args) {
+			name = "apksim"
+		}
+		if name != "" {
+			id := fmt.Sprintf("android:%d:%d", c.PID, c.started)
+			key := detectedAppKey(c.task.RootDir, Process{App: id})
+			if prev, ok := found[key]; !ok || c.Port < prev.Port {
+				kind, serial := KindServer, ""
+				if name != "apksim" && androidATD(name) {
+					kind = KindAndroidATD
+				} else if c.started != 0 {
+					serial = screenSerial(deviceListeners[c.PID], proc)
+					if serial != "" {
+						kind = KindAndroidScreen
+					}
+				}
+				found[key] = Environment{
+					screen: screenSource{serial: serial, started: c.started},
+					Key:    key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected,
+					Kind: kind, Name: truncateName(name), Port: c.Port, State: StateRunning,
+					Dir: c.task.RootDir, pid: c.PID,
 				}
 			}
 			continue
@@ -204,7 +246,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		// Only a web server gets a URL, which is also what gets it bridged.
 		url := ""
 		if scheme := web[[2]int{c.PID, c.Port}]; scheme != "" {
-			url = fmt.Sprintf("%s://localhost:%d", scheme, c.Port)
+			url = fmt.Sprintf("%s://%s:%d", scheme, d.PublicHost, c.Port)
 		}
 		found[key] = Environment{
 			Key: key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected, Kind: KindServer,
@@ -341,6 +383,27 @@ func (d *Detector) speaksCDP(ctx context.Context, pid, port int) bool {
 	delete(d.probeChecks, k)
 	d.mu.Unlock()
 	return true
+}
+
+// Android's QEMU listens on separate console, ADB and gRPC ports.
+func androidEmulatorName(command, args string) string {
+	if !strings.HasPrefix(strings.ToLower(command), "qemu-system-") {
+		return ""
+	}
+	fields := strings.Fields(args)
+	for i := 1; i < len(fields); i++ {
+		if fields[i] == "-avd" && i+1 < len(fields) {
+			return fields[i+1]
+		}
+		if name, ok := strings.CutPrefix(fields[i], "@"); ok && name != "" {
+			return name
+		}
+	}
+	// Generic QEMU VMs should continue to appear as ordinary environments.
+	if executable, _, _ := strings.Cut(args, " "); strings.Contains(executable, "/emulator/qemu/") {
+		return "Android emulator"
+	}
+	return ""
 }
 
 func truncateName(name string) string {

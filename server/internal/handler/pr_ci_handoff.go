@@ -33,6 +33,16 @@ func (h *Handler) reviewIssuesForCISnapshot(ctx context.Context, prID pgtype.UUI
 	if err != nil {
 		return
 	}
+	if !unavailable {
+		pr, err := h.Queries.GetGitHubPullRequestByID(ctx, prID)
+		if err == nil && pr.State == "draft" && pr.Branch.String != "" && pr.ChecksRollupState.String == "FAILURE" {
+			for _, id := range ids {
+				if err := h.observeDraftCIStall(ctx, id, pr); err != nil {
+					slog.Warn("draft required CI recovery observation failed", "issue_id", uuidToString(id), "pr_id", uuidToString(pr.ID), "err", err)
+				}
+			}
+		}
+	}
 	for _, id := range ids {
 		h.tryCIReviewHandoff(ctx, id, prID, unavailable)
 	}
@@ -55,6 +65,9 @@ func (h *Handler) recheckCIReview(ctx context.Context, issueID pgtype.UUID, comp
 		if completed && pr.SnapshotHeadSha == pr.HeadSha && pr.SnapshotFetchedAt.Valid &&
 			time.Since(pr.SnapshotFetchedAt.Time) <= ghsnapshot.StaleThreshold {
 			h.tryCIReviewHandoff(ctx, issueID, pr.ID, false)
+			if pr.State == "draft" && pr.Branch.String != "" && pr.ChecksRollupState.String == "FAILURE" {
+				h.PRRefresh.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+			}
 		} else {
 			h.PRRefresh.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
 		}
@@ -116,7 +129,14 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		time.Since(pr.PrUpdatedAt.Time) >= reviewCIWait && issue.AssigneeType.String == "agent" &&
 		issue.AssigneeID.Valid && issue.AssigneeID != trigger.AgentID
 	if !ready && !timedOut {
-		if errors.Is(err, errReviewCIWaiting) {
+		if !unavailable && errors.Is(err, errReviewCIWaiting) {
+			recorded, err := recordCIReviewDelay(ctx, h.DB, pr)
+			if recorded {
+				obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
+			}
+			return err
+		}
+		if unavailable {
 			return nil
 		}
 		return err
@@ -160,14 +180,20 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2)`, issueID, note).Scan(&sent); err != nil || sent {
 			return err
 		}
-		task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, pgtype.UUID{})
+		task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{})
+		if err != nil {
+			return err
+		}
+		recorded, err := recordCIReviewDelay(ctx, tx, pr)
 		if err != nil {
 			return err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
-		obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
+		if recorded {
+			obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
+		}
 		h.TaskService.PublishCommittedIssueHandoff(ctx, task)
 		return nil
 	}
@@ -178,9 +204,9 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 	}
 	var task db.AgentTaskQueue
 	if trigger.AssigneeType == "squad" {
-		task, err = tasks.EnqueueTaskForWorkflowSquadLeader(ctx, updated, trigger.AgentID, updated.AssigneeID, ciReviewHandoffNote, pgtype.UUID{})
+		task, err = tasks.EnqueueTaskForWorkflowSquadLeader(ctx, updated, trigger.AgentID, updated.AssigneeID, ciReviewHandoffNote, service.RunActor{})
 	} else {
-		task, err = tasks.EnqueueTaskForWorkflowHandoff(ctx, updated, ciReviewHandoffNote, pgtype.UUID{})
+		task, err = tasks.EnqueueTaskForWorkflowHandoff(ctx, updated, ciReviewHandoffNote, service.RunActor{})
 	}
 	if err != nil {
 		return err
@@ -189,7 +215,7 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 		return err
 	}
 
-	resp := issueToResponse(updated, h.getIssuePrefix(ctx, issue.WorkspaceID))
+	resp := h.issueWithDeadline(ctx, updated, h.getIssuePrefix(ctx, issue.WorkspaceID))
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	h.publish(protocol.EventIssueUpdated, uuidToString(issue.WorkspaceID), "system", "", map[string]any{
 		"issue": resp, "status_changed": true, "prev_status": issue.Status, "source": "ci_review_handoff",
@@ -199,6 +225,14 @@ func (h *Handler) handoffGreenPR(ctx context.Context, issueID, prID pgtype.UUID,
 	})
 	h.TaskService.PublishCommittedIssueHandoff(ctx, task)
 	return nil
+}
+
+// Share a receipt across snapshot callbacks and the timeout handoff, including across replicas.
+func recordCIReviewDelay(ctx context.Context, conn dbExecutor, pr db.GithubPullRequest) (bool, error) {
+	tag, err := conn.Exec(ctx, `INSERT INTO pr_ci_review_delay (pull_request_id, head_sha)
+		SELECT id, $2 FROM github_pull_request WHERE id = $1 FOR KEY SHARE
+		ON CONFLICT (pull_request_id, head_sha) DO NOTHING`, pr.ID, pr.HeadSha)
+	return tag.RowsAffected() == 1, err
 }
 
 // Check receipts and idle state before GitHub reads and repeat under the issue lock.
@@ -274,7 +308,12 @@ func (h *Handler) livePRAllowsCIReview(ctx context.Context, pr db.GithubPullRequ
 		}) {
 		return false, nil
 	}
-	if !ready {
+	// A repository without required checks can have an empty snapshot
+	// while CI is still starting. Automatic handoff needs a CI result.
+	hasCI := slices.ContainsFunc(live.Contexts, func(check ghsnapshot.CheckContext) bool {
+		return isReviewInput(check.Name)
+	})
+	if !ready || !hasCI {
 		if live.Mergeable != "UNKNOWN" {
 			return false, errReviewCIWaiting
 		}

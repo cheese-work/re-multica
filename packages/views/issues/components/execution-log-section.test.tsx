@@ -2,7 +2,12 @@
 
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentTask } from "@multica/core/types";
+import type { AgentRuntime, AgentTask } from "@multica/core/types";
+import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
+import { runtimeKeys } from "@multica/core/runtimes/queries";
+import { AgentClaimWarning, MachineClaimWarnings } from "../../runtimes/components/claim-warnings";
+import { claimWorkload } from "../../runtimes/components/claim-status";
+import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockState = vi.hoisted(() => ({
@@ -44,10 +49,14 @@ import {
 import type { TaskUsage } from "@multica/core/types";
 import { act, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
+import { workspaceKeys } from "@multica/core/workspace/queries";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import { ApiClient, setApiInstance } from "@multica/core/api";
+import { useModalStore } from "@multica/core/modals";
+import { signInForTest } from "../../test/session";
 
 function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
   return {
@@ -71,6 +80,7 @@ function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
+  signInForTest({ userId: "user-1" });
   useExecutionLogStore.setState({ includeSubIssues: false });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-06-08T08:05:04Z"));
@@ -86,8 +96,6 @@ describe("subtree execution log", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(issueKeys.tasks("issue-1"), own);
     queryClient.setQueryData(issueKeys.subtreeTasks("issue-1"), subtree);
-    queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], own);
-    queryClient.setQueryData([...issueKeys.subtreeTasks("issue-1"), "history"], subtree);
     return renderWithI18n(
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" identifier="MUL-1" hasChildren />
@@ -169,8 +177,6 @@ describe("subtree execution log", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(issueKeys.tasks("issue-1"), [own]);
     queryClient.setQueryData(issueKeys.subtreeTasks("issue-1"), [own, child]);
-    queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], [own]);
-    queryClient.setQueryData([...issueKeys.subtreeTasks("issue-1"), "history"], [own, child]);
     const section = (hasChildren: boolean) => (
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" hasChildren={hasChildren} />
@@ -244,7 +250,7 @@ describe("subtree execution log", () => {
     const toggle = within(dialog).getByRole("checkbox", { name: "Include sub-issues" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
-    expect(list).toHaveBeenCalledWith("issue-1", true);
+    expect(list).toHaveBeenCalledWith("issue-1", true, { view: "timeline" });
     expect(within(dialog).getByRole("status", { name: "Loading runs..." })).toBeInTheDocument();
     expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
     await act(async () => { rejectRequest(new Error("unavailable")); });
@@ -341,6 +347,97 @@ describe("subtree execution log", () => {
 });
 
 describe("ActiveTaskRow", () => {
+  const legacyRuntime: AgentRuntime = {
+    id: "runtime-1", workspace_id: "workspace-1", name: "Example machine",
+    daemon_id: "sample-daemon", runtime_mode: "local", provider: "test", launch_header: "", status: "online",
+    metadata: { host_id: "shared-host" }, device_info: "", owner_id: "user-1", visibility: "private", shared_with: [],
+    last_seen_at: null, created_at: "", updated_at: "",
+  };
+  const oldDaemonWait = {
+    machine: "Example machine", version: "0.17.4", reason: "old_daemon" as const,
+    waiting: 2, last_claim: "2026-06-08T07:30:00Z",
+  };
+
+  it("shows the same old-daemon facts on the agent, run and machine", () => {
+    const task = makeTask({ status: "queued", started_at: null });
+    const runtime = { ...legacyRuntime, machine_queue_wait: oldDaemonWait };
+    const qc = new QueryClient();
+    qc.setQueryData(runtimeKeys.list(""), [runtime]);
+    qc.setQueryData(agentTaskSnapshotOptions("").queryKey, [task]);
+    const [machine] = buildRuntimeMachines([runtime], { now: Date.now() });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <AgentClaimWarning agentId={task.agent_id} runtimes={[runtime]} />
+        <ActiveTaskRow task={task} issueId="issue-1" />
+        <MachineClaimWarnings machine={machine!} workload={claimWorkload([task])} />
+      </QueryClientProvider>,
+    );
+    const explanations = screen.getAllByText(/Daemon 0\.17\.4 is too old to report why/);
+    expect(explanations).toHaveLength(3);
+    expect(new Set(explanations.map((item) => item.textContent)).size).toBe(1);
+    expect(explanations[0]).toHaveTextContent(/Example machine.*Cause unknown.*Last run taken.*2 queued.*Update it/);
+    expect(screen.queryByText(/capacity is available|low disk/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { label: "All slots busy", runtime: { daemon_slots: { max: 1, active: 1, claim_pause_reported: true } } },
+    { label: "Provider quota hold", runtime: { metadata: { host_id: "shared-host", provider_hold_since: "2026-06-08T08:00:00Z" } } },
+    { label: "Paused by an operator", runtime: { paused_at: "2026-06-08T08:00:00Z" } },
+    { label: "Offline", runtime: { status: "offline" as const } },
+    { label: "Agent busy", runtime: { machine_queue_wait: { ...oldDaemonWait, reason: "agent_busy" as const } } },
+  ])("keeps $label visible on the agent, run and shared machine", ({ label, runtime: overrides }) => {
+    const task = makeTask({ status: "queued", started_at: null });
+    const runtime: AgentRuntime = { ...legacyRuntime, machine_queue_wait: oldDaemonWait, ...overrides };
+    const sibling = { ...legacyRuntime, id: "runtime-2", daemon_id: "sample-daemon-2",
+      daemon_slots: { max: 1, active: 0, claim_pause_reported: true } };
+    const runtimes = [runtime, sibling];
+    const [machine] = buildRuntimeMachines(runtimes, { now: Date.now(), groupByHost: true });
+    expect(machine?.runtimes).toHaveLength(2);
+    const qc = new QueryClient();
+    qc.setQueryData(runtimeKeys.list(""), runtimes);
+    qc.setQueryData(agentTaskSnapshotOptions("").queryKey, [task]);
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <AgentClaimWarning agentId={task.agent_id} runtimes={runtimes} />
+        <ActiveTaskRow task={task} issueId="issue-1" />
+        <MachineClaimWarnings machine={machine!} workload={claimWorkload([task])} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getAllByText(new RegExp(label))).toHaveLength(3);
+    expect(screen.queryByText(/Cause unknown/)).not.toBeInTheDocument();
+  });
+
+  it("refreshes runtime facts for a run queued after the runtime list was cached", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const wsId = "workspace-1";
+    const runtimes = [legacyRuntime];
+    const queued = makeTask({ status: "queued", started_at: null });
+    const taskKey = agentTaskSnapshotOptions(wsId).queryKey;
+    const api = new ApiClient("https://api.example.test");
+    setApiInstance(api);
+    const list = vi.spyOn(api, "listRuntimes").mockResolvedValue([{ ...legacyRuntime, machine_queue_wait: oldDaemonWait }]);
+    qc.setQueryData(workspaceKeys.list(), [{ id: wsId, slug: "acme" }]);
+    qc.setQueryData(runtimeKeys.list(wsId), runtimes);
+    qc.setQueryData(taskKey, []);
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkspaceSlugProvider slug="acme">
+          <AgentClaimWarning agentId={queued.agent_id} runtimes={runtimes} />
+        </WorkspaceSlugProvider>
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      qc.setQueryData(taskKey, [queued]);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.queryByText(/No previous claim recorded/)).not.toBeInTheDocument();
+    expect(list).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_001); });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Last run taken/)).toBeInTheDocument();
+    qc.clear();
+  });
+
   it("renders running status as elapsed time only", () => {
     renderWithI18n(
       <ActiveTaskRow
@@ -358,6 +455,20 @@ describe("ActiveTaskRow", () => {
     expect(screen.getByText("Includes 3 comments")).toBeInTheDocument();
     expect(screen.getByText("View transcript")).toBeInTheDocument();
     expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
+  });
+
+  it("offers to verify a held run only to the person it waits for", () => {
+    const held = { status: "deferred", started_at: null } as const;
+    const { rerender } = renderWithI18n(
+      <ActiveTaskRow task={makeTask({ ...held, needs_verification_from: "user-1" })} issueId="issue-1" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: { taskIds: ["task-1"] } });
+    expect(screen.queryByText("View transcript")).not.toBeInTheDocument();
+
+    rerender(<ActiveTaskRow task={makeTask({ ...held, needs_verification_from: "user-2" })} issueId="issue-1" />);
+    expect(screen.queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+    expect(screen.getByText("Waiting for Lambda to verify")).toBeInTheDocument();
   });
 
   it("makes the trigger a jump button only when given a jump handler", () => {
@@ -592,15 +703,14 @@ describe("per-run token usage", () => {
 
 // Header figures stay readable at every supported sidebar width.
 describe("execution log header geometry", () => {
-  function renderSection(tasks: AgentTask[], seedHistory = true) {
+  function renderSection(tasks: AgentTask[], seedCache = true) {
     // Seed the cache instead of mocking the API: the query is fresh for 30s,
     // so `listTasksByIssue` is never reached and the section renders its real
     // header markup.
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
-    if (seedHistory) queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], tasks);
+    if (seedCache) queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
     return renderWithI18n(
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
@@ -608,15 +718,16 @@ describe("execution log header geometry", () => {
     );
   }
 
-  it("requests complete run history only when its dialog opens", async () => {
+  it("shares the sidebar's cached run query when its dialog opens", async () => {
     const client = new ApiClient("http://localhost");
     setApiInstance(client);
     const request = vi.spyOn(client, "listTasksByIssue").mockResolvedValue([]);
     try {
-      renderSection([makeTask({ status: "completed", completed_at: "2026-06-08T08:01:00Z" })], false);
+      renderSection([makeTask({ status: "completed", completed_at: "2026-06-08T08:01:00Z", trigger_summary: "Shared run" })]);
       expect(request).not.toHaveBeenCalled();
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open timeline" })));
-      expect(request).toHaveBeenCalledWith("issue-1", false);
+      expect(request).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("dialog")).getByText("Shared run")).toBeInTheDocument();
     } finally { request.mockRestore(); }
   });
 

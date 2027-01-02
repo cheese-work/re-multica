@@ -2228,13 +2228,7 @@ func TestCoAuthoredByHookIdempotent(t *testing.T) {
 	}
 }
 
-// TestCreateWorktreeRemovesCoAuthoredByHookWhenDisabled verifies the toggle-off
-// path: a bare cache that already carries the Multica prepare-commit-msg hook
-// (e.g. from a prior worktree created with the setting on) must drop the hook
-// when the next CreateWorktree call passes CoAuthoredByEnabled=false.
-// Otherwise commits keep getting the trailer even after the user disables the
-// workspace setting.
-func TestCreateWorktreeRemovesCoAuthoredByHookWhenDisabled(t *testing.T) {
+func TestCreateWorktreeKeepsCommitHookWhenCoAuthorDisabled(t *testing.T) {
 	t.Parallel()
 	sourceRepo := createTestRepo(t)
 	cacheRoot := t.TempDir()
@@ -2264,9 +2258,7 @@ func TestCreateWorktreeRemovesCoAuthoredByHookWhenDisabled(t *testing.T) {
 		t.Fatalf("precondition: expected hook to be installed at %s: %v", hookPath, err)
 	}
 
-	// Second worktree on the same bare cache: setting disabled → hook must
-	// be removed and a commit in the new worktree must NOT carry the
-	// trailer.
+	// The second worktree disables co-author credits while keeping the hook.
 	workDir2 := t.TempDir()
 	result, err := cache.CreateWorktree(WorktreeParams{
 		WorkspaceID:         "ws-1",
@@ -2280,8 +2272,8 @@ func TestCreateWorktreeRemovesCoAuthoredByHookWhenDisabled(t *testing.T) {
 		t.Fatalf("CreateWorktree (disabled) failed: %v", err)
 	}
 
-	if _, err := os.Stat(hookPath); !os.IsNotExist(err) {
-		t.Errorf("expected hook to be removed at %s, stat err=%v", hookPath, err)
+	if _, err := os.Stat(hookPath); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := os.WriteFile(filepath.Join(result.Path, "test.txt"), []byte("hello\n"), 0o644); err != nil {
@@ -2300,14 +2292,7 @@ func TestCreateWorktreeRemovesCoAuthoredByHookWhenDisabled(t *testing.T) {
 	}
 }
 
-// TestCreateWorktreeRemovesLegacyCoAuthoredByHook verifies the migration
-// path: bare clones already on disk from previous daemon versions carry a
-// prepare-commit-msg hook that does NOT include the multicaHookMarker
-// sentinel — only the older `# Installed by the Multica daemon.` comment.
-// Toggling the workspace setting off must still remove those legacy hooks,
-// otherwise users who flip the toggle in production keep seeing the trailer
-// indefinitely (the exact bug reported in MUL-1704).
-func TestCreateWorktreeRemovesLegacyCoAuthoredByHook(t *testing.T) {
+func TestCreateWorktreeUpgradesLegacyHookWhenCoAuthorDisabled(t *testing.T) {
 	t.Parallel()
 	sourceRepo := createTestRepo(t)
 	cacheRoot := t.TempDir()
@@ -2367,8 +2352,8 @@ git interpret-trailers --in-place --trailer "$TRAILER" "$COMMIT_MSG_FILE"
 		t.Fatalf("CreateWorktree (disabled) failed: %v", err)
 	}
 
-	if _, err := os.Stat(hookPath); !os.IsNotExist(err) {
-		t.Errorf("expected legacy hook to be removed at %s, stat err=%v", hookPath, err)
+	if contents, err := os.ReadFile(hookPath); err != nil || !strings.Contains(string(contents), "Multica-Run:") {
+		t.Fatalf("expected an upgraded hook at %s: %v", hookPath, err)
 	}
 
 	if err := os.WriteFile(filepath.Join(result.Path, "test.txt"), []byte("hello\n"), 0o644); err != nil {
@@ -2382,15 +2367,11 @@ git interpret-trailers --in-place --trailer "$TRAILER" "$COMMIT_MSG_FILE"
 		t.Fatalf("git log failed: %v", err)
 	}
 	if commitMsg := string(out); strings.Contains(commitMsg, "Co-authored-by: multica-agent") {
-		t.Errorf("commit unexpectedly carries the Co-authored-by trailer after legacy hook removal.\ngot:\n%s", commitMsg)
+		t.Errorf("commit unexpectedly carries the Co-authored-by trailer after legacy hook upgrade.\ngot:\n%s", commitMsg)
 	}
 }
 
-// TestRemoveCoAuthoredByHookPreservesUserHook verifies that the disable path
-// only deletes hooks installed by the daemon. A prepare-commit-msg hook
-// without the Multica marker (e.g. one a user added manually) must be left
-// untouched even when CoAuthoredByEnabled=false.
-func TestRemoveCoAuthoredByHookPreservesUserHook(t *testing.T) {
+func TestCheckoutPreservesUserCommitHookWhenCoAuthorDisabled(t *testing.T) {
 	t.Parallel()
 	sourceRepo := createTestRepo(t)
 	cacheRoot := t.TempDir()
@@ -2845,8 +2826,8 @@ func TestReconcileCoAuthoredByHooksMigratesReleasedHook(t *testing.T) {
 		t.Fatalf("ReconcileCoAuthoredByHooks failed: %v", err)
 	}
 
-	if _, err := os.Stat(hookPath); !os.IsNotExist(err) {
-		t.Errorf("expected the previous release's hook to be removed at %s, stat err=%v", hookPath, err)
+	if contents, err := os.ReadFile(hookPath); err != nil || !strings.Contains(string(contents), "Multica-Run:") {
+		t.Fatalf("expected an upgraded hook at %s: %v", hookPath, err)
 	}
 	if msg := commitInWorktree(t, worktreePath, "b.txt", "after the toggle"); strings.Contains(msg, "Co-authored-by: multica-agent") {
 		t.Errorf("upgraded host still adds the trailer after the toggle was turned off.\ngot:\n%s", msg)
@@ -3009,8 +2990,8 @@ func TestReconcileCoAuthoredByHookInCheckoutMigratesReleasedHook(t *testing.T) {
 		t.Fatalf("ReconcileCoAuthoredByHookInCheckout failed: %v", err)
 	}
 
-	if _, err := os.Stat(hookPath); !os.IsNotExist(err) {
-		t.Errorf("expected the hook to be removed at %s, stat err=%v", hookPath, err)
+	if contents, err := os.ReadFile(hookPath); err != nil || !strings.Contains(string(contents), "Multica-Run:") {
+		t.Fatalf("expected an upgraded hook at %s: %v", hookPath, err)
 	}
 	if msg := commitInWorktree(t, result.Path, "b.txt", "after the toggle"); strings.Contains(msg, "Co-authored-by: multica-agent") {
 		t.Errorf("isolated checkout still adds the trailer after the toggle was turned off.\ngot:\n%s", msg)
@@ -3223,6 +3204,118 @@ func TestGitEnvForcesCMessagesOnly(t *testing.T) {
 			}
 			if got := env["LC_TERMINAL"]; got != "keep" {
 				t.Errorf("LC_TERMINAL = %q, want it unchanged", got)
+			}
+		})
+	}
+}
+
+func TestCheckoutRunTrailer(t *testing.T) {
+	for _, isolated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("isolated=%t", isolated), func(t *testing.T) {
+			const first = "11111111-0000-0000-0000-000000000000"
+			const second = "22222222-0000-0000-0000-000000000000"
+			identityTestEnvironment(t)
+			source := createTestRepo(t)
+			cache := New(t.TempDir(), testLogger())
+			if err := cache.Sync("ws-1", []RepoInfo{{URL: source}}); err != nil {
+				t.Fatal(err)
+			}
+			checkout, err := cache.CreateWorktree(WorktreeParams{
+				WorkspaceID: "ws-1", RepoURL: source, WorkDir: t.TempDir(),
+				AgentName: "Test Agent", TaskID: first, IsolatedGitMetadata: isolated,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			git := func(t *testing.T, args ...string) string {
+				t.Helper()
+				return gitIdentityCommand(t, append([]string{"-C", checkout.Path}, args...)...)
+			}
+			assertRun := func(t *testing.T, ref, run string) {
+				t.Helper()
+				want := ""
+				if run != "" {
+					want = "Multica-Run: " + run
+				}
+				if got := git(t, "show", "-s", "--format=%(trailers:only)", ref); got != want {
+					t.Errorf("%s trailers = %q, want %q", ref, got, want)
+				}
+			}
+			t.Setenv("MULTICA_TASK_ID", first)
+			git(t, "branch", "side")
+			git(t, "commit", "--allow-empty", "-m", "normal commit", "--date=2002-01-01T00:00:00Z")
+			assertRun(t, "HEAD", first)
+			git(t, "switch", "side")
+			git(t, "commit", "--allow-empty", "-m", "side commit", "--date=2002-01-02T00:00:00Z")
+			git(t, "switch", "-")
+			git(t, "merge", "--no-ff", "--no-edit", "side")
+			assertRun(t, "HEAD", first)
+			base := git(t, "rev-parse", "HEAD")
+			if err := cache.WriteGitHubEnabledState("ws-1", false); err != nil {
+				t.Fatal(err)
+			}
+			git(t, "switch", "-c", "originals")
+			for _, fixture := range []struct {
+				file string
+				args []string
+			}{
+				{"agent.txt", []string{"--date=2002-01-03T00:00:00Z"}},
+				{"person.txt", []string{"--date=2002-01-04T00:00:00Z", "--author=Person <person@example.com>"}},
+			} {
+				if fixture.file == "person.txt" {
+					t.Setenv("MULTICA_TASK_ID", "")
+				}
+				if err := os.WriteFile(filepath.Join(checkout.Path, fixture.file), []byte(fixture.file+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				git(t, "add", fixture.file)
+				git(t, append([]string{"commit", "-m", fixture.file}, fixture.args...)...)
+			}
+			assertRun(t, "originals^", first)
+			assertRun(t, "originals", "")
+
+			t.Setenv("MULTICA_TASK_ID", second)
+			git(t, "switch", "-c", "destination", base)
+			for _, message := range []string{"new commit in second run", "another commit in the same second"} {
+				git(t, "commit", "--allow-empty", "-m", message, "--date=2002-01-05T00:00:00Z")
+				assertRun(t, "destination", second)
+			}
+			t.Run("cherry-pick", func(t *testing.T) {
+				git(t, "switch", "--detach", "destination")
+				git(t, "cherry-pick", "originals^", "originals")
+				assertRun(t, "HEAD^", first)
+				assertRun(t, "HEAD", "")
+			})
+			for _, backend := range []string{"--merge", "--apply"} {
+				t.Run("rebase"+backend, func(t *testing.T) {
+					git(t, "switch", "--detach", "originals")
+					git(t, "rebase", backend, "--onto", "destination", base)
+					assertRun(t, "HEAD^", first)
+					assertRun(t, "HEAD", "")
+				})
+			}
+			for _, original := range []struct {
+				name string
+				ref  string
+				run  string
+			}{
+				{name: "stamped", ref: "originals^", run: first},
+				{name: "person", ref: "originals"},
+			} {
+				t.Run("amend/"+original.name, func(t *testing.T) {
+					git(t, "switch", "--detach", original.ref)
+					git(t, "commit", "--amend", "--no-edit")
+					assertRun(t, "HEAD", original.run)
+				})
+				t.Run("amend-with-message/"+original.name, func(t *testing.T) {
+					git(t, "switch", "--detach", original.ref)
+					message := "reworded commit"
+					if original.run != "" {
+						message += "\n\nMultica-Run: " + original.run
+					}
+					git(t, "commit", "--amend", "-m", message)
+					assertRun(t, "HEAD", original.run)
+				})
 			}
 		})
 	}

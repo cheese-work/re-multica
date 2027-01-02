@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/agentsecret"
@@ -12,7 +15,8 @@ import (
 
 // This file is the only place in the handler package that reads or writes the
 // raw secret-bearing columns: agent.custom_env / custom_args / mcp_config and
-// workspace_mcp_server.config, plus their *_sealed siblings. Everything else
+// workspace_mcp_server.config, plus their *_sealed siblings, and the invite code
+// of a share link (workspace_share_link.code / code_sealed). Everything else
 // goes through these helpers so a sealed value is never mistaken for the
 // plaintext one (TestAgentSecretColumnsOnlyAccessedThroughCodec enforces it).
 
@@ -47,6 +51,27 @@ func (h *Handler) agentCustomEnv(a db.Agent) (map[string]string, error) {
 		return map[string]string{}, nil
 	}
 	return out, nil
+}
+
+// The agent owns the current runtime's arguments. Both ordered and unlisted
+// runtimes use the same saved pair when inactive.
+func (h *Handler) runtimeArgs(ctx context.Context, q *db.Queries, a db.Agent, target pgtype.UUID) ([]string, error) {
+	if a.RuntimeID != target {
+		row, err := q.GetRuntimeArguments(ctx, db.GetRuntimeArgumentsParams{AgentID: a.ID, WorkspaceID: a.WorkspaceID, RuntimeID: target})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Legacy unbound agents have no recorded runtime. Preserve their
+			// configuration on the first bind, as before per-runtime storage.
+			if !a.RuntimeID.Valid {
+				return h.agentCustomArgs(a)
+			}
+			return []string{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.CustomArgs, a.CustomArgsSealed = row.CustomArgs, row.CustomArgsSealed
+	}
+	return h.agentCustomArgs(a)
 }
 
 // agentCustomArgs returns the agent's custom_args list, never nil.
@@ -162,4 +187,20 @@ func (h *Handler) taskRuntimeMcpOverlay(task db.AgentTaskQueue, workspaceID pgty
 		return nil, err
 	}
 	return json.RawMessage(raw), nil
+}
+
+// sealShareLinkCode returns the (code, code_sealed) pair to store.
+func (h *Handler) sealShareLinkCode(workspaceID pgtype.UUID, code string) (pgtype.Text, []byte, error) {
+	plain, sealed, err := h.AgentSecrets.Write(agentsecret.FieldShareLinkCode, workspaceID, []byte(code), nil)
+	return pgtype.Text{String: string(plain), Valid: plain != nil}, sealed, err
+}
+
+// shareLinkCode returns the invite code of a listed share link.
+func (h *Handler) shareLinkCode(link db.ListShareLinksByWorkspaceRow) (string, error) {
+	raw, err := h.AgentSecrets.Read(agentsecret.FieldShareLinkCode, link.WorkspaceID, []byte(link.Code.String), link.CodeSealed)
+	if err != nil {
+		logAgentSecretReadFailure(agentsecret.FieldShareLinkCode, link.ID, err)
+		return "", err
+	}
+	return string(raw), nil
 }

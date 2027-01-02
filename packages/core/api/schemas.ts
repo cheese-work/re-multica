@@ -83,6 +83,8 @@ import type {
   DiscordInstallation,
   ListDiscordInstallationsResponse,
   RedeemDiscordBindingTokenResponse,
+  ChannelBindingPreview,
+  ListMyChannelBindingsResponse,
   GitHubConnectResponse,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
@@ -108,6 +110,8 @@ import type {
   ListIssuesResponse,
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
+  ListVCSConnectionsResponse,
+  ListVCSRepositoriesResponse,
   ListLabelsResponse,
   ListWebhookDeliveriesResponse,
   IssueStatusEntry,
@@ -138,6 +142,8 @@ import type {
   AccountDeletionBlocker,
   AccountDeletionPreflight,
   TwoFactorChallenge,
+  InstructionChange,
+  RunVerification,
   TwoFactorStatus,
 } from "../types";
 import type { CreateFeedbackResponse } from "../feedback/types";
@@ -388,6 +394,7 @@ export const GitHubInstallationSchema = z.object({
   connected_by: z.string().optional(),
   missing_permissions: z.array(z.string()).optional().catch(undefined),
   permissions_url: z.string().optional().catch(undefined),
+  main_ci_repair_blocker: z.enum(["repair_project_missing", "connected_user_ineligible"]).optional().catch(undefined),
 }).loose();
 
 export const ListGitHubInstallationsResponseSchema = z.object({
@@ -437,6 +444,44 @@ export const EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE: ListGitHubRepositoriesResp
   repositories: [],
   total_count: 0,
   next_page: null,
+};
+
+export const ListVCSConnectionsResponseSchema = z.object({
+  connections: lenientArray(z.object({
+    id: z.string(),
+    workspace_id: z.string(),
+    provider: z.enum(["forgejo", "gitea", "gitlab"]),
+    instance_url: z.string(),
+    account_login: z.string(),
+    webhook_url: z.string().default(""),
+    webhook_path: z.string().default(""),
+    created_at: z.string(),
+    repository_browse_configured: z.boolean().catch(false),
+  }).loose()),
+  available: z.boolean().optional(),
+  configured: z.boolean().catch(false),
+  can_manage: z.boolean().catch(false),
+}).loose();
+
+export const EMPTY_LIST_VCS_CONNECTIONS_RESPONSE: ListVCSConnectionsResponse = {
+  connections: [], configured: false, can_manage: false,
+};
+
+export const ListVCSRepositoriesResponseSchema = z.object({
+  repositories: lenientArray(z.object({
+    id: z.number().int().positive(),
+    full_name: z.string(),
+    clone_url: z.string(),
+    description: z.string().nullable().default(null),
+    private: z.boolean(),
+    archived: z.boolean(),
+  }).loose()),
+  next_page: z.number().int().positive().nullable().catch(null),
+  url_mismatch_count: z.number().int().nonnegative().catch(0),
+}).loose();
+
+export const EMPTY_LIST_VCS_REPOSITORIES_RESPONSE: ListVCSRepositoriesResponse = {
+  repositories: [], next_page: null, url_mismatch_count: 0,
 };
 
 export const GitHubPullRequestSchema = z.object({
@@ -543,7 +588,7 @@ export const IssueEnvironmentSchema = z.object({
   agent_id: z.string().nullable().optional().default(null),
   local_key: z.string().catch(""),
   source: z.enum(["config", "detected"]).catch("detected"),
-  kind: z.enum(["server", "app"]).catch("server"),
+  kind: z.enum(["server", "app", "android_screen", "android_atd"]).catch("server"),
   repo: z.string().optional().default(""),
   name: z.string(),
   label: z.string().optional().default(""),
@@ -1279,6 +1324,15 @@ const ChatQuotedMessageSchema = z.object({
   unavailable: z.boolean().optional().catch(undefined),
 }).loose().optional().catch(undefined);
 
+export const TaskCancellationActorSchema = z.object({
+  type: z.string().default(""),
+  id: z.string().optional(),
+  name: z.string().optional(),
+  credential_type: z.string().optional().catch(undefined),
+  client_platform: z.string().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
+}).loose();
+
 export const ChatMessageSchema = z.object({
   id: z.string(),
   chat_session_id: z.string(),
@@ -1286,6 +1340,7 @@ export const ChatMessageSchema = z.object({
   content: z.string().default(""),
   task_id: z.string().nullable().default(null),
   input_task_id: z.string().nullish().catch(undefined),
+  cancelled_by: TaskCancellationActorSchema.optional().catch(undefined),
   created_at: z.string().default(""),
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
@@ -1328,6 +1383,7 @@ export const ChatMessagesPageSchema = z.object({
 // empty-string default does not silently break any persistence path.
 export const AttachmentResponseSchema = z.object({
   id: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
   url: z.string(),
   download_url: z.string(),
   // Forced-attachment ("download button") URL — credential-free and, unlike
@@ -1424,6 +1480,7 @@ const AgentQuestionItemSchema = z.object({
 });
 
 const AgentQuestionSchema = z.object({
+  concept_decision_url: z.string().regex(/^https?:\/\/[^\s<>]+$/).optional().catch(undefined),
   details: z.record(z.string(), z.string()).optional().catch(undefined),
   holds_step: z.string().optional().catch(undefined),
   text: z.string().optional().catch(undefined),
@@ -1431,6 +1488,7 @@ const AgentQuestionSchema = z.object({
 }).nullable().optional().catch(undefined);
 
 const AgentQuestionAnswerSchema = z.object({
+  decision_scope: z.literal("appearance").optional().catch(undefined),
   question_comment_id: z.string(),
   answers: z.array(z.object({
     question_id: z.string(),
@@ -1485,6 +1543,31 @@ const agentQuestionFields = {
   reply_actions_text: z.string().nullable().optional().catch(undefined),
 };
 
+const CodeBlockVerificationSchema = z.object({
+  block_index: z.number().int().nonnegative(),
+  block_offset: z.number().int().nonnegative().optional().catch(undefined),
+  source: z.string().min(1),
+  code: z.string(),
+  state: z.enum(["unchecked", "checking", "read_only", "writes", "unsafe"]),
+  host: z.string(),
+  user: z.string(),
+  reviewer_agent_id: z.string().uuid().optional().catch(undefined),
+  reviewer_lab: z.string().min(1).optional().catch(undefined),
+  reviewer_name: z.string().min(1).optional().catch(undefined),
+  reads: z.string().optional().catch(undefined),
+  writes: z.string().optional().catch(undefined),
+  network: z.string().optional().catch(undefined),
+  note: z.string().optional().catch(undefined),
+});
+
+export type CodeBlockVerification = z.infer<typeof CodeBlockVerificationSchema>;
+
+const codeBlockVerifications = z.array(z.unknown()).optional().catch([])
+  .transform((records) => records?.flatMap((record) => {
+    const parsed = CodeBlockVerificationSchema.safeParse(record);
+    return parsed.success ? [parsed.data] : [];
+  }));
+
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1500,6 +1583,7 @@ const TimelineEntrySchema = z.object({
   updated_at: z.string().optional(),
   revision: z.number().int().positive().optional(),
   comment_type: z.string().optional(),
+  code_block_verifications: codeBlockVerifications,
   reactions: z.array(ReactionSchema).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   source_task_id: z.string().nullable().optional(),
@@ -1746,6 +1830,7 @@ export const EMPTY_CREATE_FEEDBACK_RESPONSE: CreateFeedbackResponse = {
 };
 
 export const CommentSchema = z.object({
+  code_block_verifications: codeBlockVerifications,
   id: z.string(),
   issue_id: z.string(),
   author_type: z.string(),
@@ -1828,6 +1913,7 @@ export const CommentTriggerOutcomeSchema = z.object({
   target_id: z.string(),
   status: z.string().default(""),
   reason_code: z.string().default(""),
+  source: z.string().optional().catch(undefined),
 }).loose();
 
 export const CommentTriggerPreviewSchema = z.object({
@@ -2876,12 +2962,6 @@ const TaskAttributionSchema = z.object({
   requested_at: z.string().optional().catch(undefined),
 }).loose();
 
-const TaskCancellationActorSchema = z.object({
-  type: z.string().default(""),
-  id: z.string().optional(),
-  name: z.string().optional(),
-}).loose();
-
 const OptionalStringArraySchema = z.preprocess(
   (value) =>
     Array.isArray(value) && value.every((item) => typeof item === "string")
@@ -2912,6 +2992,12 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  queue_wait: z.object({
+    reason: z.string(),
+    attempts: z.number().int().positive().optional().catch(undefined),
+    next_try_at: z.string().optional().catch(undefined),
+  }).optional().catch(undefined),
+  provider_wait_reason: z.string().optional().catch(undefined),
   capacity_spill_from_runtime_id: z.string().optional(),
   capacity_spill_reason: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
@@ -2926,6 +3012,7 @@ export const AgentTaskSchema = z.object({
   issue_identifier: z.string().optional().catch(undefined),
   issue_title: z.string().optional().catch(undefined),
   status: z.string().default("cancelled"),
+  needs_verification_from: z.string().optional().catch(undefined),
   priority: z.number().default(0),
   dispatched_at: z.string().nullable().default(null),
   started_at: z.string().nullable().default(null),
@@ -3004,6 +3091,16 @@ export const WorkspaceWorkingAgentSchema = z.object({
 
 export const WorkspaceWorkingAgentListSchema = z.array(WorkspaceWorkingAgentSchema);
 
+// Agents the caller meets in content but cannot list (`/api/agent-names` GET).
+// Also parsed by mobile.
+export const AgentNameListSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    avatar_url: z.string().nullable().optional().transform((v) => v ?? null).catch(null),
+  }).loose(),
+);
+
 export const ReassignTaskResponseSchema = z.object({
   cancelled_task: AgentTaskSchema,
   task: AgentTaskSchema,
@@ -3031,7 +3128,7 @@ export const TaskMessagePayloadSchema = z.object({
   issue_id: z.string().default(""),
   chat_session_id: z.string().optional(),
   seq: z.number().default(0),
-  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error"]).catch("text"),
+  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"]).catch("text"),
   tool: z.string().optional(),
   content: z.string().optional(),
   input: z.record(z.string(), z.unknown()).optional(),
@@ -3238,6 +3335,7 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   task_id: z.string().optional(),
   status: z.string().optional(),
   created_at: z.string().optional(),
+  needs_verification_from: z.string().optional().catch(undefined),
   supports_queue: z.boolean().optional(),
   can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
@@ -4095,6 +4193,68 @@ export const TwoFactorLoginResponseSchema = z
   })
   .loose();
 
+// Two-step verification for runs on a machine (MUL-12583).
+
+export const RUN_VERIFICATION_UNAVAILABLE: RunVerification = {
+  available: false,
+  machines: [],
+  held_runs: [],
+};
+
+export const RunVerificationSchema = z
+  .object({
+    available: z.boolean().catch(false),
+    machines: lenientArray(
+      z
+        .object({
+          runtime_id: z.string().min(1),
+          window_seconds: z.number().positive(),
+          verified_until: z.string().nullable().catch(null),
+        })
+        .loose(),
+    ),
+    held_runs: lenientArray(
+      z
+        .object({
+          task_id: z.string().min(1),
+          agent_id: z.string().catch(""),
+          runtime_id: z.string().catch(""),
+          issue_id: z.string().nullable().catch(null),
+          issue_identifier: z.string().catch(""),
+          issue_title: z.string().catch(""),
+          chat_session_id: z.string().nullable().catch(null),
+          doc_id: z.string().nullable().catch(null),
+          autopilot: z.boolean().catch(false),
+          summary: z.string().catch(""),
+          created_at: z.string().catch(""),
+          expires_at: z.string().catch(""),
+        })
+        .loose(),
+    ),
+  })
+  .loose();
+
+// Both texts are required: what is on screen has to be what a confirmation
+// puts into effect, so a change without them is never shown.
+export const InstructionChangeSchema: z.ZodType<InstructionChange> = z
+  .object({
+    id: z.string().min(1),
+    agent_id: z.string().min(1),
+    agent_name: z.string().catch(""),
+    submitted_by_agent_id: z.string().catch(""),
+    before: z.string(),
+    after: z.string(),
+    outdated: z.boolean().catch(false),
+  })
+  .loose();
+
+const SecondFactorRequiredBodySchema = z.object({ code: z.literal("second_factor_required") }).loose();
+
+/** Whether a refusal says the same request goes through with a second step. */
+export function isSecondFactorRequiredBody(body: unknown): boolean {
+  return SecondFactorRequiredBodySchema.safeParse(body).success;
+}
+
 const TWO_FACTOR_DEFAULT_METHODS = ["totp", "recovery_code"];
 
 const TwoFactorRequiredBodySchema = z
@@ -4897,6 +5057,16 @@ const BatchAgentEnvResultSchema = z
     }),
   );
 
+export const AgentEnvAccessSchema = z.object({
+  workspace_roles: z.array(z.string()),
+  can_reveal: z.boolean(),
+  last_reveal: z.object({
+    actor_name: z.string(),
+    created_at: z.iso.datetime({ offset: true }),
+    keys: z.array(z.string()),
+  }).nullable(),
+}).optional().catch(undefined);
+
 export const BatchUpdateAgentEnvResponseSchema = z
   .object({
     dry_run: z.boolean().catch(false),
@@ -5190,6 +5360,8 @@ const StorageCleanupOptionSchema = z
     older_than_days: z.number().int().nonnegative().catch(0).default(0),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
+    // Missing from servers that clean up closed issues only.
+    unused_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
@@ -5198,6 +5370,7 @@ const StorageCleanupOptionSchema = z
       olderThanDays: value.older_than_days,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
+      unusedCount: value.unused_count,
       totalBytes: value.total_bytes,
     }),
   );
@@ -5207,12 +5380,15 @@ export const StorageCleanupPreviewSchema = z
   .object({
     preview_id: z.string().catch("").default(""),
     options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+    // Missing from servers that clean up closed issues only.
+    unused_check_failed: z.boolean().catch(false).default(false),
   })
   .loose()
   .transform(
     (value): StorageCleanupPreview => ({
       previewId: value.preview_id,
       options: value.options,
+      unusedCheckFailed: value.unused_check_failed,
     }),
   );
 
@@ -5802,6 +5978,39 @@ export const EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE: RedeemDiscordBindingTo
   discord_user_id: "",
 };
 
+export const ChannelBindingPreviewSchema = z.object({
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  workspace_name: z.string().default(""),
+  agent_name: z.string().default(""),
+}).loose();
+
+export const EMPTY_CHANNEL_BINDING_PREVIEW: ChannelBindingPreview = {
+  channel_user_id: "",
+  channel_user_name: "",
+  workspace_name: "",
+  agent_name: "",
+};
+
+const MyChannelBindingSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  workspace_name: z.string().default(""),
+  channel_type: z.string().default(""),
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  agent_name: z.string().default(""),
+  bound_at: z.string().default(""),
+}).loose();
+
+export const ListMyChannelBindingsResponseSchema = z.object({
+  bindings: z.array(MyChannelBindingSchema),
+}).loose();
+
+export const EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE: ListMyChannelBindingsResponse = {
+  bindings: [],
+};
+
 // Skills. Introduced for `POST /api/skills/:id/refresh` (update a skill from
 // its imported source). `config` stays a loose record: the server owns the
 // `origin` provenance shape and may extend it freely.
@@ -6099,6 +6308,7 @@ export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("property"), property_id: z.string(), value: z.unknown() }),
   z.object({ type: z.literal("children_done"), stage: z.number().int().nullish(), timing: SubIssueWakeTimingSchema }),
   z.object({ type: z.literal("pull_request"), event: z.enum(["checks_finished", "merged", "conflicts"]) }),
+  z.object({ type: z.literal("provider_route") }),
   z.object({ type: z.literal("other_issue"), issue_id: z.string(), state: z.enum(["done", "ended", "in_review", "blocked"]), identifier: z.string().optional() }),
 ]);
 
@@ -6309,6 +6519,8 @@ export const AppsOverviewSchema = z.object({
   team_only_toolkits: z.array(z.string()).optional().catch(undefined),
   allowed_toolkits: z.array(z.string()).default([]).catch([]),
   can_manage: z.boolean().default(false).catch(false),
+  can_connect_team_apps: z.boolean().default(false).catch(false),
+  ga4_viewer_email: z.email().optional().catch(undefined),
   team: z.array(AppConnectionSchema).default([]),
   personal: z.array(AppConnectionSchema).default([]),
   agent_apps: z.array(AgentAppSchema).default([]),
@@ -6340,6 +6552,7 @@ const AppCatalogEntrySchema = z.object({
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
   team_only: z.boolean().default(false).catch(false),
+  project_linkable: z.boolean().optional().catch(undefined),
   server_configured: z.boolean().optional().catch(undefined),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
@@ -6515,6 +6728,7 @@ export const EMPTY_APPS_OVERVIEW: AppsOverview = {
   catalog_mode: "curated",
   allowed_toolkits: [],
   can_manage: false,
+  can_connect_team_apps: false,
   team: [],
   personal: [],
   agent_apps: [],
@@ -6544,7 +6758,9 @@ export const WorkspaceListItemSchema = z.object({
     bulk_export: z.boolean().optional().catch(undefined),
     connect_app: z.boolean().optional().catch(undefined),
     create_token: z.boolean().optional().catch(undefined),
+    import_hosted_skill: z.boolean().optional().catch(undefined),
     approve_config: z.boolean().optional().catch(undefined),
+    view_config_approvals: z.boolean().optional().catch(undefined),
   }).optional().catch(undefined),
 }).loose();
 

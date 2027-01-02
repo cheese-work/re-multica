@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { CommentVerificationContext } from "../../rich-content/comment-verification";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,6 +20,10 @@ vi.mock("@multica/core/issues/mutations", () => ({
   useDismissCommentQuestion: () => ({ mutateAsync: dismissAsync }),
   usePendingQuestionRequest: () => (isPending ? "answer" : null),
 }));
+vi.mock("@multica/core/permissions", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/permissions")>(),
+  useIsGuest: () => false,
+}));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Elon" }),
 }));
@@ -28,7 +34,10 @@ vi.mock("sonner", () => ({
   toast: { warning: (...args: unknown[]) => toastWarning(...args), error: (...args: unknown[]) => toastError(...args) },
 }));
 vi.mock("../../editor", () => ({
-  ReadonlyContent: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
+  ReadonlyContent: function ReadonlyContent({ content }: { content: string }) {
+    const records = useContext(CommentVerificationContext)?.records;
+    return <div data-testid="markdown" data-verification-state={records?.[0]?.state}>{content}</div>;
+  },
 }));
 
 import { CommentBodyContent } from "./agent-question-card";
@@ -105,6 +114,18 @@ describe("agent question card", () => {
     expect(screen.getByText(risk).parentElement).toHaveTextContent("Extra writes");
     expect(screen.getByText(alternative).parentElement).toHaveTextContent("Use a manual draft");
     expect(screen.getByRole("radio", { name: new RegExp(`All orders.*${weakPoint}.*Takes longer`) })).toBeVisible();
+  });
+
+  it("passes verification records to the question prose renderer", () => {
+    const entry = questionEntry({
+      revision: 2,
+      code_block_verifications: [{
+        block_index: 0, source: "```bash\npwd\n", code: "pwd\n", host: "", user: "", state: "unsafe",
+      }],
+    });
+    entry.question!.text = "```bash\npwd\n```";
+    render(entry);
+    expect(screen.getByTestId("markdown")).toHaveAttribute("data-verification-state", "unsafe");
   });
 
   it("shows the step that waits as plain text", () => {
@@ -438,6 +459,24 @@ describe("agent question card", () => {
     expect(screen.getByRole("button", { name: /Closed because the issue closed/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Submit answer/ })).toBeNull();
     expect(screen.queryByText("Dismissed")).toBeNull();
+  });
+
+  it.each([
+    [
+      "the server has no dismiss route",
+      new ApiError("API error: 404 Not Found", 404, "Not Found"),
+      "This server doesn't support dismissing questions yet. Ask your administrator to update it.",
+    ],
+    [
+      "the comment is gone",
+      new ApiError("comment not found", 404, "Not Found", { error: "comment not found" }),
+      "Couldn't dismiss the question. Try again.",
+    ],
+  ])("explains a failed dismissal when %s", async (_case, error, message) => {
+    dismissAsync.mockRejectedValue(error);
+    render(questionEntry());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith(message));
   });
 
   it("collapses a dismissed question to what it asked and opens to its options", async () => {

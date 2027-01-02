@@ -20,6 +20,9 @@ import { AppAccountsSection } from "./app-accounts-card";
 import { AppActivityCard } from "./app-activity-card";
 import { AppAgentsCard } from "./app-agents-card";
 import { AppCapabilitiesCard } from "./app-capabilities-card";
+import { AppProjectLink } from "./app-project-link";
+
+import { GA4_NAME, GA4_SLUG, GA4Setup } from "./ga4-setup";
 
 const LAYOUT_ID = "multica_app_detail_layout";
 
@@ -37,8 +40,9 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
   const categoryLabel = useAppCategoryLabel();
   useAppConnectReturn();
 
+  const isGA4 = toolkitSlug === GA4_SLUG;
   const entry = catalog.data?.apps.find((a) => a.slug === toolkitSlug);
-  const name = entry?.name ?? toolkitSlug;
+  const name = isGA4 ? GA4_NAME : entry?.name ?? toolkitSlug;
   const listSegment = { href: paths.apps(), label: tl(($) => $.nav.apps) };
   const leaf = overview.data || catalog.data
     ? <span className="truncate text-foreground">{name}</span>
@@ -49,7 +53,7 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
       <ObjectPage type="app" layoutId={LAYOUT_ID} segments={[listSegment]} leaf={leaf}>
         <CollectionPageState
           icon={Plug}
-          title={available === undefined
+          title={isGA4 && available === false ? t(($) => $.ga4.unavailable) : available === undefined
             ? t(($) => $.connected_apps.loading)
             : t(($) => $.connected_apps.hub.unavailable)}
         />
@@ -88,7 +92,7 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
       segments={[listSegment]}
       leaf={leaf}
       panel={
-        data && !catalog.isPending && !entry?.server_configured
+        !isGA4 && data && !catalog.isPending && !entry?.server_configured && !entry?.project_linkable
           ? <AppCapabilitiesCard slug={toolkitSlug} /> : undefined
       }
     >
@@ -113,8 +117,12 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
               : t(($) => $.connected_apps.connector_no_read)}
           </p>
         )}
-        {data ? (
+        {data && isGA4 ? (
+          <GA4Setup key={wsId} wsId={wsId} email={data.ga4_viewer_email}
+            canConnect={!!data.can_connect_team_apps} refresh={() => void overview.refetch()} />
+        ) : data ? (
           <>
+            {data.can_manage && entry?.project_linkable && <AppProjectLink key={toolkitSlug} slug={toolkitSlug} />}
             {!catalog.isPending && (
               <>
                 <AppAccountsSection slug={toolkitSlug} name={name} logo={entry?.logo} overview={data} showPersonal={showPersonal} />

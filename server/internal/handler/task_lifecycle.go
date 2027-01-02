@@ -287,11 +287,9 @@ func (h *Handler) rerunIssue(w http.ResponseWriter, r *http.Request, issue db.Is
 	if fresh {
 		freshStr = "true"
 	}
-	h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "task_rerun", map[string]string{
-		"task_id":  uuidToString(task.ID),
-		"agent_id": uuidToString(task.AgentID),
-		"fresh":    freshStr,
-	})
+	details := runActionDetails(runActionSource(r.Context()), *task)
+	details["fresh"] = freshStr
+	h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "task_rerun", details)
 	resp := taskToResponse(*task, workspaceID)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
 	h.taskRunAccessForRequest(r, workspaceID).projectRun(&resp)
@@ -486,7 +484,7 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 	if res.AssigneeUpdated && res.UpdatedIssue != nil && res.PrevIssue != nil {
 		prev := *res.PrevIssue
 		updated := *res.UpdatedIssue
-		issueResp := issueToResponse(updated, h.getIssuePrefix(r.Context(), updated.WorkspaceID))
+		issueResp := h.issueWithDeadline(r.Context(), updated, h.getIssuePrefix(r.Context(), updated.WorkspaceID))
 		h.fillStatusCategory(r.Context(), updated.WorkspaceID, projectaccess.Hidden{}, &issueResp)
 		h.publish(protocol.EventIssueUpdated, workspaceIDStr, actorType, actorID, map[string]any{
 			"issue":                      issueResp,

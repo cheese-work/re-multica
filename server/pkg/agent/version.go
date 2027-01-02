@@ -16,7 +16,7 @@ import (
 // exception and is explained at its line: that CLI works fine, it damages the
 // host it runs on.
 var MinVersions = map[string]string{
-	"antigravity": "1.1.10", // stream-json usage plus reliable headless --model selection
+	"antigravity": "1.1.15", // stream-json input carries the prompt; usage plus reliable headless --model selection
 	"claude":      "2.0.0",
 	"codex":       "0.100.0",   // app-server --listen stdio:// added in 0.100.0
 	"copilot":     "1.0.0",     // --output-format json envelope stable from 1.0.x
@@ -183,6 +183,12 @@ func SupportsTaskSupplement(provider, version string) bool {
 	detected, err := parseSemver(version)
 	floor, _ := parseSemver(minimum)
 	return err == nil && !detected.lessThan(floor)
+}
+
+// ClaudeSupportsAutocompact gates the flag introduced in the 2.1.221 CLI.
+func ClaudeSupportsAutocompact(version string) bool {
+	detected, err := parseSemver(version)
+	return err == nil && !detected.lessThan(semver{Major: 2, Minor: 1, Patch: 221})
 }
 
 // versionRe matches version strings like "2.1.100", "v2.0.0", or

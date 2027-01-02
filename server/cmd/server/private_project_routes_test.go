@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -45,11 +46,13 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // caller's own, like a notification. Every route declaring one of these is
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
+	"project/{projectId}":              func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"confirmations/{proposalId}":       func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
 	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
+	"issues/{issueRef}":                func(f *privateRouteFixture, _ string) string { return f.issue() },
 	"comments/{commentId}":             func(f *privateRouteFixture, _ string) string { return f.comment() },
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
 	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },
@@ -82,9 +85,14 @@ type outsideProjectParam struct {
 // routeParamsOutsideProjects lists every other route parameter with the reason
 // it cannot name a private project's object. A route declaring only these is
 // not probed.
+const privateRouteConnectorSlug = "sub2api"
+
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
+	"connectors/{slug}":              {why: "a workspace connector slug; only the link lookup resolves a project from it", value: func(*privateRouteFixture) string { return privateRouteConnectorSlug }},
 	"setups/{setupID}":               {why: "an owner-scoped workspace setup receipt, not a project object"},
 	"workspaces/{id}":                {why: "the workspace itself", value: func(f *privateRouteFixture) string { return f.fx.WorkspaceID }},
+	"access/{memberId}":              {why: "team connection access belongs to a workspace membership"},
+	"roles/{roleKey}":                {why: "a workspace job-role key"},
 	"members/{memberId}":             {why: "a workspace membership"},
 	"invitations/{id}":               {why: "the caller's own workspace invitation"},
 	"invitations/{invitationId}":     {why: "a workspace invitation"},
@@ -108,6 +116,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
+	"instruction-changes/{id}":       {why: "new instructions for a workspace agent that wait for the caller"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
 	"skills/{skillId}":               {why: "a workspace skill"},
@@ -141,6 +150,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"pins/{itemId}":                  {why: "the caller's own pin, removed without reading what it names"},
 	"app-requests/{id}":              {why: "an app action request, answered only by the human it was raised for"},
 	"connections/{id}":               {why: "an app or Composio connection"},
+	"channel-bindings/{bindingId}":   {why: "the caller's own chat account link"},
 	"connections/{connectionId}":     {why: "a VCS connection"},
 	"installations/{installationId}": {why: "a chat or VCS integration installation"},
 	"plugins/{installationId}":       {why: "a plugin installation"},
@@ -177,11 +187,27 @@ var privateProjectRoutesNotProbed = map[string]string{
 // object with a more specific one.
 type privateRouteRequest struct {
 	ownerOnly bool
+	patOnly   bool
 	body      func(f *privateRouteFixture, caller string) string
 	params    map[string]privateRouteResolver
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"POST /api/workspaces/{id}/issues/{issueRef}/context-proposals": {
+		ownerOnly: true, patOnly: true,
+		body: func(*privateRouteFixture, string) string {
+			return `{"context":"Example Agent context","reason":"Check source visibility"}`
+		},
+	},
+	"GET /api/apps/connectors/{slug}/project": {params: map[string]privateRouteResolver{
+		"connectors/{slug}": func(f *privateRouteFixture, _ string) string { return f.connectorLink() },
+	}},
+	"DELETE /api/apps/connectors/{slug}/project/{projectId}": {params: map[string]privateRouteResolver{
+		"project/{projectId}": func(f *privateRouteFixture, _ string) string {
+			f.connectorLink()
+			return f.projectID
+		},
+	}},
 	"GET /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}":       {ownerOnly: true},
 	"POST /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}/send": {ownerOnly: true},
 	"GET /api/workspaces/{id}/confirmations/{proposalId}/receipt": {ownerOnly: true, params: map[string]privateRouteResolver{
@@ -461,6 +487,16 @@ func (f *privateRouteFixture) projectResource() string {
 	})
 }
 
+func (f *privateRouteFixture) connectorLink() string {
+	return f.once("connectorLink", func() string {
+		f.fx.Insert(f.t, "project_resource", dbfx.Cols{
+			"project_id": f.projectID, "workspace_id": f.fx.WorkspaceID, "resource_type": "connector",
+			"resource_ref": dbfx.Raw(`'{"slug":"sub2api"}'::jsonb`),
+		})
+		return privateRouteConnectorSlug
+	})
+}
+
 func (f *privateRouteFixture) projectView() string {
 	return f.once("projectView", func() string {
 		return f.fx.Insert(f.t, "issue_view", dbfx.Cols{
@@ -577,6 +613,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	fx.Cleanup(t, dbfx.DeleteAutopilotsWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, dbfx.DeleteIssuesWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM issue_source_context WHERE workspace_id = $1`, fx.WorkspaceID)
+	fx.Cleanup(t, `DELETE FROM agent_config_proposal WHERE workspace_id = $1 AND source_kind = 'issue'`, fx.WorkspaceID)
 
 	// Both callers are admins, so role checks pass and only project
 	// membership tells them apart: a workspace role grants no visibility.
@@ -620,7 +657,15 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "private-route-probe")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
+	t.Setenv("MULTICA_APPS_SECRET_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("MULTICA_APPS_SECRET_KEY_PREVIOUS", "")
+	t.Setenv("MULTICA_SUB2API_URL", "https://sub2api.example.test")
+	t.Setenv("MULTICA_SUB2API_READ_KEY", "fixture-key")
+	t.Setenv("MULTICA_SUB2API_WORKSPACE_ID", fx.WorkspaceID)
+	t.Setenv("COMPOSIO_API_KEY", "")
+	t.Setenv("COMPOSIO_CALLBACK_BASE_URL", "https://multica.example.test")
 	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set(featureflags.ComposioMCPApps, featureflag.Rule{Default: true})
 	flagProvider.Set("comment_code_verification", featureflag.Rule{
 		AllowBy: "workspace_id",
 		Allow:   []string{fx.WorkspaceID},
@@ -666,6 +711,10 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		if shape.ownerOnly {
 			insiderID, insiderToken = newCaller(t, "Private routes owner insider", "owner")
 			outsiderID, outsiderToken = newCaller(t, "Private routes owner outsider", "owner")
+		}
+		if shape.patOnly {
+			insiderToken = mintScopedPATDirect(t, insiderID, []string{auth.PATScopeFull}, fx.WorkspaceID)
+			outsiderToken = mintScopedPATDirect(t, outsiderID, []string{auth.PATScopeFull}, fx.WorkspaceID)
 		}
 		f := &privateRouteFixture{t: t, fx: fx, shared: shared, ids: map[string]string{}}
 		f.projectID = fx.Project(t, "Private route probe project", dbfx.Cols{"visibility": projectaccess.VisibilityPrivate})
@@ -737,7 +786,9 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		scoped := false
 		for _, p := range params {
 			usedParams[p.key()] = true
-			if _, ok := projectScopedRouteParams[p.key()]; ok {
+			if _, ok := privateProjectRouteRequests[key].params[p.key()]; ok {
+				scoped = true
+			} else if _, ok := projectScopedRouteParams[p.key()]; ok {
 				scoped = true
 			} else if _, ok := routeParamsOutsideProjects[p.key()]; !ok {
 				t.Errorf("%s declares %s: add it to projectScopedRouteParams with a fixture object if it can name an object inside a project, or to routeParamsOutsideProjects with the reason it cannot", key, p.key())
@@ -784,17 +835,17 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	}
 }
 
-// When multica_v1 is disabled for a workspace, POST /api/projects/{id}/description/edits
-// must fail closed with 403 feature_disabled identically for insiders, outsiders, and
-// nonexistent project IDs (no existence oracle and no workbench writes when flag is off).
-func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProject(t *testing.T) {
+// With no release flag set, POST /api/projects/{id}/description/edits works for a
+// private project's member, and answers an outsider exactly as it answers for a
+// project that does not exist.
+func TestEditProjectDescription_WithoutFlagsHidesPrivateProject(t *testing.T) {
 	fx := dbfx.New(testPool, testWorkspaceID, testUserID)
-	fx.WorkspaceID = fx.Workspace(t, "Disabled flag project routes", "disabled-flag-routes-"+uuid.NewString())
+	fx.WorkspaceID = fx.Workspace(t, "No flag project routes", "no-flag-routes-"+uuid.NewString())
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
 
 	newAdmin := func(name string) (string, string) {
-		email := "disabled-flag-" + uuid.NewString() + "@example.test"
+		email := "no-flag-" + uuid.NewString() + "@example.test"
 		id := fx.User(t, name, email)
 		fx.Member(t, fx.WorkspaceID, id, "admin")
 		token, err := generateTestJWT(id, email, name)
@@ -803,19 +854,17 @@ func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProje
 		}
 		return id, token
 	}
-	insiderID, insiderToken := newAdmin("Disabled flag insider")
-	_, outsiderToken := newAdmin("Disabled flag outsider")
+	insiderID, insiderToken := newAdmin("No flag insider")
+	_, outsiderToken := newAdmin("No flag outsider")
 
-	projectID := fx.Project(t, "Flag-gated private project", dbfx.Cols{
+	projectID := fx.Project(t, "Private project", dbfx.Cols{
 		"visibility":  projectaccess.VisibilityPrivate,
 		"description": "Original private overview",
 	})
 	fx.InsertNoID(t, "project_member", dbfx.Cols{"workspace_id": fx.WorkspaceID, "project_id": projectID, "user_id": insiderID},
 		"project_id = $1 AND user_id = $2", projectID, insiderID)
 
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
-		FeatureFlags: featureflag.NewService(featureflag.NewStaticProvider()),
-	})
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 	callEdit := func(token, pid string) routeAnswer {
 		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+pid+"/description/edits", strings.NewReader(`{"edits":[{"old_text":"Original","new_text":"Mutated"}]}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -826,20 +875,11 @@ func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProje
 		return routeAnswer{rec.Code, rec.Body.String()}
 	}
 
-	missingID := uuid.NewString()
-	insiderResp := callEdit(insiderToken, projectID)
 	outsiderResp := callEdit(outsiderToken, projectID)
-	missingResp := callEdit(outsiderToken, missingID)
-	for label, resp := range map[string]routeAnswer{
-		"insider":  insiderResp,
-		"outsider": outsiderResp,
-		"missing":  missingResp,
-	} {
-		if resp.status != http.StatusForbidden || !strings.Contains(resp.body, "feature_disabled") {
-			t.Fatalf("%s edit when flag disabled = %s, want 403 feature_disabled", label, resp)
-		}
+	if missingResp := callEdit(outsiderToken, uuid.NewString()); outsiderResp != missingResp || outsiderResp.status != http.StatusNotFound {
+		t.Fatalf("outsider edit = %s, missing project edit = %s, want the same 404", outsiderResp, missingResp)
 	}
-	if outsiderResp != missingResp {
-		t.Fatalf("flag-disabled outsider response %s != missing response %s", outsiderResp, missingResp)
+	if resp := callEdit(insiderToken, projectID); resp.status != http.StatusOK {
+		t.Fatalf("insider edit = %s, want 200", resp)
 	}
 }

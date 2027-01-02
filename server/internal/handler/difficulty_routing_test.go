@@ -19,6 +19,7 @@ func TestDifficultyRoutingLogOnly(t *testing.T) {
 	if task == nil || task.Agent == nil || task.Agent.Model != "gpt-frontier" {
 		t.Fatal("log-only changed dispatch")
 	}
+	waitForDifficultyRecord(t, task.ID)
 	var raw []byte
 	if err := testPool.QueryRow(t.Context(), `SELECT context->'difficulty_routing' FROM agent_task_queue WHERE id=$1`, task.ID).Scan(&raw); err != nil {
 		t.Fatal(err)
@@ -38,6 +39,7 @@ func TestDifficultyRoutingImmutableAndRetryContext(t *testing.T) {
 	if task == nil {
 		t.Fatal("missing claim")
 	}
+	waitForDifficultyRecord(t, task.ID)
 	id, err := util.ParseUUID(task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +102,7 @@ func TestDifficultyRoutingResumedSession(t *testing.T) {
 	if task == nil {
 		t.Fatal("no run")
 	}
+	waitForDifficultyRecord(t, task.ID)
 	id, _ := util.ParseUUID(task.ID)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status='dispatched',context=context-'difficulty_routing' WHERE id=$1`, id)
 	queued, err := testHandler.Queries.GetAgentTask(t.Context(), id)
@@ -147,6 +150,7 @@ func TestDifficultyRoutingClaudeRetryAndRerun(t *testing.T) {
 	if source == nil || source.Agent.Model != sonnet {
 		t.Fatal("default dispatch changed")
 	}
+	waitForDifficultyRecord(t, source.ID)
 	var defaultModel string
 	dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'proposed_model' FROM agent_task_queue WHERE id=$1`, source.ID).Scan(&defaultModel)
 	if defaultModel != sonnet {
@@ -248,20 +252,22 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 	const opus = "claude-opus-5-6"
 	for _, tc := range []struct {
 		name, description, comment, difficulty, rule, model, route, reason string
+		actualModel                                                        string
 		catalog                                                            []ModelEntry
 	}{
-		{"description", "Delete the old database volume.", "", "hard", "irreversible", opus, "", "catalog_tier", []ModelEntry{{ID: sonnet}, {ID: opus}}},
-		{"trigger comment", "Clean up host resources.", "Wipe the backups.", "hard", "irreversible", opus, "", "catalog_tier", []ModelEntry{{ID: sonnet}, {ID: opus}}},
-		{"named target", "Drop the users table.", "", "hard", "irreversible", opus, "", "catalog_tier", []ModelEntry{{ID: sonnet}, {ID: opus}}},
-		{"benign control", "Fix the Delete button label. Update migration docs.", "Review the label.", "medium", "default", sonnet, "", "catalog_tier", nil},
-		{"empty catalog", "Drop the users table.", "", "hard", "irreversible", opus, "", "catalog_tier_fallback", nil},
-		{"empty catalog custom route", "Drop the users table.", "", "hard", "irreversible", "custom:gateway/" + opus, "custom:gateway/", "catalog_tier_fallback", nil},
-		{"different cached route", "Drop the users table.", "", "hard", "irreversible", "", "custom:gateway/", "catalog_tier_unavailable", []ModelEntry{{ID: opus, Default: true}}},
+		{"description", "Delete the old database volume.", "", "hard", "irreversible", opus, "", "catalog_tier", sonnet, []ModelEntry{{ID: sonnet}, {ID: opus}}},
+		{"trigger comment", "Clean up host resources.", "Wipe the backups.", "hard", "irreversible", opus, "", "catalog_tier", sonnet, []ModelEntry{{ID: sonnet}, {ID: opus}}},
+		{"named target", "Drop the users table.", "", "hard", "irreversible", opus, "", "catalog_tier", sonnet, []ModelEntry{{ID: sonnet}, {ID: opus}}},
+		{"benign control", "Fix the Delete button label. Update migration docs.", "Review the label.", "medium", "default", sonnet, "", "catalog_tier", sonnet, nil},
+		{"empty catalog", "Drop the users table.", "", "hard", "irreversible", opus, "", "catalog_tier_fallback", sonnet, nil},
+		{"empty catalog custom route", "Drop the users table.", "", "hard", "irreversible", "custom:gateway/" + opus, "custom:gateway/", "catalog_tier_fallback", sonnet, nil},
+		{"routine Opus empty catalog", "Update setup.", "", "medium", "default", "custom:gateway/" + sonnet, "custom:gateway/", "catalog_tier_fallback", opus, nil},
+		{"different cached route", "Drop the users table.", "", "hard", "irreversible", "", "custom:gateway/", "catalog_tier_unavailable", sonnet, []ModelEntry{{ID: opus, Default: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newSquadBriefingClaimFixture(t, t.Context(), "Difficulty "+tc.name)
 			dbfx.Exec(t, `UPDATE issue SET title='Host cleanup', description=$2 WHERE id=$1`, fx.IssueID, tc.description)
-			actual := tc.route + sonnet
+			actual := tc.route + tc.actualModel
 			dbfx.Exec(t, `UPDATE agent SET model=$2, instructions='Never destroy backups.' WHERE id=$1`, fx.AgentID, actual)
 			if tc.catalog != nil {
 				if err := withModelListStores(t).Put(t.Context(), fx.RuntimeID, tc.catalog, nil, true); err != nil {
@@ -279,8 +285,9 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 			}
 			testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&resp)
 			if resp.Task == nil || resp.Task.ID != id || resp.Task.Agent == nil || resp.Task.Agent.Model != actual {
-				t.Fatalf("expected a Sonnet claim for task %s: %+v", id, resp.Task)
+				t.Fatalf("expected a claim with model %q for task %s: %+v", actual, id, resp.Task)
 			}
+			waitForDifficultyRecord(t, id)
 			var difficulty, rule, model, reason string
 			var applied bool
 			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'difficulty',
@@ -305,7 +312,11 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 				var usdReason string
 				dbfx.QueryRow(t, `SELECT (context->'difficulty_routing'->>'usd_difference')::float8,
 					context->'difficulty_routing'->>'usd_reason' FROM agent_task_queue WHERE id=$1`, id).Scan(&delta, &usdReason)
-				if math.Abs(delta-0.00745) > 1e-9 || usdReason != "same_tokens_list_rates" {
+				wantDelta := 0.00745
+				if tc.actualModel == opus {
+					wantDelta = -wantDelta
+				}
+				if math.Abs(delta-wantDelta) > 1e-9 || usdReason != "same_tokens_list_rates" {
 					t.Fatalf("delta=%g reason=%s", delta, usdReason)
 				}
 			}

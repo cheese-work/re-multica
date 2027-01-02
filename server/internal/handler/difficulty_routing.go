@@ -121,11 +121,39 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	if err != nil {
 		return err
 	}
-	_, err = h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=jsonb_set(COALESCE(context,'{}'::jsonb),'{difficulty_routing}',$2::jsonb) WHERE id=$1 AND agent_id=$3 AND runtime_id=$5 AND dispatched_at=$6 AND status='dispatched' AND (context->'difficulty_routing'->>'run' IS DISTINCT FROM $4)`, task.ID, raw, agent.ID, id, task.RuntimeID, task.DispatchedAt)
+	tag, err := h.DB.Exec(ctx, `UPDATE agent_task_queue
+		SET context=jsonb_set(COALESCE(context,'{}'::jsonb),'{difficulty_routing}',$2::jsonb)
+		WHERE id=$1 AND agent_id=$3 AND runtime_id=$5 AND dispatched_at=$6
+			AND status IN ('dispatched','running','waiting_local_directory','completed','failed','cancelled')
+			AND (context->'difficulty_routing'->>'run' IS DISTINCT FROM $4)`,
+		task.ID, raw, task.AgentID, id, task.RuntimeID, task.DispatchedAt)
 	if err != nil {
 		return fmt.Errorf("record difficulty routing: %w", err)
 	}
-	return nil
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+
+	// Usage reporting also checks for the record after persisting usage.
+	// Whichever write commits last can see the earlier write.
+	rows, err := h.Queries.GetTaskUsage(ctx, task.ID)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	usage := make([]TaskUsagePayload, 0, len(rows))
+	for _, row := range rows {
+		payload := TaskUsagePayload{
+			Provider: row.Provider, Model: row.Model, InputTokens: row.InputTokens,
+			OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+			CacheWriteTokens: row.CacheWriteTokens,
+		}
+		if row.CreditsMicros.Valid {
+			payload.CreditsMicros = &row.CreditsMicros.Int64
+		}
+		usage = append(usage, payload)
+	}
+	delta, usdReason := difficultyCostDelta(actual.Model, proposed.Model, usage)
+	return h.writeDifficultyCost(ctx, *task, delta, usdReason, true)
 }
 
 func claudeFamily(model string) string {
@@ -144,8 +172,13 @@ func claudeTierModel(actual, family string, models []ModelEntry) (string, string
 	}
 	// A custom route can only use candidates under the same route prefix.
 	route := actual[:strings.LastIndexAny(actual, ":/")+1]
-	if len(models) == 0 && family == "opus" {
-		return route + "claude-opus-5-6", "catalog_tier_fallback"
+	if len(models) == 0 {
+		switch family {
+		case "opus":
+			return route + "claude-opus-5-6", "catalog_tier_fallback"
+		case "sonnet":
+			return route + "claude-sonnet-5-6", "catalog_tier_fallback"
+		}
 	}
 	first, reason := "", "catalog_tier_unavailable"
 	for _, model := range models {
@@ -191,6 +224,11 @@ func difficultyCostDelta(actual, proposed string, usage []TaskUsagePayload) (*fl
 }
 
 func (h *Handler) recordDifficultyCost(ctx context.Context, task db.AgentTaskQueue, usage []TaskUsagePayload) error {
+	// The task loaded at request entry may predate the routing observation.
+	current, err := h.Queries.GetAgentTask(ctx, task.ID)
+	if err != nil {
+		return err
+	}
 	var observation struct {
 		Routing struct {
 			Run      string `json:"run"`
@@ -198,7 +236,7 @@ func (h *Handler) recordDifficultyCost(ctx context.Context, task db.AgentTaskQue
 			Proposed string `json:"proposed_model"`
 		} `json:"difficulty_routing"`
 	}
-	if json.Unmarshal(task.Context, &observation) != nil {
+	if json.Unmarshal(current.Context, &observation) != nil {
 		return nil
 	}
 	routing := observation.Routing
@@ -206,9 +244,16 @@ func (h *Handler) recordDifficultyCost(ctx context.Context, task db.AgentTaskQue
 		return nil
 	}
 	delta, reason := difficultyCostDelta(routing.Actual, routing.Proposed, usage)
+	return h.writeDifficultyCost(ctx, task, delta, reason, false)
+}
+
+func (h *Handler) writeDifficultyCost(ctx context.Context, task db.AgentTaskQueue, delta *float64, reason string, backfill bool) error {
 	_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue
 		SET context = jsonb_set(context, '{difficulty_routing}', context->'difficulty_routing'
 			|| jsonb_build_object('usd_difference', $2::float8, 'usd_reason', $3::text))
-		WHERE id=$1 AND context->'difficulty_routing'->>'run'=$4`, task.ID, delta, reason, routing.Run)
+		WHERE id=$1 AND context->'difficulty_routing'->>'run'=$4
+			AND dispatched_at IS NOT DISTINCT FROM $5 AND agent_id=$6 AND runtime_id=$7
+			AND (NOT $8::boolean OR context->'difficulty_routing'->>'usd_reason'='token_and_price_evidence_missing')`,
+		task.ID, delta, reason, uuidToString(task.ID), task.DispatchedAt, task.AgentID, task.RuntimeID, backfill)
 	return err
 }

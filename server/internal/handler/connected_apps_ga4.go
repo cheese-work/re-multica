@@ -17,15 +17,11 @@ func (h *Handler) CheckGA4Access(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
 	}
-	_, ws, manage, ok := h.appsMember(w, r)
+	member, ok := h.teamConnectionActor(w, r)
 	if !ok {
 		return
 	}
-	if !manage {
-		writeError(w, http.StatusForbidden, "team app management required")
-		return
-	}
-	state, err := h.Queries.GetWorkspaceStop(r.Context(), ws)
+	state, err := h.Queries.GetWorkspaceStop(r.Context(), member.WorkspaceID)
 	if err != nil || state.Stopped {
 		writeError(w, http.StatusServiceUnavailable, "app reads unavailable")
 		return
@@ -33,6 +29,10 @@ func (h *Handler) CheckGA4Access(w http.ResponseWriter, r *http.Request) {
 	result, err := h.GA4.Check(r.Context(), ctxWorkspaceID(r.Context()))
 	if errors.Is(err, connectedapps.ErrGA4Unavailable) {
 		writeError(w, http.StatusNotFound, "Google Analytics unavailable")
+		return
+	}
+	if errors.Is(err, connectedapps.ConnectorKeyRejected) {
+		writeErrorCode(w, http.StatusBadGateway, "ga4_viewer_denied", "Google Analytics rejected Viewer access")
 		return
 	}
 	if err != nil {

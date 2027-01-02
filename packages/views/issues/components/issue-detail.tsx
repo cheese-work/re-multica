@@ -1,5 +1,7 @@
 "use client";
 
+import { SourceApprovalCards } from "../../common/source-approval-cards";
+
 import { useShallow } from "zustand/react/shallow";
 import { subIssueCreateDefaults } from "@multica/core/issues";
 import {
@@ -85,8 +87,12 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
+import { TranscriptButton } from "../../common/task-transcript";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
+import { attachmentDownloadPath } from "@multica/core/types/attachment-url";
+import { createIssueReferenceResolver } from "../../rich-content/issue-reference-links";
+import { IssueReferenceActivateContext } from "../../rich-content/link-context";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
 import { issueTimelineIndex, type IssueTimelineIndex } from "./issue-timeline-index";
@@ -122,7 +128,7 @@ import { LocalDirectoryHint } from "../../projects/components/local-directory-hi
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
-import { isOpenQuestion } from "./agent-question-card";
+import { IssueCommentReferenceContext, isOpenQuestion } from "./agent-question-card";
 import {
   OpenQuestionVisibilityProvider,
   useOffscreenOpenQuestion,
@@ -151,6 +157,7 @@ import {
 } from "../utils/process-timeline";
 import {
   issueTasksOptions,
+  issueTimelineTruncationKey,
   useIssueRealtimeFallbackPolling,
 } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
@@ -161,6 +168,7 @@ import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
 import { PinnedComments } from "./pinned-comments";
+import { descriptionPreview } from "./description-preview";
 import { ThreadMinimap, ThreadOutlineButton, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
@@ -192,7 +200,7 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { CancelledError, useQuery } from "@tanstack/react-query";
+import { CancelledError, skipToken, useQuery } from "@tanstack/react-query";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
@@ -2154,6 +2162,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useIssueRealtimeFallbackPolling(wsId, id, !guest && !!issue);
   // A disabled observer can still return earlier member data from Query.
   const commentTasks = guest ? undefined : fetchedTasks;
+  const [referenceRunId, setReferenceRunId] = useState<string>();
+  const referenceRun = referenceRunId ? commentTasks?.find((task) => task.id === referenceRunId) : undefined;
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
   // Web needs the controls while the timeline loads. Desktop already has
   // them, so a pending request shouldn't expose the top before a deep jump.
@@ -2951,6 +2961,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // expanding a folded top-level handoff group so the jump runs once `items`
   // commits the ungrouped row.
   const [pendingCommentJumpId, setPendingCommentJumpId] = useState<string | null>(null);
+  // A reply or run jump waiting for its row to land (see the effect below
+  // `jumpToRun`). `rowId` is the timeline item that holds the target.
+  const [pendingTimelineJump, setPendingTimelineJump] = useState<{
+    issueId: string;
+    rowId: string;
+    flashId: string;
+    taskId?: string;
+  } | null>(null);
   const jumpToThread = useCallback(
     (threadId: string) => {
       if (expandHandoffGroupFor(threadId)) {
@@ -2961,6 +2979,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       // Virtuoso mount it. Offset leaves a small top gap.
       const index = items.findIndex((it) => it.id === threadId);
       if (index < 0) return;
+      setPendingTimelineJump(null);
       virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
       flashJumpTarget(threadId);
     },
@@ -2969,9 +2988,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Minimap / quote / activity jump to a reply. A reply's anchor exists only
   // while its thread is open and its handoff group is expanded, so first undo
   // whatever hides it — the reader's own collapse, a root/reply resolution, or
-  // an agent handoff fold bar — then mount the thread and let the effect below
-  // align the reply once its row lands.
-  const [pendingReplyJump, setPendingReplyJump] = useState<{ replyId: string; rootId: string } | null>(null);
+  // an agent handoff fold bar — then let the shared landing below mount the
+  // thread and align the reply.
   const jumpToReply = useCallback(
     (replyId: string) => {
       const rootId = replyToRoot.get(replyId);
@@ -2994,52 +3012,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         setPendingCommentJumpId(replyId);
         return;
       }
-      virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
-      setPendingReplyJump({ replyId, rootId });
+      setPendingTimelineJump({ issueId: id, rowId: rootId, flashId: replyId });
     },
     [id, items, ungroupedItems, replyToRoot, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
   );
-  // Land the pending reply once its row is in the DOM. The expansion commits
-  // on the next render and Virtuoso mounts the thread a frame or two later, so
-  // wait by frame (~1s cap), then re-align until async layout (markdown, code
-  // highlight, images) settles. Drive scrollTop directly — never native
-  // scrollIntoView (#3929) — and clear any sticky thread bar pinned at the top
-  // of the viewport so it cannot cover the reply's header.
-  useEffect(() => {
-    const container = scrollContainerEl;
-    if (!pendingReplyJump || !container) return;
-    const { replyId, rootId } = pendingReplyJump;
-    let rafId = 0;
-    let frames = 0;
-    let last = -1;
-    const align = () => {
-      const el = document.getElementById(`comment-${replyId}`);
-      if (!el) {
-        if (++frames < 60) rafId = requestAnimationFrame(align);
-        else setPendingReplyJump(null);
-        return;
-      }
-      const stickyBar = document
-        .getElementById(`comment-${rootId}`)
-        ?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
-      const c = container.getBoundingClientRect();
-      const e = el.getBoundingClientRect();
-      const target = Math.max(
-        0,
-        container.scrollTop + (e.top - c.top) - 16 - (stickyBar?.offsetHeight ?? 0),
-      );
-      container.scrollTop = target;
-      if (Math.abs(target - last) > 1 && ++frames < 90) {
-        last = target;
-        rafId = requestAnimationFrame(align);
-        return;
-      }
-      flashJumpTarget(replyId);
-      setPendingReplyJump(null);
-    };
-    rafId = requestAnimationFrame(align);
-    return () => cancelAnimationFrame(rafId);
-  }, [pendingReplyJump, scrollContainerEl, flashJumpTarget]);
   const jumpToMinimapTarget = useCallback(
     (commentId: string) =>
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
@@ -3236,30 +3212,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     : t(($) => $.timeline.jump_to_latest);
   // Header chip jump to a run's block. A run is either its own top-level row,
   // a quiet run inside a process group, or a slot inside the thread it answers,
-  // so find that row in `allItems`, undo whatever hides or folds it, scroll the
-  // row into place (deferring when a filter switch must commit first), then let
-  // the effect below align the block itself once it mounts.
-  const [pendingRunJump, setPendingRunJump] = useState<{
-    taskId: string;
-    rootId: string;
-    flashId: string;
-    scrollItemId?: string;
-  } | null>(null);
+  // so find that row in `allItems`, undo whatever hides or folds it, then let
+  // the effect below land on the block once those changes commit.
   const jumpToRun = useCallback(
     (taskId: string) => {
       const groupId = processRowByTask.get(taskId);
       if (groupId) {
         expandActivityBlock(groupId);
-        if (effectiveTimelineFilter === "comments") {
-          setTimelineFilter("all");
-          setPendingRunJump({ taskId, rootId: taskId, flashId: taskId, scrollItemId: groupId });
-          return;
-        }
-        const groupIndex = items.findIndex((it) => it.id === groupId);
-        if (groupIndex >= 0) {
-          virtuosoRef.current?.scrollToIndex({ index: groupIndex, align: "start", offset: -16 });
-        }
-        setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
+        if (effectiveTimelineFilter === "comments") setTimelineFilter("all");
+        setPendingTimelineJump({ issueId: id, rowId: groupId, flashId: taskId, taskId });
         return;
       }
 
@@ -3289,66 +3250,45 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         toggleResolvedExpand(root.id, true);
       }
       const flashId = run.hasReply && run.commentId ? run.commentId : taskId;
-      const expandedTop = expandHandoffGroupFor(rootItem.id);
+      expandHandoffGroupFor(rootItem.id);
       if (run.hasReply && run.commentId) expandHandoffGroupFor(run.commentId);
-      if (effectiveTimelineFilter === "activity") {
-        setTimelineFilter("all");
-        setPendingRunJump({ taskId, rootId: rootItem.id, flashId, scrollItemId: rootItem.id });
-        return;
-      }
-      const index = items.findIndex((it) => it.id === rootItem.id);
-      if (expandedTop || index < 0) {
-        setPendingRunJump({ taskId, rootId: rootItem.id, flashId, scrollItemId: rootItem.id });
-        return;
-      }
-      virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
-      setPendingRunJump({ taskId, rootId: rootItem.id, flashId });
+      if (effectiveTimelineFilter === "activity") setTimelineFilter("all");
+      setPendingTimelineJump({ issueId: id, rowId: rootItem.id, flashId, taskId });
     },
-    [id, items, ungroupedItems, commentRuns, processRowByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
+    [id, ungroupedItems, commentRuns, processRowByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
   );
-  // Same frame-by-frame landing as a reply jump. A run that has replied may
-  // only show as a log button in its comment's header, so align that comment.
+  // Look the row up after the expansion or filter switch commits: either can
+  // insert rows and move it.
+  const pendingJumpIndex = pendingTimelineJump
+    ? items.findIndex((item) => item.id === pendingTimelineJump.rowId)
+    : -1;
   useEffect(() => {
     const container = scrollContainerEl;
-    if (!pendingRunJump || !container) return;
-    const { taskId, rootId, flashId, scrollItemId } = pendingRunJump;
-    if (scrollItemId) {
-      const idx = items.findIndex((it) => it.id === scrollItemId);
-      if (idx < 0) return;
-      virtuosoRef.current?.scrollToIndex({ index: idx, align: "start", offset: -16 });
+    if (!pendingTimelineJump || pendingTimelineJump.issueId !== id || !container) return;
+    const clearJump = () => setPendingTimelineJump(null);
+    // The row left the list before the jump landed: a run that finished
+    // quietly folded away. End the jump here, or it would fire whenever that
+    // row comes back.
+    if (pendingJumpIndex < 0) {
+      clearJump();
+      return;
     }
-    let rafId = 0;
-    let frames = 0;
-    let last = -1;
-    const align = () => {
-      const el = container.querySelector<HTMLElement>(`[data-run-slot-id="${taskId}"]`)
-        ?? container.querySelector<HTMLElement>(`[data-run-id="${taskId}"]`)?.closest<HTMLElement>("[id^='comment-']");
-      if (!el) {
-        if (++frames < 60) rafId = requestAnimationFrame(align);
-        else setPendingRunJump(null);
-        return;
-      }
-      const stickyBar = document
-        .getElementById(`comment-${rootId}`)
-        ?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
-      const c = container.getBoundingClientRect();
-      const e = el.getBoundingClientRect();
-      const target = Math.max(
-        0,
-        container.scrollTop + (e.top - c.top) - 16 - (stickyBar && !el.contains(stickyBar) ? stickyBar.offsetHeight : 0),
-      );
-      container.scrollTop = target;
-      if (Math.abs(target - last) > 1 && ++frames < 90) {
-        last = target;
-        rafId = requestAnimationFrame(align);
-        return;
-      }
-      flashJumpTarget(flashId);
-      setPendingRunJump(null);
-    };
-    rafId = requestAnimationFrame(align);
-    return () => cancelAnimationFrame(rafId);
-  }, [pendingRunJump, items, scrollContainerEl, flashJumpTarget]);
+    const { taskId, flashId } = pendingTimelineJump;
+    if (!timelineSized) {
+      const list = virtualTimelineRef.current;
+      return list ? revealTimelineList(container, list, clearJump) : undefined;
+    }
+    return scrollToTimelineComment({
+      container, virtualizer: virtuosoRef.current, index: pendingJumpIndex, commentId: flashId, align: "start",
+      // A run normally has its own slot. One that has replied may only show as
+      // a log button in its comment's header, so accept that comment too.
+      selector: taskId ? `[data-run-slot-id="${taskId}"], [id="comment-${flashId}"]` : undefined,
+      // Nearby placeholders can mount in later observer deliveries.
+      settleMs: 150,
+      onMounted: () => flashJumpTarget(flashId),
+      onComplete: clearJump,
+    });
+  }, [id, pendingTimelineJump, pendingJumpIndex, scrollContainerEl, timelineSized, flashJumpTarget]);
 
   const {
     reactions: issueReactions,
@@ -3369,6 +3309,34 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // The same list is the issue's complete file inventory: it labels each
   // comment file with its comment, independent of the bounded timeline.
   const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
+  const { data: commentsTruncated } = useQuery<boolean>({
+    queryKey: issueTimelineTruncationKey(id), queryFn: skipToken,
+  });
+  const referenceIssuePath = paths.issueDetail(issueRouteRef({ id, identifier: issue?.identifier }));
+  const resolveReference = useMemo(() => {
+    // Never claim uniqueness against a partial comment history.
+    if (commentsTruncated !== false || !issueAttachments || timelineLoading || timelineError || (!guest && !commentTasks)) return undefined;
+    const jumpHref = (targetId: string) => `${referenceIssuePath}#comment-${encodeURIComponent(targetId)}`;
+    const agentNames = new Map(agents.map(({ id, name }) => [id, name]));
+    return createIssueReferenceResolver([
+      ...normalizedTimeline.filter((entry) => entry.type === "comment" && !isDeletedComment(entry)).map((entry) => {
+        const author = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
+        const snippet = descriptionPreview(entry.content ?? "");
+        return {
+          id: entry.id, kind: "comment" as const, href: jumpHref(entry.id),
+          label: snippet ? `${author} · ${snippet}` : entry.actor_name,
+        };
+      }),
+      ...(commentTasks ?? []).map((task) => ({
+        id: task.id, kind: "run" as const, href: jumpHref(task.id), label: agentNames.get(task.agent_id),
+      })),
+      // The issue attachment API returns files in ascending upload order.
+      ...issueAttachments.toReversed().map((file) => ({
+        id: file.id, sha256: file.sha256, kind: "file" as const, label: file.filename,
+        href: attachmentDownloadPath(file.id),
+      })),
+    ]);
+  }, [referenceIssuePath, guest, issueAttachments, normalizedTimeline, timelineLoading, timelineError, commentTasks, commentsTruncated, agents, getActorName]);
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -3831,24 +3799,33 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [deliverableSources],
   );
 
-  // File origins use the deep-link landing path: load missing thread context,
-  // unfold it and wait for virtual rows and their measured heights to settle.
-  const locateOrigin = useCallback(
-    (origin: DeliverableOrigin) => {
-      if (origin.kind === "description") {
-        scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
-        return;
-      }
-      setDeliverableJump((previous) => ({
-        issueId: id,
-        linkedCommentId,
-        linkedRequestToken,
-        commentId: origin.commentId,
-        token: Math.max(previous?.token ?? 0, linkedRequestToken ?? 0) + 1,
-      }));
-    },
-    [scrollContainerEl, id, linkedCommentId, linkedRequestToken],
-  );
+  // Use the existing landing effect to unfold and highlight a target in place.
+  const requestIssueHighlight = useCallback((targetId: string) => {
+    setDeliverableJump((previous) => ({
+      issueId: id,
+      linkedCommentId,
+      linkedRequestToken,
+      commentId: targetId,
+      token: Math.max(previous?.token ?? 0, linkedRequestToken ?? 0) + 1,
+    }));
+  }, [id, linkedCommentId, linkedRequestToken]);
+  const activateIssueReference = useCallback((href: string) => {
+    const anchor = `${referenceIssuePath}#comment-`;
+    if (!href.startsWith(anchor)) return false;
+    const targetId = decodeURIComponent(href.slice(anchor.length));
+    const run = commentTasks?.find((task) => task.id === targetId);
+    if (!run) requestIssueHighlight(targetId);
+    else if (run.status === "queued" || run.status === "dispatched" || run.status === "waiting_local_directory") jumpToRun(targetId);
+    else setReferenceRunId(targetId);
+    return true;
+  }, [referenceIssuePath, requestIssueHighlight, commentTasks, jumpToRun]);
+  const locateOrigin = useCallback((origin: DeliverableOrigin) => {
+    if (origin.kind === "description") {
+      scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    requestIssueHighlight(origin.commentId);
+  }, [scrollContainerEl, requestIssueHighlight]);
 
   // Identifier form, like the issue's own copy link: a pasted link should say
   // which issue it points at.
@@ -5177,6 +5154,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   />
                 )}
 
+                <SourceApprovalCards conversation="issue_id" conversationId={issue.id} sourceId={issue.id} />
                 <div ref={descNoticeRef} className="contents">
                 {!guest && descStatus !== "conflict" && (
                   <AboveComposer active={descStatus !== "saved"} composerEl={stickyComposer ? composerEl : null}>
@@ -5854,7 +5832,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onOpened={deliverableLink.onViewerOpened}
         onClosed={deliverableLink.onViewerClosed}
       >
-        <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
+        <AttachmentVersionsProvider files={deliverableFiles}>
+          <IssueReferenceActivateContext.Provider value={activateIssueReference}>
+            <IssueCommentReferenceContext.Provider value={resolveReference}>{layout}</IssueCommentReferenceContext.Provider>
+          </IssueReferenceActivateContext.Provider>
+        </AttachmentVersionsProvider>
+        {referenceRun && (
+          <TranscriptButton
+            task={referenceRun}
+            agentName=""
+            isLive={referenceRun.status === "running"}
+            renderButton={false}
+            open
+            onOpenChange={(open) => { if (!open) setReferenceRunId(undefined); }}
+          />
+        )}
         {outerPeekOpen && outerPeek && (
           <IssuePeekMentionPublisher
             issueId={id}

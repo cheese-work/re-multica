@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -219,7 +220,7 @@ func validateProjectStatus(status string) error {
 }
 
 func init() {
-	projectCmd.AddCommand(projectListCmd)
+	projectCmd.AddCommand(projectListCmd, newProjectFolderCommand())
 	projectCmd.AddCommand(projectGetCmd)
 	projectCmd.AddCommand(projectProgressCmd)
 	projectCmd.AddCommand(projectOverviewCmd)
@@ -248,6 +249,7 @@ func init() {
 	registerProjectListFlags(projectListCmd)
 
 	// project get
+	projectGetCmd.Flags().Bool("with-folder", false, "Include the project folder ID and path")
 	projectGetCmd.Flags().String("output", "json", "Output format: table or json")
 
 	projectProgressCmd.Flags().String("output", "table", "Output format: table or json")
@@ -320,11 +322,12 @@ const projectListMaxPageSize = 200
 
 func registerProjectCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().String("title", "", "Project title (required)")
+	cmd.Flags().String("folder", "", "Place the project in a folder by ID, name or path")
 	cmd.Flags().String("description", "", "Project description")
 	cmd.Flags().String("status", "", "Project status")
 	cmd.Flags().String("icon", "", "Project icon (emoji)")
 	cmd.Flags().String("lead", "", "Project lead metadata (member or agent; does not bind a Lead Agent — use --lead-agent)")
-	cmd.Flags().String("lead-agent", "", "Lead Agent (agent name or ID) — binds the Project's main chat session")
+	cmd.Flags().String("lead-agent", "", "Your Lead Agent in this project (agent name or ID) — opens your private project chat with it")
 	cmd.Flags().Bool("kickoff", false, "Trigger a one-time opening greeting from the Lead Agent on creation (requires --lead-agent)")
 	cmd.Flags().Bool("checkin", false, "Enable proactive check-in on creation (requires --lead-agent)")
 	cmd.Flags().String("checkin-every", "", "Proactive check-in interval: 30m, 1h, 4h, or 1d (implies --checkin; requires --lead-agent)")
@@ -339,13 +342,14 @@ func registerProjectCreateFlags(cmd *cobra.Command) {
 
 func registerProjectUpdateFlags(cmd *cobra.Command) {
 	cmd.Flags().String("title", "", "New title")
+	cmd.Flags().String("folder", "", "Move to a folder by ID, name or path (use separately from other update flags)")
 	cmd.Flags().String("description", "", "New description")
 	cmd.Flags().String("status", "", "New status")
 	cmd.Flags().String("icon", "", "New icon (emoji)")
 	cmd.Flags().String("lead", "", "New project lead metadata (member or agent; does not bind a Lead Agent — use --lead-agent)")
-	cmd.Flags().String("lead-agent", "", "Attach or hot-swap the Lead Agent (agent name or ID)")
-	cmd.Flags().Bool("clear-lead-agent", false, "Unbind the Lead Agent, archive its main chat, cancel queued tasks, and disable check-in")
-	cmd.Flags().Bool("kickoff", false, "Trigger a one-time opening greeting when binding a Lead Agent for the first time (requires --lead-agent)")
+	cmd.Flags().String("lead-agent", "", "Attach or hot-swap your Lead Agent in this project (agent name or ID); other members keep theirs")
+	cmd.Flags().Bool("clear-lead-agent", false, "Unbind your Lead Agent, archive your project chat with it, cancel its queued tasks, and disable your check-in; other members keep theirs")
+	cmd.Flags().Bool("kickoff", false, "Trigger a one-time opening greeting when this opens the project's first Lead Agent chat; no effect once any member has had one (requires --lead-agent)")
 	cmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
 	cmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD; pass empty string to clear)")
 	cmd.Flags().String("visibility", "", "Switch visibility: workspace or private (its members only)")
@@ -558,6 +562,18 @@ func runProjectGet(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("get project: %w", err)
 	}
 
+	if withFolder, _ := cmd.Flags().GetBool("with-folder"); withFolder {
+		tree, err := loadProjectFolders(ctx, client)
+		if err != nil {
+			return err
+		}
+		project["folder_id"], project["folder_path"] = nil, nil
+		if folderID := tree.projectFolder(projectRef.ID); folderID != "" {
+			project["folder_id"] = folderID
+			project["folder_path"] = tree.path(folderID)
+		}
+	}
+
 	// Breadcrumb to the resources sub-collection. Goes to stderr so JSON on
 	// stdout stays parseable; the `resource_count` field on the response is
 	// the programmatic equivalent. JSON numbers decode as float64.
@@ -582,6 +598,11 @@ func runProjectGet(cmd *cobra.Command, args []string) error {
 			formatProjectArchived(project),
 			strVal(project, "description"),
 		}}
+		if _, ok := project["folder_path"]; ok {
+			headers = append(headers, "FOLDER")
+			rows[0] = append(rows[0], strVal(project, "folder_path"))
+		}
+
 		cli.PrintTable(os.Stdout, headers, rows)
 		return nil
 	}
@@ -706,9 +727,42 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	var folders projectFolderTree
+	var target projectFolder
+	if cmd.Flags().Changed("folder") {
+		folders, err = loadProjectFolders(ctx, client)
+		if err != nil {
+			return err
+		}
+		target, err = folders.resolve(mustString(cmd, "folder"))
+		if err != nil {
+			return err
+		}
+		body["folder_id"] = target.ID
+	}
+
 	var result map[string]any
 	if err := client.PostJSON(ctx, "/api/projects", body, &result); err != nil {
 		return fmt.Errorf("create project: %w", err)
+	}
+
+	if target.ID != "" && strVal(result, "folder_id") != target.ID {
+		id := strVal(result, "id")
+		return fmt.Errorf("project %s was created but folder %s was not confirmed; retry with `multica project update %s --folder %s`", id, target.ID, id, target.ID)
+	}
+	if folderID := strVal(result, "folder_id"); folderID != "" {
+		if target.ID == "" {
+			folders, err = loadProjectFolders(ctx, client)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Project %s created; folder path unavailable: %v\n", strVal(result, "id"), err)
+			}
+		}
+		if path := folders.path(folderID); path != "" {
+			result["folder_path"] = path
+		}
+	}
+	if notice := strVal(result, "folder_notice"); notice != "" {
+		fmt.Fprintln(os.Stderr, notice)
 	}
 
 	output, _ := cmd.Flags().GetString("output")
@@ -719,6 +773,10 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 			strVal(result, "title"),
 			strVal(result, "status"),
 		}}
+		if folderPath := strVal(result, "folder_path"); folderPath != "" {
+			headers = append(headers, "FOLDER")
+			rows[0] = append(rows[0], folderPath)
+		}
 		cli.PrintTable(os.Stdout, headers, rows)
 		return nil
 	}
@@ -727,6 +785,19 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 }
 
 func runProjectUpdate(cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed("folder") {
+		var otherFlag string
+		cmd.LocalNonPersistentFlags().VisitAll(func(flag *pflag.Flag) {
+			if flag.Changed && otherFlag == "" && flag.Name != "folder" && flag.Name != "output" {
+				otherFlag = flag.Name
+			}
+		})
+		if otherFlag != "" {
+			return fmt.Errorf("use --folder separately from --%s", otherFlag)
+		}
+		return runProjectFolderFile(cmd, args[0])
+	}
+
 	leadAgentChanged := cmd.Flags().Changed("lead-agent")
 	leadAgentRaw, _ := cmd.Flags().GetString("lead-agent")
 	leadAgentTrimmed := strings.TrimSpace(leadAgentRaw)

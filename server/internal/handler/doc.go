@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +13,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/service"
+
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -797,6 +798,26 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "failed to bind doc attachments")
 		return
 	}
+	var cancelled []db.AgentTaskQueue
+	if visibilityChanged && doc.Visibility != docVisibilityWorkspace {
+		if err := service.SetPATCancellationCaller(ctx, qtx, pgtype.UUID{}); err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to move doc")
+			}
+			return
+		}
+		cancelled, err = qtx.CancelAgentTasksByDocExceptOriginator(ctx, db.CancelAgentTasksByDocExceptOriginatorParams{DocID: doc.ID, OwnerID: doc.OwnerID})
+		if err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to cancel doc runs")
+			}
+			return
+		}
+		if err := service.SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle doc runs")
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to move doc")
 		return
@@ -808,10 +829,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	summary := docToSummary(doc)
 	if visibilityChanged && doc.Visibility != docVisibilityWorkspace {
-		// Cancel active runs on this doc originated by other members now that it is private.
-		if err := h.TaskService.CancelTasksForDocExceptOriginator(ctx, doc.ID, doc.OwnerID); err != nil {
-			slog.Warn("reclaim doc: cancel non-owner runs failed", "doc_id", uuidToString(doc.ID), "error", err)
-		}
+		h.TaskService.PublishCancelledDocTasks(ctx, cancelled)
 		// Workspace broadcast carries only the doc_id so former viewers drop it
 		// from cache and collab revalidates live editors without leaking private metadata.
 		h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, existing.Visibility, existing.OwnerID, existing.ProjectID, map[string]any{
@@ -864,11 +882,28 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "doc not found")
 		return
 	}
-	if !h.requireDocDeletionFor(w, r, doc) {
+	if !h.requireDocDeletionFor(w, r, q, doc) {
 		return
 	}
 	if err = q.DeleteDoc(ctx, db.DeleteDocParams{ID: id, WorkspaceID: wsUUID}); err != nil {
 		writeError(w, 500, "failed to delete doc")
+		return
+	}
+	if err := service.SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to delete doc")
+		}
+		return
+	}
+	cancelled, err := q.CancelAgentTasksByDoc(ctx, id)
+	if err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to cancel doc runs")
+		}
+		return
+	}
+	if err := service.SettleTerminalTaskState(ctx, q, cancelled...); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to settle doc runs")
 		return
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -876,10 +911,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.observeRunRoom(r, workspaceID, doc.ProjectID)
-	// Runs answering the doc's discussions have nothing left to answer.
-	if err := h.TaskService.CancelTasksForDoc(ctx, id); err != nil {
-		slog.Warn("delete doc: cancel doc runs failed", "doc_id", uuidToString(id), "error", err)
-	}
+	h.TaskService.PublishCancelledDocTasks(ctx, cancelled)
 	h.publishDocEvent(protocol.EventDocDeleted, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{"doc_id": uuidToString(id)})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1323,6 +1355,29 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var cancelled []db.AgentTaskQueue
+	if visibilityChanged && folder.Visibility != docVisibilityWorkspace {
+		if err := service.SetPATCancellationCaller(ctx, qtx, pgtype.UUID{}); err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to move folder")
+			}
+			return
+		}
+		for _, id := range affectedDocUUIDs {
+			tasks, err := qtx.CancelAgentTasksByDocExceptOriginator(ctx, db.CancelAgentTasksByDocExceptOriginatorParams{DocID: id, OwnerID: folder.OwnerID})
+			if err != nil {
+				if !writePATCancelError(w, err) {
+					writeError(w, http.StatusInternalServerError, "failed to cancel folder doc runs")
+				}
+				return
+			}
+			cancelled = append(cancelled, tasks...)
+		}
+		if err := service.SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle folder doc runs")
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to move folder")
 		return
@@ -1333,10 +1388,8 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 		affectedDocIDs := make([]string, len(affectedDocUUIDs))
 		for i, id := range affectedDocUUIDs {
 			affectedDocIDs[i] = uuidToString(id)
-			if err := h.TaskService.CancelTasksForDocExceptOriginator(ctx, id, folder.OwnerID); err != nil {
-				slog.Warn("reclaim folder: cancel non-owner runs failed", "doc_id", affectedDocIDs[i], "error", err)
-			}
 		}
+		h.TaskService.PublishCancelledDocTasks(ctx, cancelled)
 		h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, existing.Visibility, existing.OwnerID, existing.ProjectID, map[string]any{
 			"folder_id":          uuidToString(folder.ID),
 			"doc_ids":            affectedDocIDs,
@@ -1393,7 +1446,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
-	if !h.requireDocFolderDeletionFor(w, r, folder) {
+	if !h.requireDocFolderDeletionFor(w, r, qtx, folder) {
 		return
 	}
 	children, err := qtx.CountDocFolderChildren(ctx, db.CountDocFolderChildrenParams{WorkspaceID: wsUUID, FolderID: folderUUID})
