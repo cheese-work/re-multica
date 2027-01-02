@@ -351,6 +351,15 @@ func (s *Service) runConnectorMetrics(ctx context.Context) {
 	}
 }
 
+// TeamConnected reports whether a catalog app has a usable workspace connection.
+func (s *Service) TeamConnected(ctx context.Context, workspace pgtype.UUID, slug string) bool {
+	if !s.Catalog(ctx, workspace).Allows(slug) {
+		return false
+	}
+	_, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, slug, ScopeTeam)
+	return err == nil
+}
+
 // AccountQuota reads the Sub2API account quota for the burn governor. ok is
 // false when no connected team account asks for it.
 func (s *Service) AccountQuota(ctx context.Context) (pgtype.UUID, []Row, bool, error) {

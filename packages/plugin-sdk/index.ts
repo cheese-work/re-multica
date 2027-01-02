@@ -70,6 +70,18 @@ export interface MetricPoint {
   at: string;
   value: number | null;
   source: string;
+  updated_at?: string;
+}
+
+export interface DashboardSpec {
+  surface: { createSurface: { components: DashboardComponent[] } } | null;
+}
+
+export interface DashboardComponent {
+  id: string;
+  component: string;
+  title?: string;
+  query?: string;
 }
 
 export interface StorageKey {
@@ -239,6 +251,9 @@ export const multica = {
   },
 
   metrics: {
+    dashboard(): Promise<DashboardSpec> {
+      return bridge.request("GET", "/metrics/dashboard");
+    },
     query(name: string): Promise<MetricPoint[]> {
       return bridge.request("GET", `/metrics/${encodeURIComponent(name)}`);
     },

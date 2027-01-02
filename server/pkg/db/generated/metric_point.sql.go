@@ -12,7 +12,7 @@ import (
 )
 
 const clearMetricPoints = `-- name: ClearMetricPoints :exec
-UPDATE metric_point SET value = NULL
+UPDATE metric_point SET value = NULL, updated_at = statement_timestamp()
 WHERE workspace_id = $1 AND source = $2 AND at = $3
 `
 
@@ -28,7 +28,7 @@ func (q *Queries) ClearMetricPoints(ctx context.Context, arg ClearMetricPointsPa
 }
 
 const listMetricPoints = `-- name: ListMetricPoints :many
-SELECT metric, scope_type, scope_id, at, value, source
+SELECT metric, scope_type, scope_id, at, value, source, updated_at
 FROM metric_point
 WHERE workspace_id = $1 AND at >= $2 AND at <= $3
   -- Per-agent rows are job state (RC-703); the endpoint has no agent visibility check.
@@ -46,12 +46,13 @@ type ListMetricPointsParams struct {
 }
 
 type ListMetricPointsRow struct {
-	Metric    string        `json:"metric"`
-	ScopeType string        `json:"scope_type"`
-	ScopeID   string        `json:"scope_id"`
-	At        pgtype.Date   `json:"at"`
-	Value     pgtype.Float8 `json:"value"`
-	Source    string        `json:"source"`
+	Metric    string             `json:"metric"`
+	ScopeType string             `json:"scope_type"`
+	ScopeID   string             `json:"scope_id"`
+	At        pgtype.Date        `json:"at"`
+	Value     pgtype.Float8      `json:"value"`
+	Source    string             `json:"source"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsParams) ([]ListMetricPointsRow, error) {
@@ -75,6 +76,7 @@ func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsPara
 			&i.At,
 			&i.Value,
 			&i.Source,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -87,10 +89,10 @@ func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsPara
 }
 
 const upsertMetricPoint = `-- name: UpsertMetricPoint :exec
-INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, statement_timestamp())
 ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE
-SET value = EXCLUDED.value, source = EXCLUDED.source
+SET value = EXCLUDED.value, source = EXCLUDED.source, updated_at = EXCLUDED.updated_at
 `
 
 type UpsertMetricPointParams struct {

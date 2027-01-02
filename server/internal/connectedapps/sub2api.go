@@ -293,12 +293,31 @@ func sub2apiKeyUsage(ctx context.Context, get Get, now time.Time) ([]Row, error)
 
 // Stored points carry numeric ids only: owners and admins read them.
 func sub2apiQuotaPoints(row Row, now time.Time) []Point {
-	p := Point{Metric: "sub2api_quota_used_percent_" + row["window"].(string), ScopeType: "sub2api_account",
-		ScopeID: strconv.FormatInt(row["account_id"].(int64), 10), Day: now.In(ictZone)}
-	if used, ok := row["used_percent"].(float64); ok {
-		p.Value = &used
+	window := row["window"].(string)
+	quota := Point{
+		Metric: "sub2api_quota_used_percent_" + window, ScopeType: "sub2api_account",
+		ScopeID: strconv.FormatInt(row["account_id"].(int64), 10), Day: now.In(ictZone),
 	}
-	return []Point{p}
+	pace := quota
+	pace.Metric = "sub2api_quota_pace_" + window
+	percent, available := row["used_percent"].(float64)
+	if !available {
+		return []Point{quota, pace}
+	}
+	quota.Value = &percent
+	reset := sub2apiTime(row["resets_at"])
+	span := 168 * time.Hour
+	if window == "5h" {
+		span = 5 * time.Hour
+	}
+	if reset != nil {
+		remaining := reset.Sub(now)
+		if remaining >= 0 && remaining < span {
+			ratio := percent * float64(span) / (100 * float64(span-remaining))
+			pace.Value = &ratio
+		}
+	}
+	return []Point{quota, pace}
 }
 
 func sub2apiKeyPoints(row Row, _ time.Time) []Point {

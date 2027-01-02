@@ -104,12 +104,12 @@ def sql(workspace_id, by_day):
     ws = str(uuid.UUID(workspace_id))
     rows = ",\n".join(
         f"('{ws}','{metric}','maker','{maker}','{dt.date.fromisoformat(day)}',"
-        f"{'NULL' if value is None else repr(float(value))},'{source}')"
+        f"{'NULL' if value is None else repr(float(value))},'{source}',now())"
         for day, pts in sorted(by_day.items()) for metric, maker, value, source in pts)
     return ("\\set ON_ERROR_STOP on\n"  # plain psql exits 0 on an SQL error
-            "INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source) VALUES\n"
+            "INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source, updated_at) VALUES\n"
             f"{rows}\nON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE "
-            "SET value = EXCLUDED.value, source = EXCLUDED.source;\n")
+            "SET value = EXCLUDED.value, source = EXCLUDED.source, updated_at = now();\n")
 
 
 def orca_totals(directory, day):

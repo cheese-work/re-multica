@@ -69,7 +69,8 @@ func TestRollupProjectScope(t *testing.T) {
 	dashboard := chi.NewRouter()
 	dashboard.Route("/api/dashboard", testHandler.MountDashboardRoutes)
 	if err := chi.Walk(dashboard, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if method == http.MethodGet && path != "/api/dashboard/metrics" {
+		// Saved specs and named metrics are not rollups seeded by this fixture.
+		if method == http.MethodGet && path != "/api/dashboard/metrics" && path != "/api/dashboard/page" {
 			routes = append(routes, rollupRoute{path, dashboard.ServeHTTP})
 		}
 		return nil

@@ -2142,6 +2142,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// ui / manual only. `event` is dispatched by the host off the event
 			// bus; `agent` arrives over MCP rather than this HTTP endpoint.
 			r.Post("/hooks/{key}", h.InvokePluginHook)
+			r.Get("/metrics/dashboard", h.GetPluginDashboardPage)
 			r.Get("/metrics/{name}", h.GetPluginMetric)
 		})
 	})
@@ -3193,7 +3194,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Dashboard — workspace-wide token + run-time rollups for the
 			// "/{slug}/dashboard" page. Optional ?project_id filter scopes
 			// the rollup to a single project.
-			r.Route("/api/dashboard", h.MountDashboardRoutes)
+			r.Route("/api/dashboard", func(dashboard chi.Router) {
+				h.MountDashboardRoutes(dashboard)
+				dashboard.Get("/page", h.GetDashboardPage)
+				nonConfigWrite(dashboard).Put("/page", h.PutDashboardPage)
+			})
 
 			// Runtimes
 			r.With(handler.RequireHumanActor).Get("/api/run-verification", h.GetRunVerification)

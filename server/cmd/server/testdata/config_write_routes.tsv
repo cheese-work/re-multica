@@ -500,6 +500,7 @@ http	PUT	/api/apps/tools/class	gated	UpdateAppToolClass
 http	PUT	/api/autopilots/{id}/triggers/{triggerId}/signing-secret	gated	SetAutopilotTriggerSigningSecret
 http	PUT	/api/chat/wakeups/{wakeupId}	non-config	UpdateChatTurnWakeup
 http	PUT	/api/comments/{commentId}/	non-config	UpdateComment
+http	PUT	/api/dashboard/page	non-config	PutDashboardPage
 http	PUT	/api/issue-view-preferences	non-config	PutIssueViewPreference
 http	PUT	/api/issue-workflows/{id}/handoffs/{status}	gated	SetIssueWorkflowHandoff
 http	PUT	/api/issues/{id}/	non-config	UpdateIssue
