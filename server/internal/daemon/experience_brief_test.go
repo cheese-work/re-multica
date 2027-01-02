@@ -37,3 +37,27 @@ func TestExperienceDisposition(t *testing.T) {
 		}
 	}
 }
+
+func TestExperienceCardDeliveryFollowsRenderedBrief(t *testing.T) {
+	task := Task{IssueID: "target", ExperienceCards: []experiencecard.BriefCandidate{{IssueID: "source"}}}
+	var included bool
+	record := func(o *promptOpts) { o.experienceCardsIncluded = &included }
+	for _, tc := range []struct {
+		name    string
+		wakeup  string
+		options []PromptOption
+		want    bool
+	}{
+		{name: "full", want: true},
+		{name: "minimal", options: []PromptOption{WithMinimalBrief()}},
+		{name: "minimal wakeup falls back", options: []PromptOption{WithMinimalBrief()}, wakeup: "wakeup", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task.WakeupID = tc.wakeup
+			prompt := BuildPrompt(task, "claude", append(tc.options, record)...)
+			if shown := strings.Contains(prompt, "mention://issue/source"); shown != tc.want || included != tc.want {
+				t.Fatalf("shown = %v, included = %v, want %v", shown, included, tc.want)
+			}
+		})
+	}
+}

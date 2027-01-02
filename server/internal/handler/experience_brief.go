@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/experiencecard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -19,7 +20,18 @@ import (
 // Read the source and destination audiences in the same statement as the cards.
 // A missing project cannot satisfy either visibility check.
 const claimExperienceCardsSQL = `
-SELECT source.id, source.status_changed_at, source.experience_card
+WITH target_audience AS (
+    SELECT
+        m.role AS membership
+    FROM issue i
+    JOIN project_member pm ON pm.workspace_id = i.workspace_id AND pm.project_id = i.project_id
+    JOIN member m ON m.workspace_id = pm.workspace_id AND m.user_id = pm.user_id
+    WHERE i.id = $1 AND i.workspace_id = $2
+)
+SELECT source.id, source.status_changed_at, source.experience_card,
+       CASE WHEN source.project_id IS NOT DISTINCT FROM target.project_id THEN ARRAY[]::text[]
+            ELSE ARRAY(SELECT membership FROM target_audience)
+       END
 FROM issue target
 JOIN issue source ON source.workspace_id = target.workspace_id AND source.id <> target.id
 LEFT JOIN project p ON p.id = source.project_id AND p.workspace_id = source.workspace_id
@@ -31,14 +43,8 @@ WHERE target.id = $1 AND target.workspace_id = $2
   AND (target.project_id IS NULL OR EXISTS (
       SELECT 1 FROM project dest WHERE dest.id = target.project_id AND dest.workspace_id = target.workspace_id
   ))
-  AND (source.project_id = target.project_id OR (
-      (source.project_id IS NULL OR p.visibility = 'workspace')
-      AND NOT EXISTS (
-          SELECT 1 FROM project_member pm JOIN member m
-          ON m.workspace_id = pm.workspace_id AND m.user_id = pm.user_id
-          WHERE pm.workspace_id = target.workspace_id AND pm.project_id = target.project_id AND m.role = 'guest'
-      )
-  ))
+  AND (source.project_id IS NOT DISTINCT FROM target.project_id
+       OR source.project_id IS NULL OR p.visibility = 'workspace')
 `
 
 func (h *Handler) claimExperienceCards(ctx context.Context, task db.AgentTaskQueue, workspace db.Workspace, ownerID pgtype.UUID, trigger, projectTitle string, repos []RepoData) []experiencecard.BriefCandidate {
@@ -88,8 +94,14 @@ func (h *Handler) claimExperienceCards(ctx context.Context, task db.AgentTaskQue
 		var id pgtype.UUID
 		var date time.Time
 		var raw []byte
-		if rows.Scan(&id, &date, &raw) != nil {
+		var audience []string
+		if rows.Scan(&id, &date, &raw, &audience) != nil {
 			return nil
+		}
+		if slices.ContainsFunc(audience, func(membership string) bool {
+			return !capability.Can(membership, capability.ProjectReadWorkspace, capability.Resource{Visible: true, Listed: true})
+		}) {
+			continue
 		}
 		var stored storedExperienceCard
 		if json.Unmarshal(raw, &stored) != nil || stored.Card.Validate() != nil {
