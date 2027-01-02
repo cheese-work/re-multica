@@ -52,7 +52,9 @@ WITH queue_candidates AS (
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
       AND (sqlc.narg('scope')::uuid IS NULL OR a.workspace_id = sqlc.narg('scope'))
 ), waiting AS (
-    SELECT workspace_id, agent_id, runtime_id, bool_or(can_open AND retry_eligible)::bool AS can_open
+    SELECT workspace_id, agent_id, runtime_id, count(*) FILTER (WHERE retry_eligible) AS queued_count,
+           (min(created_at) FILTER (WHERE retry_eligible))::timestamptz AS oldest_queued_at,
+           bool_or(can_open AND retry_eligible)::bool AS can_open
     FROM queue_candidates
     GROUP BY workspace_id, agent_id, runtime_id
     HAVING min(created_at) <= sqlc.arg('as_of')::timestamptz - interval '10 minutes'
@@ -133,7 +135,15 @@ WITH queue_candidates AS (
 SELECT s.workspace_id, s.agent_id, s.issue_id, s.runtime_id, s.cause::text AS cause, s.incident::text AS incident,
        coalesce(a.name, '')::text AS agent_name,
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
-       coalesce(q.can_open, false)::bool AS can_open
+       coalesce(q.can_open, false)::bool AS can_open,
+       coalesce(q.queued_count, 0)::bigint AS queued_count,
+       q.oldest_queued_at,
+       CASE WHEN s.cause = 'queue' THEN (
+           SELECT count(*) FROM agent_task_queue review
+           JOIN issue review_issue ON review_issue.id = review.issue_id AND review_issue.workspace_id = s.workspace_id
+           WHERE review.agent_id = s.agent_id AND review.runtime_id = s.runtime_id AND review.status = 'queued' AND review.started_at IS NULL
+             AND review.context->'review_unknown_author_lab' = 'true'::jsonb
+       ) ELSE 0 END::bigint AS unknown_author_review_count
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
 LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id AND q.runtime_id = s.runtime_id

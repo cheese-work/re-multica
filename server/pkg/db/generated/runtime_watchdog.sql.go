@@ -146,7 +146,9 @@ WITH queue_candidates AS (
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
       AND ($1::uuid IS NULL OR a.workspace_id = $1)
 ), waiting AS (
-    SELECT workspace_id, agent_id, runtime_id, bool_or(can_open AND retry_eligible)::bool AS can_open
+    SELECT workspace_id, agent_id, runtime_id, count(*) FILTER (WHERE retry_eligible) AS queued_count,
+           (min(created_at) FILTER (WHERE retry_eligible))::timestamptz AS oldest_queued_at,
+           bool_or(can_open AND retry_eligible)::bool AS can_open
     FROM queue_candidates
     GROUP BY workspace_id, agent_id, runtime_id
     HAVING min(created_at) <= $2::timestamptz - interval '10 minutes'
@@ -227,7 +229,15 @@ WITH queue_candidates AS (
 SELECT s.workspace_id, s.agent_id, s.issue_id, s.runtime_id, s.cause::text AS cause, s.incident::text AS incident,
        coalesce(a.name, '')::text AS agent_name,
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
-       coalesce(q.can_open, false)::bool AS can_open
+       coalesce(q.can_open, false)::bool AS can_open,
+       coalesce(q.queued_count, 0)::bigint AS queued_count,
+       q.oldest_queued_at,
+       CASE WHEN s.cause = 'queue' THEN (
+           SELECT count(*) FROM agent_task_queue review
+           JOIN issue review_issue ON review_issue.id = review.issue_id AND review_issue.workspace_id = s.workspace_id
+           WHERE review.agent_id = s.agent_id AND review.runtime_id = s.runtime_id AND review.status = 'queued' AND review.started_at IS NULL
+             AND review.context->'review_unknown_author_lab' = 'true'::jsonb
+       ) ELSE 0 END::bigint AS unknown_author_review_count
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
 LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id AND q.runtime_id = s.runtime_id
@@ -243,15 +253,18 @@ type ListRuntimeStallsParams struct {
 }
 
 type ListRuntimeStallsRow struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	AgentID     pgtype.UUID `json:"agent_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	RuntimeID   pgtype.UUID `json:"runtime_id"`
-	Cause       string      `json:"cause"`
-	Incident    string      `json:"incident"`
-	AgentName   string      `json:"agent_name"`
-	IssueKey    string      `json:"issue_key"`
-	CanOpen     bool        `json:"can_open"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	AgentID                  pgtype.UUID        `json:"agent_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	RuntimeID                pgtype.UUID        `json:"runtime_id"`
+	Cause                    string             `json:"cause"`
+	Incident                 string             `json:"incident"`
+	AgentName                string             `json:"agent_name"`
+	IssueKey                 string             `json:"issue_key"`
+	CanOpen                  bool               `json:"can_open"`
+	QueuedCount              int64              `json:"queued_count"`
+	OldestQueuedAt           pgtype.Timestamptz `json:"oldest_queued_at"`
+	UnknownAuthorReviewCount int64              `json:"unknown_author_review_count"`
 }
 
 // Open only when an overdue run could start and the agent is idle.
@@ -275,6 +288,9 @@ func (q *Queries) ListRuntimeStalls(ctx context.Context, arg ListRuntimeStallsPa
 			&i.AgentName,
 			&i.IssueKey,
 			&i.CanOpen,
+			&i.QueuedCount,
+			&i.OldestQueuedAt,
+			&i.UnknownAuthorReviewCount,
 		); err != nil {
 			return nil, err
 		}

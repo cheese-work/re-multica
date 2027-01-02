@@ -33,6 +33,15 @@
     "no_last_claim": "没有以往的接收记录",
     "update_daemon": "守护进程 {{version}} 版本过旧，无法报告原因。请更新到支持报告队列暂停的版本。",
     "affected_agents": "受影响的智能体：{{agents}}",
+    "task_wait": {
+      "review_evidence_timeout": "读取拉取请求的审查资料时超时",
+      "review_evidence_unavailable": "拉取请求的审查资料不可用",
+      "claim_input_unavailable": "无法加载此次运行的输入",
+      "review_checks": "正在等待拉取请求的检查结果",
+      "claim_failed": "未能启动运行",
+      "attempts_other": "启动失败 {{count}} 次",
+      "next_try": "下次尝试：{{at}}"
+    },
     "resume": {
       "low_disk": "磁盘空间恢复后自动继续",
       "low_memory": "内存可用后自动继续",

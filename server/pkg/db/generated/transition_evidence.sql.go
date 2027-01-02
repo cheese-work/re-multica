@@ -28,7 +28,7 @@ WITH due AS (
 )
 UPDATE github_pull_request pr SET delivery_class_attempted_at = now()
 FROM due WHERE pr.id = due.id
-RETURNING pr.id, pr.workspace_id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.author_login, pr.author_avatar_url, pr.merged_at, pr.closed_at, pr.pr_created_at, pr.pr_updated_at, pr.created_at, pr.updated_at, pr.head_sha, pr.mergeable_state, pr.additions, pr.deletions, pr.changed_files, pr.api_mergeable, pr.api_merge_state_status, pr.checks_rollup_state, pr.snapshot_head_sha, pr.snapshot_fetched_at, pr.local_reporter_id, pr.local_merged_head_sha, pr.deployments, pr.delivery_class, pr.delivery_class_attempted_at, pr.queue_state, pr.dequeue_reason, pr.review_decision
+RETURNING pr.id, pr.workspace_id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.author_login, pr.author_avatar_url, pr.merged_at, pr.closed_at, pr.pr_created_at, pr.pr_updated_at, pr.created_at, pr.updated_at, pr.head_sha, pr.mergeable_state, pr.additions, pr.deletions, pr.changed_files, pr.api_mergeable, pr.api_merge_state_status, pr.checks_rollup_state, pr.snapshot_head_sha, pr.snapshot_fetched_at, pr.local_reporter_id, pr.local_merged_head_sha, pr.deployments, pr.delivery_class, pr.delivery_class_attempted_at, pr.queue_state, pr.dequeue_reason, pr.review_decision, pr.base_ref
 `
 
 // The sweep's next batch to classify: merged pull requests with no class on open
@@ -80,6 +80,7 @@ func (q *Queries) ClaimUnclassifiedPullRequests(ctx context.Context) ([]GithubPu
 			&i.QueueState,
 			&i.DequeueReason,
 			&i.ReviewDecision,
+			&i.BaseRef,
 		); err != nil {
 			return nil, err
 		}

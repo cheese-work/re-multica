@@ -413,14 +413,28 @@ func (h *Handler) resolveAgentReviewSource(ctx context.Context, pr db.GithubPull
 	canonical := slices.Clone(authors)
 	labs := make([][]string, len(authors))
 	models := make([][]string, len(authors))
+	fallback := make([]bool, len(authors))
 	for _, row := range rows {
 		index := row.CommitIndex - 1 // SQL ordinality is one-based.
 		canonical[index] = row.CanonicalAuthor
+		fallback[index] = row.WorkspaceFallback
 		labs[index] = append(labs[index], agentreview.LabForProvider(row.Provider))
 		models[index] = append(models[index], row.Model)
 	}
 	out.AuthorNames = canonical
 	for i, commitLabs := range labs {
+		if fallback[i] {
+			lab := commitLabs[0]
+			for _, other := range commitLabs[1:] {
+				if lab != other {
+					lab = ""
+					break
+				}
+			}
+			out.AuthorLabs = append(out.AuthorLabs, lab)
+			out.AuthorModels = append(out.AuthorModels, "")
+			continue
+		}
 		if len(commitLabs) == 0 {
 			out.AuthorLabs = append(out.AuthorLabs, "")
 			out.AuthorModels = append(out.AuthorModels, "")

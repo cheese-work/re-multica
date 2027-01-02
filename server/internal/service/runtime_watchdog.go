@@ -105,6 +105,11 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 				args.WaitingKeys = append(args.WaitingKeys, key)
 			}
 			machine.agents[row.AgentID] = row.AgentName
+			machine.unknownAuthorReviews += row.UnknownAuthorReviewCount
+			machine.queued += row.QueuedCount
+			if row.OldestQueuedAt.Valid && (!machine.oldest.Valid || row.OldestQueuedAt.Time.Before(machine.oldest.Time)) {
+				machine.oldest = row.OldestQueuedAt
+			}
 			if row.CanOpen && !machine.opening {
 				machine.opening = true
 				machine.runtime = row.RuntimeID
@@ -166,14 +171,14 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 				}
 			}
 			for _, recipient := range byWorkspace[change.WorkspaceID] {
-				visibleWait := wait
+				visibleWait, visibleMachine := wait, machines[change.MachineKey]
 				for _, rt := range membersByMachine[change.MachineKey] {
 					if !RuntimeAllowsUser(rt, recipient) {
-						visibleWait = nil
+						visibleWait, visibleMachine = nil, nil
 						break
 					}
 				}
-				if err := deliverQueueStall(ctx, q, &pending, change, visibleWait, recipient); err != nil {
+				if err := deliverQueueStall(ctx, q, &pending, change, visibleWait, visibleMachine, recipient); err != nil {
 					return err
 				}
 			}
@@ -187,12 +192,15 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 }
 
 type queueStallMachine struct {
-	runtime pgtype.UUID
-	agents  map[pgtype.UUID]string
-	opening bool
+	runtime              pgtype.UUID
+	agents               map[pgtype.UUID]string
+	opening              bool
+	unknownAuthorReviews int64
+	queued               int64
+	oldest               pgtype.Timestamptz
 }
 
-func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, wait *RuntimeQueueWait, recipient pgtype.UUID) error {
+func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, wait *RuntimeQueueWait, machine *queueStallMachine, recipient pgtype.UUID) error {
 	title := "Queue stall cleared for " + change.AffectedAgents
 	body := "No eligible run has been waiting for 10 minutes."
 	severity, phase := "info", "recovered"
@@ -237,6 +245,15 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 			return err
 		}
 		details["machine_queue_wait"] = string(data)
+	}
+	if change.Opened && machine != nil {
+		if wait == nil {
+			body += fmt.Sprintf(" Waiting runs: %d.", machine.queued)
+			if machine.oldest.Valid {
+				body += " Oldest queued since " + machine.oldest.Time.UTC().Format(time.RFC3339) + "."
+			}
+		}
+		body += fmt.Sprintf(" Queued reviews with an unknown author lab: %d.", machine.unknownAuthorReviews)
 	}
 	body += " Affected agents: " + change.AffectedAgents + "."
 	details["runtime_stall"] = "queue/" + phase

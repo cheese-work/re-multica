@@ -36,9 +36,7 @@ export function useMachineQueueWaitText() {
       wait.machine,
       t(($) => $.claim_pause.reason[reason]),
       since && t(($) => $.claim_pause.since, { since }),
-      lastClaim
-        ? t(($) => $.claim_pause.last_claim, { when: lastClaim })
-        : t(($) => $.claim_pause.no_last_claim),
+      lastClaim && t(($) => $.claim_pause.last_claim, { when: lastClaim }),
       t(($) => $.queued, { count: wait.waiting }),
       wait.reason === "old_daemon"
         ? t(($) => $.claim_pause.update_daemon, { version: wait.version ?? "" })
@@ -89,11 +87,13 @@ export function useQueuedRunExplanation(task: AgentTask, agent?: Agent) {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const t = useClaimText();
   const format = useMachineQueueWaitText();
+  const queueWaitText = useQueueWaitText();
   const enabled = task.status === "queued" && !task.restricted;
   const runtimes = useQueuedRuntimeList(wsId, enabled && Boolean(task.runtime_id));
   const { data: tasks } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: false });
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
   if (!enabled) return undefined;
+  if (task.queue_wait) return queueWaitText(task.queue_wait);
   const runtime = runtimes?.find((entry) => entry.id === task.runtime_id);
   const reason = queuedRunReason(task, runtime, claimWorkload(tasks ?? []).active.get(task.runtime_id),
     agent ?? agents?.find((entry) => entry.id === task.agent_id), tasks);
@@ -170,10 +170,28 @@ export function MachineClaimWarnings({ machine, workload }: {
   );
 }
 
+export function useQueueWaitText() {
+  const t = useClaimText();
+  const locale = useLocale();
+  return useCallback((wait: NonNullable<AgentTask["queue_wait"]>) => {
+    const reason = wait.reason === "review_evidence_timeout" || wait.reason === "review_evidence_unavailable" ||
+      wait.reason === "claim_input_unavailable" || wait.reason === "review_checks" ? wait.reason : "claim_failed";
+    const parts = [t(($) => $.claim_pause.task_wait[reason])];
+    if (wait.attempts) parts.push(t(($) => $.claim_pause.task_wait.attempts, { count: wait.attempts }));
+    const next = Date.parse(wait.next_try_at ?? "");
+    if (Number.isFinite(next)) {
+      const at = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(next);
+      parts.push(t(($) => $.claim_pause.task_wait.next_try, { at }));
+    }
+    return parts.join(" · ");
+  }, [t, locale]);
+}
+
 export function AgentClaimWarning({ agentId, runtimes }: { agentId: string; runtimes: AgentRuntime[] }) {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const t = useClaimText();
   const formatWait = useMachineQueueWaitText();
+  const queueWaitText = useQueueWaitText();
   const { data: tasks } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: false });
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
   const queued = tasks?.filter((task) => task.agent_id === agentId && task.status === "queued" && !task.restricted) ?? [];
@@ -181,6 +199,7 @@ export function AgentClaimWarning({ agentId, runtimes }: { agentId: string; runt
   const { active } = claimWorkload(tasks ?? []);
   const agent = agents?.find((entry) => entry.id === agentId);
   const reasons = new Set(queued.flatMap((task) => {
+    if (task.queue_wait) return [t(($) => $.claim_pause.waiting, { reason: queueWaitText(task.queue_wait) })];
     const runtime = currentRuntimes.find((entry) => entry.id === task.runtime_id);
     const reason = queuedRunReason(task, runtime, active.get(task.runtime_id), agent, tasks);
     const wait = runtime?.machine_queue_wait;

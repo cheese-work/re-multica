@@ -38,7 +38,7 @@ import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { queuedClaimReason } from "../../runtimes/components/claim-status";
-import { useClaimText, useRunMachineQueueWait } from "../../runtimes/components/claim-warnings";
+import { useClaimText, useQueueWaitText, useRunMachineQueueWait } from "../../runtimes/components/claim-warnings";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
@@ -460,6 +460,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
   const { t } = useT("issues");
   const claimText = useClaimText();
   const machineWait = useRunMachineQueueWait(task);
+  const queueWaitText = useQueueWaitText();
   const isQueued = task.status === "queued";
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
   const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
@@ -468,6 +469,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
 
   return useMemo(() => {
     if (!isQueued) return t(($) => $.inline_run.queued);
+    if (task.queue_wait) return claimText(($) => $.claim_pause.waiting, { reason: queueWaitText(task.queue_wait) });
     const agent = agents?.find((a) => a.id === task.agent_id);
     const runtime = runtimes?.find((r) => r.id === (task.runtime_id || agent?.runtime_id));
     const presence =
@@ -512,7 +514,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       default:
         return machineWait?.text ?? t(($) => $.inline_run.queued);
     }
-  }, [isQueued, machineWait, agents, runtimes, snapshot, issueTasks, task, name, t, claimText]);
+  }, [isQueued, machineWait, agents, runtimes, snapshot, issueTasks, task, name, t, claimText, queueWaitText]);
 }
 
 const NO_STEERS: readonly DeliveredSteer[] = [];

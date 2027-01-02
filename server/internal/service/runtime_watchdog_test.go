@@ -255,10 +255,20 @@ func TestRuntimeWatchdogQueueIncidentSurvivesReviewRetryDelay(t *testing.T) {
 	review := f.fx.Issue(t, "review retry", testutil.Cols{"status": "agent_review", "status_changed_at": old})
 	task := f.queue("queued", testutil.Cols{
 		"issue_id": review, "created_at": old, "not_before": f.now.Add(time.Minute),
+		"context": []byte(`{"review_unknown_author_lab":true}`),
 	})
 	f.watchdog(0)
 	f.now = f.now.Add(time.Minute)
 	f.watchdog(1)
+
+	var body string
+	if err := f.pool.QueryRow(t.Context(), `SELECT body FROM inbox_item
+		WHERE workspace_id=$1 AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "Queued reviews with an unknown author lab: 1.") {
+		t.Fatalf("stall notice body=%q", body)
+	}
 
 	for range 3 {
 		// Review runtime retries can defer the run without marking a source failure.

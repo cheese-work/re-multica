@@ -33,6 +33,16 @@
     "no_last_claim": "Aucune prise en charge précédente enregistrée",
     "update_daemon": "Le daemon {{version}} est trop ancien pour indiquer la cause. Mettez-le à jour vers une version qui signale les pauses de la file.",
     "affected_agents": "Agents concernés : {{agents}}",
+    "task_wait": {
+      "review_evidence_timeout": "La lecture des éléments de la demande de fusion a expiré",
+      "review_evidence_unavailable": "Les éléments de la demande de fusion sont indisponibles",
+      "claim_input_unavailable": "Impossible de charger les données de cette exécution",
+      "review_checks": "En attente des vérifications de la demande de fusion",
+      "claim_failed": "L’exécution n’a pas pu démarrer",
+      "attempts_one": "{{count}} tentative de démarrage échouée",
+      "attempts_other": "{{count}} tentatives de démarrage échouées",
+      "next_try": "Prochain essai à {{at}}"
+    },
     "resume": {
       "low_disk": "Reprend dès que de l’espace disque est disponible",
       "low_memory": "Reprend dès que de la mémoire est disponible",

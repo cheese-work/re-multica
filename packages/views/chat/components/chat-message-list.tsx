@@ -1,5 +1,7 @@
 "use client";
 
+import { cancellationActorLabel } from "../../agents/components/tabs/task-failure";
+
 import { SourceApprovalCards } from "../../common/source-approval-cards";
 import {
   memo,
@@ -1534,6 +1536,7 @@ function AssistantMessage({
         sessionId={sessionId}
         foldKey={foldKey}
         reason={message.failure_reason}
+        cancelledBy={message.cancelled_by}
         rawError={message.content}
         timeline={timeline}
         elapsedMs={message.elapsed_ms}
@@ -2016,6 +2019,7 @@ function FailureBubble({
   sessionId,
   foldKey,
   reason,
+  cancelledBy,
   rawError,
   timeline,
   elapsedMs,
@@ -2030,6 +2034,7 @@ function FailureBubble({
   sessionId?: string | null;
   foldKey: string;
   reason: string;
+  cancelledBy?: ChatMessage["cancelled_by"];
   rawError: string;
   timeline: ChatTimelineItem[];
   elapsedMs?: number | null;
@@ -2058,6 +2063,8 @@ function FailureBubble({
     [],
   );
 
+  const { t: agentsT } = useT("agents");
+  const stopLabel = cancellationActorLabel({ status: "cancelled", cancelled_by: cancelledBy }, agentsT);
   const meta = resolveChatFailureMeta(reason);
   const isStopped = meta.category === "stopped";
   const isActionNeeded = meta.category === "action";
@@ -2156,7 +2163,7 @@ function FailureBubble({
             className="size-3.5 shrink-0 text-faint-foreground"
             aria-hidden="true"
           />
-          <span>{t(($) => $.message_list.stopped_label)}</span>
+          <span>{stopLabel ?? t(($) => $.message_list.stopped_label)}</span>
           {headerMeta && (
             <>
               <span aria-hidden="true" className="text-faint-foreground">

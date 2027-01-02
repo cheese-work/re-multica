@@ -33,6 +33,15 @@
     "no_last_claim": "이전에 수락한 실행 기록 없음",
     "update_daemon": "데몬 {{version}}은 너무 오래되어 원인을 보고할 수 없습니다. 대기열 일시 중지를 보고하는 버전으로 업데이트하세요.",
     "affected_agents": "영향을 받은 에이전트: {{agents}}",
+    "task_wait": {
+      "review_evidence_timeout": "풀 리퀘스트 검토 자료를 읽는 중 시간이 초과되었습니다",
+      "review_evidence_unavailable": "풀 리퀘스트 검토 자료를 사용할 수 없습니다",
+      "claim_input_unavailable": "이 실행의 입력을 불러오지 못했습니다",
+      "review_checks": "풀 리퀘스트 검사를 기다리는 중입니다",
+      "claim_failed": "실행을 시작하지 못했습니다",
+      "attempts_other": "실행 시작 {{count}}회 실패",
+      "next_try": "다음 시도: {{at}}"
+    },
     "resume": {
       "low_disk": "디스크 공간이 확보되면 재개됩니다",
       "low_memory": "사용 가능한 메모리가 확보되면 재개됩니다",

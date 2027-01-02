@@ -33,6 +33,15 @@
     "no_last_claim": "沒有先前的接收記錄",
     "update_daemon": "常駐程式 {{version}} 版本過舊，無法回報原因。請更新至支援回報佇列暫停的版本。",
     "affected_agents": "受影響的代理程式：{{agents}}",
+    "task_wait": {
+      "review_evidence_timeout": "讀取提取請求的審查資料時逾時",
+      "review_evidence_unavailable": "提取請求的審查資料無法使用",
+      "claim_input_unavailable": "無法載入這次執行的輸入",
+      "review_checks": "正在等待提取請求的檢查結果",
+      "claim_failed": "未能開始執行",
+      "attempts_other": "啟動失敗 {{count}} 次",
+      "next_try": "下次嘗試：{{at}}"
+    },
     "resume": {
       "low_disk": "磁碟空間恢復後自動繼續",
       "low_memory": "有可用記憶體後自動繼續",
