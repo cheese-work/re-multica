@@ -3029,6 +3029,24 @@
       "properties": "自定义属性"
     }
   },
+  "agent_runs": {
+    "pause": "暂停自动运行",
+    "pause_hint": "阻止新的自动运行。排队任务和 @提及仍可启动。",
+    "title": "智能体运行",
+    "running": "运行中",
+    "running_hint": "智能体可以开始新任务。",
+    "paused": "自动运行已暂停",
+    "stopped": "已全部停止",
+    "open": "暂停或停止...",
+    "stop_open": "停止全部...",
+    "stop": "停止全部",
+    "stop_confirm": "使用通行密钥停止",
+    "allow": "使用通行密钥放行",
+    "stop_hint": "正在运行的任务会继续完成。停止状态将持续到所有者或管理员解除。",
+    "allow_hint": "解除停止后将放行排队任务和连接器读取。",
+    "pause_kept": "自动运行仍保持暂停。",
+    "passkey_cancelled": "已取消通行密钥验证，未做任何更改。"
+  },
   "workspace_stop": {
     "title": "停止新的运行和连接器读取",
     "off": "停止开关已关闭",

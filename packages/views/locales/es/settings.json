@@ -3056,6 +3056,24 @@
       "properties": "Propiedades"
     }
   },
+  "agent_runs": {
+    "pause": "Pausar ejecuciones automáticas",
+    "pause_hint": "Bloquea las nuevas ejecuciones automáticas. Las ejecuciones en cola y las @menciones siguen iniciándose.",
+    "title": "Ejecuciones de agentes",
+    "running": "En ejecución",
+    "running_hint": "Los agentes pueden iniciar trabajos nuevos.",
+    "paused": "Ejecuciones automáticas en pausa",
+    "stopped": "Todo detenido",
+    "open": "Pausar o detener…",
+    "stop_open": "Detener todo…",
+    "stop": "Detener todo",
+    "stop_confirm": "Detener con clave de acceso",
+    "allow": "Permitir con clave de acceso",
+    "stop_hint": "Las ejecuciones activas terminan. La detención sigue activa hasta que la desactive un propietario o administrador.",
+    "allow_hint": "Al quitar la detención se reanudan la cola y las lecturas de conectores.",
+    "pause_kept": "La pausa automática sigue activa.",
+    "passkey_cancelled": "Se canceló la clave de acceso. No se hicieron cambios."
+  },
   "workspace_stop": {
     "title": "Bloquear nuevas ejecuciones y lecturas de conectores",
     "off": "El bloqueo está desactivado",

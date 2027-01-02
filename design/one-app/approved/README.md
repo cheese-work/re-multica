@@ -61,3 +61,5 @@ See [View as r2.3](view-as/README.md) for the approved preview flow and correcte
 | App-room viewer · Patch · PWA | [390 × 1080](frames/app-room-viewer-patch-390.html) |
 | Stop on · Member · Desktop | [1440 × 820](frames/stop-on-member-1440.html) |
 | Stop on · Member · PWA | [390 × 844](frames/stop-on-member-390.html) |
+
+[Agent runs r5](agent-runs-r5/README.md) replaces the r2.2 Stop frames for Settings → General.
