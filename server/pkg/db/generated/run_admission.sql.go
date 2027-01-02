@@ -12,7 +12,7 @@ import (
 )
 
 const getNextTodoIssueForAgent = `-- name: GetNextTodoIssueForAgent :one
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card FROM issue i JOIN workspace w ON w.id = i.workspace_id
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card, i.pr_milestone FROM issue i JOIN workspace w ON w.id = i.workspace_id
 WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND i.assignee_id = $2
   AND i.status = 'todo' AND jsonb_typeof(w.settings->'dispatch') = 'object'
   AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
@@ -65,13 +65,14 @@ func (q *Queries) GetNextTodoIssueForAgent(ctx context.Context, arg GetNextTodoI
 		&i.DescriptionRevision,
 		&i.StatusChangedAt,
 		&i.ExperienceCard,
+		&i.PrMilestone,
 	)
 	return i, err
 }
 
 const getRunAdmissionFacts = `-- name: GetRunAdmissionFacts :one
 WITH t AS (
-    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card, w.settings, w.stopped, COALESCE(jsonb_typeof(w.settings->'dispatch') = 'object', false) AS gated
+    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card, i.pr_milestone, w.settings, w.stopped, COALESCE(jsonb_typeof(w.settings->'dispatch') = 'object', false) AS gated
     FROM issue i JOIN workspace w ON w.id = i.workspace_id WHERE i.id = $4
 ), last_run AS (
     SELECT q.context FROM agent_task_queue q, t

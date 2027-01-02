@@ -108,14 +108,14 @@ SELECT * FROM github_pending_installation WHERE installation_id = $1
 -- workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
-    title, state, html_url, branch, author_login, author_avatar_url,
+    title, state, html_url, branch, base_ref, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
     additions, deletions, changed_files, queue_state, dequeue_reason
 )
 SELECT
     $1, $2, $3, $4, $5,
-    $6, $7, $8, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
+    $6, $7, $8, sqlc.narg('branch'), sqlc.arg('base_ref'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
     sqlc.narg('merged_at'), sqlc.narg('closed_at'), $9, $10,
     $11, sqlc.narg('mergeable_state'),
     $12, $13, $14, sqlc.narg('queue_state'), sqlc.narg('dequeue_reason')
@@ -126,6 +126,7 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     state = EXCLUDED.state,
     html_url = EXCLUDED.html_url,
     branch = EXCLUDED.branch,
+    base_ref = COALESCE(NULLIF(EXCLUDED.base_ref,''),github_pull_request.base_ref),
     author_login = EXCLUDED.author_login,
     author_avatar_url = EXCLUDED.author_avatar_url,
     merged_at = EXCLUDED.merged_at,
@@ -169,7 +170,7 @@ RETURNING *;
 -- still accepted — matching UpsertGitHubPullRequest.
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
-    title, state, html_url, branch, author_login, author_avatar_url,
+    title, state, html_url, branch, base_ref, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
     additions, deletions, changed_files,
@@ -177,7 +178,7 @@ INSERT INTO github_pull_request (
 )
 SELECT
     $1, 0, $2, $3, $4,
-    $5, $6, $7, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
+    $5, $6, $7, sqlc.narg('branch'), sqlc.arg('base_ref'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
     sqlc.narg('merged_at'), sqlc.narg('closed_at'), $8, $9,
     $10, NULL,
     $11, $12, $13,
@@ -188,6 +189,7 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     state = EXCLUDED.state,
     html_url = EXCLUDED.html_url,
     branch = EXCLUDED.branch,
+    base_ref = COALESCE(NULLIF(EXCLUDED.base_ref,''),github_pull_request.base_ref),
     author_login = EXCLUDED.author_login,
     author_avatar_url = EXCLUDED.author_avatar_url,
     merged_at = EXCLUDED.merged_at,
@@ -262,7 +264,7 @@ checks AS (
 )
 SELECT
     pr.id, pr.workspace_id, pr.installation_id, pr.repo_owner, pr.repo_name,
-    pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.author_login,
+    pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.base_ref, pr.author_login,
     pr.author_avatar_url, pr.merged_at, pr.closed_at, pr.pr_created_at,
     pr.pr_updated_at, pr.head_sha, pr.mergeable_state,
     pr.additions, pr.deletions, pr.changed_files,
