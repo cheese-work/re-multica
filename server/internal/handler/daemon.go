@@ -3407,13 +3407,27 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 			message: fmt.Sprintf("task is missing its %s", source),
 		}
 	}
+	return h.deferClaimSourceLoad(ctx, task, err, source, sourceID, true)
+}
+
+func (h *Handler) deferClaimSourceLoad(ctx context.Context, task *db.AgentTaskQueue, err error, source, sourceID string, retryTimeout bool) *claimBuildFailure {
 	failure := claimSourceLoadFailure(task, err, source, sourceID)
-	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, "claim source load", map[string]any{
-		"claim_source_error": fmt.Sprintf("load %s: %v", source, err)})
+	fields := map[string]any{"claim_source_error": fmt.Sprintf("load %s: %v", source, err)}
+	var retryErr error
+	if retryTimeout {
+		_, retryErr = h.delayClaimRetry(ctx, task, 15*time.Second, claimRetryBackoff, "claim source load", fields)
+	} else {
+		attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
+		defer cancel()
+		_, retryErr = h.writeClaimRetry(attempt, task, 15*time.Second, claimRetryBackoff, "claim source load", fields)
+	}
 	if retryErr != nil {
 		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
 	}
 	failure.settled = retryErr == nil
+	// The review delay path has already attempted its own recovery.
+	// Leave a still-locked dispatch for reclaim instead of writing a fourth time.
+	failure.awaitStaleReclaim = !retryTimeout && retryErr != nil
 	return failure
 }
 
@@ -3427,10 +3441,18 @@ func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID
 	}
 }
 
-func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
+type claimRetryMode int
+
+const (
+	claimRetryClearFailure claimRetryMode = iota
+	claimRetryKeepFailure
+	claimRetryBackoff
+)
+
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, mode claimRetryMode, reason string, fields map[string]any) (bool, error) {
 	recovery := context.WithoutCancel(ctx)
 	attempt, cancel := context.WithTimeout(recovery, batchClaimRecoveryTimeout)
-	requeued, err := h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+	requeued, err := h.writeClaimRetry(attempt, task, delay, mode, reason, fields)
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		return requeued, err
@@ -3445,12 +3467,12 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	}
 	attempt, cancel = context.WithDeadline(recovery, deadline)
 	defer cancel()
-	return h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+	return h.writeClaimRetry(attempt, task, delay, mode, reason, fields)
 }
 
 // Commit the release and its delay together. The cleanup query matches the
 // exact dispatch and handles parked claims whose pending slot was taken.
-func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
+func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, mode claimRetryMode, reason string, fields map[string]any) (bool, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -3466,7 +3488,7 @@ func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	if err != nil {
 		return false, err
 	}
-	if backoff {
+	if mode == claimRetryBackoff {
 		var previous struct {
 			Failures int `json:"claim_source_failures"`
 		}
@@ -3480,8 +3502,11 @@ func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	}
 	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
 		SET not_before=GREATEST(not_before, now()+make_interval(secs => $2::double precision)),
-		    context=COALESCE(context, '{}'::jsonb) || $3::jsonb
-		WHERE id=$1 RETURNING not_before, context`, task.ID, delay.Seconds(), fields).Scan(&requeued.NotBefore, &requeued.Context)
+		    context=(CASE WHEN $4::boolean
+		        THEN COALESCE(context, '{}'::jsonb) - 'claim_source_error' - 'claim_source_failures'
+		        ELSE COALESCE(context, '{}'::jsonb)
+		    END) || COALESCE($3::jsonb, '{}'::jsonb)
+		WHERE id=$1 RETURNING not_before, context`, task.ID, delay.Seconds(), fields, mode == claimRetryClearFailure).Scan(&requeued.NotBefore, &requeued.Context)
 	if err != nil {
 		return false, err
 	}
