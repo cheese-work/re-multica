@@ -34,17 +34,11 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - When a draft PR is ready for agent review, keep it in draft and run `gh pr edit <number> --add-label codex-review` before waiting for CI. The label starts full CI so the required `backend` and `frontend` checks can pass and review can start. Leave the label on for review-time pushes.
 - Frontend (web client; excludes the native desktop and mobile apps): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`, `pnpm check:ui-motion`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
-- Start every agent test or review database with [`scripts/test-db.sh`](scripts/test-db.sh) from the repository root. It uses a 2 GiB tmpfs and prints a disposable loopback URL. Run `stop` with the same name when the tests finish. For example:
+- Start every agent test or review database with [`scripts/test-db.sh`](scripts/test-db.sh) from the repository root. It passes a disposable URL in `DATABASE_URL` and `TEST_DATABASE_URL` and cleans up when the command returns:
   ```bash
-  (
-    name="multica-test-db-$$-$RANDOM"
-    DATABASE_URL=$(scripts/test-db.sh start "$name") || exit
-    export DATABASE_URL
-    trap 'scripts/test-db.sh stop "$name"' EXIT
-    (cd server && go run ./cmd/migrate up && go test -p 1 ./internal/migrations ./cmd/migrate)
-  )
+  bash scripts/test-db.sh run -- bash -c 'cd server && go run ./cmd/migrate up && go test -p 1 ./internal/migrations ./cmd/migrate'
   ```
-  For packages that require a migrated schema, run `go run ./cmd/migrate up` from `server/` with that URL before testing. Pass `DATABASE_URL` explicitly for `./cmd/server` and `./internal/handler`.
+  Podman bounds the database lifetime after an untrappable kill. The daemon also reclaims run-labelled databases when their run ends.
 - Combined: `make check`; E2E: `pnpm exec playwright test`
 - Mobile: `pnpm --filter @multica/mobile typecheck && pnpm --filter @multica/mobile lint && pnpm --filter @multica/mobile test`
 
