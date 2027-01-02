@@ -478,6 +478,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	origins := allowedOrigins()
 
 	signupConfig := handler.Config{
+		DispatchFollowupEnabled:        os.Getenv("MULTICA_DISPATCH_FOLLOWUP_ENABLED") == "true",
 		AllowSignup:                    os.Getenv("ALLOW_SIGNUP") != "false",
 		AllowedEmails:                  splitAndTrim(os.Getenv("ALLOWED_EMAILS")),
 		AllowedEmailDomains:            splitAndTrim(os.Getenv("ALLOWED_EMAIL_DOMAINS")),
@@ -3346,10 +3347,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.GetAppsOverview)
 				r.Get("/catalog", h.ListAppCatalog)
 				r.Put("/settings", h.UpdateAppSettings)
-				r.Post("/team/connect", h.ConnectTeamApp)
+				r.Get("/team/access/{memberId}", h.TeamConnectionAccess)
+				r.Put("/team/access/{memberId}", h.TeamConnectionAccess)
+				r.With(handler.RequireLoginSession).Post("/team/connect", h.ConnectTeamApp)
 				r.Get("/team/ga4/access", h.CheckGA4Access)
 				r.Get("/team/impact", h.GetTeamAppImpact)
-				r.Delete("/team/connections/{id}", h.DisconnectTeamApp)
+				r.With(handler.RequireLoginSession).Delete("/team/connections/{id}", h.DisconnectTeamApp)
 				r.Post("/team/requests", h.RequestTeamApp)
 				r.Delete("/team/requests", h.DismissTeamAppRequests)
 				r.With(handler.RequireWorkspaceAction(capability.AppConnectionManage)).Post("/personal/connect", h.ConnectPersonalApp)

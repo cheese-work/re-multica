@@ -244,23 +244,24 @@ func LabForModel(model string) string {
 
 // PR is the pull request's current state as read from the forge.
 type PR struct {
-	HeadSHA, BaseSHA string
-	Labels           []string // nil means unknown; an empty slice means no labels
-	Files            []string // changed files; both paths for a rename
-	AuthorNames      []string // commit author names
-	AuthorLabs       []string // lab of every agent that authored a commit
-	AuthorModels     []string // aligned with AuthorLabs; empty when no model was recorded
+	HeadSHA, BaseSHA, BaseRef string
+	PreviousReviewProven      bool     // the forge proved continuity from this PASS
+	Labels                    []string // nil means unknown; an empty slice means no labels
+	Files                     []string // changed files; both paths for a rename
+	AuthorNames               []string // commit author names
+	AuthorLabs                []string // lab of every agent that authored a commit
+	AuthorModels              []string // aligned with AuthorLabs; empty when no model was recorded
 }
 
 // Pass is a recorded independent PASS and the PR state it covered.
 type Pass struct {
-	HeadSHA, BaseSHA    string
-	Labels              []string // nil means unknown; an empty slice means no labels
-	ReviewerLab         string
-	ReviewerName        string
-	ReviewerModel       string // from a fresh-session receipt; empty when unproven
-	SameLabCleanSession bool
-	RoutedCleanSession  bool // the runtime route chose this clean session
+	HeadSHA, BaseSHA, BaseRef string
+	Labels                    []string // nil means unknown; an empty slice means no labels
+	ReviewerLab               string
+	ReviewerName              string
+	ReviewerModel             string // from a fresh-session receipt; empty when unproven
+	SameLabCleanSession       bool
+	RoutedCleanSession        bool // the runtime route chose this clean session
 }
 
 // Decision is the status to post on the PR head.
@@ -317,8 +318,10 @@ func Decide(pr PR, pass *Pass) Decision {
 	if pass == nil {
 		return d(StatePending, "Tier %s: waiting for a cross-lab PASS on %s", c.Tier, head)
 	}
-	if pass.HeadSHA != pr.HeadSHA || pass.BaseSHA != pr.BaseSHA || pass.Labels == nil ||
-		!slices.Equal(normLabels(pass.Labels), normLabels(pr.Labels)) {
+	exact := pass.HeadSHA == pr.HeadSHA && pass.BaseSHA == pr.BaseSHA
+	sameBase := pass.BaseRef != "" && pass.BaseRef == pr.BaseRef
+	if (!exact && !(sameBase && pr.PreviousReviewProven && fullSHA.MatchString(pass.HeadSHA) && fullSHA.MatchString(pass.BaseSHA))) || (pass.BaseRef != "" && !sameBase) ||
+		pass.Labels == nil || !slices.Equal(reviewLabels(pass.Labels), reviewLabels(pr.Labels)) {
 		return d(StatePending, "PASS covers another head, base or label set; review %s again", head)
 	}
 	known := func(lab string) bool { return slices.Contains(labs, lab) }
@@ -338,10 +341,18 @@ func Decide(pr PR, pass *Pass) Decision {
 		!CleanSessionAllowed(c.Tier == Tier01, pr.AuthorLabs, pr.AuthorModels, pass.ReviewerLab, pass.ReviewerModel) {
 		return d(StateFailure, "Same-lab review requires an ordinary PR and a receipt with a different model")
 	}
+	if pass.HeadSHA != pr.HeadSHA {
+		head += " (carried from " + pass.HeadSHA[:7] + ")"
+	}
 	if pass.SameLabCleanSession {
 		return d(StateSuccess, "Tier %s · PASS by %s at %s · same lab, clean session", c.Tier, pass.ReviewerLab, head)
 	}
 	authors := slices.Clone(pr.AuthorLabs)
 	slices.Sort(authors)
 	return d(StateSuccess, "Tier %s · PASS by %s, authors %s, at %s", c.Tier, pass.ReviewerLab, strings.Join(slices.Compact(authors), "+"), head)
+}
+
+// The independent hold check still uses the full label set.
+func reviewLabels(labels []string) []string {
+	return slices.DeleteFunc(normLabels(labels), func(label string) bool { return label == "hold" })
 }

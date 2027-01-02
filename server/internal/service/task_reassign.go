@@ -302,6 +302,7 @@ func (s *TaskService) ReassignQueuedIssueTask(
 			CancelledByType:     pgtype.Text{String: cancelledBy.Type, Valid: cancelledBy.Type != ""},
 			CancelledByID:       cancelledBy.ID,
 			CancelledByName:     pgtype.Text{String: cancelledBy.Name, Valid: cancelledBy.Name != ""},
+			CancellationSource:  cancelledBy.cancellationSourceJSON(),
 			ReassignedToTaskID:  util.UUIDToString(targetTask.ID),
 			ReassignedToAgentID: util.UUIDToString(targetAgentID),
 		})
