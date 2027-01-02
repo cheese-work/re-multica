@@ -5633,6 +5633,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			const message = "Standalone Qoder is unavailable when GitHub read grants are enabled"
 			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, message, taskfailure.ReasonRuntimeAccessDenied, "qoder_github_read_grant", http.StatusForbidden, message)
 		}
+		if task.IssueID.Valid {
+			resp.ExperienceCards = h.claimExperienceCards(r.Context(), *task, ws, agent.OwnerID, resp.TriggerCommentContent, resp.ProjectTitle, resp.Repos)
+		}
 		resp.WorkspaceSlug = ws.Slug
 		if issueNumber > 0 {
 			resp.IssueIdentifier = service.IssueIdentifier(ws.IssuePrefix, issueNumber)

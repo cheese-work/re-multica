@@ -189,6 +189,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
 	b.WriteString(opts.confirmedAnswers)
+	b.WriteString(buildExperienceCardsBlock(task))
 	return b.String()
 }
 
@@ -277,6 +278,7 @@ type promptOpts struct {
 	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
 	confirmedAnswers            string
 	minimalBrief                bool
+	experienceCardsIncluded     *bool
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -493,7 +495,11 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	for _, apply := range options {
 		apply(&opts)
 	}
-	if minimalPromptApplies(task, opts) {
+	minimal := minimalPromptApplies(task, opts)
+	if opts.experienceCardsIncluded != nil {
+		*opts.experienceCardsIncluded = !minimal && len(task.ExperienceCards) != 0
+	}
+	if minimal {
 		return buildMinimalIssuePrompt(task, opts)
 	}
 	body := buildPromptBodyWithOptions(task, provider, opts)

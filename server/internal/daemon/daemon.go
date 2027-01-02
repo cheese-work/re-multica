@@ -7389,6 +7389,12 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 		d.observeProviderOutcome(task, result.Status == "completed", reason, result.Comment)
 	}
+	if result.Status == "completed" && result.ExperienceCardsIncluded {
+		for _, card := range task.ExperienceCards {
+			taskLog.Info("experience card disposition", "source_issue_id", card.IssueID,
+				"disposition", experienceDisposition(result.Comment, card.IssueID))
+		}
+	}
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
 	// Write GC metadata after the task finishes so the periodic GC loop
@@ -11524,6 +11530,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithPriorContextSnapshot(&prevSnap))
 		}
 	}
+	var experienceCardsIncluded bool
+	promptOptions = append(promptOptions, func(o *promptOpts) {
+		o.experienceCardsIncluded = &experienceCardsIncluded
+	})
 	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 	if len(task.FirstTurnIssue) > 0 && !firstTurnIssueFitsCommandLine(runtime.GOOS, provider, runtimeBrief, prompt) {
 		// Too long for this runtime's command line: open with the reads instead.
@@ -11862,6 +11872,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		)
 		return TaskResult{Status: "completed", Comment: "", WorkDir: env.WorkDir, EnvRoot: env.RootDir}, nil
 	}
+
+	defer func() {
+		taskResult.ExperienceCardsIncluded = experienceCardsIncluded
+	}()
 
 	// Authenticate the localhost repo-checkout endpoint with the same
 	// task-scoped token the child receives. The endpoint derives identity and

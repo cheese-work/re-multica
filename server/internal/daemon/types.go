@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 
+	"github.com/multica-ai/multica/server/internal/experiencecard"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
@@ -205,7 +206,9 @@ type Task struct {
 	// sub-issue; unrelated to the quick-create ParentIssueID above. Absent on
 	// old servers and for issues without a parent, and then no parent block is
 	// rendered.
-	ParentIssue *ParentIssueData `json:"parent_issue,omitempty"`
+	ParentIssue     *ParentIssueData                `json:"parent_issue,omitempty"`
+	ExperienceCards []experiencecard.BriefCandidate `json:"experience_cards,omitempty"`
+
 	// ConfirmedAnswers are candidates; the daemon verifies each against the
 	// repo cache before a turn may repeat it (RC-678).
 	ConfirmedAnswers []ConfirmedAnswer `json:"confirmed_answers,omitempty"`
@@ -399,10 +402,11 @@ type TaskResult struct {
 	WorkDir    string `json:"work_dir,omitempty"`   // working directory used during execution
 	// DurableWorkDir replaces WorkDir only after a disposable local worktree
 	// was finalized and its removal was confirmed. Empty keeps WorkDir authoritative.
-	DurableWorkDir     string `json:"durable_work_dir,omitempty"`
-	EnvRoot            string `json:"-"` // env root dir for writing GC metadata (not sent to server)
-	FailureReason      string `json:"-"` // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
-	NoToolCallsStarted bool   `json:"-"` // positive evidence from the original prompt
+	DurableWorkDir          string `json:"durable_work_dir,omitempty"`
+	EnvRoot                 string `json:"-"` // env root dir for writing GC metadata (not sent to server)
+	FailureReason           string `json:"-"` // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
+	ExperienceCardsIncluded bool   `json:"-"` // The rendered prompt included the claimed cards.
+	NoToolCallsStarted      bool   `json:"-"` // positive evidence from the original prompt
 	// ProcessCleanupCheck is set when this daemon keeps checking the leftover
 	// processes of a cleanup_unconfirmed run (process_cleanup_watch.go).
 	ProcessCleanupCheck bool `json:"-"`
