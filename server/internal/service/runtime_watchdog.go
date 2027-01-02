@@ -167,11 +167,7 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 		action = fmt.Sprintf("Reconnect the machine running %q, then check its runtime page.", change.RuntimeName)
 	}
 	title := change.AgentName + "'s queue is stalled"
-	body := pgtype.Text{String: fmt.Sprintf("%s Waiting runs: %d. Oldest queued since %s.",
-		action, queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339)), Valid: true}
-	if queue.UnknownAuthorReviewCount > 0 {
-		body.String += fmt.Sprintf(" Queued reviews with an unknown author lab: %d.", queue.UnknownAuthorReviewCount)
-	}
+	body := queueStalledNoticeBody(action, queue.QueuedCount, queue.OldestQueuedAt.Time, queue.UnknownAuthorReviewCount)
 	id, restoreErr := q.RestoreRuntimeQueueNotice(ctx, db.RestoreRuntimeQueueNoticeParams{
 		WorkspaceID: change.WorkspaceID, RecipientID: change.RuntimeOwnerID,
 		IncidentID: util.UUIDToString(change.IncidentID), Title: title, Body: body, Details: details,
@@ -205,10 +201,11 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 		if err != nil {
 			return err
 		}
-		if wait != nil && wait.Oldest != nil && wait.Waiting > queue.QueuedCount {
-			body.String = fmt.Sprintf("%s Waiting runs: %d. Oldest queued since %s.",
-				action, wait.Waiting, wait.Oldest.UTC().Format(time.RFC3339))
+		oldest, count := queue.OldestQueuedAt.Time, queue.QueuedCount
+		if wait != nil && wait.Oldest != nil && wait.Waiting > count {
+			oldest, count = *wait.Oldest, wait.Waiting
 		}
+		body = queueStalledNoticeBody(action, count, oldest, queue.UnknownAuthorReviewCount)
 		rows, err := q.UpdateMachineQueueNotice(ctx, db.UpdateMachineQueueNoticeParams{
 			WorkspaceID: change.WorkspaceID, RecipientID: change.RuntimeOwnerID,
 			MachineKey: machineKey, MemberKey: memberKey, Phase: stalled,
@@ -237,6 +234,14 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 		Title: title, Details: details, Body: body, ActorType: pgtype.Text{String: "system", Valid: true},
 	}})
 	return err
+}
+
+func queueStalledNoticeBody(action string, count int64, oldest time.Time, unknownAuthors int64) pgtype.Text {
+	body := fmt.Sprintf("%s Waiting runs: %d. Oldest queued since %s.", action, count, oldest.UTC().Format(time.RFC3339))
+	if unknownAuthors > 0 {
+		body += fmt.Sprintf(" Queued reviews with an unknown author lab: %d.", unknownAuthors)
+	}
+	return pgtype.Text{String: body, Valid: true}
 }
 
 func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries, change db.SyncRuntimeQueueIncidentsRow) (*RuntimeQueueWait, string, error) {
