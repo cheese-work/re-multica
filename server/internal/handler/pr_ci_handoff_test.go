@@ -123,7 +123,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		case r.Method == http.MethodPost && r.URL.Path == fmt.Sprintf("/app/installations/%d/access_tokens", inst):
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprint(w, `{"token":"ghs_test","permissions":{"pull_requests":"read","checks":"read","statuses":"read","issues":"read"}}`)
-		case r.URL.Path == "/repos/acme/ci-handoff/pulls/1":
+		case r.URL.Path == "/repos/acme/ci-handoff/pulls/1" || r.URL.Path == "/repos/acme/ci-handoff/pulls/2":
 			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"body":%q,"mergeable":%t,"mergeable_state":"draft","state":"open","draft":true,"merged":false,"labels":%s,"updated_at":%q}`, current.head, current.body, current.mergeable, current.labels, current.updated)
 		case strings.HasSuffix(r.URL.Path, "/commits/"+current.head):
 			if lookup := authorLookup.Load(); lookup != nil {
@@ -414,9 +414,22 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		id := dbfx.Issue(t, "Red review Stop", testutil.Cols{
 			"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
 		})
+		// Keep the transaction assertions off the PR used by the webhook
+		// fixture, which can have a trailing refresh after its callback.
+		stopPR, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+			WorkspaceID: pr.WorkspaceID, InstallationID: inst, RepoOwner: pr.RepoOwner, RepoName: pr.RepoName,
+			PrNumber: 2, Title: "Stop fixture", State: "draft", HeadSha: newHead, Branch: pr.Branch, AuthorLogin: pr.AuthorLogin,
+			PrCreatedAt: pr.PrCreatedAt, PrUpdatedAt: pr.PrUpdatedAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbfx.Cleanup(t, "DELETE FROM github_pull_request WHERE id=$1", stopPR.ID)
+		dbfx.Exec(t, `UPDATE github_pull_request SET snapshot_head_sha=head_sha,
+			snapshot_fetched_at=now(), api_mergeable='MERGEABLE', checks_rollup_state='FAILURE' WHERE id=$1`, stopPR.ID)
 		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
 		dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
-		dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+		dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, stopPR.ID)
 		dbfx.Task(t, worker, authorRun, testutil.Cols{"issue_id": id})
 		other := dbfx.Agent(t, "another agent on the PR branch", runtime)
 		dbfx.Task(t, other, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed",
@@ -433,17 +446,17 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		if result.author != parseUUID(worker) {
 			t.Fatalf("shared branch resolved author %s, want %s", uuidToString(result.author), worker)
 		}
+		reviewTask := db.AgentTaskQueue{AgentID: parseUUID(reviewer), OriginatorUserID: parseUUID(testUserID)}
+		stale := prs[0]
+		stale.SnapshotFetchedAt.Time = stale.SnapshotFetchedAt.Time.Add(-time.Second)
+		if sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, stale, reviewTask, result.author); sent || err != nil {
+			t.Fatalf("changed snapshot must skip hand-back: sent=%t, err=%v", sent, err)
+		}
 		note := reviewCITimeoutNote(prs[0].PrNumber, prs[0].HeadSha)
 		dbfx.ExerciseRecoveryStops(t, id, worker, runtime, nil, func(t *testing.T, allow bool) {
 			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), id, note)
 			for range 2 {
-				latest, err := testHandler.Queries.ListPullRequestsByIssue(t.Context(), row.ID)
-				if err != nil || len(latest) != 1 {
-					t.Fatalf("linked PR: %v, %v", latest, err)
-				}
-				sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, latest[0], db.AgentTaskQueue{
-					AgentID: parseUUID(reviewer), OriginatorUserID: parseUUID(testUserID),
-				}, result.author)
+				sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, prs[0], reviewTask, result.author)
 				if (allow && (!sent || err != nil)) || (!allow && (sent || !errors.Is(err, errRecoveryStopped))) {
 					t.Fatalf("red handback sent=%t, err=%v, want allowed=%t", sent, err, allow)
 				}
