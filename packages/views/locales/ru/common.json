@@ -141,7 +141,7 @@
     "context_whitespace_count_few": "{{count}} изменения (только пробельные символы)",
     "context_whitespace_count_many": "{{count}} изменений (только пробельные символы)",
     "context_whitespace_count_other": "{{count}} изменений (только пробельные символы)",
-    "context_spacing_also_changed": "Пробельные символы тоже изменились. Проверьте выделенный текст.",
+    "context_spacing_not_counted": "Изменения пробельных символов не учитываются. Проверьте выделенный текст.",
     "another_context_pending": "По этой задаче есть ещё одно предложение по контексту агента.",
     "context_change_count_few": "{{count}} изменения текста",
     "context_change_count_many": "{{count}} изменений текста",
