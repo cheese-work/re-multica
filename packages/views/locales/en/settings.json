@@ -41,6 +41,7 @@
     "test_cost": "Each check sends one small request per model and may use Sub2API quota.",
     "changed": "These settings may have changed. Review the current machine and checks before trying again.",
     "discard": "Discard edits",
+    "open_step": "Open setup step: {{step}}",
     "setup": "Connection setup",
     "source": "Model source",
     "workspace_connection": "Workspace connection",

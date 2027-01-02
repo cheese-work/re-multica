@@ -41,6 +41,7 @@
     "test_cost": "Chaque test envoie une petite requête par modèle et peut consommer du quota Sub2API.",
     "changed": "Ces paramètres ont peut-être changé. Vérifiez la machine et les résultats avant de réessayer.",
     "discard": "Annuler les modifications",
+    "open_step": "Ouvrir l’étape de configuration : {{step}}",
     "setup": "Configurer la connexion",
     "source": "Source du modèle",
     "workspace_connection": "Connexion de l’espace de travail",

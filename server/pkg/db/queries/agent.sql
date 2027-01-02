@@ -2269,7 +2269,7 @@ SET status = 'cancelled',
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
     cancelled_by_name = sqlc.narg('cancelled_by_name'),
-    context = CASE
+    context = COALESCE(CASE
       WHEN task.trigger_comment_id IS NULL
        AND COALESCE(cardinality(task.coalesced_comment_ids), 0) = 0 THEN task.context
       ELSE COALESCE(task.context, '{}'::jsonb) || jsonb_build_object(
@@ -2280,7 +2280,7 @@ SET status = 'cancelled',
           WHERE i.id = task.issue_id
             AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
         ), '{}'::jsonb))
-    END,
+    END, '{}'::jsonb) || jsonb_build_object('cancellation_source', sqlc.narg('cancellation_source')::jsonb),
     delivered_comment_ids = CASE
       -- Chat and ordinary issue tasks almost never carry a delegated-failure
       -- recovery signal. Only validate recovery lineage after the cheap
@@ -2424,7 +2424,9 @@ UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
-    cancelled_by_name = sqlc.narg('cancelled_by_name')
+    cancelled_by_name = sqlc.narg('cancelled_by_name'),
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+      'cancellation_source', sqlc.narg('cancellation_source')::jsonb)
 WHERE id = sqlc.arg('id')
   AND chat_session_id = sqlc.arg('chat_session_id')
   AND status = 'queued'
@@ -4067,6 +4069,7 @@ SET status = 'cancelled',
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
     cancelled_by_name = sqlc.narg('cancelled_by_name'),
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'cancellation_source', sqlc.narg('cancellation_source')::jsonb,
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', sqlc.arg('reassigned_to_task_id')::text,
         'reassigned_to_agent_id', sqlc.arg('reassigned_to_agent_id')::text,
