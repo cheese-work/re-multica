@@ -4012,6 +4012,15 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if status == "in_progress" || status == "todo" && (assigneeType.String == "agent" || assigneeType.String == "squad") {
+		values, _ := json.Marshal(req.Properties)
+		if err := h.startMilestone(r.Context(), wsUUID, workflowProjectID, values, pgtype.UUID{}, status); err != nil {
+			if !writeTransitionGateError(w, err) {
+				writeError(w, 503, "Milestone unavailable")
+			}
+			return
+		}
+	}
 	properties, ok := parseIssueCreateProperties(w, req.Properties)
 	if !ok {
 		return

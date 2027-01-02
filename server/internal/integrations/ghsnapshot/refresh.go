@@ -661,7 +661,7 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		reviewDecision = stored.ReviewDecision
 	}
 
-	if !lifecycleChanged && stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
+	if !lifecycleChanged && (snap.BaseRef == "" || snap.BaseRef == stored.BaseRef) && stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
 		stored.ApiMergeable == mergeable &&
 		stored.ApiMergeStateStatus == mergeState &&
 		stored.ChecksRollupState == rollup && stored.ReviewDecision == reviewDecision {
@@ -692,6 +692,7 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 	}
 
 	n, err := q.UpdateGitHubPRSnapshot(ctx, db.UpdateGitHubPRSnapshotParams{
+		BaseRef:             snap.BaseRef,
 		ApiMergeable:        mergeable,
 		ApiMergeStateStatus: mergeState,
 		ChecksRollupState:   rollup,

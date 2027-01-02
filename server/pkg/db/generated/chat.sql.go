@@ -3483,14 +3483,21 @@ func (q *Queries) ListChatSessionsByCreator(ctx context.Context, arg ListChatSes
 }
 
 const listChatTaskInputOwnersByTaskIDs = `-- name: ListChatTaskInputOwnersByTaskIDs :many
-SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id
+SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id,
+       status, cancelled_by_type, cancelled_by_id, cancelled_by_name,
+       CASE WHEN status = 'cancelled' THEN context->'cancellation_source' END::jsonb AS cancellation_source
 FROM agent_task_queue
 WHERE id = ANY($1::uuid[])
 `
 
 type ListChatTaskInputOwnersByTaskIDsRow struct {
-	ID          pgtype.UUID `json:"id"`
-	InputTaskID pgtype.UUID `json:"input_task_id"`
+	ID                 pgtype.UUID `json:"id"`
+	InputTaskID        pgtype.UUID `json:"input_task_id"`
+	Status             string      `json:"status"`
+	CancelledByType    pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID      pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName    pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource []byte      `json:"cancellation_source"`
 }
 
 // Resolves the input-owner task ID (chat_input_task_id, defaulting to id)
@@ -3507,7 +3514,15 @@ func (q *Queries) ListChatTaskInputOwnersByTaskIDs(ctx context.Context, taskIds 
 	items := []ListChatTaskInputOwnersByTaskIDsRow{}
 	for rows.Next() {
 		var i ListChatTaskInputOwnersByTaskIDsRow
-		if err := rows.Scan(&i.ID, &i.InputTaskID); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.InputTaskID,
+			&i.Status,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.CancellationSource,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
