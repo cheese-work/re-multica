@@ -33,3 +33,31 @@ WHERE newest.revoked_at IS NULL AND newest.expires_at > now()
   AND c.question_answer->'decision_expires_at' IS NOT NULL AND ca.revoked_at IS NULL
 ORDER BY newest.created_at DESC, newest.answer_id DESC
 LIMIT 10;
+
+-- name: ListOwnerQuestionReplayCandidates :many
+-- Preserve newest-first ordering even for an answer that can no longer block.
+-- The handler selects the first matching decision before checking eligibility.
+SELECT card.question, COALESCE(
+    card.deleted_at IS NULL AND answer.id IS NOT NULL AND answer.deleted_at IS NULL
+    AND answer.author_type = 'member' AND answer.actor_source = 'session'
+    AND answer.question_answer->'answers'->0 IS NOT NULL
+    AND lower(btrim(answer.question_answer->>'note')) IN ('shiftleft: đừng hỏi lại', 'đừng hỏi lại', 'do not ask again')
+    AND decision.revoked_at IS NULL AND (decision.expires_at IS NULL OR decision.expires_at > now())
+    AND confirmed.revoked_at IS NULL, false
+)::boolean AS can_block, answer.id AS answer_id, answer.author_id
+FROM comment card
+LEFT JOIN comment answer ON answer.id = card.question_answer_comment_id AND answer.parent_id = card.id
+    AND answer.workspace_id = card.workspace_id AND answer.issue_id = card.issue_id
+LEFT JOIN owner_decision decision ON decision.workspace_id = answer.workspace_id AND decision.answer_id = answer.id
+LEFT JOIN confirmed_answer confirmed ON confirmed.workspace_id = answer.workspace_id AND confirmed.source_comment_id = answer.id
+WHERE card.workspace_id = @workspace_id AND card.issue_id = @issue_id
+  AND card.question_answered_at IS NOT NULL
+  AND CASE WHEN sqlc.arg(match_references)::boolean THEN
+      card.question->>'gate' = sqlc.arg(question_payload)::jsonb->>'gate'
+      AND (card.question->>'decision_kind') IS NOT DISTINCT FROM (sqlc.arg(question_payload)::jsonb->>'decision_kind')
+      AND (card.question->'scope') IS NOT DISTINCT FROM (sqlc.arg(question_payload)::jsonb->'scope')
+      AND card.question->'ui_comparison' IS NULL
+  ELSE (card.question - 'prior_status' - 'released_status' - 'review_candidate') =
+      (sqlc.arg(question_payload)::jsonb - 'prior_status' - 'released_status' - 'review_candidate')
+  END
+ORDER BY card.question_answered_at DESC, card.id DESC;

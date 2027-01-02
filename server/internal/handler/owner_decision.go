@@ -5,13 +5,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -102,6 +108,82 @@ func (h *Handler) ownerDecisionCandidates(r *http.Request, issue db.Issue, rawQu
 		return nil
 	}
 	return rows
+}
+
+var (
+	ownerQuestionSHA = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b`)
+	ownerQuestionPR  = regexp.MustCompile(`(?i)\b(?:https?://github\.com/[\w.-]+/[\w.-]+/pull/|[\w.-]+/[\w.-]+#|PR[ \t]+\\?#)[1-9][0-9]*\b`)
+)
+
+func ownerQuestionReferences(question agentquestion.Payload) []string {
+	text := question.Text
+	for _, q := range question.Questions {
+		text += "\n" + q.Title
+	}
+	refs := ownerQuestionSHA.FindAllString(text, -1)
+	for _, pr := range ownerQuestionPR.FindAllString(text, -1) {
+		pr = strings.ToLower(pr)
+		if repo, number, ok := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(pr, "https://"), "http://"), "/pull/"); ok {
+			pr = strings.TrimPrefix(repo, "github.com/") + "#" + number
+		} else if !strings.Contains(pr, "/") {
+			_, number, _ := strings.Cut(pr, "#")
+			pr = "pr#" + number
+		}
+		refs = append(refs, pr)
+	}
+	for i := range refs {
+		refs[i] = strings.ToLower(refs[i])
+	}
+	slices.Sort(refs)
+	return slices.Compact(refs)
+}
+
+// Match revision-specific cards by their decision fields and references. Without
+// a reference, require the original payload to avoid conflating unrelated asks.
+func (h *Handler) refuseOwnerQuestionReplay(w http.ResponseWriter, r *http.Request, issue db.Issue, question *agentquestion.Payload, raw []byte) bool {
+	if question == nil || !ownerDecisionGate(*question) || question.UIComparison != nil {
+		return false
+	}
+	refs := ownerQuestionReferences(*question)
+	_, identity := ownerDecisionIdentity(*question)
+	candidates, err := h.Queries.ListOwnerQuestionReplayCandidates(r.Context(), db.ListOwnerQuestionReplayCandidatesParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, QuestionPayload: raw, MatchReferences: len(refs) != 0,
+	})
+	if err == nil {
+		for _, candidate := range candidates {
+			if len(refs) != 0 {
+				var original agentquestion.Payload
+				if json.Unmarshal(candidate.Question, &original) != nil {
+					continue
+				}
+				_, originalIdentity := ownerDecisionIdentity(original)
+				if originalIdentity != identity || !slices.Equal(refs, ownerQuestionReferences(original)) {
+					continue
+				}
+			}
+			if !candidate.CanBlock {
+				return false
+			}
+			var author db.Member
+			author, err = h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+				WorkspaceID: issue.WorkspaceID, UserID: candidate.AuthorID,
+			})
+			if err != nil {
+				break
+			}
+			if !capability.Can(author.Role, capability.OwnerQuestionReplay, capability.Resource{Visible: true}) {
+				return false
+			}
+			writeError(w, http.StatusUnprocessableEntity, "The workspace owner asked you to stop repeating this card. See the recorded answer on this issue at #comment-"+uuidToString(candidate.AnswerID))
+			return true
+		}
+	}
+	if err == nil || errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	slog.Warn("owner question replay lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+	writeError(w, http.StatusServiceUnavailable, "Unable to check for a prior owner decision. Retry the question.")
+	return true
 }
 
 func logOwnerDecisionCandidates(questionID pgtype.UUID, rows []db.ListOwnerDecisionCandidatesRow) {

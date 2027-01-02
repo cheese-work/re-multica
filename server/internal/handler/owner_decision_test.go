@@ -161,3 +161,86 @@ func TestOwnerDecisionCandidateLog(t *testing.T) {
 		t.Fatal("disabled pilot emitted a decision log")
 	}
 }
+
+// Based on RC-1293's release-branch merge card: PR link and both commit
+// SHAs in the body, with choices to clear the hold conditionally or keep it.
+func TestOwnerDecisionRefusesRevisionReplay(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+	const head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const base = "cccccccccccccccccccccccccccccccccccccccc"
+	body := func(revision string) map[string]any {
+		return map[string]any{
+			"parent_id": f.triggerID,
+			"content": "Clear the hold on [PR #592](https://github.com/example/vpn/pull/592) after independent review and green CI. " +
+				"Review head " + revision + " against base " + base + ". Land by merge commit.",
+			"question": &agentquestion.Payload{
+				Gate: "product", DecisionKind: transitiongate.DecisionRisk, HoldsStep: "in_review",
+				Questions: []agentquestion.Question{{
+					ID: "approve_hold_592", Title: "Approve the ad flow change on PR #592 for release/1.4.0?",
+					Options: []agentquestion.Option{
+						{ID: "approve", Label: "Clear hold after review passes and CI is green", Description: "Merge the named revision by merge commit.", WeakPoint: "The RC has limited usage data.", Recommended: true},
+						{ID: "hold", Label: "Keep hold", Description: "Keep the PR in draft while collecting evidence.", WeakPoint: "Delays the fixes in the next RC."},
+					},
+				}},
+			},
+		}
+	}
+	post := func(body map[string]any) *http.Request {
+		req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+		return withURLParam(req, "id", f.issueID)
+	}
+	original := post(body(head))
+	original.Header.Set(commentIdempotencyKeyHeader, "original-hold-card")
+	var card CommentResponse
+	testutil.Call(t, testHandler.CreateComment, original).Want(http.StatusCreated).JSON(&card)
+	req := newRequest(http.MethodPost, "/api/comments/"+card.ID+"/question-answer", map[string]any{
+		"answers": []map[string]any{{"question_id": "approve_hold_592", "option_ids": []string{"approve"}}},
+		"note":    "shiftleft: đừng hỏi lại",
+	})
+	req = req.WithContext(middleware.WithLoginSession(req.Context()))
+	testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", card.ID)).Want(http.StatusCreated)
+	var answerID string
+	dbfx.QueryRow(t, `SELECT question_answer_comment_id FROM comment WHERE id = $1`, card.ID).Scan(&answerID)
+	statusBefore := issueStatusOf(t, f.issueID)
+
+	reworded := body(head)
+	reworded["content"] = "Base " + base + ", head " + strings.ToUpper(head) +
+		". [PR #592](https://github.com/example/vpn/pull/592) can merge when CI and review pass."
+	question := reworded["question"].(*agentquestion.Payload)
+	question.HoldsStep = ""
+	question.Questions[0].ID = "release_approval"
+	options := question.Questions[0].Options
+	options[0].Description = "Use a merge commit."
+	options[0].Recommended = false
+	options[0], options[1] = options[1], options[0]
+	for _, replay := range []map[string]any{reworded, body(head)} {
+		var refusal struct{ Error string }
+		testutil.Call(t, testHandler.CreateComment, post(replay)).Want(http.StatusUnprocessableEntity).JSON(&refusal)
+		if !strings.Contains(refusal.Error, "#comment-"+answerID) {
+			t.Fatalf("refusal lacks source answer %s: %s", answerID, refusal.Error)
+		}
+	}
+
+	retry := post(body(head))
+	retry.Header.Set(commentIdempotencyKeyHeader, "original-hold-card")
+	var saved CommentResponse
+	testutil.Call(t, testHandler.CreateComment, retry).Want(http.StatusOK).JSON(&saved)
+	if saved.ID != card.ID {
+		t.Fatalf("retry returned card %s, want %s", saved.ID, card.ID)
+	}
+
+	var cards int
+	dbfx.QueryRow(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND question IS NOT NULL`, f.issueID).Scan(&cards)
+	if cards != 1 || issueStatusOf(t, f.issueID) != statusBefore {
+		t.Fatal("refusal or retry created a card or moved the issue")
+	}
+
+	newRepository := body(head)
+	newRepository["content"] = strings.ReplaceAll(newRepository["content"].(string), "/example/vpn/", "/example/another/")
+	changedChoice := body(head)
+	changedChoice["question"].(*agentquestion.Payload).Questions[0].Options[0].Label = "Clear hold immediately"
+	for _, fresh := range []map[string]any{body(strings.Repeat("a", 40)), newRepository, changedChoice} {
+		testutil.Call(t, testHandler.CreateComment, post(fresh)).Want(http.StatusCreated)
+	}
+}

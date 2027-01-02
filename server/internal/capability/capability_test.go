@@ -51,6 +51,7 @@ func TestBuiltInParity(t *testing.T) {
 
 		"github.read_grant.manage": "O",
 		"workspace.config.approve": "O",
+		"question.replay.refuse":   "O",
 		"stuck_work.notice":        "O",
 		"workspace.read":           "OAMG", "workspace.update": "OA", "workspace.delete": "O",
 		"member.read": "OAMG", "member.invite": "OA", "member.manage": "OA", "role.manage": "O",
