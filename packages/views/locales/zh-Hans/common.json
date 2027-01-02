@@ -173,6 +173,7 @@
     "confirm_provider_hold": "允许 {{agent}} 的任务在 {{provider}} 受限时等待",
     "sparse_paths": "稀疏检出路径",
     "add_repo": "向此工作区添加仓库",
+    "add_project_repo": "向 {{project}} 添加仓库",
     "update_profile": "更新 {{agent}} 的资料",
     "before": "更改前",
     "after": "更改后",

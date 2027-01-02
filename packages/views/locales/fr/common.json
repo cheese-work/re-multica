@@ -176,6 +176,7 @@
     "confirm_provider_hold": "Autoriser la mise en attente du travail de {{agent}} lorsque {{provider}} est soumis à une limite",
     "sparse_paths": "Chemins de téléchargement partiel",
     "add_repo": "Ajouter un dépôt à cet espace de travail",
+    "add_project_repo": "Ajouter un dépôt à {{project}}",
     "update_profile": "Modifier le profil de {{agent}}",
     "before": "Avant",
     "after": "Après",

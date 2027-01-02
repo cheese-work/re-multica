@@ -173,6 +173,7 @@
     "confirm_provider_hold": "{{provider}} が制限されている間、{{agent}} のタスクを待機させる",
     "sparse_paths": "部分チェックアウトのパス",
     "add_repo": "このワークスペースにリポジトリを追加",
+    "add_project_repo": "{{project}} にリポジトリを追加",
     "update_profile": "{{agent}}のプロフィールを更新",
     "before": "変更前",
     "after": "変更後",

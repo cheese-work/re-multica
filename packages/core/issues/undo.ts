@@ -225,11 +225,11 @@ export async function revertBatchIssues(
   try {
     let incomplete = false;
     for (const group of groups) {
-      const result = await retryBatchAudienceConfirmation(group.ids, (ids, confirmed) =>
+      const result = await retryBatchAudienceConfirmation(group.ids, (ids, confirmation) =>
         api.batchUpdateIssues(ids, {
           ...group.updates,
+          ...confirmation,
           suppress_run: true,
-          ...(confirmed ? { confirm_audience_expansion: true } : {}),
         }),
       );
       incomplete ||= result.unconfirmed === true || result.updated !== group.ids.length;

@@ -252,6 +252,29 @@ describe("useUpdateIssue — optimistic move keeps every bucketed board in sync"
     }
   });
 
+  it.each([true, false])("retries a project move only when repository loss is confirmed (%s)", async (accepted) => {
+    const message = "Moving this issue would leave its runs without access to example/repository.";
+    const warning = new ApiError(message, 409, "Conflict", { code: "project_repository_confirmation_required" });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(accepted);
+    onTestFinished(() => confirm.mockRestore());
+    updateIssue.mockRejectedValueOnce(warning).mockResolvedValueOnce(makeIssue(1, { project_id: "destination" }));
+    const { result } = renderHook(() => useUpdateIssue(), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      const move = result.current.mutateAsync({ id: "issue-1", project_id: "destination" });
+      if (accepted) await move;
+      else await expect(move).rejects.toBe(warning);
+    });
+
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(message);
+    expect(updateIssue).toHaveBeenNthCalledWith(1, "issue-1", { project_id: "destination" });
+    if (accepted) {
+      expect(updateIssue).toHaveBeenNthCalledWith(2, "issue-1", { project_id: "destination", confirm_repository_loss: true });
+    } else {
+      expect(updateIssue).toHaveBeenCalledOnce();
+    }
+  });
+
   it("does not couple a field update to the cached aggregate revision", async () => {
     qc.setQueryData(
       issueKeys.detail(WS_ID, "issue-1"),

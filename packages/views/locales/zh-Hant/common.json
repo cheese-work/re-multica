@@ -173,6 +173,7 @@
     "confirm_provider_hold": "允許 {{agent}} 的工作在 {{provider}} 受限時等待",
     "sparse_paths": "稀疏簽出路徑",
     "add_repo": "將儲存庫新增至此工作區",
+    "add_project_repo": "將儲存庫新增至 {{project}}",
     "update_profile": "更新 {{agent}} 的個人資料",
     "before": "變更前",
     "after": "變更後",

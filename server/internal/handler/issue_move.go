@@ -22,6 +22,7 @@ var issueMoveFields = map[string]struct{}{
 	"parent_issue_id":            {},
 	"project_id":                 {},
 	"confirm_audience_expansion": {},
+	"confirm_repository_loss":    {},
 	"before_id":                  {},
 	"after_id":                   {},
 	"expected_revision":          {},

@@ -176,6 +176,7 @@
     "confirm_provider_hold": "Permitir que o trabalho de {{agent}} aguarde quando {{provider}} estiver com limite",
     "sparse_paths": "Caminhos de download parcial",
     "add_repo": "Adicionar um repositório a este espaço de trabalho",
+    "add_project_repo": "Adicionar um repositório a {{project}}",
     "update_profile": "Atualizar o perfil de {{agent}}",
     "before": "Antes",
     "after": "Depois",

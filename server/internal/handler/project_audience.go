@@ -54,15 +54,27 @@ func audienceApproval(r *http.Request, confirmed bool) error {
 type issueProjectMoveKey struct{}
 
 type issueProjectMove struct {
-	source   pgtype.UUID
-	approval error
+	source                  pgtype.UUID
+	approval                error
+	repositoryLossConfirmed bool
+	machine                 bool
+	hiddenProjects          func(pgtype.UUID) (projectaccess.Hidden, error)
 }
 
-func withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, confirmed bool) context.Context {
+func (h *Handler) withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, actorType string, confirmed, repositoryLossConfirmed bool) context.Context {
 	if _, ok := fields["project_id"]; !ok {
 		return ctx
 	}
-	return context.WithValue(ctx, issueProjectMoveKey{}, issueProjectMove{source, audienceApproval(r, confirmed)})
+	principal, _ := middleware.PrincipalFromContext(r.Context())
+	machine := actsAsAgent(r, actorType) || principal.CredentialType == middleware.CredentialTaskToken ||
+		principal.CredentialType == middleware.CredentialMCPOAuth || principal.CredentialType == middleware.CredentialDaemonToken
+	return context.WithValue(ctx, issueProjectMoveKey{}, issueProjectMove{
+		source: source, approval: audienceApproval(r, confirmed),
+		repositoryLossConfirmed: repositoryLossConfirmed, machine: machine,
+		hiddenProjects: func(workspace pgtype.UUID) (projectaccess.Hidden, error) {
+			return h.hiddenProjects(r, uuidToString(workspace))
+		},
+	})
 }
 
 func checkProjectMove(ctx context.Context, q *db.Queries, workspace, source, target pgtype.UUID, approval error) error {

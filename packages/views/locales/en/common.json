@@ -176,6 +176,7 @@
     "confirm_provider_hold": "Allow {{agent}}’s work to wait when {{provider}} is limited",
     "sparse_paths": "Sparse paths",
     "add_repo": "Add a repository to this workspace",
+    "add_project_repo": "Add repository to {{project}}",
     "update_profile": "Update {{agent}}’s profile",
     "before": "Before",
     "after": "After",

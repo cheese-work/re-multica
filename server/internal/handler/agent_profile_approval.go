@@ -133,7 +133,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 	response := map[string]any{"id": uuidToString(p.ID), "status": status}
 	if ownerPreview {
 		var changes any = json.RawMessage(p.Changes)
-		if p.Operation.String == agentProfileOperation {
+		if p.Operation.String == agentProfileOperation || projectRepoApprovalTarget(p).Valid {
 			response["target_name"] = targetName
 		}
 		if p.Operation.String == machinePauseOperation && status == "pending" {
@@ -220,6 +220,17 @@ func configApprovalState(ctx context.Context, q *db.Queries, p db.AgentConfigPro
 		}
 		return status, target.Name, nil
 	}
+	if target := projectRepoApprovalTarget(p); target.Valid && (status == "pending" || includeTargetName) {
+		var changes []workspaceRepoRef
+		if json.Unmarshal(p.Changes, &changes) != nil || len(changes) != 1 {
+			return "stale", "", nil
+		}
+		project, err := checkProjectRepoApproval(ctx, q, p.WorkspaceID, target, changes[0].URL)
+		if status == "pending" && err != nil {
+			status = "stale"
+		}
+		targetName = project.Title
+	}
 	if status == "pending" && p.Operation.String != machinePauseOperation {
 		workspace, err := q.GetWorkspace(ctx, p.WorkspaceID)
 		if err != nil {
@@ -233,7 +244,7 @@ func configApprovalState(ctx context.Context, q *db.Queries, p db.AgentConfigPro
 			status = "stale"
 		}
 	}
-	return status, "", nil
+	return status, targetName, nil
 }
 
 func canPreviewConfigApproval(r *http.Request, member db.Member) bool {

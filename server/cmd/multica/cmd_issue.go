@@ -780,6 +780,7 @@ func init() {
 	issueUpdateCmd.Flags().String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
 	issueUpdateCmd.Flags().String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	issueUpdateCmd.Flags().String("project", "", "Project ID")
+	issueUpdateCmd.Flags().Bool("confirm-repository-loss", false, "Confirm a project move after reviewing the affected repositories")
 	issueUpdateCmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
 	issueUpdateCmd.Flags().String("due-date", "", "New due date (YYYY-MM-DD or RFC3339)")
 	issueUpdateCmd.Flags().String("deadline-basis", "", "Reason or basis for the deadline")
@@ -2305,6 +2306,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 			}
 			body["project_id"] = project.ID
 		}
+		if confirmed, _ := cmd.Flags().GetBool("confirm-repository-loss"); confirmed {
+			body["confirm_repository_loss"] = true
+		}
 	}
 	if cmd.Flags().Changed("start-date") {
 		v, _ := cmd.Flags().GetString("start-date")
@@ -2424,6 +2428,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			if len(attachmentIDs) > 0 {
 				return fmt.Errorf("update issue (uploaded IDs: %v): %w", attachmentIDs, err)
+			}
+			if cli.ServerErrorCode(err) == "project_repository_confirmation_required" {
+				return fmt.Errorf("%w (retry with --confirm-repository-loss to move anyway)", err)
 			}
 			return issueDescriptionWriteError("update issue", err)
 		}

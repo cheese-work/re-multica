@@ -219,6 +219,17 @@ it("opens a repository approval at its source and verifies a one-passkey apply",
   expect(passkey).toHaveBeenCalledOnce();
 });
 
+it("names the project affected by a repository approval", async () => {
+  const url = "https://github.com/example/repository";
+  get.mockResolvedValue({
+    status: "pending", operation: "workspace.repo.add.v1", can_decide: true,
+    target_name: "Destination", changes: [{ url, project_id: "project" }],
+  });
+  open();
+  expect(await screen.findByRole("heading", { name: "Add repository to Destination" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: url })).toHaveAttribute("href", url);
+});
+
 it("shows the exact SSH clone address and links it to the GitHub repository", async () => {
   const url = "git@github.com:example/repository.git";
   get.mockResolvedValue({

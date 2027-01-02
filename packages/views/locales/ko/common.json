@@ -173,6 +173,7 @@
     "confirm_provider_hold": "{{provider}}가 제한될 때 {{agent}}의 작업을 대기 상태로 두기",
     "sparse_paths": "부분 체크아웃 경로",
     "add_repo": "이 워크스페이스에 리포지토리 추가",
+    "add_project_repo": "{{project}}에 리포지토리 추가",
     "update_profile": "{{agent}} 프로필 수정",
     "before": "변경 전",
     "after": "변경 후",

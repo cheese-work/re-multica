@@ -416,7 +416,9 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       break;
     }
     case "workspace.repo.add.v1":
-      title = t(($) => $.config_approval.add_repo);
+      title = data.changes[0]?.project_id
+        ? t(($) => $.config_approval.add_project_repo, { project: visibleApprovalText(data.target_name ?? data.changes[0].project_id) })
+        : t(($) => $.config_approval.add_repo);
       break;
     case "agent.profile.update.v1":
       title = t(($) => $.config_approval.update_profile, { agent: visibleApprovalText(data.target_name ?? "") || t(($) => $.config_approval.agent) });
