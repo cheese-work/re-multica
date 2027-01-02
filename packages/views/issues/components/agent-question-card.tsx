@@ -104,7 +104,7 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
   if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
   if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
   const body = <ReadonlyContent content={commentVisibleText(entry)} attachments={entry.attachments} />;
-  if (!entry.code_block_verifications?.length || isDeletedComment(entry)) return body;
+  if (entry.code_block_verifications === undefined || isDeletedComment(entry)) return body;
   return <CommentVerificationProvider issueId={issueId} entry={entry}>{body}</CommentVerificationProvider>;
 }
 
@@ -152,7 +152,7 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
       {question.text || entry.attachments?.length ? (
-        entry.code_block_verifications?.length
+        entry.code_block_verifications !== undefined
           ? <CommentVerificationProvider issueId={issueId} entry={entry}>{prose}</CommentVerificationProvider>
           : prose
       ) : null}

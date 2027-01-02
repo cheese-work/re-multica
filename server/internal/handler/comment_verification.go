@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -34,6 +35,7 @@ type commentCodeBlock struct {
 	codeBlockKey
 	code   string
 	source string
+	offset int
 	marked bool
 }
 
@@ -45,16 +47,18 @@ type codeVerificationVerdict struct {
 	Note            string `json:"note,omitempty"`
 	ReviewerAgentID string `json:"reviewer_agent_id,omitempty"`
 	ReviewerLab     string `json:"reviewer_lab,omitempty"`
+	ReviewerName    string `json:"reviewer_name,omitempty"`
 }
 
 type codeBlockVerification struct {
-	Source     string `json:"source"`
-	Code       string `json:"code"`
-	BlockIndex int    `json:"block_index"`
-	SHA256     string `json:"sha256"`
-	Language   string `json:"language"`
-	Host       string `json:"host"`
-	User       string `json:"user"`
+	Source      string `json:"source"`
+	Code        string `json:"code"`
+	BlockIndex  int    `json:"block_index"`
+	BlockOffset int    `json:"block_offset"`
+	SHA256      string `json:"sha256"`
+	Language    string `json:"language"`
+	Host        string `json:"host"`
+	User        string `json:"user"`
 	codeVerificationVerdict
 }
 
@@ -82,10 +86,16 @@ func shellCodeBlocks(content string) []commentCodeBlock {
 		for markerStart > 0 && (source[markerStart-1] == '`' || source[markerStart-1] == '~') {
 			markerStart--
 		}
-		start := bytes.LastIndexByte(source[:lines.At(0).Start], '\n') + 1
+		code := string(lines.Value(source))
+		blockEnd := lines.At(lines.Len() - 1).Stop
+		if blockEnd > 0 && source[blockEnd-1] == '\n' {
+			closer, _, _ := bytes.Cut(source[blockEnd:], []byte("\n"))
+			blockEnd += len(bytes.TrimSuffix(closer, []byte("\r")))
+		}
 		block := commentCodeBlock{codeBlockKey: codeBlockKey{
-			SHA256: fmt.Sprintf("%x", sha256.Sum256(source[start:lines.At(lines.Len()-1).Stop])), Language: fields[0],
-		}, code: string(lines.Value(source)), source: string(source[markerStart:lines.At(lines.Len()-1).Stop])}
+			// A separate hash domain invalidates proof made by the raw-source algorithm.
+			SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("parsed-shell-v1\x00"+code))), Language: fields[0],
+		}, code: code, source: string(source[markerStart:blockEnd]), offset: len(utf16.Encode([]rune(content[:markerStart])))}
 		for _, field := range fields[1:] {
 			switch key, value, _ := strings.Cut(field, "="); key {
 			case "host":
@@ -337,6 +347,10 @@ func (h *Handler) saveCodeVerification(ctx context.Context, qtx *db.Queries, tas
 	}
 	verdict.ReviewerAgentID = uuidToString(task.AgentID)
 	verdict.ReviewerLab = lab
+	verdict.ReviewerName = ""
+	if agent, err := qtx.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: task.AgentID, WorkspaceID: workspace}); err == nil {
+		verdict.ReviewerName = agent.Name
+	}
 	payload, _ := json.Marshal(verdict)
 	return qtx.SaveCommentCodeVerification(ctx, db.SaveCommentCodeVerificationParams{TaskID: task.ID, Verdict: payload, AuthorLab: lab})
 }
@@ -349,6 +363,27 @@ func (h *Handler) commentCodeVerifications(ctx context.Context, comments []db.Co
 	for _, c := range comments {
 		ids = append(ids, c.ID)
 	}
+	stored := h.loadCodeVerificationVerdicts(ctx, ids)
+	result := make(map[pgtype.UUID][]codeBlockVerification, len(stored))
+	for _, c := range comments {
+		if c.DeletedAt.Valid {
+			continue
+		}
+		for index, block := range shellCodeBlocks(c.Content) {
+			verdict, ok := stored[c.ID][block.codeBlockKey]
+			if !ok {
+				verdict.State = "unchecked"
+			}
+			result[c.ID] = append(result[c.ID], codeBlockVerification{
+				BlockIndex: index, BlockOffset: block.offset, SHA256: block.SHA256, Language: block.Language, Host: block.Host, User: block.User,
+				Source: block.source, Code: block.code, codeVerificationVerdict: verdict,
+			})
+		}
+	}
+	return result
+}
+
+func (h *Handler) loadCodeVerificationVerdicts(ctx context.Context, ids []pgtype.UUID) map[pgtype.UUID]map[codeBlockKey]codeVerificationVerdict {
 	rows, err := h.DB.Query(ctx, `SELECT v.comment_id, v.sha256, v.language, v.host, v.run_user, v.verdict,
 		COALESCE(t.status IN ('queued','dispatched','running'), false)
 		FROM comment_code_verification v LEFT JOIN agent_task_queue t ON t.id=v.task_id WHERE v.comment_id=ANY($1::uuid[])`, ids)
@@ -384,21 +419,5 @@ func (h *Handler) commentCodeVerifications(ctx context.Context, comments []db.Co
 	if rows.Err() != nil {
 		return nil
 	}
-	result := make(map[pgtype.UUID][]codeBlockVerification, len(stored))
-	for _, c := range comments {
-		if c.DeletedAt.Valid {
-			continue
-		}
-		for index, block := range shellCodeBlocks(c.Content) {
-			verdict, ok := stored[c.ID][block.codeBlockKey]
-			if !ok {
-				verdict.State = "unchecked"
-			}
-			result[c.ID] = append(result[c.ID], codeBlockVerification{
-				BlockIndex: index, SHA256: block.SHA256, Language: block.Language, Host: block.Host, User: block.User,
-				Source: block.source, Code: block.code, codeVerificationVerdict: verdict,
-			})
-		}
-	}
-	return result
+	return stored
 }

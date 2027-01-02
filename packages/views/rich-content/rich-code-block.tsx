@@ -210,7 +210,7 @@ export function CodeBlockShell({
   return (
     <div className="code-block-wrapper group/code relative my-3">
       {verification ? (
-        <VerificationHeader key={verification.record.source} {...verification} code={code} copy={copy} copyRef={copyRef} />
+        <VerificationHeader key={verification.record?.source} {...verification} code={code} copy={copy} copyRef={copyRef} />
       ) : (
         <div
           className={cn(
@@ -237,7 +237,7 @@ export function CodeBlockShell({
       >
         {children}
       </pre>
-      {verification && <VerificationDetails record={verification.record} />}
+      {verification?.record && <VerificationDetails record={verification.record} />}
     </div>
   );
 }

@@ -991,14 +991,14 @@ describe("issue comment shell verification", () => {
   const source = opener + command + "\n";
   const markdown = source + "```";
   const record = {
-    source, code: command + "\n", block_index: 0, state: "read_only" as const,
+    source: markdown, code: command + "\n", block_index: 0, block_offset: 0, state: "read_only" as const,
     host: "test-host", user: "reader", reviewer_lab: "anthropic",
     reviewer_agent_id: "12f7b8e4-ee80-414a-87e6-28b3bb023f55",
   };
 
   it("shows the verdict and independent warning in the matching shell block only", () => {
     const { container } = renderWithQuery(
-      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [{ ...record, block_offset: "Édit MUL-17\n\n".length }] }}>
         <ReadonlyContent content={"Édit MUL-17\n\n" + markdown + "\n\n" + markdown.replace("reader", "other")} />
       </CommentVerificationContext.Provider>,
     );
@@ -1006,7 +1006,7 @@ describe("issue comment shell verification", () => {
     expect(blocks).toHaveLength(2);
     expect(blocks[0]?.querySelector('[role="status"]')?.textContent).toBe("Read-only");
     expect(blocks[0]?.textContent).toContain("U+202E");
-    expect(blocks[1]?.querySelector('[role="status"]')).toBeNull();
+    expect(blocks[1]?.querySelector('[role="status"]')?.textContent).toBe("Unchecked");
   });
 
   it.each([
@@ -1016,14 +1016,54 @@ describe("issue comment shell verification", () => {
     ["user", markdown.replace("reader", "other")],
     ["closing fence", markdown.slice(0, -1)],
     ["line endings", markdown.replaceAll("\n", "\r\n")],
-    ["ambiguous source", `${markdown}\n\n${markdown}`],
+    ["opener indent", "  " + markdown],
+    ["quote marker", "> " + markdown.replaceAll("\n", "\n> ")],
   ])("clears a stale result after editing %s", (_field, content) => {
     renderWithQuery(
       <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>
         <ReadonlyContent content={content} />
       </CommentVerificationContext.Provider>,
     );
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Unchecked");
+    expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["identical blocks", `${markdown}\n\n${markdown}`, 2],
+    ["a prefix pair", `${markdown}\n\n${source}echo sample\n\x60\x60\x60`, 2],
+    ["a fence inside an outer fence", `\x60\x60\x60\x60bash\n${markdown}\n\x60\x60\x60\x60`, 1],
+  ])("keeps warnings on %s without granting a verdict to a different block", (_name, content, count) => {
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>
+        <ReadonlyContent content={content} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getAllByText(/U\+202E/)).toHaveLength(count);
+    expect(screen.getAllByRole("status").map((status) => status.textContent))
+      .toEqual(count === 2 ? ["Read-only", "Unchecked"] : ["Unchecked"]);
+  });
+
+  it("matches identical fences by position and refuses competing proof at one position", () => {
+    const repeated = { ...record, block_index: 1, block_offset: markdown.length + 2 };
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record, record, repeated] }}>
+        <ReadonlyContent content={`${markdown}\n\n${markdown}`} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual(["Unchecked", "Read-only"]);
+    expect(screen.getAllByText(/U\+202E/)).toHaveLength(2);
+  });
+
+  it("matches a multi-line CRLF block and scans its displayed code", () => {
+    const code = `${command}\r\necho sample\r\n`;
+    const content = `${opener.replace("\n", "\r\n")}${code}\x60\x60\x60`;
+    renderWithQuery(
+      <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [{ ...record, source: content, code }] }}>
+        <ReadonlyContent content={content} />
+      </CommentVerificationContext.Provider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Read-only");
+    expect(screen.getByText(/U\+202E/)).toBeInTheDocument();
   });
 
   it("fails closed when review metadata is missing", () => {

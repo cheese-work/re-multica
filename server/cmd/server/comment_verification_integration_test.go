@@ -43,7 +43,7 @@ func TestCommentVerificationMemberRequestWithoutReviewer(t *testing.T) {
 		if entry.ID == commentID && len(entry.Blocks) == 1 {
 			revision = entry.Revision
 			block := entry.Blocks[0]
-			if block.Source != "```bash host=test-host user=reader\npwd\n" || block.Code != "pwd\n" || block.State != "unchecked" {
+			if block.Source != "```bash host=test-host user=reader\npwd\n```" || block.Code != "pwd\n" || block.State != "unchecked" {
 				t.Fatalf("unexpected unchecked block: %+v", block)
 			}
 		}
@@ -302,4 +302,55 @@ func TestCommentCodeVerificationReview(t *testing.T) {
 		}
 	}
 
+}
+
+func TestCommentCodeVerificationOpenerEdits(t *testing.T) {
+	f := testutil.New(testPool, testWorkspaceID, testUserID)
+	issueID := f.Issue(t, "Review opener edits")
+	flags := featureflag.NewStaticProvider()
+	flags.Set("comment_code_verification", featureflag.Rule{Default: true})
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil,
+		RouterOptions{FeatureFlags: featureflag.NewService(flags)})
+	for _, tt := range []struct{ name, before, after string }{
+		{"indent", "```bash\n  printf sample\n```", "  ```bash\n  printf sample\n```"},
+		{"quote", "> ```bash\n> printf sample\n> ```", "```bash\n> printf sample\n> ```"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			commentID := f.Comment(t, issueID, tt.before)
+			read := func(want string) string {
+				t.Helper()
+				r := testutil.JSONRequest(http.MethodGet, "/api/issues/"+issueID+"/timeline", nil)
+				r.Header.Set("Authorization", "Bearer "+testToken)
+				r.Header.Set("X-Workspace-ID", f.WorkspaceID)
+				var entries []struct {
+					ID     string
+					Blocks []struct {
+						SHA256 string
+						State  string
+					} `json:"code_block_verifications"`
+				}
+				testutil.Call(t, router.ServeHTTP, r).Want(http.StatusOK).JSON(&entries)
+				for _, entry := range entries {
+					if entry.ID == commentID && len(entry.Blocks) == 1 && entry.Blocks[0].State == want {
+						return entry.Blocks[0].SHA256
+					}
+				}
+				t.Fatalf("expected one %s block for comment %s", want, commentID)
+				return ""
+			}
+			key := read("unchecked")
+			f.Cleanup(t, "DELETE FROM comment_code_verification WHERE comment_id=$1", commentID)
+			f.Exec(t, `INSERT INTO comment_code_verification (comment_id, sha256, language, host, run_user, author_lab, verdict)
+				VALUES ($1,$2,'bash','','','openai',jsonb_build_object('state','read_only','reviewer_agent_id',$3::text,'reviewer_lab','anthropic'))`,
+				commentID, key, uuid.NewString())
+			read("read_only")
+			r := testutil.JSONRequest(http.MethodPut, "/api/comments/"+commentID, map[string]string{"content": tt.after})
+			r.Header.Set("Authorization", "Bearer "+testToken)
+			r.Header.Set("X-Workspace-ID", f.WorkspaceID)
+			testutil.Call(t, router.ServeHTTP, r).Want(http.StatusOK)
+			if read("unchecked") == key {
+				t.Fatal("opener edit retained the original proof key")
+			}
+		})
+	}
 }
