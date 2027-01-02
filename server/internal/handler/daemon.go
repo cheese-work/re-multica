@@ -3407,13 +3407,27 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 			message: fmt.Sprintf("task is missing its %s", source),
 		}
 	}
+	return h.deferClaimSourceLoad(ctx, task, err, source, sourceID, true)
+}
+
+func (h *Handler) deferClaimSourceLoad(ctx context.Context, task *db.AgentTaskQueue, err error, source, sourceID string, retryTimeout bool) *claimBuildFailure {
 	failure := claimSourceLoadFailure(task, err, source, sourceID)
-	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, "claim source load", map[string]any{
-		"claim_source_error": fmt.Sprintf("load %s: %v", source, err)})
+	fields := map[string]any{"claim_source_error": fmt.Sprintf("load %s: %v", source, err)}
+	var retryErr error
+	if retryTimeout {
+		_, retryErr = h.delayClaimRetry(ctx, task, 15*time.Second, claimRetryBackoff, "claim source load", fields)
+	} else {
+		attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
+		defer cancel()
+		_, retryErr = h.writeClaimRetry(attempt, task, 15*time.Second, claimRetryBackoff, "claim source load", fields)
+	}
 	if retryErr != nil {
 		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
 	}
 	failure.settled = retryErr == nil
+	// The review delay path has already attempted its own recovery.
+	// Leave a still-locked dispatch for reclaim instead of writing a fourth time.
+	failure.awaitStaleReclaim = !retryTimeout && retryErr != nil
 	return failure
 }
 
@@ -3427,10 +3441,18 @@ func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID
 	}
 }
 
-func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
+type claimRetryMode int
+
+const (
+	claimRetryClearFailure claimRetryMode = iota
+	claimRetryKeepFailure
+	claimRetryBackoff
+)
+
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, mode claimRetryMode, reason string, fields map[string]any) (bool, error) {
 	recovery := context.WithoutCancel(ctx)
 	attempt, cancel := context.WithTimeout(recovery, batchClaimRecoveryTimeout)
-	requeued, err := h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+	requeued, err := h.writeClaimRetry(attempt, task, delay, mode, reason, fields)
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		return requeued, err
@@ -3445,12 +3467,12 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	}
 	attempt, cancel = context.WithDeadline(recovery, deadline)
 	defer cancel()
-	return h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+	return h.writeClaimRetry(attempt, task, delay, mode, reason, fields)
 }
 
 // Commit the release and its delay together. The cleanup query matches the
 // exact dispatch and handles parked claims whose pending slot was taken.
-func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
+func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, mode claimRetryMode, reason string, fields map[string]any) (bool, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -3466,7 +3488,7 @@ func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	if err != nil {
 		return false, err
 	}
-	if backoff {
+	if mode == claimRetryBackoff {
 		var previous struct {
 			Failures int `json:"claim_source_failures"`
 		}
@@ -3483,12 +3505,15 @@ func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	// either is seen here or finds the stored conflict in clearOldReviewConflicts.
 	err = tx.QueryRow(ctx, `UPDATE agent_task_queue t
 		SET not_before=GREATEST(t.not_before, now()+make_interval(secs => $2::double precision)),
-		    context=(COALESCE(t.context, '{}'::jsonb) || $3::jsonb) - CASE WHEN EXISTS (
+		    context=((CASE WHEN $4::boolean
+		        THEN COALESCE(t.context, '{}'::jsonb) - 'claim_source_error' - 'claim_source_failures'
+		        ELSE COALESCE(t.context, '{}'::jsonb)
+		    END) || COALESCE($3::jsonb, '{}'::jsonb)) - CASE WHEN EXISTS (
 		        SELECT 1 FROM issue_pull_request ip JOIN github_pull_request pr ON pr.id=ip.pull_request_id
 		        WHERE ip.issue_id=t.issue_id
-		          AND pr.head_sha=(COALESCE(t.context, '{}'::jsonb) || $3::jsonb)->>'review_ci_conflict_head'
+		          AND pr.head_sha=COALESCE($3::jsonb->>'review_ci_conflict_head', t.context->>'review_ci_conflict_head')
 		        FOR SHARE OF pr) THEN '' ELSE 'review_ci_conflict_head' END
-		WHERE t.id=$1 RETURNING t.not_before, t.context`, task.ID, delay.Seconds(), fields).Scan(&requeued.NotBefore, &requeued.Context)
+		WHERE t.id=$1 RETURNING t.not_before, t.context`, task.ID, delay.Seconds(), fields, mode == claimRetryClearFailure).Scan(&requeued.NotBefore, &requeued.Context)
 	if err != nil {
 		return false, err
 	}
@@ -6243,6 +6268,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		Capabilities []string `json:"capabilities"`
 		RuntimeID    string   `json:"runtime_id"`
 		DispatchedAt string   `json:"dispatched_at"`
+		Model        string   `json:"model"`
 	}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -6391,6 +6417,12 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	resp := daemonTaskResponse(*task, workspaceID)
 	// Also true for a replayed start: the first one published it.
 	resp.StartProgressPublished = true
+	if selected && req.Model != "" && len(req.Model) <= 128 {
+		if err := h.ModelConnections.RecordAttempt(r.Context(), task.ID, task.DispatchedAt.Time, req.Model); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "managed Claude attempt could not be recorded")
+			return
+		}
+	}
 	resp.ModelConnection = selected
 	var result struct {
 		ProcessCleanupCapability string `json:"process_cleanup_capability"`

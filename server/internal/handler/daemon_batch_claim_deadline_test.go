@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,13 +25,12 @@ import (
 type slowBatchClaimDB struct {
 	db.DBTX
 	failingAgent  pgtype.UUID
-	expired       bool
+	expired       atomic.Bool
 	recoveryDelay time.Duration
 }
 
 func (d *slowBatchClaimDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
-	if !d.expired && strings.Contains(query, "-- name: GetAgent :one") && args[0] == d.failingAgent {
-		d.expired = true
+	if strings.Contains(query, "-- name: GetAgent :one") && args[0] == d.failingAgent && d.expired.CompareAndSwap(false, true) {
 		<-ctx.Done()
 		return errRow{err: ctx.Err()}
 	}
@@ -73,7 +73,7 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 					// the recovery_3s case.
 					recoveryBase = &instantRecoveryDB{DBTX: testPool}
 				}
-				recoveryDB := &slowBatchClaimDB{DBTX: recoveryBase, expired: true, recoveryDelay: recoveryDelay}
+				recoveryDB := &slowBatchClaimDB{DBTX: recoveryBase, recoveryDelay: recoveryDelay}
 				h.TaskService = service.NewTaskService(db.New(recoveryDB), testPool, testHandler.TaskService.Hub, testHandler.TaskService.Bus, hub)
 				completed := make(chan struct{})
 				hub.SetRPCHandler(func(ctx context.Context, identity daemonws.ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {

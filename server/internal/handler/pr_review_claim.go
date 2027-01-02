@@ -202,14 +202,18 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	if logRed {
 		fields["review_ci_logged_red_head"] = pr.HeadSha
 	}
-	// Healthy CI waits release the claim without incrementing failure counters.
+	// Healthy CI waits release the claim without incrementing diagnostic counters.
+	mode := claimRetryClearFailure
 	requeueReason := ""
 	if unavailable {
+		mode = claimRetryBackoff
 		requeueReason = "review CI lookup unavailable"
+	} else if pending {
+		mode = claimRetryKeepFailure
 	}
-	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, requeueReason, fields)
+	requeued, err := h.delayClaimRetry(ctx, task, delay, mode, requeueReason, fields)
 	if err != nil {
-		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
+		return h.deferClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID), false)
 	}
 	if requeued && logRed {
 		slog.Info("review CI hand-back candidate", "issue_id", uuidToString(issue.ID),

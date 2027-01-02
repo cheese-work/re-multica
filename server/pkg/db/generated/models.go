@@ -2243,6 +2243,15 @@ type ModelConnection struct {
 	TestedCredentialDigest []byte             `json:"tested_credential_digest"`
 }
 
+type ModelRunAttempt struct {
+	TaskID         pgtype.UUID        `json:"task_id"`
+	ClaimAt        pgtype.Timestamptz `json:"claim_at"`
+	Model          string             `json:"model"`
+	Requests       int32              `json:"requests"`
+	Pending        int32              `json:"pending"`
+	ChargeMicrousd pgtype.Int8        `json:"charge_microusd"`
+}
+
 type ModelRunBudget struct {
 	RunID            pgtype.UUID        `json:"run_id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`

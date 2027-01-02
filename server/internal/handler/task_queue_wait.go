@@ -33,8 +33,8 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 	// Stored errors can contain internal URLs or upstream response bodies.
 	// Send fixed reason codes only, including for rows predating this endpoint.
 	failure := strings.ToLower(strings.TrimSpace(state.ClaimError))
-	// The failure count stays stored for the retry backoff after a later lookup
-	// works, but it no longer explains the wait.
+	// A working lookup clears the stored error. Rows queued before that was so
+	// can still hold one, and it no longer explains the wait.
 	if strings.HasPrefix(failure, "load review ci:") && state.CIUnavailable != nil && !*state.CIUnavailable {
 		failure, state.Attempts = "", 0
 	}
