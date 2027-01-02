@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type {
@@ -759,6 +759,40 @@ it.each([503, 502, 504, 429, "network"])("keeps the last screen and retries afte
     view.unmount();
     createURL.mockRestore();
     revokeURL.mockRestore();
+    request.mockReset();
+  }
+});
+
+
+it("pauses screen capture while hidden and stops after the run ends", async () => {
+  const { ApiError } = await import("@multica/core/api");
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  const request = apiMock.getIssueEnvironmentScreen.mockReset()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockRejectedValueOnce(new ApiError("screen run ended", 410, "Gone"));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const view = renderSection();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+    expect(request).toHaveBeenCalledTimes(1);
+    const signal = request.mock.calls[0]?.[2] as AbortSignal;
+    vi.useFakeTimers();
+    hidden.mockReturnValue(true);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(signal.aborted).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(request).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(enIssues.environments.screen_ended)).toBeVisible();
+    fireEvent(document, new Event("visibilitychange"));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+    hidden.mockRestore();
     request.mockReset();
   }
 });

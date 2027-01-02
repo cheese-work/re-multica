@@ -53,7 +53,7 @@ func TestCloseScreenRequestsBothCapture(t *testing.T) {
 	}
 }
 
-func TestEnvironmentScreenReportsResultWithClockSkew(t *testing.T) {
+func TestEnvironmentScreenReportsResultWithRelativeBudget(t *testing.T) {
 	requestID := uuid.NewString()
 	posted := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,8 +62,7 @@ func TestEnvironmentScreenReportsResultWithClockSkew(t *testing.T) {
 	}))
 	defer server.Close()
 	d := &Daemon{client: NewClient(server.URL), environments: &environmentService{detector: localenv.NewDetector(nil)}}
-	deadline := time.Now().Add(protocol.ScreenRequestTimeout + 2*time.Second)
-	hint := "screen/" + requestID + "/issue/task/device/" + strconv.FormatInt(deadline.UnixMilli(), 10)
+	hint := "screen/" + requestID + "/issue/task/device/" + strconv.FormatInt(protocol.ScreenRequestTimeout.Milliseconds(), 10)
 	d.handleEnvironmentScreen(t.Context(), "runtime", hint)
 	select {
 	case got := <-posted:

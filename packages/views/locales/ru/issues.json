@@ -2557,6 +2557,8 @@
     "view_screen": "Посмотреть экран",
     "screen_waiting": "Ожидание экрана устройства...",
     "screen_unavailable": "Экран устройства недоступен.",
+    "screen_audience": "Этот экран виден только тем, у кого есть доступ к задаче.",
+    "screen_ended": "Запуск агента завершён.",
     "screen_atd": "Экран ATD недоступен. Используйте AVD с Google APIs и включённой графикой.",
     "section_title": "Окружения",
     "running_count_one": "{{count}} работает",

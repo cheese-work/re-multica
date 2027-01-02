@@ -3,11 +3,15 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/google/uuid"
@@ -35,6 +39,9 @@ func (h *Handler) IssueEnvironmentScreen(w http.ResponseWriter, r *http.Request)
 	})
 	if err != nil || env.Kind != protocol.EnvironmentKindAndroidScreen || env.EndedAt.Valid || env.State != "running" {
 		writeError(w, http.StatusNotFound, "screen unavailable")
+		return
+	}
+	if !h.requireActiveScreenTask(w, r, env.TaskID, issue.WorkspaceID) {
 		return
 	}
 	rt, ok := h.environmentRuntime(w, r, issue, env.RuntimeID, false)
@@ -80,8 +87,13 @@ func (h *Handler) IssueEnvironmentScreen(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
+	remaining := time.Until(deadline).Milliseconds()
+	if remaining <= 0 {
+		writeError(w, http.StatusServiceUnavailable, "screen did not return a frame")
+		return
+	}
 	h.requestDaemonPendingWork(runtimeID, fmt.Sprintf("%s/%s/%s/%s/%s/%d",
-		protocol.PendingWorkKindScreen, requestID, uuidToString(issue.ID), uuidToString(env.TaskID), env.LocalKey, deadline.UnixMilli()))
+		protocol.PendingWorkKindScreen, requestID, uuidToString(issue.ID), uuidToString(env.TaskID), env.LocalKey, remaining))
 	data := receive()
 	if len(data) == 0 {
 		h.requestDaemonPendingWork(runtimeID, protocol.PendingWorkKindScreen+"/cancel/"+requestID)
@@ -97,9 +109,25 @@ func (h *Handler) IssueEnvironmentScreen(w http.ResponseWriter, r *http.Request)
 	if _, ok := h.loadIssueForUserWithDescription(w, r, chi.URLParam(r, "id"), false); !ok {
 		return
 	}
+	if !h.requireActiveScreenTask(w, r, env.TaskID, issue.WorkspaceID) {
+		return
+	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)
+}
+
+func (h *Handler) requireActiveScreenTask(w http.ResponseWriter, r *http.Request, taskID, workspaceID pgtype.UUID) bool {
+	task, err := h.Queries.GetAgentTaskStatus(r.Context(), taskID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusServiceUnavailable, "screen run unavailable")
+		return false
+	}
+	if err != nil || task.WorkspaceID != workspaceID || !isActiveTaskStatus(task.Status) {
+		writeError(w, http.StatusGone, "screen run ended")
+		return false
+	}
+	return true
 }
 
 func (h *Handler) ReportEnvironmentScreen(w http.ResponseWriter, r *http.Request) {

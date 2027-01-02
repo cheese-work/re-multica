@@ -2343,6 +2343,8 @@
     "view_screen": "View screen",
     "screen_waiting": "Waiting for the device screen...",
     "screen_unavailable": "The device screen is unavailable.",
+    "screen_audience": "Only people who can see this issue can view this screen.",
+    "screen_ended": "The agent run has ended.",
     "screen_atd": "ATD screen unavailable. Use a Google APIs AVD with graphics enabled.",
     "section_title": "Environments",
     "running_count_one": "{{count}} running",

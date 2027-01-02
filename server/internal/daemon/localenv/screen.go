@@ -170,9 +170,22 @@ func screenADB() (string, error) {
 	return exec.LookPath("adb")
 }
 
+func isAPKSIM(command, args string) bool {
+	switch strings.ToLower(command) {
+	case "apksim":
+		return true
+	case "java":
+		// The bundled JVM owns the listener on macOS.
+		return strings.Contains(args, "/work/jre/bin/java ") &&
+			strings.Contains(args, "/work/apksim.jar:") && strings.Contains(args, " dev.apksim.Main ")
+	default:
+		return false
+	}
+}
+
 func screenSerial(owned []Listener, proc Process) string {
 	first := owned[0]
-	if first.Command == "apksim" {
+	if isAPKSIM(first.Command, proc.Args) {
 		if port := androidScreenPort("", owned); port != 0 {
 			return fmt.Sprintf("emulator-%d", port)
 		}

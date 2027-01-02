@@ -2239,6 +2239,8 @@
     "view_screen": "查看屏幕",
     "screen_waiting": "正在等待设备屏幕...",
     "screen_unavailable": "设备屏幕不可用。",
+    "screen_audience": "只有能查看此议题的人才能查看此屏幕。",
+    "screen_ended": "智能体运行已结束。",
     "screen_atd": "ATD 屏幕不可用。请使用已启用图形功能的 Google APIs AVD。",
     "section_title": "环境",
     "running_count_other": "{{count}} 个运行中",

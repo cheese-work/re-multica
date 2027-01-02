@@ -1,6 +1,7 @@
 package localenv
 
 import (
+	"context"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -43,5 +44,34 @@ func TestAndroidScreenPort(t *testing.T) {
 	}
 	if got := androidScreenPort("qemu -avd Pixel", append(ports, listener("0.0.0.0:8554"))); got != 0 {
 		t.Fatalf("non-loopback device listener returned console port %d", got)
+	}
+}
+
+func TestDetectorRecognizesAPKSIMJavaListener(t *testing.T) {
+	listeners := []Listener{{
+		PID: 10, Port: 45453, Command: "java", Cwd: "/ws/task-a/workdir",
+		address: netip.MustParseAddrPort("127.0.0.1:45453"), started: 1,
+	}}
+	d := fakeDetector(&listeners, map[int]Process{
+		10: {Args: "/opt/apksim/work/jre/bin/java -cp /opt/apksim/work/apksim.jar:/opt/other.jar dev.apksim.Main sample.apk"},
+	}, nil)
+	d.webScheme = func(_ context.Context, port int) string {
+		t.Errorf("unexpected probe on apksim port %d", port)
+		return ""
+	}
+	if _, err := d.Detect(t.Context(), resolveTaskA, notOwned); err != nil {
+		t.Fatal(err)
+	}
+	envs, err := d.Detect(t.Context(), resolveTaskA, notOwned)
+	if err != nil || len(envs) != 1 || envs[0].Kind != KindAndroidScreen || envs[0].screen.serial != "127.0.0.1:45453" {
+		t.Fatalf("detect = %+v, %v; want a screen backed by the loopback apksim listener", envs, err)
+	}
+	listeners = append(listeners, Listener{
+		PID: 10, Port: 45454, Command: "java", Cwd: "/ws/task-a/workdir",
+		address: netip.MustParseAddrPort("0.0.0.0:45454"),
+	})
+	envs, err = d.Detect(t.Context(), resolveTaskA, notOwned)
+	if err != nil || len(envs) != 1 || envs[0].Kind == KindAndroidScreen || envs[0].URL != "" {
+		t.Fatalf("detect = %+v, %v; want no screen or URL when apksim listens off loopback", envs, err)
 	}
 }

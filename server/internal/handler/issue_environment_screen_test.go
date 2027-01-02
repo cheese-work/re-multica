@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,6 +61,10 @@ func testIssueEnvironmentScreen(t *testing.T, viewer, reporter *EnvironmentScree
 		if len(fields) != 6 || fields[2] != issueID || fields[3] != taskID || fields[4] != env.LocalKey || runtime != *env.RuntimeID {
 			t.Fatalf("bad screen target: %s %s", runtime, hint)
 		}
+		budget, err := strconv.ParseInt(fields[5], 10, 64)
+		if err != nil || budget <= 0 || budget > protocol.ScreenRequestTimeout.Milliseconds() {
+			t.Fatalf("invalid remaining budget %q", fields[5])
+		}
 		req := newOwnerDaemonRequest(http.MethodPost, "/", frame)
 		req = withURLParams(req, "runtimeId", runtime, "requestId", fields[1])
 		w := httptest.NewRecorder()
@@ -91,5 +96,9 @@ func testIssueEnvironmentScreen(t *testing.T, viewer, reporter *EnvironmentScree
 	w := get(newRequest(http.MethodGet, "/", nil), issueID)
 	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), frame) || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("screen status = %d, body = %q, headers = %v", w.Code, w.Body.Bytes(), w.Header())
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status = 'completed' WHERE id = $1", taskID)
+	if w := get(newRequest(http.MethodGet, "/", nil), issueID); w.Code != http.StatusGone || calls != 1 {
+		t.Fatalf("ended screen status = %d, wakeups = %d", w.Code, calls)
 	}
 }
