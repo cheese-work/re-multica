@@ -61,9 +61,22 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 			if _, ok := h.checkWorkspaceConfigApproval(w, r, h.Queries, nil, proposal, workspace, generation); !ok {
 				return
 			}
-		} else if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
-			writeError(w, http.StatusConflict, "repository proposal is no longer current")
-			return
+		} else {
+			if !configApprovalCurrent(proposal, sha256Hex(string(workspace.Repos)), generation) {
+				writeError(w, http.StatusConflict, "repository proposal is no longer current")
+				return
+			}
+			if target := projectRepoApprovalTarget(proposal); target.Valid {
+				var change []workspaceRepoRef
+				if json.Unmarshal(proposal.Changes, &change) != nil || len(change) != 1 {
+					writeError(w, http.StatusConflict, "invalid saved repository proposal")
+					return
+				}
+				if _, err := checkProjectRepoApproval(ctx, h.Queries, workspace.ID, target, change[0].URL); err != nil {
+					writeError(w, http.StatusConflict, errProjectRepoApprovalStale.Error())
+					return
+				}
+			}
 		}
 	}
 	if !h.requirePasskeysAvailable(w) {
@@ -192,7 +205,16 @@ func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Qu
 	switch p.SourceKind {
 	case "comment":
 		comment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: p.SourceID, WorkspaceID: p.WorkspaceID})
-		if err == nil && !comment.DeletedAt.Valid && comment.IssueID == task.IssueID && task.TriggerCommentID == p.SourceID {
+		if err != nil || comment.DeletedAt.Valid || comment.IssueID != task.IssueID {
+			break
+		}
+		if target := projectRepoApprovalTarget(p); target.Valid {
+			issue, err := q.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: task.IssueID, WorkspaceID: p.WorkspaceID})
+			if err == nil && comment.AuthorType == "system" && task.IssueProjectCaptured &&
+				task.ClaimedProjectID == target && issue.ProjectID == target {
+				return task, true
+			}
+		} else if task.TriggerCommentID == p.SourceID {
 			return task, true
 		}
 	case "chat_message":

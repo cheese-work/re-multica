@@ -59,7 +59,10 @@ WHERE p.workspace_id = $1 AND (p.operation IN ($5, $6) OR (p.operation = $7
        AND p.changes->'after' ? 'provider_limits'
        AND (p.changes->'after') - 'provider_limits'::text = '{}'::jsonb))
   AND (t.status <> 'cancelled' OR p.status = 'applied')
-  AND ((p.source_kind = 'comment' AND t.issue_id = $2 AND t.trigger_comment_id = p.source_id
+  AND ((p.source_kind = 'comment' AND t.issue_id = $2
+        AND (t.trigger_comment_id = p.source_id OR (p.operation = $6
+             AND p.changes->0 ? 'project_id'
+             AND EXISTS (SELECT 1 FROM comment c WHERE c.id = p.source_id AND c.author_type='system')))
         AND EXISTS (SELECT 1 FROM comment c WHERE c.id = p.source_id AND c.issue_id = t.issue_id AND c.deleted_at IS NULL))
        OR (p.source_kind = 'chat_message' AND t.chat_session_id = $3 AND t.originator_user_id = $4
         AND EXISTS (SELECT 1 FROM chat_message m WHERE m.id = p.source_id AND m.chat_session_id = t.chat_session_id

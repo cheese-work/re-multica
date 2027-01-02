@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -125,6 +126,8 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	var settings approvedAgentSettings
 	var stored []workspaceRepoRef
+	projectID := projectRepoApprovalTarget(proposal)
+	var project db.Project
 	var workspaceSettings db.UpdateWorkspaceParams
 	if proposal.Operation.String == agentRuntimeOrderOperation {
 		settings, ok = h.checkRuntimeOrderApproval(w, r, q, tx, proposal, target, task, member, generation)
@@ -178,7 +181,18 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "invalid saved repository proposal")
 			return
 		}
-		if slices.ContainsFunc(existing, func(repo workspaceRepoRef) bool { return repo.URL == stored[0].URL }) {
+		registered := slices.ContainsFunc(existing, func(repo workspaceRepoRef) bool { return repo.URL == stored[0].URL })
+		if projectID.Valid {
+			if !registered || lockProjectRepoApprovalTarget(ctx, tx, workspace.ID, projectID) != nil {
+				writeError(w, http.StatusConflict, errProjectRepoApprovalStale.Error())
+				return
+			}
+			project, err = checkProjectRepoApproval(ctx, q, workspace.ID, projectID, stored[0].URL)
+			if err != nil {
+				writeError(w, http.StatusConflict, errProjectRepoApprovalStale.Error())
+				return
+			}
+		} else if registered {
 			writeError(w, http.StatusConflict, "this repository is already registered")
 			return
 		}
@@ -223,6 +237,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var updated db.Workspace
+	var resource db.ProjectResource
 	title, instruction := "Workspace settings approved", "Verify the workspace context and settings before continuing the original task."
 	if proposal.Operation.String == workspaceSettingsOperation {
 		result, err := q.ApplyApprovedWorkspaceSettings(ctx, db.ApplyApprovedWorkspaceSettingsParams{
@@ -233,6 +248,14 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updated = result.Workspace
+	} else if projectID.Valid {
+		resource, err = appendApprovedProjectRepo(ctx, q, project, member, stored[0])
+		if err != nil {
+			writeError(w, http.StatusConflict, "could not attach the repository to the project")
+			return
+		}
+		title = "Project repository approved"
+		instruction = fmt.Sprintf("Repository %q was attached to the issue's project. Verify checkout before continuing the original task.", stored[0].URL)
 	} else {
 		result, err := q.AppendApprovedWorkspaceRepo(ctx, db.AppendApprovedWorkspaceRepoParams{
 			ID: workspace.ID, BeforeRepos: workspace.Repos, Change: proposal.Changes,
@@ -262,8 +285,13 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to apply configuration proposal")
 		return
 	}
-	h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
-		map[string]any{"workspace": h.workspaceToResponse(updated)})
+	if projectID.Valid {
+		h.publish(protocol.EventProjectResourceCreated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
+			map[string]any{"resource": projectResourceToResponse(resource), "project_id": uuidToString(projectID)})
+	} else {
+		h.publish(protocol.EventWorkspaceUpdated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
+			map[string]any{"workspace": h.workspaceToResponse(updated)})
+	}
 	if proposal.Operation.String == workspaceSettingsOperation {
 		writeAgentSettingsReceipt(w, receipt, &next)
 	} else {

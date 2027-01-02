@@ -179,7 +179,9 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const time = result?.applied_at ?? data.applied_at;
   return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
     <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
-      ? t(($) => $.config_approval.add_repo)
+      ? data.changes[0].project_id
+        ? t(($) => $.config_approval.add_project_repo, { project: data.target_name ?? data.changes[0].project_id })
+        : t(($) => $.config_approval.add_repo)
       : data.operation === "workspace.settings.patch.v1" ? t(($) => $.config_approval.provider_limits)
       : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
     {pending && renderers[data.operation](data)}

@@ -56,4 +56,12 @@ func TestIssueMoveWarnsAboutLinkedRepository(t *testing.T) {
 	control := prAutoCompleteTestIssue(t, "No linked repository", installationID)
 	move(control.ID, source.ID, false, middleware.CredentialSessionCookie).Want(http.StatusOK)
 	move(control.ID, target.ID, false, middleware.CredentialSessionCookie).Want(http.StatusOK)
+
+	brief := prAutoCompleteTestIssue(t, "Repository in brief", installationID)
+	move(brief.ID, source.ID, false, middleware.CredentialSessionCookie).Want(http.StatusOK)
+	req := withURLParam(newRequest("PUT", "/api/issues/"+brief.ID, map[string]any{
+		"description": "Use [the repository](https://github.com/acme/widget.git).",
+	}), "id", brief.ID)
+	testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK)
+	move(brief.ID, target.ID, false, middleware.CredentialSessionCookie).Want(http.StatusConflict)
 }

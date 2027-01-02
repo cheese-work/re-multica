@@ -2429,6 +2429,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 			if len(attachmentIDs) > 0 {
 				return fmt.Errorf("update issue (uploaded IDs: %v): %w", attachmentIDs, err)
 			}
+			if cli.ServerErrorCode(err) == "project_repository_confirmation_required" {
+				return fmt.Errorf("%w (retry with --confirm-repository-loss to move anyway)", err)
+			}
 			return issueDescriptionWriteError("update issue", err)
 		}
 	} else {

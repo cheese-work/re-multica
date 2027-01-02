@@ -1277,7 +1277,7 @@ const configApprovalOwner = z.discriminatedUnion("operation", [
   configApprovalOwnerFields.extend({
     operation: z.literal("workspace.repo.add.v1"),
     changes: z.tuple([z.object({
-      url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional(),
+      url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional(), project_id: z.uuid().optional(),
     })]),
   }),
   configApprovalOwnerFields.extend({

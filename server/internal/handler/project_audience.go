@@ -60,12 +60,13 @@ type issueProjectMove struct {
 	machine                 bool
 }
 
-func withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, confirmed, repositoryLossConfirmed bool) context.Context {
+func withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, actorType string, confirmed, repositoryLossConfirmed bool) context.Context {
 	if _, ok := fields["project_id"]; !ok {
 		return ctx
 	}
 	principal, _ := middleware.PrincipalFromContext(r.Context())
-	machine := isMachineCredentialActor(r) || principal.CredentialType == middleware.CredentialTaskToken
+	machine := actsAsAgent(r, actorType) || principal.CredentialType == middleware.CredentialTaskToken ||
+		principal.CredentialType == middleware.CredentialMCPOAuth || principal.CredentialType == middleware.CredentialDaemonToken
 	return context.WithValue(ctx, issueProjectMoveKey{}, issueProjectMove{
 		source: source, approval: audienceApproval(r, confirmed),
 		repositoryLossConfirmed: repositoryLossConfirmed, machine: machine,
