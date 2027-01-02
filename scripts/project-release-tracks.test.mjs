@@ -117,6 +117,31 @@ test("malformed markers fail closed and preview skips write", () => {
   }).changed, true);
 });
 
+test("marker text in prose or alongside a real block refuses the write", () => {
+  const block = planEdit("", "old summary", now).block;
+  for (const description of [
+    "We use ## Release tracks (generated) in docs. End of generated release tracks. See the playbook.",
+    "A note about ## Release tracks (generated).\n" + block,
+    "## Release tracks (generated)\nOld data\nEnd of generated release tracks. A human note",
+  ]) {
+    assert.throws(() => syncProject({
+      get: () => ({ description, description_revision: 3 }),
+      edit: () => assert.fail("ambiguous Overview must stay untouched"),
+      read: () => "new summary", now, apply: true,
+    }), /release markers/);
+  }
+});
+
+test("standalone CRLF markers delimit just the generated block", () => {
+  const block = planEdit("", "old summary", now).block.replaceAll("\n", "\r\n");
+  const description = "Human intro\r\n" + block + "\r\nHuman footer";
+  assert.equal(planEdit(description, "old summary", later), null);
+  const plan = planEdit(description, "new summary", later);
+  assert.equal(plan.old, block);
+  assert.equal(description.replace(plan.old, plan.replacement),
+    "Human intro\r\n" + plan.block + "\r\nHuman footer");
+});
+
 test("initializes an empty Overview with a revision-checked PUT", () => {
   const plan = planEdit("", "summary", now);
   editProject(

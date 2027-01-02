@@ -44,16 +44,23 @@ export function releaseSummary(github, repo, now, processLinks) {
   return `${processLinks}\n\n${lines.join("\n")}`;
 }
 
+function isMarkerLine(description, marker, offset) {
+  const after = offset + marker.length;
+  return (offset === 0 || description[offset - 1] === "\n") &&
+    (after === description.length || description[after] === "\n" || description.startsWith("\r\n", after));
+}
+
 export function planEdit(description, summary, now) {
   const first = description.indexOf(start);
   const last = description.indexOf(end);
   const exists = first !== -1 || last !== -1;
   if (exists && (first === -1 || last < first ||
-      description.lastIndexOf(start) !== first || description.lastIndexOf(end) !== last)) {
-    throw new Error("missing, duplicated, or out-of-order release markers");
+      description.lastIndexOf(start) !== first || description.lastIndexOf(end) !== last ||
+      !isMarkerLine(description, start, first) || !isMarkerLine(description, end, last))) {
+    throw new Error("missing, duplicated, out-of-order, or inline release markers");
   }
   const old = exists ? description.slice(first, last + end.length) : description;
-  const previous = exists ? old.slice(start.length, -end.length).trim() : "";
+  const previous = exists ? old.slice(start.length, -end.length).replaceAll("\r\n", "\n").trim() : "";
   const wasStale = previous.startsWith(`${stale}\n\n`);
   if (summary === null && wasStale) return null;
   if (summary !== null && !wasStale && previous.replace(refresh, "") === summary) return null;
