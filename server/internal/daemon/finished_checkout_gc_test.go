@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -173,6 +174,43 @@ func TestFinishedCheckoutEstimateCountsIgnoredNestedRepository(t *testing.T) {
 	want := dirSize(nested)
 	if err != nil || want <= 0 || report.ignoredFolders["apps"] != want || report.reclaimable != 0 {
 		t.Fatalf("estimate=%+v err=%v, want %d ignored bytes in apps", report, err, want)
+	}
+}
+
+func TestFinishedCheckoutEstimateSkipsVanishedFile(t *testing.T) {
+	root := t.TempDir()
+	objects := filepath.Join(root, "workdir", "repo", ".git", "objects")
+	if err := os.MkdirAll(objects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(objects, "maintenance.lock")
+	kept := []byte("remaining bytes")
+	if err := os.WriteFile(lock, []byte("temporary lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(objects, "survivor"), kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	removed := false
+	walk := func(root string, visit fs.WalkDirFunc) error {
+		return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			// Remove the lock after WalkDir has listed it and before Info stats it.
+			if path == lock && err == nil {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				removed = true
+			}
+			return visit(path, entry, err)
+		})
+	}
+	report, err := estimateFinishedCheckoutsWithWalk(t.Context(), root, nil, walk)
+	if !removed {
+		t.Fatal("walk did not encounter the lock file")
+	}
+	if err != nil || report.logical != int64(len(kept)) || report.reclaimable != 0 {
+		t.Fatalf("estimate=%+v err=%v, want %d logical bytes and no reclaimable bytes", report, err, len(kept))
 	}
 }
 

@@ -430,8 +430,10 @@ http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
 http	POST	/api/workspaces/{id}/dingtalk/install/byo	gated	RegisterDingTalkBYO
 http	POST	/api/workspaces/{id}/discord/install	gated	RegisterDiscordBot
 http	POST	/api/workspaces/{id}/github/installations	gated	BindGitHubInstallation
+http	POST	/api/workspaces/{id}/issues/{issueRef}/context-proposals	non-config	CreateIssueContextProposal
 http	POST	/api/workspaces/{id}/lark/install/begin	gated	BeginLarkInstall
 http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
+http	POST	/api/workspaces/{id}/machine-pause-proposals	non-config	CreateMachinePauseProposal
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer
 http	POST	/api/workspaces/{id}/members	gated	CreateInvitation
 http	POST	/api/workspaces/{id}/model-connection/test	gated	TestModelConnection
@@ -555,4 +557,5 @@ mcp	POST	/api/docs/{id}/edits	non-config	EditDoc
 mcp	POST	/api/issues/	non-config	CreateIssue
 mcp	POST	/api/issues/{id}/comments	non-config	CreateComment
 mcp	POST	/api/issues/{id}/description/edits	non-config	EditIssueDescription
+mcp	POST	/api/workspaces/{id}/issues/{issueRef}/context-proposals	non-config	CreateIssueContextProposal
 mcp	PUT	/api/issues/{id}/	non-config	UpdateIssue

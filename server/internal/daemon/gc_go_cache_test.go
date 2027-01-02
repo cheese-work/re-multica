@@ -193,6 +193,92 @@ func TestPruneTaskGoCacheWarnsWhenFreshEntriesKeepItOverCap(t *testing.T) {
 	}
 }
 
+func TestGoBuildSucceedsDuringDiskPressureTrim(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("compiler gate uses a shell script")
+	}
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("Go toolchain unavailable")
+	}
+	work := t.TempDir()
+	free := 29 * testGiB
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	d.goCacheDir = t.TempDir()
+	d.cfg.GCGoCacheMaxBytes = testGiB
+	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
+	for name, contents := range map[string]string{
+		"go.mod":  "module example.test/pressurebuild\n\ngo 1.24\n",
+		"main.go": "package main\nfunc main() {}\n",
+		"gate": `#!/bin/sh
+case " $* " in
+  *" -p main "*)
+    case "$1" in
+      */compile)
+        : > "$MULTICA_TEST_BUILD_DIR/compile-started"
+        while [ ! -f "$MULTICA_TEST_BUILD_DIR/continue-build" ]; do sleep 0.02; done
+        ;;
+    esac
+    ;;
+esac
+exec "$@"
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(contents), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var output bytes.Buffer
+	cmd := exec.CommandContext(ctx, goTool, "build", `-toolexec="`+filepath.Join(work, "gate")+`"`, "-o", "built", ".")
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(), "GOCACHE="+d.goCacheDir, "GOCACHEPROG=", "GOFLAGS=", "GOWORK=off", "CGO_ENABLED=0", "MULTICA_TEST_BUILD_DIR="+work)
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	unblock := func() error { return os.WriteFile(filepath.Join(work, "continue-build"), nil, 0o600) }
+	defer func() {
+		_ = unblock()
+		cancel()
+		if exited != nil {
+			<-exited
+		}
+	}()
+
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for !pathExists(t, filepath.Join(work, "compile-started")) {
+		select {
+		case err := <-exited:
+			exited = nil
+			t.Fatalf("build exited before the pressure trim: %v\n%s", err, &output)
+		case <-ctx.Done():
+			t.Fatal("compiler did not reach its gate")
+		case <-tick.C:
+		}
+	}
+
+	checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
+	if pathExists(t, stale) {
+		t.Error("pressure cleanup did not evict the stale cache entry during the build")
+	}
+	if err := unblock(); err != nil {
+		t.Fatal(err)
+	}
+	err = <-exited
+	exited = nil
+	if err != nil {
+		t.Fatalf("build failed after the pressure trim: %v\n%s", err, &output)
+	}
+	if !pathExists(t, filepath.Join(work, "built")) {
+		t.Fatal("build did not produce its executable")
+	}
+}
+
 func TestResolveTaskGoCacheDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

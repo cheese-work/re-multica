@@ -776,6 +776,9 @@ export function issueTimelineOptions(issueId: string) {
       signal,
       onCommentTruncation: (truncated) => client.setQueryData(issueTimelineTruncationKey(issueId), truncated),
     }),
+    refetchInterval: (query) => query.state.data?.some((entry) =>
+      entry.code_block_verifications?.some((record) => record.state === "checking"),
+    ) ? 5_000 : false,
     // Keep focus freshness aligned with issueTasksOptions so returning to a
     // window after sleep or a missed WS event never shows a newly completed
     // task card without its conclusion comment and activities.

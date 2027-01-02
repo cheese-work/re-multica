@@ -10,6 +10,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -362,6 +363,114 @@ func TestReviewRuntimeWaitRetriesAuthorHandBack(t *testing.T) {
 				}
 			}
 			want("after the author is back", tc.runs)
+		})
+	}
+}
+
+func TestReviewRuntimeCapacityRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name                                         string
+		pause                                        protocol.ClaimPause
+		seconds, sourceMax, sourceActive, peerActive int
+		sameDaemon, alreadyMoved, move               bool
+	}{
+		{name: "low disk", pause: protocol.LowDisk, seconds: 180, sourceMax: 2, move: true},
+		{name: "low memory", pause: protocol.LowMemory, seconds: 180, sourceMax: 2, move: true},
+		{name: "short pause", pause: protocol.LowDisk, seconds: 179, sourceMax: 2},
+		{name: "full", sourceMax: 2, sourceActive: 2, move: true},
+		{name: "already moved by capacity observer", sourceMax: 2, alreadyMoved: true, move: true},
+		{name: "both full", sourceMax: 2, sourceActive: 2, peerActive: 2},
+		{name: "same daemon", sourceMax: 2, sourceActive: 2, sameDaemon: true},
+		{name: "no slot report"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claudeCommits := 0
+			if tc.sameDaemon {
+				claudeCommits = 1
+			}
+			f := newReviewQueueFixture(t, 1, claudeCommits, 0)
+			// The CI admission gate is covered separately.
+			dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2, trigger_evidence_kind='rerun' WHERE id=$1", f.review, f.codex)
+			h := *testHandler
+			h.Restarts = NewRestartStore(nil)
+			sourceDaemon, peerDaemon := randomID(), randomID()
+			dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$2 WHERE id=$1", f.codex, randomID())
+			peerConfig := testutil.Cols{"provider": "claude", "daemon_id": peerDaemon}
+			model := queueReviewClaude
+			if tc.sameDaemon {
+				// Different owner-scoped reports must not make two runtimes
+				// sharing a daemon ID count as distinct machines.
+				peerOwner := dbfx.User(t, "Peer owner", randomID()+"@example.com")
+				peerConfig = testutil.Cols{
+					"provider": "codex", "daemon_id": sourceDaemon, "owner_id": peerOwner, "visibility": "public",
+				}
+				model = "gpt-6.3"
+				dbfx.Exec(t, "UPDATE workspace SET settings=settings-'provider_limits' WHERE id=$1", testWorkspaceID)
+			}
+			peer := dbfx.Runtime(t, "review-peer", peerConfig)
+			dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$2 WHERE id=$1", f.claude, sourceDaemon)
+			dbfx.InsertNoID(t, "agent_runtime_pool_member", testutil.Cols{
+				"workspace_id": testWorkspaceID, "agent_id": f.reviewerID, "runtime_id": peer,
+				"position": 3, "authorized_by": testUserID, "model": model,
+			}, "agent_id=$1 AND runtime_id=$2", f.reviewerID, peer)
+			boots := map[string]string{f.claude: randomID(), peer: randomID(), f.codex: randomID()}
+			report := func(id string, limit, active int, pause protocol.ClaimPause, seconds int) {
+				t.Helper()
+				rt, err := h.Queries.GetAgentRuntime(t.Context(), parseUUID(id))
+				if err != nil {
+					t.Fatal(err)
+				}
+				boot := protocol.RestartInstance{
+					ID: boots[id], Profile: "work", PID: 42, MaxTasks: limit, ActiveTasks: int64(active),
+					ClaimPauseReported: true, Reason: pause, PausedSeconds: int64(seconds),
+				}
+				h.Restarts.heartbeat(t.Context(), newRestartBeat(restartKey(rt), &boot), id, nil)
+			}
+			report(peer, 2, tc.peerActive, "", 0)
+			report(f.claude, tc.sourceMax, tc.sourceActive, tc.pause, tc.seconds)
+			report(f.codex, 2, 0, "", 0)
+			route := func(want string) {
+				t.Helper()
+				if err := h.routeQueuedReview(t.Context(), parseUUID(f.review)); err != nil {
+					t.Fatal(err)
+				}
+				row, err := h.Queries.GetAgentTask(t.Context(), parseUUID(f.review))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if row.RuntimeID != parseUUID(want) || !readReviewRuntimeState(row).Selected || readReviewRuntimeState(row).Clean != tc.sameDaemon {
+					t.Fatalf("runtime = %s, state = %+v, want review on %s", uuidToString(row.RuntimeID), readReviewRuntimeState(row), want)
+				}
+			}
+			if !tc.move {
+				route(f.claude)
+				return
+			}
+			if tc.alreadyMoved {
+				dbfx.Exec(t, `UPDATE agent_task_queue SET runtime_id=$2, capacity_spill_from_runtime_id=$3,
+					capacity_spilled_at=now(), context=COALESCE(context,'{}') || '{"capacity_spill_reason":""}'
+					WHERE id=$1`, f.review, peer, f.claude)
+			}
+			route(peer)
+			report(f.claude, 2, 0, "", 0)
+			route(peer)
+			req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+peer+"/tasks/claim", nil)
+			var envelope struct {
+				Task *AgentTaskResponse `json:"task"`
+			}
+			testutil.Call(t, h.ClaimTaskByRuntime, withURLParam(req, "runtimeId", peer)).Want(http.StatusOK).JSON(&envelope)
+			if envelope.Task == nil || envelope.Task.ID != f.review || envelope.Task.RuntimeID != peer ||
+				envelope.Task.CapacitySpillFromRuntimeID != f.claude {
+				t.Fatalf("claim did not deliver the moved review with its source: %+v", envelope.Task)
+			}
+			report(peer, 2, 2, "", 0)
+			start := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+f.review+"/start", nil)
+			testutil.Call(t, h.StartTask, withURLParam(start, "taskId", f.review)).Want(http.StatusOK)
+			route(peer)
+			row, err := h.Queries.GetAgentTask(t.Context(), parseUUID(f.review))
+			if err != nil || !row.StartedAt.Valid {
+				t.Fatalf("review did not start on its backup: started=%v err=%v", row.StartedAt.Valid, err)
+			}
 		})
 	}
 }

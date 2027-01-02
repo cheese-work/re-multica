@@ -15,6 +15,7 @@ const (
 	// cycle walks every task directory, and the space it frees can lag while
 	// removed directories are still being deleted.
 	diskPressureGCMinInterval = 10 * time.Minute
+	diskPressureStallInterval = 10 * time.Minute
 	// diskLowWatermarkMaxPercent bounds the low watermark by the volume's
 	// size, so a small disk is not treated as permanently low.
 	diskLowWatermarkMaxPercent = 15
@@ -80,39 +81,64 @@ func (d *Daemon) monitorDiskPressure(ctx context.Context, ticks <-chan time.Time
 	if free, total, ok := d.diskSpace(); ok {
 		d.updateDiskClaimPause(free, total)
 	}
-	var nextPressureGC, gcStartedAt time.Time
-	var gcDone <-chan int64
+	var nextPressureGC, gcStartedAt, noProgressSince time.Time
+	lastReclaimed := d.diskGCReclaimed.Load()
+	type gcResult struct {
+		reclaimed int64
+		ran       bool
+	}
+	var gcDone <-chan gcResult
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case reclaimed, ran := <-gcDone:
+		case result := <-gcDone:
 			gcDone = nil
-			if ran {
-				nextPressureGC = d.finishDiskPressureGC(gcStartedAt, reclaimed)
+			if result.reclaimed > 0 {
+				noProgressSince = time.Time{}
+			}
+			if result.ran {
+				nextPressureGC = d.finishDiskPressureGC(gcStartedAt, result.reclaimed)
 			}
 		case now := <-ticks:
-			free, low := d.checkDiskPressure(now, &nextPressureGC)
-			if low == 0 || gcDone != nil {
+			free, low := d.checkDiskPressure(&nextPressureGC)
+			currentReclaimed := d.diskGCReclaimed.Load()
+			if low == 0 || lastReclaimed != currentReclaimed {
+				noProgressSince = time.Time{}
+			}
+			lastReclaimed = currentReclaimed
+			if low == 0 {
+				continue
+			}
+			if noProgressSince.IsZero() {
+				noProgressSince = now
+			} else if now.Sub(noProgressSince) >= diskPressureStallInterval {
+				d.logger.Warn("gc: disk space remains low without reclaim progress",
+					"free_bytes", free, "low_watermark_bytes", low, "duration", now.Sub(noProgressSince))
+				noProgressSince = now
+			}
+			if gcDone != nil {
+				d.logger.Info("gc: disk pressure round skipped", "reason", "pressure round already running")
+				continue
+			}
+			if now.Before(nextPressureGC) {
+				d.logger.Info("gc: disk pressure round skipped", "reason", "cooldown", "retry_at", nextPressureGC)
 				continue
 			}
 			gcStartedAt = now
-			done := make(chan int64, 1)
+			done := make(chan gcResult, 1)
 			gcDone = done
 			go func() {
-				defer close(done)
-				if reclaimed, ran := d.runDiskPressureGC(ctx, free, low); ran {
-					done <- reclaimed
-				}
+				reclaimed, ran := d.runDiskPressureGC(ctx, free, low)
+				done <- gcResult{reclaimed: reclaimed, ran: ran}
 			}()
 		}
 	}
 }
 
-// checkDiskPressure updates the claim pause and reports the sampled free space
-// and cleanup watermark when a pressure cycle is due. A zero low watermark
-// means no cycle is due.
-func (d *Daemon) checkDiskPressure(now time.Time, notBefore *time.Time) (free, low int64) {
+// checkDiskPressure updates claim admission and returns the sampled free
+// space and active cleanup target. A zero target means no pressure was observed.
+func (d *Daemon) checkDiskPressure(notBefore *time.Time) (free, low int64) {
 	free, total, ok := d.diskSpace()
 	if !ok {
 		// Unreadable is not the same as full: leave everything as it is.
@@ -127,35 +153,93 @@ func (d *Daemon) checkDiskPressure(now time.Time, notBefore *time.Time) (free, l
 		*notBefore = time.Time{}
 	}
 
-	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
-	low = effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, critical, total)
-	if paused && low > 0 {
-		// Keep reclaiming up to the level that lets claims resume.
-		low = max(low, diskClaimResumeWatermark(critical, total))
-	}
-	if low <= 0 || free >= low || now.Before(*notBefore) {
+	low = d.diskPressureTarget(total)
+	if low <= 0 || free >= low {
 		return 0, 0
 	}
 	return free, low
 }
 
+func (d *Daemon) diskPressureTarget(total int64) int64 {
+	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
+	low := effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, critical, total)
+	if low > 0 && d.claimsPausedForDisk() != "" {
+		// Keep reclaiming up to the level that lets claims resume.
+		low = max(low, diskClaimResumeWatermark(critical, total))
+	}
+	return low
+}
+
 func (d *Daemon) runDiskPressureGC(ctx context.Context, free, low int64) (reclaimed int64, ran bool) {
-	// If another cycle is already reclaiming, let a later tick retry with a
-	// fresh sample. Queuing would reclaim based on space that may have recovered.
-	if !d.gcMu.TryLock() {
-		return 0, false
-	}
-	defer d.gcMu.Unlock()
-	if ctx.Err() != nil {
-		return 0, false
-	}
 	d.logger.Warn("gc: disk space low, reclaiming now",
 		"free_bytes", free,
 		"low_watermark_bytes", low,
 	)
+	cache := &gcStats{}
+	d.pruneTaskGoCacheWithTarget(ctx, cache, func() int64 {
+		currentFree, _, ok := d.diskSpace()
+		if !ok {
+			return 0
+		}
+		return max(0, low-currentFree)
+	})
+	if currentFree, _, ok := d.diskSpace(); ok && currentFree >= low {
+		d.logger.Info("gc: disk pressure workspace round skipped", "reason", "disk recovered after cache trim")
+		return cache.bytesReclaimed, false
+	}
+	if !d.acquireDiskPressureGC(ctx) {
+		return cache.bytesReclaimed, false
+	}
+	defer d.gcMu.Unlock()
+
+	// The disk may recover while the periodic round finishes its current
+	// work. A fresh sample also accounts for the cache trim and concurrent
+	// allocations without relying on logical file sizes.
+	currentFree, _, ok := d.diskSpace()
+	if !ok || currentFree >= low || ctx.Err() != nil {
+		reason := "disk recovered"
+		if !ok {
+			reason = "disk sample unavailable"
+		} else if ctx.Err() != nil {
+			reason = "canceled"
+		}
+		d.logger.Info("gc: disk pressure workspace round skipped", "reason", reason)
+		return cache.bytesReclaimed, false
+	}
 	rc := newGCRunContext(false, d.cfg.GCMaxBytes, nil)
-	rc.diskShortfall = low - free
-	return d.runGCWithContext(ctx, rc), true
+	rc.diskShortfall = low - currentFree
+	return cache.bytesReclaimed + d.runGCWithContext(ctx, rc), true
+}
+
+// acquireDiskPressureGC asks the periodic round to stop at its cancellation
+// checks. It keeps the existing workspace lock until it has left every task
+// directory. Explicit manual cleanup keeps ownership and is retried on a tick.
+func (d *Daemon) acquireDiskPressureGC(ctx context.Context) bool {
+	if d.gcMu.TryLock() {
+		return true
+	}
+	d.periodicGCMu.Lock()
+	done := d.periodicGCDone
+	if d.periodicGCCancel != nil {
+		d.periodicGCCancel()
+	}
+	d.periodicGCMu.Unlock()
+	if done == nil && d.gcMu.TryLock() {
+		return true
+	}
+	if done != nil {
+		select {
+		case <-ctx.Done():
+			d.logger.Info("gc: disk pressure workspace round skipped", "reason", "canceled during handoff")
+			return false
+		case <-done:
+			if d.gcMu.TryLock() {
+				return true
+			}
+		}
+	}
+	d.logger.Info("gc: disk pressure workspace round skipped", "reason", "workspace GC lock busy")
+	return false
 }
 
 func (d *Daemon) finishDiskPressureGC(startedAt time.Time, reclaimed int64) time.Time {

@@ -1529,6 +1529,11 @@ describe("useDismissCommentQuestion", () => {
   }
 
   it("replaces the cached question with the closed one", async () => {
+    const proof: NonNullable<TimelineEntry["code_block_verifications"]> = [{
+      block_index: 0, block_offset: 0, source: "```sh\npwd\n```", code: "pwd\n",
+      state: "unchecked", host: "", user: "",
+    }];
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [{ ...question, code_block_verifications: proof }]);
     dismiss.mockResolvedValue({
       ...EMPTY_COMMENT,
       id: "q-1",
@@ -1550,6 +1555,7 @@ describe("useDismissCommentQuestion", () => {
     });
 
     expect(cached()).toMatchObject({ id: "q-1", question_dismissed: true, actor_name: "Elon" });
+    expect(cached()?.code_block_verifications).toEqual(proof);
     expect(cached()?.question_answered_at).toBe("2026-12-16T08:01:00Z");
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: issueKeys.timeline(ISSUE_ID) });
     await waitFor(() =>

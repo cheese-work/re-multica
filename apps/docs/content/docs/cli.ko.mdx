@@ -161,6 +161,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+개인 액세스 토큰으로는 10분 동안 실행을 최대 3개 취소할 수 있습니다. 같은 토큰에는 모든 워크스페이스에 걸쳐 이 한도가 적용됩니다. 로그인한 브라우저에서 중지할 때는 적용되지 않습니다.
+
 후속 실행을 대기열에 넣는 대신 아직 진행 중인 실행에 댓글을 추가합니다(추가 메시지를 받을 수 있는 실행만 해당하며, 댓글로 시작할 수 있는 에이전트에만 가능합니다).
 
 ```bash
@@ -452,6 +454,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 `multica workspace update --ask-guard-mode block`은 에이전트가 불필요하게 사람을 멘션하지 못하게 합니다. 에이전트의 일반 댓글은 멘션한 멤버에게 알림을 보내지 않으며, 질문 카드는 사람이 필요한 이유를 `gate`로 밝혀야 합니다(값 목록은 `multica issue question ask --help`). `warn`은 에이전트에게 알리기만 하며, 기본값은 `off`입니다.
 
 `project create --workflow <id|name|default>`로 생성 시 워크플로를 선택합니다. ID 접두사나 정확한 이름도 사용할 수 있습니다. 생략하거나 `default`를 지정하면 워크스페이스 기본값을 사용합니다. 잘못되거나 모호한 참조는 프로젝트를 만들기 전에 거부합니다.
+
+프로젝트 폴더는 현재 워크스페이스의 프로젝트를 정리합니다. ID, 고유한 이름 또는 전체 경로로 폴더를 지정할 수 있습니다. 폴더 만들기를 다시 실행하면 기존 폴더를 재사용합니다. 같은 제목과 명시적으로 지정한 폴더로 프로젝트 만들기를 반복하면 충돌과 함께 기존 프로젝트 ID가 반환됩니다. 폴더 이동은 다른 프로젝트 업데이트와 별도로 실행하세요.
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
 
 - `--lead`에는 멤버나 에이전트의 이름을 씁니다. `--default-branch-hint`는 저장소의 기본 브랜치를 에이전트에게 알려 줄 뿐 브랜치를 바꾸지는 않습니다.
 - 워크스페이스의 `--context`는 워크스페이스의 모든 에이전트에게 제공됩니다. `--slug`는 만든 뒤 바꿀 수 없습니다. `--issue-prefix`는 대문자로 바뀌며, 변경하면 기존 태스크 번호가 모두 다시 매겨져 외부에서 참조하던 예전 번호는 더 이상 연결되지 않습니다.

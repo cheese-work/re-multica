@@ -181,44 +181,8 @@ func (s *TaskService) attributionFromDocComment(ctx context.Context, comment db.
 	return attr
 }
 
-// CancelTasksForDoc cancels every active run on a deleted doc, the doc
-// counterpart of CancelTasksForIssue.
-func (s *TaskService) CancelTasksForDoc(ctx context.Context, docID pgtype.UUID) error {
-	return s.cancelDocTasks(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
-		return qtx.CancelAgentTasksByDoc(ctx, docID)
-	})
-}
-
-// CancelTasksForDocExceptOriginator cancels every active run on a doc that was
-// not originated by ownerID (used when a workspace doc is reclaimed to private).
-func (s *TaskService) CancelTasksForDocExceptOriginator(ctx context.Context, docID, ownerID pgtype.UUID) error {
-	return s.cancelDocTasks(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
-		return qtx.CancelAgentTasksByDocExceptOriginator(ctx, db.CancelAgentTasksByDocExceptOriginatorParams{
-			DocID:   docID,
-			OwnerID: ownerID,
-		})
-	})
-}
-
-// CancelTasksForDocThread cancels every active run on a deleted discussion.
-func (s *TaskService) CancelTasksForDocThread(ctx context.Context, docID, threadID pgtype.UUID) error {
-	return s.cancelDocTasks(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
-		return qtx.CancelAgentTasksByDocThread(ctx, db.CancelAgentTasksByDocThreadParams{DocID: docID, DocThreadID: threadID})
-	})
-}
-
-func (s *TaskService) cancelDocTasks(ctx context.Context, cancel func(*db.Queries) ([]db.AgentTaskQueue, error)) error {
-	var cancelled []db.AgentTaskQueue
-	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		var err error
-		cancelled, err = cancel(qtx)
-		if err != nil {
-			return err
-		}
-		return SettleTerminalTaskState(ctx, qtx, cancelled...)
-	}); err != nil {
-		return err
-	}
+// PublishCancelledDocTasks emits the scoped events after a document write commits.
+func (s *TaskService) PublishCancelledDocTasks(ctx context.Context, cancelled []db.AgentTaskQueue) {
 	for _, t := range cancelled {
 		s.captureTaskCancelled(ctx, t)
 		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
@@ -227,7 +191,6 @@ func (s *TaskService) cancelDocTasks(ctx context.Context, cancel func(*db.Querie
 		s.ReconcileAgentStatus(ctx, agentID)
 	}
 	s.notifyTasksFinished(cancelled)
-	return nil
 }
 
 // docRunMayPostOn reports whether a run may still post on doc. A workspace

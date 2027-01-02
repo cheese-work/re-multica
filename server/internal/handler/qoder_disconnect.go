@@ -27,16 +27,14 @@ type disconnectQoderRequest struct {
 // runtime are unbound (kept, with their history). Unlike stop, nothing is left
 // to resume from.
 //
-// The bridge is stopped first so no step or dispatch can start, then remote
-// sessions are cancelled while the credentials still exist, and only then is
-// the connection deleted. A refusal after the stop leaves the connection
-// stopped, which is where the admin was headed anyway.
+// Runtime teardown and bridge stop commit together. Remote sessions are cleaned
+// up before deleting the connection, which retains the credentials for retries.
 func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Request) {
 	ws, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
 	if !ok {
 		return
 	}
-	user, ok := requireUserID(w, r)
+	_, ok = requireUserID(w, r)
 	if !ok {
 		return
 	}
@@ -71,35 +69,7 @@ func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "cannot lock Qoder Cloud Agents configuration")
 		return
 	}
-	qtx := h.Queries.WithTx(tx)
-	targets, refused := h.checkQoderDisconnectPlan(w, r.Context(), tx, ws, expected)
-	if refused {
-		return
-	}
-	teardowns := make([]service.RuntimeTeardownResult, 0, len(targets))
-	for _, target := range targets {
-		runtimeID := target.Runtime.ID
-		teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{
-			CancelNonTerminalTasks:   true,
-			DeferAutopilotSettlement: true,
-		})
-		if err != nil {
-			if errors.Is(err, service.ErrRuntimeNotDrained) {
-				writeError(w, http.StatusConflict, "Qoder still has tasks in flight; retry in a moment")
-				return
-			}
-			slog.Error("qoder disconnect teardown failed", "runtime_id", uuidToString(runtimeID), "error", err)
-			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
-			return
-		}
-		if err := service.DeleteAgentRuntime(r.Context(), qtx, runtimeID); err != nil {
-			slog.Error("qoder disconnect runtime delete failed", "runtime_id", uuidToString(runtimeID), "error", err)
-			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
-			return
-		}
-		teardowns = append(teardowns, teardown)
-	}
-	tag, err := tx.Exec(r.Context(), `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1 AND journal_encrypted=''`, ws)
+	tag, err := tx.Exec(r.Context(), `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1 AND NOT enabled AND journal_encrypted=''`, ws)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 		return
@@ -108,26 +78,11 @@ func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "Qoder is stopped and still cancelling remote sessions; retry shortly")
 		return
 	}
-	var allCancelled []db.AgentTaskQueue
-	for _, teardown := range teardowns {
-		allCancelled = append(allCancelled, teardown.CancelledTasks...)
-	}
-	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
-		slog.Error("qoder disconnect: settle cancelled autopilot runs failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
-		return
-	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 		return
 	}
 
-	userID := user
-	for i, target := range targets {
-		h.NotifyRuntimeGone(uuidToString(target.Runtime.ID))
-		h.publishRuntimeTeardown(r.Context(), teardowns[i], wsID, userID)
-	}
-	slog.Info("qoder disconnected", "workspace_id", wsID, "disconnected_by", userID, "runtimes_removed", len(targets))
 	h.GetQoderConnection(w, r)
 }
 
@@ -145,8 +100,8 @@ func (h *Handler) stopQoderForDisconnect(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusInternalServerError, "cannot lock Qoder Cloud Agents configuration")
 		return false
 	}
-	var exists, busy bool
-	if err := tx.QueryRow(r.Context(), `SELECT true, COALESCE(busy_until>now(),false) FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, ws).Scan(&exists, &busy); err != nil {
+	var enabled, busy bool
+	if err := tx.QueryRow(r.Context(), `SELECT enabled, COALESCE(busy_until>now(),false) FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, ws).Scan(&enabled, &busy); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "Qoder is not connected")
 			return false
@@ -158,7 +113,44 @@ func (h *Handler) stopQoderForDisconnect(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusConflict, "Qoder Cloud Agents is synchronizing; retry shortly")
 		return false
 	}
-	if _, refused := h.checkQoderDisconnectPlan(w, r.Context(), tx, ws, expected); refused {
+	qtx := h.Queries.WithTx(tx)
+	targets, refused := h.checkQoderDisconnectPlan(w, r.Context(), tx, ws, expected, !enabled)
+	if refused {
+		return false
+	}
+	teardowns := make([]service.RuntimeTeardownResult, 0, len(targets))
+	for _, target := range targets {
+		runtimeID := target.Runtime.ID
+		teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{
+			CancelNonTerminalTasks:   true,
+			DeferAutopilotSettlement: true,
+		})
+		if err != nil {
+			if writePATCancelError(w, err) {
+				return false
+			}
+			if errors.Is(err, service.ErrRuntimeNotDrained) {
+				writeError(w, http.StatusConflict, "Qoder still has tasks in flight; retry in a moment")
+				return false
+			}
+			slog.Error("qoder disconnect teardown failed", "runtime_id", uuidToString(runtimeID), "error", err)
+			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
+			return false
+		}
+		if err := service.DeleteAgentRuntime(r.Context(), qtx, runtimeID); err != nil {
+			slog.Error("qoder disconnect runtime delete failed", "runtime_id", uuidToString(runtimeID), "error", err)
+			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
+			return false
+		}
+		teardowns = append(teardowns, teardown)
+	}
+	var allCancelled []db.AgentTaskQueue
+	for _, teardown := range teardowns {
+		allCancelled = append(allCancelled, teardown.CancelledTasks...)
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
+		slog.Error("qoder disconnect: settle cancelled autopilot runs failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 		return false
 	}
 	var revokedHash string
@@ -178,13 +170,19 @@ func (h *Handler) stopQoderForDisconnect(w http.ResponseWriter, r *http.Request,
 	if revokedHash != "" {
 		h.DaemonTokenCache.Invalidate(r.Context(), revokedHash)
 	}
+	userID := requestUserID(r)
+	for i, target := range targets {
+		h.NotifyRuntimeGone(uuidToString(target.Runtime.ID))
+		h.publishRuntimeTeardown(r.Context(), teardowns[i], uuidToString(ws), userID)
+	}
+	slog.Info("qoder runtime removed", "workspace_id", uuidToString(ws), "removed_by", userID, "runtimes_removed", len(targets))
 	return true
 }
 
 // checkQoderDisconnectPlan locks the workspace's Qoder runtimes and refuses
 // while tasks run on them or when their active agents differ from the
 // confirmed set. It returns the runtimes to remove.
-func (h *Handler) checkQoderDisconnectPlan(w http.ResponseWriter, ctx context.Context, tx pgx.Tx, ws pgtype.UUID, expected map[string]struct{}) ([]service.RuntimeTeardown, bool) {
+func (h *Handler) checkQoderDisconnectPlan(w http.ResponseWriter, ctx context.Context, tx pgx.Tx, ws pgtype.UUID, expected map[string]struct{}, stopped bool) ([]service.RuntimeTeardown, bool) {
 	rows, err := tx.Query(ctx, `SELECT id FROM agent_runtime WHERE workspace_id=$1 AND provider='qoder_cloud' ORDER BY id FOR NO KEY UPDATE`, ws)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot load Qoder runtime")
@@ -221,7 +219,8 @@ func (h *Handler) checkQoderDisconnectPlan(w http.ResponseWriter, ctx context.Co
 		}
 		agents = append(agents, bound...)
 	}
-	if !activeAgentSetMatches(agents, expected) {
+	// A retry can complete remote cleanup after a prior stop removed the runtimes.
+	if !(stopped && len(runtimeIDs) == 0) && !activeAgentSetMatches(agents, expected) {
 		body := h.runtimeHasActiveAgentsResponse(agents)
 		body["code"] = "runtime_delete_plan_changed"
 		body["error"] = "the agents on Qoder changed; please review and confirm again."

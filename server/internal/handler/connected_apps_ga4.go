@@ -31,6 +31,10 @@ func (h *Handler) CheckGA4Access(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Google Analytics unavailable")
 		return
 	}
+	if errors.Is(err, connectedapps.ConnectorKeyRejected) {
+		writeErrorCode(w, http.StatusBadGateway, "ga4_viewer_denied", "Google Analytics rejected Viewer access")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "Could not check Google Analytics access")
 		return

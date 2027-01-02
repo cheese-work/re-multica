@@ -48,3 +48,11 @@ the path filter in `scripts/check-fork-size.mjs`. Independent review verifies
 the scope, receipt and limit. Repay through upstream adoption or equivalent
 production deletions. Unused lines expire on merge. A revert does not renew
 the grant. The fork-size workflow remains reporting-only.
+
+#### RC-1153 cumulative grant
+
+Approval `01a2d4d7-d869-759a-b17d-4d550de2e9f3` raises the RC-1153
+allowance from 480 to 530 net production lines. PR #734 brought cumulative
+spend to 401 lines. The run dialog may use the remaining 129 lines, measured
+with the production path filter in `scripts/check-fork-size.mjs`.
+Independent review verifies the measured delta and cumulative spend.

@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -66,6 +67,9 @@ type AppTeamRequestResponse struct {
 
 // AppsOverviewResponse backs Settings › Apps.
 type AppsOverviewResponse struct {
+	CanConnectTeamApps bool   `json:"can_connect_team_apps"`
+	GA4ViewerEmail     string `json:"ga4_viewer_email,omitempty"`
+
 	CatalogMode     string                   `json:"catalog_mode"`
 	AllowedToolkits []string                 `json:"allowed_toolkits"`
 	TeamOnlySlugs   []string                 `json:"team_only_toolkits"`
@@ -332,6 +336,10 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		Personal:        make([]AppConnectionResponse, 0, len(personalRows)),
 		AgentApps:       make([]AgentAppResponse, 0, len(agentApps)),
 		TeamRequests:    make([]AppTeamRequestResponse, 0, len(teamRequests)),
+	}
+	resp.CanConnectTeamApps = middleware.IsPrimaryLoginSession(ctx) && h.canManageTeamConnection(ctx, member)
+	if resp.CanConnectTeamApps {
+		resp.GA4ViewerEmail = h.GA4.ViewerEmail(uuidToString(workspaceID))
 	}
 	for _, app := range h.ConnectedApps.RemoteApps() {
 		if app.TeamOnly() && app.ServesWorkspace(uuidToString(workspaceID)) {
