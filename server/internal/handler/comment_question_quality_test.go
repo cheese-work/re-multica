@@ -3,12 +3,11 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
-
-	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -177,6 +176,29 @@ func addNewPageComparison(t *testing.T, body map[string]any, issueID, agentID st
 	})}
 }
 
+func TestPreviewWithoutComparisonFromUnrecognizedClient(t *testing.T) {
+	defineCheeseDecision(t)
+	for _, version := range []string{"", "unknown"} {
+		t.Run("version="+version, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			body := exportQuestionBody(f.triggerID)
+			q := body["question"].(map[string]any)
+			q["concept_decision_url"] = "https://example.test/issues/design#owner"
+			q["decision_kind"] = "gate2_preview"
+			req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+			if version != "" {
+				req.Header.Set(agentquestion.UIComparisonHeader, version)
+			}
+			var card CommentResponse
+			testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&card)
+			var question agentquestion.Payload
+			if err := json.Unmarshal(card.Question, &question); err != nil || !question.IsPreview() || question.UIComparison != nil {
+				t.Fatalf("stored card must count as a preview with missing comparison: %s (%v)", card.Question, err)
+			}
+		})
+	}
+}
+
 func TestStopPreviewEvidenceAtCreate(t *testing.T) {
 	defineCheeseDecision(t)
 	f := newSupplementFixture(t, "claude", "running", false)
@@ -186,9 +208,13 @@ func TestStopPreviewEvidenceAtCreate(t *testing.T) {
 	q["decision_kind"] = "gate2_preview"
 	post := func() *testutil.Response {
 		req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+		req.Header.Set(agentquestion.UIComparisonHeader, agentquestion.UIComparisonVersion)
 		return testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID))
 	}
-	post().Want(http.StatusBadRequest)
+	got := post().Want(http.StatusBadRequest).Text()
+	if !strings.Contains(got, "ui_comparison.new_page") || !strings.Contains(got, "--attachment") {
+		t.Fatalf("missing actionable comparison error: %s", got)
+	}
 	addNewPageComparison(t, body, f.issueID, f.agentID)
 	comparison := q["ui_comparison"].(map[string]any)
 	comparison["route"] = "/settings?tab=workspace"

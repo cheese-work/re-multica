@@ -2231,7 +2231,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	req.Content = sanitizeNullBytes(req.Content)
 	var questionJSON []byte
 	if req.Question != nil {
-		question, encoded, ok := normalizeCommentQuestion(w, req.Question, req.Content)
+		question, encoded, ok := normalizeCommentQuestion(w, req.Question, req.Content, r.Header.Get(agentquestion.UIComparisonHeader) == agentquestion.UIComparisonVersion)
 		if !ok {
 			return
 		}

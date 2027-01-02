@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+const (
+	UIComparisonHeader  = "X-Multica-UI-Comparison"
+	UIComparisonVersion = "1"
+)
+
 type UISurface struct {
 	Route string `json:"route"`
 	Role  string `json:"role"`
@@ -45,7 +50,7 @@ var (
 
 func (c *UIComparison) Validate() error {
 	if c == nil {
-		return errors.New("ui_comparison: attach the current page beside the draft, or mark new_page")
+		return errors.New("ui_comparison: add it to the question JSON and attach the current-page and draft PNGs with --attachment, or set ui_comparison.new_page to true and attach the draft PNG")
 	}
 	route, err := url.ParseRequestURI(c.Route)
 	if err != nil || !strings.HasPrefix(c.Route, "/") || strings.HasPrefix(c.Route, "//") ||
@@ -93,5 +98,5 @@ func (c UIComparison) EvidenceText(currentURL, draftURL string) string {
 	if len(controls) > 0 {
 		text += "\n\nCác chức năng hiện có · " + strings.Join(controls, ", ")
 	}
-	return text + "\n\n| Trang hiện tại | Bản nháp |\n| --- | --- |\n| ![Trang hiện tại](<" + currentURL + ">) | " + draft + " |"
+	return text + "\n\n![Trang hiện tại](<" + currentURL + ">)\n\n**Bản nháp**\n\n" + draft
 }

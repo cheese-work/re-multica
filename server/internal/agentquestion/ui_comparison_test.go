@@ -1,6 +1,7 @@
 package agentquestion
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,10 @@ func TestStopPreviewRequiresCurrentPage(t *testing.T) {
 			Options: []Option{{ID: "approve", Label: "Approve"}, {ID: "revise", Label: "Revise"}},
 		}},
 	}
-	_, err := Normalize(card)
+	if legacy, err := Normalize(card); err != nil || legacy.UIComparison != nil {
+		t.Fatalf("legacy preview without comparison: %v, %v", legacy.UIComparison, err)
+	}
+	_, err := NormalizeWithUIComparison(card, true)
 	if err == nil || !strings.Contains(err.Error(), "ui_comparison") {
 		t.Fatalf("expected missing current-page evidence to be refused, got %v", err)
 	}
@@ -59,5 +63,22 @@ func TestExistingPagePreviewsWithoutNewControl(t *testing.T) {
 				t.Fatalf("ordinary preview should remain a single question, got %+v (%v)", card, err)
 			}
 		})
+	}
+}
+
+func TestUIComparisonEvidenceText(t *testing.T) {
+	want, err := os.ReadFile("testdata/ui-comparison.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	comparison := UIComparison{CurrentPage: &CurrentPage{
+		Commit: "8cc7b73b9f7273fc6933dbc0de8b209816604976", Controls: []string{"Pause"},
+	}}
+	got := comparison.EvidenceText(
+		"/api/attachments/11111111-1111-4111-8111-111111111111/download",
+		"/api/attachments/22222222-2222-4222-8222-222222222222/download",
+	)
+	if got != strings.TrimSuffix(string(want), "\n") {
+		t.Fatalf("comparison Markdown differs from the mobile fixture:\n%s", got)
 	}
 }

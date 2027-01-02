@@ -141,7 +141,7 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	}
 	// The same rules the server applies, so a bad file fails here with the
 	// field that needs fixing instead of as an HTTP 400.
-	normalized, err := agentquestion.Normalize(payload)
+	normalized, err := agentquestion.NormalizeWithUIComparison(payload, true)
 	if err != nil {
 		return fmt.Errorf("invalid question: %w", err)
 	}
@@ -199,9 +199,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	if len(attachmentIDs) > 0 {
 		body["attachment_ids"] = attachmentIDs
 	}
-	var headers map[string]string
+	headers := map[string]string{agentquestion.UIComparisonHeader: agentquestion.UIComparisonVersion}
 	if idempotencyKey != "" {
-		headers = map[string]string{"Idempotency-Key": idempotencyKey}
+		headers["Idempotency-Key"] = idempotencyKey
 	}
 	var result map[string]any
 	respHeaders, err := client.PostJSONWithHeaders(ctx, "/api/issues/"+issueRef.ID+"/comments", body, headers, &result)

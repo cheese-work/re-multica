@@ -142,6 +142,12 @@ func (q Question) OtherAllowed() bool {
 // returns the normalized payload or an error naming the first problem, worded
 // for the agent that has to fix its file.
 func Normalize(p Payload) (Payload, error) {
+	return NormalizeWithUIComparison(p, false)
+}
+
+// NormalizeWithUIComparison requires evidence on preview cards from clients
+// that advertise support. Any evidence supplied is validated for every client.
+func NormalizeWithUIComparison(p Payload, required bool) (Payload, error) {
 	if len(p.Questions) == 0 {
 		return Payload{}, errors.New("questions: at least one question is required")
 	}
@@ -172,7 +178,7 @@ func Normalize(p Payload) (Payload, error) {
 	if err := out.validatePreview(); err != nil {
 		return Payload{}, err
 	}
-	if out.IsPreview() {
+	if out.IsPreview() && (required || p.UIComparison != nil) {
 		if err := p.UIComparison.Validate(); err != nil {
 			return Payload{}, err
 		}

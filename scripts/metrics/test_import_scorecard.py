@@ -46,7 +46,15 @@ class ImportScorecardTest(unittest.TestCase):
         self.assertEqual(db("SELECT value IS NULL FROM metric_point WHERE metric='x' "
                             "AND scope_type='scorecard_days' AND workspace_id='" + ws + "';"), "t")
         self.assertEqual(db("SELECT value FROM metric_point WHERE metric='sentinel';"), "9")
-        self.assertEqual(db("SELECT value FROM metric_point WHERE metric='ui_approval_cards_without_current_page_14d';"), "0")
+        db(f"""
+CREATE TEMP TABLE comment (id int, workspace_id uuid, created_at timestamptz, question jsonb);
+INSERT INTO comment VALUES
+    (1, '{ws}', '2001-01-01 12:00:00+07', '{{"decision_kind":"gate2_preview"}}'),
+    (2, '{ws}', '2001-01-01 12:00:00+07', '{{"gate":"preview","ui_comparison":{{"new_page":true}}}}'),
+    (3, '{ws}', '2001-01-01 12:00:00+07', '{{"gate":"preview","ui_comparison":{{"current_page":{{"screenshot":"current.png"}}}}}}');
+""" + im.sql(ws, rows, periods))
+        self.assertEqual(db("SELECT value FROM metric_point WHERE metric='ui_approval_cards_without_current_page_14d' "
+                            "AND workspace_id='" + ws + "';"), "1")
         before = db(checksum)
         with self.assertRaises(subprocess.CalledProcessError):
             db("BEGIN; DELETE FROM metric_point; SELECT 1/0; COMMIT;")
