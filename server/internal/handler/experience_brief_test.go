@@ -33,6 +33,7 @@ func TestClaimExperienceCardsAudience(t *testing.T) {
 	originator := dbfx.User(t, "Experience member", "experience-member@example.test")
 	dbfx.Member(t, testWorkspaceID, originator, "member")
 	dbfx.InsertNoID(t, "project_member", testutil.Cols{"project_id": private, "workspace_id": testWorkspaceID, "user_id": originator}, "project_id = $1 AND user_id = $2", private, originator)
+	dbfx.InsertNoID(t, "project_member", testutil.Cols{"project_id": private, "workspace_id": testWorkspaceID, "user_id": testUserID}, "project_id = $1 AND user_id = $2", private, testUserID)
 
 	createSource := func(label string, project any) string {
 		card := experienceExample()
@@ -51,7 +52,6 @@ func TestClaimExperienceCardsAudience(t *testing.T) {
 
 	runtimeID := createClaimReclaimRuntime(t, t.Context(), "Experience brief runtime")
 	agentID, target := createClaimReclaimAgentAndIssue(t, t.Context(), runtimeID, "Experience brief agent")
-	dbfx.Exec(t, "UPDATE agent SET owner_id = $1 WHERE id = $2", originator, agentID)
 	claim := func(project string, want ...string) string {
 		t.Helper()
 		dbfx.Exec(t, "UPDATE issue SET title = 'Change server/experience.go', project_id = $1 WHERE id = $2", project, target)
