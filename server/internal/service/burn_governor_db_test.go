@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -104,4 +106,62 @@ func TestBurnGovernorDecisionReplaysFromLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0, false, false, "no_active_window")
+}
+
+func TestBurnGovernorSaverDoesNotChangeAdmission(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	workspace := util.MustParseUUID(f.fx.WorkspaceID)
+	t.Cleanup(func() {
+		f.pool.Exec(context.Background(), `DELETE FROM burn_decision WHERE workspace_id = $1`, workspace)
+	})
+	// Enable real provider admission, with a human limit on the other provider.
+	f.limit("codex", "stop", f.now.Add(time.Hour))
+	settings := func() []byte {
+		t.Helper()
+		var value []byte
+		if err := f.pool.QueryRow(t.Context(), `SELECT settings FROM workspace WHERE id = $1`, workspace).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before := settings()
+	source := &fakeQuota{workspace: workspace}
+	g := BurnGovernor{Queries: f.svc.Queries, Source: source}
+	tick := func(i int, used float64, want string, admitted bool) {
+		t.Helper()
+		at := f.now.Add(time.Duration(i-6) * time.Minute)
+		row := quotaRowAt(1, used, 0.5, f.now)
+		row["observed_at"] = burnTimeString(at)
+		row["account_name"] = "private fixture text"
+		source.rows = []map[string]any{row}
+		if err := g.Tick(t.Context(), at); err != nil {
+			t.Fatal(err)
+		}
+		last, err := f.svc.Queries.GetLatestBurnDecision(t.Context(), workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Decision string }
+		got = decodeProvider(t, last.Detail, "claude", got)
+		if got.Decision != want || bytes.Contains(last.Detail, []byte("private fixture text")) {
+			t.Fatalf("want %q and no account name, got %s", want, last.Detail)
+		}
+		if !bytes.Equal(before, settings()) {
+			t.Fatal("quota tick changed workspace settings")
+		}
+		id := f.queue("queued", testutil.Cols{"priority": 1})
+		claimed := f.claimOn(0)
+		if (admitted && claimed != id) || (!admitted && claimed != "") {
+			t.Fatalf("%s: low-priority admission returned %q, want admitted=%t", want, claimed, admitted)
+		}
+		f.exec(`DELETE FROM agent_task_queue WHERE id = $1`, id)
+	}
+
+	tick(0, 90, "normal", true)
+	tick(1, 90, "would_start_saver", true)
+	// A real human limit must still be enforced when the meter would release it.
+	f.limit("claude", "saver", f.now.Add(time.Hour))
+	before = settings()
+	tick(2, 25, "saver", false)
+	tick(3, 25, "would_end_saver", false)
 }
