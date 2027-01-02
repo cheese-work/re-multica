@@ -24,7 +24,7 @@
  * does not pull the editor's Tiptap graph into Chat.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -45,6 +45,7 @@ import {
   reservedHtmlBlockHeightPx,
 } from "../editor/html-block-preview";
 import { highlightCodeHtml } from "../editor/syntax-highlight";
+import { VerificationDetails, VerificationHeader } from "./comment-verification";
 import { LazyRichBlock } from "./lazy-rich-block";
 
 /**
@@ -159,12 +160,15 @@ export function CodeBlockShell({
   language,
   code,
   children,
+  verification,
 }: {
   language?: string;
   code: string;
   children: ReactNode;
+  verification?: Omit<ComponentProps<typeof VerificationHeader>, "code" | "copy" | "copyRef">;
 }) {
   const { t } = useT("editor");
+  const copyRef = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyLabel = t(($) => $.code_block.copy_code) || "Copy code";
@@ -184,12 +188,35 @@ export function CodeBlockShell({
     }
   };
 
+  const copy = (
+    <DeferredTooltip
+      content={copyLabel}
+      trigger={
+        <button
+          ref={copyRef}
+          type="button"
+          onClick={handleCopy}
+          className={cn(
+            "flex items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors",
+            verification ? "min-h-11 min-w-11" : "size-6",
+          )}
+          aria-label={copyLabel}
+        >
+          <CopyCheckIcon copied={copied} />
+        </button>
+      }
+    />
+  );
+
   return (
     <div className="code-block-wrapper group/code relative my-3">
-      <div
-        className={cn(
-          "absolute top-0 right-0 z-10 flex items-center gap-1.5 px-2 py-1.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/code:opacity-100 focus-within:opacity-100",
-          copied && "opacity-100",
+      {verification ? (
+        <VerificationHeader key={verification.record?.source} {...verification} code={code} copy={copy} copyRef={copyRef} />
+      ) : (
+        <div
+          className={cn(
+            "absolute top-0 right-0 z-10 flex items-center gap-1.5 px-2 py-1.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/code:opacity-100 focus-within:opacity-100",
+            copied && "opacity-100",
         )}
       >
         {language && (
@@ -197,20 +224,9 @@ export function CodeBlockShell({
             {language}
           </span>
         )}
-        <DeferredTooltip
-          content={copyLabel}
-          trigger={
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="flex h-6 w-6 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              aria-label={copyLabel}
-            >
-              <CopyCheckIcon copied={copied} />
-            </button>
-          }
-        />
+        {copy}
       </div>
+      )}
       {/* No extra right padding: `.rich-text-editor pre` outranks utility
           padding classes anyway, and the editable NodeView uses the same
           1rem — keeping them identical keeps line wrapping identical. */}
@@ -222,6 +238,7 @@ export function CodeBlockShell({
       >
         {children}
       </pre>
+      {verification?.record && <VerificationDetails record={verification.record} />}
     </div>
   );
 }

@@ -169,6 +169,27 @@
     "group_quick_actions": "Actions rapides",
     "group_commands": "Commandes"
   },
+  "code_verification": {
+    "unchecked": "Non vérifié",
+    "checking": "Vérification…",
+    "read_only": "Lecture seule",
+    "writes": "Écriture",
+    "unsafe": "Dangereux",
+    "do_not_run": "N’exécutez pas ce bloc.",
+    "check": "Vérifier",
+    "retry": "Réessayer",
+    "request_failed": "Impossible de demander la vérification. Réessayez.",
+    "hidden_characters": "Caractères invisibles ou bidirectionnels",
+    "waiting": "En attente d’une vérification indépendante.",
+    "inspect_raw": "Examinez le texte brut avant de le copier ou de l’exécuter.",
+    "reviewer": "Vérificateur",
+    "reviewer_lab": "Laboratoire de vérification",
+    "host": "Hôte",
+    "user": "Utilisateur",
+    "reads": "Lectures",
+    "writes_summary": "Écritures",
+    "network": "Réseau"
+  },
   "code_block": {
     "html_preview": "Aperçu HTML",
     "close_preview": "Fermer",

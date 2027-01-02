@@ -162,6 +162,27 @@
     "group_quick_actions": "快捷指令",
     "group_commands": "控制指令"
   },
+  "code_verification": {
+    "unchecked": "未检查",
+    "checking": "检查中...",
+    "read_only": "只读",
+    "writes": "有写入",
+    "unsafe": "不安全",
+    "do_not_run": "请勿运行此代码块。",
+    "check": "检查",
+    "retry": "重试",
+    "request_failed": "无法请求检查，请重试。",
+    "hidden_characters": "隐藏字符或双向控制字符",
+    "waiting": "正在等待独立审核。",
+    "inspect_raw": "复制或运行前，请检查原始文本。",
+    "reviewer": "审核者",
+    "reviewer_lab": "审查方实验室",
+    "host": "主机",
+    "user": "用户",
+    "reads": "读取",
+    "writes_summary": "写入",
+    "network": "网络"
+  },
   "code_block": {
     "html_preview": "HTML 预览",
     "close_preview": "关闭",
