@@ -14,7 +14,8 @@ export function createIssueReferenceResolver(
   targets: readonly (IssueReference & { id: string; sha256?: string })[],
 ): IssueReferenceResolver {
   const normalized = targets.map(({ id, sha256, ...target }) => ({
-    id: id.replaceAll("-", "").toLowerCase(),
+    id: id.toLowerCase(),
+    compactId: id.replaceAll("-", "").toLowerCase(),
     sha256: sha256?.toLowerCase(),
     target,
   }));
@@ -22,9 +23,13 @@ export function createIssueReferenceResolver(
   return (rawPrefix) => {
     const prefix = rawPrefix.toLowerCase();
     if (!cache.has(prefix)) {
+      const dashed = prefix.includes("-");
       let unique: (typeof normalized)[number] | undefined;
       for (const entry of normalized) {
-        if (!entry.id.startsWith(prefix) && !entry.sha256?.startsWith(prefix)) continue;
+        const matches = dashed
+          ? entry.id.startsWith(prefix)
+          : entry.compactId.startsWith(prefix) || entry.sha256?.startsWith(prefix);
+        if (!matches) continue;
         if (!unique) unique = entry;
         else if (!entry.sha256 || unique.sha256 !== entry.sha256) {
           unique = undefined;
@@ -37,8 +42,9 @@ export function createIssueReferenceResolver(
   };
 }
 
-const prefixPattern = /(?<![\p{L}\p{N}_./-])[a-f\d]{8,64}(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/giu;
-const inlinePrefix = /^[a-f\d]{8,64}$/i;
+const referencePattern = /(?:[a-f\d]{8}(?:-[a-f\d]{1,12}){1,4}|[a-f\d]{8,64})/.source;
+const prefixPattern = new RegExp(String.raw`(?<![\p{L}\p{N}_./-])${referencePattern}(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])`, "giu");
+const inlinePrefix = new RegExp(`^${referencePattern}$`, "i");
 const blocked = new Set(["a", "pre", "math", "button", "textarea"]);
 
 function chip(value: string, { href, kind, label }: IssueReference): Element {
