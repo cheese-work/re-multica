@@ -100,22 +100,19 @@ func (s Store) Reserve(ctx context.Context, scope Scope, ref Ref, read func(cont
 	if err != nil {
 		return Result{}, err
 	}
-	pending := make([]Pending, 0)
-	for rows.Next() {
-		var item Pending
-		var number *int32
-		if err := rows.Scan(&item.ID, &item.Repo, &item.Head, &item.Base, &number); err != nil {
-			rows.Close()
-			return Result{}, err
-		}
-		if number != nil {
-			rows.Close()
-			return Result{ExistingPR: *number}, nil
-		}
-		pending = append(pending, item)
-	}
-	if err := rows.Err(); err != nil {
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		Pending
+		Number *int32
+	}])
+	if err != nil {
 		return Result{}, err
+	}
+	pending := make([]Pending, 0, len(items))
+	for _, item := range items {
+		if item.Number != nil {
+			return Result{ExistingPR: *item.Number}, nil
+		}
+		pending = append(pending, item.Pending)
 	}
 	var existing int32
 	inventory, err := read(ctx, pending)

@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,28 +88,20 @@ func prepareManagedDraft(args []string, repoURL, port, token string, read func([
 		release()
 		return nil, "", noop, fmt.Errorf("managed draft creation requires --body or --body-file")
 	}
-	f, err := os.CreateTemp("", "multica-draft-*.md")
+	file, cleanup, err := writeTemporaryPRBody(body + "\n\n" + ghsnapshot.DraftReservationMarker(reservation.ID) + "\n")
 	if err != nil {
 		release()
 		return nil, "", noop, err
 	}
 	finish := func(started bool) {
-		_ = os.Remove(f.Name())
+		cleanup()
 		if !started {
 			release()
 		}
-	}
-	_, err = fmt.Fprintln(f, body+"\n\n"+ghsnapshot.DraftReservationMarker(reservation.ID))
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		finish(false)
-		return nil, "", noop, err
 	}
 	end := slices.Index(args, "--")
 	if end < 0 {
 		end = len(args)
 	}
-	return slices.Insert(slices.Clone(args), end, "--repo", repo, "--head", head, "--base", base, "--body-file", f.Name()), "", finish, nil
+	return slices.Insert(slices.Clone(args), end, "--repo", repo, "--head", head, "--base", base, "--body-file", file), "", finish, nil
 }

@@ -20,55 +20,22 @@ import (
 func (h *Handler) managedDraftInventory(ctx context.Context, ws db.Workspace, scope draftcapacity.Scope,
 	ref draftcapacity.Ref, pending []draftcapacity.Pending,
 ) (draftcapacity.Inventory, error) {
-	client := h.githubQuotaClient()
-	if !client.Enabled() {
-		return draftcapacity.Inventory{}, draftcapacity.ErrInventory
-	}
-	resources, err := h.Queries.ListProjectResourcesInWorkspace(ctx, db.ListProjectResourcesInWorkspaceParams{
-		WorkspaceID: ws.ID, ProjectID: parseUUID(scope.Project.String()),
-	})
-	if err != nil {
-		return draftcapacity.Inventory{}, err
-	}
-	_, projectRepos := projectResourcesForClaim(resources)
-	repos := map[string]struct{}{strings.ToLower(ref.Repo): {}}
-	resourceCount := 0
-	for _, resource := range resources {
-		if resource.ResourceType == "github_repo" {
-			resourceCount++
-		}
-	}
-	if resourceCount != len(projectRepos) {
-		return draftcapacity.Inventory{}, fmt.Errorf("%w: malformed project repository resource", draftcapacity.ErrInventory)
-	}
-	for _, resource := range projectRepos {
-		owner, name, ok := parseGitHubOwnerRepo(resource.URL)
-		if !ok {
-			return draftcapacity.Inventory{}, fmt.Errorf("%w: invalid project repository URL", draftcapacity.ErrInventory)
-		}
-		repos[strings.ToLower(owner+"/"+name)] = struct{}{}
-	}
 	rows, err := h.DB.Query(ctx, `
-		SELECT DISTINCT lower(pr.repo_owner || '/' || pr.repo_name)
+		SELECT COALESCE(resource_ref->>'url', '') FROM project_resource
+		WHERE workspace_id=$1 AND project_id=$2 AND resource_type='github_repo'
+		UNION
+		SELECT 'https://github.com/' || lower(pr.repo_owner || '/' || pr.repo_name)
 		FROM issue i
 		JOIN issue_pull_request link ON link.issue_id = i.id
 		JOIN github_pull_request pr ON pr.id = link.pull_request_id AND pr.workspace_id = i.workspace_id
-		WHERE i.workspace_id = $1 AND i.project_id = $2
+		WHERE i.workspace_id=$1 AND i.project_id=$2
 		UNION
-		SELECT repo FROM draft_pr_reservation WHERE workspace_id = $1 AND project_id = $2`, scope.Workspace, scope.Project)
+		SELECT 'https://github.com/' || repo FROM draft_pr_reservation WHERE workspace_id=$1 AND project_id=$2`, scope.Workspace, scope.Project)
 	if err != nil {
 		return draftcapacity.Inventory{}, err
 	}
-	for rows.Next() {
-		var repo string
-		if err := rows.Scan(&repo); err != nil {
-			rows.Close()
-			return draftcapacity.Inventory{}, err
-		}
-		repos[repo] = struct{}{}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	urls, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return draftcapacity.Inventory{}, err
 	}
 	installs, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, ws.ID)
@@ -84,15 +51,19 @@ func (h *Handler) managedDraftInventory(ctx context.Context, ws db.Workspace, sc
 			installationByOwner[owner] = install.InstallationID
 		}
 	}
-	sources := make([]draftcapacity.Repository, 0, len(repos))
-	for repo := range repos {
-		owner, name, ok := strings.Cut(repo, "/")
+	sources := make([]draftcapacity.Repository, 0, len(urls)+1)
+	seen := make(map[string]bool)
+	for _, url := range append(urls, "https://github.com/"+ref.Repo) {
+		owner, name, ok := parseGitHubOwnerRepo(url)
 		if !ok || !validGitHubName(owner) || !validGitHubName(name) || installationByOwner[owner] <= 0 {
-			return draftcapacity.Inventory{}, fmt.Errorf("%w: missing repository scope or installation for %s", draftcapacity.ErrInventory, repo)
+			return draftcapacity.Inventory{}, fmt.Errorf("%w: repository or installation is unavailable", draftcapacity.ErrInventory)
 		}
-		sources = append(sources, draftcapacity.Repository{Owner: owner, Name: name, Installation: installationByOwner[owner]})
+		if key := owner + "/" + name; !seen[key] {
+			seen[key] = true
+			sources = append(sources, draftcapacity.Repository{Owner: owner, Name: name, Installation: installationByOwner[owner]})
+		}
 	}
-	return draftcapacity.ReadInventory(ctx, client, scope.Project, sources, pending,
+	return draftcapacity.ReadInventory(ctx, h.githubQuotaClient(), scope.Project, sources, pending,
 		func(ctx context.Context, repo draftcapacity.Repository, ids []int32) (map[int32][]uuid.UUID, error) {
 			return h.draftProjectLinks(ctx, scope, repo, ids)
 		})

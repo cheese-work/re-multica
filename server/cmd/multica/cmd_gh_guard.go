@@ -255,24 +255,30 @@ func defaultPartialIntent(args []string, getenv func(string) string, stderr io.W
 		return args, noop, nil
 	}
 
-	f, err := os.CreateTemp("", "multica-pr-body-*.md")
+	file, cleanup, err := writeTemporaryPRBody(body + "\n\nPart of " + id + "\n")
 	if err != nil {
-		return nil, noop, err
-	}
-	cleanup := func() { _ = os.Remove(f.Name()) }
-	_, err = io.WriteString(f, body+"\n\nPart of "+id+"\n")
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		cleanup()
 		return nil, noop, err
 	}
 	if stderr != nil {
 		fmt.Fprintf(stderr, "multica: added Part of %s to the PR body\n", id)
 	}
-	return append(append([]string{}, args...), "--body-file", f.Name()), cleanup, nil
+	return append(append([]string{}, args...), "--body-file", file), cleanup, nil
+}
+
+func writeTemporaryPRBody(body string) (string, func(), error) {
+	f, err := os.CreateTemp("", "multica-pr-body-*.md")
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup := func() { _ = os.Remove(f.Name()) }
+	_, err = io.WriteString(f, body)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		cleanup()
+	}
+	return f.Name(), cleanup, err
 }
 
 func defaultGHRepo() string {

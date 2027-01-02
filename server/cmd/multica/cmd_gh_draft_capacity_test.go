@@ -45,6 +45,9 @@ func TestManagedDraftReservation(t *testing.T) {
 	}))
 	defer server.Close()
 	dir := t.TempDir()
+	git := newProductRepo(t, filepath.Join(dir, "project"))
+	git("checkout", "-qb", "topic")
+	git("config", "branch.topic.gh-merge-base", "main")
 	body := filepath.Join(dir, "body")
 	fake := filepath.Join(dir, "gh")
 	writeGHFixture(t, fake, `#!/bin/sh
@@ -67,7 +70,7 @@ fi
 	t.Setenv("MULTICA_DAEMON_PORT", strings.TrimPrefix(server.URL, "http://127.0.0.1:"))
 	t.Setenv("MULTICA_TOKEN", "synthetic")
 	t.Setenv(agent.ManagedGHProxyEnv, "1")
-	args := []string{"pr", "create", "--draft", "-R", "example/product", "--head", "topic", "--base", "main", "--body", "original text"}
+	args := []string{"pr", "create", "--draft", "-R", "example/product", "--body", "original text"}
 	if err := runRepoGHProxy(nil, args); err != nil {
 		t.Fatal(err)
 	}
