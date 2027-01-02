@@ -104,6 +104,7 @@ type Environment struct {
 	// names a detected app for Focus. Like Dir they never leave this machine.
 	pid    int
 	bundle string
+	screen screenSource
 }
 
 // record is what survives a daemon restart, in <dir>/<id>/state.json.
@@ -127,6 +128,10 @@ type record struct {
 	StartedAt   time.Time  `json:"started_at"`
 	ExpiresAt   time.Time  `json:"expires_at"`
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
+
+	// Process is the launch identity used by the read-only lease audit.
+	Process *previewProcessIdentity `json:"process_identity,omitempty"`
+
 	// Adopted lists the sessions of environments of the same checkout that
 	// ended while this one ran. What is left of them, such as an API both
 	// used, is still in use and still declared.
@@ -385,6 +390,9 @@ func (m *Manager) Start(task Task, dir, name, pathEnv string) (Environment, erro
 		return Environment{}, fmt.Errorf("start %q: %w", name, err)
 	}
 	rec.PID = cmd.Process.Pid
+	if process := inspectPreviewProcess(rec.PID); process != nil {
+		rec.Process = &process.Identity
+	}
 	e := &entry{rec: rec, leaderDone: make(chan struct{})}
 	m.envs[id] = e
 	m.persistLocked(e)

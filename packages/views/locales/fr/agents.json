@@ -202,6 +202,8 @@
     "model_unlisted": "{{model}} ne figure pas dans la liste des modèles de l'environnement d'exécution. Les exécutions peuvent échouer.",
     "model_unverified": "Impossible de vérifier {{model}} dans la liste des modèles de l'environnement d'exécution.",
     "check_again": "Revérifier",
+    "queue_stalled": "Des exécutions en retard attendent de démarrer.",
+    "queue_paused": "Des exécutions en retard attendent l’environnement mis en pause.",
     "runs_failing": "Les {{runs}} dernières exécutions ont échoué : {{reason}}. Premier échec : {{time}}.",
     "checked_on": "Vérifié sur {{name}}."
   },
@@ -566,6 +568,8 @@
     "custom_args": {
       "intro": "Ajoutez des arguments CLI transmis au démarrage de cet agent.",
       "arguments_label": "Arguments",
+      "compaction_limit": "Compacte le contexte à {{limit, number}} jetons.",
+      "compaction_limit_unsupported": "Aucune limite de compaction ne s’applique, car cet environnement n’a signalé aucune version compatible de la CLI Claude.",
       "arguments_description": "Chaque élément est transmis comme un seul jeton. L'ordre de la liste est conservé.",
       "add_argument_action": "Ajouter un argument",
       "add_action": "Ajouter",
@@ -1041,6 +1045,9 @@
     "memory_retry_stopped": "La relance automatique est terminée.",
     "cancelled_by_system": "Annulée par le système",
     "cancelled_by_actor": "Annulée par {{name}}",
+    "stopped_by_script": "Arrêtée par un script utilisant le jeton de {{name}} · {{reason}}",
+    "stopped_with_account": "Arrêtée avec le compte de {{name}}",
+    "no_stop_reason": "aucun motif indiqué",
     "reasons": {
       "queued_expired": "Délai d'attente dans la file expiré",
       "runtime_offline": "Daemon hors ligne",

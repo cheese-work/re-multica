@@ -222,13 +222,13 @@ func TestAgentReviewRequiresEvidenceForEveryCommit(t *testing.T) {
 	}
 }
 
-func TestAgentReviewChildOnlyLink(t *testing.T) {
+func TestAgentReviewResolvesParentAndUnlinkedRuns(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, description string
 		linkParent               bool
 	}{
 		{"direct parent", "success", "PASS by openai", true},
-		{"unrelated issue", "failure", "lab unknown", false},
+		{"unlinked issue in the same workspace", "success", "PASS by openai", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")

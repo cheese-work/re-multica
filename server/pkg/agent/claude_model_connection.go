@@ -104,3 +104,12 @@ func managedClaudeMaxTurns(args []string, fallback int) int {
 	}
 	return fallback
 }
+
+// Keep only the canonical numeric pair appended by the claim handler.
+// Never pass through arbitrary custom arguments on a managed connection.
+func managedClaudeCompaction(args []string) []string {
+	if _, limit := claudeClaimCompactionPair(args); limit > 0 {
+		return []string{"--autocompact", strconv.Itoa(limit)}
+	}
+	return nil
+}

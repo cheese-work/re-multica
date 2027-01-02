@@ -72,16 +72,16 @@ func TestUpdateAgent_CustomArgs(t *testing.T) {
 		wantArgs   []string
 	}{
 		{"reject update", claudeID, allowed, map[string]any{"custom_args": blocked}, http.StatusBadRequest, allowed},
-		{"reject runtime switch", codexID, blocked, map[string]any{"runtime_id": claudeID}, http.StatusBadRequest, blocked},
+		{"ignore source flags on runtime switch", codexID, blocked, map[string]any{"runtime_id": claudeID}, http.StatusOK, []string{}},
 		{"switch and clear", codexID, blocked, map[string]any{"runtime_id": claudeID, "custom_args": []string{}}, http.StatusOK, []string{}},
 		{"repair existing args", claudeID, blocked, map[string]any{"custom_args": allowed}, http.StatusOK, allowed},
 		{"rename existing agent", claudeID, blocked, map[string]any{"name": "custom-args-renamed"}, http.StatusOK, blocked},
 		{"reject omp update", ompID, allowed, map[string]any{"custom_args": ompBlocked}, http.StatusBadRequest, allowed},
-		{"reject omp runtime switch", piID, ompBlocked, map[string]any{"runtime_id": ompID}, http.StatusBadRequest, ompBlocked},
+		{"ignore source flags on omp runtime switch", piID, ompBlocked, map[string]any{"runtime_id": ompID}, http.StatusOK, []string{}},
 		{"omp switch and clear", piID, ompBlocked, map[string]any{"runtime_id": ompID, "custom_args": []string{}}, http.StatusOK, []string{}},
 		{"repair omp args", ompID, ompBlocked, map[string]any{"custom_args": allowed}, http.StatusOK, allowed},
 		{"allow pi session args", piID, allowed, map[string]any{"custom_args": ompBlocked}, http.StatusOK, ompBlocked},
-		{"switch from omp to pi", ompID, ompBlocked, map[string]any{"runtime_id": piID}, http.StatusOK, ompBlocked},
+		{"switch from omp to pi", ompID, ompBlocked, map[string]any{"runtime_id": piID}, http.StatusOK, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stored, err := json.Marshal(tc.storedArgs)
@@ -89,6 +89,7 @@ func TestUpdateAgent_CustomArgs(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := dbfx.Agent(t, "custom-args-update-"+tc.name, tc.runtimeID, testutil.Cols{"custom_args": stored})
+			dbfx.Cleanup(t, `DELETE FROM agent_runtime_pool_member WHERE agent_id=$1`, id)
 			testutil.Call(t, testHandler.UpdateAgent, withURLParam(newRequest(http.MethodPut, "/api/agents/"+id, tc.body), "id", id)).Want(tc.want)
 			var runtimeID string
 			var args []string

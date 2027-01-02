@@ -51,6 +51,9 @@ type TaskService struct {
 	// Now is the clock that stamps a deferred retry's fire_at. Nil is time.Now.
 	Now func() time.Time
 
+	// ReadRuntimeQueueReport supplies the watchdog with the same live claim report as the runtime list.
+	ReadRuntimeQueueReport func(context.Context, db.AgentRuntime) RuntimeQueueReport
+
 	Queries   *db.Queries
 	TxStarter TxStarter
 	Hub       *realtime.Hub
@@ -744,6 +747,8 @@ func attributionForIssueTaskWithQueries(ctx context.Context, q *db.Queries, issu
 type RunActor struct {
 	// UserID is the member who acted.
 	UserID pgtype.UUID
+	// AttributionOnly carries a historical originator on a system handoff.
+	AttributionOnly bool
 	// Run is the run an agent acted from.
 	Run *ActingRun
 }
@@ -1671,6 +1676,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     attrSource,
 		DelegatedFromTaskID:  attrDelegatedFrom,
+		MemberStarted:        pgtype.Bool{Bool: attr.HumanAction && actor.Run == nil && !actor.AttributionOnly, Valid: true},
 		TriggerEvidenceKind:  attrEvidenceKind,
 		TriggerEvidenceRefID: attrEvidenceRef,
 		// Stamp the reviewed head so dedup can distinguish this run's target
@@ -1934,6 +1940,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     attrSource,
 		DelegatedFromTaskID:  attrDelegatedFrom,
+		MemberStarted:        pgtype.Bool{Bool: attr.HumanAction && actor.Run == nil && !actor.AttributionOnly, Valid: true},
 		TriggerEvidenceKind:  attrEvidenceKind,
 		TriggerEvidenceRefID: attrEvidenceRef,
 		// Stamp the reviewed head so dedup can distinguish this run's target
@@ -3356,12 +3363,13 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev d
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		var err error
 		cancelled, err = qtx.CancelUnclaimedAssignmentTasks(ctx, db.CancelUnclaimedAssignmentTasksParams{
-			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
-			CancelledByID:   actor.ID,
-			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
-			IssueID:         prev.ID,
-			AssigneeType:    prev.AssigneeType.String,
-			AssigneeID:      prev.AssigneeID,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
+			IssueID:            prev.ID,
+			AssigneeType:       prev.AssigneeType.String,
+			AssigneeID:         prev.AssigneeID,
 		})
 		if err != nil {
 			return err
@@ -3470,14 +3478,24 @@ func distinctAgentIDs(cancelled []db.AgentTaskQueue) []pgtype.UUID {
 // tasks" action — same shape as CancelTasksForIssue but scoped on agent_id.
 //
 // Returns the cancelled rows so callers can report counts / log them.
-func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UUID) ([]db.AgentTaskQueue, error) {
+func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UUID, actors ...TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+	actor := TaskCancellationActor{}
+	if len(actors) > 0 {
+		actor = actors[0]
+	}
 	var cancelled []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := qtx.DeleteCommentDeliveryObligationsForAgent(ctx, agentID); err != nil {
 			return err
 		}
 		var err error
-		cancelled, err = qtx.CancelAgentTasksByAgent(ctx, agentID)
+		cancelled, err = qtx.CancelAgentTasksByAgent(ctx, db.CancelAgentTasksByAgentParams{
+			AgentID:            agentID,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
+		})
 		if err != nil {
 			return err
 		}
@@ -3590,9 +3608,28 @@ var ErrTaskNoLongerQueued = errors.New("task is no longer queued")
 // an authenticated member or agent explicitly stops it. Automatic paths leave
 // this empty and the SQL transition records the system actor instead.
 type TaskCancellationActor struct {
-	Type string
-	ID   pgtype.UUID
-	Name string
+	Type   string
+	ID     pgtype.UUID
+	Name   string
+	Source RunActionSource
+}
+
+// RunActionSource is the authenticated request provenance of a manual run action.
+// The platform is informational; only the credential identifies how it authenticated.
+type RunActionSource struct {
+	CredentialType string `json:"credential_type,omitempty"`
+	ClientPlatform string `json:"client_platform,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+// cancellationSourceJSON is stored together with the terminal state.
+func (actor TaskCancellationActor) cancellationSourceJSON() []byte {
+	if actor.Source == (RunActionSource{}) {
+		return nil
+	}
+	// RunActionSource contains only strings, so encoding cannot fail.
+	source, _ := json.Marshal(actor.Source)
+	return source
 }
 
 // CancelTaskOptions carries what the caller knows about the client that asked
@@ -3682,10 +3719,11 @@ func CancelIssueRunsByUser(ctx context.Context, q *db.Queries, ids []pgtype.UUID
 	cancelled := make([]db.AgentTaskQueue, 0, len(ids))
 	for _, id := range ids {
 		task, err := q.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
-			ID:              id,
-			CancelledByType: pgtype.Text{String: actor.Type, Valid: true},
-			CancelledByID:   actor.ID,
-			CancelledByName: pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+			ID:                 id,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: true},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue // The run became terminal while the issue was being closed.
@@ -3740,6 +3778,10 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	if opts.UserInitiated && !opts.CancelledBy.ID.Valid {
 		return nil, errors.New("user-initiated cancellation requires an actor id")
 	}
+	var cancellationSource []byte
+	if opts.UserInitiated {
+		cancellationSource = opts.CancelledBy.cancellationSourceJSON()
+	}
 	var (
 		task                 db.AgentTaskQueue
 		cancelledChatMessage *CancelledChatMessageResult
@@ -3755,11 +3797,12 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 				return fmt.Errorf("lock queued chat session: %w", err)
 			}
 			task, err = qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
-				ID:              taskID,
-				ChatSessionID:   opts.ExpectedChatSession,
-				CancelledByType: pgtype.Text{String: opts.CancelledBy.Type, Valid: opts.CancelledBy.Type != ""},
-				CancelledByID:   opts.CancelledBy.ID,
-				CancelledByName: pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+				ID:                 taskID,
+				ChatSessionID:      opts.ExpectedChatSession,
+				CancelledByType:    pgtype.Text{String: opts.CancelledBy.Type, Valid: opts.CancelledBy.Type != ""},
+				CancelledByID:      opts.CancelledBy.ID,
+				CancelledByName:    pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+				CancellationSource: cancellationSource,
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrTaskNoLongerQueued
@@ -3791,10 +3834,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			)
 			if opts.UserInitiated {
 				cancelled, err = qtx.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
-					ID:              taskID,
-					CancelledByType: pgtype.Text{String: opts.CancelledBy.Type, Valid: true},
-					CancelledByID:   opts.CancelledBy.ID,
-					CancelledByName: pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+					ID:                 taskID,
+					CancelledByType:    pgtype.Text{String: opts.CancelledBy.Type, Valid: true},
+					CancelledByID:      opts.CancelledBy.ID,
+					CancelledByName:    pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+					CancellationSource: cancellationSource,
 				})
 			} else if opts.ErrorMessage != "" || opts.FailureReason != "" {
 				cancelled, err = qtx.CancelAgentTaskWithReason(ctx, db.CancelAgentTaskWithReasonParams{
@@ -5034,14 +5078,16 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 // local directory whose pending slot was taken meanwhile is deferred instead.
 // Not a fresh enqueue: no queued analytics.
 func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
-	return s.requeueUnstartedClaim(ctx, task, "process cleanup")
+	return s.RequeueUnstartedClaim(ctx, task, "process cleanup")
 }
 
-func (s *TaskService) requeueUnstartedClaim(ctx context.Context, task db.AgentTaskQueue, reason string) (*db.AgentTaskQueue, error) {
+// RequeueUnstartedClaim preserves the exact claim fence and counts repeated deferrals by reason.
+func (s *TaskService) RequeueUnstartedClaim(ctx context.Context, task db.AgentTaskQueue, reason string) (*db.AgentTaskQueue, error) {
 	params := db.RequeueTaskForProcessCleanupParams{
-		TaskID:       task.ID,
-		RuntimeID:    task.RuntimeID,
-		DispatchedAt: task.DispatchedAt,
+		RequeueReason: reason,
+		TaskID:        task.ID,
+		RuntimeID:     task.RuntimeID,
+		DispatchedAt:  task.DispatchedAt,
 	}
 	requeued, err := s.Queries.RequeueTaskForProcessCleanup(ctx, params)
 	if isDuplicatePendingTaskErr(err) {
@@ -5052,7 +5098,7 @@ func (s *TaskService) requeueUnstartedClaim(ctx context.Context, task db.AgentTa
 	if err != nil {
 		return nil, fmt.Errorf("requeue task for %s: %w", reason, err)
 	}
-	s.PublishRequeuedClaim(ctx, requeued)
+	s.PublishRequeuedClaim(ctx, requeued, reason)
 	slog.Info("task returned to the queue", "reason", reason,
 		"task_id", util.UUIDToString(requeued.ID),
 		"runtime_id", util.UUIDToString(requeued.RuntimeID),
@@ -5063,7 +5109,7 @@ func (s *TaskService) requeueUnstartedClaim(ctx context.Context, task db.AgentTa
 
 // PublishRequeuedClaim updates runtime and client state after an exact claim
 // has been returned to the queue and its transaction has committed.
-func (s *TaskService) PublishRequeuedClaim(ctx context.Context, requeued db.AgentTaskQueue) {
+func (s *TaskService) PublishRequeuedClaim(ctx context.Context, requeued db.AgentTaskQueue, reason string) {
 	s.forgetTaskReclaim(requeued)
 	s.ReconcileAgentStatus(ctx, requeued.AgentID)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, requeued)
@@ -5071,6 +5117,7 @@ func (s *TaskService) PublishRequeuedClaim(ctx context.Context, requeued db.Agen
 		// Clear a cached empty verdict; a held task is skipped by the claim.
 		s.notifyTaskAvailable(requeued)
 	}
+	s.observeRepeatedClaimRequeue(ctx, requeued, reason)
 }
 
 // ClaimTasksForRuntimes is the machine-level (MUL-4257) batch counterpart of
@@ -5534,7 +5581,7 @@ var errProviderHeld = errors.New("provider held")
 // Release the start lock before taking the enqueue locks in agent-first
 // order. The dispatch generation fences a newer claim or a racing start.
 func (s *TaskService) returnHeldClaim(ctx context.Context, task db.AgentTaskQueue) error {
-	if _, err := s.requeueUnstartedClaim(ctx, task, "provider limit"); err != nil {
+	if _, err := s.RequeueUnstartedClaim(ctx, task, "provider limit"); err != nil {
 		return err
 	}
 	return pgx.ErrNoRows
@@ -7794,7 +7841,7 @@ func (s *TaskService) RecoverOrphanedTasksForRuntime(ctx context.Context, runtim
 // non-chat tasks keep their existing behavior.
 func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID pgtype.UUID) ([]db.AgentTaskQueue, error) {
 	cancelled, err := s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
-		tasks, err := qtx.CancelAgentTasksByAgent(ctx, agentID)
+		tasks, err := qtx.CancelAgentTasksByAgent(ctx, db.CancelAgentTasksByAgentParams{AgentID: agentID})
 		if err != nil {
 			return nil, err
 		}

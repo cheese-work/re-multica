@@ -8,7 +8,7 @@ import (
 func TestQuestionGuardObservation(t *testing.T) {
 	for _, gate := range append([]string{""}, Gates...) {
 		for _, recommended := range []bool{false, true} {
-			p, err := Normalize(Payload{Gate: gate, ConceptDecisionURL: "https://example.test/issues/design", ReviewCandidate: true, Questions: []Question{{ID: "q", Title: "Choose", Options: []Option{{ID: "a", Label: "A", Recommended: recommended}, {ID: "b", Label: "B"}}}}})
+			p, err := Normalize(Payload{Gate: gate, UIComparison: newPageComparison(), ConceptDecisionURL: "https://example.test/issues/design", ReviewCandidate: true, Questions: []Question{{ID: "q", Title: "Choose", Options: []Option{{ID: "a", Label: "A", Recommended: recommended}, {ID: "b", Label: "B"}}}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -27,7 +27,7 @@ func TestQuestionGuardObservation(t *testing.T) {
 
 func TestQuestionGuardExplicitDecisionRoute(t *testing.T) {
 	for _, kind := range []transitiongate.DecisionKind{"gate1_design", "gate2_preview", "risk"} {
-		p, err := Normalize(Payload{DecisionKind: kind, ConceptDecisionURL: "https://example.test/issues/design", ReviewCandidate: true, Questions: []Question{{ID: "q", Title: "Choose", Options: []Option{{ID: "a", Label: "A", Recommended: true}, {ID: "b", Label: "B"}}}}})
+		p, err := Normalize(Payload{DecisionKind: kind, UIComparison: newPageComparison(), ConceptDecisionURL: "https://example.test/issues/design", ReviewCandidate: true, Questions: []Question{{ID: "q", Title: "Choose", Options: []Option{{ID: "a", Label: "A", Recommended: true}, {ID: "b", Label: "B"}}}}})
 		if err != nil {
 			t.Fatal(err)
 		}

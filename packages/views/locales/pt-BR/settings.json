@@ -1552,6 +1552,8 @@
       "admin_required": "Somente um proprietário ou administrador do espaço de trabalho pode conectar o GitHub. Peça a um deles para iniciar a conexão em Configurações → Código."
     },
     "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
+    "main_ci_repair_project_missing": "O reparo da CI da main está inativo porque nenhum projeto de reparo foi configurado.",
+    "main_ci_repair_connected_user_ineligible": "O reparo da CI da main está inativo porque o usuário que conectou o GitHub não pode gerenciar repositórios.",
     "permissions_update_needed": "Atualização de permissões necessária",
     "permissions_update_action": "Atualizar permissões",
     "permissions_missing_workflows": "Falta permissão de Workflows; aprove no GitHub para atualizar a configuração de CI",
@@ -2094,6 +2096,12 @@
     "change_role": "Alterar função",
     "remove_action": "Remover do espaço de trabalho",
     "cannot_demote_last_owner_title": "Promova outro membro a proprietário primeiro — um espaço de trabalho precisa manter pelo menos um proprietário.",
+    "show_permissions": "Mostrar permissões de função a membros e convidados",
+    "show_permissions_help": "Quando ativada, esta opção mostra a cada pessoa as ações permitidas pela sua função.",
+    "permissions_saved_shown": "Salvo. Membros e convidados podem ver o resumo da própria função.",
+    "permissions_saved_hidden": "Salvo. O resumo das funções está oculto para membros e convidados.",
+    "permissions_failed_shown": "Não foi possível salvar. O resumo continua visível.",
+    "permissions_failed_hidden": "Não foi possível salvar. O resumo continua oculto.",
     "role_facts": {
       "open_any": "Pode abrir os segredos de qualquer agente",
       "open_own": "Só pode abrir os segredos dos próprios agentes",
@@ -2609,6 +2617,11 @@
       }
     },
     "app_page": {
+      "project_access": "Acesso do projeto",
+      "project_access_hint": "As execuções no projeto vinculado podem ler este conector.",
+      "project_link": "Vincular projeto",
+      "project_unlink": "Desvincular projeto",
+      "project_error": "Não foi possível carregar ou alterar o vínculo do projeto.",
       "agents_title": "Agentes",
       "agents_empty": "Este espaço de trabalho ainda não tem agentes.",
       "source_label": "Conta que {{agent}} usa para {{app}}",
@@ -3055,6 +3068,51 @@
       "1h": "Em 1 hora",
       "4h": "Em 4 horas",
       "tomorrow": "Amanhã de manhã"
+    }
+  },
+  "email": {
+    "title": "E-mail",
+    "description": "Configure os e-mails enviados por este servidor.",
+    "fallback": "O remetente {{saved}} falhou. O envio usa {{active}}.",
+    "reload": "Recarregar configurações",
+    "reset_field": "Restaurar {{field}}",
+    "reset": "Restaurar",
+    "override": "Valor salvo · {{value}}",
+    "server": "Padrão do servidor · {{value}}",
+    "preview": "Prévia do e-mail",
+    "phone": "Largura de celular",
+    "dark": "Prévia escura",
+    "preview_error": "Verifique os campos para ver a prévia.",
+    "from": "De {{name}} <{{address}}>",
+    "test": "Enviar teste para mim",
+    "save": "Salvar com chave de acesso",
+    "passkey": "Adicione uma chave de acesso ao seu perfil para salvar.",
+    "saved": "Configurações salvas.",
+    "sent": "O servidor de e-mail aceitou o teste.",
+    "failed": "Não foi possível atualizar as configurações.",
+    "history": "Histórico de alterações",
+    "empty_history": "Nenhuma alteração.",
+    "fields": {
+      "name": "Nome do remetente",
+      "address": "Endereço do remetente",
+      "support": "Contato do suporte",
+      "logo": "URL do logotipo",
+      "footer": "Rodapé"
+    },
+    "fields_default": {
+      "name": "Não definido",
+      "address": "Não definido",
+      "support": "Proprietário do espaço de trabalho",
+      "logo": "Marca Multica",
+      "footer": "Vazio"
+    },
+    "kinds": {
+      "verification": "Código de login",
+      "invitation": "Convite para o espaço de trabalho",
+      "deletion": "Código de exclusão da conta",
+      "deleted": "Conta excluída",
+      "setup": "Código de verificação em duas etapas",
+      "notice": "Aviso de segurança"
     }
   }
 }

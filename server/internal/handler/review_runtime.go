@@ -22,11 +22,13 @@ import (
 type reviewRuntimeEvidence struct {
 	labs, models  []string
 	ops, ordinary bool
+	unknownAuthor bool
 }
 
 type reviewRuntimeChoice struct {
-	id           pgtype.UUID
-	cleanSession bool
+	id            pgtype.UUID
+	cleanSession  bool
+	unknownAuthor bool
 }
 
 func chooseReviewRuntime(entries []db.ListRuntimeFallbackEntriesRow, evidence reviewRuntimeEvidence) reviewRuntimeChoice {
@@ -44,7 +46,7 @@ func chooseReviewRuntime(entries []db.ListRuntimeFallbackEntriesRow, evidence re
 		if slices.Contains(evidence.labs, lab) {
 			if !clean.id.Valid && !evidence.ops &&
 				agentreview.CleanSessionAllowed(evidence.ordinary, evidence.labs, evidence.models, lab, entry.Model.String) {
-				clean = reviewRuntimeChoice{entry.RuntimeID, true}
+				clean = reviewRuntimeChoice{id: entry.RuntimeID, cleanSession: true}
 			}
 			continue
 		}
@@ -133,7 +135,8 @@ func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task d
 		}
 		return reviewRuntimeEvidence{
 			labs: live.AuthorLabs, models: live.AuthorModels,
-			ordinary: agentreview.Classify(live.Files, live.Labels).Tier == agentreview.Tier01,
+			unknownAuthor: slices.Contains(live.AuthorLabs, ""),
+			ordinary:      agentreview.Classify(live.Files, live.Labels).Tier == agentreview.Tier01,
 		}, true, nil
 	}
 	return evidence, false, nil
@@ -147,6 +150,9 @@ func (h *Handler) reviewRuntime(ctx context.Context, issue db.Issue, task db.Age
 	evidence, applicable, err := h.reviewRuntimeInput(ctx, issue, task, use)
 	if err != nil || !applicable {
 		return reviewRuntimeChoice{}, applicable, err
+	}
+	if evidence.unknownAuthor {
+		return reviewRuntimeChoice{unknownAuthor: true}, true, nil
 	}
 	entries, err := h.TaskService.ReviewRuntimeEntries(ctx, h.Queries, issue.WorkspaceID, task.AgentID)
 	if err != nil {
@@ -244,7 +250,7 @@ func (h *Handler) checkReviewRuntime(ctx context.Context, issue db.Issue, task *
 		outcome, reason = "no_eligible_review_runtime", "no eligible review runtime"
 	}
 	// The write has its own time limit, so it also works after ctx expired.
-	requeued, delayErr := h.delayClaimRetry(ctx, task, time.Minute, false, fields)
+	requeued, delayErr := h.delayClaimRetry(ctx, task, time.Minute, false, reason, fields)
 	if delayErr != nil {
 		return h.rejectClaimSourceLoad(ctx, task, fmt.Errorf("defer review runtime: %w", delayErr), "review runtime", uuidToString(issue.ID))
 	}
@@ -333,9 +339,11 @@ func (h *Handler) routeQueuedReview(ctx context.Context, id pgtype.UUID) error {
 	var runtimeID pgtype.UUID
 	err = h.DB.QueryRow(ctx, `UPDATE agent_task_queue SET
   not_before=CASE WHEN $2 AND context->'review_runtime_deferred'='true'::jsonb THEN now() ELSE not_before END,
-  context=context - ARRAY['review_runtime_deferred','review_runtime_failures','review_runtime_error']
+  context=(context - ARRAY['review_runtime_deferred','review_runtime_failures','review_runtime_error'])
+    - CASE WHEN $2 THEN 'review_unknown_author_lab' ELSE '' END
   WHERE id=$1 AND status='queued' AND started_at IS NULL
-    AND context ?| ARRAY['review_runtime_deferred','review_runtime_failures']
+    AND (context ?| ARRAY['review_runtime_deferred','review_runtime_failures']
+         OR ($2 AND context ? 'review_unknown_author_lab'))
   RETURNING runtime_id`, id, claimable).Scan(&runtimeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -372,7 +380,7 @@ func (h *Handler) moveQueuedReview(ctx context.Context, id pgtype.UUID) (bool, e
 	}
 	state := readReviewRuntimeState(task)
 	if applicable && !choice.id.Valid {
-		return false, h.noticeReviewWithoutRuntime(ctx, issue, task)
+		return false, h.noticeReviewWithoutRuntime(ctx, issue, task, choice.unknownAuthor)
 	}
 	if !applicable && !state.Selected {
 		return true, nil

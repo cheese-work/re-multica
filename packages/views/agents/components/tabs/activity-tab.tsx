@@ -1,5 +1,6 @@
 "use client";
 
+
 import type { ReactNode } from "react";
 import { forwardRef, memo, useCallback, useMemo, useState } from "react";
 import {
@@ -37,7 +38,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { isHeldRun } from "@multica/core/run-verification";
 import { AppLink } from "../../../navigation";
-import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
+import { TranscriptButton } from "../../../common/task-transcript";
 import { useIsCoarsePointer } from "@multica/ui/hooks/use-mobile";
 import { VirtuosoSeed } from "../../../common/virtuoso-seed";
 import { AttributionBadge } from "../../../issues/components/attribution-badge";
@@ -48,8 +49,9 @@ import {
 } from "../../../layout/object-page";
 import { HeldRunVerifyButton, useHeldRun } from "../../../run-verification/held-run";
 import { taskStatusConfig } from "../../config";
+import { useQueuedRunExplanation } from "../../../runtimes/components/claim-warnings";
 import { runTimelineSearch } from "../../run-timeline";
-import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
+import { isScriptCredential, cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
 import { Sparkline } from "../sparkline";
 import { useT, useTimeAgo } from "../../../i18n";
 
@@ -389,11 +391,10 @@ function RecentWorkSection({
   const { t } = useT("agents");
   const [transcript, setTranscript] = useState<{
     task: AgentTask;
-    items: TimelineItem[];
     fromKeyboard: boolean;
   } | null>(null);
-  const openTranscript = useCallback((task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => {
-    setTranscript({ task, items, fromKeyboard });
+  const openTranscript = useCallback((task: AgentTask, fromKeyboard: boolean) => {
+    setTranscript({ task, fromKeyboard });
   }, []);
   const closeTranscript = useCallback((open: boolean) => {
     if (!open) setTranscript(null);
@@ -454,7 +455,6 @@ function RecentWorkSection({
         <TranscriptButton
           task={transcript.task}
           agentName={agent.name}
-          items={transcript.items}
           renderButton={false}
           open
           finalFocus={transcript.fromKeyboard}
@@ -674,6 +674,7 @@ function LiveTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
+  const machineWait = useQueuedRunExplanation(task, agent);
   const [cancelling, setCancelling] = useState(false);
   const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel, held } =
     useTaskRowModel(task);
@@ -732,10 +733,13 @@ function LiveTaskRow({
         <div className="flex min-w-0">
           <TaskTitle task={task} title={title} />
         </div>
+        {machineWait && <p className="mt-1 wrap-anywhere text-caption text-muted-foreground">{machineWait}</p>}
       </div>
-      <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
-        {activeTaskTimeText(task, t, timeAgo)}
-      </span>
+      {!machineWait && (
+        <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
+          {activeTaskTimeText(task, t, timeAgo)}
+        </span>
+      )}
       <div className={HOVER_ACTIONS_CLASS}>
         {hasIssue && task.started_at && <TimelineIconLink task={task} />}
         {showTranscript && (
@@ -791,13 +795,15 @@ const RecentTaskRow = memo(function RecentTaskRow({
 }: {
   task: AgentTask;
   agentName: string;
-  onOpenTranscript: (task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => void;
+  onOpenTranscript: (task: AgentTask, fromKeyboard: boolean) => void;
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
   const { cfg, hasIssue, issue, issueLoading, issueHref, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
+
+  const tokenStop = task.status === "cancelled" && isScriptCredential(task.cancelled_by?.credential_type);
 
   let durationText: string | null = null;
   if (task.started_at && task.completed_at) {
@@ -817,31 +823,33 @@ const RecentTaskRow = memo(function RecentTaskRow({
       ) : (
         <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
       )}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {issueLoading ? (
-          <Skeleton className="h-3.5 w-3/5" />
-        ) : (
-          <TaskTitle task={task} title={title} />
-        )}
-        {/* The localized reason is the whole user-facing explanation here;
-            the raw `task.error` (untranslated, with absolute paths, #7411)
-            lives in the transcript's Run details instead. */}
-        {failureLabel && (
-          <span
-            className="hidden min-w-0 max-w-[50%] truncate text-caption text-destructive sm:inline"
-            title={failureLabel}
-          >
-            {failureLabel}
-          </span>
-        )}
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          {issueLoading ? (
+            <Skeleton className="h-3.5 w-3/5" />
+          ) : (
+            <TaskTitle task={task} title={title} />
+          )}
+          {/* The localized reason is the whole user-facing explanation here;
+              the raw `task.error` (untranslated, with absolute paths, #7411)
+              lives in the transcript's Run details instead. */}
+          {failureLabel && (
+            <span
+              className="hidden min-w-0 max-w-[50%] truncate text-caption text-destructive sm:inline"
+              title={failureLabel}
+            >
+              {failureLabel}
+            </span>
+          )}
+        </div>
+        {tokenStop && <p className={cn("text-caption wrap-anywhere", cfg.color)}>{statusLabel}</p>}
       </div>
       {/* Accountable member (MUL-4302 §9): whose behalf this run is on. */}
       {task.attribution?.initiator && (
         <AttributionBadge attribution={task.attribution} variant="avatar" />
       )}
       <span className="shrink-0 text-caption text-muted-foreground">
-        <span className={cfg.color}>{statusLabel}</span>
-        <Sep />
+        {!tokenStop && <><span className={cfg.color}>{statusLabel}</span><Sep /></>}
         {task.completed_at ? timeAgo(task.completed_at) : "—"}
         {durationText && (
           <span className="hidden sm:inline">
@@ -857,7 +865,9 @@ const RecentTaskRow = memo(function RecentTaskRow({
           task={task}
           agentName={agentName}
           isLive={false}
-          onOpenTranscript={(items, fromKeyboard) => onOpenTranscript(task, items, fromKeyboard)}
+          onOpenChange={(open, fromKeyboard) => {
+            if (open) onOpenTranscript(task, fromKeyboard ?? false);
+          }}
           title={t(($) => $.tab_body.activity.transcript_tooltip)}
           className={TOUCH_ACTION_CLASS}
         />

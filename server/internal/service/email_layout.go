@@ -22,11 +22,17 @@ func emailSecurityButton(appURL, label string) string {
 	return "<div>" + emailButton(appURL+"/account/security", label) + "</div>"
 }
 
-func emailSupportFooter(lang string) string {
-	address := publiclinks.SupportEmail()
+func emailSupportFooter(lang, address string) string {
+	if address == "" {
+		address = publiclinks.SupportEmail()
+	}
 	if address != "" {
+		href := address
+		if !emailHTTPS(href) {
+			href = (&url.URL{Scheme: "mailto", Opaque: url.PathEscape(address)}).String()
+		}
 		address = fmt.Sprintf(`<a href="%s" style="color:inherit;">%s</a>`,
-			html.EscapeString((&url.URL{Scheme: "mailto", Opaque: url.PathEscape(address)}).String()), html.EscapeString(address))
+			html.EscapeString(href), html.EscapeString(address))
 		switch lang {
 		case "zh-Hans":
 			return "需要帮助？请联系 " + address + "。"

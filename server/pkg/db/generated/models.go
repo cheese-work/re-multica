@@ -121,6 +121,7 @@ type AgentConfigProposal struct {
 	AppliedAt          pgtype.Timestamptz `json:"applied_at"`
 	ApprovedBy         pgtype.UUID        `json:"approved_by"`
 	ApprovalPeriodID   pgtype.UUID        `json:"approval_period_id"`
+	ReminderNextAt     pgtype.Timestamptz `json:"reminder_next_at"`
 }
 
 type AgentInstructionChange struct {
@@ -153,8 +154,10 @@ type AgentMcpServer struct {
 }
 
 type AgentQueueStall struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	IncidentID     pgtype.UUID `json:"incident_id"`
+	ActionNotified bool        `json:"action_notified"`
 }
 
 type AgentReviewPass struct {
@@ -477,6 +480,7 @@ type Attachment struct {
 	Width           pgtype.Int4        `json:"width"`
 	Height          pgtype.Int4        `json:"height"`
 	DocID           pgtype.UUID        `json:"doc_id"`
+	Sha256          pgtype.Text        `json:"sha256"`
 }
 
 type AuthLoginChallenge struct {
@@ -1441,6 +1445,7 @@ type GithubPullRequest struct {
 	QueueState               pgtype.Text        `json:"queue_state"`
 	DequeueReason            pgtype.Text        `json:"dequeue_reason"`
 	ReviewDecision           pgtype.Text        `json:"review_decision"`
+	BaseRef                  string             `json:"base_ref"`
 }
 
 type GithubPullRequestCheckRun struct {
@@ -1486,6 +1491,23 @@ type InboxItem struct {
 	ReturnedAt    pgtype.Timestamptz `json:"returned_at"`
 	SettledAt     pgtype.Timestamptz `json:"settled_at"`
 	ResultAt      pgtype.Timestamptz `json:"result_at"`
+}
+
+type InstanceEmailRevision struct {
+	Version    int64              `json:"version"`
+	Settings   []byte             `json:"settings"`
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	ActorEmail pgtype.Text        `json:"actor_email"`
+	ChangedAt  pgtype.Timestamptz `json:"changed_at"`
+	Fallback   bool               `json:"fallback"`
+}
+
+type InstanceEmailTest struct {
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	Sender     string             `json:"sender"`
+	Version    int64              `json:"version"`
+	Attempt    pgtype.UUID        `json:"attempt"`
+	AcceptedAt pgtype.Timestamptz `json:"accepted_at"`
 }
 
 type InstanceTelemetryState struct {
@@ -1534,6 +1556,7 @@ type Issue struct {
 	DescriptionRevision int64              `json:"description_revision"`
 	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
 	ExperienceCard      []byte             `json:"experience_card"`
+	PrMilestone         []byte             `json:"pr_milestone"`
 }
 
 type IssueBlocker struct {

@@ -190,6 +190,8 @@
     "model_unlisted": "執行環境的模型清單中沒有 {{model}}。執行可能失敗。",
     "model_unverified": "無法依據執行環境的模型清單檢查 {{model}}。",
     "check_again": "重新檢查",
+    "queue_stalled": "逾時的執行正在等待啟動。",
+    "queue_paused": "逾時的執行正在等待已暫停的執行環境恢復。",
     "runs_failing": "最近 {{runs}} 次執行皆失敗：{{reason}}。首次失敗於{{time}}。",
     "checked_on": "已在 {{name}} 上檢查。"
   },
@@ -543,6 +545,8 @@
     "custom_args": {
       "intro": "新增 AI 代理啟動時傳入的 CLI 引數。",
       "arguments_label": "引數",
+      "compaction_limit": "達到 {{limit, number}} 個詞元時壓縮上下文。",
+      "compaction_limit_unsupported": "此執行環境未回報支援此功能的 Claude CLI 版本，因此不套用壓縮上限。",
       "arguments_description": "每一項會作為一個完整 token 傳入，並保留列表順序。",
       "add_argument_action": "新增引數",
       "add_action": "新增",
@@ -1010,6 +1014,9 @@
     "memory_retry_stopped": "自動重試已停止。",
     "cancelled_by_system": "已由系統取消",
     "cancelled_by_actor": "已由 {{name}} 取消",
+    "stopped_by_script": "使用 {{name}} 的權杖的指令碼已停止執行 · {{reason}}",
+    "stopped_with_account": "已透過 {{name}} 的帳號停止",
+    "no_stop_reason": "未提供原因",
     "reasons": {
       "queued_expired": "排隊已過期",
       "runtime_offline": "守護程序離線",

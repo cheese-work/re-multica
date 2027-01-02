@@ -121,6 +121,10 @@ jobs:
         if: steps.batch.outputs.deferred != 'true'
         run: node --test scripts/ci-draft.test.mjs
 
+      - name: Check disposable test database starts
+        if: steps.batch.outputs.deferred != 'true'
+        run: node --test scripts/check-test-db.test.mjs
+
       - name: Check verification feature map
         if: steps.batch.outputs.deferred != 'true'
         run: node scripts/check-verification-map.mjs
@@ -797,7 +801,7 @@ jobs:
       # realtime relay + request stores); the tests talk to this Redis
       # directly so they run alongside the Postgres-backed suite.
       REDIS_TEST_URL: redis://localhost:6379/1
-      GOFLAGS: -count=1
+      GOFLAGS: -count=1 -trimpath
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -825,7 +829,7 @@ jobs:
       # shell step spells the build-cache key prefix once for restore and save.
       - name: Resolve Go build cache key
         id: gocache
-        run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+        run: echo "prefix=go-build-race-trimpath-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
         uses: actions/cache/restore@v6.1.0
@@ -913,7 +917,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # Same policy as backend-tests: CI always executes the tests it reports.
-      GOFLAGS: -count=1
+      GOFLAGS: -count=1 -trimpath
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -938,7 +942,7 @@ jobs:
       # Must match backend-tests' key step exactly.
       - name: Resolve Go build cache key
         id: gocache
-        run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+        run: echo "prefix=go-build-race-trimpath-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
         uses: actions/cache/restore@v6.1.0
@@ -1006,7 +1010,7 @@ jobs:
       MULTICA_PERF_GUARD: "1"
       DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
       REDIS_TEST_URL: redis://localhost:6379/1
-      GOFLAGS: -count=1
+      GOFLAGS: -count=1 -trimpath
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -1031,7 +1035,7 @@ jobs:
       # Must match backend-tests' key step exactly.
       - name: Resolve Go build cache key
         id: gocache
-        run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+        run: echo "prefix=go-build-race-trimpath-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
         uses: actions/cache/restore@v6.1.0
@@ -1080,7 +1084,7 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
-      GOFLAGS: -count=1
+      GOFLAGS: -count=1 -trimpath
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -1105,7 +1109,7 @@ jobs:
       # Must match backend-tests' key step exactly.
       - name: Resolve Go build cache key
         id: gocache
-        run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+        run: echo "prefix=go-build-race-trimpath-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
         uses: actions/cache/restore@v6.1.0
@@ -1668,6 +1672,8 @@ jobs:
       - uses: actions/checkout@v6.1.0
         with:
           persist-credentials: false
+      - name: Verify test database script with macOS Bash
+        run: /bin/bash scripts/test-db.test.sh --stub-docker
       - uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
@@ -1751,6 +1757,9 @@ jobs:
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
+
+      - name: Test PR hold release evidence
+        run: node --test scripts/hold-release.test.mjs
 
       - name: Test self-host env derivation
         run: bash scripts/selfhost-config.test.sh

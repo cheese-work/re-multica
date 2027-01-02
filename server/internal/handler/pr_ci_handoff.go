@@ -33,6 +33,16 @@ func (h *Handler) reviewIssuesForCISnapshot(ctx context.Context, prID pgtype.UUI
 	if err != nil {
 		return
 	}
+	if !unavailable {
+		pr, err := h.Queries.GetGitHubPullRequestByID(ctx, prID)
+		if err == nil && pr.State == "draft" && pr.Branch.String != "" && pr.ChecksRollupState.String == "FAILURE" {
+			for _, id := range ids {
+				if err := h.observeDraftCIStall(ctx, id, pr); err != nil {
+					slog.Warn("draft required CI recovery observation failed", "issue_id", uuidToString(id), "pr_id", uuidToString(pr.ID), "err", err)
+				}
+			}
+		}
+	}
 	for _, id := range ids {
 		h.tryCIReviewHandoff(ctx, id, prID, unavailable)
 	}
@@ -55,6 +65,9 @@ func (h *Handler) recheckCIReview(ctx context.Context, issueID pgtype.UUID, comp
 		if completed && pr.SnapshotHeadSha == pr.HeadSha && pr.SnapshotFetchedAt.Valid &&
 			time.Since(pr.SnapshotFetchedAt.Time) <= ghsnapshot.StaleThreshold {
 			h.tryCIReviewHandoff(ctx, issueID, pr.ID, false)
+			if pr.State == "draft" && pr.Branch.String != "" && pr.ChecksRollupState.String == "FAILURE" {
+				h.PRRefresh.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+			}
 		} else {
 			h.PRRefresh.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
 		}

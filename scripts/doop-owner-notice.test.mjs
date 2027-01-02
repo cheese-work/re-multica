@@ -12,6 +12,15 @@ const prototype = {
   version: "v1", problems: 0, interactions: 4, ready_at: "2027-01-01T00:00:00Z",
   host: "doop.design", canvas: "example", start: "home",
   screenshot: "01000000-0000-0000-0000-000000000004",
+  ui_comparison: {
+    route: "/settings?tab=workspace", role: "owner", width: 1440,
+    current_page: {
+      route: "/settings?tab=workspace", role: "owner", width: 1440,
+      commit: "8cc7b73b9f7273fc6933dbc0de8b209816604976",
+      screenshot: "01000000-0000-0000-0000-000000000005", controls: ["Pause"],
+    },
+    adds_control: true,
+  },
 };
 const wait = {
   filter_task_id: task, agent_id: owner, on_timeout: "wake",
@@ -119,4 +128,18 @@ test("a re-dispatched review uses the newest wait for the same version", () => {
   assert.deepEqual(ownerNotices({
     ...cancelled, wait: found, run: { ...run, id: latest.filter_task_id },
   }).map(n => n.kind), ["draft"]);
+});
+
+test("refuses a Stop draft with no matching current-page screenshot", () => {
+  const draft = prototype.ui_comparison;
+  for (const ui_comparison of [undefined, { ...draft, current_page: { ...draft.current_page, width: 390 } }]) {
+    assert.throws(() => ownerNotices({ ...initial, prototype: { ...prototype, ui_comparison } }), /ui_comparison/);
+  }
+  const [notice] = ownerNotices(initial);
+  assert.deepEqual(notice.ui_comparison.current_page, draft.current_page);
+  assert.match(notice.message, /gộp/);
+  const [newPage] = ownerNotices({ ...initial, prototype: {
+    ...prototype, ui_comparison: { route: "/new-page", role: "owner", width: 1440, new_page: true },
+  } });
+  assert.match(newPage.message, /Trang mới/);
 });

@@ -115,6 +115,12 @@ func TestCIWatchToken(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unexpected profile", func(t *testing.T) {
+		w := request(pat, `{"purpose":"ci-watch","profile":"read"}`)
+		if w.Code != http.StatusBadRequest || minted.Load() != 0 {
+			t.Fatalf("expected profile refusal without mint, got HTTP %d, mints %d", w.Code, minted.Load())
+		}
+	})
 	t.Run("permission mismatch", func(t *testing.T) {
 		mismatch.Store(true)
 		w := request(pat, purpose)

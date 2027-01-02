@@ -53,16 +53,17 @@ const githubAPIResponseLimit = 4 << 20
 // no per-recipient view (admins re-query the list endpoint on invalidation
 // to recover the management handle).
 type GitHubInstallationResponse struct {
-	ID                 string   `json:"id"`
-	WorkspaceID        string   `json:"workspace_id"`
-	InstallationID     *int64   `json:"installation_id,omitempty"`
-	AccountLogin       string   `json:"account_login"`
-	AccountType        string   `json:"account_type"`
-	AccountAvatarURL   *string  `json:"account_avatar_url"`
-	CreatedAt          string   `json:"created_at"`
-	ConnectedBy        string   `json:"connected_by,omitempty"`
-	MissingPermissions []string `json:"missing_permissions,omitempty"`
-	PermissionsURL     string   `json:"permissions_url,omitempty"`
+	ID                  string   `json:"id"`
+	WorkspaceID         string   `json:"workspace_id"`
+	InstallationID      *int64   `json:"installation_id,omitempty"`
+	AccountLogin        string   `json:"account_login"`
+	AccountType         string   `json:"account_type"`
+	AccountAvatarURL    *string  `json:"account_avatar_url"`
+	CreatedAt           string   `json:"created_at"`
+	ConnectedBy         string   `json:"connected_by,omitempty"`
+	MissingPermissions  []string `json:"missing_permissions,omitempty"`
+	PermissionsURL      string   `json:"permissions_url,omitempty"`
+	MainCIRepairBlocker string   `json:"main_ci_repair_blocker,omitempty"`
 }
 
 type GitHubPullRequestResponse struct {
@@ -78,6 +79,7 @@ type GitHubPullRequestResponse struct {
 	Title           string  `json:"title"`
 	State           string  `json:"state"`
 	HtmlURL         string  `json:"html_url"`
+	BaseRef         string  `json:"base_ref"`
 	Branch          *string `json:"branch"`
 	AuthorLogin     *string `json:"author_login"`
 	AuthorAvatarURL *string `json:"author_avatar_url"`
@@ -209,6 +211,7 @@ func githubPullRequestToResponse(p db.GithubPullRequest, snapshotEnabled bool) G
 		State:             p.State,
 		HtmlURL:           p.HtmlUrl,
 		Branch:            textToPtr(p.Branch),
+		BaseRef:           p.BaseRef,
 		AuthorLogin:       textToPtr(p.AuthorLogin),
 		AuthorAvatarURL:   textToPtr(p.AuthorAvatarUrl),
 		MergedAt:          timestampToPtr(p.MergedAt),
@@ -251,6 +254,7 @@ func issuePullRequestRowToResponse(p db.ListPullRequestsByIssueRow, snapshotEnab
 		State:             p.State,
 		HtmlURL:           p.HtmlUrl,
 		Branch:            textToPtr(p.Branch),
+		BaseRef:           p.BaseRef,
 		AuthorLogin:       textToPtr(p.AuthorLogin),
 		AuthorAvatarURL:   textToPtr(p.AuthorAvatarUrl),
 		MergedAt:          timestampToPtr(p.MergedAt),
@@ -808,12 +812,19 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to list installations")
 		return
 	}
+	mainCIOwnerLogin, _, _ := strings.Cut(mainCIRepo, "/")
 	out := make([]GitHubInstallationResponse, 0, len(rows))
 	for _, row := range rows {
 		resp := githubInstallationToResponse(row.GithubInstallation)
 		resp.ConnectedBy = row.ConnectedBy
 		if !canManage {
 			resp.InstallationID = nil
+		} else if strings.EqualFold(resp.AccountLogin, mainCIOwnerLogin) {
+			_, reason, err := h.mainCIRepairTarget(r.Context(), row.GithubInstallation, parseUUID(mainCIProject))
+			if err != nil {
+				slog.Warn("github: failed to read main CI repair eligibility", "err", err)
+			}
+			resp.MainCIRepairBlocker = reason
 		}
 		out = append(out, resp)
 	}
@@ -1550,6 +1561,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 	if err != nil {
 		return
 	}
+	h.syncMilestonePR(ctx, pr, nil)
 	linked := make([]string, 0, len(issueIDs))
 	for _, id := range issueIDs {
 		linked = append(linked, uuidToString(id))
@@ -1652,7 +1664,21 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "deployment not recorded")
 			return
 		}
-	case "check_suite", "check_run", "status", "workflow_run":
+	case "workflow_run":
+		h.queueMainCIIncident(ctx, body)
+		var payload struct {
+			Run struct {
+				ID         int64  `json:"id"`
+				Attempt    int    `json:"run_attempt"`
+				Conclusion string `json:"conclusion"`
+			} `json:"workflow_run"`
+		}
+		if err := json.Unmarshal(body, &payload); err == nil && payload.Run.ID > 0 {
+			slog.Info("github: received workflow_run",
+				"run_id", payload.Run.ID, "attempt", payload.Run.Attempt, "conclusion", payload.Run.Conclusion)
+		}
+		h.triggerPRRefreshFromCIEvent(ctx, body)
+	case "check_suite", "check_run", "status":
 		// CI events are pure triggers under Plan C (MUL-5265): their payload is
 		// never read for display. Each just asks the API pipeline to re-fetch
 		// the authoritative snapshot for the PR(s) it concerns.
@@ -1812,6 +1838,7 @@ type ghPullRequestPayload struct {
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"head"`
+		Base struct{ Ref string } `json:"base"`
 		User struct {
 			Login     string `json:"login"`
 			AvatarURL string `json:"avatar_url"`
@@ -2169,6 +2196,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		State:               state,
 		HtmlUrl:             p.PullRequest.HTMLURL,
 		Branch:              ptrToText(strPtrOrNil(p.PullRequest.Head.Ref)),
+		BaseRef:             p.PullRequest.Base.Ref,
 		AuthorLogin:         ptrToText(strPtrOrNil(p.PullRequest.User.Login)),
 		AuthorAvatarUrl:     ptrToText(strPtrOrNil(p.PullRequest.User.AvatarURL)),
 		MergedAt:            parseGHTime(p.PullRequest.MergedAt),
@@ -2238,6 +2266,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		// One status-catalog read per workspace per delivery, however many
 		// issues the PR touches.
 		resolver := issuestatus.NewResolver(wsID)
+		h.syncMilestonePR(ctx, pr, touched)
 		for issueID := range touched {
 			h.maybeAutoCompleteIssue(ctx, wsID, issueID, resolver)
 		}

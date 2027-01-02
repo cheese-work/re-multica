@@ -138,6 +138,7 @@ vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
     settings: () => "/acme/settings",
+    runtimeDetail: (id: string) => `/acme/runtimes/${id}`,
     agentDetail: (id: string) => `/acme/agents/${id}`,
     issues: () => "/acme/issues",
     issueDetail: (id: string) => `/acme/issues/${id}`,
@@ -527,6 +528,34 @@ describe("InboxPage", () => {
     render(<InboxPage />);
     expect(screen.getByText(body)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/acme/agents/reviewman");
+  });
+
+  it("renders the saved machine facts on a queue stall notice", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=queue-stall");
+    listData.active = [item({
+      id: "queue-stall", issue_id: null, type: "runtime_queue_notice",
+      title: "Queue stall", body: "Waiting runs: 2. Oldest queued since 2027-01-01T00:00:00Z. Queued reviews with an unknown author lab: 1.",
+      details: {
+        machine_queue_wait: JSON.stringify({ machine: "Example machine", waiting: 2, reason: "old_daemon", version: "0.17.4" }),
+      },
+    })];
+    render(<InboxPage />);
+    expect(screen.getByText(/Example machine ·/)).toBeInTheDocument();
+    expect(screen.getByText(/Waiting runs: 2\. Oldest queued since.*unknown author lab: 1/)).toBeInTheDocument();
+  });
+
+  it("links the runtime that needs action from a queue notice", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=queue-stall");
+    listData.active = [item({
+      id: "queue-stall", issue_id: null, type: "runtime_queue_notice",
+      details: { agent_id: "reviewman", runtime_id: "runtime-a", runtime_stall: "queue/stalled" },
+    })];
+    render(<InboxPage />);
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toContain("/acme/runtimes/runtime-a");
   });
 
   it("opens a notification the Work panel offered despite a type filter", () => {

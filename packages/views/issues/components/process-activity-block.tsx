@@ -30,6 +30,7 @@ import {
   activityLabels,
   activityPRRef,
   formatActivity,
+  hasRunActionAttribution,
   squadHandoffNote,
   statusLabel,
   type ActivityT,
@@ -326,6 +327,7 @@ function ProcessEventRow({
     );
   }
 
+  const hasAttribution = hasRunActionAttribution(entry);
   const handoff = isStatusChange && !!details.handoff_to_id;
   return (
     <div className="text-label text-muted-foreground">
@@ -334,12 +336,12 @@ function ProcessEventRow({
           {leadIcon}
         </div>
         <div className="flex min-w-0 flex-1 items-center gap-1">
-          {!(isWakeup && entry.actor_type === "system") && (
+          {!hasAttribution && !(isWakeup && entry.actor_type === "system") && (
             <span className="shrink-0 font-medium text-foreground">
               {entry.actor_name || ctx.getActorName(entry.actor_type, entry.actor_id)}
             </span>
           )}
-          <span className="truncate">
+          <span className={hasAttribution ? "min-w-0 wrap-anywhere" : "truncate"}>
             <ActivityText
               entry={entry}
               text={

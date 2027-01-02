@@ -25,8 +25,22 @@
       "paused": "已手动暂停",
       "offline": "离线",
       "busy": "所有槽位均已占用",
+      "agent_busy": "智能体正忙",
       "quota": "等待供应商配额",
-      "unknown": "未报告原因"
+      "unknown": "原因未知"
+    },
+    "last_claim": "上次接收运行：{{when}}",
+    "no_last_claim": "没有以往的接收记录",
+    "update_daemon": "守护进程 {{version}} 版本过旧，无法报告原因。请更新到支持报告队列暂停的版本。",
+    "affected_agents": "受影响的智能体：{{agents}}",
+    "task_wait": {
+      "review_evidence_timeout": "读取拉取请求的审查资料时超时",
+      "review_evidence_unavailable": "拉取请求的审查资料不可用",
+      "claim_input_unavailable": "无法加载此次运行的输入",
+      "review_checks": "正在等待拉取请求的检查结果",
+      "claim_failed": "未能启动运行",
+      "attempts_other": "启动失败 {{count}} 次",
+      "next_try": "下次尝试：{{at}}"
     },
     "resume": {
       "low_disk": "磁盘空间恢复后自动继续",
@@ -35,6 +49,7 @@
       "paused": "操作人员恢复任务分派后继续",
       "offline": "守护进程重新连接后继续",
       "busy": "有空闲槽位后继续",
+      "agent_busy": "智能体可以接收更多任务时继续",
       "quota": "供应商允许更多任务后继续",
       "unknown": "请检查守护进程状态"
     }

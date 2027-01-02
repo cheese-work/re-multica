@@ -48,7 +48,9 @@ UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
-    cancelled_by_name = sqlc.narg('cancelled_by_name')
+    cancelled_by_name = sqlc.narg('cancelled_by_name'),
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+      'cancellation_source', sqlc.narg('cancellation_source')::jsonb)
 WHERE issue_id = @issue_id
   AND status IN ('queued', 'deferred')
   AND comment_thread_id IS NULL

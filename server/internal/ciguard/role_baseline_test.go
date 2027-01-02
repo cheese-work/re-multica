@@ -129,6 +129,12 @@ func TestRoleBaseline(t *testing.T) {
 // labels are free text. The realtime membership query projects the role
 // for the capability check in Go.
 var roleDataLines = map[string]string{
+	// Capture metadata describes a synthetic viewer and grants no access.
+	"server/internal/agentquestion/ui_comparison.go": "Role  string `json:\"role\"`" + "\n" +
+		"switch c.Role {" + "\n" +
+		"case \"owner\", \"admin\", \"member\", \"guest\":" + "\n" +
+		"return errors.New(\"ui_comparison.role: give the workspace role shown in the draft\")" + "\n" +
+		"return errors.New(\"ui_comparison.current_page: attach the capture from main with matching route, role and width, commit and controls\")",
 	// These literals identify who authored an event or uploaded content.
 	"server/internal/handler/github_install_grant.go": `h.publish(protocol.EventGitHubInstallationCreated, workspaceID, "member", userID, map[string]any{`,
 	"server/internal/handler/account_suspension.go":   `h.publish(protocol.EventAccountSuspended, "", "member", userID, map[string]any{`,
@@ -195,10 +201,17 @@ AND m.role = ANY(sqlc.arg(workspace_grants)::text[]) FOR KEY SHARE OF w);`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 	// These projections format built-in permission facts and the server's reveal decision for display.
-	"packages/views/agents/components/tabs/env-tab.tsx": `workspace_roles: string[];
-const revealRule = access?.workspace_roles?.includes("admin")
+	"packages/core/types/agent.ts": `workspace_roles: string[];`,
+	"packages/core/api/schemas.ts": `workspace_roles: z.array(z.string()),`,
+	"packages/views/agents/components/tabs/env-tab.tsx": `const revealRule = access?.workspace_roles?.includes("admin")
 <p>{access?.workspace_roles ? revealRule : t(($) => $.tab_body.env.reveal_history_unavailable)}</p>`,
 	"packages/views/settings/components/members-tab.tsx": `import roleFacts from "../../locales/role-facts.generated.json";
+owner: { label: t(($) => $.members.roles.owner.label), icon: Crown },
+admin: { label: t(($) => $.members.roles.admin.label), icon: Shield },
+member: { label: t(($) => $.members.roles.member.label), icon: User },
+guest: { label: t(($) => $.members.roles.guest.label), icon: Eye },
+const rc = useRoleLabels()[link.role];
+const ownFacts = currentMember && roleFacts[currentMember.role];
 function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
 facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
 : facts.open_own_agent_secrets ? t(($) => $.members.role_facts.open_own)
@@ -536,7 +549,7 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 		{handler + "github_user_identity.go", "AdmitDaemonGitHubRepoRead", "handleDaemonGitHubRepoToken"}:  {purpose: "Admission-only path with a fixed read quota bucket"},
 		{router, "registerPluginActionRoutes", "IssuePluginRepositoryToken"}:                               {purpose: "Plugin installation credential boundary"},
 		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issueWorkspaceRepositoriesToken"}: {
-			purpose: "Managed Bot write grant for a live task and its workspace-approved repositories",
+			purpose: "Managed Bot or isolated egress grant for a live task and its workspace-approved repositories",
 			checks:  []string{"managedRepoTokenTask", "managedRepoTokenScope", "parseWorkspaceRepos", "managedRepoTokenAllows"},
 		},
 		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issuePackageRunToken"}: {
@@ -582,8 +595,13 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 			purpose: "Read grant for the configured watcher PAT and its workspace installation",
 			checks:  []string{"PersonalAccessTokenFromContext", "DaemonAuthPathFromContext", "requireWorkspaceMember", "ListGitHubInstallationsByWorkspace", "EqualFold"},
 		},
-		{handler + "github_user_identity.go", "requestRepositoriesInstallationToken", "requestGitHubInstallationToken"}:                 {purpose: "Repository-scoped GitHub token request"},
-		{handler + "github_user_identity.go", "requestGitHubInstallationToken", mintURL}:                                                {purpose: "GitHub installation credential transport"},
+		{handler + "github_user_identity.go", "requestGitHubInstallationToken", mintURL}: {purpose: "GitHub installation credential transport"},
+		{handler + "github_user_identity.go", "issueWorkspaceRepositoriesToken", "requestRepositoryInstallationGrant"}: {
+			purpose: "Fixed isolated-egress grant after workspace installation selection and task grant reservation",
+			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold", "beforeMint"},
+		},
+		{handler + "github_user_identity.go", "requestRepositoriesInstallationToken", "requestRepositoryInstallationGrant"}:             {purpose: "Existing scoped caller drops a response with invalid repository scope"},
+		{handler + "github_user_identity.go", "requestRepositoryInstallationGrant", "requestGitHubInstallationToken"}:                   {purpose: "Request a repository-scoped GitHub grant"},
 		{handler + "github.go", "requestRepositoryInstallationToken", mintURL}:                                                          {purpose: "Single-repository GitHub transport"},
 		{handler + "github.go", "createRepositoryInstallationToken", "requestRepositoryInstallationToken"}:                              {purpose: "Single-repository permission negotiation"},
 		{handler + "github.go", "issueRepositoryToken", "createRepositoryInstallationToken"}:                                            {purpose: "Select the linked workspace installation for a single repository"},

@@ -56,6 +56,17 @@ func rewritePayloadStruct(p *Payload, fn func(text string, maxRunes int) string)
 	apply(&p.HoldsStep, MaxTitleRunes)
 	apply(&p.Text, 0)
 	apply(&p.ConceptDecisionURL, 2048)
+	if comparison := p.UIComparison; comparison != nil {
+		apply(&comparison.Route, 512)
+		apply(&comparison.DraftScreenshot, 125)
+		if capture := comparison.CurrentPage; capture != nil {
+			apply(&capture.Route, 512)
+			apply(&capture.Screenshot, 125)
+			for i := range capture.Controls {
+				apply(&capture.Controls[i], MaxTitleRunes)
+			}
+		}
+	}
 	if p.Details != nil {
 		for _, field := range p.Details.Fields() {
 			apply(field.Value, MaxDescriptionRunes)

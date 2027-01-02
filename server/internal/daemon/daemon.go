@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pelletier/go-toml/v2"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
@@ -134,30 +135,72 @@ const (
 // shrink it, same as the other timing knobs in this package.
 var pendingWorkHintMinInterval = time.Second
 
-// repoCheckoutModeFor picks the Git metadata layout for a task's
-// `multica repo checkout`. Under Codex's workspace-write sandbox a linked
-// worktree's gitdir resolves into the shared cache and stays read-only even
-// when the task workdir is an explicit writable root, so `git add` /
-// `git commit` fail from inside the checkout — Linux hit this in
-// multica-ai/multica#2925, Codex's native Windows sandbox in
-// multica-ai/multica#6449.
-//
-// Both platforms now default to danger-full-access (execenv's
-// codexSandboxPolicyFor), so in practice only a user who opted into
-// windows.sandbox still trips the Windows case. The layout stays a per-platform
-// choice rather than a per-policy one: it is decided before a task's resolved
-// sandbox config is known, one workdir is reused across tasks whose policies
-// can differ, and task-local metadata is correct under either policy.
-func repoCheckoutModeFor(provider, goos string) string {
+// A sandboxed Codex shell may write the checkout but cannot update a linked
+// worktree's Git metadata in the shared cache (multica-ai/multica#2925, #6449).
+// Preserve Windows isolation and use Linux worktrees only with full access.
+func repoCheckoutModeFor(provider, goos, codexHome string, args []string) string {
 	if provider != "codex" {
 		return ""
 	}
 	switch goos {
-	case "linux", "windows":
+	case "windows":
 		return repoCheckoutModeIsolated
-	default:
-		return ""
+	case "linux":
+		if !codexCheckoutHasFullAccess(codexHome, args) {
+			return repoCheckoutModeIsolated
+		}
 	}
+	return ""
+}
+
+func codexCheckoutHasFullAccess(codexHome string, args []string) bool {
+	if codexHome == "" {
+		return false
+	}
+	// Read the generated config so the checkout follows the policy written by
+	// execenv, including future changes to the daemon's Linux policy.
+	body, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	var cfg map[string]any
+	if err != nil || toml.Unmarshal(body, &cfg) != nil ||
+		cfg["sandbox_mode"] != "danger-full-access" || cfg["profile"] != nil || cfg["default_permissions"] != nil {
+		return false
+	}
+
+	// Keep isolated metadata if launch args may select another sandbox.
+	// Other config overrides, such as model settings, are common.
+	for i := 0; i < len(args); i++ {
+		flag, value, inline := strings.Cut(args[i], "=")
+		switch flag {
+		case "--sandbox", "-s", "--profile", "-p", "--full-auto":
+			return false
+		case "-c", "--config":
+			if !inline {
+				i++
+				if i >= len(args) {
+					return false
+				}
+				value = args[i]
+			}
+		default:
+			// Codex also accepts the compact short-option spellings.
+			if strings.HasPrefix(flag, "-s") || strings.HasPrefix(flag, "-p") {
+				return false
+			}
+			if !strings.HasPrefix(flag, "-c") {
+				continue
+			}
+			value = args[i][2:]
+		}
+
+		key, _, found := strings.Cut(value, "=")
+		var override map[string]any
+		if !found || toml.Unmarshal([]byte(key+" = true"), &override) != nil ||
+			override["sandbox_mode"] != nil || override["sandbox_workspace_write"] != nil ||
+			override["profile"] != nil || override["profiles"] != nil || override["default_permissions"] != nil {
+			return false
+		}
+	}
+	return true
 }
 
 const (
@@ -3707,59 +3750,6 @@ func repoSparsePathsMap(repos []RepoData) map[string][]string {
 	return sparse
 }
 
-// defaultGitPorts are the ports implied when a URL form omits one. A port
-// that differs from the scheme default can name a different server, so it
-// stays part of the identity.
-var defaultGitPorts = map[string]string{
-	"http": "80", "https": "443", "ssh": "22", "git": "9418",
-}
-
-// repoIdentity is the protocol-agnostic host+path identity of a clone URL,
-// so http, ssh, and scp-shorthand forms of the same repository compare
-// equal. Hosts are case-insensitive; repository paths are not guaranteed to
-// be, so path casing is preserved. It mirrors repositoryIdentity in
-// packages/views/settings/components/repositories-section.tsx — the two must
-// not drift, or a repo the UI refuses to add as a duplicate could still
-// bypass (or be rejected by) the daemon allowlist. An unparseable URL keeps
-// no identity and only ever matches by exact string.
-func repoIdentity(rawURL string) string {
-	value := strings.TrimSpace(rawURL)
-	if value == "" {
-		return ""
-	}
-
-	host := ""
-	path := ""
-	if !strings.Contains(value, "://") {
-		if m := scpLikeURL.FindStringSubmatch(value); m != nil {
-			host = m[1]
-			path = m[2]
-		}
-	}
-	if host == "" {
-		parsed, err := url.Parse(value)
-		if err != nil || parsed.Hostname() == "" {
-			return ""
-		}
-		host = parsed.Hostname()
-		if port := parsed.Port(); port != "" && port != defaultGitPorts[parsed.Scheme] {
-			host = host + ":" + port
-		}
-		path = parsed.Path
-	}
-
-	normalizedPath := strings.Trim(path, "/")
-	if len(normalizedPath) > 4 && strings.EqualFold(normalizedPath[len(normalizedPath)-4:], ".git") {
-		normalizedPath = normalizedPath[:len(normalizedPath)-4]
-	}
-	if normalizedPath == "" {
-		return ""
-	}
-	return strings.ToLower(host) + "/" + normalizedPath
-}
-
-var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
-
 // resolveWorkspaceRepoURL returns the registered URL to use for cache and
 // checkout operations. Exact matches take precedence across both sources;
 // aliases prefer workspace bindings, then task repositories.
@@ -3776,7 +3766,7 @@ func (d *Daemon) resolveWorkspaceRepoURL(workspaceID, repoURL string) string {
 	if _, allowed := ws.taskRepoURLs[repoURL]; allowed {
 		return repoURL
 	}
-	identity := repoIdentity(repoURL)
+	identity := repocache.RepositoryIdentity(repoURL)
 	if registeredURL := repoURLForIdentity(ws.allowedRepoURLs, identity); registeredURL != "" {
 		return registeredURL
 	}
@@ -3791,7 +3781,7 @@ func repoURLForIdentity[V any](repos map[string]V, identity string) string {
 	}
 	match := ""
 	for url := range repos {
-		if repoIdentity(url) == identity && (match == "" || url < match) {
+		if repocache.RepositoryIdentity(url) == identity && (match == "" || url < match) {
 			match = url
 		}
 	}
@@ -4120,7 +4110,7 @@ func (d *Daemon) taskRepoDefaultRef(workspaceID, taskID, repoURL string) string 
 	}
 	// A workspace binding and the current task can name the same repository
 	// differently. Resolving the cache URL must not lose the task's ref.
-	return strings.TrimSpace(refs[repoURLForIdentity(refs, repoIdentity(repoURL))])
+	return strings.TrimSpace(refs[repoURLForIdentity(refs, repocache.RepositoryIdentity(repoURL))])
 }
 
 func (d *Daemon) taskRepoDefaultSparsePaths(workspaceID, taskID, repoURL string) []string {
@@ -4129,7 +4119,7 @@ func (d *Daemon) taskRepoDefaultSparsePaths(workspaceID, taskID, repoURL string)
 		return nil
 	}
 	taskID = strings.TrimSpace(taskID)
-	identity := repoIdentity(repoURL)
+	identity := repocache.RepositoryIdentity(repoURL)
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -5671,6 +5661,10 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 	}
 	if d.findRuntime(runtimeID) == nil {
 		// Not one of ours (stale relay fanout, or the runtime was just pruned).
+		return
+	}
+	if strings.HasPrefix(kind, protocol.PendingWorkKindScreen+"/") {
+		d.handleEnvironmentScreen(d.recoveryContext(), runtimeID, kind)
 		return
 	}
 	// Environment commands have their own claim, and are answered by a member
@@ -8900,14 +8894,14 @@ func shouldReusePriorLocalWorktreeRoot(task Task, localAssignment *localDirector
 // resume claim from both the backend (PriorSessionID) and the brief
 // (PriorSessionResumed) instead of pretending the conversation continues.
 // No-op for non-Codex providers or when there is nothing to resume.
-func gateCodexResumeToRolloutPresence(task *Task, taskCtx *execenv.TaskContextForEnv, provider, codexHome string, taskLog *slog.Logger) {
+func gateCodexResumeToRolloutPresence(task *Task, taskCtx *execenv.TaskContextForEnv, provider, codexHome string, limit int, taskLog *slog.Logger) {
 	if provider != "codex" || task.PriorSessionID == "" || codexHome == "" {
 		return
 	}
-	if execenv.CodexResumeRolloutPresent(codexHome, task.PriorSessionID) {
+	if execenv.CodexResumeRolloutPresent(codexHome, task.PriorSessionID) && !execenv.CodexNeedsFreshThread(codexHome, task.PriorSessionID, limit) {
 		return
 	}
-	taskLog.Warn("dropping prior codex session: rollout not present in task CODEX_HOME; starting a fresh thread",
+	taskLog.Warn("dropping prior codex session: rollout missing or compaction guard triggered; starting a fresh thread",
 		"session_id", task.PriorSessionID, "codex_home", codexHome)
 	task.PriorSessionID = ""
 	taskCtx.PriorSessionResumed = false
@@ -11129,8 +11123,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// sessions (MUL-4424 isolates them). Drop the resume before the brief is
 	// generated below if it isn't, so we never tell the agent it is continuing a
 	// conversation Codex will silently restart from scratch.
+	var codexCompactionLimit, codexCompactionOverride int
+	if provider == "codex" {
+		codexCompactionLimit, codexCompactionOverride = execenv.CodexCompactionLimit(env.CodexHome, codexSandboxArgs)
+	}
 	if resumeReachable {
-		gateCodexResumeToRolloutPresence(&task, &taskCtx, provider, env.CodexHome, taskLog)
+		gateCodexResumeToRolloutPresence(&task, &taskCtx, provider, env.CodexHome, codexCompactionLimit, taskLog)
 		gateCodexResumeToIdle(&task, &taskCtx, provider, env.CodexHome, d.cfg.CodexResumeMaxIdle, time.Now(), taskLog)
 	}
 
@@ -11249,9 +11247,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if sessionProxy != nil {
 		defer sessionProxy.toolOutputDirs.Delete(task.ID)
 	}
-	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
-		agentEnv[repoCheckoutModeEnv] = checkoutMode
-	}
 	if task.AutopilotRunID != "" {
 		agentEnv["MULTICA_AUTOPILOT_RUN_ID"] = task.AutopilotRunID
 	}
@@ -11366,6 +11361,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	if d.goCacheDir != "" && taskCacheDir == "" && agentEnv["GOCACHE"] == d.goCacheDir && !customEnvHasNonEmptyKey(agentCustomEnv, "GOCACHE") {
+		setSharedGoBuildFlags(agentEnv)
+	}
+	if _, overridden := agentEnv[repoCheckoutModeEnv]; !overridden {
+		if mode := repoCheckoutModeFor(provider, runtime.GOOS, agentEnv["CODEX_HOME"], codexSandboxArgs); mode != "" {
+			agentEnv[repoCheckoutModeEnv] = mode
+		}
+	}
 	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
 	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
 
@@ -11740,6 +11743,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		serviceTier = task.Agent.ServiceTier
 	}
 	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	if codexCompactionOverride > codexCompactionLimit && codexCompactionLimit > 0 {
+		customArgs = append(slices.Clone(customArgs), "-c", "model_auto_compact_token_limit="+strconv.Itoa(codexCompactionLimit))
+	}
 	selection := resolveTaskModelSelection(discoveryCtx, provider, agent.NewCommand(entry.Path, profileFixedArgs),
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
@@ -12040,10 +12046,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		firstResult := result
 		firstUsage := result.Usage
 		firstTools := tools
-		if !result.ResumeRejectedTransient {
+		if result.CompactionLoop {
+			retiredSessionID = result.SessionID
+		} else if !result.ResumeRejectedTransient {
 			retiredSessionID = task.PriorSessionID
 		}
-		taskLog.Warn("session resume failed, retrying with fresh session", "error", result.Error)
+		taskLog.Warn("retrying with fresh session", "error", result.Error)
 
 		// Rebuild cold-session context before the single retry. The prior
 		// provider transcript is gone (missing, account-mismatched, or —
@@ -12092,6 +12100,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 		freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+		if result.CompactionLoop {
+			freshPrompt = "The previous attempt stopped in a compaction loop. Check the worktree and task history for completed actions before continuing.\n\n" + freshPrompt
+		}
 		if traeFileDelivery {
 			freshPrompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(freshPrompt, freshBrief, env.WorkDir, runtimeBriefWritten)
 		}
@@ -12508,6 +12519,9 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 	// not an immediate fresh-session attempt against the same unavailable server.
 	if provider == "hermes" && taskfailure.Classify(result.Error) == taskfailure.ReasonManagedMCPUnavailable {
 		return false
+	}
+	if provider == "codex" && result.Status == "failed" && result.CompactionLoop {
+		return true
 	}
 	if result.Status != "failed" || priorSessionID == "" || tools > 0 {
 		return false

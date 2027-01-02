@@ -442,7 +442,7 @@ SET status = 'cancelled',
     cancelled_by_type = $2,
     cancelled_by_id = $3,
     cancelled_by_name = $4,
-    context = CASE
+    context = COALESCE(CASE
       WHEN task.trigger_comment_id IS NULL
        AND COALESCE(cardinality(task.coalesced_comment_ids), 0) = 0 THEN task.context
       ELSE COALESCE(task.context, '{}'::jsonb) || jsonb_build_object(
@@ -453,7 +453,7 @@ SET status = 'cancelled',
           WHERE i.id = task.issue_id
             AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
         ), '{}'::jsonb))
-    END,
+    END, '{}'::jsonb) || jsonb_build_object('cancellation_source', $5::jsonb),
     delivered_comment_ids = CASE
       -- Chat and ordinary issue tasks almost never carry a delegated-failure
       -- recovery signal. Only validate recovery lineage after the cheap
@@ -506,10 +506,11 @@ RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, tas
 `
 
 type CancelAgentTaskByUserParams struct {
-	ID              pgtype.UUID `json:"id"`
-	CancelledByType pgtype.Text `json:"cancelled_by_type"`
-	CancelledByID   pgtype.UUID `json:"cancelled_by_id"`
-	CancelledByName pgtype.Text `json:"cancelled_by_name"`
+	ID                 pgtype.UUID `json:"id"`
+	CancelledByType    pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID      pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName    pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource []byte      `json:"cancellation_source"`
 }
 
 // An explicit user cancellation is a terminal acknowledgement for any
@@ -522,6 +523,7 @@ func (q *Queries) CancelAgentTaskByUser(ctx context.Context, arg CancelAgentTask
 		arg.CancelledByType,
 		arg.CancelledByID,
 		arg.CancelledByName,
+		arg.CancellationSource,
 	)
 	var i AgentTaskQueue
 	err := row.Scan(
@@ -723,18 +725,35 @@ func (q *Queries) CancelAgentTaskWithReason(ctx context.Context, arg CancelAgent
 const cancelAgentTasksByAgent = `-- name: CancelAgentTasksByAgent :many
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
-    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
-WHERE agent_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+    cancelled_by_type = COALESCE($1::text, 'system'),
+    cancelled_by_id = $2, cancelled_by_name = $3,
+    context = CASE WHEN $4::jsonb IS NULL THEN context
+        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('cancellation_source', $4::jsonb) END
+WHERE agent_id = $5 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
+
+type CancelAgentTasksByAgentParams struct {
+	CancelledByType    pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID      pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName    pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource []byte      `json:"cancellation_source"`
+	AgentID            pgtype.UUID `json:"agent_id"`
+}
 
 // Bulk-cancel every active (queued/dispatched/running) task for an agent.
 // Returns the affected rows so callers can broadcast task:cancelled events.
 // Mirrors the shape of CancelAgentTasksByIssue / CancelPendingTasksByIssueAndAgent
 // (also :many + RETURNING + completed_at) so the three sibling cancel paths
 // behave consistently.
-func (q *Queries) CancelAgentTasksByAgent(ctx context.Context, agentID pgtype.UUID) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, cancelAgentTasksByAgent, agentID)
+func (q *Queries) CancelAgentTasksByAgent(ctx context.Context, arg CancelAgentTasksByAgentParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, cancelAgentTasksByAgent,
+		arg.CancelledByType,
+		arg.CancelledByID,
+		arg.CancelledByName,
+		arg.CancellationSource,
+		arg.AgentID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1645,19 +1664,22 @@ UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = $1,
     cancelled_by_id = $2,
-    cancelled_by_name = $3
-WHERE id = $4
-  AND chat_session_id = $5
+    cancelled_by_name = $3,
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+      'cancellation_source', $4::jsonb)
+WHERE id = $5
+  AND chat_session_id = $6
   AND status = 'queued'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
 
 type CancelQueuedAgentTaskParams struct {
-	CancelledByType pgtype.Text `json:"cancelled_by_type"`
-	CancelledByID   pgtype.UUID `json:"cancelled_by_id"`
-	CancelledByName pgtype.Text `json:"cancelled_by_name"`
-	ID              pgtype.UUID `json:"id"`
-	ChatSessionID   pgtype.UUID `json:"chat_session_id"`
+	CancelledByType    pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID      pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName    pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource []byte      `json:"cancellation_source"`
+	ID                 pgtype.UUID `json:"id"`
+	ChatSessionID      pgtype.UUID `json:"chat_session_id"`
 }
 
 // Queue editing is a compare-and-set: never cancel a task that the daemon
@@ -1667,6 +1689,7 @@ func (q *Queries) CancelQueuedAgentTask(ctx context.Context, arg CancelQueuedAge
 		arg.CancelledByType,
 		arg.CancelledByID,
 		arg.CancelledByName,
+		arg.CancellationSource,
 		arg.ID,
 		arg.ChatSessionID,
 	)
@@ -1901,9 +1924,10 @@ SET status = 'cancelled',
     cancelled_by_id = $2,
     cancelled_by_name = $3,
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'cancellation_source', $4::jsonb,
         'reassigned_cancelled_task_id', id::text,
-        'reassigned_to_task_id', $4::text,
-        'reassigned_to_agent_id', $5::text,
+        'reassigned_to_task_id', $5::text,
+        'reassigned_to_agent_id', $6::text,
         'cancelled_comment_revisions', COALESCE((
             SELECT jsonb_object_agg(c.id::text, c.revision)
             FROM comment c
@@ -1912,7 +1936,7 @@ SET status = 'cancelled',
               AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
         ), '{}'::jsonb)
     )
-WHERE id = $6::uuid
+WHERE id = $7::uuid
   AND status = 'queued'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
@@ -1921,6 +1945,7 @@ type CancelQueuedIssueTaskForReassignParams struct {
 	CancelledByType     pgtype.Text `json:"cancelled_by_type"`
 	CancelledByID       pgtype.UUID `json:"cancelled_by_id"`
 	CancelledByName     pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource  []byte      `json:"cancellation_source"`
 	ReassignedToTaskID  string      `json:"reassigned_to_task_id"`
 	ReassignedToAgentID string      `json:"reassigned_to_agent_id"`
 	ID                  pgtype.UUID `json:"id"`
@@ -1936,6 +1961,7 @@ func (q *Queries) CancelQueuedIssueTaskForReassign(ctx context.Context, arg Canc
 		arg.CancelledByType,
 		arg.CancelledByID,
 		arg.CancelledByName,
+		arg.CancellationSource,
 		arg.ReassignedToTaskID,
 		arg.ReassignedToAgentID,
 		arg.ID,
@@ -3139,10 +3165,10 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $29::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $30::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $29::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $30::uuid))
       AND workspace_accepts_new_runs(a.workspace_id)
     FOR KEY SHARE OF a
 )
@@ -3176,8 +3202,10 @@ SELECT
         WHEN $15::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', $15::bigint)
         ELSE '{}'::jsonb
+    END || CASE
+        WHEN $16::boolean IS TRUE THEN '{"member_started":true}'::jsonb
+        ELSE '{}'::jsonb
     END, '{}'::jsonb),
-    $16,
     $17,
     $18,
     $19,
@@ -3187,12 +3215,13 @@ SELECT
     $23,
     $24,
     $25,
+    $26,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
-    COALESCE($26::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
+    COALESCE($27::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
     $3,
-    COALESCE($27::uuid, gen_random_uuid()),
-    CASE WHEN $28::double precision IS NULL THEN NULL
-        ELSE now() + make_interval(secs => $28::double precision) END
+    COALESCE($28::uuid, gen_random_uuid()),
+    CASE WHEN $29::double precision IS NULL THEN NULL
+        ELSE now() + make_interval(secs => $29::double precision) END
 FROM enqueue_agent
 WHERE $5::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -3221,6 +3250,7 @@ type CreateAgentTaskParams struct {
 	HeadSha                 pgtype.Text        `json:"head_sha"`
 	FreshRerun              pgtype.Bool        `json:"fresh_rerun"`
 	WorkflowHandoffRevision pgtype.Int8        `json:"workflow_handoff_revision"`
+	MemberStarted           pgtype.Bool        `json:"member_started"`
 	OriginatorUserID        pgtype.UUID        `json:"originator_user_id"`
 	AccountableUserID       pgtype.UUID        `json:"accountable_user_id"`
 	RuntimeMcpOverlay       []byte             `json:"runtime_mcp_overlay"`
@@ -3283,6 +3313,7 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 		arg.HeadSha,
 		arg.FreshRerun,
 		arg.WorkflowHandoffRevision,
+		arg.MemberStarted,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
 		arg.RuntimeMcpOverlay,
@@ -8184,7 +8215,7 @@ SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
        CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
             THEN jsonb_build_object('comment', atq.result->'comment')
        END::jsonb AS result,
-       atq.error, atq.created_at, atq.context, atq.runtime_id, capacity_spill_from_runtime_id, atq.work_dir,
+       atq.error, atq.created_at, atq.context, atq.not_before, atq.runtime_id, capacity_spill_from_runtime_id, atq.work_dir,
        atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
        atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
        atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
@@ -8225,6 +8256,7 @@ type ListIssueTimelineTasksRow struct {
 	Error                      pgtype.Text        `json:"error"`
 	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
 	Context                    []byte             `json:"context"`
+	NotBefore                  pgtype.Timestamptz `json:"not_before"`
 	RuntimeID                  pgtype.UUID        `json:"runtime_id"`
 	CapacitySpillFromRuntimeID pgtype.UUID        `json:"capacity_spill_from_runtime_id"`
 	WorkDir                    pgtype.Text        `json:"work_dir"`
@@ -8297,6 +8329,7 @@ func (q *Queries) ListIssueTimelineTasks(ctx context.Context, arg ListIssueTimel
 			&i.Error,
 			&i.CreatedAt,
 			&i.Context,
+			&i.NotBefore,
 			&i.RuntimeID,
 			&i.CapacitySpillFromRuntimeID,
 			&i.WorkDir,

@@ -3,12 +3,11 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
-
-	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -73,11 +72,17 @@ func TestCreateCommentQuestionQuality(t *testing.T) {
 			for i := range tc.attachments {
 				attachments = append(attachments, dbfx.Insert(t, "attachment", testutil.Cols{
 					"workspace_id": testWorkspaceID, "uploader_type": "agent", "uploader_id": f.agentID,
-					"filename": fmt.Sprintf("preview-%d", i), "url": "https://example.test/preview",
+					"filename": fmt.Sprintf("preview-%d.png", i), "url": "https://example.test/preview", "width": 1440,
 					"content_type": tc.media, "size_bytes": 1,
 				}))
 			}
 			body["attachment_ids"] = attachments
+			if tc.gate == "preview" {
+				q["ui_comparison"] = map[string]any{"route": "/new-page", "role": "owner", "width": 1440, "new_page": true, "draft_screenshot": "preview-0.png"}
+				if mode == "off" {
+					addNewPageComparison(t, body, f.issueID, f.agentID)
+				}
+			}
 			before, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(f.issueID))
 			if err != nil {
 				t.Fatal(err)
@@ -139,6 +144,7 @@ func TestPreviewAnswerKeepsScopeAndRoutesWrongConcept(t *testing.T) {
 			question := body["question"].(map[string]any)
 			question["decision_kind"] = "gate2_preview"
 			question["concept_decision_url"] = "https://example.test/issues/design#owner"
+			addNewPageComparison(t, body, f.issueID, f.agentID)
 			card := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
 			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
 			var result AnswerCommentQuestionResponse
@@ -155,5 +161,103 @@ func TestPreviewAnswerKeepsScopeAndRoutesWrongConcept(t *testing.T) {
 				t.Fatalf("issue status = %q, want %q", got, tc.status)
 			}
 		})
+	}
+}
+
+func addNewPageComparison(t *testing.T, body map[string]any, issueID, agentID string) {
+	t.Helper()
+	body["question"].(map[string]any)["ui_comparison"] = map[string]any{
+		"route": "/new-page", "role": "owner", "width": 1440, "new_page": true, "draft_screenshot": "draft.png",
+	}
+	body["attachment_ids"] = []string{dbfx.Insert(t, "attachment", testutil.Cols{
+		"workspace_id": testWorkspaceID, "issue_id": issueID, "uploader_type": "agent", "uploader_id": agentID,
+		"filename": "draft.png", "url": "https://example.test/draft.png",
+		"content_type": "image/png", "size_bytes": 1, "width": 1440,
+	})}
+}
+
+func TestPreviewWithoutComparisonFromUnrecognizedClient(t *testing.T) {
+	defineCheeseDecision(t)
+	for _, version := range []string{"", "unknown"} {
+		t.Run("version="+version, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			body := exportQuestionBody(f.triggerID)
+			q := body["question"].(map[string]any)
+			const decisionURL = "https://example.test/issues/design#owner"
+			if version == "" {
+				// The older CLI sends its card text as comment content.
+				body["content"] = "Review this preview.\n\nConcept decision: " + decisionURL
+			} else {
+				q["concept_decision_url"] = decisionURL
+			}
+			dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
+			q["decision_kind"] = "gate2_preview"
+			req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+			if version != "" {
+				req.Header.Set(agentquestion.UIComparisonHeader, version)
+			}
+			var card CommentResponse
+			testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&card)
+			var question agentquestion.Payload
+			if err := json.Unmarshal(card.Question, &question); err != nil || !question.IsPreview() || question.UIComparison != nil || question.ConceptDecisionURL != decisionURL {
+				t.Fatalf("stored card must count as a preview with a concept link and no comparison: %s (%v)", card.Question, err)
+			}
+			options := question.Questions[0].Options
+			if option := options[len(options)-1]; option.ID != agentquestion.WrongConceptOptionID || option.Label != "Sai hướng" {
+				t.Fatalf("missing the fixed wrong-concept choice: %+v", options)
+			}
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+			answerQuestion(t, card.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{agentquestion.WrongConceptOptionID}}}).
+				Want(http.StatusCreated)
+			if got := issueStatusOf(t, f.issueID); got != cheeseDecisionStatus {
+				t.Fatalf("after rejecting the concept, status = %q, want %q", got, cheeseDecisionStatus)
+			}
+		})
+	}
+}
+
+func TestStopPreviewEvidenceAtCreate(t *testing.T) {
+	defineCheeseDecision(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	body := exportQuestionBody(f.triggerID)
+	q := body["question"].(map[string]any)
+	q["concept_decision_url"] = "https://example.test/issues/design#owner"
+	q["decision_kind"] = "gate2_preview"
+	post := func() *testutil.Response {
+		req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+		req.Header.Set(agentquestion.UIComparisonHeader, agentquestion.UIComparisonVersion)
+		return testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID))
+	}
+	got := post().Want(http.StatusBadRequest).Text()
+	if !strings.Contains(got, "ui_comparison.new_page") || !strings.Contains(got, "--attachment") {
+		t.Fatalf("missing actionable comparison error: %s", got)
+	}
+	addNewPageComparison(t, body, f.issueID, f.agentID)
+	comparison := q["ui_comparison"].(map[string]any)
+	comparison["route"] = "/settings?tab=workspace"
+	delete(comparison, "new_page")
+	comparison["adds_control"] = true
+	comparison["current_page"] = map[string]any{
+		"route": comparison["route"], "role": "owner", "width": 1440,
+		"commit":     "8cc7b73b9f7273fc6933dbc0de8b209816604976",
+		"screenshot": "current.png", "controls": []string{"Reason", "Ends", "Pause"},
+	}
+	post().Want(http.StatusBadRequest)
+	current := dbfx.Insert(t, "attachment", testutil.Cols{
+		"workspace_id": testWorkspaceID, "uploader_type": "agent", "uploader_id": f.agentID,
+		"filename": "current.png", "url": "https://example.test/current.png",
+		"content_type": "image/png", "size_bytes": 1, "width": 1440,
+	})
+	body["attachment_ids"] = append(body["attachment_ids"].([]string), current)
+	var card CommentResponse
+	post().Want(http.StatusCreated).JSON(&card)
+	for _, expected := range []string{"control_placement", "current.png", "Pause", "8cc7b73b9"} {
+		if !strings.Contains(string(card.Question), expected) {
+			t.Fatalf("expected %q in the persisted comparison", expected)
+		}
+	}
+	if len(card.Attachments) != 2 {
+		t.Fatalf("expected both captures on the card, got %d", len(card.Attachments))
 	}
 }

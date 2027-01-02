@@ -33,9 +33,8 @@ func TestResolveViewingTZCanonicalizesLegacyAlias(t *testing.T) {
 	}
 }
 
-// Every alias must still be one Go accepts (so it reaches the map at all),
-// and every target must be a canonical name Go loads and that is not itself
-// an alias. The targets were checked against pg_timezone_names on a
+// Every target must load in Go and must not itself be an alias.
+// The targets were checked against pg_timezone_names on a
 // Postgres 17 / tzdata 2026f server without tzdata-legacy.
 func TestLegacyTZAliasesAreCanonical(t *testing.T) {
 	for alias, canonical := range legacyTZAliases {

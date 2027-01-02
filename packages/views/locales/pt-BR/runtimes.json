@@ -25,8 +25,23 @@
       "paused": "Pausa manual",
       "offline": "Offline",
       "busy": "Todas as vagas ocupadas",
+      "agent_busy": "Agente ocupado",
       "quota": "Em espera pela cota do provedor",
-      "unknown": "Motivo não informado"
+      "unknown": "Causa desconhecida"
+    },
+    "last_claim": "Última execução aceita em {{when}}",
+    "no_last_claim": "Nenhuma execução aceita registrada",
+    "update_daemon": "O daemon {{version}} é antigo demais para informar o motivo. Atualize-o para uma versão que informe as pausas da fila.",
+    "affected_agents": "Agentes afetados: {{agents}}",
+    "task_wait": {
+      "review_evidence_timeout": "O tempo limite para ler as evidências do pull request foi excedido",
+      "review_evidence_unavailable": "As evidências do pull request estão indisponíveis",
+      "claim_input_unavailable": "Não foi possível carregar as entradas desta execução",
+      "review_checks": "Aguardando as verificações do pull request",
+      "claim_failed": "Não foi possível iniciar a execução",
+      "attempts_one": "{{count}} tentativa de início com falha",
+      "attempts_other": "{{count}} tentativas de início com falha",
+      "next_try": "Próxima tentativa às {{at}}"
     },
     "resume": {
       "low_disk": "Retoma quando houver espaço em disco",
@@ -35,6 +50,7 @@
       "paused": "Retoma quando um operador reativar o envio",
       "offline": "Retoma quando o daemon se reconectar",
       "busy": "Retoma quando uma vaga for liberada",
+      "agent_busy": "Retoma quando o agente puder aceitar mais trabalho",
       "quota": "Retoma quando o provedor aceitar mais trabalho",
       "unknown": "Consulte o estado do daemon"
     }

@@ -52,12 +52,28 @@ def sql(workspace_id, rows, periods):
     out = ["\\set ON_ERROR_STOP on", "BEGIN;",
            "SELECT pg_advisory_xact_lock(hashtextextended('scorecard/1:' || '" + ws + "', 0));",
            "CREATE TEMP TABLE scorecard_import (LIKE metric_point) ON COMMIT DROP;"]
+    rows = [row for row in rows if row[0] != "ui_approval_cards_without_current_page_14d" or row[1] != "scorecard_days"]
     if rows:
         values = ",\n".join(
             f"('{ws}','{metric}','{scope}','workspace','{day}',"
             f"{'NULL' if value is None else repr(float(value))},'scorecard/1')"
             for metric, scope, day, value in rows)
         out.append("INSERT INTO scorecard_import VALUES " + values + ";")
+    days = ",".join(f"('{day}'::date)" for scope, day in periods if scope == "scorecard_days")
+    if days:
+        out.append(f"""
+INSERT INTO scorecard_import
+SELECT '{ws}', 'ui_approval_cards_without_current_page_14d', 'scorecard_days', 'workspace',
+       day, count(c.id), 'scorecard/1'
+FROM (VALUES {days}) AS snapshot(day)
+LEFT JOIN comment c ON c.workspace_id = '{ws}'
+    AND c.created_at >= ((day - 13)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+    AND c.created_at < ((day + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+    AND (c.question->>'gate' = 'preview' OR c.question->>'decision_kind' = 'gate2_preview')
+    AND COALESCE(c.question #>> '{{ui_comparison,new_page}}', '') <> 'true'
+    AND COALESCE(c.question #>> '{{ui_comparison,current_page,screenshot}}', '') = ''
+GROUP BY day;
+""")
     if periods:
         selected = ",".join(f"('{scope}','{day}'::date)" for scope, day in periods)
         out.append(f"DELETE FROM metric_point p WHERE p.workspace_id = '{ws}' "

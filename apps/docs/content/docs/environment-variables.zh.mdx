@@ -101,6 +101,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 设置 `MULTICA_SUPPORT_EMAIL` 可在邮件和账号设置中显示公开的支持邮箱。留空时，系统会提示用户联系工作区所有者。
 
+将 `MULTICA_EMAIL_OPERATOR_WORKSPACE_ID` 设置为工作区的 UUID，该工作区的所有者即可打开 **设置 → 邮件**。所有者保存变更前，服务器会继续使用现有的发件人和邮件样式。更改发件人前需要成功发送测试邮件，保存时需要使用通行密钥。
+
 ### Resend
 
 | 变量 | 默认值 | 说明 |

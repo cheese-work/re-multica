@@ -1,4 +1,9 @@
+import type { TaskCancellationActor } from "@multica/core/types";
 import type { useT } from "../../../i18n";
+
+export function isScriptCredential(credential: string | undefined): boolean {
+  return credential === "pat" || credential === "mcp_oauth";
+}
 
 type AgentsT = ReturnType<typeof useT<"agents">>["t"];
 
@@ -120,7 +125,7 @@ export function cancelReasonLabel(
 export function cancellationActorLabel(
   task: {
     status: string;
-    cancelled_by?: { type: string; name?: string };
+    cancelled_by?: TaskCancellationActor;
   },
   t: AgentsT,
 ): string | null {
@@ -130,10 +135,19 @@ export function cancellationActorLabel(
   if (type === "system") {
     return t(($) => $.task_failure.cancelled_by_system);
   }
+  const { credential_type, client_platform, reason } = task.cancelled_by;
   const name = task.cancelled_by.name?.trim();
-  return name
-    ? t(($) => $.task_failure.cancelled_by_actor, { name })
-    : null;
+  if (!name) return null;
+  if (isScriptCredential(credential_type)) {
+    return t(($) => $.task_failure.stopped_by_script, {
+      name,
+      reason: reason?.trim() || t(($) => $.task_failure.no_stop_reason),
+    });
+  }
+  if (type === "agent" || (credential_type === "session_cookie" && client_platform === "web")) {
+    return t(($) => $.task_failure.cancelled_by_actor, { name });
+  }
+  return t(($) => $.task_failure.stopped_with_account, { name });
 }
 
 // Wire values that record a cancellation, not an error. A run the platform
@@ -161,7 +175,7 @@ type TaskOutcome = {
   status: string;
   error?: string | null;
   failure_reason?: string | null;
-  cancelled_by?: { type: string; name?: string };
+  cancelled_by?: TaskCancellationActor;
 };
 
 /** A run that was stopped rather than one that broke. */

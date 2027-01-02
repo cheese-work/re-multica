@@ -44,13 +44,13 @@ func jsonOrNil(b []byte) json.RawMessage {
 // normalizeCommentQuestion validates a question from a create request. text
 // is the request content, which becomes the text shown above the card. On
 // failure it writes a 400 naming the problem and returns false.
-func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, text string) (agentquestion.Payload, []byte, bool) {
+func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, text string, requireComparison bool) (agentquestion.Payload, []byte, bool) {
 	p := *in
 	if text != "" {
 		p.Text = text
 	}
 	p.Text = sanitizeNullBytes(p.Text)
-	question, err := agentquestion.Normalize(p)
+	question, err := agentquestion.NormalizeWithUIComparison(p, requireComparison)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid question: "+err.Error())
 		return agentquestion.Payload{}, nil, false

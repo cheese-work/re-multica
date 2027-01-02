@@ -204,6 +204,16 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 		return d, false
 	}
 	desc := fmt.Sprintf("v%s %.132s", agentreview.Version, d.Description) // GitHub allows 140 characters
+	if strings.EqualFold(pr.RepoOwner, "tevo-studio") {
+		// Keep provenance and decision details on the board side of the integration.
+		desc = "Review pending"
+		switch d.State {
+		case agentreview.StateSuccess:
+			desc = "Review passed"
+		case agentreview.StateFailure:
+			desc = "Review blocked"
+		}
+	}
 	path := fmt.Sprintf("/repos/%s/%s/statuses/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), head)
 	// Multiple PRs may share a head commit. Bind this status to its PR.
 	targetURL := fmt.Sprintf("https://github.com/%s/%s/pull/%d", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), pr.PrNumber)
@@ -335,6 +345,9 @@ func readAgentReviewSourceWithPass(ctx context.Context, client *ghsnapshot.Clien
 	if pass.BaseRef != "" && pass.BaseRef == meta.Base.Ref &&
 		(pass.HeadSha != meta.Head.SHA || pass.BaseSha != meta.Base.SHA) {
 		carried = agentReviewCarryPass(ctx, read, commits, pass.HeadSha, pass.BaseSha, meta.Head.SHA, meta.Base.SHA)
+		if proofErr != nil {
+			return out, proofErr
+		}
 	}
 	var botLogin string
 	for _, commit := range commits {
@@ -400,14 +413,28 @@ func (h *Handler) resolveAgentReviewSource(ctx context.Context, pr db.GithubPull
 	canonical := slices.Clone(authors)
 	labs := make([][]string, len(authors))
 	models := make([][]string, len(authors))
+	fallback := make([]bool, len(authors))
 	for _, row := range rows {
 		index := row.CommitIndex - 1 // SQL ordinality is one-based.
 		canonical[index] = row.CanonicalAuthor
+		fallback[index] = row.WorkspaceFallback
 		labs[index] = append(labs[index], agentreview.LabForProvider(row.Provider))
 		models[index] = append(models[index], row.Model)
 	}
 	out.AuthorNames = canonical
 	for i, commitLabs := range labs {
+		if fallback[i] {
+			lab := commitLabs[0]
+			for _, other := range commitLabs[1:] {
+				if lab != other {
+					lab = ""
+					break
+				}
+			}
+			out.AuthorLabs = append(out.AuthorLabs, lab)
+			out.AuthorModels = append(out.AuthorModels, "")
+			continue
+		}
 		if len(commitLabs) == 0 {
 			out.AuthorLabs = append(out.AuthorLabs, "")
 			out.AuthorModels = append(out.AuthorModels, "")

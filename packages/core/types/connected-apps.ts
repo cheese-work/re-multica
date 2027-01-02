@@ -98,6 +98,7 @@ export interface AppCatalogEntry {
   curated: boolean;
   recommended_scope?: AppAccountScope;
   team_only?: boolean;
+  project_linkable?: boolean;
   /** False only in the admin's full view for apps the catalog leaves out. */
   allowed?: boolean;
   /** "key" when connecting asks the member for an API key or token. */

@@ -106,6 +106,7 @@ export interface RuntimeDevice {
    * The daemon's machine-wide task limit and current use, shared by every
    * runtime on the machine. Absent when offline or the daemon cannot report it.
    */
+  machine_queue_wait?: import("../runtimes/schema").RuntimeQueueWait;
   daemon_slots?: {
     max: number;
     active: number;
@@ -342,9 +343,13 @@ export interface TaskCancellationActor {
   type: string;
   id?: string;
   name?: string;
+  credential_type?: string;
+  client_platform?: string;
+  reason?: string;
 }
 
 export interface AgentTask {
+  queue_wait?: { reason: string; attempts?: number; next_try_at?: string };
   provider_wait_reason?: string;
   capacity_spill_from_runtime_id?: string;
   capacity_spill_reason?: string;
@@ -651,6 +656,7 @@ export interface Agent {
   runtime_id: string;
   /** False exactly when the agent has no runtime. Older backends omit it. */
   runtime_bound?: boolean;
+  queue_stalled?: boolean;
   /** Privacy-safe coarse liveness for a runtime hidden from the runtime list. */
   runtime_availability?: "online" | "unstable" | "offline";
   /** On list reads, for people who may manage the agent. Read it through
@@ -668,6 +674,8 @@ export interface Agent {
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
   custom_args: string[];
+  compaction_limit?: number;
+  compaction_limit_unsupported?: boolean;
   /**
    * True when the server replaced credential values in `custom_args` with
    * "****" because the caller lacks permission to see secrets. Sending the
@@ -791,6 +799,11 @@ export interface Agent {
  * gap as an empty prompt lets a save replace the real one.
  */
 export interface AgentDetail extends Agent {
+  env_access?: {
+    workspace_roles: string[];
+    can_reveal: boolean;
+    last_reveal: { actor_name: string; created_at: string; keys: string[] } | null;
+  };
   /** What this agent's owner wrote. For a system agent this holds only the
    *  workspace's own notes — the product half is `system_instructions`. */
   setup_redacted?: boolean;
