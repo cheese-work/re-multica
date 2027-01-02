@@ -116,6 +116,7 @@ const (
 
 	// Project events
 	EventProjectCreated         = "project:created"
+	EventProjectFolderFiled     = "project_folder:filed"
 	EventProjectUpdated         = "project:updated"
 	EventProjectDeleted         = "project:deleted"
 	EventProjectResourceCreated = "project_resource:created"

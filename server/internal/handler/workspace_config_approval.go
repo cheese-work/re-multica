@@ -19,6 +19,7 @@ import (
 )
 
 const workspaceSettingsOperation = "workspace.settings.patch.v1"
+const workspaceSettingsWaiting = "Waiting for independent review"
 
 type workspaceConfigPatch struct {
 	Limits  json.RawMessage            `json:"provider_limits,omitempty"`
@@ -36,7 +37,7 @@ func (h *Handler) CreateWorkspaceConfigProposal(w http.ResponseWriter, r *http.R
 	h.createWorkspaceConfigProposal(w, r, workspaceSettingsOperation)
 }
 
-func decodeWorkspaceConfigProposal(r *http.Request) (workspaceConfigPatch, string, string, error) {
+func decodeWorkspaceConfigProposal(r *http.Request, allowedFields ...string) (workspaceConfigPatch, string, string, error) {
 	var input struct {
 		Context    json.RawMessage `json:"context"`
 		Settings   json.RawMessage `json:"settings"`
@@ -44,7 +45,7 @@ func decodeWorkspaceConfigProposal(r *http.Request) (workspaceConfigPatch, strin
 		RequestKey string          `json:"request_key"`
 	}
 	var patch workspaceConfigPatch
-	raw, err := decodeConfigProposalObject(r.Body, "context", "settings", "reason", "request_key")
+	raw, err := decodeConfigProposalObject(r.Body, allowedFields...)
 	if err != nil || json.Unmarshal(raw, &input) != nil {
 		return patch, "", "", errors.New("invalid workspace proposal fields")
 	}

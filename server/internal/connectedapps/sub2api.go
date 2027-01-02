@@ -87,6 +87,7 @@ func sub2apiQuotaRows(ctx context.Context, get Get, now time.Time, forBurn bool)
 	add := func(a sub2apiAccount, window string, w *sub2apiWindow, observed *time.Time, failed, passive bool) {
 		row := quotaRow(a, window, w, observed, now)
 		if forBurn {
+			row["saver_only"] = a.Platform == "openai" && window == "5h"
 			describeBurnWindow(row, a, w, observed, now, failed, passive)
 		}
 		rows = append(rows, row)
@@ -104,12 +105,19 @@ func sub2apiQuotaRows(ctx context.Context, get Get, now time.Time, forBurn bool)
 		for _, a := range list.Data.Items {
 			switch {
 			case a.Platform == "openai":
-				used, known := a.Extra["codex_7d_used_percent"].(float64)
-				w := sub2apiWindow{ResetsAt: sub2apiTime(a.Extra["codex_7d_reset_at"])}
-				if known {
-					w.Utilization = &used
+				observed := sub2apiTime(a.Extra["codex_usage_updated_at"])
+				for _, window := range []string{"7d", "5h"} {
+					used, known := a.Extra["codex_"+window+"_used_percent"].(float64)
+					reset := sub2apiTime(a.Extra["codex_"+window+"_reset_at"])
+					if window == "5h" && !known && reset == nil {
+						continue
+					}
+					w := sub2apiWindow{ResetsAt: reset}
+					if known {
+						w.Utilization = &used
+					}
+					add(a, window, &w, observed, false, false)
 				}
-				add(a, "7d", &w, sub2apiTime(a.Extra["codex_usage_updated_at"]), false, false)
 			case a.Platform == "anthropic" && (a.Type == "oauth" || a.Type == "setup-token"):
 				var usage struct {
 					Data struct {
@@ -182,7 +190,7 @@ func describeBurnWindow(row Row, a sub2apiAccount, w *sub2apiWindow, observed *t
 	switch {
 	case failed:
 		reason = "read_failed"
-	case fresh && reset != nil && reset.After(now) && hasReading && (window != "5h" || used != 0):
+	case fresh && reset != nil && reset.After(now) && hasReading && (window != "5h" || used != 0 || a.Platform == "openai"):
 	// Sub2API's passive handler computes a known closed 5h window at
 	// response time. updated_at dates the last upstream quota sample.
 	case window == "5h" && (fresh || passive) && reset == nil && w != nil && w.Utilization != nil &&

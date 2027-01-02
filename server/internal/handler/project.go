@@ -296,6 +296,7 @@ type CreateProjectRequest struct {
 	StartDate   *string                               `json:"start_date"`
 	DueDate     *string                               `json:"due_date"`
 	Resources   []CreateProjectResourceRequestPayload `json:"resources,omitempty"`
+	FolderID    *string                               `json:"folder_id,omitempty"`
 	// Visibility "private" creates a private project (MUL-8472). MemberIDs seeds its member list; the creator is
 	// always added.
 	Visibility *string  `json:"visibility,omitempty"`
@@ -604,6 +605,17 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request, fromRepo
 	// The standalone POST/PUT paths run the same check via
 	// findLocalDirectoryConflict; this loop just covers the bundled-create
 	// surface, where there is no existing row to compare against yet.
+	var explicitFolder pgtype.UUID
+	if req.FolderID != nil {
+		if h.FileProjectOnCreate == nil {
+			writeError(w, http.StatusBadRequest, "project folders are unavailable")
+			return
+		}
+		explicitFolder, ok = parseUUIDOrBadRequest(w, *req.FolderID, "folder_id")
+		if !ok {
+			return
+		}
+	}
 	normalizedRefs := make([]json.RawMessage, len(req.Resources))
 	localDirSeen := map[string]int{}
 	for i, res := range req.Resources {
@@ -825,6 +837,23 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request, fromRepo
 		writeError(w, http.StatusInternalServerError, "failed to settle project chat autopilot runs")
 		return
 	}
+	var folderNotice string
+	if h.FileProjectOnCreate != nil {
+		owner := projectResourceGitHubOwner(resourceRows)
+		if explicitFolder.Valid || owner != "" {
+			project.FolderID, err = h.FileProjectOnCreate(r.Context(), tx, project, explicitFolder, owner)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				writeError(w, http.StatusBadRequest, "folder not found in this workspace")
+				return
+			case err != nil:
+				h.writeProjectWriteError(w, r, err, "file new")
+				return
+			case !project.FolderID.Valid:
+				folderNotice = "No folder matches GitHub owner " + owner + "; project left unfiled."
+			}
+		}
+	}
 	appended, err := appendSidebarProject(r.Context(), tx, project)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to append sidebar project")
@@ -853,6 +882,12 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request, fromRepo
 		}
 	}
 	h.publish(protocol.EventProjectCreated, workspaceID, "member", userID, map[string]any{"project": h.broadcastProject(r.Context(), resp, project)})
+	if project.FolderID.Valid {
+		h.publish(protocol.EventProjectFolderFiled, workspaceID, actorType, actorID, map[string]any{
+			"project_id": resp.ID,
+			"folder_id":  uuidToString(project.FolderID),
+		})
+	}
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	if req.TriggerLeadKickoff && leadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
 		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *leadAgent, *bindingRes.Session, resourceRows, false, requestPreferredLocales(r)...)
@@ -868,11 +903,35 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request, fromRepo
 	// reads — GET /projects/{id} stays metadata-only with resource_count.
 	writeJSON(w, http.StatusCreated, struct {
 		ProjectResponse
-		Resources []ProjectResourceResponse `json:"resources"`
+		Resources    []ProjectResourceResponse `json:"resources"`
+		FolderID     *string                   `json:"folder_id"`
+		FolderNotice string                    `json:"folder_notice,omitempty"`
 	}{
 		ProjectResponse: resp,
 		Resources:       resourceResp,
+		FolderID:        uuidToPtr(project.FolderID),
+		FolderNotice:    folderNotice,
 	})
+}
+
+// A project with repositories from different GitHub owners has no default folder.
+func projectResourceGitHubOwner(resources []db.ProjectResource) string {
+	var owner string
+	for _, resource := range resources {
+		if resource.ResourceType != "github_repo" {
+			continue
+		}
+		var ref githubRepoRef
+		if json.Unmarshal(resource.ResourceRef, &ref) != nil {
+			return ""
+		}
+		next, _, ok := parseGitHubOwnerRepo(ref.URL)
+		if !ok || (owner != "" && next != owner) {
+			return ""
+		}
+		owner = next
+	}
+	return owner
 }
 
 func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {

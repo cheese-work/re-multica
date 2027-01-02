@@ -39,8 +39,9 @@ type BurnState struct {
 	Accounts map[string]float64 `json:"accounts,omitempty"`
 	// Seen holds the reset time of every account window that was read. Until
 	// then, a tick that cannot read it does not raise the level.
-	Seen       map[string]time.Time `json:"seen,omitempty"`
-	Evaluation *BurnEvaluation      `json:"evaluation,omitempty"`
+	Seen       map[string]time.Time             `json:"seen,omitempty"`
+	Evaluation *BurnEvaluation                  `json:"evaluation,omitempty"`
+	Providers  map[string]providerSaverDecision `json:"providers,omitempty"`
 }
 
 type BurnEvaluation struct {
@@ -71,6 +72,10 @@ func (next *BurnState) readQuota(rows []map[string]any) {
 	next.Accounts = make(map[string]float64)
 	for _, row := range rows {
 		window, _ := row["window"].(string)
+		// Codex's short window is a new input to the saver meter only.
+		if row["saver_only"] == true {
+			continue
+		}
 		percent, usable := row["used_percent"].(float64)
 		resets := burnTime(row, "resets_at")
 		length := burnWindows[window]
@@ -147,6 +152,7 @@ func nextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time
 		rows = nil
 	}
 	next.readQuota(rows)
+	next.Providers = providerSaverDecisions(prev.Providers, rows, now, readFailed)
 	for _, pace := range next.Accounts {
 		if next.Pace == nil || pace > *next.Pace {
 			next.Pace = &pace

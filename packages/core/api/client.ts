@@ -1180,6 +1180,7 @@ function secondFactorHeader(proof: TwoFactorVerification): Record<string, string
  */
 export type SecondFactorPrompt = <T>(
   attempt: (proof: TwoFactorVerification) => Promise<T>,
+  beginPasskey?: () => Promise<PasskeyCeremony>,
 ) => Promise<T>;
 
 // The body that authorizes adding a two-step verification method: the
@@ -1269,7 +1270,30 @@ const configApprovalOwnerFields = configApprovalStatus.extend({
   applied_at: z.string().optional(),
 });
 const providerBrakePolicy = z.object({ mode: z.enum(["normal", "saver", "stop"]), until: z.string(), reason: z.string() });
+const workspaceSettingsPreview = z.object({
+  context: z.string().optional(),
+  provider_limits: z.object({
+    enabled: z.boolean(), claude: providerBrakePolicy.optional(), codex: providerBrakePolicy.optional(),
+  }).optional(),
+  run_preset_steps: z.boolean().optional(),
+  run_presets: z.record(z.string(), z.unknown()).optional(),
+});
 const configApprovalOwner = z.discriminatedUnion("operation", [
+  configApprovalOwnerFields.extend({
+    operation: z.literal("workspace.settings.patch.v1"),
+    can_decline: z.boolean().optional(),
+    waiting_for_review: z.boolean().optional(),
+    another_pending: z.boolean().optional().catch(undefined),
+    reason: z.string().optional().catch(undefined),
+    provider_brake_impacts: z.array(z.object({
+      agent_id: z.uuid(), name: z.string(), provider: z.enum(["claude", "codex"]), autopilots: z.array(z.string()), private_autopilots: z.number().int().nonnegative(),
+    })).optional(),
+    changes: z.object({
+      before: workspaceSettingsPreview.default({}),
+      after: workspaceSettingsPreview,
+      filing: z.object({ channel: z.string(), name: z.string() }).optional(),
+    }),
+  }),
   configApprovalOwnerFields.extend({
     operation: z.literal("agent.profile.update.v1"),
     changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
@@ -1281,15 +1305,15 @@ const configApprovalOwner = z.discriminatedUnion("operation", [
     })]),
   }),
   configApprovalOwnerFields.extend({
-    operation: z.literal("workspace.settings.patch.v1"),
+    operation: z.literal("machine.pause.update.v1"),
+    reason: z.string(),
     changes: z.object({
-      after: z.object({ provider_limits: z.object({
-        enabled: z.boolean(), claude: providerBrakePolicy.optional(), codex: providerBrakePolicy.optional(),
-      }) }),
-    }),
-    provider_brake_impacts: z.array(z.object({
-      agent_id: z.uuid(), name: z.string(), provider: z.enum(["claude", "codex"]), autopilots: z.array(z.string()), private_autopilots: z.number().int().nonnegative(),
-    })).optional(),
+      machine_name: z.string(),
+      active_runs: z.number().int().nonnegative(),
+    }).and(z.discriminatedUnion("paused", [
+      z.object({ paused: z.literal(true), pause_reason: z.string().min(1) }),
+      z.object({ paused: z.literal(false) }),
+    ])),
   }),
 ]);
 const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
@@ -7898,6 +7922,31 @@ export class ApiClient {
 
   // Connected Apps (MUL-8516). Workspace-scoped: team accounts belong to the
   // workspace, personal accounts to the caller.
+
+  async getTeamAppAccess(workspaceId: string, memberId: string) {
+    return z.object({ enabled: z.boolean() }).parse(await this.fetch(
+      `/api/apps/team/access/${encodeURIComponent(memberId)}`,
+      { headers: { "X-Workspace-ID": workspaceId } },
+    )).enabled;
+  }
+
+  async setTeamAppAccess(workspaceId: string, memberId: string, enabled: boolean) {
+    const prompt = this.secondFactorPrompt;
+    if (!prompt) throw new Error("Passkey prompt unavailable");
+    const put = (proof?: TwoFactorVerification) => this.fetch(
+      `/api/apps/team/access/${encodeURIComponent(memberId)}`,
+      { method: "PUT", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify({ enabled, proof }) },
+    );
+    return prompt(async (proof) => z.object({ enabled: z.boolean() }).parse(await put(proof)).enabled,
+      async () => this.parsePasskeyCeremony(await put()));
+  }
+
+  async checkGA4Access(workspaceId: string, signal?: AbortSignal) {
+    return z.object({
+      partial: z.boolean().default(false),
+      properties: z.array(z.object({ property: z.string(), display_name: z.string() })),
+    }).parse(await this.fetch("/api/apps/team/ga4/access", { headers: { "X-Workspace-ID": workspaceId }, signal }));
+  }
 
   async getAppsOverview(): Promise<AppsOverview> {
     const raw = await this.fetch<unknown>(`/api/apps`);

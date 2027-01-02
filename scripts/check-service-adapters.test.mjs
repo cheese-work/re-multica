@@ -63,7 +63,8 @@ for (const [name, path, code] of [
   ["backend dispatch in agent.New", "server/pkg/agent/agent.go", 'func New(agentType string, cfg Config) (Backend, error) { switch agentType { case "sample": return newSample(cfg) }; return nil, nil }'],
   ["renamed channel router", router, 'import channels "github.com/multica-ai/multica/server/internal/integrations/channel/engine"\nfunc install() { cr := channels.NewRouter(issues, tasks, reader, cfg); cr.Register(kind, resolver) }'],
   ["typed channel registry parameter", "server/internal/handler/setup.go", 'import "github.com/multica-ai/multica/server/internal/integrations/channel"\nfunc install(cr *channel.Registry) { cr.Register(kind, factory) }'],
-  ["manifest", "examples/plugins/sample/multica.plugin.json", '{"id":"sample"}'],
+  ["invalid JSON manifest", "examples/plugins/sample/multica.plugin.json", '{"scopes": ['],
+  ["non-object manifest", "examples/plugins/sample/multica.plugin.json", "[]"],
   ["route", router, 'func sample() { r.With(auth).\nPost("/apps/sample/sync", h.SampleSync) }'],
   ["credential", "server/internal/connectedapps/sample.go", 'var secret = os.Getenv("SAMPLE_TOKEN")'],
   ["network", "server/internal/connectedapps/sample.go", "func sync() { client.Do(req) }"],
@@ -136,4 +137,72 @@ test("existing connector can gain generic run visibility", (t) => {
     cwd: git("rev-parse", "--show-toplevel"), encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stderr);
+});
+
+const manifest = "packages/dashboard-plugin/multica.plugin.json";
+const dashboard = {
+  manifest_version: 1,
+  key: "example.dashboard",
+  name: "Dashboard cards",
+  version: "1.0.0",
+  author: { name: "Example", url: "https://example.invalid" },
+  scopes: ["metrics:read"],
+  contributes: {
+    surfaces: [{ key: "dashboard", type: "workspace_page", platforms: ["web"], name: "Dashboard cards", entry: "dashboard.js" }],
+  },
+};
+
+const httpHook = { key: "sync", transport: { type: "http", url: "https://sample.invalid/sync" } };
+const mcpHook = { key: "sync", transport: { type: "mcp", url: "https://sample.invalid/mcp" } };
+const withHook = (hook) => ({ contributes: { ...dashboard.contributes, hooks: [hook] } });
+for (const [name, addition] of [
+  ["network scope", { scopes: [...dashboard.scopes, "net:sample.invalid"] }],
+  ["secret config field", { config: { token: { type: "secret" } } }],
+  ["HTTP hook URL", withHook(httpHook)],
+  ["MCP hook URL", withHook(mcpHook)],
+]) {
+  for (const existing of [false, true]) {
+    test(`rejects a new ${name} in a ${existing ? "tracked" : "new"} manifest`, (t) => {
+      const { put, git, commit, base: initial } = fixture(t);
+      if (existing) put(manifest, JSON.stringify(dashboard));
+      const base = existing ? commit() : initial;
+      put(manifest, JSON.stringify({ ...dashboard, ...addition }));
+      assertManifestCheck(git, base, commit, 1);
+    });
+  }
+}
+
+function assertManifestCheck(git, base, commit, expected) {
+  const cwd = git("rev-parse", "--show-toplevel");
+  for (const args of [[], [commit()]]) {
+    const result = spawnSync(process.execPath, [script, base, ...args], { cwd, encoding: "utf8" });
+    assert.equal(result.status, expected, result.stderr);
+    if (expected === 1) assert.ok(result.stderr.includes(manifest), result.stderr);
+  }
+}
+
+test("allows a new metrics-only dashboard manifest", (t) => {
+  const { put, git, commit, base } = fixture(t);
+  put(manifest, JSON.stringify(dashboard));
+  assertManifestCheck(git, base, commit, 0);
+});
+
+test("allows a version bump with existing service links", (t) => {
+  const { put, git, commit } = fixture(t);
+  const previous = { ...dashboard, ...withHook(httpHook), scopes: ["net:sample.invalid"], config: { token: { type: "secret" } } };
+  put(manifest, JSON.stringify(previous));
+  const base = commit();
+  put(manifest, JSON.stringify({ ...previous, version: "1.0.1" }));
+  assertManifestCheck(git, base, commit, 0);
+});
+
+test("compares curated catalog entries by slug", (t) => {
+  const { put, check, commit } = fixture(t);
+  const renamed = 'package connectedapps\nvar curatedApps = []CuratedApp{{Name: "Renamed", Slug: "legacy"}}\n';
+  put(catalog, renamed);
+  assert.equal(check(commit()).status, 0);
+  put(catalog, renamed.replace('"legacy"', '"sample"'));
+  const result = check(commit());
+  assert.equal(result.status, 1, result.stderr);
+  assert.ok(result.stderr.includes(catalog), result.stderr);
 });

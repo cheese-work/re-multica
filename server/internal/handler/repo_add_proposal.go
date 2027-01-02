@@ -68,11 +68,15 @@ func (h *Handler) createWorkspaceConfigProposal(w http.ResponseWriter, r *http.R
 	}
 	var input repoAddProposalInput
 	var patch workspaceConfigPatch
+	var pause machinePauseInput
 	var change []byte
 	var reason, requestKey string
 	var err error
-	if operation == workspaceSettingsOperation {
-		patch, reason, requestKey, err = decodeWorkspaceConfigProposal(r)
+	if operation == machinePauseOperation {
+		pause, reason, requestKey, err = decodeMachinePauseProposal(r)
+		change, _ = json.Marshal(pause)
+	} else if operation == workspaceSettingsOperation {
+		patch, reason, requestKey, err = decodeWorkspaceConfigProposal(r, "context", "settings", "reason", "request_key")
 		change, _ = json.Marshal(patch)
 	} else {
 		input, change, err = decodeRepoAddProposal(r)
@@ -95,7 +99,15 @@ func (h *Handler) createWorkspaceConfigProposal(w http.ResponseWriter, r *http.R
 			return
 		}
 		beforeHash := sha256Hex(string(ws.Repos))
-		if operation == workspaceSettingsOperation {
+		if operation == machinePauseOperation {
+			preview, revision, err := h.prepareMachinePause(ctx, workspaceID, task, pause)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "could not prepare the machine pause request")
+				return
+			}
+			change, _ = json.Marshal(preview)
+			beforeHash = revision
+		} else if operation == workspaceSettingsOperation {
 			preview, _, err := h.prepareWorkspaceConfigPatch(ctx, h.Queries, nil, ws, patch)
 			if err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
