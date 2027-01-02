@@ -51,9 +51,19 @@ func TestGHBoardReviewReadyAndMerge(t *testing.T) {
 	setCLITestServerEnv(t, server.URL)
 	t.Setenv("MULTICA_TOKEN", "mat_board-fixture")
 	env := mapEnv(map[string]string{"GH_HOST": "github.com", "MULTICA_ISSUE_IDENTIFIER": "MUL-1", "MULTICA_BOARD_REVIEW_REPO": repo})
-	for _, action := range []string{"ready", "merge"} {
-		t.Run(action, func(t *testing.T) {
-			args := []string{"pr", action, "7", "-R", repo}
+	for _, tc := range []struct {
+		name, action string
+		args         []string
+	}{
+		{"ready", "ready", []string{"7", "-R", repo}},
+		{"merge", "merge", []string{"7", "-R", repo}},
+		{"host-qualified", "merge", []string{"7", "-R", "github.com/" + repo}},
+		{"repo URL", "merge", []string{"7", "-R", "https://github.com/" + repo}},
+		{"PR URL", "merge", []string{"https://github.com/" + repo + "/pull/7"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action := tc.action
+			args := append([]string{"pr", action}, tc.args...)
 			if action == "merge" {
 				args = append(args, "--match-head-commit", head)
 			}
@@ -79,7 +89,14 @@ func TestGHBoardReviewReadyAndMerge(t *testing.T) {
 			}
 		})
 	}
-	if boardCalls != 4 {
-		t.Fatalf("board reads = %d, want 4", boardCalls)
+	ambiguous := []string{"pr", "merge", "https://github.com/" + repo + "/pull/7", "-R", "acme/other", "--match-head-commit", head}
+	if err := checkGHReady(ambiguous, env, func([]string) ([]byte, error) {
+		t.Fatal("ambiguous merge must be refused before looking up the pull request")
+		return nil, nil
+	}); err == nil {
+		t.Fatal("conflicting PR URL and repo flag permitted merge")
+	}
+	if boardCalls != 10 {
+		t.Fatalf("board reads = %d, want 10", boardCalls)
 	}
 }

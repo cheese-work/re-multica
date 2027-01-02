@@ -114,15 +114,15 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusConflict, "review must cover the current head, base and labels")
 		return
 	}
-	pass, err := h.Queries.UpsertAgentReviewPass(ctx, db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID,
-		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA, BaseSha: req.BaseSHA, BaseRef: baseRef, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason,
-		Verdict: req.Verdict, ReviewerProvider: runtime.Provider, ReviewerModel: recordedReviewModel(ctx, h.Queries, task, pr.WorkspaceID)})
-	if err != nil {
+	record := db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID,
+		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA,
+		BaseSha: req.BaseSHA, BaseRef: baseRef, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason}
+	if err := h.storeReviewVerdict(ctx, record, req.Verdict, runtime.Provider, recordedReviewModel(ctx, h.Queries, task, pr.WorkspaceID), board); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to record review verdict")
 		return
 	}
 	d, posted := h.evaluateAgentReview(ctx, pr, pr.HeadSha)
-	writeJSON(w, http.StatusOK, map[string]any{"reviewer_lab": pass.ReviewerLab, "state": d.State, "description": d.Description, "posted": posted})
+	writeJSON(w, http.StatusOK, map[string]any{"reviewer_lab": lab, "state": d.State, "description": d.Description, "posted": posted})
 }
 
 // The daemon receipt describes the actual provider launch, including a cold retry
@@ -181,7 +181,8 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 	defer tx.Rollback(ctx)
 	_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('agent-review:' || $1::text, 0))", pr.ID)
 	q := h.Queries.WithTx(tx)
-	pass, perr := q.GetAgentReviewPass(ctx, db.GetAgentReviewPassParams{WorkspaceID: pr.WorkspaceID, PullRequestID: pr.ID})
+	record, perr := q.GetRecordedAgentReview(ctx, db.GetRecordedAgentReviewParams{WorkspaceID: pr.WorkspaceID, PullRequestID: pr.ID})
+	pass := record.AgentReviewPass
 	linked, lerr := q.ListIssueIDsForPullRequest(ctx, pr.ID)
 	bound, berr := q.ListGitHubInstallationsByInstallationID(ctx, pr.InstallationID)
 	if errors.Join(err, perr, lerr, berr) != nil || !client.Enabled() {
@@ -200,7 +201,7 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 	case len(bound) != 1 || bound[0].WorkspaceID != pr.WorkspaceID:
 		d.Description = "GitHub App bound to several workspaces or another workspace; no decision"
 	default:
-		d, head, readFailed = h.decideRecordedReview(ctx, q, pr, pass, head)
+		d, head, readFailed = h.decideRecordedReview(ctx, q, pr, record, head)
 	}
 
 	if boardReviewRepo(pr.RepoOwner) && d.State != agentreview.StateSuccess {

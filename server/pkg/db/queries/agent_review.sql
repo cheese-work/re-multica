@@ -1,12 +1,11 @@
 -- name: UpsertAgentReviewPass :one
 INSERT INTO agent_review_pass (
-    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason, base_ref, verdict, reviewer_provider, reviewer_model
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('labels')::text[], sqlc.arg('clean_session_reason'), sqlc.arg('base_ref'), COALESCE(NULLIF(sqlc.arg('verdict')::text, ''), 'PASS'), sqlc.arg('reviewer_provider'), sqlc.arg('reviewer_model'))
+    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason, base_ref
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('labels')::text[], sqlc.arg('clean_session_reason'), sqlc.arg('base_ref'))
 ON CONFLICT (workspace_id, pull_request_id) DO UPDATE SET (issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels,
     created_at, retry_at, clean_session_reason, base_ref) = (EXCLUDED.issue_id, EXCLUDED.task_id, EXCLUDED.reviewer_agent_id, EXCLUDED.reviewer_lab,
     EXCLUDED.head_sha, EXCLUDED.base_sha, EXCLUDED.labels, now(), now(), EXCLUDED.clean_session_reason, EXCLUDED.base_ref),
     -- A new PASS is posted afresh, even if the last status looked the same.
-    verdict = EXCLUDED.verdict, reviewer_provider = EXCLUDED.reviewer_provider, reviewer_model = EXCLUDED.reviewer_model,
     last_status_key = '', retry_attempts = 0, generation = agent_review_pass.generation + 1
 RETURNING *;
 
@@ -72,3 +71,21 @@ SELECT p.* FROM github_pull_request p
 JOIN agent_review_pass r ON r.pull_request_id = p.id AND r.workspace_id = p.workspace_id
 WHERE p.state = 'open' AND r.retry_at <= now()
 ORDER BY r.retry_at, p.id LIMIT 50;
+
+-- name: UpsertAgentReviewVerdict :exec
+INSERT INTO agent_review_verdict (
+    workspace_id, pull_request_id, reviewed_at, changes_head_sha, reviewer_provider, reviewer_model
+) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (workspace_id, pull_request_id) DO UPDATE
+SET (reviewed_at, changes_head_sha, reviewer_provider, reviewer_model) =
+    (EXCLUDED.reviewed_at, EXCLUDED.changes_head_sha, EXCLUDED.reviewer_provider, EXCLUDED.reviewer_model);
+
+-- name: GetRecordedAgentReview :one
+SELECT sqlc.embed(p),
+    COALESCE(NULLIF(v.changes_head_sha, ''), p.head_sha)::text AS verdict_head_sha,
+    CASE WHEN v.changes_head_sha <> '' THEN 'CHANGES' ELSE 'PASS' END::text AS verdict,
+    COALESCE(v.reviewer_provider, '')::text AS reviewer_provider,
+    COALESCE(v.reviewer_model, '')::text AS reviewer_model
+FROM agent_review_pass p
+LEFT JOIN agent_review_verdict v ON v.workspace_id = p.workspace_id AND v.pull_request_id = p.pull_request_id AND v.reviewed_at = p.created_at
+WHERE p.workspace_id = $1 AND p.pull_request_id = $2;

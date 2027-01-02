@@ -303,6 +303,7 @@ func newAgentReviewFixtureForOwner(t *testing.T, reviewerProvider, owner string)
 	dbfx.Cleanup(t, `DELETE FROM github_pull_request WHERE id = $1`, f.prID)
 	dbfx.Cleanup(t, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, f.prID)
 	dbfx.Cleanup(t, `DELETE FROM agent_review_pass WHERE pull_request_id = $1`, f.prID)
+	dbfx.Cleanup(t, `DELETE FROM agent_review_verdict WHERE pull_request_id = $1`, f.prID)
 	if _, err := testHandler.Queries.LinkIssueToPullRequestManually(ctx, db.LinkIssueToPullRequestManuallyParams{IssueID: parseUUID(f.issueID), PullRequestID: pr.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -432,6 +433,27 @@ func TestAgentReviewBoardEvidence(t *testing.T) {
 	body := fmt.Sprintf(`{"verdict":"CHANGES","head_sha":%q,"base_sha":%q,"labels":[]}`, reviewHeadH, reviewBaseB)
 	testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusOK)
 	read("failure")
+	legacy, err := testHandler.Queries.GetAgentReviewPass(t.Context(), db.GetAgentReviewPassParams{
+		WorkspaceID: parseUUID(testWorkspaceID), PullRequestID: parseUUID(f.prID),
+	})
+	if err != nil || legacy.HeadSha != "" {
+		t.Errorf("legacy PASS head after CHANGES = %q, err = %v", legacy.HeadSha, err)
+	}
+	issue, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err := testHandler.firstTurnPack(t.Context(), &task, issue, json.RawMessage(`{"id":"issue"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pack.PullRequests) != 1 || pack.PullRequests[0]["last_pass"] != "CHANGES" || pack.PullRequests[0]["verdict_sha"] != reviewHeadH {
+		t.Errorf("start pack after CHANGES = %+v", pack.PullRequests)
+	}
 	if got := f.gh.last(t); got.State != "failure" || got.Description != "Review blocked" {
 		t.Fatalf("CHANGES did not replace the neutral status: %+v", got)
 	}

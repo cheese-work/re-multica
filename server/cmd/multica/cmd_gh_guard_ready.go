@@ -84,6 +84,7 @@ func checkManagedGHReady(args []string, prefix ...string) error {
 }
 
 var readyRepo = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
+var githubMergePRURL = regexp.MustCompile(`(?i)^https://github\.com/([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)/?(?:[?#].*)?$`)
 var readySHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 // Recognize revocations by SHA prefix before requiring the full head for PASS.
@@ -161,26 +162,39 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 	}
 	repo, _ := call.Flag("repo")
 	boardRepo := getenv("MULTICA_BOARD_REVIEW_REPO")
-	board := strings.HasPrefix(strings.ToLower(repo), "tevo-studio/") &&
-		(strings.EqualFold(repo, boardRepo) || strings.EqualFold(boardRepo, "tevo-studio/*"))
 	merging := call.Command == "merge"
-	if merging {
+	host := ghDefaultHost(getenv)
+	var selector string
+	if len(call.Args) == 1 {
+		selector = call.Args[0]
+	}
+	if merging && boardRepo != "" {
 		if disable, _ := call.Flag("disable-auto"); disable == "true" {
 			return nil
 		}
-		if !board && repo == "" && boardRepo != "" {
+		repoHost, name := upstreampr.Split(repo)
+		if match := githubMergePRURL.FindStringSubmatch(selector); match != nil {
+			if repo != "" && (!strings.EqualFold(name, match[1]) || (repoHost != "" && repoHost != "github.com")) {
+				return errors.New("the pull request URL and --repo identify different repositories")
+			}
+			repoHost, name, selector = "github.com", strings.ToLower(match[1]), match[2]
+		}
+		if repoHost != "" {
+			host = repoHost
+		}
+		repo = name
+		if repo == "" {
 			return errors.New("use gh pr merge <number> -R <owner>/<repo> to identify the board review target")
 		}
-		if !board {
-			return nil
-		}
 	}
-	number := 0
-	if len(call.Args) == 1 {
-		number, _ = strconv.Atoi(call.Args[0])
+	board := (host == "" || strings.EqualFold(host, "github.com")) &&
+		strings.HasPrefix(strings.ToLower(repo), "tevo-studio/") &&
+		(strings.EqualFold(repo, boardRepo) || strings.EqualFold(boardRepo, "tevo-studio/*"))
+	if merging && !board {
+		return nil
 	}
-	host := ghDefaultHost(getenv)
-	if err != nil || number <= 0 || call.Args[0] != strconv.Itoa(number) || !readyRepo.MatchString(repo) ||
+	number, _ := strconv.Atoi(selector)
+	if err != nil || number <= 0 || selector != strconv.Itoa(number) || !readyRepo.MatchString(repo) ||
 		(host != "" && !strings.EqualFold(host, "github.com")) {
 		return fmt.Errorf("Multica could not identify the pull request to check. Use %s", readyCommand)
 	}
@@ -221,7 +235,7 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		if err := pr.readinessChecks(!merging); err != nil {
 			return err
 		}
-		return checkBoardReview(getenv, repo, pr)
+		return checkBoardReview(getenv, result.NameWithOwner, pr)
 	}
 	err = pr.readiness()
 	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&

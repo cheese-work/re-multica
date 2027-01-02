@@ -30,7 +30,37 @@ func sortedReviewLabels(meta agentReviewPRMeta) []string {
 	return out
 }
 
-func (h *Handler) decideRecordedReview(ctx context.Context, q *db.Queries, pr db.GithubPullRequest, pass db.AgentReviewPass, fallbackHead string) (agentreview.Decision, string, bool) {
+func (h *Handler) storeReviewVerdict(ctx context.Context, params db.UpsertAgentReviewPassParams, verdict, provider, model string, board bool) error {
+	if !board {
+		_, err := h.Queries.UpsertAgentReviewPass(ctx, params)
+		return err
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	var changesHead string
+	if verdict == "CHANGES" {
+		// Older servers must see a revoked PASS even if the database stays upgraded.
+		changesHead, params.HeadSha = params.HeadSha, ""
+	}
+	pass, err := q.UpsertAgentReviewPass(ctx, params)
+	if err != nil {
+		return err
+	}
+	if err := q.UpsertAgentReviewVerdict(ctx, db.UpsertAgentReviewVerdictParams{
+		WorkspaceID: pass.WorkspaceID, PullRequestID: pass.PullRequestID, ReviewedAt: pass.CreatedAt,
+		ChangesHeadSha: changesHead, ReviewerProvider: provider, ReviewerModel: model,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (h *Handler) decideRecordedReview(ctx context.Context, q *db.Queries, pr db.GithubPullRequest, record db.GetRecordedAgentReviewRow, fallbackHead string) (agentreview.Decision, string, bool) {
+	pass := record.AgentReviewPass
 	pending := func(reason, head string, retry bool) (agentreview.Decision, string, bool) {
 		return agentreview.Decision{State: agentreview.StatePending, Description: reason}, head, retry
 	}
@@ -40,12 +70,12 @@ func (h *Handler) decideRecordedReview(ctx context.Context, q *db.Queries, pr db
 	}
 	head := state.HeadSHA
 	if boardReviewRepo(pr.RepoOwner) {
-		if pass.HeadSha != head || pass.BaseSha != state.BaseSHA || state.Labels == nil ||
+		if record.VerdictHeadSha != head || pass.BaseSha != state.BaseSHA || state.Labels == nil ||
 			!slices.Equal(sortedLabels(pass.Labels), sortedLabels(state.Labels)) {
 			return pending("Review covers another head, base or label set; review again", head, false)
 		}
-		if pass.ReviewerModel == "" || agentreview.LabForModel(pass.ReviewerModel) != pass.ReviewerLab ||
-			agentreview.LabForProvider(pass.ReviewerProvider) != pass.ReviewerLab ||
+		if record.ReviewerModel == "" || agentreview.LabForModel(record.ReviewerModel) != pass.ReviewerLab ||
+			agentreview.LabForProvider(record.ReviewerProvider) != pass.ReviewerLab ||
 			len(state.AuthorModels) == 0 || slices.ContainsFunc(state.AuthorModels, func(model string) bool {
 			return agentreview.LabForModel(model) == ""
 		}) {
@@ -66,11 +96,11 @@ func (h *Handler) decideRecordedReview(ctx context.Context, q *db.Queries, pr db
 		routed, model = readReviewRuntimeState(task).Clean, cleanReviewModel(ctx, q, task, pr.WorkspaceID)
 	}
 	decision := agentreview.Decide(state, &agentreview.Pass{
-		HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, BaseRef: pass.BaseRef, Labels: append([]string{}, pass.Labels...),
+		HeadSHA: record.VerdictHeadSha, BaseSHA: pass.BaseSha, BaseRef: pass.BaseRef, Labels: append([]string{}, pass.Labels...),
 		ReviewerLab: pass.ReviewerLab, ReviewerName: reviewer.Name + " (Multica)",
 		SameLabCleanSession: pass.CleanSessionReason != "", ReviewerModel: model, RoutedCleanSession: routed,
 	})
-	if pass.Verdict == "CHANGES" && decision.State == agentreview.StateSuccess {
+	if record.Verdict == "CHANGES" && decision.State == agentreview.StateSuccess {
 		decision.State = agentreview.StateFailure
 		decision.Description = "Reviewer requested changes"
 	}
@@ -105,21 +135,22 @@ func (h *Handler) ReadBoardAgentReview(w http.ResponseWriter, r *http.Request) {
 		writeDecision()
 		return
 	}
-	key := db.GetAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID}
-	pass, err := h.Queries.GetAgentReviewPass(ctx, key)
+	key := db.GetRecordedAgentReviewParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID}
+	record, err := h.Queries.GetRecordedAgentReview(ctx, key)
+	pass := record.AgentReviewPass
 	linked, linkErr := h.Queries.ListIssueIDsForPullRequest(ctx, pr.ID)
 	bound, bindErr := h.Queries.ListGitHubInstallationsByInstallationID(ctx, pr.InstallationID)
 	if err != nil || linkErr != nil || bindErr != nil || !slices.Contains(linked, issue.ID) ||
 		pass.IssueID != issue.ID || len(bound) != 1 || bound[0].WorkspaceID != issue.WorkspaceID ||
-		pass.HeadSha != params.Get("head") || pass.BaseSha != params.Get("base") {
+		record.VerdictHeadSha != params.Get("head") || pass.BaseSha != params.Get("base") {
 		writeDecision()
 		return
 	}
-	d, _, _ = h.decideRecordedReview(ctx, h.Queries, pr, pass, pr.HeadSha)
+	d, _, _ = h.decideRecordedReview(ctx, h.Queries, pr, record, pr.HeadSha)
 	// Reject a concurrent verdict, revocation or unlink while reading GitHub.
-	latest, err := h.Queries.GetAgentReviewPass(ctx, key)
+	latest, err := h.Queries.GetRecordedAgentReview(ctx, key)
 	linked, linkErr = h.Queries.ListIssueIDsForPullRequest(ctx, pr.ID)
-	if err != nil || linkErr != nil || latest.Generation != pass.Generation || latest.HeadSha != pass.HeadSha || !slices.Contains(linked, issue.ID) {
+	if err != nil || linkErr != nil || latest.AgentReviewPass.Generation != pass.Generation || latest.VerdictHeadSha != record.VerdictHeadSha || !slices.Contains(linked, issue.ID) {
 		d = agentreview.Decision{State: agentreview.StatePending, Description: "Board review changed while reading"}
 	}
 	if d.State == agentreview.StatePending {
@@ -127,10 +158,10 @@ func (h *Handler) ReadBoardAgentReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"state": d.State, "description": d.Description, "verdict": pass.Verdict,
+		"state": d.State, "description": d.Description, "verdict": record.Verdict,
 		"repo": pr.RepoOwner + "/" + pr.RepoName, "number": pr.PrNumber,
-		"head": pass.HeadSha, "base": pass.BaseSha, "labels": pass.Labels, "reviewed_at": pass.CreatedAt.Time,
+		"head": record.VerdictHeadSha, "base": pass.BaseSha, "labels": pass.Labels, "reviewed_at": pass.CreatedAt.Time,
 		"reviewer_agent_id": uuidToString(pass.ReviewerAgentID), "reviewer_run_id": uuidToString(pass.TaskID),
-		"reviewer_lab": pass.ReviewerLab, "reviewer_provider": pass.ReviewerProvider, "reviewer_model": pass.ReviewerModel,
+		"reviewer_lab": pass.ReviewerLab, "reviewer_provider": record.ReviewerProvider, "reviewer_model": record.ReviewerModel,
 	})
 }

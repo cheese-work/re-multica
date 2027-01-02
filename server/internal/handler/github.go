@@ -1902,7 +1902,7 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 						continue
 					}
 					if _, err := h.DB.Exec(ctx, `UPDATE agent_review_pass SET head_sha = '', generation = generation + 1, retry_at = now()
-						WHERE workspace_id = $1 AND pull_request_id = $2 AND verdict = 'PASS' AND created_at < COALESCE(NULLIF($3, '')::timestamptz + interval '1 second', now())`,
+						WHERE workspace_id = $1 AND pull_request_id = $2 AND head_sha <> '' AND created_at < COALESCE(NULLIF($3, '')::timestamptz + interval '1 second', now())`,
 						pr.WorkspaceID, pr.ID, p.PullRequest.UpdatedAt); err != nil {
 						slog.Warn("agent-review: could not revoke verdict for draft conversion", "pr_number", pr.PrNumber, "err", err)
 					}
