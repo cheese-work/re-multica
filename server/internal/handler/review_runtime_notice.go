@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -65,4 +68,46 @@ func (h *Handler) noticeReviewWithoutRuntime(ctx context.Context, issue db.Issue
 		}
 	}
 	return errors.Join(noticeErr, authorErr)
+}
+
+// reviewClaimFailureLimit is how often one review may fail before the workspace
+// managers hear about it. The queue stall notice stays silent while the same
+// reviewer starts any other run.
+const reviewClaimFailureLimit = 3
+
+// recordReviewRuntimeFailure counts consecutive failures to read the evidence of
+// a queued review and keeps the reason on its run.
+func (h *Handler) recordReviewRuntimeFailure(ctx context.Context, issue db.Issue, task db.AgentTaskQueue, cause error) {
+	if errors.Is(cause, context.Canceled) {
+		return // the server is stopping
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var failures int
+	err := h.DB.QueryRow(ctx, `UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object(
+			'review_runtime_failures',COALESCE((context->>'review_runtime_failures')::int,0)+1,'review_runtime_error',$2::text)
+		WHERE id=$1 AND status='queued' AND started_at IS NULL
+		RETURNING (context->>'review_runtime_failures')::int`, task.ID, cause.Error()).Scan(&failures)
+	if err == nil && failures >= reviewClaimFailureLimit {
+		err = h.TaskService.NoticeReviewClaimFailing(ctx, issue, task.ID, cause.Error())
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("record review runtime failure", "task_id", uuidToString(task.ID), "err", err)
+	}
+}
+
+// noticeReviewClaimLoadFailures reports a queued review whose claims could not
+// load their inputs. The sweep sends it, so the claim spends no time on it.
+func (h *Handler) noticeReviewClaimLoadFailures(ctx context.Context, issue db.Issue, task db.AgentTaskQueue) {
+	var previous struct {
+		Failures int    `json:"claim_source_failures"`
+		Error    string `json:"claim_source_error"`
+	}
+	_ = json.Unmarshal(task.Context, &previous)
+	if previous.Failures < reviewClaimFailureLimit || previous.Error == "" {
+		return
+	}
+	if err := h.TaskService.NoticeReviewClaimFailing(ctx, issue, task.ID, previous.Error); err != nil {
+		slog.Warn("review claim failure notice failed", "task_id", uuidToString(task.ID), "err", err)
+	}
 }

@@ -1080,7 +1080,10 @@ SELECT
     p.channel_context_revision,
     -- Carried for a wakeup's prompt and a workflow handoff's brief (MUL-7420);
     -- rows from before workflow_step existed may hold a retired assignment note.
-    CASE WHEN p.context->>'wakeup_id' IS NOT NULL OR p.workflow_step IS NOT NULL THEN p.handoff_note END,
+    CASE WHEN p.failure_reason = 'resource_exhausted.memory' THEN
+        concat_ws(E'\n\n', CASE WHEN p.context->>'wakeup_id' IS NOT NULL OR p.workflow_step IS NOT NULL THEN p.handoff_note END,
+            'The previous run was killed by its memory limit. Check the issue for work already completed or handed off. Continue only what remains. Run memory-heavy steps one at a time with limited parallelism.')
+        WHEN p.context->>'wakeup_id' IS NOT NULL OR p.workflow_step IS NOT NULL THEN p.handoff_note END,
     -- A retry continues its parent's work, so it keeps the parent's step (MUL-7420).
     p.workflow_step,
     -- Named new_task_id, not id: $1 above is the PARENT task's id.
@@ -1088,6 +1091,9 @@ SELECT
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
+  AND (p.failure_reason IS DISTINCT FROM 'resource_exhausted.memory' OR NOT EXISTS (
+      SELECT 1 FROM agent_task_queue delegated WHERE delegated.delegated_from_task_id = p.id
+  ))
   AND CASE WHEN lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
       THEN workspace_accepts_new_runs(a.workspace_id)
        AND (p.trigger_comment_id IS NULL OR EXISTS (
@@ -2263,7 +2269,7 @@ SET status = 'cancelled',
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
     cancelled_by_name = sqlc.narg('cancelled_by_name'),
-    context = CASE
+    context = COALESCE(CASE
       WHEN task.trigger_comment_id IS NULL
        AND COALESCE(cardinality(task.coalesced_comment_ids), 0) = 0 THEN task.context
       ELSE COALESCE(task.context, '{}'::jsonb) || jsonb_build_object(
@@ -2274,7 +2280,7 @@ SET status = 'cancelled',
           WHERE i.id = task.issue_id
             AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
         ), '{}'::jsonb))
-    END,
+    END, '{}'::jsonb) || jsonb_build_object('cancellation_source', sqlc.narg('cancellation_source')::jsonb),
     delivered_comment_ids = CASE
       -- Chat and ordinary issue tasks almost never carry a delegated-failure
       -- recovery signal. Only validate recovery lineage after the cheap
@@ -2418,7 +2424,9 @@ UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
-    cancelled_by_name = sqlc.narg('cancelled_by_name')
+    cancelled_by_name = sqlc.narg('cancelled_by_name'),
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+      'cancellation_source', sqlc.narg('cancellation_source')::jsonb)
 WHERE id = sqlc.arg('id')
   AND chat_session_id = sqlc.arg('chat_session_id')
   AND status = 'queued'
@@ -4061,6 +4069,7 @@ SET status = 'cancelled',
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
     cancelled_by_name = sqlc.narg('cancelled_by_name'),
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'cancellation_source', sqlc.narg('cancellation_source')::jsonb,
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', sqlc.arg('reassigned_to_task_id')::text,
         'reassigned_to_agent_id', sqlc.arg('reassigned_to_agent_id')::text,

@@ -11,17 +11,24 @@ function displacement(a, b) {
   return Math.max(Math.abs(a.x - b.x), vertical);
 }
 
+function retainsSize(a, b) {
+  return b.width >= a.width / 2 && b.height >= a.height / 2;
+}
+
+function retainsText(a, b) {
+  return a.textClipped || !b.textClipped;
+}
+
 function samePlacement(a, b) {
-  return displacement(a, b) <= tolerance &&
-    b.width >= a.width / 2 && b.height >= a.height / 2;
+  return displacement(a, b) <= tolerance && retainsSize(a, b);
 }
 
 /** Find an in-place match for as many occurrences as possible. */
-function matchOccurrences(expected, actual) {
+function matchOccurrences(expected, actual, placed = samePlacement) {
   const assigned = new Map();
   function assign(element, visited) {
     for (const candidate of actual) {
-      if (visited.has(candidate) || !samePlacement(element, candidate)) continue;
+      if (visited.has(candidate) || !placed(element, candidate)) continue;
       visited.add(candidate);
       if (assigned.has(candidate) && !assign(assigned.get(candidate), visited)) continue;
       assigned.set(candidate, element);
@@ -55,7 +62,10 @@ export function compareCaptures(base, head) {
     const fork = byIdentity(head[screen]);
     for (const [key, expected] of byIdentity(upstream)) {
       const { role, name } = expected[0];
-      const counts = matchOccurrences(expected, fork.get(key) ?? []);
+      const actual = fork.get(key) ?? [];
+      const counts = matchOccurrences(expected, actual);
+      const intact = matchOccurrences(expected, actual, (a, b) => samePlacement(a, b) && retainsText(a, b));
+      counts.clipped = intact.moved - counts.moved;
       for (const [kind, count] of Object.entries(counts)) {
         for (let i = 0; i < count; i += 1) findings.push({ screen, kind, role, name });
       }
@@ -75,10 +85,35 @@ function approvedExceptions(repoRoot) {
     if (!/^[a-z0-9-]+\.md$/.test(feature) || !/^https:\/\//.test(design) || !["missing", "moved"].includes(kind)) {
       throw new Error("Each UI exception needs a finding kind, fork-feature file and HTTPS design link");
     }
+    const { offset, replacement } = exception;
+    if (offset !== undefined &&
+        (kind !== "moved" || !Array.isArray(offset) || offset.length !== 2 || !offset.every(Number.isFinite))) {
+      throw new Error("A moved UI exception offset needs two finite coordinates");
+    }
+    if (replacement !== undefined && (kind !== "missing" || typeof replacement !== "string" || !replacement)) {
+      throw new Error("A replacement name needs a missing UI exception");
+    }
     const source = readFileSync(join(repoRoot, "fork-features", feature), "utf8");
     if (!source.includes(`](${design})`)) throw new Error(`Approved design missing from ${feature}`);
   }
   return config.exceptions;
+}
+
+function matchesApprovedLayout({ role, name, offset, replacement }, upstream, fork) {
+  if (!offset && !replacement) return true;
+  const expected = upstream.filter((control) => control.role === role && control.name === name);
+  if (replacement) {
+    return expected.length === 1 && fork.some((control) => (
+      control.role === role && control.name === replacement && samePlacement(expected[0], control) &&
+      retainsText(expected[0], control)
+    ));
+  }
+  const actual = fork.filter((control) => control.role === role && control.name === name);
+  const [dx, dy] = offset;
+  const shifted = (a, b) => samePlacement(a, b) || (
+    Math.abs(b.x - a.x - dx) <= 2 && Math.abs(b.y - a.y - dy) <= 2 && retainsSize(a, b) && retainsText(a, b)
+  );
+  return matchOccurrences(expected, actual, shifted).moved < matchOccurrences(expected, actual).moved;
 }
 
 export function publishUiReport(outDir, base, head, repoRoot) {
@@ -86,8 +121,11 @@ export function publishUiReport(outDir, base, head, repoRoot) {
   const fork = head.captures ?? {};
   const exceptions = approvedExceptions(repoRoot);
   const results = compareCaptures(upstream, fork).map((finding) => {
-    const index = exceptions.findIndex(({ screen, role, name, kind }) => screen === finding.screen &&
-      role === finding.role && name === finding.name && kind === finding.kind);
+    const index = exceptions.findIndex((exception) => (
+      exception.screen === finding.screen && exception.role === finding.role &&
+      exception.name === finding.name && exception.kind === finding.kind &&
+      matchesApprovedLayout(exception, upstream[finding.screen], fork[finding.screen])
+    ));
     return { ...finding, approved: index < 0 ? undefined : exceptions.splice(index, 1)[0] };
   });
   const findings = results.filter(({ approved }) => !approved);

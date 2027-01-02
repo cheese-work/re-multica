@@ -1468,6 +1468,7 @@ const AgentQuestionItemSchema = z.object({
 });
 
 const AgentQuestionSchema = z.object({
+  concept_decision_url: z.string().regex(/^https?:\/\/[^\s<>]+$/).optional().catch(undefined),
   details: z.record(z.string(), z.string()).optional().catch(undefined),
   holds_step: z.string().optional().catch(undefined),
   text: z.string().optional().catch(undefined),
@@ -1475,6 +1476,7 @@ const AgentQuestionSchema = z.object({
 }).nullable().optional().catch(undefined);
 
 const AgentQuestionAnswerSchema = z.object({
+  decision_scope: z.literal("appearance").optional().catch(undefined),
   question_comment_id: z.string(),
   answers: z.array(z.object({
     question_id: z.string(),
@@ -2921,10 +2923,13 @@ const TaskAttributionSchema = z.object({
   requested_at: z.string().optional().catch(undefined),
 }).loose();
 
-const TaskCancellationActorSchema = z.object({
+export const TaskCancellationActorSchema = z.object({
   type: z.string().default(""),
   id: z.string().optional(),
   name: z.string().optional(),
+  credential_type: z.string().optional().catch(undefined),
+  client_platform: z.string().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
 }).loose();
 
 const OptionalStringArraySchema = z.preprocess(
