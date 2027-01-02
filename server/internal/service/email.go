@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -33,6 +34,8 @@ import (
 const maxSubjectFieldRunes = 60
 
 type EmailService struct {
+	loadSettings    func(context.Context) (SavedEmailSettings, error)
+	failSettings    func(context.Context, int64) error
 	client          *resend.Client
 	fromEmail       string
 	appURL          string
@@ -317,8 +320,8 @@ func NewEmailService() *EmailService {
 // Supports unauthenticated relay (SMTP_USERNAME empty) and authenticated SMTP.
 // Upgrades to STARTTLS when advertised by the server.
 // Set SMTP_TLS_INSECURE=true for self-signed or private CA certificates.
-func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
-	from, err := emailSender(s.fromEmail, true)
+func (s *EmailService) sendSMTP(to, subject, htmlBody, rawFrom string) error {
+	from, err := emailSender(rawFrom, true)
 	if err != nil {
 		return err
 	}
@@ -392,7 +395,12 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 	if err = w.Close(); err != nil {
 		return fmt.Errorf("smtp end data: %w", err)
 	}
-	return c.Quit()
+	quitErr := c.Quit()
+	if rawFrom == s.fromEmail {
+		return quitErr
+	}
+	// A custom sender was accepted at DATA. A QUIT error must not retry delivery.
+	return nil
 }
 
 // SendVerificationCode sends a one-time login code. The code is server-generated
@@ -409,10 +417,10 @@ func (s *EmailService) SendVerificationCode(to, code string) error {
 		return sender(to, code)
 	}
 
-	const title = "Your verification code"
-	rows := fmt.Sprintf(`<tr><td><h2>%s</h2><p style="font-size:32px;font-weight:700;letter-spacing:8px;">%s</p><p>This code expires in 10 minutes.</p><p>If you didn't request this code, you can safely ignore this email.</p></td></tr>`, title, html.EscapeString(code))
-	return s.deliverEmail(OutboundEmail{To: to, Subject: "Your Multica verification code", HTML: accountEmailLayout("en", title, rows, ""), Code: code},
-		fmt.Sprintf("[DEV] Verification code for %s: %s", to, code))
+	settings := s.emailSettings()
+	subject, body := verificationEmail(code, settings.EmailSettings)
+	return s.deliverEmail(OutboundEmail{To: to, Subject: subject, HTML: body, Code: code},
+		fmt.Sprintf("[DEV] Verification code for %s: %s", to, code), settings)
 }
 
 // SendInvitationEmail deep-links to the invitation on this instance.
@@ -421,15 +429,16 @@ func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invit
 		return errors.New("email invitation requires MULTICA_APP_URL or FRONTEND_ORIGIN")
 	}
 	inviteURL := s.appURL + "/invite/" + url.PathEscape(invitationID)
-	params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
+	settings := s.emailSettings()
+	params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: to, Subject: params.Subject, HTML: params.Html},
-		fmt.Sprintf("[DEV] Invitation email to %s: %s invited you to %s — %s", to, inviterName, workspaceName, inviteURL))
+		fmt.Sprintf("[DEV] Invitation email to %s: %s invited you to %s — %s", to, inviterName, workspaceName, inviteURL), settings)
 }
 
 // buildInvitationParams assembles the email request for an invitation.
 // Separated from SendInvitationEmail so the sanitization behavior is unit-testable
 // without needing to mock the Resend SDK or an SMTP server.
-func buildInvitationParams(from, to, inviterName, workspaceName, inviteURL string) *resend.SendEmailRequest {
+func buildInvitationParams(from, to, inviterName, workspaceName, inviteURL string, settings ...EmailSettings) *resend.SendEmailRequest {
 	safeWorkspace := html.EscapeString(workspaceName)
 	safeInviter := html.EscapeString(inviterName)
 	subjectInviter := sanitizeSubjectField(inviterName)
@@ -441,7 +450,7 @@ func buildInvitationParams(from, to, inviterName, workspaceName, inviteURL strin
 		Subject: fmt.Sprintf("%s invited you to %s on Multica", subjectInviter, subjectWorkspace),
 		Html: accountEmailLayout("en", "Workspace invitation", fmt.Sprintf(
 			`<tr><td><h2>You're invited to join %s</h2><p><strong>%s</strong> invited you to collaborate in the <strong>%s</strong> workspace on Multica.</p><p>%s</p><p>Sign in to accept or decline the invitation.</p></td></tr>`,
-			safeWorkspace, safeInviter, safeWorkspace, emailButton(inviteURL, "Accept invitation")), ""),
+			safeWorkspace, safeInviter, safeWorkspace, emailButton(inviteURL, "Accept invitation")), "", settings...),
 	}
 }
 

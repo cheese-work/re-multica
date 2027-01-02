@@ -505,6 +505,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		GitExtraCACerts:                gitca.Load(slog.Default()),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
+	instanceEmail := h.InstanceEmail(os.Getenv("MULTICA_EMAIL_OPERATOR_WORKSPACE_ID"))
 	invitationRateLimits := handler.DefaultInvitationRateLimits()
 	invitationRateLimits.Actor.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_ACTOR_10M", invitationRateLimits.Actor.Limit)
 	invitationRateLimits.Workspace.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_WORKSPACE_24H", invitationRateLimits.Workspace.Limit)
@@ -2165,6 +2166,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
+		r.Get("/api/instance/email", instanceEmail.Get)
+		nonConfigWrite(r).Post("/api/instance/email/preview", instanceEmail.Preview)
+		nonConfigWrite(r).With(authRL).Post("/api/instance/email/test", instanceEmail.Test)
+		r.With(authVerifyRL).Post("/api/instance/email/confirm", instanceEmail.Confirm)
 		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
 		r.Get("/api/github/rate-limit", h.GetGitHubRateLimit)
 		// A task token authenticates as its runtime owner whoever triggered

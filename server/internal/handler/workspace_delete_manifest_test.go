@@ -115,6 +115,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_pull_request_check_suite":    workspaceDelete,
 	"pr_ci_review_delay":                 workspaceDelete, // DeleteWorkspacePullRequests.
 	"inbox_item":                         workspaceDelete,
+	"instance_email_revision":            workspaceDeleteKeep, // Shared settings retained across workspace deletions.
+	"instance_email_test":                workspaceDeleteKeep, // Account-scoped receipts erased on account deletion.
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,
 	"issue_deadline":                     workspaceDelete, // The issue deletion trigger removes its deadline.
