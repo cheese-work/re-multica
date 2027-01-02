@@ -57,6 +57,8 @@
   "sandbox": {
     "blocked": "サンドボックスが必要なため実行をブロック中",
     "daemon_sandbox": "サンドボックス",
+    "at_start": "起動時のサンドボックス",
+    "launch_unknown": "不明 · 起動時の報告なし",
     "daemon_maintenance": "サンドボックス外 · SysAdminus",
     "unknown_recovery": "最新の報告がありません。デーモンのバージョンとサンドボックスの設定を確認してください。",
     "paused_daemons": "{{count}} 件一時停止中",
