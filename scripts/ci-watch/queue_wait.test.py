@@ -16,7 +16,7 @@ START = END - timedelta(hours=24)
 def job(wait, age=3600, **extra):
     created = END - timedelta(seconds=age)
     return dict(dict(name="test", labels=["self-hosted", "cheese-x99"], runner_id=1, runner_name="r1",
-                     status="completed", created_at=created.isoformat(),
+                     status="completed", conclusion="success", created_at=created.isoformat(),
                      started_at=(created + timedelta(seconds=wait)).isoformat(), completed_at=END.isoformat()), **extra)
 
 
@@ -28,8 +28,9 @@ def gh(route):
         return [job(wait) for wait in (1, 2, 3, 4, 5, 6, 7, 8, 100, 200)] + [
             job(999, labels=["ubuntu-latest"]),
             job(999, age=90000),
-            job(999, runner_id=0, runner_name="", status="completed"),
-            job(0, age=300, runner_id=0, runner_name="", status="queued")]
+            job(999, runner_id=0, runner_name="", conclusion="skipped"),
+            job(0, age=300, runner_id=0, runner_name="", status="queued", conclusion=None,
+                started_at=None, completed_at=None)]
     return [dict(id=1, conclusion="success", status="completed", updated_at=END.isoformat()),
             dict(id=2, conclusion="skipped", status="completed", updated_at=END.isoformat())]
 
@@ -62,10 +63,46 @@ def history(age_days, updated=END, status="completed"):
     return fake
 
 
-# A rerun of an old run counts, up to GitHub's 30-day limit.
-for age in (1, 25 / 24, 29):
+# A rerun can defer dependent jobs into the window long after the original run.
+for age in (1, 25 / 24, 29, 32, 64):
     summary, _ = measure(history(age), ["o/a"], "cheese-x99", START, END)
     assert (summary["jobs"], summary["p90"]) == (2, 200), age
+
+# Equivalent bounds yield the same GitHub query and exactly the same sample.
+queries = []
+
+
+def capture_history(route):
+    queries.append(route)
+    return history(1)(route)
+
+
+utc_result = measure(capture_history, ["o/a"], "cheese-x99", START, END)
+utc_queries = queries.copy()
+queries.clear()
+offset = timezone(timedelta(hours=7))
+offset_result = measure(capture_history, ["o/a"], "cheese-x99", START.astimezone(offset), END.astimezone(offset))
+assert queries == utc_queries and offset_result == utc_result and utc_result[0]["p90"] == 200
+
+
+# Unserved terminal outcomes, current queue and pickups are distinct populations.
+def queue_outcomes(route):
+    if "/jobs?" in route:
+        return [job(2),
+                job(0, name="age-out", runner_id=0, runner_name="", started_at=None, conclusion="cancelled"),
+                job(0, name="conditional skip", runner_id=0, runner_name="", conclusion="skipped"),
+                job(0, name="queued", runner_id=0, runner_name="", status="queued", conclusion=None,
+                    started_at=None, completed_at=None)]
+    return [dict(id=1, conclusion="cancelled", status="completed", updated_at=END.isoformat())]
+
+
+summary, rows = measure(queue_outcomes, ["o/a"], "cheese-x99", START, END)
+assert (summary["jobs"], summary["p90"], summary["still_queued_over_60s"]) == (1, 2, 1)
+assert summary["runnerless_terminal"] == {"cancelled": 1}
+assert summary["by_labels"]["cheese-x99,self-hosted"]["runnerless_terminal"] == {"cancelled": 1}
+assert {(row["job"], row["conclusion"]) for row in rows} == {("test", "success"), ("age-out", "cancelled"), ("queued", None)}
+
+
 # Jobs are not read for a run that finished before the window; an unfinished one is read.
 before = START - timedelta(hours=1)
 assert measure(history(5, updated=before), ["o/a"], "cheese-x99", START, END)[0]["jobs"] == 1
@@ -86,8 +123,8 @@ assert (summary["jobs"], summary["p90"]) == (1, 30)
 main = module["main"]
 
 
-def listed(name, private=True):
-    return dict(full_name=name, private=private, archived=False, disabled=False)
+def listed(name, private=True, **extra):
+    return dict(dict(full_name=name, private=private, archived=False, disabled=False), **extra)
 
 
 def run_main(inventory, *extra, required="o/a o/b"):
@@ -96,7 +133,8 @@ def run_main(inventory, *extra, required="o/a o/b"):
             if inventory is None:
                 raise Failure("HTTP 403")
             return inventory
-        return history(1)(route)
+        return ([job(200 if route.startswith("repos/o/b/") else 2)]
+                if "/jobs?" in route else [dict(id=1, conclusion="success", status="completed", updated_at=END.isoformat())])
 
     main.__globals__["api"] = fake
     os.environ["RC1305_REQUIRED_REPOS"] = required
@@ -112,7 +150,10 @@ def run_main(inventory, *extra, required="o/a o/b"):
 code, summary = run_main([listed("o/a")])
 assert code == 2 and summary["errors"] == {"o/b": "missing from GitHub repository inventory"}
 code, summary = run_main([listed("o/a"), listed("o/b"), listed("o/public", private=False)])
-assert code == 0 and summary["repos"] == 2 and not summary["errors"]
+assert code == 0 and summary["repos"] == 2 and summary["p90"] == 200 and not summary["errors"]
+for state in ("archived", "disabled"):
+    code, summary = run_main([listed("o/a"), listed("o/b", **{state: True})])
+    assert code == 2 and summary["p90"] == 2 and list(summary["errors"]) == ["o/b"], state
 assert run_main(None)[0] == 2
 # With no private repository visible, the missing names still reach the JSON.
 code, summary = run_main([])
