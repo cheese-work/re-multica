@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -229,6 +231,8 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 			return nil, nil, err
 		}
 		out = WakeupCondition{Type: c.Type, IssueID: util.UUIDToString(id), State: c.State, Identifier: identifier}
+	case "provider_route":
+		out = WakeupCondition{Type: c.Type}
 	case "deployed":
 		if c.Environment == "" {
 			c.Environment = "live"
@@ -238,7 +242,7 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 		}
 		out = WakeupCondition{Type: c.Type, Environment: c.Environment}
 	default:
-		return nil, nil, badCondition("type must be issue_field, children_done, pull_request, other_issue or deployed")
+		return nil, nil, badCondition("type must be issue_field, children_done, pull_request, other_issue, provider_route or deployed")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, events, nil
@@ -435,6 +439,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		}
 		sort.Strings(keys)
 		return len(keys) > 0, "pr:" + strings.Join(keys, ","), map[string]any{"pull_requests": prs}, nil
+	case "provider_route":
+		return evaluateProviderRoute(ctx, tx, w)
 	case "deployed":
 		// Every merged pull request must be in its repository's latest
 		// deployment of the environment: a rollback undoes an earlier answer.
@@ -686,8 +692,15 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	// gets its own receipt key.
 	state := w.ConditionState
 	if met {
+		observeOnly := strings.HasPrefix(fingerprint, "provider-route:") && os.Getenv("MULTICA_FLOW_RECOVERY") != "enabled"
+		if observeOnly {
+			fingerprint = "observed:" + fingerprint
+		}
 		if crossed || conditionNewlyMet(state, fingerprint) {
-			if err = recordConditionMet(ctx, q, w, observed, hints.causes, now); err != nil {
+			if observeOnly {
+				slog.Info("provider route wakeup candidate", "issue_id", util.UUIDToString(w.IssueID),
+					"wakeup_id", util.UUIDToString(w.ID), "agent_id", util.UUIDToString(w.AgentID))
+			} else if err = recordConditionMet(ctx, q, w, observed, hints.causes, now); err != nil {
 				return w.NextFireAt, err
 			}
 		}

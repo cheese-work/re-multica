@@ -647,6 +647,9 @@ SELECT
         WHEN sqlc.narg(workflow_handoff_revision)::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', sqlc.narg(workflow_handoff_revision)::bigint)
         ELSE '{}'::jsonb
+    END || CASE
+        WHEN sqlc.narg(member_started)::boolean IS TRUE THEN '{"member_started":true}'::jsonb
+        ELSE '{}'::jsonb
     END, '{}'::jsonb),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
@@ -1224,8 +1227,11 @@ SELECT
 -- behave consistently.
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
-    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
-WHERE agent_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+    cancelled_by_type = COALESCE(sqlc.narg(cancelled_by_type)::text, 'system'),
+    cancelled_by_id = sqlc.narg(cancelled_by_id), cancelled_by_name = sqlc.narg(cancelled_by_name),
+    context = CASE WHEN sqlc.narg(cancellation_source)::jsonb IS NULL THEN context
+        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('cancellation_source', sqlc.narg(cancellation_source)::jsonb) END
+WHERE agent_id = sqlc.arg(agent_id) AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
 -- name: CancelAgentTasksByTriggerComment :many

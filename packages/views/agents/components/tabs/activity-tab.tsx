@@ -1,6 +1,5 @@
 "use client";
 
-import { useQueueWaitText } from "../../../runtimes/components/claim-warnings";
 
 import type { ReactNode } from "react";
 import { forwardRef, memo, useCallback, useMemo, useState } from "react";
@@ -50,6 +49,7 @@ import {
 } from "../../../layout/object-page";
 import { HeldRunVerifyButton, useHeldRun } from "../../../run-verification/held-run";
 import { taskStatusConfig } from "../../config";
+import { useQueuedRunExplanation } from "../../../runtimes/components/claim-warnings";
 import { runTimelineSearch } from "../../run-timeline";
 import { isScriptCredential, cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
 import { Sparkline } from "../sparkline";
@@ -676,6 +676,7 @@ function LiveTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
+  const machineWait = useQueuedRunExplanation(task, agent);
   const [cancelling, setCancelling] = useState(false);
   const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel, held } =
     useTaskRowModel(task);
@@ -684,7 +685,6 @@ function LiveTaskRow({
   // Queued tasks have no messages yet — hiding the transcript button avoids
   // a guaranteed "No execution data recorded." dialog open.
   const showTranscript = task.status !== "queued" && !held;
-  const queueWaitText = useQueueWaitText();
   const showCancel =
     !!held ||
     task.status === "queued" ||
@@ -735,13 +735,13 @@ function LiveTaskRow({
         <div className="flex min-w-0">
           <TaskTitle task={task} title={title} />
         </div>
-        {task.status === "queued" && task.queue_wait && (
-          <p className="text-caption text-muted-foreground">{queueWaitText(task.queue_wait)}</p>
-        )}
+        {machineWait && <p className="mt-1 wrap-anywhere text-caption text-muted-foreground">{machineWait}</p>}
       </div>
-      <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
-        {activeTaskTimeText(task, t, timeAgo)}
-      </span>
+      {!machineWait && (
+        <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
+          {activeTaskTimeText(task, t, timeAgo)}
+        </span>
+      )}
       <div className={HOVER_ACTIONS_CLASS}>
         {hasIssue && task.started_at && <TimelineIconLink task={task} />}
         {showTranscript && (

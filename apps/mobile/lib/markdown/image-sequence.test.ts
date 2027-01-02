@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "@multica/core/types";
 
@@ -52,6 +53,31 @@ beforeEach(() => {
 // Follow real parsing, provider values and press/open callbacks. Native leaves
 // and hooks are stubbed; this does not render React Native or simulate swipes.
 describe("mobile Markdown image sequence wiring", () => {
+  it("shows both UI comparison captures with captions and attachment authentication", () => {
+    setApiToken("jwt-ui-comparison");
+    const content = readFileSync(new URL(
+      "../../../../server/internal/agentquestion/testdata/ui-comparison.md", import.meta.url,
+    ), "utf8");
+    const segments = splitMarkdown(preprocessMobileMarkdown(content));
+    const lightbox = LightboxProvider({ children: null });
+    state.contexts.set(lightbox.type, lightbox.props.value);
+    expect(segments).toEqual([
+      { type: "prose", content: expect.stringContaining("**Trang hiện tại**") },
+      { type: "image", alt: "Trang hiện tại", uri: `/api/attachments/${ID}/download` },
+      { type: "prose", content: "**Bản nháp**" },
+      { type: "image", alt: "Bản nháp", uri: "/api/attachments/22222222-2222-4222-8222-222222222222/download" },
+    ]);
+    for (const segment of segments) {
+      if (segment.type !== "image") continue;
+      const image = MarkdownImage({ uri: segment.uri });
+      expect(image.props.children.props.children.props.source).toEqual({
+        uri: segment.uri,
+        headers: { Authorization: "Bearer jwt-ui-comparison" },
+        cache: "reload",
+      });
+    }
+  });
+
   it.each([
     ["Unicode", "![middle](https://cdn.example/图.png)", "https://cdn.example/%E5%9B%BE.png", []],
     ["angle URL with space", "![middle](<https://cdn.example/a b.png>)", "https://cdn.example/a%20b.png", []],

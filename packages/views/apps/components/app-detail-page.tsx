@@ -20,6 +20,7 @@ import { AppAccountsSection } from "./app-accounts-card";
 import { AppActivityCard } from "./app-activity-card";
 import { AppAgentsCard } from "./app-agents-card";
 import { AppCapabilitiesCard } from "./app-capabilities-card";
+import { AppProjectLink } from "./app-project-link";
 
 const LAYOUT_ID = "multica_app_detail_layout";
 
@@ -88,7 +89,7 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
       segments={[listSegment]}
       leaf={leaf}
       panel={
-        data && !catalog.isPending && !entry?.server_configured
+        data && !catalog.isPending && !entry?.server_configured && !entry?.project_linkable
           ? <AppCapabilitiesCard slug={toolkitSlug} /> : undefined
       }
     >
@@ -115,6 +116,7 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
         )}
         {data ? (
           <>
+            {data.can_manage && entry?.project_linkable && <AppProjectLink key={toolkitSlug} slug={toolkitSlug} />}
             {!catalog.isPending && (
               <>
                 <AppAccountsSection slug={toolkitSlug} name={name} logo={entry?.logo} overview={data} showPersonal={showPersonal} />

@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,9 +34,11 @@ func TestRenderedEmail(t *testing.T) {
 			t.Setenv("RESEND_FROM_EMAIL", "notify@example.test")
 			t.Setenv("RESEND_API_KEY", "example")
 			s := NewEmailService()
+			var settings EmailSettings
 			if contact != envContact {
+				settings = EmailSettings{Support: contact, Name: "Mail operator", Address: "operator@example.test", Logo: "https://assets.example.test/logo.png", Footer: "Privacy & terms"}
 				s.SetEmailSettings(func(context.Context) (SavedEmailSettings, error) {
-					return SavedEmailSettings{EmailSettings: EmailSettings{Support: contact, Name: "Mail operator", Address: "operator@example.test", Logo: "https://assets.example.test/logo.png", Footer: "Privacy & terms"}}, nil
+					return SavedEmailSettings{EmailSettings: settings}, nil
 				}, nil)
 			}
 			messages := make(chan resend.SendEmailRequest, 1)
@@ -51,25 +57,60 @@ func TestRenderedEmail(t *testing.T) {
 			s.client.BaseURL, _ = url.Parse(relay.URL)
 			const recipient = "alex@example.test"
 			when := time.Date(2026, 12, 30, 8, 40, 0, 0, time.UTC)
-			for _, message := range []struct {
-				name string
-				send func() error
-			}{
-				{"sign-in", func() error { return s.SendVerificationCode(recipient, "123456") }},
-				{"invitation", func() error { return s.SendInvitationEmail(recipient, "Sam Rivera", "Studio North", "sample") }},
-				{"deletion-code", func() error {
+			const chatSettings = "/studio-north/settings?tab=profile&section=linked-chat-accounts"
+			type emailCase struct {
+				method, name, link string
+				send               func() error
+			}
+			cases := []emailCase{
+				{"SendVerificationCode", "sign-in", "", func() error { return s.SendVerificationCode(recipient, "123456") }},
+				{"SendInvitationEmail", "invitation", "/invite/sample", func() error {
+					return s.SendInvitationEmail(recipient, "Sam Rivera", "Studio North", "sample")
+				}},
+				{"SendAccountDeletionCode", "deletion-code", "/account/security", func() error {
 					return s.SendAccountDeletionCode(AccountDeletionCodeEmail{To: recipient, Code: "123456", SoleMemberWorkspaces: []string{"Studio North"}})
 				}},
-				{"account-deleted", func() error {
+				{"SendAccountDeletedEmail", "account-deleted", "", func() error {
 					return s.SendAccountDeletedEmail(AccountDeletedEmail{To: recipient, DeletedAt: when, DeletedWorkspaces: []string{"Studio North"}})
 				}},
-				{"two-step-code", func() error {
+				{"SendTwoFactorSetupCode", "two-step-code", "/account/security", func() error {
 					return s.SendTwoFactorSetupCode(TwoFactorCodeEmail{To: recipient, Code: "123456"})
 				}},
-				{"recovery-code-used", func() error {
-					return s.SendTwoFactorNotice(TwoFactorNoticeEmail{To: recipient, Event: TwoFactorRecoveryCodeUsed, At: when, RecoveryCodesLeft: 3})
+				{"SendChannelAccountLinkedEmail", "chat-account-linked", chatSettings, func() error {
+					return s.SendChannelAccountLinkedEmail(ChannelAccountLinkedEmail{
+						To: recipient, Platform: "slack", AccountID: "U123", WorkspaceName: "Studio North", At: when,
+						SettingsURL: "https://workspace.example.test" + chatSettings,
+					})
 				}},
-			} {
+			}
+			for _, event := range slices.Sorted(maps.Keys(twoFactorEmailEn.notices)) {
+				cases = append(cases, emailCase{"SendTwoFactorNotice", strings.ReplaceAll(string(event), "_", "-"), "/account/security", func() error {
+					return s.SendTwoFactorNotice(TwoFactorNoticeEmail{To: recipient, Event: event, At: when, RecoveryCodesLeft: 3})
+				}})
+			}
+			// Test delivery renders the submitted preview settings before they are saved.
+			for _, kind := range []string{"verification", "invitation", "deletion", "deleted", "setup", "notice"} {
+				cases = append(cases, emailCase{"TestEmail", "test-" + kind, "", func() error {
+					return s.TestEmail(recipient, settings, kind)
+				}})
+			}
+			covered := make(map[string]bool, len(cases))
+			for _, message := range cases {
+				covered[message.method] = true
+			}
+			// Any new public entry point must be exercised or explicitly classified as non-delivering.
+			serviceType := reflect.TypeOf(s)
+			for i := 0; i < serviceType.NumMethod(); i++ {
+				name := serviceType.Method(i).Name
+				switch name {
+				case "EmailDefaults", "SettingsSender", "PreviewEmail", "SetEmailSettings", "SetVerificationCodeSender", "SetAccountEmailSender":
+				default:
+					if !covered[name] {
+						t.Errorf("EmailService.%s needs a render case", name)
+					}
+				}
+			}
+			for _, message := range cases {
 				t.Run(message.name, func(t *testing.T) {
 					if err := message.send(); err != nil {
 						t.Fatal(err)
@@ -93,22 +134,16 @@ func TestRenderedEmail(t *testing.T) {
 						!strings.Contains(received.Text, "Privacy & terms") || strings.Contains(received.Html, envContact)) {
 						t.Error("email did not use the instance settings")
 					}
-					for _, body := range []string{received.Html, received.Text} {
-						want := contact
-						if want == "" {
-							want = "the owner of your workspace"
-						}
-						if !strings.Contains(body, want) {
-							t.Errorf("missing support contact %q", want)
-						}
-						link := ""
-						switch message.name {
-						case "invitation":
-							link = "/invite/sample"
-						case "deletion-code", "two-step-code", "recovery-code-used":
-							link = "/account/security"
-						}
-						if link != "" && !strings.Contains(body, "https://workspace.example.test"+link) {
+					want := contact
+					if want == "" {
+						want = "the owner of your workspace"
+					}
+					if !strings.Contains(received.Html, want) || !strings.Contains(received.Text, want) {
+						t.Errorf("missing support contact %q", want)
+					}
+					if message.link != "" {
+						link := "https://workspace.example.test" + message.link
+						if !strings.Contains(received.Html, html.EscapeString(link)) || !strings.Contains(received.Text, link) {
 							t.Errorf("missing instance link %s", link)
 						}
 					}

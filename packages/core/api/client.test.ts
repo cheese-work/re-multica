@@ -4150,6 +4150,24 @@ describe("agent list", () => {
     expect(init.headers["X-Client-Capabilities"]).toBe(AGENT_LIST_SUMMARY_CAPABILITY);
   });
 
+  it("validates env_access without losing the agent or keeping unknown reveal fields", async () => {
+    const reveal = { actor_name: "Ada", created_at: "2026-12-29T05:12:00Z", keys: ["REGION"] };
+    const access = { workspace_roles: ["owner"], can_reveal: true, last_reveal: reveal };
+    const client = new ApiClient("https://api.example.test");
+    const read = (env_access?: unknown) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ id: "a", env_access })));
+      return client.getAgent("a");
+    };
+    expect((await read({ ...access, last_reveal: { ...reveal, extra: "ignore" } })).env_access).toEqual(access);
+    expect((await read({ ...access, last_reveal: null })).env_access?.last_reveal).toBeNull();
+    for (const bad of [undefined, null, { ...access, workspace_roles: {} }, { ...access, can_reveal: "false" },
+      { ...access, last_reveal: { ...reveal, keys: "REGION" } }, { ...access, last_reveal: { ...reveal, created_at: "bad" } }]) {
+      const agent = await read(bad);
+      expect(agent.id).toBe("a");
+      expect(agent.env_access).toBeUndefined();
+    }
+  });
+
   it("does not advertise it when reading one agent", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}", {
       status: 200, headers: { "Content-Type": "application/json" },

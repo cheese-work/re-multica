@@ -309,7 +309,7 @@ func (q *Queries) MarkTaskProcessCleanupCheck(ctx context.Context, id pgtype.UUI
 const requeueTaskForProcessCleanup = `-- name: RequeueTaskForProcessCleanup :one
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, a.runtime_id FROM agent a
-    WHERE a.id = (SELECT agent_id FROM agent_task_queue WHERE id = $1)
+    WHERE a.id = (SELECT agent_id FROM agent_task_queue WHERE id = $2)
       AND lock_task_owner_rows(a.id, NULL, NULL)
     FOR KEY SHARE OF a
 )
@@ -339,24 +339,29 @@ SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
     first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
     wait_reason = NULL,
-    context = task.context - 'channel_issue_media_pending',
+    context = CASE WHEN $1::text = '' THEN task.context - 'channel_issue_media_pending'
+        ELSE COALESCE(task.context - 'channel_issue_media_pending', '{}'::jsonb) || jsonb_build_object(
+            'claim_requeue_counts', COALESCE(task.context->'claim_requeue_counts', '{}'::jsonb) || jsonb_build_object(
+                $1::text, LEAST(12, 1 + COALESCE(
+                    (task.context->'claim_requeue_counts'->>$1::text)::integer, 0)))) END,
     delivered_comment_ids = '{}'
 FROM enqueue_agent
-WHERE task.id = $1
+WHERE task.id = $2
   AND task.agent_id = enqueue_agent.id
-  AND task.runtime_id = $2
+  AND task.runtime_id = $3
   AND task.status IN ('dispatched', 'waiting_local_directory')
   AND task.started_at IS NULL
-  AND task.dispatched_at = $3
+  AND task.dispatched_at = $4
   AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, CASE WHEN task.capacity_spill_from_runtime_id IS NOT NULL THEN task.runtime_id END,
                           enqueue_agent.runtime_id, task.runtime_id))
 RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at, task.not_before, task.pilot_runtime_id, task.pilot_generation, task.pilot_model, task.claimed_project_id, task.issue_project_captured, task.run_project_id, task.first_human_id, task.run_project_resolved, task.capacity_spill_from_runtime_id, task.capacity_spilled_at
 `
 
 type RequeueTaskForProcessCleanupParams struct {
-	TaskID       pgtype.UUID        `json:"task_id"`
-	RuntimeID    pgtype.UUID        `json:"runtime_id"`
-	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
+	RequeueReason string             `json:"requeue_reason"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	RuntimeID     pgtype.UUID        `json:"runtime_id"`
+	DispatchedAt  pgtype.Timestamptz `json:"dispatched_at"`
 }
 
 // Returns an exact, never-started claim that an earlier run's process cleanup
@@ -369,7 +374,12 @@ type RequeueTaskForProcessCleanupParams struct {
 // already bound, so its media-pending marker is dropped: left in place it
 // would keep the deferred row in the pending-slot index.
 func (q *Queries) RequeueTaskForProcessCleanup(ctx context.Context, arg RequeueTaskForProcessCleanupParams) (AgentTaskQueue, error) {
-	row := q.db.QueryRow(ctx, requeueTaskForProcessCleanup, arg.TaskID, arg.RuntimeID, arg.DispatchedAt)
+	row := q.db.QueryRow(ctx, requeueTaskForProcessCleanup,
+		arg.RequeueReason,
+		arg.TaskID,
+		arg.RuntimeID,
+		arg.DispatchedAt,
+	)
 	var i AgentTaskQueue
 	err := row.Scan(
 		&i.ID,

@@ -8,6 +8,7 @@ http	CONNECT	/w/{slug}/mcp	protocol	*publicmcp.Service
 http	DELETE	/api/agents/{id}/labels/{labelId}	gated	DetachLabelFromAgent
 http	DELETE	/api/agents/{id}/mcp-servers/{serverId}	gated	RemoveAgentMcpServer
 http	DELETE	/api/agents/{id}/skills/{skillId}	gated	RemoveAgentSkill
+http	DELETE	/api/apps/connectors/{slug}/project/{projectId}	gated	ConnectorProject
 http	DELETE	/api/apps/team/connections/{id}	gated	DisconnectTeamApp
 http	DELETE	/api/apps/team/requests	gated	DismissTeamAppRequests
 http	DELETE	/api/attachments/{id}	non-config	DeleteAttachment
@@ -490,6 +491,7 @@ http	PUT	/api/agents/{id}/runtime-order	gated	PutAgentRuntimeOrder
 http	PUT	/api/agents/{id}/runtime-skills/enabled	gated	SetAgentRuntimeSkillEnabled
 http	PUT	/api/agents/{id}/skills	gated	SetAgentSkills
 http	PUT	/api/agents/{id}/skills/{skillId}/enabled	gated	SetAgentSkillEnabled
+http	PUT	/api/apps/connectors/{slug}/project/{projectId}	gated	ConnectorProject
 http	PUT	/api/apps/rules	gated	UpdateAppRules
 http	PUT	/api/apps/settings	gated	UpdateAppSettings
 http	PUT	/api/apps/team/access/{memberId}	gated	TeamConnectionAccess
