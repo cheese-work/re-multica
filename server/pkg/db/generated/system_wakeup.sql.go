@@ -681,7 +681,7 @@ func (q *Queries) ListParentsOfChangedChildren(ctx context.Context, childIds []p
 }
 
 const listParentsWithoutSystemWakeup = `-- name: ListParentsWithoutSystemWakeup :many
-SELECT p.id, p.workspace_id, p.title, p.description, p.status, p.priority, p.assignee_type, p.assignee_id, p.creator_type, p.creator_id, p.parent_issue_id, p.acceptance_criteria, p.context_refs, p.position, p.due_date, p.created_at, p.updated_at, p.number, p.project_id, p.origin_type, p.origin_id, p.first_executed_at, p.start_date, p.metadata, p.stage, p.properties, p.revision, p.last_activity_at, p.triage_state, p.duplicate_of_issue_id, p.requester_user_id, p.description_revision, p.status_changed_at, p.pr_milestone FROM (SELECT DISTINCT c.parent_issue_id AS id FROM issue c WHERE c.parent_issue_id IS NOT NULL) parents
+SELECT p.id, p.workspace_id, p.title, p.description, p.status, p.priority, p.assignee_type, p.assignee_id, p.creator_type, p.creator_id, p.parent_issue_id, p.acceptance_criteria, p.context_refs, p.position, p.due_date, p.created_at, p.updated_at, p.number, p.project_id, p.origin_type, p.origin_id, p.first_executed_at, p.start_date, p.metadata, p.stage, p.properties, p.revision, p.last_activity_at, p.triage_state, p.duplicate_of_issue_id, p.requester_user_id, p.description_revision, p.status_changed_at, p.experience_card, p.pr_milestone FROM (SELECT DISTINCT c.parent_issue_id AS id FROM issue c WHERE c.parent_issue_id IS NOT NULL) parents
 JOIN issue p ON p.id=parents.id
 WHERE NOT EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.issue_id=p.id AND w.system_rule= $1)
  AND p.status NOT IN ('done','cancelled')
@@ -738,6 +738,7 @@ func (q *Queries) ListParentsWithoutSystemWakeup(ctx context.Context, arg ListPa
 			&i.RequesterUserID,
 			&i.DescriptionRevision,
 			&i.StatusChangedAt,
+			&i.ExperienceCard,
 			&i.PrMilestone,
 		); err != nil {
 			return nil, err
@@ -776,6 +777,21 @@ func (q *Queries) ListStaleChildEventParents(ctx context.Context) ([]pgtype.UUID
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWorkspaceSettings = `-- name: LockWorkspaceSettings :one
+SELECT settings FROM workspace WHERE id= $1 FOR NO KEY UPDATE
+`
+
+// Read before MergeWorkspaceSettings, so concurrent changes of the settings
+// apply one after the other and each starts from what the previous one stored.
+// NO KEY UPDATE is the lock the merge takes anyway; it lets the FOR KEY SHARE
+// of writes into the workspace through.
+func (q *Queries) LockWorkspaceSettings(ctx context.Context, id pgtype.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceSettings, id)
+	var settings []byte
+	err := row.Scan(&settings)
+	return settings, err
 }
 
 const mergeWorkspaceSettings = `-- name: MergeWorkspaceSettings :exec

@@ -181,8 +181,12 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 
 const archiveInboxByIssueKeepingQuestions = `-- name: ArchiveInboxByIssueKeepingQuestions :execrows
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND type <> 'agent_question'
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND ($5::timestamptz IS NULL OR GREATEST(created_at, result_at) < $5::timestamptz)
 `
 
@@ -197,7 +201,8 @@ type ArchiveInboxByIssueKeepingQuestionsParams struct {
 // The actor auto-archive (acting on an issue clears your own notifications
 // for it) without the agent_question rows: acting on the issue, even
 // answering one question, does not answer another agent's question. Those
-// rows are archived when their own question is answered (MUL-7067).
+// rows are archived when their own question is answered (MUL-7067). Likewise a
+// run that still waits for the actor's two-step verification keeps its row.
 // With arrived_before set, rows that arrived since are kept too: the action
 // could not have been about them. A handoff that became a result arrived when it
 // did (result_at).
@@ -423,6 +428,7 @@ const countUnreadInbox = `-- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = $1
   AND (i.type <> 'read_volume_alert' OR $2::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   AND (i.recipient_type = $3 OR (i.recipient_type = 'account_security' AND $4::boolean))
@@ -469,6 +475,7 @@ FROM (
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
     WHERE (i.recipient_type = 'member' OR (i.recipient_type = 'account_security' AND $2::boolean))
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
@@ -987,6 +994,7 @@ func (q *Queries) FollowUpQuestionAfterAnswerRemovalOnClosedIssue(ctx context.Co
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at FROM inbox_item i
 WHERE i.id = $1 AND i.workspace_id = $2
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
 `
@@ -1204,6 +1212,7 @@ WITH active_issue AS MATERIALIZED (
     FROM inbox_item i
     WHERE i.workspace_id = $1
       AND (i.type <> 'read_volume_alert' OR $4::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND $5::boolean))
@@ -1397,6 +1406,7 @@ FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND (i.recipient_type = $2 OR (i.recipient_type = 'account_security' AND $4::boolean)) AND i.recipient_id = $3 AND i.archived = false
   AND (i.type <> 'read_volume_alert' OR $5::boolean)
+  AND (i.type NOT IN ('stuck_work_digest','scheduled_autopilot_failed') OR stuck_work_notice_visible(i.workspace_id, i.recipient_id, i.details))
   AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
     WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
@@ -1992,8 +2002,12 @@ func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg Re
 
 const settleInboxByIssue = `-- name: SettleInboxByIssue :execrows
 UPDATE inbox_item SET settled_at = $5::timestamptz
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND (type <> 'agent_question' OR $6::bool)
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND GREATEST(created_at, result_at) < $5::timestamptz
   AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < $5::timestamptz))
 `
@@ -2010,7 +2024,8 @@ type SettleInboxByIssueParams struct {
 // The recipient put an agent to work on the issue at acted_at: what its active
 // rows asked of them by then is dealt with. An open question is only when
 // include_questions says so: then the recipient set it aside, and it can still
-// be answered. A row settled before is left alone unless a snooze brings it back
+// be answered. A run that still waits for their two-step verification is not
+// dealt with either. A row settled before is left alone unless a snooze brings it back
 // after that.
 func (q *Queries) SettleInboxByIssue(ctx context.Context, arg SettleInboxByIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, settleInboxByIssue,

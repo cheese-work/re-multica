@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const SettingKey = "transition_evidence_gate"
@@ -190,8 +190,8 @@ func checkAccepted(ctx context.Context, q *db.Queries, issueID pgtype.UUID, to s
 		case pr.State != "merged":
 			r.Code, r.Reason = "pull_request_not_merged", fmt.Sprintf("%s is not merged", pr.HtmlUrl)
 			r.Hint = "merge the pull request, then retry; unlink it if it is not part of this delivery"
-		case pr.DeliveryClass == ghsnapshot.DeliveryNone:
-		case pr.DeliveryClass != ghsnapshot.DeliveryPipeline && pr.DeliveryClass != ghsnapshot.DeliveryLive:
+		case pr.DeliveryClass == protocol.PRDeliveryNone:
+		case pr.DeliveryClass != protocol.PRDeliveryPipeline && pr.DeliveryClass != protocol.PRDeliveryLive:
 			r.Code, r.Reason = "delivery_class_unknown", fmt.Sprintf("%s has no delivery class, so what it still needs is unknown", pr.HtmlUrl)
 			r.Hint = "check the default branch has a readable .multica/delivery.toml and the GitHub App can read it; the server retries hourly (reopen the issue first if it is done or cancelled); unlink it if it is not part of this delivery"
 		case pr.LiveSha != "" && pr.CheckedSha != pr.LiveSha:

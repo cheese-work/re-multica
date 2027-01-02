@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
@@ -390,15 +391,39 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 // Enable reads the configuration under Save's locks; clients never round-trip
 // instructions or filters. The revision fences stale toggles and duplicate rearm.
 func (s *IssueWakeupService) Enable(ctx context.Context, issueID, member, source, id pgtype.UUID, in WakeupEnableInput) (db.IssueWakeup, error) {
-	return s.save(ctx, issueID, member, source, id, WakeupInput{}, &in)
+	return s.save(ctx, issueID, member, source, id, WakeupInput{}, &in, nil)
 }
 
 // Save replaces a subscription explicitly; revisions fence obsolete queued work.
 func (s *IssueWakeupService) Save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput) (db.IssueWakeup, error) {
-	return s.save(ctx, issueID, member, source, existingID, in, nil)
+	return s.save(ctx, issueID, member, source, existingID, in, nil, nil)
 }
 
-func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput, enable *WakeupEnableInput) (db.IssueWakeup, error) {
+// ArmCommentDispatchFollowup persists one native deadline for this delivery
+// revision. The caller holds the comment delivery claim during this write.
+func (s *IssueWakeupService) ArmCommentDispatchFollowup(ctx context.Context, delivery db.CommentDeliveryObligation, member pgtype.UUID) error {
+	in := WakeupInput{
+		AgentID: util.UUIDToString(delivery.AgentID), ParentCommentID: util.UUIDToString(delivery.CommentID),
+		Kind: "at", Mode: "once", AfterSeconds: 86400,
+		Instruction: "Check the linked delegation comment and record the evidence that its requested outcome is verified. For live work, verify the revision actually serving before marking delivery complete.",
+	}
+	_, err := s.save(ctx, delivery.IssueID, member, delivery.AuthoringTaskID, pgtype.UUID{}, in, nil, &delivery)
+	return err
+}
+
+// RetireCommentDispatchFollowups runs under the issue lock in the comment
+// mutation transaction. Dispatch follow-ups use deterministic v5 IDs; native
+// user and system wakeups use v7 IDs. Include consumed one-shots so a queued
+// follow-up from just before the mutation fails the native claim fence.
+func RetireCommentDispatchFollowups(ctx context.Context, tx pgx.Tx, comment db.Comment) error {
+	_, err := tx.Exec(ctx, `UPDATE issue_wakeup SET enabled=false, disabled_at=now(), updated_at=now(), revision=revision+1
+		WHERE workspace_id=$1 AND issue_id=$2 AND parent_comment_id=$3
+		  AND disabled_at IS NULL AND substring(id::text, 15, 1)='5'`,
+		comment.WorkspaceID, comment.IssueID, comment.ID)
+	return err
+}
+
+func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, existingID pgtype.UUID, in WakeupInput, enable *WakeupEnableInput, dispatch *db.CommentDeliveryObligation) (db.IssueWakeup, error) {
 	var out db.IssueWakeup
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
@@ -418,12 +443,48 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if err != nil {
 		return out, err
 	}
+	if dispatch != nil && (!active || issue.Status == issuestatus.Backlog) {
+		return out, nil
+	}
 	if !active {
 		return out, fmt.Errorf("%w: issue is closed", ErrWakeupInput)
 	}
 	var now time.Time
 	if err = tx.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {
 		return out, err
+	}
+
+	var dispatchID pgtype.UUID
+	if dispatch != nil {
+		// Comment mutations take the same issue lock and withdraw old claims.
+		// Recheck the claim under that lock so an in-flight retry cannot arm
+		// an obsolete wakeup after an edit or delete commits.
+		current, err := q.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
+			WorkspaceID: dispatch.WorkspaceID, CommentID: dispatch.CommentID, AgentID: dispatch.AgentID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if current.CommentRevision != dispatch.CommentRevision || !current.LeaseUntil.Time.Equal(dispatch.LeaseUntil.Time) {
+			return out, nil
+		}
+		key := fmt.Sprintf("comment-dispatch:%s:%s:%d", util.UUIDToString(dispatch.CommentID), util.UUIDToString(dispatch.AgentID), dispatch.CommentRevision)
+		dispatchID = pgtype.UUID{Bytes: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)), Valid: true}
+		old, e := q.LockIssueWakeup(ctx, dispatchID)
+		switch {
+		case errors.Is(e, pgx.ErrNoRows):
+		case e != nil:
+			return out, e
+		case old.IssueID != issueID || old.WorkspaceID != issue.WorkspaceID:
+			return out, ErrWakeupConflict
+		default:
+			// The scheduler owns an overdue deadline. A delivery retry must
+			// preserve its due time, including after it has fired or been cancelled.
+			return old, tx.Commit(ctx)
+		}
 	}
 
 	if enable != nil {
@@ -616,6 +677,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		}
 	}
 	params := db.CreateIssueWakeupParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agent.ID, CreatedBy: member, SourceTaskID: source, ParentCommentID: parent, Instruction: in.Instruction, Kind: in.Kind, Mode: in.Mode, EventTypes: append([]string{}, in.EventTypes...), FilterAgentID: filterAgent, FilterTaskID: filterTask, FilterActorType: pgtype.Text{String: in.FilterActorType, Valid: in.FilterActorType != ""}, FilterActorID: filterActor, IntervalSeconds: pgtype.Int8{Int64: in.IntervalSeconds, Valid: in.IntervalSeconds > 0}, CronExpression: pgtype.Text{String: in.CronExpression, Valid: in.CronExpression != ""}, Timezone: in.Timezone, NextFireAt: next, ExpiresAt: expiresAt, ExpirySeconds: expirySeconds, OnTimeout: onTimeout, Condition: condition, MaxFires: maxFires}
+	if dispatchID.Valid {
+		params.ID = dispatchID
+	}
 	if existingID.Valid {
 		_, err = tx.Exec(ctx, `UPDATE issue_wakeup SET agent_id=$2,created_by=$3,source_task_id=$4,parent_comment_id=$5,instruction=$6,kind=$7,mode=$8,event_types=$9,filter_agent_id=$10,filter_task_id=$11,interval_seconds=$12,cron_expression=$13,timezone=$14,next_fire_at=$15,filter_actor_type=$16,filter_actor_id=$17,expires_at=$18,expiry_seconds=$19,on_timeout=$20,timed_out_at=NULL,condition=$21,max_fires=$22,condition_state='',fire_count=0,paused_reason=NULL,enabled=true,disabled_at=NULL,revision=revision+1,last_task_id=NULL,last_error=NULL,updated_at=now() WHERE id=$1`, existingID, params.AgentID, member, source, parent, in.Instruction, in.Kind, in.Mode, params.EventTypes, filterAgent, filterTask, params.IntervalSeconds, params.CronExpression, in.Timezone, next, params.FilterActorType, filterActor, expiresAt, expirySeconds, onTimeout, condition, maxFires)
 		if err == nil {
@@ -713,13 +777,13 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 }
 
 // authorizeRun is authorize plus the private-project rule every issue run
-// obeys (guardRunProjectAccess): the rule's creator and the agent's owner must
+// obeys (guardRunProjectsAccess): the rule's creator and the agent's owner must
 // both still see the issue's project.
 func (s *IssueWakeupService) authorizeRun(ctx context.Context, q *db.Queries, issue db.Issue, member pgtype.UUID, a db.Agent) error {
 	if err := s.authorize(ctx, q, issue.WorkspaceID, member, a); err != nil {
 		return err
 	}
-	if err := s.Tasks.guardRunProjectAccess(ctx, issue, a, member, member); err != nil {
+	if err := guardRunProjectsAccess(ctx, q, issue.WorkspaceID, a, member, member, issue.ProjectID); err != nil {
 		if errors.Is(err, ErrProjectAccessDenied) {
 			return ErrWakeupForbidden
 		}
@@ -1095,7 +1159,7 @@ func (s *IssueWakeupService) systemRuleRunWaiting(ctx context.Context, q *db.Que
 	if err != nil || !target.Agent.ID.Valid {
 		return false, err
 	}
-	runAs, err := s.childDoneRunAs(ctx, issue, target.Agent)
+	runAs, err := childDoneRunAs(ctx, q, issue, target.Agent)
 	if err != nil {
 		return false, err
 	}
@@ -1144,6 +1208,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 	}
 	if err = lockRunAdmission(ctx, q, prev.IssueID, prev.AgentID); err != nil {
+		// A deleted issue has no admission facts. Clean up its pending wakeup.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return qCleanupMissingWakeup(ctx, tx, prev.ID)
+		}
 		return err
 	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
@@ -1171,6 +1239,17 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if agent.ID.Valid && agent.RuntimeID != candidate.RuntimeID {
 		return tx.Commit(ctx)
 	}
+	// Deadline timers follow the issue's assignment and lifecycle at delivery.
+	// An obsolete deadline write disables the old revision in its transaction.
+	var deadlineTimer bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM issue_deadline WHERE issue_id=$1 AND workspace_id=$2 AND wakeup_id=$3)", issue.ID, issue.WorkspaceID, w.ID).Scan(&deadlineTimer); err != nil {
+		return err
+	}
+	if deadlineTimer {
+		status := issuestatus.Category(ctx, q, issue.WorkspaceID, issue.Status)
+		active = active && status == issuestatus.CategoryStarted &&
+			issue.AssigneeType.String == "agent" && issue.AssigneeID == w.AgentID
+	}
 	authErr := s.authorizeRun(ctx, q, issue, w.CreatedBy, agent)
 	policyRefused, err := issueWakeupPolicyRefusal(ctx, q, w)
 	if err != nil {
@@ -1183,6 +1262,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		message := "Wakeup disabled: issue closed or permission unavailable"
 		if policyRefused {
 			message = ErrProviderPolicyReplay.Error()
+		} else if deadlineTimer && !active && !w.DisabledAt.Valid && authErr == nil {
+			message = "deadline_issue_inactive"
 		}
 		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, message)
 		if err != nil {
@@ -1545,7 +1626,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				}
 			}
 		}
-		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain}
+		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_mode": w.Mode, "wakeup_evidence": evidence, "wakeup_chain": chain}
 		if fingerprint != "" {
 			wakeupContext["input_fingerprint"] = fingerprint // compared by the next clock firing (RC-329)
 		}

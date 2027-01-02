@@ -1,0 +1,20 @@
+{
+  "revision": "TcOPXKtC-2",
+  "frames": [
+    {
+      "file": "EsYPl9cuNj.html",
+      "width": 1440,
+      "height": 900,
+      "heading": "h1",
+      "startHeading": "Bạn cần tìm gì?",
+      "items": ".cards .dc-pages [data-kind=doc]",
+      "expectedItems": 73,
+      "minVisible": 6,
+      "content": "h1, h2, .dc-head, .dc-pages, .dc-foot, .tail button",
+      "cardGrid": {
+        "cards": ".cards .dc",
+        "actionLabels": ".dc-foot .dl-title"
+      }
+    }
+  ]
+}

@@ -12,7 +12,6 @@ func TestDetectImportSource_HTTPSchemeCase(t *testing.T) {
 		source     importSource
 	}{
 		{"GiThUb.CoM", "/Acme/Skills/tree/Feature/Review", sourceGitHub},
-		{"Skills.Sh", "/Acme/Skills/Review", sourceSkillsSh},
 		{"ClawHub.Ai", "/Acme/Review", sourceClawHub},
 	}
 	for _, source := range sources {

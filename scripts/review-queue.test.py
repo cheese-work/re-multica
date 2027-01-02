@@ -34,11 +34,22 @@ elif args[:2] == ["issue", "status"]:
         sys.exit("workflow_step_moved")
     Path(os.environ["PROMOTION"]).write_text(json.dumps(args))
 elif args[:2] == ["issue", "list"]:
-    print(json.dumps({"issues": [fixture["issue"]], "has_more": False}))
+    if "--metadata" in args:
+        if fixture.get("submission_read_failure"):
+            sys.exit(1)
+        head = args[args.index("--metadata") + 1].split("=", 1)[1]
+        issues = [issue for issue in fixture["submissions"]
+                  if issue["metadata"]["submission_revision"] == head]
+    else:
+        issues = [fixture["issue"]]
+    print(json.dumps({"issues": issues, "has_more": False}))
 elif args[:3] == ["project", "workflow", "get"]:
     print(json.dumps(fixture["workflow"]))
 elif args[:2] == ["issue", "pull-requests"]:
-    print(json.dumps({"pull_requests": fixture["linked"]}))
+    links = fixture.get("linked", [])
+    if args[2] in fixture["intake_links"]:
+        links = fixture["intake_links"][args[2]]
+    print(json.dumps({"pull_requests": links}))
 elif args[:2] == ["pr", "view"]:
     print(json.dumps(fixture["repos"]["org/a"][0]))
 elif args[:2] == ["issue", "runs"]:
@@ -95,6 +106,23 @@ class ReviewQueueTest(unittest.TestCase):
             "issue": {"id": "test-id", "status": "backlog", "assignee_id": "worker"},
         }
 
+        self.fixture.update(submissions=[], intake_links={})
+        for repo, numbers in (("org/a", (1, 2, 3)), ("org/b", (4,))):
+            for number in numbers:
+                self.record_submission(repo, number)
+
+    def record_submission(self, repo, number):
+        issue_id = f"submission-{number}"
+        url = f"https://github.com/{repo}/pull/{number}"
+        self.fixture["submissions"].append({
+            "id": issue_id, "metadata": {"submission_id": url, "submission_revision": "a" * 40},
+        })
+        owner, name = repo.split("/")
+        self.fixture["intake_links"][issue_id] = [
+            {"repo_owner": owner, "repo_name": name, "number": number,
+             "state": "draft", "html_url": url},
+        ]
+
     def run_check(self, repo="org/a", workflow="Build", promote=True):
         self.fixture_file.write_text(json.dumps(self.fixture))
         args = [sys.executable, str(SCRIPT), repo, "--cap", "3", "--workflow", workflow,
@@ -129,6 +157,41 @@ class ReviewQueueTest(unittest.TestCase):
         self.assertEqual(len(json.loads(released.stdout)["open_waiting"]), 2)
         self.assertTrue(self.promotion.exists())
 
+    def test_only_an_exact_head_submission_linked_to_this_pr_counts(self):
+        rows = self.fixture["repos"]["org/a"]
+        rows.extend([pr(5, draft=True), pr(6)])
+        rows[2]["headRefOid"] = "b" * 40
+        self.record_submission("org/b", 6)
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual([row["pr"] for row in json.loads(result.stdout)["open_waiting"]], [1, 2])
+        self.assertTrue(self.promotion.exists())
+
+    def test_submission_read_failure_leaves_work_parked(self):
+        self.fixture["submission_read_failure"] = True
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stderr or result.stdout)
+        self.assertFalse(self.promotion.exists())
+
+    def test_red_submitted_pr_does_not_count(self):
+        self.fixture["repos"]["org/a"][2]["statusCheckRollup"][0]["conclusion"] = "FAILURE"
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual([row["pr"] for row in json.loads(result.stdout)["open_waiting"]], [1, 2])
+        self.assertTrue(self.promotion.exists())
+
+    def test_promotion_requires_cap_three_and_verdict_login(self):
+        for cap, login in (("4", "reviewer-bot"), ("3", " ")):
+            with self.subTest(cap=cap, login=login):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), "org/a", "--cap", cap,
+                     "--reviewer-login", login, "--promote", "TEST-1"],
+                    env=self.env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                self.assertIn("--promote requires --cap 3 and --reviewer-login", result.stderr)
+                self.assertFalse(self.promotion.exists())
+
     def test_unknown_workflow_refuses_promotion_even_with_no_prs(self):
         for rows in ([pr(1), pr(2), pr(3)], []):
             with self.subTest(open_prs=len(rows)):
@@ -146,9 +209,10 @@ class ReviewQueueTest(unittest.TestCase):
                          [1, 2, 3])
         self.assertFalse(self.promotion.exists())
 
-    def test_draft_without_workflow_checks_does_not_count_or_block_promotion(self):
+    def test_unsubmitted_draft_without_checks_does_not_block_promotion(self):
         unfinished = pr(3, draft=True)
         unfinished["statusCheckRollup"] = []
+        self.fixture["submissions"].pop(2)
         self.fixture["repos"]["org/a"] = [pr(1, draft=True), pr(2, draft=True), unfinished]
         allowed = self.run_check()
         self.assertEqual(allowed.returncode, 0, allowed.stderr)

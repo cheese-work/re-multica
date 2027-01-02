@@ -63,6 +63,7 @@ export interface SkillActionsContext {
   currentUserId: string | null;
   /** Workspace owner/admin — may manage every agent, not only their own. */
   isAdmin: boolean;
+  canImportHosted: boolean;
 }
 
 // Add-to-agent dialog (multi-select; shared by row kebab and batch toolbar)
@@ -653,7 +654,7 @@ export function SkillRowActions({
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const origin = readOrigin(row.skill);
-  const canRefresh = row.canEdit && isRefreshableOrigin(origin);
+  const canRefresh = ctx.canImportHosted && row.canEdit && isRefreshableOrigin(origin);
 
   return (
     <>
@@ -737,7 +738,7 @@ export function SkillBatchToolbar({
 
   const allDeletable = rows.every((r) => r.canEdit);
   const updatable = rows.filter(
-    (r) => r.canEdit && isRefreshableOrigin(readOrigin(r.skill)),
+    (r) => ctx.canImportHosted && r.canEdit && isRefreshableOrigin(readOrigin(r.skill)),
   );
 
   const updateButton = (
@@ -777,18 +778,19 @@ export function SkillBatchToolbar({
           {t(($) => $.actions.add_to_agent)}
         </Button>
 
-        {updatable.length > 0 ? (
-          updateButton
-        ) : (
-          <Tooltip>
-            <TooltipTrigger
-              render={<span className="inline-flex">{updateButton}</span>}
-            />
-            <TooltipContent side="top">
-              {t(($) => $.actions.update_none)}
-            </TooltipContent>
-          </Tooltip>
-        )}
+        {ctx.canImportHosted &&
+          (updatable.length > 0 ? (
+            updateButton
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="inline-flex">{updateButton}</span>}
+              />
+              <TooltipContent side="top">
+                {t(($) => $.actions.update_none)}
+              </TooltipContent>
+            </Tooltip>
+          ))}
 
         {allDeletable ? (
           deleteButton
@@ -814,7 +816,7 @@ export function SkillBatchToolbar({
         rows={updatable}
         skippedCount={rows.length - updatable.length}
         ctx={ctx}
-        open={updateOpen}
+        open={ctx.canImportHosted && updateOpen}
         onOpenChange={setUpdateOpen}
         onUpdated={onClear}
       />

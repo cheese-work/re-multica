@@ -187,6 +187,8 @@
     "prop_thinking": "Рассуждения",
     "prop_speed": "Скорость",
     "prop_concurrency": "Параллелизм",
+    "minimal_brief_label": "Минимальные инструкции запуска",
+    "minimal_brief_desc": "В запусках по задачам инструкции запуска сокращаются до одной строки о Multica CLI, инструкций агента и списка репозиториев. Рекомендации Multica по рабочему процессу не включаются.",
     "prop_owner": "Владелец",
     "prop_created": "Создан",
     "avatar_label": "Аватар",
@@ -904,6 +906,8 @@
     "trigger_members_count_many": "{{count}} участников",
     "trigger_members_count_other": "{{count}} участников",
     "run_logs_title": "Журналы запусков",
+    "read_restricted_tool_details_label": "Может читать закрытые сведения об инструментах",
+    "read_restricted_tool_details_desc": "Агент может читать скрытые входные и выходные данные других запусков, если его запуск инициировал человек и у всех участников уже есть доступ.",
     "restrict_tool_details_label": "Ограничить сведения об инструментах",
     "restrict_tool_details_desc": "Входные и выходные данные инструментов в запусках агента видят только его владелец и администраторы рабочего пространства. Остальные видят, какие инструменты запускались и сколько это заняло."
   },
@@ -1004,6 +1008,7 @@
     "kind_tool": "Инструмент",
     "kind_thinking": "Рассуждение",
     "kind_error": "Ошибка",
+    "kind_notice": "Предупреждение",
     "group_calls_one": "{{count}} вызов",
     "group_calls_other": "Вызовов: {{count}}",
     "step_running": "Всё ещё выполняется",
@@ -1092,8 +1097,15 @@
     "details_source": "Источник"
   },
   "task_failure": {
+    "memory_limit_gb": "Недостаточно памяти (лимит {{limit, number}} GB)",
+    "memory_limit_mb": "Недостаточно памяти (лимит {{limit, number}} MB)",
+    "memory_retried": "Запланирована одна попытка с меньшим расходом памяти.",
+    "memory_retry_stopped": "Автоматический повтор остановлен.",
     "cancelled_by_system": "Отменено системой",
     "cancelled_by_actor": "Отменено пользователем {{name}}",
+    "stopped_by_script": "Остановлено скриптом с токеном пользователя {{name}} · {{reason}}",
+    "stopped_with_account": "Остановлено с аккаунта пользователя {{name}}",
+    "no_stop_reason": "причина не указана",
     "reasons": {
       "queued_expired": "Истёк срок ожидания в очереди",
       "runtime_offline": "Демон не в сети",
@@ -1101,6 +1113,8 @@
       "runtime_recovery": "Демон перезапущен",
       "runtime_access_revoked": "Доступ к среде выполнения отозван",
       "project_access_revoked": "Доступ к проекту потерян",
+      "verification_expired": "Не подтверждён вовремя",
+      "verification_unattributed": "Некому подтвердить этот запуск",
       "timeout": "Истекло время выполнения запуска",
       "cleanup_unconfirmed": "Не удалось подтвердить остановку процесса агента",
       "cleanup_blocked": "Прошлый запуск может идти; перезапустите вручную",
@@ -1120,6 +1134,7 @@
       "agent_error_provider_network": "Сетевая ошибка при обращении к провайдеру",
       "agent_error_provider_content_filter": "Заблокировано фильтром контента провайдера",
       "agent_error_process_failure": "Процесс агента аварийно завершился",
+      "resource_exhausted_memory": "Недостаточно памяти",
       "agent_error_empty_or_unparseable_output": "Агент не вернул пригодный к использованию результат",
       "agent_error_agent_timeout": "Истекло время ожидания агента",
       "agent_error_context_overflow": "Превышено окно контекста",
@@ -1141,6 +1156,26 @@
       "manual": "Отменено пользователем",
       "user_cancelled": "Отменено пользователем"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "Подтвердить и начать",
+    "start_one": "Начать {{count}} запуск",
+    "start_few": "Начать {{count}} запуска",
+    "start_many": "Начать {{count}} запусков",
+    "start_other": "Начать {{count}} запуска",
+    "expiry": "Запуск, который не начнётся в течение 24 часов, будет отменён.",
+    "chat": "Чат",
+    "doc": "Документ",
+    "autopilot": "Автопилот",
+    "untitled": "Запуск",
+    "start_failed": "Не удалось начать запуски",
+    "empty": "Ожидающих запусков больше нет.",
+    "load_failed": "Не удалось загрузить запуски.",
+    "retry": "Повторить",
+    "close": "Закрыть",
+    "waiting": "Ожидает двухэтапной аутентификации",
+    "waiting_for": "Ожидает подтверждения от {{name}}",
+    "verify": "Подтвердить"
   },
   "last_active": {
     "today": "Сегодня",
@@ -1329,6 +1364,7 @@
     "unrecorded_other": "Без записей об использовании: {{count}}"
   },
   "run_timeline": {
+    "checkout_unverified": "Запуск остался на этом компьютере. Не удалось подтвердить отправку изменений в удалённый репозиторий.",
     "spill_disk": "На {{from}} мало места на диске. Запуск перенесён на {{to}}.",
     "spill_memory": "На {{from}} мало оперативной памяти. Запуск перенесён на {{to}}.",
     "capacity_spill": "На {{from}} не было свободных слотов. Запуск перенесён на {{to}}.",

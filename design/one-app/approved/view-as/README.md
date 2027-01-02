@@ -1,6 +1,6 @@
 # View as · RC-1053
 
-[Doop r2.3](https://doop.congvc.dev/c/mRAnnjvGod?page=K4hdw38UrH) · [Prototype](https://doop.congvc.dev/c/mRAnnjvGod/proto?frame=ezJoe0wuJD) · [Manifest](manifest.json)
+Doop r2.3 · Prototype · [Manifest](manifest.json)
 
 Snapshot `_3CrTCYxV6` covers View as and replaces the [r2.2](../README.md) App-room viewer states. Mira Chen appears in both the list and map with App room access only in those states. Keep r2.2 for the other One app and Stop screens.
 

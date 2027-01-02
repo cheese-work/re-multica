@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -84,6 +85,13 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		h.TaskService.NotifySubIssueInputSettled(ctx, obligation.IssueID)
 		return nil
 	}
+	refuse := func() error {
+		if err := settle(); err != nil {
+			return err
+		}
+		h.revealMissedSteer(ctx, obligation)
+		return nil
+	}
 	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 		ID: obligation.CommentID, WorkspaceID: obligation.WorkspaceID,
 	})
@@ -94,7 +102,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return err
 	}
 	if !commentDeliveryInputMatches(obligation, comment) {
-		return settle()
+		return refuse()
 	}
 	issue, err := h.Queries.GetIssue(ctx, obligation.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -116,19 +124,24 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return err
 	}
 	if agent.ArchivedAt.Valid {
-		return settle()
+		return refuse()
 	}
 	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
 		return err
 	}
-	if coverage.Settled.Valid && coverage.Settled.Bool {
-		return settle()
-	}
-	if coverage.Planned {
+	settled := coverage.Settled.Valid && coverage.Settled.Bool
+	covered := settled || coverage.Planned
+	finishCovered := func() error {
+		if settled {
+			return settle()
+		}
 		// The release backs off the next check; the task's terminal event
 		// wakes this input when the task ends (registerCommentDeliveryWakeups).
 		return nil
+	}
+	if covered && !h.cfg.DispatchFollowupEnabled {
+		return finishCovered()
 	}
 	// Coverage and routing reads can wait while the author withdraws or edits
 	// the input. Revalidate the accepted version before resolving its recipient.
@@ -142,7 +155,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return err
 	}
 	if !commentDeliveryInputMatches(obligation, comment) {
-		return settle()
+		return refuse()
 	}
 	var parent *db.Comment
 	if comment.ParentID.Valid {
@@ -172,9 +185,18 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	}
 	for _, trigger := range triggers {
 		if trigger.Agent.ID == obligation.AgentID {
+			if covered {
+				if err := h.ensureCoveredCommentFollowup(ctx, obligation, trigger); err != nil {
+					return err
+				}
+				return finishCovered()
+			}
 			h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 			return nil
 		}
+	}
+	if covered {
+		return finishCovered()
 	}
 	fallback := reader.replayAcceptedAgentFallback(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts, uuidToString(obligation.AgentID))
 	if reads.err != nil {
@@ -184,7 +206,20 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		h.dispatchClaimedCommentDelivery(ctx, obligation, issue, fallback[0])
 		return nil
 	}
-	return settle()
+	return refuse()
+}
+
+// revealMissedSteer announces the receipt that listCommentSupplements hid
+// while a missed steer was accepted input. The hand-off was refused, so the
+// member has to see the failure and may send the comment again.
+func (h *Handler) revealMissedSteer(ctx context.Context, obligation db.CommentDeliveryObligation) {
+	if obligation.ActorType != "member" {
+		return
+	}
+	id := uuidToString(obligation.CommentID)
+	if len(h.listCommentSupplements(ctx, obligation.WorkspaceID, []pgtype.UUID{obligation.CommentID})[id]) > 0 {
+		h.publishCommentSupplementUpdate(ctx, obligation.WorkspaceID, obligation.CommentID)
+	}
 }
 
 // Capture errors even when an existing routing/permission helper returns only
@@ -291,6 +326,39 @@ func (h *Handler) commentDeliveryActorAllowed(ctx context.Context, obligation db
 	return h.canInvokeAgent(ctx, target, obligation.ActorType, uuidToString(obligation.ActorID), uuidToString(obligation.OriginatorUserID), uuidToString(obligation.WorkspaceID)), nil
 }
 
+// Covered input still owes its follow-up. Keep the delivery record available
+// for replay if the wakeup write fails.
+func (h *Handler) ensureCoveredCommentFollowup(ctx context.Context, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {
+	if !h.cfg.DispatchFollowupEnabled || trigger.Source != commentTriggerSourceMentionAgent {
+		return nil
+	}
+	allowed, err := h.commentDeliveryActorAllowed(ctx, obligation, trigger.Agent)
+	if err != nil || !allowed {
+		return err
+	}
+	return h.armCommentDispatchFollowup(ctx, obligation, trigger)
+}
+
+func (h *Handler) armCommentDispatchFollowup(ctx context.Context, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {
+	if !h.cfg.DispatchFollowupEnabled || trigger.Source != commentTriggerSourceMentionAgent {
+		return nil
+	}
+	member := obligation.OriginatorUserID
+	if obligation.ActorType == "member" {
+		member = obligation.ActorID
+	}
+	if !member.Valid {
+		// Native wakeups need a verifiable member sponsor.
+		return nil
+	}
+	svc := service.IssueWakeupService{Tasks: h.TaskService}
+	if err := svc.ArmCommentDispatchFollowup(ctx, obligation, member); err != nil {
+		slog.Warn("arm comment dispatch follow-up", "comment_id", uuidToString(obligation.CommentID), "error", err)
+		return err
+	}
+	return nil
+}
+
 func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation db.CommentDeliveryObligation, issue db.Issue, trigger commentAgentTrigger) (DispatchStatus, DispatchReasonCode) {
 	current, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
 		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID,
@@ -319,6 +387,9 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 		}
 		if allowed {
 			trigger.Agent = target
+			if err := h.armCommentDispatchFollowup(ctx, obligation, trigger); err != nil {
+				return DispatchDeferred, ReasonDeferred
+			}
 			status, reason, retry = h.resolveCommentTriggerEnqueueNow(ctx, issue, trigger, obligation)
 		}
 	}
@@ -335,5 +406,6 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 	}); err != nil {
 		return DispatchBlocked, ReasonInternalError
 	}
+	h.revealMissedSteer(ctx, obligation)
 	return status, reason
 }

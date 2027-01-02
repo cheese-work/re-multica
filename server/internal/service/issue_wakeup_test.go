@@ -26,6 +26,7 @@ func wakeFixture(t *testing.T) (principalFixture, *IssueWakeupService, pgtype.UU
 	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
 	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
+	onOneConnection(t, f.svc.TaskSvc, f.Pool)
 	return f, &IssueWakeupService{Tasks: f.svc.TaskSvc}, parseTestUUID(t, issue), agent
 }
 func parseTestUUID(t *testing.T, s string) pgtype.UUID {
@@ -390,5 +391,31 @@ func TestIssueWakeupStopsAfterCyberPolicyOnRetry(t *testing.T) {
 	wakeDispatch(t, s, other)
 	if n := wakeRuns(t, f, other.ID); n != 0 {
 		t.Fatalf("different wakeup on the held issue started %d runs", n)
+	}
+}
+
+func TestIssueDeadlineTimerWakesOnce(t *testing.T) {
+	f, svc, issue, agent := wakeFixture(t)
+	ctx := context.Background()
+	f.Exec(t, "UPDATE issue SET status='in_progress', assignee_type='agent', assignee_id=$2, due_date=current_date WHERE id=$1", issue, agent)
+	var wakeupID pgtype.UUID
+	f.QueryRow(t, `
+INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, next_fire_at)
+VALUES (gen_random_uuid(), $1, $2, $3, $4, 'deadline passed', 'at', 'once', now()-interval '1 minute')
+RETURNING id`, f.WorkspaceID, issue, agent, f.UserID).Scan(&wakeupID)
+	f.Exec(t, "INSERT INTO issue_deadline (issue_id,workspace_id,basis,member_set,wakeup_id) VALUES ($1,$2,'test',false,$3)",
+		issue, f.WorkspaceID, wakeupID)
+
+	workspace := parseTestUUID(t, f.WorkspaceID)
+	for range 2 {
+		if err := svc.TickWorkspaces(ctx, workspace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	f.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_id'=$3",
+		issue, agent, util.UUIDToString(wakeupID)).Scan(&count)
+	if count != 1 {
+		t.Fatalf("got %d deadline runs after two sweeps, want 1", count)
 	}
 }

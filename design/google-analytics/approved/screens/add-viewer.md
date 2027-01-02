@@ -1,7 +1,5 @@
 # Add Viewer
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=MPW9UYjPm_)
-
 ## Purpose
 
 A GA4 administrator adds the service account as Viewer, checks access and stops at Not placed yet.

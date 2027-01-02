@@ -375,7 +375,7 @@ func (h *Handler) stopPreviousAssigneeRuns(ctx context.Context, prev, issue db.I
 	if len(tasks) == 0 {
 		return
 	}
-	actor := service.TaskCancellationActor{Type: actorType}
+	actor := service.TaskCancellationActor{Type: actorType, Source: runActionSource(ctx)}
 	if id, err := parseUUIDString(actorID); err == nil {
 		actor.ID = id
 		actor.Name = h.actorDisplayName(ctx, issue.WorkspaceID, actorType, id)

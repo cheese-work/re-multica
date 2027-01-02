@@ -3,6 +3,7 @@
 // Installation names (repository, owners, actors) come from repository variables. Host commands,
 // paths and the health URL come from a private host config file (KEY=VALUE lines), never from code.
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -262,18 +263,171 @@ async function api(env, path, fetchImpl) {
 // The start of the 8-hour slot a time falls in: 06:17, 14:17 or 22:17 ICT (07:17 UTC and every 8 h).
 export const slot = (ms, period = 8 * 3600e3, start = (7 * 60 + 17) * 60e3) => Math.floor((ms - start) / period) * period + start;
 
-// The newest main commit whose CI was green when this run's slot started. GitHub starts timers hours
-// late, so many runs may serve one slot; this makes all of them, and their reruns, choose one commit.
-// `tried` says that an earlier run already chose it: a slot repeats neither a failure nor a skip.
+const SLOT_LENGTH = 8 * 3600e3;
+const SLOT_LIMIT = 3;
+const FAILED_LOOKUP_LIMIT = 16;
+const RECENT_LOOKUP_LIMIT = 4;
+const SLOT_REPORT = /^slot ([0-9a-f]{40})$/;
+
+function slotRecord(jobs) {
+  const report = jobs.find((job) => SLOT_REPORT.test(job.name) && job.conclusion !== "skipped");
+  if (report?.conclusion && report.conclusion !== "cancelled") {
+    const passed = (name) => report.steps?.some((step) => step.name === name && step.conclusion === "success");
+    const states = [
+      ["Safe to retry", "retry"],
+      ["Approval required", "approval"],
+      ["Baseline blocked", "blocked"],
+      ["Slot shipped", "shipped"],
+      ["Slot satisfied", "satisfied"],
+    ];
+    return { sha: report.name.slice(5), state: states.find(([name]) => passed(name))?.[1] ?? "closed" };
+  }
+  // Legacy runs and interrupted runs may only have the deploy job. Once that
+  // job started, treat a missing outcome as unsafe to retry.
+  const deploy = jobs.find((job) => /^deploy [0-9a-f]{40}$/.test(job.name) && job.conclusion !== "skipped");
+  if (deploy) {
+    const verified = jobs.some((job) => job.name === "verify" && job.conclusion === "success");
+    return { sha: deploy.name.slice(7), state: deploy.conclusion === "success" && verified ? "shipped" : "closed" };
+  }
+}
+
+async function hasClosedMark(request, sha, repository) {
+  const mark = `cd-closed-${sha}`;
+  const { artifacts } = await request(`actions/artifacts?per_page=100&name=${mark}`);
+  for (const artifact of artifacts) {
+    const source = artifact.workflow_run;
+    if (artifact.name !== mark || artifact.expired || !source?.id || source.head_branch !== "main" ||
+        source.repository_id !== source.head_repository_id) continue;
+    const run = await request(`actions/runs/${source.id}`);
+    if (run.path === DEPLOY && run.repository?.full_name === repository &&
+        run.head_branch === "main" && SLOT_EVENTS.includes(run.event)) return true;
+  }
+  return false;
+}
+
+// Automatic triggers share the slot concurrency group. Only explicit pre-cutover
+// stops can spend another attempt, even when a newer commit has become green.
 export async function candidate(env, fetchImpl = fetch) {
-  const start = slot(Date.parse((await api(env, `actions/runs/${env.GITHUB_RUN_ID}`, fetchImpl)).created_at));
-  const best = await latestGreenMain((path) => api(env, path, fetchImpl), start);
-  if (!best) throw new GateError(`no main commit had green CI at ${new Date(start).toISOString()}`);
-  const first = slot(Date.parse(best.updated_at) - 1) + 8 * 3600e3; // the first slot that could choose it
-  const { workflow_runs: runs } = await api(env, `actions/workflows/cd-deploy.yml/runs?branch=main&per_page=100&created=%3E%3D${new Date(first).toISOString().slice(0, 19)}Z`, fetchImpl);
-  // Skipped: the schedule was off. Cancelled: a waiting run that a newer one replaced.
-  const tried = runs.some((r) => SLOT_EVENTS.includes(r.event) && r.id < Number(env.GITHUB_RUN_ID) && !["skipped", "cancelled"].includes(r.conclusion));
-  return { sha: best.head_sha, tried };
+  const request = (path) => api(env, path, fetchImpl);
+  const id = Number(env.GITHUB_RUN_ID);
+  const run = await request(`actions/runs/${id}`);
+  const start = slot(Date.parse(run.created_at));
+  if (env.GITHUB_RUN_ATTEMPT === "1" && Date.parse(run.run_started_at) >= start + SLOT_LENGTH) {
+    return { tried: true, stop: "the queued attempt started after its slot ended" };
+  }
+  const isClosed = (sha) => hasClosedMark(request, sha, env.GITHUB_REPOSITORY);
+  const approveRerun = async (sha, alreadyClosed = false) => {
+    fail(alreadyClosed || await isClosed(sha) ? [`the original attempt for ${sha} is closed after a deploy or unknown failure`] : []);
+    return { sha, tried: false };
+  };
+  if (env.GITHUB_RUN_ATTEMPT > 1) {
+    // An authorized rerun approves the originally selected SHA, not a later green commit.
+    const { jobs } = await request(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
+    const original = slotRecord(jobs);
+    if (original) return approveRerun(original.sha, original.state === "closed");
+  }
+  // The cutoff for legacy manual reruns is unchanged. New attempts re-resolve main.
+  const best = await latestGreenMain(request, env.GITHUB_RUN_ATTEMPT > 1 ? start : start + SLOT_LENGTH - 1);
+  if (!best) throw new GateError("no main commit had green CI for this slot");
+  if (env.GITHUB_RUN_ATTEMPT > 1) return approveRerun(best.head_sha);
+
+  const sha = best.head_sha;
+  const since = Math.min(start, Date.parse(best.created_at ?? best.updated_at));
+  const end = start + SLOT_LENGTH;
+  const iso = (ms) => new Date(ms).toISOString().replace(".000", "");
+  const listRuns = (status, limit, range = `${iso(start)}..${iso(end - 1000)}`) => {
+    const created = encodeURIComponent(range);
+    return request(`actions/workflows/cd-deploy.yml/runs?branch=main&status=${status}&per_page=${limit}&created=${created}`);
+  };
+  const earlier = (r) => SLOT_EVENTS.includes(r.event) && r.id !== id && Date.parse(r.created_at) < end;
+  const read = async (r) => ({
+    record: slotRecord((await request(`actions/runs/${r.id}/jobs?per_page=100`)).jobs),
+    sameSlot: Date.parse(r.created_at) >= start,
+  });
+  const [failed, timedOut, cancelled, successful] = await Promise.all([
+    listRuns("failure", FAILED_LOOKUP_LIMIT),
+    listRuns("timed_out", FAILED_LOOKUP_LIMIT),
+    listRuns("cancelled", RECENT_LOOKUP_LIMIT),
+    listRuns("success", RECENT_LOOKUP_LIMIT),
+  ]);
+  const failures = [...failed.workflow_runs, ...timedOut.workflow_runs].filter(earlier);
+  const stop = (reason) => ({
+    sha, tried: true, stop: reason,
+    ...(failures.length && { reportedBy: failures[0].id }),
+  });
+  const closed = (target) => stop(`deployment of ${target} failed after cutover began or its outcome is unknown`);
+  if (failed.total_count + timedOut.total_count > FAILED_LOOKUP_LIMIT || failures.length > FAILED_LOOKUP_LIMIT) {
+    return stop("too many failed runs to verify retry safety");
+  }
+  // Cancelled ticks are often displaced while queued. Use a small recent sample;
+  // the E5 plan also refuses to proceed if an interrupted cutover armed the host.
+  const records = await Promise.all([...failures, ...cancelled.workflow_runs.filter(earlier)].map(read));
+  let attempts = 0;
+  let approval = false;
+  for (const { record, sameSlot } of records) {
+    if (!record) continue;
+    if (record.state === "closed" && (sameSlot || record.sha === sha)) {
+      return closed(record.sha);
+    }
+    if ((record.state === "shipped" && sameSlot) || (record.sha === sha && ["satisfied", "shipped"].includes(record.state))) return { sha, tried: true };
+    if (sameSlot && ["retry", "blocked"].includes(record.state)) attempts++;
+    if (sameSlot && record.sha === sha && record.state === "approval") approval = true;
+  }
+
+  // The deployment record is independent of the number of successful no-op ticks.
+  const deployments = await request(`deployments?environment=e5-production&per_page=${RECENT_LOOKUP_LIMIT}`);
+  for (const deployment of deployments) {
+    const created = Date.parse(deployment.created_at);
+    if (created < start || created >= end) continue;
+    const [status] = await request(`deployments/${deployment.id}/statuses?per_page=1`);
+    if (status?.state !== "success") continue;
+    const runPrefix = `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${env.GITHUB_REPOSITORY}/actions/runs/`;
+    const publisher = status.log_url?.startsWith(runPrefix) && /^(\d+)(?:\/|$)/.exec(status.log_url.slice(runPrefix.length));
+    if (publisher) {
+      const source = await request(`actions/runs/${publisher[1]}`);
+      if (Date.parse(source.created_at) < start) continue;
+    }
+    return { sha, tried: true };
+  }
+  const recent = await Promise.all(successful.workflow_runs.filter(earlier).map(read));
+  if (recent.some(({ record, sameSlot }) => record &&
+    ((record.state === "shipped" && sameSlot) || (record.sha === sha && ["satisfied", "shipped"].includes(record.state))))) {
+    return { sha, tried: true };
+  }
+  if (await isClosed(sha)) return closed(sha);
+  // Check recent runs that may predate the artifact or have stopped before it was saved.
+  // Their failures must not consume this slot's history or retry budget.
+  if (since < start) {
+    const range = `${iso(since)}..${iso(start - 1000)}`;
+    const older = await Promise.all(["failure", "timed_out", "cancelled"].map(
+      (status) => listRuns(status, RECENT_LOOKUP_LIMIT, range),
+    ));
+    const records = await Promise.all(older.flatMap(({ workflow_runs }) => workflow_runs.filter(earlier)).map(read));
+    if (records.some(({ record }) => record?.sha === sha && record.state === "closed")) return closed(sha);
+  }
+  if (approval) {
+    return { sha, tried: true, notice: "This candidate still needs approval. See the failed approval attempt for the authorized rerun." };
+  }
+  if (attempts >= SLOT_LIMIT) return stop(`the slot reached its ${SLOT_LIMIT}-attempt limit`);
+  return { sha, tried: false };
+}
+
+export function slotResult({ plan, planResult, deploy, cutoverStep, verify, cutover, authorize, build, state, notice }) {
+  if (verify === "success" && cutover === "true") return { state: "shipped", reason: "Cutover verified." };
+  if (["current", "unchanged"].includes(plan) || verify === "success") return { state: "satisfied", reason: "The candidate is verified or no image needs deploying." };
+  if (notice) return { state: "approval", reason: notice };
+  if (plan === "approval") return { state: "approval", reason: "Migration approval required. See the plan job for the migration list and authorized rerun." };
+  if (deploy === "skipped" && (build === "failure" || authorize === "failure")) {
+    return { state: "retry", reason: "Qualification lookup or image build failed before deploy." };
+  }
+  if (plan === "blocked") return { state: "blocked", reason: "The E5 baseline is unhealthy or blocked. See the plan job." };
+  if ((deploy === "skipped" && planResult === "failure") || (deploy === "failure" && cutoverStep === "skipped")) {
+    return { state: "retry", reason: "The deploy plan or artifact admission failed before cutover." };
+  }
+  if (["pull-failed", "registry-failed"].includes(state)) {
+    return { state: "retry", reason: "Registry login or image pull failed before cutover." };
+  }
+  return { state: "closed", reason: "Deploy or verification failed without a confirmed pre-cutover stop. See the plan, deploy and verify job logs." };
 }
 
 // A run that may hold a qualification record. A slot builds inside its own cd-deploy.yml run, where
@@ -350,16 +504,21 @@ function checkHoldHealth(cfg, run, podman, env) {
 // a later job checks that E5 still serves that baseline and recreates dead containers at most once.
 // `plan` (with dryRun) says before any build whether the candidate is worth one.
 export async function cutover(o, deps = {}) {
-  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, served = () => {} } = deps;
+  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, summary = (line) => {
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n");
+  }, served = () => {}, pullFailed = () => {}, baselineBlocked = () => {} } = deps;
   const cfg = Object.fromEntries(readFileSync(o.config, "utf8").split("\n").map((l) => l.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
   fail(HOST_KEYS.filter((k) => !cfg[k]).map((k) => `host config lacks ${k}`));
   const podman = cfg.PODMAN || "podman";
   // When a job ends, its runner kills every process whose environment holds the job's tracking id.
   // conmon and rootlessport inherit the environment of whatever starts a container.
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
-  const exec = (cmd, args, trim = true) => {
-    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, env });
-    if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
+  const exec = (cmd, args, trim = true, timeout = 900_000) => {
+    const r = run(cmd, args, { encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, env });
+    if (r.error || r.status !== 0) {
+      const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").pop();
+      throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${detail}`, { cause: r.error });
+    }
     return trim ? (r.stdout ?? "").trim() : (r.stdout ?? "");
   };
   if (!o.verify) checkHoldHealth(cfg, run, podman, env);
@@ -438,11 +597,79 @@ export async function cutover(o, deps = {}) {
     }
   };
   const override = join(cfg.STATE_DIR, "images.yml");
-  const up = (t) => {
-    // podman-compose starts neither container before both have stopped. The backend stops at once, but the
-    // web server waits for its open connections, by default until it is killed after 10 seconds.
+  const project = (container) => {
+    if (container) return exec(podman, ["inspect", container, "--format",
+      '{{index .Config.Labels "io.podman.compose.project"}}'], true, 5_000);
+    // Recovery may find both app containers missing. Match the Compose-generated names.
+    const name = cfg.BACKEND_CONTAINER.match(/^(.+)_backend_1$/)?.[1];
+    return cfg.WEB_CONTAINER === `${name}_frontend_1` ? name : "";
+  };
+  const postgres = (name) => {
+    fail(!name || name === "<no value>" ? ["cannot identify the Podman Compose project"] : []);
+    const id = exec(podman, ["ps", "-aq", "--filter", `label=io.podman.compose.project=${name}`,
+      "--filter", "label=com.docker.compose.service=postgres"], true, 5_000);
+    fail(!/^[a-f0-9]{12,64}$/.test(id) ? [`expected one Postgres container in Compose project ${name}`] : []);
+    return id;
+  };
+  const checkScheduler = async (name) => {
+    const id = postgres(name);
+    const image = exec(podman, ["inspect", id, "--format", "{{.Image}}"], true, 5_000);
+    const probeName = `cd-health-${randomUUID()}`;
+    let status = "unknown|0";
+    try {
+      exec(podman, ["run", "--detach", "--rm", "--name", probeName, "--pull=never", "--network=none",
+        "--image-volume=ignore", "--entrypoint", "/bin/sleep",
+        "--health-cmd=/bin/true", "--health-interval=2s", image, "30"], true, 15_000);
+      for (let i = 0; i < 4; i++) {
+        status = exec(podman, ["inspect", probeName, "--format",
+          "{{.State.Health.Status}}|{{len .State.Health.Log}}"], true, 5_000);
+        if (status.startsWith("healthy|")) break;
+        if (i < 3) await sleep(2_000);
+      }
+    } catch (err) {
+      if (!(err instanceof GateError)) throw err;
+      status = err.message;
+    } finally {
+      try {
+        // The probe's PID 1 can ignore SIGTERM. Skip the default stop grace period.
+        exec(podman, ["rm", "-f", "--time", "0", "--ignore", probeName], true, 10_000);
+      } catch (err) {
+        if (!(err instanceof GateError)) throw err;
+        const warning = `WARNING: Podman health scheduler probe cleanup failed (${probeName}): ${err.message}`;
+        log(warning);
+        summary(warning);
+      }
+    }
+    const line = status.startsWith("healthy|")
+      ? "Podman health scheduler preflight: automatic check passed."
+      : `WARNING: Podman health scheduler preflight did not pass (${status}); cutover will check Postgres directly.`;
+    log(line);
+    summary(line);
+  };
+  const up = async (t, name) => {
+    // Create with the original dependency graph. Start in order after checking Postgres ourselves,
+    // so Compose cannot enter its unbounded service_healthy wait.
     writeFileSync(override, `services:\n  backend:\n    image: ${t.backend}\n  frontend:\n    image: ${t.web}\n    stop_grace_period: 2s\n`);
-    exec(cfg.COMPOSE, ["-f", override, "up", "-d", "--no-build", "backend", "frontend"]);
+    exec(cfg.COMPOSE, ["-f", override, "up", "--no-start", "--no-build", "backend", "frontend"]);
+    const id = postgres(name);
+    exec(podman, ["start", id], true, 15_000);
+    const deadline = performance.now() + 60_000;
+    let reason = "no successful health check";
+    for (let attempt = 0; attempt < 20 && performance.now() < deadline; attempt++) {
+      const check = run(podman, ["healthcheck", "run", id], { encoding: "utf8", env,
+        timeout: Math.max(1, Math.min(5_000, Math.floor(deadline - performance.now()))) });
+      if (check.status === 0) {
+        exec(podman, ["start", cfg.BACKEND_CONTAINER]);
+        exec(podman, ["start", cfg.WEB_CONTAINER]);
+        return;
+      }
+      reason = check.error?.message || check.stderr?.trim() || check.stdout?.trim() || `health check exited ${check.status}`;
+      if (attempt < 19 && performance.now() < deadline) await sleep(Math.min(3_000, deadline - performance.now()));
+    }
+    const health = run(podman, ["inspect", id, "--format", "{{range .State.Health.Log}}{{.Output}}{{end}}"],
+      { encoding: "utf8", timeout: 3_000, env });
+    if (health.status === 0 && health.stdout?.trim()) reason += `: ${health.stdout.trim().split("\n").at(-1)}`;
+    fail([`Postgres did not pass its health check within the 60s budget: ${reason.replace(/\s+/g, " ")}`]);
   };
 
   // Frees the disk of releases other than these. Without --force podman keeps an image that a
@@ -494,8 +721,9 @@ export async function cutover(o, deps = {}) {
     // the entrypoint's migrate step has nothing to do. `up` alone keeps a container that looks Up, and
     // one without conmon cannot be restarted. The job fails either way, because E5 was down.
     const backendDead = !s.backendReady || s.backend !== m.backend;
+    const name = project(s.web ? cfg.WEB_CONTAINER : s.backend ? cfg.BACKEND_CONTAINER : "");
     for (const c of [cfg.WEB_CONTAINER, ...(backendDead ? [cfg.BACKEND_CONTAINER] : [])]) exec(podman, ["rm", "-f", "--ignore", c]);
-    up(m);
+    await up(m, name);
     const after = await settle(m);
     fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after, m)}`}`]);
   }
@@ -506,9 +734,16 @@ export async function cutover(o, deps = {}) {
     save({ state: "clear", ...pick(now), adopted: true, job });
     return current();
   }
-  if (!m) fail(["no runner baseline on E5; an allowed actor must check E5 and dispatch with adopt"]);
-  if (m.state !== "clear") fail([`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}; an allowed actor must check E5 and dispatch with adopt`]);
+  if (!m) {
+    baselineBlocked();
+    fail(["no runner baseline on E5; an allowed actor must check E5 and dispatch with adopt"]);
+  }
+  if (m.state !== "clear") {
+    baselineBlocked();
+    fail([`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}; an allowed actor must check E5 and dispatch with adopt`]);
+  }
   if (!same(now, m)) {
+    baselineBlocked();
     const reason = `E5 differs from the last runner deployment: ${found(now, m)}`;
     save({ ...m, state: "suspended", reason, job });
     fail([reason]);
@@ -532,7 +767,27 @@ export async function cutover(o, deps = {}) {
   if (o.dryRun) return "planned";
 
   // Pull before arming: a registry failure must neither suspend deployments nor start an outage.
-  for (const image of [target.backend, target.web]) exec(podman, ["pull", image]);
+  const authFailure = /unauthorized|forbidden|denied|authentication required|invalid credentials|\b(?:401|403)\b/i;
+  const transient = /blob unknown|connection (?:reset|refused|aborted)|timed? out|timeout|unexpected EOF|network is unreachable|no route to host|temporary failure in name resolution|context deadline exceeded|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i;
+  for (const image of [target.backend, target.web]) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        exec(podman, ["pull", image]);
+        break;
+      } catch (err) {
+        // Only retry Podman diagnostics. A local timeout already consumed 900 s of the job.
+        if (!(err instanceof GateError)) throw err;
+        if (err.cause || attempt >= 3 || authFailure.test(err.message) || !transient.test(err.message)) {
+          pullFailed();
+          throw err;
+        }
+        log(`Retrying candidate pull after attempt ${attempt}`);
+        await sleep(attempt * 5000);
+      }
+    }
+  }
+  const name = project(cfg.BACKEND_CONTAINER);
+  await checkScheduler(name);
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
   const apply = async (t) => {
@@ -541,7 +796,7 @@ export async function cutover(o, deps = {}) {
       exec(podman, ["pull", t.backend]);
       exec(podman, ["pull", t.web]);
       hold();
-      up(t);
+      await up(t, name);
       s = await settle(t);
     } catch (err) {
       if (!(err instanceof GateError)) throw err;
@@ -600,7 +855,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       if (unsafe.length) {
         const message = "Scheduled deploy needs approval for migrations: " + unsafe.join(", ");
         if (process.argv[4] === "--strict") {
-          throw new GateError(message + ". Use additive SQL or split out the migration for separate deployment approval.");
+          throw new GateError(message
+            + ". Use additive SQL or split out the migration for separate deployment approval."
+            + " Add migration-deploy-approved only after Cheese approves the deploy."
+            + " Merging blocks later scheduled deploys until an authorized actor reruns the slot.");
         }
         console.log("::notice::" + message);
       }
@@ -610,13 +868,28 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     authorize: async () => {
       const isSlot = SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME);
       const c = !isSlot ? {} : env.CANDIDATE_SHA ? { sha: env.CANDIDATE_SHA } : await candidate(env);
+      if (c.stop) {
+        const prior = c.reportedBy && `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${c.reportedBy}`;
+        const message = prior ? `${c.stop}. See the [failed slot run](${prior}).` : c.stop;
+        if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `### Not deployed${c.sha ? `: ${c.sha}` : ""}\n\n${message}\n`);
+        if (!prior) throw new GateError(c.stop);
+        return output({ sha: c.sha, deploy: "false", notice: "", stopped: "true" });
+      }
+      if (c.notice && env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(env.GITHUB_STEP_SUMMARY, `### Awaiting approval: ${c.sha}\n\n${c.notice}\n`);
+      }
       const r = authorize({ ...env, SLOT_SHA: c.sha }, isSlot ? await merger(env, c.sha) : "");
       if (c.tried && env.GITHUB_RUN_ATTEMPT === "1") return output({ sha: c.sha, deploy: "false", notice: "" });
       if (env.CANDIDATE_SHA) fail(r.deploy === "true" && r.sha === env.CANDIDATE_SHA ? [] : [`attempt ${env.GITHUB_RUN_ATTEMPT} may not deploy ${env.CANDIDATE_SHA}`]);
       return output(r);
     },
     // Says whether a slot has work before anything is built.
-    plan: async () => output({ state: await cutover({ ...slotOptions, config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, dryRun: true, plan: true }) }),
+    plan: async () => output({
+      state: await cutover(
+        { ...slotOptions, config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, dryRun: true, plan: true },
+        { baselineBlocked: () => output({ state: "blocked" }) },
+      ),
+    }),
     // A slot builds when this finds no successful run; a manual run needs one.
     find: async () => {
       const found = await qualification(env, env.CANDIDATE_SHA, fetch, SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME));
@@ -634,16 +907,21 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         dryRun: env.DRY_RUN === "true",
         attempt: env.GITHUB_RUN_ATTEMPT,
         runner: env.RUNNER_NAME,
-      });
+      }, { pullFailed: () => output({ state: "pull-failed" }) });
       return output({ state });
     },
+    "slot-result": () => output(slotResult({
+      plan: env.PLAN_STATE, planResult: env.PLAN_RESULT, deploy: env.DEPLOY_RESULT, cutoverStep: env.CUTOVER_STEP,
+      verify: env.VERIFY_RESULT, cutover: env.VERIFIED_CUTOVER,
+      authorize: env.AUTHORIZE_RESULT, build: env.BUILD_RESULT, state: env.DEPLOY_STATE, notice: env.APPROVAL_NOTICE,
+    })),
     verify: () => cutover(
       { config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true, run: env.GITHUB_RUN_ID, deployState: env.DEPLOY_STATE },
       { served: (sha, rolledBack) => output({ served: sha, rolled_back: rolledBack }) },
     ),
   };
   try {
-    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs migrations <base>|authorize|plan|find|admit <record>|cutover|verify");
+    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs migrations <base>|authorize|plan|find|admit <record>|cutover|verify|slot-result");
     console.log(await commands[cmd]());
   } catch (err) {
     if (!(err instanceof GateError)) throw err;

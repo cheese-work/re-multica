@@ -1,0 +1,147 @@
+{
+  "canvas": "mRAnnjvGod",
+  "page": "9t7L7y9kDD",
+  "version": "v1",
+  "indexRevision": "xNKCChy58O",
+  "frames": [
+    {
+      "id": "JAqxf9uVBx",
+      "name": "v1 · A · Owner / 1440",
+      "updatedAt": "2026-12-31T01:36:54.426Z",
+      "width": 1440,
+      "height": 1000,
+      "file": "frames/owner-1440.html",
+      "sha256": "6fc9d424922f0a7f4208d8c401cba76581017090d9a06f1ad22148e5e6f4a140",
+      "revision": "M1o1q3nLRF"
+    },
+    {
+      "id": "Wy2ILlSXkB",
+      "name": "v1 · A · Owner / 390",
+      "updatedAt": "2026-12-31T01:36:55.244Z",
+      "width": 390,
+      "height": 844,
+      "file": "frames/owner-390.html",
+      "sha256": "5284ca8ee0609615e61787257cb93eb689c7d1d16eff4ebe6a2e1e650e153aa0",
+      "revision": "ztK3cLwR1N"
+    },
+    {
+      "id": "bnsEBJk5vR",
+      "name": "v1 · A · Admin / 1440",
+      "updatedAt": "2026-12-31T01:35:57.786Z",
+      "width": 1440,
+      "height": 1000,
+      "file": "frames/admin-1440.html",
+      "sha256": "84412f3c1bf8516800e13c026b9136d500e27fb8d7466a90686e07a8fe5b3d07",
+      "revision": "-vgCO5cwHg"
+    },
+    {
+      "id": "El1LU3_80P",
+      "name": "v1 · A · Admin / 390",
+      "updatedAt": "2026-12-31T01:35:58.237Z",
+      "width": 390,
+      "height": 844,
+      "file": "frames/admin-390.html",
+      "sha256": "e200b5f39096e094c40203fd67f279f4501b585fbfedee730d37c9dd05cd71a1",
+      "revision": "NJQFRc9ES_"
+    },
+    {
+      "id": "5iag9qVjz3",
+      "name": "v1 · Member · Summary shown / 1440",
+      "updatedAt": "2026-12-31T01:36:05.671Z",
+      "width": 1440,
+      "height": 1000,
+      "file": "frames/member-shown-1440.html",
+      "sha256": "075e0fa5ca15e8bee4757425a609fd476f3779c0b9cc9646c8ddefbfa59bf8ce",
+      "revision": "G0yUc95KfS"
+    },
+    {
+      "id": "6EckG-cKzM",
+      "name": "v1 · Member · Summary shown / 390",
+      "updatedAt": "2026-12-31T01:36:10.192Z",
+      "width": 390,
+      "height": 844,
+      "file": "frames/member-shown-390.html",
+      "sha256": "6bd866dc4b4fff4d3cd9a22960348365f4f645a24d3e4b6db60ffec1a992525b",
+      "revision": "3HuwU7RfkN"
+    },
+    {
+      "id": "i_k21rl9pk",
+      "name": "v1 · Member · Summary hidden / 1440",
+      "updatedAt": "2026-12-31T01:36:10.640Z",
+      "width": 1440,
+      "height": 1000,
+      "file": "frames/member-hidden-1440.html",
+      "sha256": "f74d0ad428ba4a133d8a31b4727e1567303e57e9b6b1cd79e2fc71dd4f45a2fd",
+      "revision": "lZ8CI7f0qt"
+    },
+    {
+      "id": "79y8O5J96k",
+      "name": "v1 · Member · Summary hidden / 390",
+      "updatedAt": "2026-12-31T01:36:11.151Z",
+      "width": 390,
+      "height": 844,
+      "file": "frames/member-hidden-390.html",
+      "sha256": "cbff7c713581cf51fec603d22b878658b7d1f1dd195980eb4da0ca8117c2a5bc",
+      "revision": "JTlMWfCg7B"
+    },
+    {
+      "id": "iZZ4o7TEiq",
+      "name": "v1 · Guest · Summary hidden / 1440",
+      "updatedAt": "2026-12-31T01:36:16.894Z",
+      "width": 1440,
+      "height": 1000,
+      "file": "frames/guest-1440.html",
+      "sha256": "b1eeeaeb5d684f9081521de49e84f1776ff2e5841253e9e3b81c8bdf432ccf90",
+      "revision": "X26U6d8fu1"
+    },
+    {
+      "id": "L7tLZD3wgw",
+      "name": "v1 · Guest · Summary hidden / 390",
+      "updatedAt": "2026-12-31T01:36:17.344Z",
+      "width": 390,
+      "height": 844,
+      "file": "frames/guest-390.html",
+      "sha256": "1781fc8646b61266748dcaf46953fbcef94a9dee9fddb42a70ea00e401ea3b51",
+      "revision": "pbVTNEFLfJ"
+    },
+    {
+      "id": "55LxFthUSC",
+      "name": "v1 · Change role · Owner picker",
+      "updatedAt": "2026-12-31T01:37:58.927Z",
+      "width": 300,
+      "height": 590,
+      "file": "frames/change-role-owner.html",
+      "sha256": "6c76ec628b44e6580783d57953a93b71bef69488e37386c744d6eb9ccfa337c5",
+      "revision": "B_LqfAo8KC"
+    },
+    {
+      "id": "XpzKGjAJke",
+      "name": "v1 · Change role · Admin picker",
+      "updatedAt": "2026-12-31T01:37:59.184Z",
+      "width": 300,
+      "height": 485,
+      "file": "frames/change-role-admin.html",
+      "sha256": "79ccac24a06b4bd1c181a27b2218b70aa7756a49cbd45f6ebdb14c9e497f191e",
+      "revision": "ayqr7tX0_4"
+    },
+    {
+      "id": "5HDJWsrGs1",
+      "name": "v1 · Invite member · Role picker",
+      "updatedAt": "2026-12-31T01:37:33.704Z",
+      "width": 316,
+      "height": 505,
+      "file": "frames/invite-role.html",
+      "sha256": "64977aeb116638393169f1912e73981c2eebee681d60ed2c29b59b1766b1d125",
+      "revision": "-rdIQOBA4S"
+    },
+    {
+      "id": "uCsplsiSAc",
+      "name": "RC-1424 · data-doop-tokens · Switch and save states",
+      "updatedAt": "2026-12-31T01:34:59.504Z",
+      "width": 730,
+      "height": 615,
+      "file": "frames/tokens.html",
+      "sha256": "8dd3c8032576ffc89f1f42fbcc806ec308be46184adf0d218d3f2e1f2e16330e"
+    }
+  ]
+}

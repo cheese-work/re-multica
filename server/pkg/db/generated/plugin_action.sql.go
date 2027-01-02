@@ -88,7 +88,7 @@ func (q *Queries) ListPluginActionDocs(ctx context.Context, arg ListPluginAction
 
 const listPluginActionIssues = `-- name: ListPluginActionIssues :many
 WITH visible AS (
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.pr_milestone, s.category AS status_category,
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card, i.pr_milestone, s.category AS status_category,
  count(t.id) FILTER (WHERE t.status IN ('queued','dispatched','running','waiting_local_directory','deferred'))::int AS active_task_count
 FROM issue i
 LEFT JOIN issue_status s
@@ -114,7 +114,7 @@ WHERE i.workspace_id = $3::uuid
   AND NOT (COALESCE(i.project_id,'00000000-0000-0000-0000-000000000000'::uuid) = ANY(COALESCE($10::uuid[],'{}'::uuid[])))
 GROUP BY i.id, s.category
  )
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.pr_milestone, v.status_category, v.active_task_count, (SELECT count(*) FROM visible)::bigint AS total
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.experience_card, i.pr_milestone, v.status_category, v.active_task_count, (SELECT count(*) FROM visible)::bigint AS total
 FROM visible v JOIN issue i ON i.id=v.id
 WHERE ($1::int IS NULL OR i.number < $1::int)
 ORDER BY i.number DESC LIMIT $2::int
@@ -199,6 +199,7 @@ func (q *Queries) ListPluginActionIssues(ctx context.Context, arg ListPluginActi
 			&i.Issue.RequesterUserID,
 			&i.Issue.DescriptionRevision,
 			&i.Issue.StatusChangedAt,
+			&i.Issue.ExperienceCard,
 			&i.Issue.PrMilestone,
 			&i.StatusCategory,
 			&i.ActiveTaskCount,

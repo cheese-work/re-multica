@@ -202,7 +202,7 @@ func TestRunAdmissionRunCapHoldsThroughWorkflowHandoffInsert(t *testing.T) {
 	issue := f.issue(t, f.issueID)
 	var handoffErr, mentionErr error
 	f.raceOpenInsert(t, f.issueID, f.agentID, func() {
-		_, handoffErr = f.svc.EnqueueTaskForWorkflowHandoff(context.Background(), issue, "", pgtype.UUID{})
+		_, handoffErr = f.svc.EnqueueTaskForWorkflowHandoff(context.Background(), issue, "", RunActor{})
 	}, func() {
 		_, mentionErr = f.svc.EnqueueTaskForMention(context.Background(), issue, util.MustParseUUID(other), pgtype.UUID{}, OriginDerived)
 	})
