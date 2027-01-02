@@ -1,8 +1,8 @@
 ### google-analytics-setup · Set up Google Analytics Viewer access
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #852
 - **Gap:** The Apps directory lacks a Google Analytics setup page and the Members tab cannot manage per-member team app access.
 - **Reproduce:** In Apps, open Google Analytics, copy the service account email and check Viewer access. As the workspace owner, open a member’s action menu and approve a grant or removal with a passkey.
 - **Retire when:** Upstream offers Google Analytics Viewer discovery with scoped per-member connection access and passkey confirmation.
