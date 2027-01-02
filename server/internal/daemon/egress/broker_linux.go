@@ -64,7 +64,7 @@ func (l *Launch) Close() {
 
 // Start provisions two private sockets until parent is canceled or Close is called.
 // Bind only Record.SocketPath into the isolated run.
-func Start(parent context.Context, root, workspacesRoot string, id Identity, gateway Gateway) (*Launch, error) {
+func Start(parent context.Context, root, workspacesRoot string, id Identity, gateway Gateway, routes ...Routes) (*Launch, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
@@ -86,6 +86,17 @@ func Start(parent context.Context, root, workspacesRoot string, id Identity, gat
 	model, transport, err := modelHandler(id, gateway)
 	if err != nil {
 		return nil, err
+	}
+	if len(routes) > 1 {
+		return nil, errors.New("expected at most one set of broker routes")
+	}
+	dataHandler := model
+	closeRoutes := func() {}
+	if len(routes) == 1 {
+		routeTransport := transport.Clone()
+		routeTransport.TLSClientConfig.RootCAs = nil
+		dataHandler = additionalRoutes(id, routes[0], routeTransport, model)
+		closeRoutes = routeTransport.CloseIdleConnections
 	}
 	dir, err := os.MkdirTemp(root, "run-")
 	if err != nil {
@@ -134,7 +145,7 @@ func Start(parent context.Context, root, workspacesRoot string, id Identity, gat
 		}()
 		return server
 	}
-	dataServer := serve(data, model)
+	dataServer := serve(data, dataHandler)
 	controlServer := serve(control, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.RequestURI != "/ready" || ctx.Err() != nil {
 			http.NotFound(w, r)
@@ -150,6 +161,7 @@ func Start(parent context.Context, root, workspacesRoot string, id Identity, gat
 		data.Close()
 		control.Close()
 		transport.CloseIdleConnections()
+		closeRoutes()
 		_ = os.Remove(dir)
 		close(launch.done)
 	}()
