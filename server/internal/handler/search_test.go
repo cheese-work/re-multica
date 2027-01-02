@@ -43,8 +43,8 @@ func TestBuildSearchQuery_SingleTerm(t *testing.T) {
 	if !strings.Contains(query, "NOT (i.status = ANY(") {
 		t.Error("query should exclude the expanded terminal status keys when includeClosed=false")
 	}
-	if !strings.Contains(query, "AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id") {
-		t.Error("comment_matches should prune terminal-issue comments via EXISTS when includeClosed=false")
+	if !strings.Contains(query, "AND c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE ") {
+		t.Error("comment_matches should prune terminal-issue comments by issue ID when includeClosed=false")
 	}
 	if strings.Contains(query, "issue_effective_status") {
 		t.Error("query should not resolve status categories once per issue row")
@@ -211,8 +211,8 @@ func TestBuildSearchQuery_IncludeClosed(t *testing.T) {
 	if strings.Contains(query, "i.status = ANY(") {
 		t.Error("query should not exclude done/cancelled when includeClosed=true")
 	}
-	if strings.Contains(query, "EXISTS (SELECT 1 FROM issue i") {
-		t.Error("query should not add an issue EXISTS check to comment_matches when includeClosed=true")
+	if strings.Contains(query, "ARRAY(SELECT i.id FROM issue i") {
+		t.Error("query should not filter comment_matches by issue ID when includeClosed=true")
 	}
 }
 
@@ -576,7 +576,7 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 	}
 	// The probe, broad scan and final projection retain scope. The sparse
 	// scan uses the probe IDs.
-	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 3 {
+	if count := strings.Count(unfilteredQuery, "c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE"); count != 3 {
 		t.Fatalf("unfiltered open-only query should retain terminal-status predicates in all three scoped comment stages, got %d:\n%s", count, unfilteredQuery)
 	}
 
@@ -647,11 +647,11 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 			if !tc.includeClosed && len(tc.terminalKeys) > 0 {
 				wantCommentWhere += fmt.Sprintf(" AND NOT (i.status = ANY($%d::text[]))", tc.wantProjectIdx-1)
 			}
-			wantCommentExists := "AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND " + wantCommentWhere + ")"
-			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentExists) {
-				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentExists, filteredQuery[commentCTEStart:])
+			wantCommentIssues := "AND c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE " + wantCommentWhere + "))"
+			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentIssues) {
+				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentIssues, filteredQuery[commentCTEStart:])
 			}
-			if strings.Count(filteredQuery, wantCommentExists) != 3 {
+			if strings.Count(filteredQuery, wantCommentIssues) != 3 {
 				t.Fatalf("project and terminal-status filters should cover the probe, broad scan and final projection:\n%s", filteredQuery)
 			}
 

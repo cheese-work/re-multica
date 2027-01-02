@@ -264,13 +264,20 @@
       "agent": "Agent",
       "no_issue": "Exécution sans tâche",
       "stays_not_an_issue": "Elle n'est liée à aucune tâche et ne peut pas être déplacée.",
-      "stays_no_backup": "Aucune machine de secours n'est prête. Définissez-en une sur la page de l'agent.",
+      "stays_no_backup": "Aucune machine de secours n’est prête.",
       "stays_cannot_steer": "Impossible de lui demander de s'arrêter plus tôt.",
       "stays_follow_up": "Sa prochaine exécution sur cette tâche est déjà en attente.",
       "stays_no_access": "Vous ne pouvez pas lancer d'exécutions pour cet agent.",
       "stays_project_folder": "Elle travaille dans un dossier du projet sur cette machine.",
       "move": "Déplacer vers {{name}}",
-      "move_effect": "Aucune machine de secours n'est prête. {{name}} devient une machine de secours de l'agent et l'exécution continue là-bas.",
+      "move_effect": "Déplacer une exécution définit sa destination comme machine de secours de l’agent et poursuit l’exécution sur cette machine.",
+      "backup_settings": "Paramètres de secours",
+      "group_backup_or_settled": "Avec une machine de secours ou une issue connue",
+      "group_other_staying": "Autres exécutions qui restent ici",
+      "run_count_one": "{{count}} exécution",
+      "run_count_other": "{{count}} exécutions",
+      "affected_one": "{{count}} exécution concernée",
+      "affected_other": "{{count}} exécutions concernées",
       "move_failed": "Impossible de déplacer l'exécution. Réessayez."
     },
     "shutdown": {
@@ -294,6 +301,20 @@
       "toast_cleared": "Nom de la machine effacé",
       "toast_failed": "Échec du renommage de la machine"
     }
+  },
+  "run_verification": {
+    "title": "Validation en deux étapes",
+    "require": "Valider avant le début des exécutions",
+    "scope": "Chacun valide pour ses propres exécutions, dans tous les espaces de travail.",
+    "window": "Redemander après",
+    "custom": "Personnalisé...",
+    "custom_label": "Minutes ({{min}}-{{max}})",
+    "required": "Requise avant le début des exécutions",
+    "verified_until": "Votre validation est valable jusqu'à {{time}}.",
+    "end_now": "Terminer maintenant",
+    "save_failed": "Impossible d'enregistrer la validation en deux étapes",
+    "end_failed": "Impossible de mettre fin à votre validation",
+    "agent_note": "Sur cette machine, les exécutions démarrent après la validation en deux étapes."
   },
   "health": {
     "online": {

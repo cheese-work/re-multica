@@ -58,6 +58,7 @@ const REASON_CLASS: Record<string, FailureClass> = {
   // got picked up, runner binary missing or too old.
   managed_mcp_unavailable: "runtime",
   runtime_offline: "runtime",
+  "resource_exhausted.memory": "runtime",
   runtime_recovery: "runtime",
   queued_expired: "runtime",
   "agent_error.runtime_missing_executable": "runtime",

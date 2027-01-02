@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
-import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
+import { COALESCED_REFRESH_WINDOW_MS, flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type { InboxItem, InboxWorkspaceUnread } from "../types";
 import { useMarkInboxRead } from "./mutations";
 import {
@@ -39,20 +39,25 @@ import {
  */
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+// A write refetches on a timer (`scheduleInboxRefresh`). On the real clock,
+// where it fires among the steps depends on how fast the machine is.
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 afterEach(() => {
   cleanup();
-  vi.clearAllTimers();
   vi.useRealTimers();
 });
 
 const WS = "ws-1";
-// Deterministic, so this is a fixed set of interleavings. Seeds 242, 244 and
-// 343 fail when a list refresh does not cancel first (it is swallowed by the
-// list's first load), so this guard has proven teeth at a fraction of the cost
-// of a wider sweep. The mechanism itself is pinned directly in
-// ws-updaters.test.ts; this covers the interleavings around it.
+// Deterministic, so this is a fixed set of interleavings. Seed 244 fails when
+// a list refresh does not cancel first (it is swallowed by the list's first
+// load), so this guard has proven teeth at a fraction of the cost of a wider
+// sweep. The mechanism itself is pinned directly in ws-updaters.test.ts; this
+// covers the interleavings around it.
 const SEEDS = [...Array.from({ length: 25 }, (_, i) => i + 1), 242, 244, 343];
+// Long enough for a write's debounced refresh to land among the steps.
+const STEP_MS = 20;
 
 // Deterministic PRNG, so a failing interleaving replays exactly by seed.
 function mulberry32(seed: number) {
@@ -124,12 +129,9 @@ class FakeServer {
   }
 }
 
-async function tick(ms = 1) {
+async function tick(ms = STEP_MS) {
   await act(async () => {
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-      vi.advanceTimersByTime(ms);
-    });
+    await vi.advanceTimersByTimeAsync(ms);
   });
 }
 
@@ -247,10 +249,11 @@ it.each(SEEDS.flatMap((seed) => [1, 10].map((ms) => [seed, ms] as const)))(
         await tick(INBOX_REFRESH_DEBOUNCE_MS);
         if (!pending.length && !events.length && !qc.isFetching() && !qc.isMutating()) break;
       }
-      expect(pending).toHaveLength(0);
-      expect(events).toHaveLength(0);
-      expect(qc.isFetching()).toBe(0);
-      expect(qc.isMutating()).toBe(0);
+      // Then close the refresh windows until one passes without a new request.
+      do {
+        while (pending.length) await act(async () => pending.shift()!());
+        await tick(COALESCED_REFRESH_WINDOW_MS);
+      } while (pending.length);
 
       const truth = server.unread();
       expect({

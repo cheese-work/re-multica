@@ -1,11 +1,21 @@
 import { spawnSync } from "node:child_process";
 
+const canvasScheme = "[hH][tT][tT][pP][sS]?://";
+const doopHostPrefix = "[dD][oO][oO][pP][.]";
+const canvasRoute = "[a-zA-Z0-9.-]+(:[0-9]+)?/c/";
+
 const rules = [
   ["tailnet host", "([a-zA-Z0-9_-]+[.])+[tT][sS][.][nN][eE][tT]([^a-zA-Z0-9_-]|$)"],
   ["local home path", "(^|[^a-zA-Z0-9_./%+-])([fF][iI][lL][eE]://[a-zA-Z0-9._-]*)?/(home|Users|mnt/[a-zA-Z]/Users)/[a-zA-Z0-9_][a-zA-Z0-9_.-]*"],
   ["shared IPv4 address", "(^|[^0-9.])100[.](6[4-9]|[789][0-9]|1[01][0-9]|12[0-7])[.](25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.](25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])([^0-9.]|[.]([^0-9]|$)|$)"],
   ["tailnet IPv6 address", "(^|[^a-fA-F0-9:])[fF][dD]7[aA][:]115[cC][:][aA]1[eE]0:"],
-].map(([label, pattern]) => ({ label, pattern, regex: new RegExp(pattern) }));
+  // Git grep selects candidates with POSIX ERE. The JS check allows the public host.
+  [
+    "self-hosted Doop canvas link",
+    `${canvasScheme}${doopHostPrefix}${canvasRoute}`,
+    `${canvasScheme}${doopHostPrefix}(?![dD][eE][sS][iI][gG][nN]/)${canvasRoute}`,
+  ],
+].map(([label, pattern, exactPattern = pattern]) => ({ label, pattern, regex: new RegExp(exactPattern) }));
 
 function git(args, operation, allowNoMatches = false) {
   const result = spawnSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });

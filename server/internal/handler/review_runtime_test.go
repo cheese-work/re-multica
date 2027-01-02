@@ -180,12 +180,21 @@ func TestReviewRuntimeCleanSession(t *testing.T) {
 	if got := chooseReviewRuntime(entries, ordinary); got.id != id || !got.cleanSession {
 		t.Fatalf("same-lab exception did not pick a different model: %+v", got)
 	}
+	mixed := reviewRuntimeEvidence{labs: []string{"anthropic", "openai"}, models: []string{"claude-opus-5-5", "gpt-6"}, ordinary: true}
+	if got := chooseReviewRuntime(entries, mixed); got.id != id || !got.cleanSession {
+		t.Fatalf("an ordinary PR by both labs got no clean session: %+v", got)
+	}
 	for _, evidence := range []reviewRuntimeEvidence{
 		{labs: ordinary.labs, models: ordinary.models, ops: true, ordinary: true},
 		{labs: ordinary.labs, models: []string{entry.Model.String}, ordinary: true},
 		{labs: ordinary.labs, models: []string{""}, ordinary: true},
 		{labs: ordinary.labs, models: ordinary.models},
-		{labs: []string{"anthropic", "openai"}, models: []string{"claude-opus-5-5", "gpt-6"}, ordinary: true},
+		{labs: []string{"anthropic", "openai"}, models: []string{"claude-opus-5-5", "gpt-6"}},
+		{labs: []string{"anthropic", "openai"}, models: []string{"claude-opus-5-5", "gpt-6"}, ops: true, ordinary: true},
+		{labs: []string{"anthropic", "openai"}, models: []string{entry.Model.String, "gpt-6"}, ordinary: true},
+		{labs: []string{"anthropic", "openai"}, models: []string{"claude-opus-5-5", ""}, ordinary: true},
+		{labs: []string{"anthropic", "openai", ""}, models: []string{"claude-opus-5-5", "gpt-6", ""}, ordinary: true},
+		{labs: []string{"anthropic", "google"}, models: []string{"claude-opus-5-5", "gemini-4"}, ordinary: true},
 	} {
 		if got := chooseReviewRuntime(entries, evidence); got.id.Valid {
 			t.Fatalf("ineligible same-lab exception: %+v", evidence)

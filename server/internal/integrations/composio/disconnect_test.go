@@ -199,3 +199,7 @@ func TestRevokeUpstream_RevokeRefusedStillDeletes(t *testing.T) {
 		t.Errorf("deleted = %v, want ca_replaced", sdkFake.deleted)
 	}
 }
+
+func (s *fakeTeamStore) ListWorkspaceComposioConnections(context.Context, pgtype.UUID) ([]db.WorkspaceComposioConnection, error) {
+	return s.team, nil
+}

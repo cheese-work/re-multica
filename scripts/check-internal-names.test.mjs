@@ -25,6 +25,7 @@ test("checks committed text and paths against the selected base", (t) => {
   const wslHome = ["", "mnt", "c", macHomeRoot.slice(1)].join("/");
   const fileHome = `file://${home}`;
   const localFileHome = `FILE://localhost${macHomeRoot}`;
+  const selfHostedCanvas = ["https:/", "doop.example.com", "c", "sample-canvas"].join("/");
   const sharedIP = [100, 127, 32, 10].join(".");
 
   const tailnetIPv6 = ["FD7A", "115c", "A1E0", "", "10"].join(":");
@@ -44,6 +45,7 @@ test("checks committed text and paths against the selected base", (t) => {
     `https://example.test${wslHome}`,
     `GET /api${wslHome}`,
     "file:///etc/hosts",
+    "https://doop.design/c/sample-canvas",
   ].join("\n"));
   const clean = commit();
   assert.equal(check(base, clean).status, 0, check(base, clean).stderr);
@@ -63,6 +65,7 @@ test("checks committed text and paths against the selected base", (t) => {
   ].join("\n"));
   mkdirSync(join(cwd, homeRoot.slice(1)), { recursive: true });
   writeFileSync(join(cwd, homeRoot.slice(1), "example.md"), "safe content\n");
+  writeFileSync(join(cwd, "docs", "canvas.md"), `[Canvas](${selfHostedCanvas})\n`);
   const bad = commit();
   const result = check(clean, bad);
   assert.equal(result.status, 1, result.stderr);
@@ -74,12 +77,13 @@ test("checks committed text and paths against the selected base", (t) => {
   );
   assert.match(result.stderr, /Added filename \[redacted\]: local home path/);
   assert.match(result.stderr, /shared IPv4 address/);
+  assert.match(result.stderr, /"docs\/canvas\.md":1: self-hosted Doop canvas link/);
   assert.match(result.stderr, /tailnet IPv6 address/);
   assert.equal(result.stderr.match(/filename/g)?.length, 3);
-  for (const value of [tailnet, homeRoot, macHomeRoot, sharedIP, tailnetIPv6]) assert.ok(!result.stderr.includes(value));
+  for (const value of [tailnet, homeRoot, macHomeRoot, sharedIP, tailnetIPv6, selfHostedCanvas]) assert.ok(!result.stderr.includes(value));
 
   writeFileSync(join(cwd, "docs", "old.md"), "Legacy example removed\n");
-  git("rm", "docs/new\nfixture.json", `docs/${tailnet}.md`, `docs/renamed-${sharedIP}.md`);
+  git("rm", "docs/new\nfixture.json", `docs/${tailnet}.md`, `docs/renamed-${sharedIP}.md`, "docs/canvas.md");
   git("rm", "docs/home.md", `${homeRoot.slice(1)}/example.md`);
   const fixed = commit();
   assert.equal(check(clean, fixed).status, 0);

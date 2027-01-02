@@ -29,6 +29,7 @@ it.each([
   // The initial client URL may still match after an in-app navigation away.
   ["/dev/inbox?issue=1", "/dev/inbox?issue=1"],
   ["/dev/chat?session=2", "/dev/chat?session=2"],
+  ["/dev/issues/DEV-7#comment-earlier", "/dev/issues/DEV-7#comment-target"],
 ])("routes from initial URL %s to %s in one open workspace without reloading", async (initial, path) => {
   const origin = "https://one.example.org";
   const login = { url: origin + "/login", focus: vi.fn(), postMessage: vi.fn() };
@@ -61,11 +62,14 @@ it("falls back to a new window if no page has a notification bridge", async () =
 
 it.each(["https://one.example.org", "https://two.example.org:444"])("opens only the source site %s after a cold push", async (origin) => {
   const { emit, click, openWindow, showNotification } = load(origin);
-  const path = "/acme/inbox?issue=1";
-  await emit("push", { data: { json: () => ({ path, tag: "id", body: "private" }) } });
-  expect(showNotification).toHaveBeenCalledOnce();
-  expect(showNotification.mock.calls[0]?.[0]).toContain(new URL(origin).host);
-  expect(showNotification.mock.calls[0]?.[1]).not.toHaveProperty("body");
+  const path = "/acme/issues/ACME-1#app-request-exact";
+  await emit("push", { data: { json: () => ({ path, tag: "id", title: "private", body: "private" }) } });
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith("Multica", {
+    body: "Action requested",
+    tag: "id",
+    icon: "/icons/icon-192.png",
+    data: { path },
+  });
   await click("//other.example.org/acme/inbox");
   await click("/auth/logout");
   expect(openWindow).not.toHaveBeenCalled();

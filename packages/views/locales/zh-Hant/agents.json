@@ -160,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "併發",
+    "minimal_brief_label": "精簡執行說明",
+    "minimal_brief_desc": "處理任務時，執行說明只保留一句使用 Multica CLI 的說明、AI 代理的指令和儲存庫清單，不再包含 Multica 的工作流程指引。",
     "prop_owner": "所有者",
     "prop_created": "建立時間",
     "avatar_label": "頭像",
@@ -826,6 +828,8 @@
     "composio_switch_hint": "提示：該 AI 代理已啟用已連接的應用程式。共享後，有權存取此 AI 代理的人都將可以透過它使用這些應用程式。",
     "trigger_members_count_other": "{{count}} 人",
     "run_logs_title": "執行紀錄",
+    "read_restricted_tool_details_label": "可以讀取受限的工具詳情",
+    "read_restricted_tool_details_desc": "當此代理的執行由人發起，且所有相關人員已有存取權限時，此代理可以讀取其他執行中隱藏的工具輸入和輸出。",
     "restrict_tool_details_label": "限制查看工具詳情",
     "restrict_tool_details_desc": "開啟後，只有 AI 代理的所有者和工作區管理員能查看其執行中的工具輸入與輸出，其他成員只能看到呼叫了哪些工具及耗時。"
   },
@@ -923,6 +927,7 @@
     "kind_tool": "工具",
     "kind_thinking": "思考",
     "kind_error": "錯誤",
+    "kind_notice": "提示",
     "kind_steer": "新增的訊息",
     "group_calls_other": "{{count}} 次呼叫",
     "step_running": "進行中",
@@ -999,8 +1004,15 @@
     "details_source": "觸發方式"
   },
   "task_failure": {
+    "memory_limit_gb": "記憶體不足 (上限 {{limit, number}} GB)",
+    "memory_limit_mb": "記憶體不足 (上限 {{limit, number}} MB)",
+    "memory_retried": "已安排一次低記憶體重試。",
+    "memory_retry_stopped": "自動重試已停止。",
     "cancelled_by_system": "已由系統取消",
     "cancelled_by_actor": "已由 {{name}} 取消",
+    "stopped_by_script": "使用 {{name}} 的權杖的指令碼已停止執行 · {{reason}}",
+    "stopped_with_account": "已透過 {{name}} 的帳號停止",
+    "no_stop_reason": "未提供原因",
     "reasons": {
       "queued_expired": "排隊已過期",
       "runtime_offline": "守護程序離線",
@@ -1008,6 +1020,8 @@
       "runtime_recovery": "守護程序已重啟",
       "runtime_access_revoked": "執行時訪問已撤銷",
       "project_access_revoked": "已失去專案存取權限",
+      "verification_expired": "未及時完成兩步驟驗證",
+      "verification_unattributed": "找不到可以驗證的人",
       "timeout": "執行超時",
       "cleanup_unconfirmed": "未能確認 AI 代理行程已結束",
       "cleanup_blocked": "上次執行可能未結束，需手動重新執行",
@@ -1027,6 +1041,7 @@
       "agent_error_provider_network": "連線提供商時網路出錯",
       "agent_error_provider_content_filter": "被提供商內容過濾攔截",
       "agent_error_process_failure": "AI 代理程序崩潰",
+      "resource_exhausted_memory": "記憶體不足",
       "agent_error_empty_or_unparseable_output": "AI 代理未返回可用輸出",
       "agent_error_agent_timeout": "AI 代理執行超時",
       "agent_error_context_overflow": "上下文視窗已超限",
@@ -1048,6 +1063,23 @@
       "manual": "使用者取消",
       "user_cancelled": "使用者取消"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "驗證並開始",
+    "start_other": "開始 {{count}} 次執行",
+    "expiry": "24 小時內沒有開始的執行會被取消。",
+    "chat": "聊天",
+    "doc": "文件",
+    "autopilot": "自動化",
+    "untitled": "執行",
+    "start_failed": "無法開始執行",
+    "empty": "沒有等待中的執行了。",
+    "load_failed": "無法載入執行。",
+    "retry": "重試",
+    "close": "關閉",
+    "waiting": "等待兩步驟驗證",
+    "waiting_for": "等待 {{name}} 驗證",
+    "verify": "驗證"
   },
   "last_active": {
     "today": "今天",

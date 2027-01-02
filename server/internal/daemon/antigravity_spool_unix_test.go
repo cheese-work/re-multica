@@ -27,7 +27,7 @@ func TestRunTaskAntigravityBoundsManagedMCPResults(t *testing.T) {
 	fakeBin := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
 case " $* " in
-  *" -p "*) ;;
+  *" --input-format stream-json "*) IFS= read -r prompt || exit 1 ;;
   *) exit 0 ;;
 esac
 while [ "$#" -gt 0 ]; do

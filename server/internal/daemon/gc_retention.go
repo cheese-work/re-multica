@@ -41,7 +41,7 @@ func (d *Daemon) logGCRetention(ctx context.Context, stats *gcStats) {
 func (s *gcStats) retainedBytes(ctx context.Context) map[string]int64 {
 	totals := map[string]int64{
 		"active": 0, "nested_checkout": 0, "tracked": 0,
-		"undetermined": 0, "unpushed_or_dirty": 0,
+		"undetermined": 0, "unpushed_or_dirty": 0, "unrecognized_cache_child": 0,
 	}
 	paths := make([]string, 0, len(s.retained))
 	for path := range s.retained {

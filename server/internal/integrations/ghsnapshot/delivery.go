@@ -11,15 +11,16 @@ import (
 	"path"
 	"strings"
 
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/pelletier/go-toml/v2"
 )
 
 // Delivery classes say what a merged change still needs before its issue is
 // done (RC-308), from the least to the most.
 const (
-	DeliveryNone     = "none"     // nothing: done at merge
-	DeliveryPipeline = "pipeline" // a deployment: done once deployed
-	DeliveryLive     = "live"     // a deployment, then a check by the step's handler
+	DeliveryNone     = protocol.PRDeliveryNone     // nothing: done at merge
+	DeliveryPipeline = protocol.PRDeliveryPipeline // a deployment: done once deployed
+	DeliveryLive     = protocol.PRDeliveryLive     // a deployment, then a check by the step's handler
 )
 
 var deliveryRank = map[string]int{DeliveryNone: 0, DeliveryPipeline: 1, DeliveryLive: 2}

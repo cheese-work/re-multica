@@ -1716,19 +1716,16 @@ WHERE id = $1
 FOR UPDATE
 `
 
-// Acquires a row-level exclusive lock on the runtime row. Used at the
-// top of the cascade-delete transaction so that:
-//  1. PostgreSQL's FK validation on agent.runtime_id (FK ... ON DELETE
-//     RESTRICT) needs FOR KEY SHARE on the parent runtime row, which
-//     conflicts with FOR UPDATE — so any concurrent INSERT or UPDATE
-//     that would point a new/moved agent at this runtime blocks until
-//     our transaction finishes; and
+// Upgrades the teardown's runtime lock after locking its existing agents and
+// system chat sessions, so that:
+//  1. every write that names this runtime conflicts with it — agent binds
+//     lock the row first (LockAgentRuntimeForAccessChange) and task writes
+//     take FOR KEY SHARE on it (lock_task_owner_rows) — so none can land
+//     until our transaction finishes; and
 //  2. concurrent UPDATE/DELETE of the runtime row itself (e.g. another
 //     delete attempt) waits for us to commit.
 //
-// Combined with ListUserAgentsByRuntimeForUpdate (which row-locks active and
-// archived user agents) this closes both plan drift and archived-agent restore
-// races under read-committed isolation.
+// Re-read dependent rows after the upgrade, before checking the delete plan.
 func (q *Queries) LockAgentRuntime(ctx context.Context, id pgtype.UUID) (AgentRuntime, error) {
 	row := q.db.QueryRow(ctx, lockAgentRuntime, id)
 	var i AgentRuntime
@@ -2109,7 +2106,8 @@ FOR UPDATE
 // System agents are invisible execution infrastructure (for example the Agent
 // Builder carriers). Runtime teardown deletes them with everything keyed by
 // them (deleteSystemAgents), so it locks them first, in id order, after their
-// chat sessions (LockChatSessionsBySystemRuntimeAgents).
+// chat sessions (LockRuntimeTeardownChatSessions, or
+// LockRuntimeRetirementSessions for retirement and GC).
 func (q *Queries) LockSystemAgentsByRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, lockSystemAgentsByRuntime, runtimeID)
 	if err != nil {
@@ -2664,7 +2662,7 @@ WITH saved AS (
 UPDATE agent
 SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
 WHERE id IN (SELECT agent_id FROM saved)
-RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
+RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility, may_read_restricted_tool_details
 `
 
 type UnbindNonOwnerAgentsFromRuntimeParams struct {
@@ -2718,6 +2716,7 @@ func (q *Queries) UnbindNonOwnerAgentsFromRuntime(ctx context.Context, arg Unbin
 			&i.CustomArgsSealed,
 			&i.McpConfigSealed,
 			&i.ToolDetailsVisibility,
+			&i.MayReadRestrictedToolDetails,
 		); err != nil {
 			return nil, err
 		}
@@ -2765,7 +2764,7 @@ WITH saved AS (
 UPDATE agent
 SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
 WHERE id IN (SELECT agent_id FROM saved)
-RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
+RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility, may_read_restricted_tool_details
 `
 
 // MUL-5559: the runtime-delete replacement for archive-then-hard-delete. Every
@@ -2821,6 +2820,7 @@ func (q *Queries) UnbindUserAgentsFromRuntime(ctx context.Context, runtimeID pgt
 			&i.CustomArgsSealed,
 			&i.McpConfigSealed,
 			&i.ToolDetailsVisibility,
+			&i.MayReadRestrictedToolDetails,
 		); err != nil {
 			return nil, err
 		}

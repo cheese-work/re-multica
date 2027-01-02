@@ -108,8 +108,11 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 			}
 			continue
 		}
+		if from.LimitMode != "" && (e.QuotaCapped || (e.Provider != "claude" && e.Provider != "codex")) {
+			continue
+		}
 		if why := RuntimeFallbackBlocked(e); why != "" {
-			if why == "provider_saver" && saver < 0 {
+			if why == "provider_saver" && !e.BrakeHeld && saver < 0 && (from.LimitMode != "stop" || e.Provider != from.Provider) {
 				saver = i
 			}
 			continue
@@ -125,9 +128,9 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 			return from, e, RuntimeMoveRecovered, true
 		}
 	}
-	// A live limited runtime stays put when all entries are limited.
-	// A broken binding may still serve priority work on the first saver.
-	if saver >= 0 && blocked != "" && blocked != "provider_saver" && blocked != "provider_stop" {
+	// A saver can serve priority work when the current runtime admits nothing.
+	// A saver already admitting priority work stays put while both are limited.
+	if saver >= 0 && blocked != "" && (blocked != "provider_saver" || from.BrakeHeld) {
 		return from, entries[saver], blocked, true
 	}
 	return from, to, "", false
@@ -241,6 +244,9 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 	var updated db.Agent
 	var requeued []db.AgentTaskQueue
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		if err := qtx.LockProviderPolicy(ctx, move.ToRuntimeID); err != nil {
+			return err
+		}
 		change, err := PrepareRuntimeSwitch(ctx, qtx, move.WorkspaceID, move.AgentID, move.ToRuntimeID, func(rt db.AgentRuntime) error {
 			if rt.Status != "online" || rt.PausedAt.Valid || !fallbackAccessAllowed(to, rt) || (to.ApprovalID.Valid && rt.Provider != to.Provider) {
 				return errFallbackStale
@@ -255,6 +261,17 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 			return err
 		}
 		if !change.Moved || change.Agent.RuntimeID != move.FromRuntimeID || change.Agent.OwnerID != to.AgentOwnerID {
+			return errFallbackStale
+		}
+		now := s.now()
+		live, err := qtx.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+			AgentID: move.AgentID, WorkspaceID: move.WorkspaceID, Now: pgtype.Timestamptz{Time: now, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		_, planned, reason, ok := planRuntimeFallback(live, now)
+		if !ok || !planned.Enabled || !runtimeOrderUsable(live) || planned.RuntimeID != to.RuntimeID || reason != move.Reason {
 			return errFallbackStale
 		}
 		current, err := qtx.RuntimeFallbackDestinationCurrent(ctx, db.RuntimeFallbackDestinationCurrentParams{

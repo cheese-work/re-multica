@@ -42,7 +42,8 @@ WITH failed AS (
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
-       COALESCE(active_provider_limit(w.settings->'provider_limits', rt.provider, sqlc.arg('now')::timestamptz)->>'mode','')::text AS limit_mode,
+       COALESCE(policy.active_limit->>'mode', '')::text AS limit_mode,
+       COALESCE((policy.active_limit->'hold_agents') ? a.id::text, false)::bool AS brake_held,
        p.healthy, p.health_changed_at, p.authorized_by, p.approval_id, p.updated_at,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
@@ -51,6 +52,13 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
        COALESCE(rt.provider, '')::text AS provider,
        EXISTS (SELECT 1 FROM exhausted x
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
+       EXISTS (
+           SELECT 1 FROM runtime_rate_limit rl, jsonb_array_elements(
+               CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) sample
+           WHERE rl.runtime_id = rt.id
+             AND (sample->>'status' = 'rejected' OR (sample->>'used_percent')::float8 >= 100)
+             AND (sample->>'resets_at')::timestamptz > sqlc.arg('now')::timestamptz
+       ) AS quota_capped,
        COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
                 < sqlc.arg('now')::timestamptz - interval '60 seconds', false)::bool AS provider_held,
        COALESCE(runtime_prompt_cache_held(rt.id, p.workspace_id, sqlc.arg('now')::timestamptz), false)::bool AS cache_held,
@@ -62,6 +70,7 @@ FROM agent_runtime_pool_member p
 JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.archived_at IS NULL
 JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
+CROSS JOIN LATERAL (SELECT active_provider_limit(w.settings->'provider_limits', rt.provider, sqlc.arg('now')::timestamptz) AS active_limit) policy
 WHERE p.position IS NOT NULL
   AND (sqlc.narg('agent_id')::uuid IS NULL OR p.agent_id = sqlc.narg('agent_id')::uuid)
   AND (sqlc.narg('workspace_id')::uuid IS NULL OR p.workspace_id = sqlc.narg('workspace_id')::uuid)
