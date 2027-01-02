@@ -5,6 +5,11 @@ const issueId = "33333333-3333-4333-8333-333333333333";
 const projectId = "44444444-4444-4444-8444-444444444444";
 const resourceId = "55555555-5555-4555-8555-555555555555";
 const at = "2026-12-30T08:00:00Z";
+// Keep relative dates stable while browser timers continue to run.
+export function setUpstreamUiClock(context) {
+  return context.clock.setFixedTime(new Date("2027-01-01T09:00:00Z"));
+}
+
 const workspace = {
   id: ws, name: "Perf", slug: "perf",
   description: null, context: null,

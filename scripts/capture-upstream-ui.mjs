@@ -3,7 +3,7 @@ import { chromium } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { captureUiScreen } from "./ui-compare-capture.mjs";
-import { user, workspace, projectId, uiResponse } from "../e2e/fixtures/upstream-ui.mjs";
+import { user, workspace, projectId, setUpstreamUiClock, uiResponse } from "../e2e/fixtures/upstream-ui.mjs";
 
 const [url, reportPath, side, screen, role, viewport, checkout] = process.argv.slice(2);
 if (!url || !reportPath || !["base", "head", "approval"].includes(side)) {
@@ -58,6 +58,7 @@ try {
         colorScheme, reducedMotion: "reduce", serviceWorkers: "block",
       });
       try {
+        await setUpstreamUiClock(context);
         await context.addCookies([
           { name: "multica_logged_in", value: "1", url: origin },
           { name: "last_workspace_slug", value: workspace.slug, url: origin },

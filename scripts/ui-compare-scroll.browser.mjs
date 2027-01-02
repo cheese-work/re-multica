@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "@playwright/test";
+import { setUpstreamUiClock, uiResponse } from "../e2e/fixtures/upstream-ui.mjs";
 import { captureUiScreen } from "./ui-compare-capture.mjs";
 import { compareCaptures } from "./ui-compare.mjs";
 
@@ -81,6 +82,54 @@ test("reports the project Issues count clipped by the mobile header", async () =
       { screen: "project-overview-390-light", kind: "clipped", role: "tab", name: "Issues 1" },
     ]);
     assert.deepEqual(compareCaptures(clipped, clipped), []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("keeps the Inbox button name stable across capture dates", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.UI_CHROMIUM_EXECUTABLE });
+  const screen = "inbox-390-light";
+  const [notice] = uiResponse("/api/inbox");
+  try {
+    const capture = async (systemTime, showButton = true) => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      try {
+        await context.clock.setFixedTime(new Date(systemTime));
+        await setUpstreamUiClock(context);
+        const page = await context.newPage();
+        await page.setContent(`
+          <main></main>
+          <script>
+            setTimeout(() => {
+              const age = Math.floor((Date.now() - Date.parse(${JSON.stringify(notice.created_at)})) / 86400000);
+              if (${showButton}) {
+                const button = document.createElement("button");
+                button.textContent = ${JSON.stringify(notice.title)} + " " + age + "d";
+                document.querySelector("main").append(button);
+              }
+              document.documentElement.dataset.ready = "true";
+            }, 20);
+          </script>
+        `);
+        await page.locator('html[data-ready="true"]').waitFor({ state: "attached", timeout: 3000 });
+        return { [screen]: await captureUiScreen(page) };
+      } finally {
+        await context.close();
+      }
+    };
+
+    const upstreamTime = "2027-01-01T09:00:00Z";
+    const forkTime = "2027-01-02T09:00:00Z";
+    const upstream = await capture(upstreamTime);
+    const fork = await capture(forkTime);
+    const removed = await capture(forkTime, false);
+    const name = "Release review update 2d";
+    assert.deepEqual(fork[screen].map((control) => control.name), [name]);
+    assert.deepEqual(compareCaptures(upstream, fork), []);
+    assert.deepEqual(compareCaptures(upstream, removed), [
+      { screen, kind: "missing", role: "button", name },
+    ]);
   } finally {
     await browser.close();
   }
