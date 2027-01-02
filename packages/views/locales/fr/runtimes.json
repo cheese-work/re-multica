@@ -41,6 +41,7 @@
       "quota": "En attente : limite du fournisseur",
       "unknown": "En attente : cause inconnue",
       "review_checks": "En attente : vérifications de la demande de fusion",
+      "review_conflict": "En attente : conflit de fusion",
       "review_evidence": "En attente : données de la demande de fusion",
       "review_no_runtime": "En attente : aucune machine pour la revue",
       "retry": "En attente : échec du démarrage, nouvel essai prévu"
@@ -54,6 +55,7 @@
       "review_evidence_unavailable": "Les éléments de la demande de fusion sont indisponibles",
       "claim_input_unavailable": "Impossible de charger les données de cette exécution",
       "review_checks": "En attente des vérifications de la demande de fusion",
+      "review_conflict": "La demande de fusion a un conflit. Mettez à jour sa branche pour continuer",
       "review_no_runtime": "Aucune machine ne peut prendre cette revue pour le moment. Vérifiez les auteurs des commits et l’ordre des machines du relecteur.",
       "review_author_unknown": "Le laboratoire à l’origine d’un commit est inconnu : aucune machine ne peut prendre cette revue. Vérifiez les auteurs des commits.",
       "claim_failed": "L’exécution n’a pas pu démarrer",

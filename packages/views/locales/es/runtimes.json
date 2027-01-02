@@ -41,6 +41,7 @@
       "quota": "En espera: límite del proveedor",
       "unknown": "En espera: causa desconocida",
       "review_checks": "En espera: comprobaciones de la solicitud de cambios",
+      "review_conflict": "En espera: conflicto de fusión",
       "review_evidence": "En espera: datos de la solicitud de cambios",
       "review_no_runtime": "En espera: sin máquina para revisar",
       "retry": "En espera: no pudo iniciarse; se reintentará"
@@ -54,6 +55,7 @@
       "review_evidence_unavailable": "Las evidencias de la solicitud de cambios no están disponibles",
       "claim_input_unavailable": "No se pudieron cargar los datos de esta ejecución",
       "review_checks": "Esperando las comprobaciones de la solicitud de cambios",
+      "review_conflict": "La solicitud de cambios tiene un conflicto de fusión. Actualiza su rama para continuar",
       "review_no_runtime": "Ninguna máquina puede encargarse ahora de esta revisión. Comprueba los autores de los commits y el orden de máquinas del revisor.",
       "review_author_unknown": "Se desconoce qué laboratorio escribió un commit, así que ninguna máquina puede encargarse de esta revisión. Comprueba los autores de los commits.",
       "claim_failed": "No se pudo iniciar la ejecución",

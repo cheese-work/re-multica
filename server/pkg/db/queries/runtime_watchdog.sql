@@ -355,8 +355,11 @@ CROSS JOIN LATERAL (
             WHEN provider_wait_reason(t, r) IS NOT NULL THEN 'quota'
             WHEN r.max_concurrent_tasks IS NOT NULL AND (SELECT count(*) FROM agent_task_queue active
                 WHERE active.runtime_id = r.id AND active.status IN ('dispatched','running','waiting_local_directory')) >= r.max_concurrent_tasks THEN 'busy'
+            -- Same count as the claim: see CountTasksOnLostRuntimes.
             WHEN (SELECT count(*) FROM agent_task_queue active WHERE active.agent_id = t.agent_id
-                AND active.status IN ('dispatched','running','waiting_local_directory')) >= a.max_concurrent_tasks
+                AND active.status IN ('dispatched','running','waiting_local_directory')
+                AND NOT EXISTS (SELECT 1 FROM agent_runtime lost WHERE lost.id = active.runtime_id
+                    AND lost.id <> r.id AND lost.status = 'offline')) >= a.max_concurrent_tasks
                 OR EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.agent_id = t.agent_id
                     AND active.status IN ('dispatched','running','waiting_local_directory')
                     AND active.issue_id IS NOT DISTINCT FROM t.issue_id

@@ -394,6 +394,14 @@ describe("ActiveTaskRow", () => {
       others: [active("a", "running"), active("b", "dispatched"), active("c", "waiting_local_directory")] },
     { short: "Waiting: agent is busy", detail: /Resumes when the agent can take more work/,
       others: [makeTask({ id: "same-issue" })] },
+    // Three known runs fill the limit, but a fourth is on a machine this page cannot see.
+    { short: "Waiting: agent is busy", detail: /Resumes when the agent can take more work/,
+      others: [active("a", "running"), active("b", "running"), active("c", "running"), { ...active("d", "running"), runtime_id: "unseen" }] },
+    // The server already leaves out runs on a lost machine, and so does the row.
+    { short: "Waiting: cause unknown", detail: /Daemon 0\.17\.4 is too old/,
+      others: ["a", "b", "c"].map((id) => ({ ...active(id, "running"), runtime_id: "lost" })) },
+    { short: "Waiting: merge conflict", detail: /^The pull request has a merge conflict.*Next try Jun 8/,
+      task: { queue_wait: { reason: "review_conflict", next_try_at: "2026-06-08T09:00:00Z" } } },
     { short: "Waiting: no machine can review", detail: /^No machine can take this review now/, task: { queue_wait: { reason: "review_no_runtime" } } },
     { short: "Waiting: no machine can review", detail: /^The lab that wrote a commit is unknown/, task: { queue_wait: { reason: "review_author_unknown" } } },
     { short: "Waiting: pull request checks", detail: /Next try Jun 8/, task: { queue_wait: { reason: "review_checks", next_try_at: "2026-06-08T09:00:00Z" } } },
@@ -402,7 +410,10 @@ describe("ActiveTaskRow", () => {
   ])("keeps the full notice out of the run row: $short", ({ short, detail, runtime, task: overrides, others = [] }) => {
     const task = makeTask({ id: "queued", status: "queued", started_at: null, ...overrides });
     const qc = new QueryClient();
-    qc.setQueryData(runtimeKeys.list(""), [{ ...legacyRuntime, machine_queue_wait: oldDaemonWait, ...runtime }]);
+    qc.setQueryData(runtimeKeys.list(""), [
+      { ...legacyRuntime, machine_queue_wait: oldDaemonWait, ...runtime },
+      { ...legacyRuntime, id: "lost", status: "offline" },
+    ]);
     qc.setQueryData(agentTaskSnapshotOptions("").queryKey, [task, ...others]);
     qc.setQueryData(workspaceKeys.agents(""), [{ id: task.agent_id, max_concurrent_tasks: 3 } as Agent]);
     const { container } = renderWithI18n(

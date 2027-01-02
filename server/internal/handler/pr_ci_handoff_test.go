@@ -613,6 +613,37 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			}
 			t.Fatal("review with healthy but slow GitHub never started")
 		})
+		t.Run("queue wait names what the latest lookup found", func(t *testing.T) {
+			id := dbfx.Issue(t, "Queue wait reason", testutil.Cols{"project_id": project, "status": review})
+			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+			queued := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": id, "runtime_id": reviewRuntime, "context": `{"review_ci_delayed":true,
+				"review_ci_unavailable":true,"claim_source_error":"load review CI: context deadline exceeded","claim_source_failures":2}`})
+			for _, tc := range []struct {
+				name, want string
+				change     func(*githubState)
+			}{
+				{"timeout, then checks are pending", "review_checks", func(s *githubState) { s.conclusion = "" }},
+				{"conflict with green checks", "review_conflict", func(s *githubState) { s.mergeable = false }},
+				{"conflict resolved, checks are pending", "review_checks", func(s *githubState) { s.conclusion = "" }},
+			} {
+				current := clean
+				tc.change(&current)
+				state.Store(current)
+				dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=NULL WHERE id=$1", queued)
+				waitForClaimCI(t, id)
+				if claimed, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); claimed != "" {
+					t.Fatalf("%s: claimed %s, want no review", tc.name, claimed)
+				}
+				row, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(queued))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if wait := taskQueueWaitFrom(row); wait == nil || wait.Reason != tc.want || wait.Attempts != 0 || wait.NextTryAt == "" {
+					t.Errorf("%s: wait = %+v, want %s with a next try and no failed attempts; context %s", tc.name, wait, tc.want, row.Context)
+				}
+			}
+		})
 	}
 	for _, mode := range []string{
 		"agent mention", "wakeup", "agent rerun", "human mention", "human rerun",

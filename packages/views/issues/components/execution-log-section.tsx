@@ -596,7 +596,7 @@ function RowShell({
         )}
       </span>
       {showIssue && (
-        <span className="max-w-20 shrink-0 truncate font-mono text-micro text-muted-foreground" title={task.issue_title}>
+        <span className="min-w-0 max-w-20 truncate font-mono text-micro text-muted-foreground" title={task.issue_title}>
           {task.issue_identifier || task.issue_id}
         </span>
       )}
@@ -649,9 +649,13 @@ export function TaskCommentCoverage({ task }: { task: AgentTask }) {
   );
   if (commentIds.size <= 1) return null;
 
+  const label = t(($) => $.execution_log.included_comments, { count: commentIds.size });
+  // A narrow row takes width from the count first, then the wait reason down to
+  // a touch target, then the issue key. The steps are large so that the next
+  // one loses nothing (not even a subpixel, which would add an ellipsis).
   return (
-    <span className="shrink-0 whitespace-nowrap text-micro text-muted-foreground">
-      {t(($) => $.execution_log.included_comments, { count: commentIds.size })}
+    <span title={label} className="min-w-0 shrink-[99999999] truncate text-micro text-muted-foreground">
+      {label}
     </span>
   );
 }

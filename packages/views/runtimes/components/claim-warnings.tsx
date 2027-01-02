@@ -73,10 +73,11 @@ function queuedRunReason(
   active: number | undefined,
   agent: Agent | undefined,
   tasks: readonly AgentTask[] | undefined,
+  runtimes: readonly AgentRuntime[] | undefined,
 ) {
   const reason = queuedClaimReason(task, runtime, active);
   if (reason && reason !== "unknown") return reason;
-  const load = agentLoad(task, agent, tasks);
+  const load = agentLoad(task, agent, tasks, runtimes);
   return load.full || load.sameIssue ? "agent_busy" as const : undefined;
 }
 
@@ -99,14 +100,14 @@ function useQueuedRunFacts(task: AgentTask, knownAgent?: Agent) {
   const agent = knownAgent ?? agents?.find((entry) => entry.id === task.agent_id);
   const runtime = runtimes?.find((entry) => entry.id === task.runtime_id);
   const { active, queued } = claimWorkload(tasks ?? []);
-  const reason = queuedRunReason(task, runtime, active.get(task.runtime_id), agent, tasks);
+  const reason = queuedRunReason(task, runtime, active.get(task.runtime_id), agent, tasks, runtimes);
   return {
     runtime,
     reason,
     status: runtime && claimsStatus(runtime, active.get(task.runtime_id)),
     wait: runtime?.machine_queue_wait,
     waiting: queued.get(task.runtime_id) ?? 0,
-    load: agentLoad(task, agent, tasks),
+    load: agentLoad(task, agent, tasks, runtimes),
   };
 }
 
@@ -141,7 +142,7 @@ function useQueuedRunReason(task: AgentTask): { short: string; detail: string[] 
   const { runtime, status, wait, load } = facts;
   const reason = facts.reason ?? wait?.reason;
   if (!reason) return undefined;
-  const short = reason === "agent_busy" && load.full
+  const short = reason === "agent_busy" && load.full && load.exact
     ? t(($) => $.claim_pause.run.agent_limit, { active: load.active, max: load.max })
     : t(($) => $.claim_pause.run[reason === "old_daemon" ? "unknown" : reason]);
   const machine = wait?.machine ?? (runtime && daemonLabel(runtime));
@@ -158,7 +159,8 @@ function useQueuedRunReason(task: AgentTask): { short: string; detail: string[] 
 
 function shortQueueWait(reason: string) {
   switch (reason) {
-    case "review_checks": return "review_checks";
+    case "review_checks":
+    case "review_conflict": return reason;
     case "review_evidence_timeout":
     case "review_evidence_unavailable": return "review_evidence";
     case "review_no_runtime":
@@ -176,7 +178,7 @@ export function QueuedRunReason({ task, fallback }: { task: AgentTask; fallback:
   const { short, detail } = reason;
   return (
     <Popover>
-      <PopoverTrigger className="flex h-6 min-w-0 max-w-[70%] items-center gap-1 rounded-xs text-caption text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+      <PopoverTrigger className="flex h-6 min-w-12 max-w-[70%] shrink-[9999] items-center gap-1 rounded-xs text-caption text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
         <span className="min-w-0 truncate">{short}</span>
         <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-faint-foreground" />
       </PopoverTrigger>
@@ -258,7 +260,7 @@ function useQueueWaitFacts() {
   return useCallback((wait: NonNullable<AgentTask["queue_wait"]>) => {
     const reason = wait.reason === "review_evidence_timeout" || wait.reason === "review_evidence_unavailable" ||
       wait.reason === "review_no_runtime" || wait.reason === "review_author_unknown" ||
-      wait.reason === "claim_input_unavailable" || wait.reason === "review_checks" ? wait.reason : "claim_failed";
+      wait.reason === "claim_input_unavailable" || wait.reason === "review_checks" || wait.reason === "review_conflict" ? wait.reason : "claim_failed";
     const parts = [t(($) => $.claim_pause.task_wait[reason])];
     if (wait.attempts) parts.push(t(($) => $.claim_pause.task_wait.attempts, { count: wait.attempts }));
     const next = Date.parse(wait.next_try_at ?? "");
@@ -289,7 +291,7 @@ export function AgentClaimWarning({ agentId, runtimes }: { agentId: string; runt
   const reasons = new Set(queued.flatMap((task) => {
     if (task.queue_wait) return [t(($) => $.claim_pause.waiting, { reason: queueWaitText(task.queue_wait) })];
     const runtime = currentRuntimes.find((entry) => entry.id === task.runtime_id);
-    const reason = queuedRunReason(task, runtime, active.get(task.runtime_id), agent, tasks);
+    const reason = queuedRunReason(task, runtime, active.get(task.runtime_id), agent, tasks, currentRuntimes);
     const wait = runtime?.machine_queue_wait;
     if (wait && (!reason || wait.reason === reason)) return [formatWait(wait)];
     return [t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason ?? "unknown"]) })];

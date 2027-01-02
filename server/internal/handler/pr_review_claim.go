@@ -90,6 +90,7 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
 		Unavailable   bool   `json:"review_ci_unavailable"`
+		Conflict      bool   `json:"review_ci_conflict"`
 		Delayed       bool   `json:"review_ci_delayed"`
 		Notified      bool   `json:"review_ci_timeout_notified"`
 		LoggedRedHead string `json:"review_ci_logged_red_head"`
@@ -188,6 +189,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	lastUnavailable := unavailable || (pending && input.Unavailable)
 	fields := map[string]any{
 		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
+		"review_ci_conflict": result.conflict || (pending && input.Conflict),
 	}
 	if unavailable {
 		fields["claim_source_error"] = fmt.Sprintf("load review CI: %v", err)
@@ -228,6 +230,7 @@ type reviewClaimResult struct {
 	expiresAt            time.Time
 	ready                bool
 	requiredCIFailed     bool
+	conflict             bool // only explains the wait; ready already covers it
 	earlyHandbackAllowed bool
 	err                  error
 }
@@ -309,8 +312,9 @@ func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr
 	allowed := live != nil && live.Labels != nil && !slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
 		return strings.EqualFold(label.Name, "hold")
 	})
+	conflict := err == nil && live != nil && live.HeadSHA == pr.HeadSha && live.Mergeable == "CONFLICTING"
 	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl),
-		ready: ready, requiredCIFailed: requiredCIFailed, earlyHandbackAllowed: allowed, err: err}
+		ready: ready, requiredCIFailed: requiredCIFailed, conflict: conflict, earlyHandbackAllowed: allowed, err: err}
 }
 
 // Register only after the requeue committed, so a fast lookup cannot wake the

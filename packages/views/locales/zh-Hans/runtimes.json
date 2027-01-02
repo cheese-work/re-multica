@@ -41,6 +41,7 @@
       "quota": "等待中：供应商限额",
       "unknown": "等待中：原因未知",
       "review_checks": "等待中：拉取请求检查",
+      "review_conflict": "等待中：合并冲突",
       "review_evidence": "等待中：拉取请求数据",
       "review_no_runtime": "等待中：没有机器可以审查",
       "retry": "等待中：未能启动，将重试"
@@ -54,6 +55,7 @@
       "review_evidence_unavailable": "拉取请求的审查资料不可用",
       "claim_input_unavailable": "无法加载此次运行的输入",
       "review_checks": "正在等待拉取请求的检查结果",
+      "review_conflict": "拉取请求存在合并冲突。请更新其分支以继续",
       "review_no_runtime": "目前没有机器可以接手这次审查。请检查提交作者和审查智能体的机器顺序。",
       "review_author_unknown": "无法确定某个提交由哪家实验室编写，因此没有机器可以接手这次审查。请检查提交作者。",
       "claim_failed": "未能启动运行",

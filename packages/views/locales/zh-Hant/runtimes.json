@@ -41,6 +41,7 @@
       "quota": "等待中：供應商限額",
       "unknown": "等待中：原因未知",
       "review_checks": "等待中：提取請求檢查",
+      "review_conflict": "等待中：合併衝突",
       "review_evidence": "等待中：提取請求資料",
       "review_no_runtime": "等待中：沒有機器可以審查",
       "retry": "等待中：未能啟動，將重試"
@@ -54,6 +55,7 @@
       "review_evidence_unavailable": "提取請求的審查資料無法使用",
       "claim_input_unavailable": "無法載入這次執行的輸入",
       "review_checks": "正在等待提取請求的檢查結果",
+      "review_conflict": "提取請求存在合併衝突。請更新其分支以繼續",
       "review_no_runtime": "目前沒有機器可以接手這次審查。請檢查提交作者和審查代理程式的機器順序。",
       "review_author_unknown": "無法確定某個提交由哪家實驗室撰寫，因此沒有機器可以接手這次審查。請檢查提交作者。",
       "claim_failed": "未能開始執行",

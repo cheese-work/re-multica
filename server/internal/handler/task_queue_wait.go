@@ -18,10 +18,13 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 		return nil
 	}
 	var state struct {
-		ClaimError    string `json:"claim_source_error"`
-		Attempts      int    `json:"claim_source_failures"`
-		ReviewCI      bool   `json:"review_ci_delayed"`
-		ReviewRuntime bool   `json:"review_runtime_deferred"`
+		ClaimError string `json:"claim_source_error"`
+		Attempts   int    `json:"claim_source_failures"`
+		ReviewCI   bool   `json:"review_ci_delayed"`
+		// The latest CI lookup. Rows that predate this field keep their error.
+		CIUnavailable *bool `json:"review_ci_unavailable"`
+		CIConflict    bool  `json:"review_ci_conflict"`
+		ReviewRuntime bool  `json:"review_runtime_deferred"`
 		// Set while no runtime may take the review, removed when one may.
 		UnknownAuthor *bool `json:"review_unknown_author_lab"`
 	}
@@ -29,6 +32,11 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 	// Stored errors can contain internal URLs or upstream response bodies.
 	// Send fixed reason codes only, including for rows predating this endpoint.
 	failure := strings.ToLower(strings.TrimSpace(state.ClaimError))
+	// The failure count stays stored for the retry backoff after a later lookup
+	// works, but it no longer explains the wait.
+	if strings.HasPrefix(failure, "load review ci:") && state.CIUnavailable != nil && !*state.CIUnavailable {
+		failure, state.Attempts = "", 0
+	}
 	wait := taskQueueWait{Attempts: state.Attempts}
 	switch {
 	case strings.HasPrefix(failure, "load review ci:") || strings.HasPrefix(failure, "load review runtime:"):
@@ -44,6 +52,8 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 		wait.Reason = "review_author_unknown"
 	case state.UnknownAuthor != nil:
 		wait.Reason = "review_no_runtime"
+	case state.ReviewCI && state.CIConflict:
+		wait.Reason = "review_conflict"
 	case state.ReviewCI:
 		wait.Reason = "review_checks"
 	default:
