@@ -28,6 +28,16 @@
       "quota": "En espera por la cuota del proveedor",
       "unknown": "Motivo sin informar"
     },
+    "task_wait": {
+      "review_evidence_timeout": "Se agotó el tiempo al leer las evidencias de la solicitud de cambios",
+      "review_evidence_unavailable": "Las evidencias de la solicitud de cambios no están disponibles",
+      "claim_input_unavailable": "No se pudieron cargar los datos de esta ejecución",
+      "review_checks": "Esperando las comprobaciones de la solicitud de cambios",
+      "claim_failed": "No se pudo iniciar la ejecución",
+      "attempts_one": "{{count}} intento de inicio fallido",
+      "attempts_other": "{{count}} intentos de inicio fallidos",
+      "next_try": "Próximo intento: {{at}}"
+    },
     "resume": {
       "low_disk": "Se reanuda al recuperarse el espacio en disco",
       "low_memory": "Se reanuda cuando haya memoria disponible",

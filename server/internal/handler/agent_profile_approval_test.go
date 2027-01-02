@@ -2,8 +2,10 @@ package handler
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -61,8 +63,7 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(user string, credential middleware.CredentialType, endpoint http.HandlerFunc, method, path, id string, body any) *testutil.Response {
-		t.Helper()
+	request := func(user string, credential middleware.CredentialType, method, path, id string, body any) *http.Request {
 		r := withURLParams(sessionRequest(user, method, path, body), "id", testWorkspaceID, "proposalId", id)
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("X-Workspace-ID", testWorkspaceID)
@@ -70,7 +71,11 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 		if credential == middleware.CredentialSessionBearer {
 			ctx = middleware.WithLoginSession(ctx)
 		}
-		return testutil.Call(t, endpoint, r.WithContext(ctx))
+		return r.WithContext(ctx)
+	}
+	call := func(user string, credential middleware.CredentialType, endpoint http.HandlerFunc, method, path, id string, body any) *testutil.Response {
+		t.Helper()
+		return testutil.Call(t, endpoint, request(user, credential, method, path, id, body))
 	}
 	session := middleware.CredentialSessionBearer
 	for _, user := range []string{owner, admin, member} {
@@ -84,18 +89,19 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	chat := dbfx.ChatSession(t, f.requesterID, testutil.Cols{"creator_id": admin})
 	chatRun, _ := f.chatRun(t, chat, testutil.Cols{"originator_user_id": admin})
 	chatProposal := propose(admin, chatRun, strings.Replace(proposal, "New profile", "Chat profile", 1), http.StatusCreated).Map()["id"].(string)
-	checkNotice := func(proposalID string) {
+	checkNotice := func(proposalID, issueID, commentID string) {
 		t.Helper()
 		var recipients []string
 		var safe bool
-		dbfx.QueryRow(t, `SELECT array_agg(recipient_id::text), bool_and(details = jsonb_build_object('proposal_id', $1::text))
-			FROM inbox_item WHERE type = 'config_approval_requested' AND details->>'proposal_id' = $1`, proposalID).Scan(&recipients, &safe)
+		dbfx.QueryRow(t, `SELECT array_agg(recipient_id::text), bool_and(issue_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid AND
+			details = jsonb_strip_nulls(jsonb_build_object('proposal_id', $1::text, 'comment_id', NULLIF($3, ''))))
+			FROM inbox_item WHERE type = 'config_approval_requested' AND details->>'proposal_id' = $1`, proposalID, issueID, commentID).Scan(&recipients, &safe)
 		if len(recipients) != 2 || !slices.Contains(recipients, owner) || !slices.Contains(recipients, testUserID) || !safe {
 			t.Fatalf("approval notification recipients = %v, safe details = %v", recipients, safe)
 		}
 	}
-	checkNotice(id)
-	checkNotice(chatProposal)
+	checkNotice(id, f.issueID, f.commentID)
+	checkNotice(chatProposal, "", "")
 	var locators []configApprovalLocator
 	list := "/?issue_id=" + f.issueID
 	call(owner, session, testHandler.ListConfigApprovals, http.MethodGet, list, "", nil).Want(http.StatusOK).JSON(&locators)
@@ -132,9 +138,16 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 			if name == "agent run" {
 				credential = middleware.CredentialTaskToken
 			}
-			call(user, credential, testHandler.ListConfigApprovals, http.MethodGet, list, "", nil).Want(http.StatusForbidden)
+			listing := call(user, credential, testHandler.ListConfigApprovals, http.MethodGet, list, "", nil)
+			fields := 2
+			if credential == session {
+				listing.Want(http.StatusOK)
+				fields++
+			} else {
+				listing.Want(http.StatusForbidden)
+			}
 			card := call(user, credential, testHandler.GetConfigApproval, http.MethodGet, "/", id, nil).Want(http.StatusOK).Map()
-			if len(card) != 2 || card["id"] != id || card["status"] != "pending" {
+			if len(card) != fields || card["changes"] != nil || card["can_decide"] != nil || card["id"] != id || card["status"] != "pending" {
 				t.Fatalf("non-owner saw more than the status: %v", card)
 			}
 			for _, endpoint := range []http.HandlerFunc{testHandler.BeginConfigApproval, testHandler.ApplyConfigApproval, testHandler.DeclineWorkspaceConfigApproval, testHandler.GetConfigApprovalReceipt} {
@@ -151,10 +164,60 @@ func TestAgentProfilePasskeyApproval(t *testing.T) {
 	staleProof := begin(stale)
 	_ = begin(chatProposal)
 	chatCard := call(admin, session, testHandler.GetConfigApproval, http.MethodGet, "/", chatProposal, nil).Want(http.StatusOK).Map()
-	if len(chatCard) != 2 || chatCard["status"] != "pending" {
+	if len(chatCard) != 3 || chatCard["status"] != "pending" || chatCard["waiting"].(map[string]any)["can_remind"] != false {
 		t.Fatalf("chat originator saw more than the status: %v", chatCard)
 	}
 	call(member, session, testHandler.GetConfigApproval, http.MethodGet, "/", chatProposal, nil).Want(http.StatusNotFound)
+	t.Run("shared issue reminder is safe under retries and concurrency", func(t *testing.T) {
+		call(admin, session, testHandler.RemindConfigApproval, http.MethodPost, "/", chatProposal, nil).Want(http.StatusNotFound)
+		call(owner, session, testHandler.RemindConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusForbidden)
+		call(admin, middleware.CredentialPAT, testHandler.RemindConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusForbidden)
+		const attempts = 6
+		var group sync.WaitGroup
+		results := make(chan *httptest.ResponseRecorder, attempts)
+		start := make(chan struct{})
+		for range attempts {
+			group.Go(func() {
+				<-start
+				response := httptest.NewRecorder()
+				testHandler.RemindConfigApproval(response, request(admin, session, http.MethodPost, "/", id, nil))
+				results <- response
+			})
+		}
+		close(start)
+		group.Wait()
+		close(results)
+		sent := 0
+		for response := range results {
+			if response.Code != http.StatusOK {
+				t.Fatalf("reminder returned %d: %s", response.Code, response.Body)
+			}
+			if strings.Contains(response.Body.String(), `"sent":true`) {
+				sent++
+			}
+		}
+		if sent != 1 {
+			t.Fatalf("concurrent sends = %d, want 1", sent)
+		}
+		retry := call(member, session, testHandler.RemindConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusOK).Map()
+		if retry["sent"] != false || retry["next_at"] == nil {
+			t.Fatalf("retry did not report the cooldown: %v", retry)
+		}
+		var count int
+		var safe bool
+		dbfx.QueryRow(t, `SELECT count(*), bool_and(issue_id = $2 AND body IS NULL AND
+			details = jsonb_build_object('proposal_id', $1::text, 'comment_id', $3::text))
+			FROM inbox_item WHERE title = 'Configuration approval reminder' AND details->>'proposal_id' = $1`,
+			id, f.issueID, f.commentID).Scan(&count, &safe)
+		if count != 1 || !safe {
+			t.Fatalf("reminders = %d, safe and issue-linked = %t", count, safe)
+		}
+		dbfx.Exec(t, "UPDATE agent_config_proposal SET reminder_next_at = now() - interval '1 second' WHERE id = $1", id)
+		if next := call(admin, session, testHandler.RemindConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusOK).Map(); next["sent"] != true {
+			t.Fatalf("reminder after cooldown: %v", next)
+		}
+	})
+
 	proof := begin(id)
 	call(owner, session, testHandler.ApplyConfigApproval, http.MethodPost, "/", id, nil).Want(http.StatusBadRequest)
 	call(owner, session, testHandler.DeclineWorkspaceConfigApproval, http.MethodPost, "/", declined, nil).Want(http.StatusOK)

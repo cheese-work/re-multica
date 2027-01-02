@@ -23,7 +23,7 @@ const (
 	localGHPRHintedIdleMaxTicks = 80
 	localGHPRPollPerTick        = 15
 	localGHPRViewTimeout        = 8 * time.Second
-	localGHPRJSONFields         = "number,title,body,state,isDraft,url,headRefName,headRefOid,author,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeable,mergeStateStatus,statusCheckRollup"
+	localGHPRJSONFields         = "number,title,body,state,isDraft,url,headRefName,baseRefName,headRefOid,author,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeable,mergeStateStatus,statusCheckRollup"
 )
 
 type localPRCursor struct {
@@ -292,6 +292,7 @@ func ParseGHPRViewJSON(raw []byte, fallbackOwner, fallbackRepo string) (SyncGitH
 		State            string `json:"state"`
 		IsDraft          bool   `json:"isDraft"`
 		URL              string `json:"url"`
+		BaseRefName      string `json:"baseRefName"`
 		HeadRefName      string `json:"headRefName"`
 		HeadRefOid       string `json:"headRefOid"`
 		CreatedAt        string `json:"createdAt"`
@@ -389,6 +390,7 @@ func ParseGHPRViewJSON(raw []byte, fallbackOwner, fallbackRepo string) (SyncGitH
 		Merged:            merged,
 		HTMLURL:           htmlURL,
 		Branch:            payload.HeadRefName,
+		BaseRef:           payload.BaseRefName,
 		AuthorLogin:       payload.Author.Login,
 		CreatedAt:         payload.CreatedAt,
 		UpdatedAt:         payload.UpdatedAt,

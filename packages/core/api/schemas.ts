@@ -1323,6 +1323,15 @@ const ChatQuotedMessageSchema = z.object({
   unavailable: z.boolean().optional().catch(undefined),
 }).loose().optional().catch(undefined);
 
+export const TaskCancellationActorSchema = z.object({
+  type: z.string().default(""),
+  id: z.string().optional(),
+  name: z.string().optional(),
+  credential_type: z.string().optional().catch(undefined),
+  client_platform: z.string().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
+}).loose();
+
 export const ChatMessageSchema = z.object({
   id: z.string(),
   chat_session_id: z.string(),
@@ -1330,6 +1339,7 @@ export const ChatMessageSchema = z.object({
   content: z.string().default(""),
   task_id: z.string().nullable().default(null),
   input_task_id: z.string().nullish().catch(undefined),
+  cancelled_by: TaskCancellationActorSchema.optional().catch(undefined),
   created_at: z.string().default(""),
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
@@ -2923,15 +2933,6 @@ const TaskAttributionSchema = z.object({
   requested_at: z.string().optional().catch(undefined),
 }).loose();
 
-export const TaskCancellationActorSchema = z.object({
-  type: z.string().default(""),
-  id: z.string().optional(),
-  name: z.string().optional(),
-  credential_type: z.string().optional().catch(undefined),
-  client_platform: z.string().optional().catch(undefined),
-  reason: z.string().optional().catch(undefined),
-}).loose();
-
 const OptionalStringArraySchema = z.preprocess(
   (value) =>
     Array.isArray(value) && value.every((item) => typeof item === "string")
@@ -2962,6 +2963,11 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  queue_wait: z.object({
+    reason: z.string(),
+    attempts: z.number().int().positive().optional().catch(undefined),
+    next_try_at: z.string().optional().catch(undefined),
+  }).optional().catch(undefined),
   provider_wait_reason: z.string().optional().catch(undefined),
   capacity_spill_from_runtime_id: z.string().optional(),
   capacity_spill_reason: z.string().optional(),
@@ -6720,6 +6726,7 @@ export const WorkspaceListItemSchema = z.object({
     create_token: z.boolean().optional().catch(undefined),
     import_hosted_skill: z.boolean().optional().catch(undefined),
     approve_config: z.boolean().optional().catch(undefined),
+    view_config_approvals: z.boolean().optional().catch(undefined),
   }).optional().catch(undefined),
 }).loose();
 

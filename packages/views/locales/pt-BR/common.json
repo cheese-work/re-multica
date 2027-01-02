@@ -132,6 +132,17 @@
     "error_unknown": "Algo deu errado. Tente novamente e, se o problema persistir, fale com o administrador do espaço de trabalho."
   },
   "config_approval": {
+    "waiting_title": "Aguardando aprovação",
+    "waiting_owner": "{{name}} · Proprietário do espaço de trabalho",
+    "ask_shared_issue": "Solicitar em uma tarefa compartilhada",
+    "ask_shared_issue_hint": "Crie uma solicitação em uma tarefa que o proprietário do espaço de trabalho possa abrir.",
+    "remind": "Enviar lembrete",
+    "remind_sending": "Enviando...",
+    "remind_retry": "Tentar novamente",
+    "remind_failed": "Não foi possível enviar o lembrete.",
+    "remind_sent": "Lembrete enviado.",
+    "remind_already": "Já foi enviado um lembrete.",
+    "remind_next": "Próximo lembrete disponível a partir de {{time}}.",
     "provider_limits": "Limites dos provedores",
     "clear_provider_limits": "Remover os limites dos dois provedores.",
     "provider_routes_changed": "As rotas dos provedores mudaram. Verifique as rotas novamente e confirme a lista atualizada.",
