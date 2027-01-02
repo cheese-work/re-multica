@@ -2946,17 +2946,19 @@ type TaskSupplementCapability struct {
 }
 
 type TaskToken struct {
-	ID              pgtype.UUID        `json:"id"`
-	TokenHash       string             `json:"token_hash"`
-	TaskID          pgtype.UUID        `json:"task_id"`
-	AgentID         pgtype.UUID        `json:"agent_id"`
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	UserID          pgtype.UUID        `json:"user_id"`
-	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	Purpose         string             `json:"purpose"`
-	PilotRuntimeID  pgtype.UUID        `json:"pilot_runtime_id"`
-	PilotGeneration pgtype.Int8        `json:"pilot_generation"`
+	ID                 pgtype.UUID        `json:"id"`
+	TokenHash          string             `json:"token_hash"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	UserID             pgtype.UUID        `json:"user_id"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	Purpose            string             `json:"purpose"`
+	PilotRuntimeID     pgtype.UUID        `json:"pilot_runtime_id"`
+	PilotGeneration    pgtype.Int8        `json:"pilot_generation"`
+	PilotDispatchedAt  pgtype.Timestamptz `json:"pilot_dispatched_at"`
+	PilotAttachmentIds []pgtype.UUID      `json:"pilot_attachment_ids"`
 }
 
 type TaskUsage struct {

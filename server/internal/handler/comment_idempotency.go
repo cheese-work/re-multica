@@ -66,6 +66,9 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 		writeError(w, http.StatusBadRequest, "Idempotency-Key is too long")
 		return nil, false
 	}
+	if scope := pilotIssue(r.Context()); scope != nil {
+		authorType, authorID = "pilot_task", uuidToString(scope.TaskID)
+	}
 	payload, _ := json.Marshal(struct {
 		IssueID  string `json:"issue_id"`
 		ParentID string `json:"parent_id"`

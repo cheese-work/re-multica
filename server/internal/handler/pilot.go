@@ -4,11 +4,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -39,7 +43,7 @@ func (h *Handler) PilotRoutes() http.Handler {
 				}
 				p.TaskID = task
 			}
-			if _, err := h.Queries.LockPilotAccess(r.Context(), p); err != nil {
+			if err := h.checkPilotAccess(r.Context(), p); err != nil {
 				denyPilot(w, r)
 				return
 			}
@@ -85,7 +89,7 @@ func (h *Handler) pilotAllowsTask(ctx context.Context, id pgtype.UUID) bool {
 	if p := middleware.Pilot(ctx); p != nil {
 		scope := *p
 		scope.TaskID = id
-		_, err := h.Queries.LockPilotAccess(ctx, scope)
+		err := h.checkPilotAccess(ctx, scope)
 		return err == nil
 	}
 	return true
@@ -105,7 +109,7 @@ func (h *Handler) pilotBeat(ctx context.Context, p db.LockPilotAccessParams, id 
 	if id != uuidToString(p.RuntimeID) {
 		return nil, http.ErrNotSupported
 	}
-	if _, err := h.Queries.LockPilotAccess(ctx, p); err != nil {
+	if err := h.checkPilotAccess(ctx, p); err != nil {
 		return nil, err
 	}
 	rt, err := h.Queries.GetAgentRuntime(ctx, p.RuntimeID)
@@ -146,7 +150,7 @@ func (h *Handler) pilotHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 // Recheck after queueing, immediately before writing any application frame.
 func (h *Handler) pilotFrame(ctx context.Context, p db.LockPilotAccessParams, frame []byte) (bool, error) {
-	if _, err := h.Queries.LockPilotAccess(ctx, p); err != nil {
+	if err := h.checkPilotAccess(ctx, p); err != nil {
 		return false, err
 	}
 	var m protocol.Message
@@ -190,16 +194,56 @@ func (h *Handler) pilotFrame(ctx context.Context, p db.LockPilotAccessParams, fr
 	return false, nil
 }
 
-func claimTaskToken(t *db.AgentTaskQueue) (string, error) {
-	if t.PilotRuntimeID.Valid {
-		return "", nil
-	}
-	return auth.GenerateAgentTaskToken()
-}
-
 // The shared wire type includes non-optional result, error and receipt fields.
 func pilotClaimWire(c AgentTaskResponse) map[string]any {
 	return map[string]any{"id": c.ID, "agent_id": c.AgentID, "runtime_id": c.RuntimeID, "workspace_id": c.WorkspaceID,
 		"workspace_slug": c.WorkspaceSlug, "issue_id": c.IssueID, "issue_title": c.IssueTitle, "project_id": c.ProjectID,
-		"agent": c.Agent, "status": c.Status, "dispatched_at": c.DispatchedAt, "start_claim_supported": c.StartClaimSupported}
+		"agent": c.Agent, "auth_token": c.AuthToken, "trigger_comment_id": c.TriggerCommentID, "trigger_comment_content": c.TriggerCommentContent,
+		"coalesced_comments": c.CoalescedComments, "delivered_comment_ids": c.DeliveredCommentIDs, "status": c.Status, "dispatched_at": c.DispatchedAt, "start_claim_supported": c.StartClaimSupported}
+}
+
+// Retry transient row contention before dispatching a request or frame.
+// Transactional checks retain NOWAIT to preserve the established lock order.
+func (h *Handler) checkPilotAccess(ctx context.Context, scope db.LockPilotAccessParams) error {
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		_, err := h.Queries.LockPilotAccess(ctx, scope)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" || !time.Now().Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (h *Handler) pilotClaimComments(ctx context.Context, task db.AgentTaskQueue, workspace pgtype.UUID, claim *AgentTaskResponse) ([]pgtype.UUID, error) {
+	ids := make([]pgtype.UUID, 0, len(task.CoalescedCommentIds)+1)
+	for _, id := range append([]pgtype.UUID{task.TriggerCommentID}, task.CoalescedCommentIds...) {
+		if !id.Valid || slices.Contains(ids, id) {
+			continue
+		}
+		c, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: id, WorkspaceID: workspace})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if c.DeletedAt.Valid || c.IssueID != task.IssueID {
+			continue
+		}
+		if id == task.TriggerCommentID {
+			claim.TriggerCommentID, claim.TriggerCommentContent = uuidToPtr(id), c.Content
+		} else {
+			claim.CoalescedComments = append(claim.CoalescedComments, CoalescedCommentData{
+				ID: uuidToString(id), ThreadID: uuidToString(c.ParentID), AuthorType: c.AuthorType, Content: c.Content,
+			})
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }

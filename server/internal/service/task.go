@@ -4890,8 +4890,9 @@ func (e *ClaimDeliveryAuthzError) Error() string {
 
 // CommentDeliveryReceipt identifies the exact comment versions in one claim payload.
 type CommentDeliveryReceipt struct {
-	IDs       []pgtype.UUID
-	Revisions map[string]int64
+	IssueAttachmentIDs []pgtype.UUID
+	IDs                []pgtype.UUID
+	Revisions          map[string]int64
 }
 
 // FinalizeTaskClaim atomically persists the task-scoped agent token, an
@@ -4972,7 +4973,7 @@ func (s *TaskService) FinalizeTaskClaim(
 		return nil, fmt.Errorf("finalize task claim: expected at most one daemon token, got %d", len(daemonTokens))
 	}
 	receipt := task.DeliveredCommentIds
-	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+	err := s.runInTxHandle(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
 		if authorize != nil {
 			if err := authorize(qtx, &token); err != nil {
 				return fmt.Errorf("authorize claim delivery: %w", err)
@@ -4997,12 +4998,26 @@ func (s *TaskService) FinalizeTaskClaim(
 				return err
 			}
 		}
-		// No pilot task credentials or comment receipts until scoped issue I/O.
 		if task.PilotRuntimeID.Valid {
-			return nil
+			if tx == nil || middleware.Pilot(ctx) == nil {
+				return errors.New("pilot claim requires authenticated transaction")
+			}
+			if err := qtx.DeleteTaskTokensByTask(ctx, task.ID); err != nil {
+				return err
+			}
 		}
 		if _, err := qtx.CreateTaskToken(ctx, token); err != nil {
 			return fmt.Errorf("create task token: %w", err)
+		}
+		if task.PilotRuntimeID.Valid {
+			if _, err := tx.Exec(ctx, `UPDATE task_token SET purpose='pilot', pilot_runtime_id=$2, pilot_generation=$3,
+                pilot_dispatched_at=$4, pilot_attachment_ids=ARRAY(SELECT a.id FROM attachment a
+                    WHERE a.workspace_id=$5 AND a.issue_id=$6
+                    AND (a.comment_id=ANY($7::uuid[]) OR (a.comment_id IS NULL AND a.id=ANY($8::uuid[]))))
+                WHERE id=$1`, token.ID, task.PilotRuntimeID, task.PilotGeneration, task.DispatchedAt,
+				token.WorkspaceID, task.IssueID, commentReceipt.IDs, commentReceipt.IssueAttachmentIDs); err != nil {
+				return err
+			}
 		}
 		if len(daemonTokens) == 1 {
 			// Opportunistic bounded cleanup keeps short-lived per-task daemon

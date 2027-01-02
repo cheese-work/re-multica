@@ -407,6 +407,12 @@ func (h *Handler) groupAttachmentsForWorkspace(r *http.Request, commentIDs []pgt
 	grouped := make(map[string][]AttachmentResponse, len(commentIDs))
 	for _, a := range attachments {
 		cid := uuidToString(a.CommentID)
+		if scope := pilotIssue(r.Context()); scope != nil {
+			if scope.allowsAttachment(a) {
+				grouped[cid] = append(grouped[cid], h.pilotAttachmentResponse(a))
+			}
+			continue
+		}
 		grouped[cid] = append(grouped[cid], h.attachmentToResponse(a, mode))
 	}
 	return grouped
@@ -486,6 +492,21 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	pilot := pilotIssue(r.Context())
+	if pilot != nil {
+		for _, field := range []string{"chat_session_id", "task_id", "comment_id", "doc_id"} {
+			if r.FormValue(field) != "" {
+				denyPilot(w, r)
+				return
+			}
+		}
+		if issueID := r.FormValue("issue_id"); issueID != "" && issueID != uuidToString(pilot.IssueID) {
+			denyPilot(w, r)
+			return
+		}
+		r.Form.Set("issue_id", uuidToString(pilot.IssueID))
+		workspaceID = uuidToString(pilot.WorkspaceID)
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("missing file field: %v", err))
@@ -718,6 +739,13 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			}
 			params.DocID = id
 		}
+		if pilot != nil {
+			if params.IssueID != pilot.IssueID || uploaderType != "agent" {
+				denyPilot(w, r)
+				return
+			}
+			params.TaskID = pilot.TaskID
+		}
 		// Every field is validated; check the storage limit before writing
 		// the object, so a refused upload stores nothing.
 		if err := h.storageQuota().Admit(r.Context(), params.WorkspaceID, params.SizeBytes, service.StorageSourceUpload); err != nil {
@@ -745,7 +773,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		params.Url = link
 
 		var att db.CreateAttachmentRow
-		if params.CommentID.Valid {
+		if pilot != nil {
+			att, err = h.finalizePilotArtifact(r.Context(), params)
+			if errors.Is(err, pgx.ErrNoRows) {
+				h.deleteS3Objects(r.Context(), []string{link})
+				denyPilot(w, r)
+				return
+			}
+		} else if params.CommentID.Valid {
 			// A comment attachment is written under the comment's lock, so a
 			// delete that commits while the object uploaded cannot leave it on
 			// a tombstone. A refused upload takes its stored object with it.
@@ -811,10 +846,19 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			}
+			if pilot != nil {
+				writeJSON(w, http.StatusOK, h.pilotAttachmentResponse(att.Attachment()))
+				return
+			}
 			writeJSON(w, http.StatusOK, h.attachmentToResponseForContext(r.Context(), att.Attachment(), attachmentURLModeFromRequest(r)))
 			return
 		}
 
+		if pilot != nil {
+			h.deleteS3Objects(r.Context(), []string{link})
+			writeError(w, http.StatusInternalServerError, "failed to finalize pilot attachment")
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{
 			"id":       "",
 			"url":      link,
@@ -859,6 +903,16 @@ func (h *Handler) ListAttachments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if scope := pilotIssue(r.Context()); scope != nil {
+		result := make([]AttachmentResponse, 0)
+		for _, a := range attachments {
+			if scope.allowsAttachment(a) {
+				result = append(result, h.pilotAttachmentResponse(a))
+			}
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	origins, err := h.attachmentCommentOrigins(r.Context(), issue, attachments)
 	if err != nil {
 		slog.Error("failed to load attachment comment origins", "error", err)
@@ -1090,7 +1144,8 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 		return db.Attachment{}, false
 	}
 	att, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
-	if err != nil {
+	scope := pilotIssue(r.Context())
+	if err != nil || (scope != nil && !scope.allowsAttachment(att)) {
 		// Non-member and non-existent look identical to outside callers.
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
@@ -1161,7 +1216,7 @@ func (h *Handler) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	key := h.Storage.KeyFromURL(att.Url)
-	if att.DocID.Valid {
+	if att.DocID.Valid || pilotIssue(r.Context()) != nil {
 		h.proxyAttachmentDownload(w, r, att, key, false)
 		return
 	}

@@ -2229,6 +2229,12 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// the plausible cause of GH #5388. Mirrors the skill-import sanitization;
 	// normalizing first means all-NUL content is correctly treated as empty.
 	req.Content = sanitizeNullBytes(req.Content)
+	pilot := pilotIssue(r.Context())
+	if pilot != nil && (req.Question != nil || len(req.ReplyActions) > 0 || req.Steer || len(req.SteerTaskIDs) > 0 ||
+		len(util.ParseMentions(req.Content)) > 0 || util.HasActiveSkillRef(req.Content) || (req.Type != "" && req.Type != "comment")) {
+		denyPilot(w, r)
+		return
+	}
 	var questionJSON []byte
 	if req.Question != nil {
 		question, encoded, ok := normalizeCommentQuestion(w, req.Question, req.Content, r.Header.Get(agentquestion.UIComparisonHeader) == agentquestion.UIComparisonVersion)
@@ -2249,6 +2255,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(req.Content, "")) {
 		return
+	}
+	if pilot != nil && !isNoteComment(req.Content) {
+		req.Content = noteCommentPrefix + " " + req.Content
 	}
 	if req.Type == "" {
 		req.Type = "comment"
@@ -2430,6 +2439,15 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if h.replayIdempotentComment(w, r, idem) || h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
 		return
 	}
+	if pilot != nil {
+		for _, id := range attachmentIDs {
+			a, err := h.Queries.GetAttachmentByIDOnly(r.Context(), id)
+			if err != nil || !pilot.allowsAttachment(a) || a.TaskID != pilot.TaskID || a.CommentID.Valid {
+				denyPilot(w, r)
+				return
+			}
+		}
+	}
 
 	if req.Question != nil && req.Question.UIComparison != nil {
 		if !h.addUIComparisonEvidence(w, r, issue, authorID, req.Question, attachmentIDs) {
@@ -2607,7 +2625,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	comment := created.Comment()
 	logOwnerDecisionCandidates(comment.ID, decisionCandidates)
-	h.autoVerifyComment(r, comment)
+	if pilot == nil {
+		h.autoVerifyComment(r, comment)
+	}
 	if commentSaved != nil {
 		commentSaved(r.Context(), comment)
 	}
@@ -2629,6 +2649,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	service.AddCommentIssueTouch(createdPayload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, createdPayload)
+	if pilot != nil {
+		writeJSON(w, http.StatusCreated, resp)
+		return
+	}
 	if parking.moved {
 		h.publishQuestionStatus(r.Context(), parking.prev, parking.parked, authorType, authorID)
 	}

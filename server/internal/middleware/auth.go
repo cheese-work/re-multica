@@ -90,7 +90,7 @@ func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, aut
 // renewer knows it renewed. A group that mounts Auth without the CDN
 // middleware (the plugin bridge) would otherwise slide the session forward
 // while leaving the CDN policy pinned to the original login.
-func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFrontSigner) func(http.Handler) http.Handler {
+func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFrontSigner, pilot ...http.Handler) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// X-Actor-Source is server-set only — any value supplied by
@@ -162,8 +162,8 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 					http.Error(w, `{"error":"task token lookup unavailable"}`, http.StatusServiceUnavailable)
 					return
 				}
-				// Pilot runs have no user API operations while admission is off.
-				if tt.Purpose != standardCredentialPurpose {
+				pilotToken := tt.Purpose == "pilot" && len(pilot) == 1
+				if tt.Purpose != standardCredentialPurpose && !pilotToken {
 					writeError(w, http.StatusForbidden, "credential purpose does not allow this operation")
 					return
 				}
@@ -198,7 +198,12 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 					AgentID:        uuidToString(tt.AgentID),
 					TaskID:         uuidToString(tt.TaskID),
 				})
-				next.ServeHTTP(w, r.WithContext(WithTaskRun(ctx, run)))
+				ctx = WithTaskRun(ctx, run)
+				if pilotToken {
+					pilot[0].ServeHTTP(w, r.WithContext(context.WithValue(ctx, pilotTaskTokenKey{}, tt.ID)))
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 
@@ -539,4 +544,11 @@ func mcpResourceMetadataURL(publicAPIURL string, r *http.Request) string {
 		return "/.well-known/oauth-protected-resource" + reqPath
 	}
 	return origin + "/.well-known/oauth-protected-resource" + reqPath
+}
+
+type pilotTaskTokenKey struct{}
+
+func PilotTaskToken(ctx context.Context) pgtype.UUID {
+	id, _ := ctx.Value(pilotTaskTokenKey{}).(pgtype.UUID)
+	return id
 }
