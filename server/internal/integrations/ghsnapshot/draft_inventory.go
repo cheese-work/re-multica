@@ -42,11 +42,7 @@ func (c *Client) ListOpenDrafts(ctx context.Context, installationID int64, owner
 			}
 		}
 		query := fmt.Sprintf("%s?state=open&sort=created&direction=asc&per_page=%d&page=%d", basePath, snapshotPageSize, page)
-		if wait := c.readPause(installationID, 1); wait > 0 {
-			c.countCaller(installationID, http.MethodGet, query, CallerStat{Shed: 1})
-			return nil, &RateLimitError{RetryAfter: wait, Shed: true}
-		}
-		if err := c.GetFreshJSON(ctx, installationID, query, &rows); err != nil {
+		if err := c.readDraftJSON(ctx, installationID, query, &rows); err != nil {
 			return nil, fmt.Errorf("ghsnapshot: read draft inventory page %d: %w", page, err)
 		}
 		if rows == nil || len(rows) > snapshotPageSize {
@@ -70,4 +66,15 @@ func (c *Client) ListOpenDrafts(ctx context.Context, installationID int64, owner
 		}
 	}
 	return nil, errors.New("ghsnapshot: draft inventory pagination limit reached")
+}
+
+func (c *Client) readDraftJSON(ctx context.Context, installationID int64, path string, out any) error {
+	if !c.Enabled() || installationID <= 0 {
+		return errors.New("ghsnapshot: draft inventory requires a GitHub installation")
+	}
+	if wait := c.readPause(installationID, 1); wait > 0 {
+		c.countCaller(installationID, http.MethodGet, path, CallerStat{Shed: 1})
+		return &RateLimitError{RetryAfter: wait, Shed: true}
+	}
+	return c.GetFreshJSON(ctx, installationID, path, out)
 }
