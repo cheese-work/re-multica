@@ -132,6 +132,17 @@
     "error_unknown": "Something went wrong. Try again, and if the problem persists, contact the workspace admin."
   },
   "config_approval": {
+    "workspace_settings": "Update workspace settings",
+    "agent_context": "Agent context",
+    "update_agent_context": "Update Agent context",
+    "context_change_count_one": "{{count}} text change",
+    "context_change_count_other": "{{count}} text changes",
+    "context_whitespace_count_one": "{{count}} change (white space only)",
+    "context_whitespace_count_other": "{{count}} changes (white space only)",
+    "context_spacing_not_counted": "Spacing edits are not counted. Check the marked text.",
+    "another_context_pending": "Another Agent context proposal for this issue is pending.",
+    "waiting_for_review": "You can't approve this yet. It needs an independent review first, and that step isn't available yet.",
+    "filed_via": "Filed via {{channel}} · {{name}}",
     "pause_effect": "Every runtime on this machine in this workspace stops taking new work. Runs in progress continue.",
     "resume_effect": "Runtimes on this machine in this workspace can take new work again.",
     "pause_machine": "Pause {{machine}}",

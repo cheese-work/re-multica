@@ -1,5 +1,5 @@
 import { ApiError } from "@multica/core/api";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
@@ -175,6 +175,31 @@ it("offers a new request immediately for a stale preview without starting a pass
   expect(begin).not.toHaveBeenCalled();
 });
 
+it.each([300, 10_000])("keeps Decline usable for a %i-word context rewrite", async (words) => {
+  const previous = "legacy ".repeat(words).trimEnd();
+  const updated = "replacement ".repeat(words).trimEnd();
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    changes: {
+      before: { context: `Shared header\n${previous}\nShared middle. Alert the lead.\nShared footer` },
+      after: { context: `Shared header\n${updated}\nShared middle. Alert the owner.\nShared footer` },
+    },
+  });
+  decide.mockResolvedValueOnce({ status: "declined" });
+  open();
+
+  expect(within(await screen.findByRole("region", { name: "Before" })).getByText(previous)).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "After" })).getByText(updated)).toBeInTheDocument();
+  expect(screen.queryByText(/Shared header|Shared middle|Shared footer/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  expect(await screen.findByText("Declined")).toBeInTheDocument();
+  expect(decide).toHaveBeenCalledExactlyOnceWith("workspace", "proposal", "decline");
+});
+
 it("opens a repository approval at its source and verifies a one-passkey apply", async () => {
   const url = "https://github.com/example/repository";
   list.mockResolvedValue([{ id: "proposal", source_id: "comment" }]);
@@ -202,6 +227,95 @@ it("shows the exact SSH clone address and links it to the GitHub repository", as
   });
   open();
   expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", "https://github.com/example/repository");
+});
+
+const spacingNotice = "Spacing edits are not counted. Check the marked text.";
+
+const independentReviewUnavailable = "You can't approve this yet. It needs an independent review first, and that step isn't available yet.";
+
+it("shows the issue-source context and token while independent review is pending", async () => {
+  list.mockResolvedValue([{ id: "proposal", source_id: "issue" }]);
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    expires_at: "2099-01-01T00:00:00Z",
+    changes: {
+      before: { context: "Use the shared handbook. Ask the lead. Keep notes. Use email.\n- Archive the report. Keep it in the shared channel.\n- Leave the digest alone." },
+      after: { context: "Use the shared handbook. Ask the owner. Keep notes. Use chat.\n- Archive the report. Keep it in the private channel.\n- Leave the digest alone." },
+      filing: { channel: "MCP OAuth", name: "Local agent" },
+    },
+  });
+  decide.mockResolvedValueOnce({ status: "declined" });
+  open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="issue" />);
+  expect(await screen.findByText(independentReviewUnavailable)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Update Agent context" })).toBeVisible();
+  expect(screen.getByText("3 text changes")).toBeVisible();
+  expect(screen.getByText(spacingNotice)).toBeVisible();
+  expect(screen.queryByText(/^Answer by /)).not.toBeInTheDocument();
+  const before = screen.getByRole("heading", { name: "Before" }).closest("section")!;
+  const after = screen.getByRole("heading", { name: "After" }).closest("section")!;
+  expect(Array.from(before.querySelectorAll("p"), (sentence) => sentence.textContent?.trimEnd())).toEqual([
+    "Ask the lead.", "Use email.", "- Archive the report. Keep it in the shared channel.",
+  ]);
+  expect(Array.from(after.querySelectorAll("p"), (sentence) => sentence.textContent?.trimEnd())).toEqual([
+    "Ask the owner.", "Use chat.", "- Archive the report. Keep it in the private channel.",
+  ]);
+  expect(Array.from(before.querySelectorAll("del"), (word) => word.textContent)).toEqual(["lead", "email", "shared"]);
+  expect(Array.from(after.querySelectorAll("ins"), (word) => word.textContent)).toEqual(["owner", "chat", "private"]);
+  expect(screen.getByText("Filed via MCP OAuth · Local agent")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  await waitFor(() => expect(decide).toHaveBeenCalledWith("workspace", "proposal", "decline"));
+  expect(begin).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["## Release notes\n  Send the report.\n\nCheck the queue.", "2 changes (white space only)"],
+  ["## Release notes\n  Send the\nreport.\n\nCheck the inbox.", "1 text change"],
+])("shows whitespace edits and labels whitespace-only proposals in %j", async (context, changeCount) => {
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    another_pending: true,
+    reason: "Keep\u202E layout consistent",
+    changes: {
+      before: { context: "## Release notes\nSend the report.\nCheck the queue." },
+      after: { context },
+    },
+  });
+  open();
+  expect(await screen.findByText("Keep⟦U+202E⟧ layout consistent")).toBeVisible();
+  expect(screen.getByText(changeCount)).toBeVisible();
+  expect(screen.getByText("Another Agent context proposal for this issue is pending.")).toBeVisible();
+  const after = within(screen.getByRole("region", { name: "After" }));
+  expect(after.getByText("## Release notes")).toBeVisible();
+  expect(after.getByText("··")).toBeVisible();
+  expect(after.getAllByText("↵").length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["rm -rf /tmp/cache", "rm -rf / tmp/cache", "1 change (white space only)"],
+  ["jobs:\n  build:\n    runs-on: linux", "jobs:\n    build:\n      runs-on: linux", "2 changes (white space only)"],
+])("counts spacing changes in %j", async (before, after, count) => {
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    changes: { before: { context: before }, after: { context: after } },
+  });
+  open();
+  expect(await screen.findByText(count)).toBeVisible();
+  expect(screen.queryByText("0 text changes")).not.toBeInTheDocument();
+  expect(screen.queryByText(spacingNotice)).not.toBeInTheDocument();
 });
 
 it.each([true, false])("reviews and applies the machine request with paused=%s", async (paused) => {
@@ -242,6 +356,20 @@ const brake = {
     { agent_id: "sysadmin", provider: "claude", name: "SysAdminus", autopilots: ["Host health"], private_autopilots: 1 },
   ],
 };
+
+it("shows mixed workspace settings without approval or provider confirmations", async () => {
+  get.mockResolvedValue({
+    ...brake,
+    can_decline: true,
+    waiting_for_review: true,
+    changes: { before: {}, after: { ...brake.changes.after, run_preset_steps: false } },
+  });
+  open();
+  expect(await screen.findByText(independentReviewUnavailable)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Decline" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+});
 
 it("requires a separate confirmation for each agent without a provider route", async () => {
   get.mockResolvedValue(brake);

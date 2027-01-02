@@ -132,6 +132,17 @@
     "error_unknown": "Une erreur est survenue. Réessayez et, si le problème persiste, contactez l'administrateur de l'espace de travail."
   },
   "config_approval": {
+    "workspace_settings": "Modifier les paramètres de l’espace de travail",
+    "agent_context": "Contexte des agents",
+    "update_agent_context": "Mettre à jour le contexte de l’agent",
+    "context_change_count_one": "{{count}} modification du texte",
+    "context_change_count_other": "{{count}} modifications du texte",
+    "context_whitespace_count_one": "{{count}} modification (espaces blancs uniquement)",
+    "context_whitespace_count_other": "{{count}} modifications (espaces blancs uniquement)",
+    "context_spacing_not_counted": "Le total exclut les modifications des espaces. Vérifiez le texte marqué.",
+    "another_context_pending": "Une autre proposition de contexte de l’agent est en attente pour cette tâche.",
+    "waiting_for_review": "Vous ne pouvez pas encore approuver cette demande. Elle doit d’abord faire l’objet d’une revue indépendante, et cette étape n’est pas encore disponible.",
+    "filed_via": "Soumise via {{channel}} · {{name}}",
     "pause_effect": "Tous les environnements d’exécution de cette machine dans cet espace de travail cessent d’accepter de nouvelles tâches. Les exécutions en cours continuent.",
     "resume_effect": "Les environnements d’exécution de cette machine dans cet espace de travail peuvent de nouveau accepter des tâches.",
     "pause_machine": "Mettre {{machine}} en pause",

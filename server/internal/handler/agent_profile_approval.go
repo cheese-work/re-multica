@@ -118,16 +118,14 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
-	if p.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(p.Changes) {
-		writeError(w, http.StatusNotFound, missing)
-		return
-	}
+	providerOnly := p.Operation.String == workspaceSettingsOperation && providerBrakeOnly(p.Changes)
 	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, p, member, false, missing)
 	if !ok {
 		return
 	}
 	ownerPreview := canPreviewConfigApproval(r, member)
-	status, targetName, err := configApprovalState(r.Context(), h.Queries, p, ownerPreview, configApprovalGeneration())
+	generation := configApprovalGeneration()
+	status, targetName, err := configApprovalState(r.Context(), h.Queries, p, ownerPreview, generation)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read configuration approval status")
 		return
@@ -151,7 +149,7 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 				changes = preview
 			}
 		}
-		if p.Operation.String == workspaceSettingsOperation && p.Status == "pending" && status != "expired" {
+		if providerOnly && p.Status == "pending" && status != "expired" {
 			var change workspaceConfigChange
 			if json.Unmarshal(p.Changes, &change) != nil {
 				writeError(w, http.StatusConflict, "workspace settings proposal is no longer valid")
@@ -171,10 +169,25 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
 		response["changes"] = changes
-		if p.Operation.String == machinePauseOperation {
+		if p.Operation.String == machinePauseOperation || p.Operation.String == workspaceSettingsOperation {
 			response["reason"] = p.Reason
 		}
-		response["can_decide"] = status == "pending"
+		current := status == "pending"
+		response["can_decide"] = current && (p.Operation.String != workspaceSettingsOperation || providerOnly)
+		if p.Operation.String == workspaceSettingsOperation {
+			response["can_decline"] = current
+			if !providerOnly {
+				response["waiting_for_review"] = current
+			}
+			if p.SourceKind == "issue" && generation != "" {
+				another, err := h.hasOtherPendingIssueContext(r.Context(), p, generation)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to check for other context proposals")
+					return
+				}
+				response["another_pending"] = another
+			}
+		}
 	} else if status == "pending" && configApprovalSupportsWaiting(p) && middleware.IsPrimaryLoginSession(r.Context()) {
 		waiting, err := h.approvalWaiting(r.Context(), p, task)
 		if err != nil && !isNotFound(err) {

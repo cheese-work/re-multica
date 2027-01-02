@@ -33,6 +33,10 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return
 	}
+	if proposal.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(proposal.Changes) {
+		writeError(w, http.StatusConflict, workspaceSettingsWaiting)
+		return
+	}
 	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "configuration proposal not found")
 	if !ok {
 		return
@@ -139,6 +143,21 @@ func configApprovalScope(p db.AgentConfigProposal, sessionID string, period twoF
 
 func reviewConfigApprovalSource(w http.ResponseWriter, r *http.Request, q *db.Queries, conn dbExecutor, p db.AgentConfigProposal, member db.Member, lockAccess bool, notFound string) (db.AgentTaskQueue, bool) {
 	ctx := r.Context()
+	if p.SourceKind == "issue" {
+		issue, err := q.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{ID: p.SourceID, WorkspaceID: p.WorkspaceID})
+		if err == nil {
+			hidden, err := projectaccess.ForMember(ctx, q, member)
+			if err != nil {
+				writeProjectAccessError(w, r, uuidToString(p.WorkspaceID), err)
+				return db.AgentTaskQueue{}, false
+			}
+			if hidden.CanSeeProjects([]pgtype.UUID{issue.ProjectID}) {
+				return db.AgentTaskQueue{}, true
+			}
+		}
+		writeError(w, http.StatusNotFound, notFound)
+		return db.AgentTaskQueue{}, false
+	}
 	task, err := q.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{ID: p.TaskID, WorkspaceID: p.WorkspaceID})
 	if err != nil || task.AgentID != p.RequesterAgentID || task.DocID.Valid || (task.Status == "cancelled" && p.Status != "applied" && p.Status != configApprovalAwaitingCaller) {
 		writeError(w, http.StatusNotFound, notFound)

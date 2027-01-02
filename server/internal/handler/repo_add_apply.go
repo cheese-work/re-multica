@@ -44,6 +44,10 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
 		return
 	}
+	if locator.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(locator.Changes) {
+		writeError(w, http.StatusConflict, workspaceSettingsWaiting)
+		return
+	}
 	var catalog *agentApprovalCatalog
 	if isAgentModelApproval(locator.Operation.String) {
 		catalog = h.readAgentApprovalCatalog(ctx, locator)
@@ -303,6 +307,10 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 func lockConfigApprovalSource(ctx context.Context, tx pgx.Tx, proposal db.AgentConfigProposal) error {
+	if proposal.SourceKind == "issue" {
+		_, err := tx.Exec(ctx, `SELECT 1 FROM issue WHERE id = $1 AND workspace_id = $2 FOR SHARE`, proposal.SourceID, proposal.WorkspaceID)
+		return err
+	}
 	// Use the source-before-task lock order shared by proposal creation and deletion.
 	for _, lock := range []struct {
 		sql string

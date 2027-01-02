@@ -132,6 +132,17 @@
     "error_unknown": "Algo deu errado. Tente novamente e, se o problema persistir, fale com o administrador do espaço de trabalho."
   },
   "config_approval": {
+    "workspace_settings": "Atualizar as configurações do espaço de trabalho",
+    "agent_context": "Contexto dos agentes",
+    "update_agent_context": "Atualizar o contexto do agente",
+    "context_change_count_one": "{{count}} alteração no texto",
+    "context_change_count_other": "{{count}} alterações no texto",
+    "context_whitespace_count_one": "{{count}} alteração (apenas espaços em branco)",
+    "context_whitespace_count_other": "{{count}} alterações (apenas espaços em branco)",
+    "context_spacing_not_counted": "A contagem não inclui alterações de espaçamento. Confira o texto marcado.",
+    "another_context_pending": "Há outra proposta de contexto do agente pendente nesta tarefa.",
+    "waiting_for_review": "Você ainda não pode aprovar esta solicitação. Ela precisa passar por uma revisão independente, e essa etapa ainda não está disponível.",
+    "filed_via": "Enviada via {{channel}} · {{name}}",
     "pause_effect": "Todos os ambientes de execução desta máquina neste espaço de trabalho param de aceitar novos trabalhos. As execuções em andamento continuam.",
     "resume_effect": "Os ambientes de execução desta máquina neste espaço de trabalho podem voltar a aceitar novos trabalhos.",
     "pause_machine": "Pausar {{machine}}",
