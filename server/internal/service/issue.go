@@ -145,6 +145,9 @@ type IssueCreateOpts struct {
 	// SuppressRun creates the issue and records its assignee without enqueuing
 	// an agent or squad run (MUL-11419).
 	SuppressRun bool
+
+	// InitialMetadata is platform-owned state persisted with the new issue.
+	InitialMetadata map[string]json.RawMessage
 }
 
 // ErrActiveDuplicate signals that the duplicate guard found an active
@@ -530,6 +533,16 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		// whether to heal and retry, and the transport reports a board-integrity
 		// problem instead of a generic create failure.
 		return IssueCreateResult{}, classifyIssueNumberCollision(fmt.Errorf("create issue: %w", err), issueNumber)
+	}
+
+	for key, value := range opts.InitialMetadata {
+		updated, err := qtx.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
+			ID: issue.ID, WorkspaceID: issue.WorkspaceID, Key: key, Value: value,
+		})
+		if err != nil {
+			return IssueCreateResult{}, fmt.Errorf("set initial issue metadata: %w", err)
+		}
+		issue.Metadata, issue.Revision = updated.Metadata, updated.Revision
 	}
 
 	if p.DueDate.Valid {

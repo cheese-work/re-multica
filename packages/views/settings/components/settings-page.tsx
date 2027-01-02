@@ -16,6 +16,7 @@ import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { AccountTab } from "./account-tab";
 import { PreferencesTab } from "./preferences-tab";
 import { AppearanceTab } from "./appearance-tab";
+import { EmailTab } from "./email-tab";
 import { DeveloperAccessTab } from "./developer-access-tab";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
@@ -84,6 +85,8 @@ function renderTabContent(
   extraDeviceTabs: readonly ExtraSettingsTab[],
 ): React.ReactNode {
   switch (tabValue) {
+    case "email":
+      return <EmailTab />;
     case "profile":
       return <AccountTab />;
     case "preferences":

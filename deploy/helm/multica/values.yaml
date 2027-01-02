@@ -181,6 +181,7 @@ backend:
     cookieDomain: ""
     resendFromEmail: ""
     supportEmail: ""
+    emailOperatorWorkspaceId: ""
     allowSignup: true
     allowedEmails: ""
     allowedEmailDomains: ""

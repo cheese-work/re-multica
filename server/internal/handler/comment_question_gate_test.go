@@ -54,6 +54,7 @@ func TestQuestionEvidenceGate(t *testing.T) {
 			body["question"].(map[string]any)["decision_kind"] = tc.kind
 			if tc.kind == "gate2_preview" {
 				body["question"].(map[string]any)["concept_decision_url"] = "https://example.test/issues/design"
+				addNewPageComparison(t, body, f.issueID, f.agentID)
 			}
 			if strings.HasPrefix(tc.name, "step ") {
 				body["question"].(map[string]any)["holds_step"] = "preview"
@@ -115,6 +116,7 @@ func TestQuestionEvidenceRepark(t *testing.T) {
 				body := exportQuestionBody(f.triggerID)
 				body["question"].(map[string]any)["decision_kind"] = "gate2_preview"
 				body["question"].(map[string]any)["concept_decision_url"] = "https://example.test/issues/design"
+				addNewPageComparison(t, body, f.issueID, f.agentID)
 				question := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
 				dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", f.taskID)
 				var answer AnswerCommentQuestionResponse

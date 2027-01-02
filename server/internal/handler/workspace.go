@@ -112,13 +112,14 @@ func normalizeIssuePrefix(raw string) (string, bool) {
 const issuePrefixFormatError = "issue prefix must be 1-10 uppercase letters or digits"
 
 type WorkspaceActionAccess struct {
-	CreateAgent       bool `json:"create_agent"`
-	CreateSquad       bool `json:"create_squad"`
-	BulkExport        bool `json:"bulk_export"`
-	ConnectApp        bool `json:"connect_app"`
-	CreateToken       bool `json:"create_token"`
-	ImportHostedSkill bool `json:"import_hosted_skill"`
-	Approve           bool `json:"approve_config"`
+	CreateAgent         bool `json:"create_agent"`
+	CreateSquad         bool `json:"create_squad"`
+	BulkExport          bool `json:"bulk_export"`
+	ConnectApp          bool `json:"connect_app"`
+	CreateToken         bool `json:"create_token"`
+	ImportHostedSkill   bool `json:"import_hosted_skill"`
+	Approve             bool `json:"approve_config"`
+	ViewConfigApprovals bool `json:"view_config_approvals"`
 }
 
 type WorkspaceResponse struct {
@@ -181,9 +182,10 @@ func (h *Handler) workspaceToResponse(w db.Workspace) WorkspaceResponse {
 	}
 }
 
-// guestWorkspaceSettings are the settings a guest's issue page reads to decide
+// guestWorkspaceSettings are the display settings a guest reads to decide
 // what to show; everything else in settings configures the workspace.
 var guestWorkspaceSettings = []string{
+	"show_member_permissions",
 	"github_enabled",
 	"github_pr_sidebar_enabled",
 	"github_auto_link_prs_enabled",
@@ -197,13 +199,14 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 	resp := h.workspaceToResponse(w)
 	visible := capability.Resource{Visible: true, Listed: true}
 	resp.ActionAccess = &WorkspaceActionAccess{
-		CreateAgent:       capability.Can(role, capability.AgentCreate, visible),
-		CreateSquad:       capability.Can(role, capability.SquadCreate, visible),
-		BulkExport:        capability.Can(role, capability.BulkExport, visible),
-		ConnectApp:        capability.Can(role, capability.AppConnectionManage, visible),
-		CreateToken:       capability.Can(role, capability.TokenCreate, visible),
-		ImportHostedSkill: capability.Can(role, capability.SkillImportHosted, visible),
-		Approve:           capability.Can(role, capability.WorkspaceConfigApprove, visible),
+		CreateAgent:         capability.Can(role, capability.AgentCreate, visible),
+		CreateSquad:         capability.Can(role, capability.SquadCreate, visible),
+		BulkExport:          capability.Can(role, capability.BulkExport, visible),
+		ConnectApp:          capability.Can(role, capability.AppConnectionManage, visible),
+		CreateToken:         capability.Can(role, capability.TokenCreate, visible),
+		ImportHostedSkill:   capability.Can(role, capability.SkillImportHosted, visible),
+		Approve:             capability.Can(role, capability.WorkspaceConfigApprove, visible),
+		ViewConfigApprovals: capability.Can(role, capability.WorkspaceReadFull, visible),
 	}
 	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp

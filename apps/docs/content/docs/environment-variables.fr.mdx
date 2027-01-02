@@ -101,6 +101,8 @@ Les déploiements auto-hébergés doivent définir `FRONTEND_ORIGIN`. Sans cette
 
 Définissez `MULTICA_SUPPORT_EMAIL` pour afficher une adresse publique d’assistance dans les e-mails et les paramètres du compte. Si vous laissez cette variable vide, les utilisateurs sont invités à contacter le propriétaire de leur espace de travail.
 
+Définissez `MULTICA_EMAIL_OPERATOR_WORKSPACE_ID` sur l’UUID de l’espace de travail dont les propriétaires peuvent ouvrir **Paramètres → E-mail**. Le serveur conserve l’expéditeur et l’apparence actuels tant qu’un propriétaire n’enregistre pas de modification. Un changement d’expéditeur nécessite un envoi de test réussi et l’enregistrement nécessite une clé d’accès.
+
 ### Resend
 
 | Variable | Valeur par défaut | Description |

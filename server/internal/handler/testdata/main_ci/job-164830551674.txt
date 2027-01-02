@@ -1,0 +1,4 @@
+2027-01-02T01:09:42.6407264Z --- FAIL: TestPreviewRejectionSurvivesOtherQuestionClosures (0.04s)
+2027-01-02T01:09:42.6408649Z     --- FAIL: TestPreviewRejectionSurvivesOtherQuestionClosures/answer (0.01s)
+2027-01-02T01:09:42.6415447Z     --- FAIL: TestPreviewRejectionSurvivesOtherQuestionClosures/dismiss (0.01s)
+2027-01-02T01:09:42.6418910Z     --- FAIL: TestPreviewRejectionSurvivesOtherQuestionClosures/delete (0.01s)

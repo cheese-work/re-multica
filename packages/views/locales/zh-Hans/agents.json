@@ -190,6 +190,8 @@
     "model_unlisted": "运行时的模型列表中没有 {{model}}。运行可能失败。",
     "model_unverified": "无法根据运行时的模型列表检查 {{model}}。",
     "check_again": "重新检查",
+    "queue_stalled": "超时的运行正在等待启动。",
+    "queue_paused": "超时的运行正在等待已暂停的运行环境恢复。",
     "runs_failing": "最近 {{runs}} 次运行均失败：{{reason}}。首次失败于{{time}}。",
     "checked_on": "已在 {{name}} 上检查。"
   },
@@ -543,6 +545,8 @@
     "custom_args": {
       "intro": "添加智能体启动时传入的 CLI 参数。",
       "arguments_label": "参数",
+      "compaction_limit": "达到 {{limit, number}} 个词元时压缩上下文。",
+      "compaction_limit_unsupported": "此运行环境未报告支持此功能的 Claude CLI 版本，因此不应用压缩上限。",
       "arguments_description": "每一项会作为一个完整 token 传入，并保留列表顺序。",
       "add_argument_action": "添加参数",
       "add_action": "添加",

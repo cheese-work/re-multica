@@ -6,8 +6,6 @@ import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
-import { useCurrentWorkspace } from "@multica/core/paths";
-import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { isHeldRun } from "@multica/core/run-verification";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -31,8 +29,7 @@ import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from ".
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
-import { queuedClaimReason } from "../../runtimes/components/claim-status";
-import { useQueueWaitText } from "../../runtimes/components/claim-warnings";
+import { useQueuedRunExplanation } from "../../runtimes/components/claim-warnings";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { formatDuration as formatAgentTime } from "../../dashboard/utils";
 import {
@@ -361,14 +358,14 @@ export function ActiveTaskRow({
           <TaskCommentCoverage task={task} />
         </>
       )}
-      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held}>
+      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held || task.status === "queued"}>
         {task.status === "running" ? (
           <>
             <span className="text-info tabular-nums">{elapsed}</span>
             <span className="sr-only">{label}</span>
           </>
         ) : (
-          <span className={`${tone} min-w-0 truncate`} title={task.provider_wait_reason}>
+          <span className={cn(tone, "min-w-0", task.status === "queued" ? "wrap-anywhere" : "truncate")} title={task.provider_wait_reason}>
             {task.status === "queued" ? <QueuedTaskLabel task={task} label={label} /> : label}
             {task.status === "queued" && task.provider_wait_reason && ` · ${task.provider_wait_reason}`}
           </span>
@@ -423,13 +420,8 @@ export function ActiveTaskRow({
 }
 
 function QueuedTaskLabel({ task, label }: { task: AgentTask; label: string }) {
-  const wsId = useCurrentWorkspace()?.id ?? "";
-  const { t } = useT("runtimes");
-  const queueWaitText = useQueueWaitText();
-  const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
-  if (task.queue_wait) return t(($) => $.claim_pause.waiting, { reason: queueWaitText(task.queue_wait) });
-  const reason = queuedClaimReason(task, runtimes?.find((runtime) => runtime.id === task.runtime_id));
-  return reason ? t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason]) }) : label;
+  const explanation = useQueuedRunExplanation(task);
+  return explanation ? <span title={explanation}>{explanation}</span> : label;
 }
 
 // ─── Queued group ──────────────────────────────────────────────────────────

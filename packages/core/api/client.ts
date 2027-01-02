@@ -560,6 +560,7 @@ import {
   WorkspaceSubscriptionSummarySchema,
   BatchUpdateIssuesResponseSchema,
   UNCONFIRMED_BATCH_UPDATE,
+  AgentEnvAccessSchema,
   BatchUpdateAgentEnvResponseSchema,
   UNCONFIRMED_BATCH_AGENT_ENV,
   WorkspaceSubscriptionPricesSchema,
@@ -1249,7 +1250,16 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   }
 }
 
-const configApprovalStatus = z.object({ status: z.string() });
+const configApprovalStatus = z.object({
+  status: z.string(),
+  waiting: z.object({
+    owner_name: z.string(),
+    can_remind: z.boolean(),
+    ask_in_issue: z.boolean(),
+    next_at: z.string().optional(),
+  }).optional(),
+});
+const configApprovalReminder = z.object({ sent: z.boolean(), next_at: z.string() });
 const profileStarter = z.object({ label: z.string(), prompt: z.string() });
 const configApprovalProfile = z.object({ description: z.string(), conversation_starters: z.array(profileStarter) });
 const configApprovalOwnerFields = configApprovalStatus.extend({
@@ -1287,6 +1297,18 @@ function configApprovalPath(workspaceId: string, proposalId: string) {
   return `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations/${encodeURIComponent(proposalId)}`;
 }
 type WorkspaceStopIntent = { stopped: boolean; revision: number };
+
+const InstanceEmailSettingsSchema = z.object({
+  name: z.string(), address: z.string(), support: z.string(), logo: z.string(), footer: z.string(),
+});
+const InstanceEmailStateSchema = z.object({
+  saved: InstanceEmailSettingsSchema.extend({ version: z.number(), fallback: z.boolean() }),
+  defaults: InstanceEmailSettingsSchema,
+  can_save: z.boolean(),
+  history: z.array(z.object({ settings: InstanceEmailSettingsSchema, actor: z.string(), at: z.string() })),
+});
+const InstanceEmailPreviewSchema = z.object({ subject: z.string(), html: z.string() });
+export type InstanceEmailState = z.infer<typeof InstanceEmailStateSchema>;
 
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
@@ -2419,6 +2441,10 @@ export class ApiClient {
     return owner.success ? owner.data : { ...configApprovalStatus.parse(raw), operation: undefined };
   }
 
+  async remindConfigApproval(workspaceId: string, proposalId: string) {
+    return configApprovalReminder.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/remind`, { method: "POST" }));
+  }
+
   async beginConfigApproval(workspaceId: string, proposalId: string) {
     return this.parsePasskeyCeremony(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/passkey-begin`, { method: "POST" }));
   }
@@ -3159,11 +3185,13 @@ export class ApiClient {
     });
   }
 
-  async listTimeline(issueId: string, options?: { signal?: AbortSignal }): Promise<TimelineEntry[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${issueId}/timeline`,
-      options,
-    );
+  async listTimeline(issueId: string, options?: {
+    signal?: AbortSignal;
+    onCommentTruncation?: (truncated: boolean) => void;
+  }): Promise<TimelineEntry[]> {
+    const response = await this.fetchRaw(`/api/issues/${issueId}/timeline`, { signal: options?.signal });
+    const raw: unknown = await response.json();
+    options?.onCommentTruncation?.(response.headers.get("X-Timeline-Truncated")?.split(",").includes("comment") ?? false);
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
     });
@@ -3361,7 +3389,9 @@ export class ApiClient {
   }
 
   async getAgent(id: string): Promise<AgentDetail> {
-    return this.fetch(`/api/agents/${id}`);
+    const agent = await this.fetch<AgentDetail>(`/api/agents/${id}`);
+    agent.env_access = parseWithFallback(agent.env_access, AgentEnvAccessSchema, undefined, { endpoint: "getAgent" });
+    return agent;
   }
 
   async suggestAgentAvatar(): Promise<string | null> {
@@ -5171,6 +5201,18 @@ export class ApiClient {
       method: "PATCH",
       body: JSON.stringify(data),
     });
+  }
+
+  async instanceEmail(): Promise<InstanceEmailState | null> {
+    return parseWithFallback<InstanceEmailState | null>(await this.fetch<unknown>("/api/instance/email"), InstanceEmailStateSchema.nullable(), null, { endpoint: "GET /api/instance/email" });
+  }
+
+  async previewInstanceEmail(body: string, signal: AbortSignal) {
+    return parseWithFallback<z.infer<typeof InstanceEmailPreviewSchema> | null>(await this.fetch<unknown>("/api/instance/email/preview", { method: "POST", body, signal }), InstanceEmailPreviewSchema, null, { endpoint: "POST /api/instance/email/preview" });
+  }
+
+  async beginInstanceEmailSave(body: string): Promise<PasskeyCeremony> {
+    return this.parsePasskeyCeremony(await this.fetch<unknown>("/api/instance/email/confirm", { method: "POST", body }));
   }
 
   async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
@@ -7637,6 +7679,11 @@ export class ApiClient {
     );
   }
 
+  async getIssueEnvironmentScreen(issueId: string, environmentId: string, signal: AbortSignal): Promise<Blob> {
+    const res = await this.fetchRaw(`/api/issues/${issueId}/environments/${environmentId}/screen`, { signal, cache: "no-store" });
+    return res.blob();
+  }
+
   /** Ask the environment's machine to stop it. Resolves once queued. */
   async stopIssueEnvironment(issueId: string, environmentId: string): Promise<IssueEnvironmentCommand> {
     return this.issueEnvironmentCommand(`/api/issues/${issueId}/environments/${environmentId}/stop`, "stop", { method: "POST" });
@@ -7862,6 +7909,20 @@ export class ApiClient {
   async listAppCatalog(view?: "all"): Promise<AppCatalogResponse> {
     const raw = await this.fetch<unknown>(`/api/apps/catalog${view ? `?view=${view}` : ""}`);
     return parseWithFallback(raw, AppCatalogResponseSchema, EMPTY_APP_CATALOG, { endpoint: "GET /api/apps/catalog" });
+  }
+
+  async getConnectorProject(workspaceId: string, slug: string) {
+    const raw = await this.fetch<unknown>(`/api/apps/connectors/${encodeURIComponent(slug)}/project`, {
+      headers: { "X-Workspace-ID": workspaceId },
+    });
+    return z.object({ project_id: z.uuid().nullable() }).parse(raw);
+  }
+
+  async setConnectorProject(workspaceId: string, slug: string, projectId: string, linked: boolean) {
+    await this.fetch(`/api/apps/connectors/${encodeURIComponent(slug)}/project/${encodeURIComponent(projectId)}`, {
+      method: linked ? "PUT" : "DELETE",
+      headers: { "X-Workspace-ID": workspaceId },
+    });
   }
 
   /** Starts connecting an account; the browser is sent to the returned URL

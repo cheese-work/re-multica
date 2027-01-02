@@ -133,10 +133,18 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	// through another candidate with the same port on a different address.
 	noProbePorts := make(map[int]bool)
 	var candidates []candidate
+	pids := make([]int, 0, len(listeners))
+	deviceListeners := make(map[int][]Listener)
 	for _, l := range listeners {
 		command := strings.ToLower(l.Command)
-		if command == "adb" || command == "netsimd" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
+		if command == "apksim" || command == "java" || strings.HasPrefix(command, "qemu-system-") {
+			deviceListeners[l.PID] = append(deviceListeners[l.PID], l)
+		}
+		if command == "apksim" || command == "adb" || command == "netsimd" || strings.HasPrefix(command, "emulator") || strings.HasPrefix(command, "qemu") {
 			noProbePorts[l.Port] = true
+		}
+		if command == "java" {
+			pids = append(pids, l.PID)
 		}
 		if l.Cwd == "" || command == "netsimd" || d.ignore[command] {
 			continue
@@ -147,11 +155,15 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		}
 		candidates = append(candidates, candidate{l, task, owner(l.PID)})
 	}
-	pids := make([]int, 0, len(candidates))
 	for _, c := range candidates {
 		pids = append(pids, c.PID)
 	}
 	procs := d.processes(ctx, pids)
+	for _, l := range listeners {
+		if isAPKSIM(l.Command, procs[l.PID].Args) {
+			noProbePorts[l.Port] = true
+		}
+	}
 	var servers [][2]int
 	for _, c := range candidates {
 		if c.owner == "" && !noProbePorts[c.Port] && !procs[c.PID].debugs(c.Port) {
@@ -180,13 +192,27 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 			}
 			continue
 		}
-		if name := androidEmulatorName(c.Command, proc.Args); name != "" {
+		name := androidEmulatorName(c.Command, proc.Args)
+		if isAPKSIM(c.Command, proc.Args) {
+			name = "apksim"
+		}
+		if name != "" {
 			id := fmt.Sprintf("android:%d:%d", c.PID, c.started)
 			key := detectedAppKey(c.task.RootDir, Process{App: id})
 			if prev, ok := found[key]; !ok || c.Port < prev.Port {
+				kind, serial := KindServer, ""
+				if name != "apksim" && androidATD(name) {
+					kind = KindAndroidATD
+				} else if c.started != 0 {
+					serial = screenSerial(deviceListeners[c.PID], proc)
+					if serial != "" {
+						kind = KindAndroidScreen
+					}
+				}
 				found[key] = Environment{
-					Key: key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected,
-					Kind: KindServer, Name: truncateName(name), Port: c.Port, State: StateRunning,
+					screen: screenSource{serial: serial, started: c.started},
+					Key:    key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected,
+					Kind: kind, Name: truncateName(name), Port: c.Port, State: StateRunning,
 					Dir: c.task.RootDir, pid: c.PID,
 				}
 			}

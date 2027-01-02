@@ -767,10 +767,15 @@ export function childrenByParentsOptions(
  * entries per issue) it added complexity without a UX win and broke reply
  * threads at page boundaries.
  */
+export const issueTimelineTruncationKey = (issueId: string) => [...issueKeys.timeline(issueId), "comments-truncated"] as const;
+
 export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
-    queryFn: ({ signal }) => api.listTimeline(issueId, { signal }),
+    queryFn: ({ signal, client }) => api.listTimeline(issueId, {
+      signal,
+      onCommentTruncation: (truncated) => client.setQueryData(issueTimelineTruncationKey(issueId), truncated),
+    }),
     refetchInterval: (query) => query.state.data?.some((entry) =>
       entry.code_block_verifications?.some((record) => record.state === "checking"),
     ) ? 5_000 : false,
