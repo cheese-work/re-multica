@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS agent_commit_receipt (
     repo text NOT NULL,
     sha text NOT NULL,
     task_id uuid NOT NULL,
+    source_shas text[] NOT NULL DEFAULT ARRAY[]::text[],
     PRIMARY KEY (workspace_id, repo, sha, task_id),
     UNIQUE (task_id, repo, sha)
 );

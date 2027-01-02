@@ -441,9 +441,10 @@ func (h *Handler) resolveAgentReviewSource(ctx context.Context, pr db.GithubPull
 				if name != neutralTevoAuthor || i >= len(source.shas) {
 					continue
 				}
-				if author, ok := proved[source.shas[i]]; ok {
-					canonical[i] = author.name
-					labs[i], models[i], fallback[i] = []string{author.lab}, []string{author.model}, false
+				for _, author := range proved[source.shas[i]] {
+					canonical = append(canonical, author.name)
+					labs[i] = append(labs[i], author.lab)
+					models[i] = append(models[i], author.model)
 				}
 			}
 		}

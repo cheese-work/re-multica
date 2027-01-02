@@ -2723,7 +2723,13 @@ func (c *Cache) reconcileHookAt(repoPath, gitDir, workspaceID string) error {
 	// Reconciliation can find older checkouts without a recorded destination.
 	recordRun := err == nil && strings.TrimSpace(string(origin)) != "" && !IsTevoGitHubRepository(string(origin))
 	hook := prepareCommitMsgHook(c.CoAuthoredByStatePath(workspaceID), c.GitHubEnabledStatePath(workspaceID), recordRun)
-	return writeDaemonManagedHook(gitDir, hook)
+	if err := writeDaemonManagedHook(gitDir, hook); err != nil {
+		return err
+	}
+	if IsTevoGitHubRepository(string(origin)) {
+		return installCommitReceiptHooks(gitDir)
+	}
+	return nil
 }
 
 // prepareCommitMsgHook records the current run on agent commits and applies

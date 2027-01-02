@@ -104,6 +104,7 @@ type AgentCommitReceipt struct {
 	Repo        string      `json:"repo"`
 	Sha         string      `json:"sha"`
 	TaskID      pgtype.UUID `json:"task_id"`
+	SourceShas  []string    `json:"source_shas"`
 }
 
 type AgentConfigProposal struct {

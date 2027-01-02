@@ -16,7 +16,7 @@ import (
 
 func init() {
 	repoCmd.AddCommand(&cobra.Command{
-		Use: "report-commit <sha>", Hidden: true, Args: exactArgs(1),
+		Use: "report-commit <sha> [source-sha]...", Hidden: true, Args: cobra.RangeArgs(1, 513),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			port, token := os.Getenv("MULTICA_DAEMON_PORT"), os.Getenv("MULTICA_TOKEN")
 			if port == "" || token == "" {
@@ -30,7 +30,7 @@ func init() {
 			if err != nil {
 				return err
 			}
-			body, err := json.Marshal(map[string]string{"path": path, "sha": args[0]})
+			body, err := json.Marshal(map[string]any{"path": path, "sha": args[0], "sources": args[1:]})
 			if err != nil {
 				return err
 			}

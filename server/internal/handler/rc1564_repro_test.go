@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentreview"
@@ -86,6 +87,29 @@ func TestRC1564NeutralTevoCommitLosesKnownAuthorLab(t *testing.T) {
 	report(repo, "invalid-sha", authorRun, daemonID, testWorkspaceID, http.StatusBadRequest)
 	report(repo, reviewHeadH, authorRun, daemonID, testWorkspaceID, http.StatusNoContent)
 	report(repo, reviewHeadH, authorRun, daemonID, testWorkspaceID, http.StatusNoContent)
+	t.Run("daemon PAT through middleware", func(t *testing.T) {
+		pat, _ := insertTestPAT(t, time.Now().Add(time.Hour))
+		req := newRequest(http.MethodPost, "/github/commit-receipts", map[string]string{"task_id": authorRun, "repo_url": repo, "sha": reviewHeadH})
+		req.Header.Set("Authorization", "Bearer "+pat)
+		w := httptest.NewRecorder()
+		middleware.DaemonAuth(testHandler.Queries, nil, nil)(http.HandlerFunc(testHandler.ReportAgentCommitReceipt)).
+			ServeHTTP(w, withURLParam(req, "workspaceId", testWorkspaceID))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("PAT receipt = %d: %s", w.Code, w.Body)
+		}
+	})
+	t.Run("agent task bearer cannot report a receipt", func(t *testing.T) {
+		req := newRequest(http.MethodPost, "/github/commit-receipts", map[string]string{"task_id": authorRun, "repo_url": repo, "sha": reviewHeadH})
+		req.Header.Set("Authorization", "Bearer task-fixture")
+		req.Header.Set("X-Actor-Source", "daemon_token")
+		w := httptest.NewRecorder()
+		middleware.DaemonAuth(testHandler.Queries, nil, nil)(http.HandlerFunc(testHandler.ReportAgentCommitReceipt)).
+			ServeHTTP(w, withURLParam(req, "workspaceId", testWorkspaceID))
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("task bearer = %d: %s", w.Code, w.Body)
+		}
+	})
+
 	var runDetail struct {
 		Commits []agentCommitReceiptView `json:"commits"`
 	}
@@ -118,6 +142,40 @@ func TestRC1564NeutralTevoCommitLosesKnownAuthorLab(t *testing.T) {
 	check(pr, pass, string(agentreview.StateFailure), "lab unknown")
 	source.authors, source.shas = source.authors[:1], source.shas[:1]
 	other := dbfx.Agent(t, "Other receipt author", runtime)
-	report(repo, reviewHeadH, run(other, runtime), daemonID, testWorkspaceID, http.StatusNoContent)
+	otherRun := run(other, runtime)
+	for _, name := range []string{"amend", "squash"} {
+		t.Run(name+" preserves earlier author", func(t *testing.T) {
+			sha := strings.Repeat("3", 40)
+			if name == "squash" {
+				sha = strings.Repeat("2", 40)
+			}
+			fields := map[string]any{"task_id": otherRun, "repo_url": repo, "sha": sha, "sources": []string{reviewHeadH}}
+			r := newDaemonTokenRequest(http.MethodPost, "/github/commit-receipts", fields, testWorkspaceID, daemonID)
+			r = r.WithContext(middleware.WithDaemonTokenOwnerID(r.Context(), testUserID))
+			w := httptest.NewRecorder()
+			testHandler.ReportAgentCommitReceipt(w, withURLParam(r, "workspaceId", testWorkspaceID))
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("rewrite receipt = %d: %s", w.Code, w.Body)
+			}
+			source.shas[0] = sha
+			defer func() { source.shas[0] = reviewHeadH }()
+			check(pr, &self, string(agentreview.StateFailure), "also authored")
+		})
+	}
+	t.Run("unproved predecessor blocks review", func(t *testing.T) {
+		sha := strings.Repeat("4", 40)
+		fields := map[string]any{"task_id": otherRun, "repo_url": repo, "sha": sha, "sources": []string{strings.Repeat("f", 40)}}
+		r := newDaemonTokenRequest(http.MethodPost, "/github/commit-receipts", fields, testWorkspaceID, daemonID)
+		r = r.WithContext(middleware.WithDaemonTokenOwnerID(r.Context(), testUserID))
+		w := httptest.NewRecorder()
+		testHandler.ReportAgentCommitReceipt(w, withURLParam(r, "workspaceId", testWorkspaceID))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("rewrite receipt = %d: %s", w.Code, w.Body)
+		}
+		source.shas[0] = sha
+		defer func() { source.shas[0] = reviewHeadH }()
+		check(pr, pass, string(agentreview.StateFailure), "lab unknown")
+	})
+	report(repo, reviewHeadH, otherRun, daemonID, testWorkspaceID, http.StatusNoContent)
 	check(pr, pass, string(agentreview.StateFailure), "lab unknown")
 }
