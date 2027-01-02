@@ -115,10 +115,10 @@ type Query struct {
 	Fields    []Field
 	Run       func(ctx context.Context, get Get, now time.Time) ([]Row, error)
 	// Points turns a row into daily metric_point values; nil stores nothing.
-	Points       func(row Row, now time.Time) []Point
-	inputName    string
-	inputPattern *regexp.Regexp
-	runWithInput func(context.Context, Get, time.Time, string) ([]Row, error)
+	Points            func(row Row, now time.Time) []Point
+	inputPatterns     map[string]*regexp.Regexp
+	requiredWithInput string
+	runWithInput      func(context.Context, Get, time.Time, map[string]string) ([]Row, error)
 }
 
 // Field is one output column. Type is "string", "number" or "boolean".
@@ -254,8 +254,13 @@ func (c *Connector) tools() []json.RawMessage {
 			required = append(required, f.Name)
 		}
 		inputProperties := map[string]any{}
-		if q.inputName != "" {
-			inputProperties[q.inputName] = map[string]any{"type": "string", "pattern": q.inputPattern.String()}
+		for name, pattern := range q.inputPatterns {
+			inputProperties[name] = map[string]any{"type": "string", "pattern": pattern.String()}
+		}
+		inputSchema := map[string]any{"type": "object", "properties": inputProperties, "additionalProperties": false}
+		if q.requiredWithInput != "" {
+			inputSchema["if"] = map[string]any{"minProperties": 1}
+			inputSchema["then"] = map[string]any{"required": []string{q.requiredWithInput}}
 		}
 		description := q.Description
 		if q.Freshness > 0 {
@@ -264,7 +269,7 @@ func (c *Connector) tools() []json.RawMessage {
 		raw, _ := json.Marshal(map[string]any{
 			"name":        q.Name,
 			"description": description,
-			"inputSchema": map[string]any{"type": "object", "properties": inputProperties, "additionalProperties": false},
+			"inputSchema": inputSchema,
 			"outputSchema": map[string]any{"type": "object", "required": []string{"fetched_at", "rows"}, "properties": map[string]any{
 				"fetched_at": map[string]any{"type": "string"},
 				"rows": map[string]any{"type": "array", "items": map[string]any{
@@ -302,14 +307,22 @@ func (u connectorUpstream) CallTool(ctx context.Context, endpoint, token, name s
 		if q.Name != name {
 			continue
 		}
-		if q.inputName != "" && len(args) > 0 {
-			value, ok := args[q.inputName].(string)
-			if len(args) != 1 || !ok || !q.inputPattern.MatchString(value) {
-				return nil, fmt.Errorf("invalid %s", q.inputName)
+		if q.runWithInput != nil && len(args) > 0 {
+			input := make(map[string]string, len(args))
+			for name, arg := range args {
+				pattern, allowed := q.inputPatterns[name]
+				value, ok := arg.(string)
+				if !allowed || !ok || !pattern.MatchString(value) {
+					return nil, errors.New("invalid connector query arguments")
+				}
+				input[name] = value
+			}
+			if q.requiredWithInput != "" && input[q.requiredWithInput] == "" {
+				return nil, fmt.Errorf("missing %s", q.requiredWithInput)
 			}
 			run := q.runWithInput
 			q.Run = func(ctx context.Context, get Get, now time.Time) ([]Row, error) {
-				return run(ctx, get, now, value)
+				return run(ctx, get, now, input)
 			}
 		}
 		now := u.now()

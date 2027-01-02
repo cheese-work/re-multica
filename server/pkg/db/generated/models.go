@@ -121,6 +121,7 @@ type AgentConfigProposal struct {
 	AppliedAt          pgtype.Timestamptz `json:"applied_at"`
 	ApprovedBy         pgtype.UUID        `json:"approved_by"`
 	ApprovalPeriodID   pgtype.UUID        `json:"approval_period_id"`
+	ReminderNextAt     pgtype.Timestamptz `json:"reminder_next_at"`
 }
 
 type AgentInstructionChange struct {
@@ -153,8 +154,10 @@ type AgentMcpServer struct {
 }
 
 type AgentQueueStall struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	IncidentID     pgtype.UUID `json:"incident_id"`
+	ActionNotified bool        `json:"action_notified"`
 }
 
 type AgentReviewPass struct {

@@ -199,7 +199,12 @@ func TestAgentConfigProposal_ValidatesKeptValues(t *testing.T) {
 		t.Fatalf("changes = %v, want custom_args omitted", changes)
 	}
 	dbfx.Exec(t, `UPDATE agent SET custom_args = '["--listen", "stdio://"]'::jsonb WHERE id = $1`, f.targetID)
-	f.propose(t, `{"runtime_id":"`+f.codexRuntime2+`",`+cleared+`,"reason":"move again"}`, http.StatusBadRequest)
+	move := `{"runtime_id":"` + f.codexRuntime2 + `",` + cleared + `,"reason":"move again"}`
+	f.propose(t, move, http.StatusCreated)
+	dbfx.Cleanup(t, `DELETE FROM agent_runtime_pool_member WHERE agent_id=$1`, f.targetID)
+	dbfx.Exec(t, `INSERT INTO agent_runtime_pool_member(agent_id, runtime_id, workspace_id, custom_args)
+		VALUES ($1, $2, $3, '["--listen", "stdio://"]')`, f.targetID, f.codexRuntime2, testWorkspaceID)
+	f.propose(t, `{"runtime_id":"`+f.codexRuntime2+`",`+cleared+`,"reason":"check saved arguments","request_key":"destination"}`, http.StatusBadRequest)
 }
 
 func TestAgentConfigProposal_DeduplicatesByRequestKey(t *testing.T) {

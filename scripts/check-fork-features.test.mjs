@@ -314,3 +314,26 @@ test("a new folder inside a recorded fork folder needs no entry of its own", (t)
   r.commit({ "server/internal/pool/sub/b.go": "package sub\n", "server/internal/theirs/mine/c.go": "package mine\n" });
   assert.deepEqual(unrecordedFolders(r.ledger, "base", "upstream-main").map((e) => e.split(":")[0]), ["server/internal/theirs/mine"]);
 });
+
+test("reports the current product title from the base locale without blocking the PR", (t) => {
+  const en = "packages/views/locales/en";
+  const receipt = "- **Upstream checked:** " + "a".repeat(40) +
+    " 2026-12-30; nearest: none (searched: workspace stop, pause agent runs); lacks: all-run stop.\n";
+  const stop = file("workspace-stop", "delivered") + receipt +
+    ["Reproduce", "Retire when", "Rollback"].map(key => `- **${key}:** proof\n`).join("");
+  const r = repo(t, {
+    "FORK-FEATURES.md": fixture(),
+    [en + "/settings.json"]: JSON.stringify({ dispatch_pause: { title: "Pause agent runs" } }),
+    [en + "/runs.json"]: JSON.stringify({ stop: { title: "Start an agent" } }),
+  });
+  r.git("branch", "base");
+  r.commit({
+    "fork-features/workspace-stop.md": stop,
+    [en + "/settings.json"]: JSON.stringify({ stop: { title: "Workspace stop" } }),
+  });
+  const cli = fileURLToPath(new URL("./check-fork-features.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, r.ledger, "--base", "base"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /report only.*pause agent runs.*Pause agent runs.*dispatch_pause.title/);
+  assert.doesNotMatch(result.stdout, /→ "Workspace stop"/);
+});
