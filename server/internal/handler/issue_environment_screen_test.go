@@ -98,6 +98,7 @@ func testIssueEnvironmentScreen(t *testing.T, viewer, reporter *EnvironmentScree
 		t.Fatalf("screen status = %d, body = %q, headers = %v", w.Code, w.Body.Bytes(), w.Header())
 	}
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status = 'completed' WHERE id = $1", taskID)
+	dbfx.Exec(t, "UPDATE issue_environment SET state = 'exited', ended_at = now() WHERE id = $1", env.ID)
 	if w := get(newRequest(http.MethodGet, "/", nil), issueID); w.Code != http.StatusGone || calls != 1 {
 		t.Fatalf("ended screen status = %d, wakeups = %d", w.Code, calls)
 	}

@@ -37,11 +37,15 @@ func (h *Handler) IssueEnvironmentScreen(w http.ResponseWriter, r *http.Request)
 	env, err := h.Queries.GetIssueEnvironment(r.Context(), db.GetIssueEnvironmentParams{
 		ID: id, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || env.Kind != protocol.EnvironmentKindAndroidScreen || env.EndedAt.Valid || env.State != "running" {
+	if err != nil || env.Kind != protocol.EnvironmentKindAndroidScreen {
 		writeError(w, http.StatusNotFound, "screen unavailable")
 		return
 	}
 	if !h.requireActiveScreenTask(w, r, env.TaskID, issue.WorkspaceID) {
+		return
+	}
+	if env.EndedAt.Valid || env.State != "running" {
+		writeError(w, http.StatusNotFound, "screen unavailable")
 		return
 	}
 	rt, ok := h.environmentRuntime(w, r, issue, env.RuntimeID, false)
