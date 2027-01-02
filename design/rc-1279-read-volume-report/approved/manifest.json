@@ -1,0 +1,155 @@
+{
+  "canvas": "mRAnnjvGod",
+  "page": "GsmE1PR_TM",
+  "version": "v1.2",
+  "indexRevision": "W8hy0cuonY",
+  "frames": [
+    {
+      "id": "b8ccL44aA8",
+      "name": "A · Full report · 1440",
+      "updatedAt": "2026-12-30T12:38:55.308Z",
+      "file": "frames/token-1440.html",
+      "sha256": "e8afd56af5328f369d362394d52b0cdce0ff025744b1bdf05ad3c0ba67214428",
+      "revision": "sPjVXa42hd"
+    },
+    {
+      "id": "1usgqHmpah",
+      "name": "A · Full report · 390",
+      "updatedAt": "2026-12-30T12:42:53.899Z",
+      "file": "frames/token-390.html",
+      "sha256": "e770e05e870c424eea103102165054d6b7530204a168b9ee655c1dbefd5379e0",
+      "revision": "PlJjolFYQ2"
+    },
+    {
+      "id": "EHEzaRWSCV",
+      "name": "A · Token name unavailable",
+      "updatedAt": "2026-12-30T12:42:57.680Z",
+      "file": "frames/token-name-unknown.html",
+      "sha256": "2cf9aa42788a1cb00be6552023862de22bcd3dce8e0b889ca28eefcc609275ab"
+    },
+    {
+      "id": "rLGlSD1DgT",
+      "name": "A · Viewer does not own the token",
+      "updatedAt": "2026-12-30T12:42:58.559Z",
+      "file": "frames/token-viewer-not-owner.html",
+      "sha256": "745fe9f9e34a275c7b2ed70f49cadc6a36a5600947b22fd5179539e0163dfb7e"
+    },
+    {
+      "id": "g69KUztbHw",
+      "name": "A · Browser session · 1440",
+      "updatedAt": "2027-01-02T06:18:24.364Z",
+      "file": "frames/browser-1440.html",
+      "sha256": "927b6e737523fcef8e502aacaf0b26e933dad57a87cc211a3bf1b8b0e3d343be",
+      "revision": "s0K3-NF1vc"
+    },
+    {
+      "id": "M3FFPUhxKp",
+      "name": "A · Browser session · 390",
+      "updatedAt": "2027-01-02T06:18:26.587Z",
+      "file": "frames/browser-390.html",
+      "sha256": "46c2b6cedb91f3c4b88331f8708c69ecf8764f594a40e71912f0674d3ca30432",
+      "revision": "-wnYf3T-wA"
+    },
+    {
+      "id": "o2IMCcZoex",
+      "name": "A · Browser session · viewer is not the reader · 1440",
+      "updatedAt": "2027-01-02T06:18:57.760Z",
+      "file": "frames/browser-viewer-not-reader-1440.html",
+      "sha256": "ddfbd43c1a981efaee4dd91ff7eda46e28b0294585885ebef21d2154245f9ee9"
+    },
+    {
+      "id": "qYTaUzu8Tg",
+      "name": "A · Browser session · viewer is not the reader · 390",
+      "updatedAt": "2027-01-02T06:23:51.386Z",
+      "file": "frames/browser-viewer-not-reader-390.html",
+      "sha256": "d2baad1358ccbe969ace6f015e43619b6b49d981b2bc078d46c7825449b0ea22"
+    },
+    {
+      "id": "f3lGUHuCrO",
+      "name": "A · Agent run · 1440",
+      "updatedAt": "2027-01-02T06:18:28.535Z",
+      "file": "frames/agent-run-1440.html",
+      "sha256": "c1daa4ca7607614486f032a8c4f9a34f7722ad4d7473c527e1a6c3f86f29004f",
+      "revision": "G1SHhAvius"
+    },
+    {
+      "id": "CgPD3uK-R3",
+      "name": "A · Agent run · 390",
+      "updatedAt": "2027-01-02T06:18:31.010Z",
+      "file": "frames/agent-run-390.html",
+      "sha256": "4f1c0004e672c28ae933b26a46aaab3ee6ebe2864643e7a1cc392607d6f5a722",
+      "revision": "BFwcvjLb30"
+    },
+    {
+      "id": "oT1gdPjnLU",
+      "name": "A · Agent run · no linked issue · 1440",
+      "updatedAt": "2027-01-02T06:19:49.946Z",
+      "file": "frames/agent-run-no-issue-1440.html",
+      "sha256": "4873683a9d4cafaa00e411a79c199797af47801ee2e0df8b699769d732e83e88"
+    },
+    {
+      "id": "VssoYKZkXO",
+      "name": "A · Agent run · no linked issue · 390",
+      "updatedAt": "2027-01-02T06:23:54.653Z",
+      "file": "frames/agent-run-no-issue-390.html",
+      "sha256": "488c8fff8abe7fd9ff32c5734b7daf0aa17a502f554bde165c07890827713f6b"
+    },
+    {
+      "id": "A9J18kvYxl",
+      "name": "Inbox · narrow entry",
+      "updatedAt": "2026-12-30T12:39:48.223Z",
+      "file": "frames/inbox-entry-390.html",
+      "sha256": "ef7d82521b902cf44a3ff9cd5dad8769aab6e35b4bf279e9adc848e6016ecb56"
+    },
+    {
+      "id": "arCjWO3fZm",
+      "name": "A · Personal access tokens · simulation",
+      "updatedAt": "2026-12-30T12:39:45.738Z",
+      "file": "frames/token-settings.html",
+      "sha256": "f401792b1d2c5f79d2b43e3c120421676a7b6b0c84056e86b5ffe308eca2f970"
+    },
+    {
+      "id": "ibCOYjlQop",
+      "name": "A · Token settings without a match · simulation",
+      "updatedAt": "2026-12-30T12:36:33.695Z",
+      "file": "frames/token-settings-no-match.html",
+      "sha256": "770943a28bbe524ef212524a4bfb73b10ae9532aad77236af06e6308f27fdc24"
+    },
+    {
+      "id": "19t5L8eMqH",
+      "name": "A · Archived · Undo",
+      "updatedAt": "2026-12-30T01:50:41.079Z",
+      "file": "frames/archived-undo.html",
+      "sha256": "13e4560dc29b7ca7c0d33fe9acc0bdab5f4ef7e914d71699a685637447ca60f1"
+    },
+    {
+      "id": "XmiqQpWap9",
+      "name": "A · Marked as unread",
+      "updatedAt": "2026-12-30T01:50:40.656Z",
+      "file": "frames/marked-unread.html",
+      "sha256": "764036ec213b1bcf74c117cfb875fb9767bfa925dd1400fe2441077b58156e94"
+    },
+    {
+      "id": "2NgmYLhRmD",
+      "name": "RC-1279 · data-doop-tokens · Control and recovery states",
+      "updatedAt": "2026-12-30T01:51:57.728Z",
+      "file": "frames/controls-and-recovery.html",
+      "sha256": "d1ddafe48857324d1b04991700096e63f4872d746f9d402111acdcd073b43c86"
+    },
+    {
+      "id": "bT6VxM1oZF",
+      "name": "RC-1279 · motion",
+      "updatedAt": "2026-12-30T01:50:49.761Z",
+      "file": "frames/motion.html",
+      "sha256": "b86904890191135ca50fbaa6229777984fa1a2871f585774f642c5fb791260f3"
+    },
+    {
+      "id": "6IWTyk_EBn",
+      "name": "Read volume report · doc",
+      "updatedAt": "2027-01-02T06:20:35.199Z",
+      "file": "frames/screen-doc.html",
+      "sha256": "5457e85913a65b2a0d4d6b0bfd80963751091fa372df0e7f9408a99465c729b5",
+      "revision": "Oxsv-41AXk"
+    }
+  ]
+}
