@@ -83,6 +83,7 @@ const brakeImpactKey = (impact: NonNullable<BrakePreview["provider_brake_impacts
   `${impact.provider}/${impact.agent_id}`;
 
 function ProviderBrakePreview({ data }: { data: BrakePreview }) {
+  const locale = useLocale();
   const { t } = useT("common");
   const locale = useLocale();
   const limits = data.changes.after.provider_limits;

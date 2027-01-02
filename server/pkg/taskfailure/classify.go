@@ -283,9 +283,16 @@ func hermesManagedMCPUnavailable(raw string) bool {
 // failure_reason today and lets per-backend structured upgrades land
 // independently.
 
+// The scope wrapper reports this diagnostic in stderr. Exit 137 by itself
+// can also come from other SIGKILLs or an explicit exit.
+var memoryScopeKill = regexp.MustCompile(`(?m)^multica memory scope: multica-run-[0-9a-f-]{36}\.scope was killed \(memory limit [1-9][0-9]{7,9} bytes\)\r?$`)
+
 func Classify(rawError string) Reason {
 	if ProviderCyberRefusal(rawError) {
 		return ReasonAgentProviderContentFilter
+	}
+	if memoryScopeKill.MatchString(rawError) {
+		return ReasonMemoryLimit
 	}
 	if hermesManagedMCPUnavailable(rawError) {
 		return ReasonManagedMCPUnavailable
@@ -1066,6 +1073,12 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	}
 	if (reason == "" || reason == "agent_error" || reason == ReasonAgentUnknown.String()) && hermesManagedMCPUnavailable(rawError) {
 		return ReasonManagedMCPUnavailable
+	}
+	switch Reason(reason) {
+	case "", "agent_error", ReasonAgentUnknown, ReasonAgentProcessFailure, ReasonAgentModelNotFoundOrUnavailable:
+		if memoryScopeKill.MatchString(rawError) {
+			return ReasonMemoryLimit
+		}
 	}
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
 	if reason == ReasonAgentProviderServerError.String() && isTraePromptResourceDenied(strings.TrimSpace(rawError)) {

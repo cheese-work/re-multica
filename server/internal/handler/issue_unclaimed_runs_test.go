@@ -86,6 +86,14 @@ func assignmentRuns(t *testing.T, issueID, agentID string) [][3]string {
 }
 
 func TestUnclaimedRunsOfThePreviousOwnerAreCancelledOnReassign(t *testing.T) {
+	for _, source := range stopRequestSources {
+		t.Run(string(source.credential), func(t *testing.T) {
+			UnclaimedRunsOfThePreviousOwnerAreCancelledOnReassign(t, source)
+		})
+	}
+}
+
+func UnclaimedRunsOfThePreviousOwnerAreCancelledOnReassign(t *testing.T, source stopRequestSource) {
 	f := newUnclaimedRunsFixture(t, "unclaimed reassign", testutil.Cols{"status": "in_progress"})
 	holder := dbfx.Agent(t, "unclaimed reassign holder", f.runtimeID)
 	other := dbfx.Agent(t, "unclaimed reassign other", f.runtimeID)
@@ -96,7 +104,8 @@ func TestUnclaimedRunsOfThePreviousOwnerAreCancelledOnReassign(t *testing.T) {
 	comment := f.commentRun(t, holder, "in_progress")
 	otherQueued := f.task(t, other, nil)
 
-	updateIssueForTest(t, f.issueID, map[string]any{"assignee_type": "agent", "assignee_id": next}).Want(http.StatusOK)
+	source.updateIssue(t, f.issueID, map[string]any{"assignee_type": "agent", "assignee_id": next}).Want(http.StatusOK)
+	source.assertCancelled(t, queued)
 
 	wantRunStatus(t, "previous owner's queued run", queued, "cancelled")
 	wantRunStatus(t, "previous owner's running run", running, "running")

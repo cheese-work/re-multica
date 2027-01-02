@@ -41,6 +41,7 @@
     "test_cost": "每次检查会向每个模型发送一次小请求，可能消耗 Sub2API 配额。",
     "changed": "设置可能已更改。请检查当前机器和测试结果后重试。",
     "discard": "放弃更改",
+    "open_step": "打开设置步骤：{{step}}",
     "setup": "设置连接",
     "source": "模型来源",
     "workspace_connection": "工作区连接",

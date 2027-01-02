@@ -41,5 +41,12 @@ JOIN workspace w ON w.id = m.workspace_id
 LEFT JOIN notification_preference n ON n.workspace_id = w.id AND n.user_id = b.user_id
 WHERE b.user_id = @user_id AND b.application_key = @application_key
 AND b.expires_at > now() AND b.focused_until < now()
-AND (n.preferences->>'system_notifications') IS DISTINCT FROM 'muted'
-AND (NOT @chat::boolean OR (n.preferences->>'chat_replies') IS DISTINCT FROM 'muted');
+AND (n.preferences->>'system_notifications') IS DISTINCT FROM 'muted';
+
+-- name: ClaimBrowserPushReceipt :execrows
+INSERT INTO browser_push_receipt (card_id, endpoint_digest)
+VALUES (@card_id, sha256(convert_to(@endpoint::text, 'UTF8')))
+ON CONFLICT DO NOTHING;
+
+-- name: DeleteExpiredBrowserPushReceipts :exec
+DELETE FROM browser_push_receipt WHERE created_at < now() - interval '1 day';

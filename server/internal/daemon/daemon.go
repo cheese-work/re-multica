@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pelletier/go-toml/v2"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
@@ -134,30 +135,72 @@ const (
 // shrink it, same as the other timing knobs in this package.
 var pendingWorkHintMinInterval = time.Second
 
-// repoCheckoutModeFor picks the Git metadata layout for a task's
-// `multica repo checkout`. Under Codex's workspace-write sandbox a linked
-// worktree's gitdir resolves into the shared cache and stays read-only even
-// when the task workdir is an explicit writable root, so `git add` /
-// `git commit` fail from inside the checkout — Linux hit this in
-// multica-ai/multica#2925, Codex's native Windows sandbox in
-// multica-ai/multica#6449.
-//
-// Both platforms now default to danger-full-access (execenv's
-// codexSandboxPolicyFor), so in practice only a user who opted into
-// windows.sandbox still trips the Windows case. The layout stays a per-platform
-// choice rather than a per-policy one: it is decided before a task's resolved
-// sandbox config is known, one workdir is reused across tasks whose policies
-// can differ, and task-local metadata is correct under either policy.
-func repoCheckoutModeFor(provider, goos string) string {
+// A sandboxed Codex shell may write the checkout but cannot update a linked
+// worktree's Git metadata in the shared cache (multica-ai/multica#2925, #6449).
+// Preserve Windows isolation and use Linux worktrees only with full access.
+func repoCheckoutModeFor(provider, goos, codexHome string, args []string) string {
 	if provider != "codex" {
 		return ""
 	}
 	switch goos {
-	case "linux", "windows":
+	case "windows":
 		return repoCheckoutModeIsolated
-	default:
-		return ""
+	case "linux":
+		if !codexCheckoutHasFullAccess(codexHome, args) {
+			return repoCheckoutModeIsolated
+		}
 	}
+	return ""
+}
+
+func codexCheckoutHasFullAccess(codexHome string, args []string) bool {
+	if codexHome == "" {
+		return false
+	}
+	// Read the generated config so the checkout follows the policy written by
+	// execenv, including future changes to the daemon's Linux policy.
+	body, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	var cfg map[string]any
+	if err != nil || toml.Unmarshal(body, &cfg) != nil ||
+		cfg["sandbox_mode"] != "danger-full-access" || cfg["profile"] != nil || cfg["default_permissions"] != nil {
+		return false
+	}
+
+	// Keep isolated metadata if launch args may select another sandbox.
+	// Other config overrides, such as model settings, are common.
+	for i := 0; i < len(args); i++ {
+		flag, value, inline := strings.Cut(args[i], "=")
+		switch flag {
+		case "--sandbox", "-s", "--profile", "-p", "--full-auto":
+			return false
+		case "-c", "--config":
+			if !inline {
+				i++
+				if i >= len(args) {
+					return false
+				}
+				value = args[i]
+			}
+		default:
+			// Codex also accepts the compact short-option spellings.
+			if strings.HasPrefix(flag, "-s") || strings.HasPrefix(flag, "-p") {
+				return false
+			}
+			if !strings.HasPrefix(flag, "-c") {
+				continue
+			}
+			value = args[i][2:]
+		}
+
+		key, _, found := strings.Cut(value, "=")
+		var override map[string]any
+		if !found || toml.Unmarshal([]byte(key+" = true"), &override) != nil ||
+			override["sandbox_mode"] != nil || override["sandbox_workspace_write"] != nil ||
+			override["profile"] != nil || override["profiles"] != nil || override["default_permissions"] != nil {
+			return false
+		}
+	}
+	return true
 }
 
 const (
@@ -948,6 +991,7 @@ type Daemon struct {
 	diskSpaceProbe func(path string) (free, total int64, err error)
 	claimPressure  atomic.Pointer[claimPressure]
 	diskClaimPause atomic.Pointer[string]
+	runDisk        runDiskAdmission
 
 	claimUpdateHold atomic.Pointer[claimPressure]
 
@@ -6581,7 +6625,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		// Low memory is the same: see memory_gate.go.
 		d.claimsPausedForMemory()
 		reason := d.resourcePause()
-		d.trackPressure(reason, time.Now())
+		d.trackPressure(d.reportedResourcePause(reason), time.Now())
 		if reason != "" {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
@@ -6634,6 +6678,18 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 			continue
 		}
 
+		leases := d.reserveRunDisk(runDiskMode("MULTICA_DAEMON_DISK_RESERVATION"), len(slots))
+		releaseSlots(slots[len(leases):])
+		slots = slots[:len(leases)]
+		if len(slots) == 0 {
+			d.trackPressure(d.reportedResourcePause(""), time.Now())
+			d.exitClaim()
+			if err := sleepWithContext(pollerCtx, d.cfg.PollInterval); err != nil {
+				return
+			}
+			continue
+		}
+
 		// Drain the runtimes woken since the last claim and force a server-side
 		// re-check for them so a stale cached "empty" verdict cannot strand their
 		// queued task until the TTL (#7452). Intersect with the live runtime set
@@ -6641,6 +6697,9 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		forceRecheck := d.filterLiveRuntimes(d.drainWokenRuntimes())
 		claimResult, err := d.claimUnheld(pollerCtx, runtimeIDs, len(slots), forceRecheck)
 		if err != nil {
+			for _, lease := range leases {
+				d.releaseRunDisk(lease)
+			}
 			d.exitClaim()
 			releaseSlots(slots)
 			// Preserve the force signal across a transient claim failure so the
@@ -6704,7 +6763,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 				// direct Git operations cannot overlap it.
 				cache.CancelMaintenance()
 			}
-			go func(t Task, slot int) {
+			go func(t Task, slot int, lease *runDiskReservation) {
 				defer releasePendingEnvMark()
 				defer d.releaseHeldTask(t.ID)
 				defer d.breaker.release(scope, t.ID)
@@ -6712,12 +6771,17 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)
 				defer executionSlot.release()
-				d.handleTaskWithPendingEnvMark(parentCtx, t, executionSlot, releasePendingEnvMark)
-			}(t, slot)
+				defer d.releaseRunDisk(lease)
+				taskCtx := context.WithValue(parentCtx, runDiskContextKey{}, runDiskWatch{lease: lease})
+				d.handleTaskWithPendingEnvMark(taskCtx, t, executionSlot, releasePendingEnvMark)
+			}(t, slot, leases[i])
 			dispatched++
 		}
 		d.exitClaim()
 		if dispatched < len(slots) {
+			for _, lease := range leases[dispatched:] {
+				d.releaseRunDisk(lease)
+			}
 			releaseSlots(slots[dispatched:])
 		}
 
@@ -7190,8 +7254,17 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// when the server signals the task should stop — either the task reached
 	// a terminal state (completed/failed/cancelled) or the task row is
 	// deleted (404).
-	runCtx, runCancel := context.WithCancel(ctx)
+	runCtx, cancelRun := context.WithCancelCause(ctx)
+	runCancel := func() { cancelRun(nil) }
 	defer runCancel()
+	watch, _ := ctx.Value(runDiskContextKey{}).(runDiskWatch)
+	watch.cancel = cancelRun
+	if resolvedEnvRoot != "" {
+		if _, err := os.Lstat(resolvedEnvRoot); errors.Is(err, os.ErrNotExist) {
+			watch.newRoot = resolvedEnvRoot
+		}
+	}
+	runCtx = context.WithValue(runCtx, runDiskContextKey{}, watch)
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
 	// via direct field override; watchTaskCancellation stretches it while the
@@ -7281,6 +7354,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	default:
 	}
 
+	if limit := runDiskLimitCause(runCtx); limit != nil && !errors.Is(err, limit) {
+		err = limit
+	}
 	if err != nil {
 		terminalSummaryPhase = "failed"
 		taskLog.Error("task failed", "error", err)
@@ -10776,6 +10852,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if taskResult.EnvRoot == "" {
 				taskResult.EnvRoot = env.RootDir
 			}
+			if limit := runDiskLimitCause(ctx); limit != nil {
+				taskResult.BranchName = env.LocalWorktree.Branch
+				returnErr = &worktreePreservedError{err: fmt.Errorf("%w; worktree %q, branch %q", limit, env.LocalWorktree.Path, env.LocalWorktree.Branch)}
+				return
+			}
 			outcome, finalizeErr := env.LocalWorktree.Finalize(taskLog)
 			if outcome.Branch != "" {
 				taskResult.BranchName = outcome.Branch
@@ -10812,6 +10893,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}()
 	}
+	defer d.watchRunDisk(ctx, env.RootDir, runDiskLimit, taskLog)()
 	// Workdir is preserved for reuse by future tasks on the same (agent,
 	// issue) pair in cloud mode; the work_dir path is stored in DB on task
 	// completion and passed back via PriorWorkDir on the next claim, so
@@ -11210,9 +11292,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if sessionProxy != nil {
 		defer sessionProxy.toolOutputDirs.Delete(task.ID)
 	}
-	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
-		agentEnv[repoCheckoutModeEnv] = checkoutMode
-	}
 	if task.AutopilotRunID != "" {
 		agentEnv["MULTICA_AUTOPILOT_RUN_ID"] = task.AutopilotRunID
 	}
@@ -11327,6 +11406,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	if _, overridden := agentEnv[repoCheckoutModeEnv]; !overridden {
+		if mode := repoCheckoutModeFor(provider, runtime.GOOS, agentEnv["CODEX_HOME"], codexSandboxArgs); mode != "" {
+			agentEnv[repoCheckoutModeEnv] = mode
+		}
+	}
 	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
 	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
 

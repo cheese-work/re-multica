@@ -575,6 +575,9 @@ LIMIT 1;
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
 ),
+cleared_wait_previews AS (
+    DELETE FROM issue_wait_preview WHERE workspace_id = $2 AND issue_id IN (SELECT target.id FROM target)
+),
 cleared_wakeup_receipts AS (
     DELETE FROM issue_wakeup_receipt
     WHERE wakeup_id IN (SELECT issue_wakeup.id FROM issue_wakeup WHERE issue_wakeup.issue_id IN (SELECT target.id FROM target))
@@ -954,3 +957,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)::uuid
        OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 ORDER BY number ASC
 LIMIT sqlc.arg(row_limit)::int;
+
+-- name: SetIssueExperienceCard :exec
+UPDATE issue SET experience_card = sqlc.arg(card)
+WHERE id = $1 AND workspace_id = $2;

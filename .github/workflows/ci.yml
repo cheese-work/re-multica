@@ -1752,6 +1752,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Test PR hold release evidence
+        run: node --test scripts/hold-release.test.mjs
+
       - name: Test self-host env derivation
         run: bash scripts/selfhost-config.test.sh
 
@@ -1763,6 +1766,9 @@ jobs:
 
       - name: Test delivery metrics
         run: python3 -m unittest discover -s scripts/metrics
+
+      - name: Test CI incident routing
+        run: node --test scripts/ci-watch/ci-watch.test.mjs
 
       - name: Test question timing baseline
         run: node --test scripts/re-question-timing-baseline.test.mjs

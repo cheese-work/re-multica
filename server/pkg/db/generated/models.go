@@ -173,6 +173,7 @@ type AgentReviewPass struct {
 	LastStatusKey      string             `json:"last_status_key"`
 	RetryAttempts      int32              `json:"retry_attempts"`
 	Generation         int64              `json:"generation"`
+	BaseRef            string             `json:"base_ref"`
 }
 
 type AgentRuntime struct {
@@ -622,6 +623,12 @@ type BrowserPush struct {
 	FocusedTab     string             `json:"focused_tab"`
 	FocusedUntil   pgtype.Timestamptz `json:"focused_until"`
 	Classic        bool               `json:"classic"`
+}
+
+type BrowserPushReceipt struct {
+	CardID         pgtype.UUID        `json:"card_id"`
+	EndpointDigest []byte             `json:"endpoint_digest"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
 type BurnDecision struct {
@@ -1526,6 +1533,7 @@ type Issue struct {
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
 	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
+	ExperienceCard      []byte             `json:"experience_card"`
 }
 
 type IssueBlocker struct {
@@ -1844,6 +1852,13 @@ type IssueViewPreference struct {
 	ScopeID     pgtype.UUID        `json:"scope_id"`
 	Prefs       []byte             `json:"prefs"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type IssueWaitPreview struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Reason      string      `json:"reason"`
+	Episode     string      `json:"episode"`
 }
 
 type IssueWakeup struct {
@@ -2979,6 +2994,12 @@ type TaskUsageHourlyRollupState struct {
 type TaskUsageRuntime struct {
 	TaskID    pgtype.UUID `json:"task_id"`
 	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
+type TeamConnectionAccess struct {
+	MemberID pgtype.UUID `json:"member_id"`
+	Enabled  bool        `json:"enabled"`
+	Revision int64       `json:"revision"`
 }
 
 type ThemeStoreDownload struct {

@@ -460,6 +460,7 @@ type TaskCancellationActor struct {
 	Type string `json:"type"`
 	ID   string `json:"id,omitempty"`
 	Name string `json:"name,omitempty"`
+	service.RunActionSource
 }
 
 type AgentTaskResponse struct {
@@ -1188,6 +1189,12 @@ func taskCancellationActorToResponse(t db.AgentTaskQueue) *TaskCancellationActor
 	if t.CancelledByName.Valid {
 		actor.Name = t.CancelledByName.String
 	}
+	var metadata struct {
+		CancellationSource service.RunActionSource `json:"cancellation_source"`
+	}
+	if json.Unmarshal(t.Context, &metadata) == nil {
+		actor.RunActionSource = metadata.CancellationSource
+	}
 	return actor
 }
 
@@ -1567,6 +1574,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	canReadAnySetupAgent := capability.Can(setupRole, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true})
+	canGrantToolDetailsRead := canGrantRestrictedToolDetailsRead(r, actorType)
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1582,6 +1590,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		resp := h.agentToResponse(a)
+		resp.CanGrantRestrictedToolDetailsRead = canGrantToolDetailsRead
 		// The map is keyed by runtime, and active + archived agents may share one.
 		// Keep the archived guard here as well as in the loader so an active sibling
 		// cannot leak its projection onto an archived response.

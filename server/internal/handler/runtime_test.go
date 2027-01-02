@@ -314,42 +314,19 @@ func TestGetRuntimeUsageByAgentUsesExactWindow(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 
-	var runtimeID, agentID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_runtime WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&runtimeID); err != nil {
-		t.Fatalf("fetch runtime: %v", err)
-	}
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&agentID); err != nil {
-		t.Fatalf("fetch agent: %v", err)
-	}
-
-	var issueID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO issue (workspace_id, title, creator_id, creator_type)
-		VALUES ($1, 'runtime by-agent window test', $2, 'member')
-		RETURNING id
-	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
-		t.Fatalf("create issue: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
+	// Keep the usage window independent of workspace runtime selection.
+	runtimeID := dbfx.Runtime(t, "exact usage window runtime")
+	agentID := dbfx.Agent(t, "exact usage window agent", runtimeID)
+	issueID := dbfx.Issue(t, "runtime by-agent window test")
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id": issueID, "runtime_id": runtimeID, "status": "completed",
+	})
 
 	// Usage at noon yesterday (UTC), under a model no other fixture uses.
 	// Noon keeps it clear of the midnight edge in either direction.
 	const windowModel = "runtime-exact-window-model"
-	var taskID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, created_at)
-		VALUES ($1, $2, $3, 'completed', now())
-		RETURNING id
-	`, agentID, issueID, runtimeID).Scan(&taskID); err != nil {
-		t.Fatalf("insert task: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
 		VALUES ($1, 'anthropic', $2, 7777, 0,

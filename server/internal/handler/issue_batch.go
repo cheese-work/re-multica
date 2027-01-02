@@ -56,6 +56,7 @@ type batchIssueResult struct {
 	// RunOutcome is set on an updated item whose write could have started a
 	// run; see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	Example    any              `json:"example,omitempty"`
 }
 
 // batchSkipError ends one issue's write with a reason the caller can act on,
@@ -301,6 +302,9 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		}
 		edit, _ := ctx.Value(deadlineEditKey{}).(deadlineEdit)
 		if err = validateDeadlineEdit(ctx, tx, out.prev, &edit); err != nil {
+			return out, err
+		}
+		if err = checkExperienceClose(ctx, q, out.prev, params.Status.String); err != nil {
 			return out, err
 		}
 		out.issue, cancelled, err = updateIssueAndRuns(ctx, q, out.prev, *params)

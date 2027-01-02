@@ -52,6 +52,40 @@ func backendResumeContinuityNotice(task Task) string {
 	return sessionContinuityNoticeFor(task)
 }
 
+func isTevoGitHubRepository(repoURL string) bool {
+	host, path, _ := strings.Cut(repoIdentity(repoURL), "/")
+	owner, name, _ := strings.Cut(path, "/")
+	return host == "github.com" && strings.EqualFold(owner, "tevo-studio") && name != "" && !strings.Contains(name, "/")
+}
+
+func taskGitIdentityBlock(task Task, mode execenv.GitHubCLIAuthMode) string {
+	agentName := ""
+	if task.Agent != nil {
+		agentName = task.Agent.Name
+	}
+	repos := ghGuardRepos(nil, task.ProjectResources)
+	if repos == "" {
+		repos = ghGuardRepos(task.Repos, nil)
+	}
+	var tevo, other bool
+	for _, repo := range strings.Split(repos, "\n") {
+		if isTevoGitHubRepository(repo) {
+			tevo = true
+		} else {
+			other = true
+		}
+	}
+	return execenv.BuildGitIdentityBlockForScope(
+		task.AgentGitIdentityMode,
+		agentName,
+		task.InitiatorName,
+		task.InitiatorGitHubLogin,
+		task.IssueIdentifier,
+		task.AutopilotTitle,
+		mode, tevo, other,
+	)
+}
+
 // perTurnContextBlocks renders the run-scoped context blocks that used to live
 // in the runtime brief (CLAUDE.md / AGENTS.md).
 //
@@ -128,19 +162,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 		}
 	}
 
-	agentName := ""
-	if task.Agent != nil {
-		agentName = task.Agent.Name
-	}
-	gitIdentity := execenv.BuildGitIdentityBlockWithAuth(
-		task.AgentGitIdentityMode,
-		agentName,
-		task.InitiatorName,
-		task.InitiatorGitHubLogin,
-		task.IssueIdentifier,
-		task.AutopilotTitle,
-		opts.gitHubCLIAuthMode,
-	)
+	gitIdentity := taskGitIdentityBlock(task, opts.gitHubCLIAuthMode)
 	gitIdentityHash := hashNonEmptyContext(gitIdentity)
 	switch {
 	case prior == nil:
@@ -750,6 +772,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	var b strings.Builder
 	b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
 	fmt.Fprintf(&b, "Your assigned issue ID is: %s\n\n", task.IssueID)
+	writeCommentHandoffNote(&b, task.HandoffNote)
 	// A real resume: the latest turn's session comes back. Shared by the
 	// edited-comment notes (MUL-8218) and the reading pointers below.
 	resumed := task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable

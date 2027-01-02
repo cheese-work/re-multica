@@ -180,10 +180,14 @@ export function startBrowserPush(user: string) {
   document.addEventListener("visibilitychange", onVisibility);
   if (changes) changes.onmessage = refresh;
   registerWebDelivery(async (payload) => {
-    if (active || getWebNotificationPermission() !== "granted") return;
+    // Match the server's browserCardAnchor allowlist in browser_delivery.go.
+    const pushedCard = payload.inboxType === "agent_question" ||
+      payload.inboxType === "app_action_requested" ||
+      payload.inboxType === "app_connect_requested";
+    if ((active && pushedCard) || getWebNotificationPermission() !== "granted") return;
     // Project alerts already claim the message before resolving its target.
     if (!payload.projectId && !await claimProjectNotification(user, payload.itemId)) return;
-    if (stopped || active) return;
+    if (stopped || (active && pushedCard)) return;
     if (worker?.showNotification) {
       try {
         await worker.showNotification(payload.title, {

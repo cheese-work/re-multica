@@ -3356,12 +3356,13 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev d
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		var err error
 		cancelled, err = qtx.CancelUnclaimedAssignmentTasks(ctx, db.CancelUnclaimedAssignmentTasksParams{
-			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
-			CancelledByID:   actor.ID,
-			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
-			IssueID:         prev.ID,
-			AssigneeType:    prev.AssigneeType.String,
-			AssigneeID:      prev.AssigneeID,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
+			IssueID:            prev.ID,
+			AssigneeType:       prev.AssigneeType.String,
+			AssigneeID:         prev.AssigneeID,
 		})
 		if err != nil {
 			return err
@@ -3590,9 +3591,28 @@ var ErrTaskNoLongerQueued = errors.New("task is no longer queued")
 // an authenticated member or agent explicitly stops it. Automatic paths leave
 // this empty and the SQL transition records the system actor instead.
 type TaskCancellationActor struct {
-	Type string
-	ID   pgtype.UUID
-	Name string
+	Type   string
+	ID     pgtype.UUID
+	Name   string
+	Source RunActionSource
+}
+
+// RunActionSource is the authenticated request provenance of a manual run action.
+// The platform is informational; only the credential identifies how it authenticated.
+type RunActionSource struct {
+	CredentialType string `json:"credential_type,omitempty"`
+	ClientPlatform string `json:"client_platform,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+// cancellationSourceJSON is stored together with the terminal state.
+func (actor TaskCancellationActor) cancellationSourceJSON() []byte {
+	if actor.Source == (RunActionSource{}) {
+		return nil
+	}
+	// RunActionSource contains only strings, so encoding cannot fail.
+	source, _ := json.Marshal(actor.Source)
+	return source
 }
 
 // CancelTaskOptions carries what the caller knows about the client that asked
@@ -3682,10 +3702,11 @@ func CancelIssueRunsByUser(ctx context.Context, q *db.Queries, ids []pgtype.UUID
 	cancelled := make([]db.AgentTaskQueue, 0, len(ids))
 	for _, id := range ids {
 		task, err := q.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
-			ID:              id,
-			CancelledByType: pgtype.Text{String: actor.Type, Valid: true},
-			CancelledByID:   actor.ID,
-			CancelledByName: pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+			ID:                 id,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: true},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: actor.Name, Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue // The run became terminal while the issue was being closed.
@@ -3740,6 +3761,10 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	if opts.UserInitiated && !opts.CancelledBy.ID.Valid {
 		return nil, errors.New("user-initiated cancellation requires an actor id")
 	}
+	var cancellationSource []byte
+	if opts.UserInitiated {
+		cancellationSource = opts.CancelledBy.cancellationSourceJSON()
+	}
 	var (
 		task                 db.AgentTaskQueue
 		cancelledChatMessage *CancelledChatMessageResult
@@ -3755,11 +3780,12 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 				return fmt.Errorf("lock queued chat session: %w", err)
 			}
 			task, err = qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
-				ID:              taskID,
-				ChatSessionID:   opts.ExpectedChatSession,
-				CancelledByType: pgtype.Text{String: opts.CancelledBy.Type, Valid: opts.CancelledBy.Type != ""},
-				CancelledByID:   opts.CancelledBy.ID,
-				CancelledByName: pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+				ID:                 taskID,
+				ChatSessionID:      opts.ExpectedChatSession,
+				CancelledByType:    pgtype.Text{String: opts.CancelledBy.Type, Valid: opts.CancelledBy.Type != ""},
+				CancelledByID:      opts.CancelledBy.ID,
+				CancelledByName:    pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+				CancellationSource: cancellationSource,
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrTaskNoLongerQueued
@@ -3791,10 +3817,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			)
 			if opts.UserInitiated {
 				cancelled, err = qtx.CancelAgentTaskByUser(ctx, db.CancelAgentTaskByUserParams{
-					ID:              taskID,
-					CancelledByType: pgtype.Text{String: opts.CancelledBy.Type, Valid: true},
-					CancelledByID:   opts.CancelledBy.ID,
-					CancelledByName: pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+					ID:                 taskID,
+					CancelledByType:    pgtype.Text{String: opts.CancelledBy.Type, Valid: true},
+					CancelledByID:      opts.CancelledBy.ID,
+					CancelledByName:    pgtype.Text{String: opts.CancelledBy.Name, Valid: opts.CancelledBy.Name != ""},
+					CancellationSource: cancellationSource,
 				})
 			} else if opts.ErrorMessage != "" || opts.FailureReason != "" {
 				cancelled, err = qtx.CancelAgentTaskWithReason(ctx, db.CancelAgentTaskWithReasonParams{
@@ -6364,8 +6391,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	)
 	// Restoring a Trae session replays history, but the next prompt can still
 	// execute the same tool again. Older reporters cannot certify this turn.
+	memoryLimit := failureReason == taskfailure.ReasonMemoryLimit.String()
 	transientProvider := taskfailure.IsTransientProviderError(failureReason, diagnostic)
-	if !safetyRefusal && (retryableReasons[failureReason] || transientProvider) && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
+	if !safetyRefusal && (retryableReasons[failureReason] || transientProvider || memoryLimit) && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
 				"task_id", util.UUIDToString(taskID), "error", perr)
@@ -6560,6 +6588,15 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// can never abort this transaction — which also carries the parent's
 		// failed status.
 		createRetry := wantRetry
+		if createRetry && memoryLimit {
+			commented, err := qtx.HasRunCommented(ctx, db.HasRunCommentedParams{
+				IssueID: t.IssueID, AuthorID: t.AgentID, TaskID: t.ID, Since: t.StartedAt,
+			})
+			if err != nil {
+				return fmt.Errorf("check memory retry for existing handoff: %w", err)
+			}
+			createRetry = !commented
+		}
 		if createRetry && t.ChatSessionID.Valid {
 			allow, rerr := s.chatSessionAllowsAgentRetry(ctx, qtx, t)
 			if rerr != nil {
@@ -6819,6 +6856,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// both sides of a cross-issue handoff.
 	if errMsg != "" && task.IssueID.Valid && retried == nil {
 		body := redact.Text(errMsg)
+		if memoryLimit {
+			message := "The run hit its memory limit. No automatic retry was queued."
+			if task.Attempt > 1 {
+				message = "The retry hit the memory limit. Automatic retries stopped."
+			}
+			body = message + "\n\n" + body
+		}
 		if transientProvider && task.MaxAttempts > 1 && task.Attempt >= providerCooldownMaxAttempts {
 			body += fmt.Sprintf("\n\nAutomatic retries exhausted after %d attempts.", task.Attempt)
 		}
@@ -6935,8 +6979,8 @@ func retrySchedule(reason, errMsg string) string {
 }
 
 // retryAttemptCeiling reports how many attempts the auto-retry path allows for
-// a failure reason. It only ever WIDENS the task's generic max_attempts, and
-// only for reasons with a bespoke schedule; everything else keeps the column's
+// a failure reason. Bespoke schedules can adjust the task's generic
+// max_attempts; everything else keeps the column's
 // value (default 2 = first run + one retry).
 //
 // max_attempts <= 1 explicitly disables auto-retry (055_task_lease_and_retry.up
@@ -6948,6 +6992,9 @@ func retrySchedule(reason, errMsg string) string {
 func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	if taskMaxAttempts <= 1 {
 		return taskMaxAttempts
+	}
+	if reason == taskfailure.ReasonMemoryLimit.String() {
+		return 2
 	}
 	if reason == providerCooldownSchedule {
 		return max(taskMaxAttempts, providerCooldownMaxAttempts)
@@ -7062,6 +7109,12 @@ func IsProjectKickoffTask(t db.AgentTaskQueue) bool {
 }
 
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
+	if failureReason == taskfailure.ReasonMemoryLimit.String() {
+		// This retry needs an issue to check for handoffs and deliver recovery guidance.
+		return t.IssueID.Valid && t.StartedAt.Valid && !t.AutopilotRunID.Valid &&
+			t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
+			!IsTriageTask(t) && !IsProjectKickoffTask(t)
+	}
 	schedule := retrySchedule(failureReason, t.Error.String)
 	return (retryableReasons[failureReason] || schedule == providerCooldownSchedule) &&
 		t.Attempt < retryAttemptCeiling(schedule, t.MaxAttempts) &&
