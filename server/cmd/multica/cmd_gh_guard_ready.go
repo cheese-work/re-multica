@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -95,6 +97,7 @@ var readyLab = regexp.MustCompile(`(?i)\b(?:OpenAI|Anthropic|Google)\b`)
 var readyCleanSession = regexp.MustCompile(`(?im)(?:^| · )same lab, clean session\b`)
 
 const readyFields = `number isDraft state headRefOid baseRefOid headRefName baseRefName mergeable
+ author{login __typename} headRepository{nameWithOwner}
  labels(first:100){pageInfo{hasNextPage} nodes{name}}
  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
  comments(last:100){nodes{author{login __typename} body createdAt}}
@@ -126,6 +129,11 @@ type readyComment struct {
 }
 
 type readyPR struct {
+	Author struct {
+		Login    string
+		Typename string `json:"__typename"`
+	}
+	HeadRepository                struct{ NameWithOwner string }
 	Number                        int
 	IsDraft                       bool
 	State, HeadRefOid, BaseRefOid string
@@ -151,6 +159,12 @@ func checkGHReady(args []string, getenv func(string) string, read func([]string)
 }
 
 func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func([]string) ([]byte, error), loadPolicy func(string, string, string) *readyBillingPolicy) error {
+	return checkGHReadyWithEvidence(args, getenv, read, loadPolicy, func(repo string, pr readyPR, author, lab string) bool {
+		return readReadyPushEvidence(getenv, repo, pr, author, lab)
+	})
+}
+
+func checkGHReadyWithEvidence(args []string, getenv func(string) string, read func([]string) ([]byte, error), loadPolicy func(string, string, string) *readyBillingPolicy, pushed func(string, readyPR, string, string) bool) error {
 	call, err := prtitle.ParseGH(args)
 	if call.Command != "ready" || call.Help {
 		return nil
@@ -194,12 +208,75 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		return errors.New("a human must mark a release pull request ready in GitHub")
 	}
 	err = pr.readiness()
-	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
-		pr.Head.Nodes[0].Commit.OID == pr.HeadRefOid && pr.Head.Nodes[0].Commit.StatusCheckRollup.State == "FAILURE" &&
-		pr.passed() && readyBillingWaiver(repo, read, pr, loadPolicy) {
+	waiverCandidate := err == errReadyCI && len(pr.Head.Nodes) == 1 &&
+		pr.Head.Nodes[0].Commit.OID == pr.HeadRefOid && pr.Head.Nodes[0].Commit.StatusCheckRollup.State == "FAILURE"
+	if err != nil && !waiverCandidate {
+		return err
+	}
+	author, lab := pr.passAuthor()
+	if author == "" {
+		if err != nil {
+			return err
+		}
+		return errors.New("Multica requires a current cross-lab PASS or a same-lab clean-session PASS on this head and base")
+	}
+	if ownershipErr := pr.checkPush(repo, author, lab, pushed); ownershipErr != nil {
+		return ownershipErr
+	}
+	if waiverCandidate && readyBillingWaiver(repo, read, pr, loadPolicy) {
 		return nil
 	}
 	return err
+}
+
+var errReadyPush = errors.New("Multica could not verify that the current pull request head was pushed by a run for this issue")
+
+func (p readyPR) checkPush(repo, author, lab string, pushed func(string, readyPR, string, string) bool) error {
+	if strings.HasPrefix(strings.ToLower(repo), "tevo-studio/") {
+		if p.Author.Typename != "Bot" || p.Author.Login == "" ||
+			!strings.EqualFold(p.HeadRepository.NameWithOwner, repo) || !pushed(repo, p, author, lab) {
+			return errReadyPush
+		}
+		return nil
+	}
+	for _, node := range p.Commits.Nodes {
+		if node.Commit.Author.Name != author+" (Multica)" {
+			return errors.New("Multica requires every commit to match the author named in the PASS")
+		}
+	}
+	return nil
+}
+
+func readReadyPushEvidence(getenv func(string) string, repo string, pr readyPR, author, lab string) bool {
+	port, err := strconv.Atoi(getenv("MULTICA_DAEMON_PORT"))
+	token := getenv("MULTICA_TOKEN")
+	if err != nil || port <= 0 || port > 65535 || token == "" {
+		return false
+	}
+	q := url.Values{
+		"repo": {strings.ToLower(repo)}, "ref": {"refs/heads/" + pr.HeadRefName}, "head": {pr.HeadRefOid},
+		"base": {pr.BaseRefOid}, "author": {author}, "lab": {lab},
+		"bot": {strings.TrimSuffix(strings.ToLower(pr.Author.Login), "[bot]")},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		fmt.Sprintf("http://127.0.0.1:%d/repo/git-push-evidence?%s", port, q.Encode()), nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var evidence struct {
+		Recorded bool
+	}
+	return resp.StatusCode == http.StatusOK &&
+		json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&evidence) == nil && evidence.Recorded
 }
 
 func (p readyPR) readiness() error {
@@ -226,15 +303,12 @@ func (p readyPR) readiness() error {
 		p.Head.Nodes[0].Commit.StatusCheckRollup.State != "SUCCESS" {
 		return errReadyCI
 	}
-	if !p.passed() {
-		return errors.New("Multica requires a current cross-lab PASS or a same-lab clean-session PASS on this head and base")
-	}
 	return nil
 }
 
-func (p readyPR) passed() bool {
+func (p readyPR) passAuthor() (string, string) {
 	if p.TimelineItems.Nodes == nil {
-		return false
+		return "", ""
 	}
 	for i := len(p.Comments.Nodes) - 1; i >= 0; i-- {
 		comment := p.Comments.Nodes[i]
@@ -252,11 +326,11 @@ func (p readyPR) passed() bool {
 		base := readyBase.FindAllStringSubmatch(body, 2)
 		if verdict[2] != p.HeadRefOid || strings.TrimSpace(verdict[3]) != ": PASS" || reviewer == nil ||
 			len(base) != 1 || base[0][1] != p.BaseRefOid || comment.CreatedAt.IsZero() {
-			return false
+			return "", ""
 		}
 		for _, event := range p.TimelineItems.Nodes {
 			if event.CreatedAt.IsZero() || !comment.CreatedAt.After(event.CreatedAt) {
-				return false
+				return "", ""
 			}
 		}
 		attribution := readyAttribution.FindStringSubmatch(body)
@@ -265,19 +339,14 @@ func (p readyPR) passed() bool {
 			app = "antigravity"
 		}
 		if attribution == nil || strings.TrimSpace(attribution[1]) != reviewer[1] || strings.TrimSpace(attribution[3]) == reviewer[1] {
-			return false
+			return "", ""
 		}
 		reviewerLabs, authorLabs := readyLab.FindAllString(attribution[2], 2), readyLab.FindAllString(attribution[4], 2)
 		if len(reviewerLabs) != 1 || len(authorLabs) != 1 || agentreview.LabForProvider(app) != strings.ToLower(reviewerLabs[0]) ||
 			(strings.EqualFold(reviewerLabs[0], authorLabs[0]) && !readyCleanSession.MatchString(body)) {
-			return false
+			return "", ""
 		}
-		for _, node := range p.Commits.Nodes {
-			if node.Commit.Author.Name != strings.TrimSpace(attribution[3])+" (Multica)" {
-				return false
-			}
-		}
-		return true
+		return strings.TrimSpace(attribution[3]), strings.ToLower(authorLabs[0])
 	}
-	return false
+	return "", ""
 }

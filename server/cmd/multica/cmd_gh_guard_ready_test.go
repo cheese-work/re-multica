@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,7 +49,6 @@ pr) echo mutate >> "$GH_CALLS" ;;
 *) exit 2 ;;
 esac
 `)
-	env := mapEnv(map[string]string{"PATH": dir, "GH_HOST": "github.com"})
 	const head = "cccccccccccccccccccccccccccccccccccccccc"
 	const base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const pass = `{"author":{"login":"re-cheese-dev","__typename":"Bot"},"createdAt":"2026-12-29T00:00:00Z","body":"ReviewMan (Claude) reviewed ` + head + `: PASS\nBase: ` + base + ` · Reviewer: ReviewMan (Anthropic, claude-sonnet-5-6) · Author: DevPool (OpenAI, Codex GPT-6)"}`
@@ -82,7 +84,7 @@ esac
 		{name: "different base", before: "Base: " + base, after: "Base: " + head, wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "no base", before: "Base: " + base + " · ", wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "same lab", before: "DevPool (OpenAI", after: "DevPool (Anthropic", wantErr: "cross-lab PASS", wantCalls: "read\n"},
-		{name: "unreviewed author", before: "DevPool (Multica)", after: "Other (Multica)", wantErr: "cross-lab PASS", wantCalls: "read\n"},
+		{name: "unreviewed author", before: "DevPool (Multica)", after: "Other (Multica)", wantErr: "author named in the PASS", wantCalls: "read\n"},
 		{name: "unknown signer", before: "re-cheese-dev", after: "unknown-bot", wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "superseded", before: pass, after: pass + "," + strings.Replace(pass, ": PASS", ": CHANGES NEEDED", 1), wantErr: "cross-lab PASS", wantCalls: "read\n"},
 		{name: "superseded by annotated changes", before: pass, after: pass + "," + strings.Replace(pass, ": PASS", ": CHANGES NEEDED (P1)", 1), wantErr: "cross-lab PASS", wantCalls: "read\n"},
@@ -110,21 +112,85 @@ esac
 		{name: "undo without lookup", args: []string{"pr", "ready", "7", "--undo"}, wantCalls: "mutate\n"},
 		{name: "ambiguous ready", args: []string{"pr", "ready"}, wantErr: "identify the pull request"},
 	} {
-		for _, repo := range []string{"acme/app", "tevo-studio/example", "tevo-studio/fc001-ai-video"} {
-			t.Run(repo+"/"+tc.name, func(t *testing.T) {
-				calls := filepath.Join(t.TempDir(), "calls")
-				t.Setenv("GH_CALLS", calls)
-				t.Setenv("GH_READY_RESPONSE", strings.Replace(strings.Replace(fixture, tc.before, tc.after, 1), "acme/app", repo, 1))
-				args := tc.args
-				if args == nil {
-					args = []string{"pr", "ready", "7", "-R", repo}
+		const repo = "acme/app"
+		t.Run(tc.name, func(t *testing.T) {
+			calls := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("GH_CALLS", calls)
+			t.Setenv("GH_READY_RESPONSE", strings.Replace(strings.Replace(fixture, tc.before, tc.after, 1), "acme/app", repo, 1))
+			args := tc.args
+			if args == nil {
+				args = []string{"pr", "ready", "7", "-R", repo}
+			}
+			_, err := ghGuard(args, mapEnv(map[string]string{"PATH": dir, "GH_HOST": "github.com"}), nil, nil, nil)
+			got, _ := os.ReadFile(calls)
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) || string(got) != tc.wantCalls {
+				t.Fatalf("err=%v calls=%q, want err containing %q and calls=%q", err, got, tc.wantErr, tc.wantCalls)
+			}
+		})
+	}
+}
+
+func TestGHGuardTevoPushEvidence(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	const repo = "tevo-studio/example"
+	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const humanHead = "cccccccccccccccccccccccccccccccccccccccc"
+	const base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	dir := t.TempDir()
+	writeGHFixture(t, filepath.Join(dir, "gh"), `#!/bin/sh
+case "$1" in
+ api) printf '%s' "$GH_READY_RESPONSE" ;;
+ pr) echo mutate > "$GH_CALLS" ;;
+esac
+`)
+	for _, tc := range []struct {
+		name, author, head, recorded string
+		allowed                      bool
+	}{
+		{"neutral author and recorded run", "Tevo Studio", head, head, true},
+		{"neutral author without record", "Tevo Studio", head, "", false},
+		{"person added a commit and got another PASS", "A person", humanHead, head, false},
+		{"legacy author and recorded run", "DevPool (Multica)", head, head, true},
+		{"legacy author without record", "DevPool (Multica)", head, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				recorded := r.URL.Path == "/repo/git-push-evidence" && r.Header.Get("Authorization") == "Bearer test-task" &&
+					q.Get("head") == tc.recorded && q.Get("base") == base && q.Get("repo") == repo &&
+					q.Get("ref") == "refs/heads/feature" && q.Get("author") == "DevPool" &&
+					q.Get("bot") == "example-app" && q.Get("lab") == "openai"
+				_ = json.NewEncoder(w).Encode(map[string]bool{"recorded": recorded})
+			}))
+			defer server.Close()
+			port := strings.TrimPrefix(server.URL, "http://127.0.0.1:")
+			calls := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("GH_CALLS", calls)
+			const fixture = `{"data":{"repository":{"nameWithOwner":"REPO","pullRequest":{
+				"number":7,"state":"OPEN","isDraft":true,"headRefOid":"HEAD","baseRefOid":"BASE",
+				"headRefName":"feature","baseRefName":"main","mergeable":"MERGEABLE",
+				"author":{"login":"example-app","__typename":"Bot"},"headRepository":{"nameWithOwner":"REPO"},
+				"labels":{"pageInfo":{"hasNextPage":false},"nodes":[]},
+				"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]},
+				"comments":{"nodes":[{"author":{"login":"re-cheese-dev","__typename":"Bot"},
+					"createdAt":"2026-12-29T00:00:00Z","body":"ReviewMan (Claude) reviewed HEAD: PASS\nBase: BASE · Reviewer: ReviewMan (Anthropic) · Author: DevPool (OpenAI)"}]},
+				"timelineItems":{"nodes":[]},
+				"commits":{"pageInfo":{"hasNextPage":false},"nodes":[{"commit":{"author":{"name":"AUTHOR"}}}]},
+				"head":{"nodes":[{"commit":{"oid":"HEAD","statusCheckRollup":{"state":"SUCCESS"}}}]}
+			}}}}`
+			t.Setenv("GH_READY_RESPONSE", strings.NewReplacer("REPO", repo, "HEAD", tc.head, "BASE", base, "AUTHOR", tc.author).Replace(fixture))
+			env := mapEnv(map[string]string{"PATH": dir, "GH_HOST": "github.com", "MULTICA_DAEMON_PORT": port, "MULTICA_TOKEN": "test-task"})
+			_, err := ghGuard([]string{"pr", "ready", "7", "-R", repo}, env, nil, nil, nil)
+			got, _ := os.ReadFile(calls)
+			if tc.allowed {
+				if err != nil || string(got) != "mutate\n" {
+					t.Fatalf("ready: %v, GitHub mutation: %q", err, got)
 				}
-				_, err := ghGuard(args, env, nil, nil, nil)
-				got, _ := os.ReadFile(calls)
-				if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) || string(got) != tc.wantCalls {
-					t.Fatalf("err=%v calls=%q, want err containing %q and calls=%q", err, got, tc.wantErr, tc.wantCalls)
-				}
-			})
-		}
+			} else if err == nil || !strings.Contains(err.Error(), "current pull request head was pushed") || len(got) != 0 {
+				t.Fatalf("expected missing evidence refusal without mutation: %v, calls %q", err, got)
+			}
+		})
 	}
 }
