@@ -276,13 +276,15 @@ type agentReviewSource struct {
 	meta                    agentReviewPRMeta
 	files, authors          []string
 	authoredAt, committedAt []pgtype.Timestamptz
-	refused                 bool // an App merge commit could not be proven clean
+	declaredLabs            []string // aligned with authors
+	refused                 bool     // some commit evidence may need a fresh read
 	previousReviewProven    bool
 }
 
 type agentReviewPRMeta struct {
 	Head, Base struct{ SHA, Ref string }
 	Labels     []struct{ Name string }
+	User       agentReviewGitActor
 	Commits    int `json:"commits"`
 	Changed    int `json:"changed_files"`
 }
@@ -357,18 +359,21 @@ func readAgentReviewSourceWithPass(ctx context.Context, client *ghsnapshot.Clien
 		}
 	}
 	var botLogin string
+	allowDeclared := allowsDeclaredReviewLab(pr)
 	for _, commit := range commits {
 		if _, clean := carried[commit.SHA]; clean {
 			continue
 		}
 		name := commit.Commit.Author.Name
-		if commit.Author.Type == "Bot" && commit.Author.Login == name && len(commit.Parents) == 2 {
-			if botLogin == "" {
+		appMerge := commit.Author.Type == "Bot" && commit.Author.Login == name
+		humanMerge := allowDeclared && isReviewPRAuthor(meta.User, commit.Author)
+		if len(commit.Parents) == 2 && (appMerge || humanMerge) {
+			if appMerge && botLogin == "" {
 				botLogin = displayGitHubBotLogin(ctx)
 			}
 			key := reviewMergeKey{pr.ID, commit.SHA, meta.Base.SHA}
 			clean, known := kept.merge(key)
-			if !known && botLogin != "" && name == botLogin {
+			if !known && (humanMerge || (botLogin != "" && name == botLogin)) {
 				clean = agentReviewCleanBaseMerge(ctx, read, commit, meta.Base.SHA)
 				if proofErr != nil {
 					return out, proofErr
@@ -381,12 +386,20 @@ func readAgentReviewSourceWithPass(ctx context.Context, client *ghsnapshot.Clien
 			out.refused = true
 		}
 		authors = append(authors, name)
+		var declared string
+		if allowDeclared {
+			declared = declaredReviewLab(meta.User, commit)
+			if declared == "" && isReviewPRAuthor(meta.User, commit.Author) {
+				out.refused = true
+			}
+		}
+		out.declaredLabs = append(out.declaredLabs, declared)
 		authorDate, committerDate := commit.Commit.Author.Date, commit.Commit.Committer.Date
 		authoredAt = append(authoredAt, pgtype.Timestamptz{Time: authorDate, Valid: !authorDate.IsZero()})
 		committedAt = append(committedAt, pgtype.Timestamptz{Time: committerDate, Valid: !committerDate.IsZero()})
 	}
 	err = client.GetFreshJSON(ctx, pr.InstallationID, path, &again)
-	if err == nil && ((again.Labels == nil) != (meta.Labels == nil) || again.Head != meta.Head || again.Base != meta.Base || !slices.Equal(again.Labels, meta.Labels)) {
+	if err == nil && ((again.Labels == nil) != (meta.Labels == nil) || again.Head != meta.Head || again.Base != meta.Base || again.User != meta.User || !slices.Equal(again.Labels, meta.Labels)) {
 		err = errors.New("pull request changed while it was read")
 	}
 	if err != nil {
@@ -443,7 +456,12 @@ func (h *Handler) resolveAgentReviewSource(ctx context.Context, pr db.GithubPull
 			continue
 		}
 		if len(commitLabs) == 0 {
-			out.AuthorLabs = append(out.AuthorLabs, "")
+			var lab string
+			if i < len(source.declaredLabs) {
+				lab = source.declaredLabs[i]
+			}
+			out.DeclaredAuthorLab = out.DeclaredAuthorLab || lab != ""
+			out.AuthorLabs = append(out.AuthorLabs, lab)
 			out.AuthorModels = append(out.AuthorModels, "")
 			continue
 		}
