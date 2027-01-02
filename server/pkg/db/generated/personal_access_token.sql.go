@@ -205,33 +205,6 @@ func (q *Queries) ListPersonalAccessTokensByUser(ctx context.Context, userID pgt
 	return items, nil
 }
 
-const recordPATRunCancellations = `-- name: RecordPATRunCancellations :execrows
-UPDATE personal_access_token
-SET cancelled_run_times = ARRAY(
-    SELECT stamp FROM unnest(cancelled_run_times) AS stamp
-    WHERE stamp > statement_timestamp() - interval '10 minutes'
-) || array_fill(statement_timestamp(), ARRAY[$1::integer])
-WHERE id = $2::uuid
-  AND NOT revoked
-  AND cardinality(ARRAY(
-      SELECT stamp FROM unnest(cancelled_run_times) AS stamp
-      WHERE stamp > statement_timestamp() - interval '10 minutes'
-  )) + $1::integer <= 3
-`
-
-type RecordPATRunCancellationsParams struct {
-	CancelCount int32       `json:"cancel_count"`
-	TokenID     pgtype.UUID `json:"token_id"`
-}
-
-func (q *Queries) RecordPATRunCancellations(ctx context.Context, arg RecordPATRunCancellationsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordPATRunCancellations, arg.CancelCount, arg.TokenID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const revokePersonalAccessToken = `-- name: RevokePersonalAccessToken :one
 UPDATE personal_access_token
 SET revoked = TRUE
@@ -249,6 +222,21 @@ func (q *Queries) RevokePersonalAccessToken(ctx context.Context, arg RevokePerso
 	var token_hash string
 	err := row.Scan(&token_hash)
 	return token_hash, err
+}
+
+const setPATRunCancellationCaller = `-- name: SetPATRunCancellationCaller :exec
+SELECT set_config('multica.cancel_pat_id', $1::uuid::text, true),
+       set_config('multica.cancel_chat_id', COALESCE($2::uuid::text, ''), true)
+`
+
+type SetPATRunCancellationCallerParams struct {
+	TokenID pgtype.UUID `json:"token_id"`
+	ChatID  pgtype.UUID `json:"chat_id"`
+}
+
+func (q *Queries) SetPATRunCancellationCaller(ctx context.Context, arg SetPATRunCancellationCallerParams) error {
+	_, err := q.db.Exec(ctx, setPATRunCancellationCaller, arg.TokenID, arg.ChatID)
+	return err
 }
 
 const updatePersonalAccessTokenLastUsed = `-- name: UpdatePersonalAccessTokenLastUsed :exec

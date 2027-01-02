@@ -710,6 +710,12 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, session.ID); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind chat cancellation caller")
+		}
+		return
+	}
 
 	updated, err := qtx.SetChatSessionArchived(r.Context(), db.SetChatSessionArchivedParams{
 		ID:       session.ID,
@@ -751,7 +757,9 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 			// below rather than being discarded.
 			cancelled, err = qtx.CancelAgentTasksByChatSession(r.Context(), session.ID)
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to cancel queued tasks for the archived session")
+				if !writePATCancelError(w, err) {
+					writeError(w, http.StatusInternalServerError, "failed to cancel queued tasks for the archived session")
+				}
 				return
 			}
 			if err = service.SettleTerminalTaskStateDeferredAutopilot(r.Context(), qtx, cancelled...); err != nil {
@@ -775,12 +783,6 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 			// archive rather than guess; the caller can retry.
 			slog.Warn("read chat session channel binding failed", "session_id", sessionID, "error", bindingErr)
 			writeError(w, http.StatusInternalServerError, "failed to read chat session channel binding")
-			return
-		}
-		if err := service.RecordPATRunCancellations(r.Context(), qtx, session.ID, cancelled...); err != nil {
-			if !writePATCancelError(w, err) {
-				writeError(w, http.StatusInternalServerError, "failed to record cancellations for the archived session")
-			}
 			return
 		}
 		reactionTargets, err = service.CaptureChannelReactionTargets(r.Context(), qtx, cancelled)
@@ -856,10 +858,19 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, session.ID); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind chat cancellation caller")
+		}
+		return
+	}
 	deleted, err := service.DeleteChatSessionRows(r.Context(), qtx, session)
 	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
 		// Already gone — treat as idempotent success.
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if writePATCancelError(w, err) {
 		return
 	}
 	var stepErr service.ChatDeleteStepError
@@ -872,12 +883,6 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cancelled, reactionTargets := deleted.Cancelled, deleted.ReactionTargets
-	if err := service.RecordPATRunCancellations(r.Context(), qtx, session.ID, cancelled...); err != nil {
-		if !writePATCancelError(w, err) {
-			writeError(w, http.StatusInternalServerError, "failed to record cancellations for the deleted session")
-		}
-		return
-	}
 
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Warn("commit chat session delete failed", "session_id", sessionID, "error", err)

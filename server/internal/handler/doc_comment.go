@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -335,17 +334,31 @@ func (h *Handler) DeleteDocComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "failed to bind doc attachments")
 		return
 	}
+	var cancelled []db.AgentTaskQueue
+	if !comment.ParentID.Valid {
+		if err := service.SetPATCancellationCaller(ctx, qtx, pgtype.UUID{}); err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to delete comment")
+			}
+			return
+		}
+		cancelled, err = qtx.CancelAgentTasksByDocThread(ctx, db.CancelAgentTasksByDocThreadParams{DocID: doc.ID, DocThreadID: comment.ID})
+		if err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to cancel discussion runs")
+			}
+			return
+		}
+		if err := service.SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle discussion runs")
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete comment")
 		return
 	}
-	// Runs answering a deleted discussion have nothing left to answer. A run
-	// triggered by a deleted reply still has the discussion to read.
-	if !comment.ParentID.Valid {
-		if err := h.TaskService.CancelTasksForDocThread(r.Context(), doc.ID, comment.ID); err != nil {
-			slog.Warn("delete doc discussion: cancel runs failed", "doc_id", uuidToString(doc.ID), "thread_id", uuidToString(comment.ID), "error", err)
-		}
-	}
+	h.TaskService.PublishCancelledDocTasks(ctx, cancelled)
 	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(comment.ID),
 	})

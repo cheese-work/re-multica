@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -18,35 +18,41 @@ var (
 	ErrPATCancelIdentity = errors.New("personal access token identity is required to cancel runs")
 )
 
-// RecordPATRunCancellations runs inside the same transaction as the state
-// changes. The token row serializes concurrent cancellations across replicas
-// and workspaces. A refusal rolls back the proposed cancellations together.
-func RecordPATRunCancellations(ctx context.Context, q *db.Queries, chatID pgtype.UUID, tasks ...db.AgentTaskQueue) error {
+type cancellationChatKey struct{}
+
+func withCancellationChat(ctx context.Context, chatID pgtype.UUID) context.Context {
+	return context.WithValue(ctx, cancellationChatKey{}, chatID)
+}
+
+// SetPATCancellationCaller binds the authenticated caller to the transaction
+// that changes run state. The database uses the binding for every update path.
+func SetPATCancellationCaller(ctx context.Context, qtx *db.Queries, chatID pgtype.UUID) error {
 	principal, _ := middleware.PrincipalFromContext(ctx)
-	if principal.CredentialType != middleware.CredentialPAT || len(tasks) == 0 {
+	if principal.CredentialType != middleware.CredentialPAT {
 		return nil
-	}
-	for _, task := range tasks {
-		if task.ChatSessionID.Valid && task.ChatSessionID != chatID {
-			return ErrPATCancelChat
-		}
-	}
-	if len(tasks) > 3 {
-		return ErrPATCancelLimit
 	}
 	pat, _ := middleware.PersonalAccessTokenFromContext(ctx)
 	tokenID, err := util.ParseUUID(pat.TokenID)
 	if err != nil {
 		return ErrPATCancelIdentity
 	}
-	n, err := q.RecordPATRunCancellations(ctx, db.RecordPATRunCancellationsParams{
-		TokenID: tokenID, CancelCount: int32(len(tasks)),
+	return qtx.SetPATRunCancellationCaller(ctx, db.SetPATRunCancellationCallerParams{
+		TokenID: tokenID, ChatID: chatID,
 	})
-	if err != nil {
-		return fmt.Errorf("record PAT run cancellations: %w", err)
+}
+
+func PATCancellationRefusal(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "MC001":
+			return ErrPATCancelChat
+		case "MC002":
+			return ErrPATCancelLimit
+		}
 	}
-	if n == 0 {
-		return ErrPATCancelLimit
+	if errors.Is(err, ErrPATCancelIdentity) {
+		return ErrPATCancelIdentity
 	}
 	return nil
 }

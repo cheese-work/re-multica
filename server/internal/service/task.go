@@ -3355,19 +3355,8 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev d
 	// Same shape as CancelTasksForIssue: the settlement commits with the cancel.
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		var err error
-		cancelled, err = qtx.CancelUnclaimedAssignmentTasks(ctx, db.CancelUnclaimedAssignmentTasksParams{
-			CancelledByType:    pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
-			CancelledByID:      actor.ID,
-			CancelledByName:    pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
-			CancellationSource: actor.cancellationSourceJSON(),
-			IssueID:            prev.ID,
-			AssigneeType:       prev.AssigneeType.String,
-			AssigneeID:         prev.AssigneeID,
-		})
-		if err != nil {
-			return err
-		}
-		return SettleTerminalTaskState(ctx, qtx, cancelled...)
+		cancelled, err = CancelUnclaimedAssignmentTasksTx(ctx, qtx, prev, actor)
+		return err
 	}); err != nil {
 		return nil, err
 	}
@@ -3383,6 +3372,23 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev d
 	}
 	s.notifyTasksFinished(cancelled)
 	return cancelled, nil
+}
+
+// CancelUnclaimedAssignmentTasksTx keeps assignment cleanup in the issue write.
+func CancelUnclaimedAssignmentTasksTx(ctx context.Context, qtx *db.Queries, prev db.Issue, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+	cancelled, err := qtx.CancelUnclaimedAssignmentTasks(ctx, db.CancelUnclaimedAssignmentTasksParams{
+		CancelledByType:    pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+		CancelledByID:      actor.ID,
+		CancelledByName:    pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+		CancellationSource: actor.cancellationSourceJSON(),
+		IssueID:            prev.ID,
+		AssigneeType:       prev.AssigneeType.String,
+		AssigneeID:         prev.AssigneeID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return cancelled, SettleTerminalTaskState(ctx, qtx, cancelled...)
 }
 
 // RebindUnclaimedAssignmentTasks moves one agent's unclaimed runs on an issue
@@ -3420,15 +3426,9 @@ func (s *TaskService) CancelTasksForIssue(ctx context.Context, issueID pgtype.UU
 	// the receipt. It would neither replay nor settle — it would sit in the
 	// partial index forever.
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		if err := qtx.DeleteCommentDeliveryObligationsForIssue(ctx, issueID); err != nil {
-			return err
-		}
 		var err error
-		cancelled, err = qtx.CancelAgentTasksByIssue(ctx, issueID)
-		if err != nil {
-			return err
-		}
-		return SettleTerminalTaskState(ctx, qtx, cancelled...)
+		cancelled, err = CancelTasksForIssueTx(ctx, qtx, issueID)
+		return err
 	}); err != nil {
 		return err
 	}
@@ -3445,6 +3445,18 @@ func (s *TaskService) CancelTasksForIssue(ctx context.Context, issueID pgtype.UU
 	}
 	s.notifyTasksFinished(cancelled)
 	return nil
+}
+
+// CancelTasksForIssueTx settles runs before the caller removes the issue.
+func CancelTasksForIssueTx(ctx context.Context, qtx *db.Queries, issueID pgtype.UUID) ([]db.AgentTaskQueue, error) {
+	if err := qtx.DeleteCommentDeliveryObligationsForIssue(ctx, issueID); err != nil {
+		return nil, err
+	}
+	cancelled, err := qtx.CancelAgentTasksByIssue(ctx, issueID)
+	if err != nil {
+		return nil, err
+	}
+	return cancelled, SettleTerminalTaskState(ctx, qtx, cancelled...)
 }
 
 // distinctAgentIDs returns each agent id appearing in the cancelled rows once,
@@ -3480,9 +3492,6 @@ func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UU
 		var err error
 		cancelled, err = qtx.CancelAgentTasksByAgent(ctx, agentID)
 		if err != nil {
-			return err
-		}
-		if err := RecordPATRunCancellations(ctx, qtx, pgtype.UUID{}, cancelled...); err != nil {
 			return err
 		}
 		if err := qtx.WithdrawChatTaskSupplementsByAgent(ctx, agentID); err != nil {
@@ -3774,6 +3783,9 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 		chatSupplements      ChatSupplementSettlement
 		err                  error
 	)
+	if opts.UserInitiated || opts.QueuedOnly {
+		ctx = withCancellationChat(ctx, opts.ExpectedChatSession)
+	}
 	if opts.QueuedOnly {
 		if opts.QueueAction != "edit" && opts.QueueAction != "remove" {
 			return nil, errors.New("queue action must be edit or remove")
@@ -3795,9 +3807,6 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			}
 			if err != nil {
 				return fmt.Errorf("cancel queued task: %w", err)
-			}
-			if err := RecordPATRunCancellations(ctx, qtx, opts.ExpectedChatSession, task); err != nil {
-				return err
 			}
 			cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
 			if err != nil {
@@ -3842,11 +3851,6 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 				return err
 			}
 			task = cancelled
-			if opts.UserInitiated {
-				if err := RecordPATRunCancellations(ctx, qtx, opts.ExpectedChatSession, task); err != nil {
-					return err
-				}
-			}
 			if err := qtx.MarkPiTaskProcessCleanupPending(ctx, task.ID); err != nil {
 				return fmt.Errorf("mark cancelled runtime cleanup pending: %w", err)
 			}
@@ -3909,6 +3913,7 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		tasks       []db.AgentTaskQueue
 		deletedURLs []string
 	)
+	ctx = withCancellationChat(ctx, sessionID)
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if _, err := qtx.LockChatSessionForDelete(ctx, sessionID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -3923,9 +3928,6 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		tasks, err = qtx.CancelQueuedAgentTasksForSession(ctx, sessionID)
 		if err != nil {
 			return fmt.Errorf("cancel queued chat tasks: %w", err)
-		}
-		if err := RecordPATRunCancellations(ctx, qtx, sessionID, tasks...); err != nil {
-			return err
 		}
 		if err := SettleTerminalTaskState(ctx, qtx, tasks...); err != nil {
 			return err
@@ -7859,9 +7861,6 @@ func (s *TaskService) cancelTasksForArchivedAgent(ctx context.Context, agentID p
 		if err != nil {
 			return nil, err
 		}
-		if err := RecordPATRunCancellations(ctx, qtx, pgtype.UUID{}, tasks...); err != nil {
-			return nil, err
-		}
 		if err := qtx.WithdrawChatTaskSupplementsByAgent(ctx, agentID); err != nil {
 			return nil, err
 		}
@@ -9012,7 +9011,12 @@ func (s *TaskService) runInTxHandle(ctx context.Context, fn func(pgx.Tx, *db.Que
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := fn(tx, s.Queries.WithTx(tx)); err != nil {
+	qtx := s.Queries.WithTx(tx)
+	chatID, _ := ctx.Value(cancellationChatKey{}).(pgtype.UUID)
+	if err := SetPATCancellationCaller(ctx, qtx, chatID); err != nil {
+		return err
+	}
+	if err := fn(tx, qtx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

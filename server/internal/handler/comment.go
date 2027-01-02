@@ -4450,6 +4450,12 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		defer tx.Rollback(r.Context())
 		qtx := h.Queries.WithTx(tx)
+		if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to bind cancellation caller")
+			}
+			return
+		}
 		// Unbound drafts this edit may adopt are locked before UpdateComment
 		// takes the issue, the order CreateComment uses. The reverse order
 		// deadlocks against a comment created with the same draft.
@@ -4551,6 +4557,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		slog.Warn("update comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", commentId)...)
 		var unavailable commentAttachmentUnavailableError
 		if errors.As(err, &unavailable) {
@@ -4817,6 +4826,9 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	}
 	deleted, err := h.deleteComment(opCtx, comment.ID, comment.WorkspaceID)
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		slog.Warn("delete comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", commentId)...)
 		if errors.Is(err, errTaskSupplementInFlight) {
 			writeError(w, http.StatusConflict, "additional message is still being delivered")
@@ -5019,6 +5031,9 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(ctx, qtx, pgtype.UUID{}); err != nil {
+		return out, err
+	}
 
 	target, err := qtx.LockCommentForDelete(ctx, db.LockCommentForDeleteParams{
 		ID:          commentID,

@@ -60,15 +60,6 @@ WHERE personal_access_token.user_id = sqlc.arg(owner_id)
       ELSE personal_access_token.workspace_id IS NULL END
 RETURNING token_hash;
 
--- name: RecordPATRunCancellations :execrows
-UPDATE personal_access_token
-SET cancelled_run_times = ARRAY(
-    SELECT stamp FROM unnest(cancelled_run_times) AS stamp
-    WHERE stamp > statement_timestamp() - interval '10 minutes'
-) || array_fill(statement_timestamp(), ARRAY[sqlc.arg(cancel_count)::integer])
-WHERE id = sqlc.arg(token_id)::uuid
-  AND NOT revoked
-  AND cardinality(ARRAY(
-      SELECT stamp FROM unnest(cancelled_run_times) AS stamp
-      WHERE stamp > statement_timestamp() - interval '10 minutes'
-  )) + sqlc.arg(cancel_count)::integer <= 3;
+-- name: SetPATRunCancellationCaller :exec
+SELECT set_config('multica.cancel_pat_id', sqlc.arg(token_id)::uuid::text, true),
+       set_config('multica.cancel_chat_id', COALESCE(sqlc.narg(chat_id)::uuid::text, ''), true);
