@@ -26,7 +26,7 @@ func prepareManagedDraft(args []string, repoURL, port, token string, read func([
 	if err != nil {
 		return nil, "", noop, err
 	}
-	for _, flag := range []string{"web", "editor", "recover"} {
+	for _, flag := range []string{"web", "editor", "recover", "fill", "fill-first", "fill-verbose", "template"} {
 		if value, supplied := call.Flag(flag); supplied && value != "false" {
 			return nil, "", noop, fmt.Errorf("managed draft creation cannot pin the destination and body with --%s", flag)
 		}

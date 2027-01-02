@@ -1297,12 +1297,25 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 		audit.result = h.admitManagedGitHubRead(w, r, ws.ID, commonOwner, bucket)
 		return
 	}
+	authorized := func(ctx context.Context) bool {
+		current, allowed := h.managedRepoTokenTask(r, workspaceID, req.TaskID)
+		currentWorkspace, workspaceErr := h.Queries.GetWorkspace(ctx, ws.ID)
+		currentScope, hasScope := h.managedRepoTokenScope(ctx, currentWorkspace, current)
+		currentPolicy := githubReadGrantPolicy(currentWorkspace.Settings)
+		return allowed && workspaceErr == nil && hasScope && current.RuntimeID == task.RuntimeID &&
+			current.AgentID == task.AgentID && currentPolicy.Enabled == policy.Enabled &&
+			(!policy.Enabled || (currentPolicy.Revision == policy.Revision && currentPolicy.allows(req, current, currentScope.project, rawURLs))) &&
+			currentScope.project == scope.project && slices.Equal(currentScope.people, scope.people) &&
+			githubFeaturesEnabled(currentWorkspace) && workspaceAgentGitIdentityMode(currentWorkspace.Settings) == AgentGitIdentityModeBot &&
+			managedRepoTokenAllowsAll(currentScope.repos, commonOwner, repos) &&
+			managedRepoTokenAllowsAll(parseWorkspaceRepos(currentWorkspace.Repos), commonOwner, repos)
+	}
 	if req.Draft != nil {
 		if isolated || policy.Enabled || len(repos) != 1 {
 			writeError(w, http.StatusForbidden, "draft reservation requires an authorized managed write")
 			return
 		}
-		h.reserveManagedDraft(w, r, ws, task, scope.project, commonOwner+"/"+repos[0], *req.Draft)
+		h.reserveManagedDraft(w, r, ws, task, scope.project, commonOwner+"/"+repos[0], *req.Draft, authorized)
 		return
 	}
 	caller, _ := parseStrictUUID(managedRepoTokenUser(r))
@@ -1375,17 +1388,7 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusServiceUnavailable, "GitHub credential storage unavailable")
 		return
 	}
-	current, allowed := h.managedRepoTokenTask(r, workspaceID, req.TaskID)
-	currentWorkspace, workspaceErr := h.Queries.GetWorkspace(ctx, ws.ID)
-	currentScope, hasScope := h.managedRepoTokenScope(ctx, currentWorkspace, current)
-	currentPolicy := githubReadGrantPolicy(currentWorkspace.Settings)
-	if pending || !allowed || workspaceErr != nil || !hasScope || current.RuntimeID != task.RuntimeID ||
-		current.AgentID != task.AgentID || currentPolicy.Enabled != policy.Enabled ||
-		(policy.Enabled && (currentPolicy.Revision != policy.Revision || !currentPolicy.allows(req, current, currentScope.project, rawURLs))) ||
-		currentScope.project != scope.project || !slices.Equal(currentScope.people, scope.people) ||
-		!githubFeaturesEnabled(currentWorkspace) || workspaceAgentGitIdentityMode(currentWorkspace.Settings) != AgentGitIdentityModeBot ||
-		!managedRepoTokenAllowsAll(currentScope.repos, commonOwner, repos) ||
-		!managedRepoTokenAllowsAll(parseWorkspaceRepos(currentWorkspace.Repos), commonOwner, repos) {
+	if pending || !authorized(ctx) {
 		h.refuseManagedGitHubGrant(saveCtx, ws.ID, grantID, grant)
 		writeError(w, http.StatusForbidden, "run access changed while issuing GitHub credentials")
 		return

@@ -17,20 +17,26 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+// A linked issue with no project stays in the inventory as unknown ownership.
+const draftAttribution = `WITH ownership AS (
+	SELECT lower(pr.repo_owner || '/' || pr.repo_name) AS repo, pr.pr_number,
+	       coalesce(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) AS project_id
+	FROM github_pull_request pr
+	JOIN issue_pull_request link ON link.pull_request_id = pr.id
+	JOIN issue i ON i.id = link.issue_id AND i.workspace_id = pr.workspace_id
+	WHERE pr.workspace_id=$1
+	UNION
+	SELECT repo, pr_number, project_id FROM draft_pr_reservation WHERE workspace_id=$1
+)`
+
 func (h *Handler) managedDraftInventory(ctx context.Context, ws db.Workspace, scope draftcapacity.Scope,
 	ref draftcapacity.Ref, pending []draftcapacity.Pending,
 ) (draftcapacity.Inventory, error) {
-	rows, err := h.DB.Query(ctx, `
+	rows, err := h.DB.Query(ctx, draftAttribution+`
 		SELECT COALESCE(resource_ref->>'url', '') FROM project_resource
 		WHERE workspace_id=$1 AND project_id=$2 AND resource_type='github_repo'
 		UNION
-		SELECT 'https://github.com/' || lower(pr.repo_owner || '/' || pr.repo_name)
-		FROM issue i
-		JOIN issue_pull_request link ON link.issue_id = i.id
-		JOIN github_pull_request pr ON pr.id = link.pull_request_id AND pr.workspace_id = i.workspace_id
-		WHERE i.workspace_id=$1 AND i.project_id=$2
-		UNION
-		SELECT 'https://github.com/' || repo FROM draft_pr_reservation WHERE workspace_id=$1 AND project_id=$2`, scope.Workspace, scope.Project)
+		SELECT 'https://github.com/' || repo FROM ownership WHERE project_id=$2`, scope.Workspace, scope.Project)
 	if err != nil {
 		return draftcapacity.Inventory{}, err
 	}
@@ -70,17 +76,9 @@ func (h *Handler) managedDraftInventory(ctx context.Context, ws db.Workspace, sc
 }
 
 func (h *Handler) draftProjectLinks(ctx context.Context, scope draftcapacity.Scope, repo draftcapacity.Repository, ids []int32) (map[int32][]uuid.UUID, error) {
-	rows, err := h.DB.Query(ctx, `
-		SELECT DISTINCT pr.pr_number, coalesce(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid)
-		FROM github_pull_request pr
-		JOIN issue_pull_request link ON link.pull_request_id = pr.id
-		JOIN issue i ON i.id = link.issue_id AND i.workspace_id = pr.workspace_id
-		WHERE pr.workspace_id = $1 AND lower(pr.repo_owner) = $2 AND lower(pr.repo_name) = $3
-		  AND pr.pr_number = ANY($4::int[])
-		UNION
-		SELECT pr_number, project_id FROM draft_pr_reservation
-		WHERE workspace_id = $1 AND repo = $2 || '/' || $3 AND pr_number = ANY($4::int[])`,
-		scope.Workspace, repo.Owner, repo.Name, ids)
+	rows, err := h.DB.Query(ctx, draftAttribution+`
+		SELECT pr_number, project_id FROM ownership
+		WHERE repo=$2 AND pr_number=ANY($3::int[])`, scope.Workspace, repo.Owner+"/"+repo.Name, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +96,7 @@ func (h *Handler) draftProjectLinks(ctx context.Context, scope draftcapacity.Sco
 }
 
 func (h *Handler) reserveManagedDraft(w http.ResponseWriter, r *http.Request, ws db.Workspace, task db.AgentTaskQueue,
-	project pgtype.UUID, repo string, req protocol.DraftReservationRequest,
+	project pgtype.UUID, repo string, req protocol.DraftReservationRequest, authorized func(context.Context) bool,
 ) {
 	result := protocol.DraftReservationResult{Checked: true}
 	if !project.Valid {
@@ -149,13 +147,7 @@ func (h *Handler) reserveManagedDraft(w http.ResponseWriter, r *http.Request, ws
 		}
 		return
 	}
-	current, allowed := h.managedRepoTokenTask(r, uuidToString(ws.ID), uuidToString(task.ID))
-	currentWS, err := h.Queries.GetWorkspace(ctx, ws.ID)
-	now, scoped := h.managedRepoTokenScope(ctx, currentWS, current)
-	owner, name, _ := strings.Cut(repo, "/")
-	if !allowed || err != nil || !scoped || now.project != project || githubReadGrantPolicy(currentWS.Settings).Enabled ||
-		!githubFeaturesEnabled(currentWS) || workspaceAgentGitIdentityMode(currentWS.Settings) != AgentGitIdentityModeBot ||
-		!managedRepoTokenAllows(now.repos, owner, name) || !managedRepoTokenAllows(parseWorkspaceRepos(currentWS.Repos), owner, name) {
+	if !authorized(ctx) {
 		if reservation.Reservation != uuid.Nil {
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
