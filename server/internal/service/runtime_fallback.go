@@ -427,8 +427,12 @@ func recordRuntimeOrderSaved(ctx context.Context, q *db.Queries, agent db.Agent)
 // stop taking any: the usable runtime it already moved to, or the one the next
 // sweep picks. It is not valid when the work would stay.
 func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving []pgtype.UUID) (pgtype.UUID, error) {
+	return s.backupRuntime(ctx, s.Queries, agent, leaving)
+}
+
+func (s *TaskService) backupRuntime(ctx context.Context, q *db.Queries, agent db.Agent, leaving []pgtype.UUID) (pgtype.UUID, error) {
 	if !slices.Contains(leaving, agent.RuntimeID) {
-		rt, err := s.Queries.GetAgentRuntime(ctx, agent.RuntimeID)
+		rt, err := q.GetAgentRuntime(ctx, agent.RuntimeID)
 		// The agent may have no runtime left, which is as unusable as an offline one.
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return pgtype.UUID{}, err
@@ -437,12 +441,12 @@ func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving
 			return agent.RuntimeID, nil
 		}
 	}
-	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+	entries, err := q.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
 		AgentID: agent.ID, WorkspaceID: agent.WorkspaceID, Now: pgtype.Timestamptz{Time: s.now(), Valid: true}})
 	if err != nil || len(entries) == 0 || !entries[0].Enabled || !runtimeOrderUsable(entries) {
 		return pgtype.UUID{}, err
 	}
-	if held, err := runtimeFallbackHeld(ctx, s.Queries, agent.ID); err != nil || held {
+	if held, err := runtimeFallbackHeld(ctx, q, agent.ID); err != nil || held {
 		return pgtype.UUID{}, err
 	}
 	for i := range entries {
