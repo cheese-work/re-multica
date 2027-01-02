@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -49,7 +50,7 @@ type ghAuthResponse struct {
 }
 
 func ghTokenCacheKey(taskID, repoURL string) string {
-	return taskID + "|" + repoIdentity(repoURL)
+	return taskID + "|" + repocache.RepositoryIdentity(repoURL)
 }
 
 func (d *Daemon) cachedGHRepoToken(taskID, repoURL string) (string, bool) {
