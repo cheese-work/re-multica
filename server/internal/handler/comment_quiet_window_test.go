@@ -11,6 +11,7 @@ import (
 )
 
 type quietFixture struct {
+	h                        *Handler
 	runtimeID, issueID, root string
 	issue                    db.Issue
 	agent                    db.Agent
@@ -22,20 +23,19 @@ func newQuietFixture(t *testing.T, window time.Duration, priority string) *quiet
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	previous := testHandler.TaskService.CommentQuietWindow
-	testHandler.TaskService.CommentQuietWindow = window
-	t.Cleanup(func() { testHandler.TaskService.CommentQuietWindow = previous })
+	h := newTaskTestHandler()
+	h.TaskService.CommentQuietWindow = window
 
-	f := &quietFixture{t: t, runtimeID: dbfx.Runtime(t, "quiet window runtime")}
+	f := &quietFixture{h: h, t: t, runtimeID: dbfx.Runtime(t, "quiet window runtime")}
 	agentID := dbfx.Agent(t, "quiet window agent", f.runtimeID)
 	f.issueID = dbfx.Issue(t, "quiet window issue", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID, "priority": priority})
 	f.root = dbfx.Comment(t, f.issueID, "first")
 	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID) })
 	var err error
-	if f.issue, err = testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID)); err != nil {
+	if f.issue, err = f.h.Queries.GetIssue(context.Background(), parseUUID(f.issueID)); err != nil {
 		t.Fatal(err)
 	}
-	if f.agent, err = testHandler.Queries.GetAgent(context.Background(), parseUUID(agentID)); err != nil {
+	if f.agent, err = f.h.Queries.GetAgent(context.Background(), parseUUID(agentID)); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -43,7 +43,7 @@ func newQuietFixture(t *testing.T, window time.Duration, priority string) *quiet
 
 func (f *quietFixture) comment(commentID string, pending bool, want DispatchStatus) {
 	f.t.Helper()
-	result := testHandler.enqueueCommentAgentTriggers(context.Background(), f.issue, commentDeliverySourceForTest(f.t, parseUUID(commentID)),
+	result := f.h.enqueueCommentAgentTriggers(context.Background(), f.issue, commentDeliverySourceForTest(f.t, parseUUID(commentID)),
 		[]commentAgentTrigger{{Agent: f.agent, Source: commentTriggerSourceIssueAssignee, AlreadyPending: pending}})
 	if got := result[uuidToString(f.agent.ID)].status; got != want {
 		f.t.Fatalf("enqueue: got %s, want %s", got, want)
@@ -56,7 +56,7 @@ func (f *quietFixture) reply(body string) string {
 
 func (f *quietFixture) claim() *db.AgentTaskQueue {
 	f.t.Helper()
-	task, err := testHandler.TaskService.ClaimTask(context.Background(), f.agent.ID)
+	task, err := f.h.TaskService.ClaimTask(context.Background(), f.agent.ID)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func (f *quietFixture) claim() *db.AgentTaskQueue {
 
 func (f *quietFixture) tasks() []db.AgentTaskQueue {
 	f.t.Helper()
-	tasks, err := testHandler.Queries.ListTasksByIssue(context.Background(), parseUUID(f.issueID))
+	tasks, err := f.h.Queries.ListTasksByIssue(context.Background(), parseUUID(f.issueID))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -143,9 +143,15 @@ func TestQuietWindowWakesDaemonWhenItEnds(t *testing.T) {
 	const window = 300 * time.Millisecond
 	f := newQuietFixture(t, window, "medium")
 	wakeups := make(quietWakeups, 8)
-	previous := testHandler.TaskService.Wakeup
-	testHandler.TaskService.Wakeup = wakeups
-	t.Cleanup(func() { testHandler.TaskService.Wakeup = previous })
+	f.h.TaskService.Wakeup = wakeups
+
+	other := newQuietFixture(t, 0, "medium")
+	other.comment(other.root, false, DispatchQueued)
+	select {
+	case taskID := <-wakeups:
+		t.Fatalf("another handler's enqueue reached this notifier: %s", taskID)
+	default:
+	}
 
 	start := time.Now()
 	f.comment(f.root, false, DispatchQueued)
@@ -193,7 +199,7 @@ func TestClaimInterleavedWithQuietWindowMerge(t *testing.T) {
 	claim := func() <-chan *db.AgentTaskQueue {
 		done := make(chan *db.AgentTaskQueue, 1)
 		go func() {
-			task, err := testHandler.TaskService.ClaimTask(context.Background(), f.agent.ID)
+			task, err := f.h.TaskService.ClaimTask(context.Background(), f.agent.ID)
 			if err != nil {
 				t.Errorf("claim: %v", err)
 			}

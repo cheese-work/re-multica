@@ -529,8 +529,12 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			current.head = newHead
 			state.Store(current)
 			dbfx.Exec(t, "UPDATE github_pull_request SET updated_at=clock_timestamp() WHERE id=$1", pr.ID)
+			h := newTaskTestHandler()
+			h.PRRefresh = manager
+			wakeups := &recordingTaskWakeup{}
+			h.TaskService.Wakeup = wakeups
 			var queuedEvents atomic.Int32
-			testHandler.Bus.Subscribe(protocol.EventTaskQueued, func(e events.Event) {
+			h.Bus.Subscribe(protocol.EventTaskQueued, func(e events.Event) {
 				if e.TaskID == first {
 					queuedEvents.Add(1)
 				}
@@ -541,7 +545,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				t.Helper()
 				body := map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{reviewRuntime}, "max_tasks": 1, "held_task_ids": []string{}}
 				req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/claim", body)
-				reply := testutil.Call(t, testHandler.ClaimTasksByRuntime, req).Want(http.StatusOK)
+				reply := testutil.Call(t, h.ClaimTasksByRuntime, req).Want(http.StatusOK)
 				var result struct{ Tasks []AgentTaskResponse }
 				if err := json.Unmarshal(reply.Body.Bytes(), &result); err != nil {
 					t.Fatal(err)
@@ -577,10 +581,6 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			}
 			// An idle daemon polls minutes apart. Only the finished lookup may
 			// make this task due again.
-			previousWakeup := testHandler.TaskService.Wakeup
-			wakeups := &recordingTaskWakeup{}
-			testHandler.TaskService.Wakeup = wakeups
-			defer func() { testHandler.TaskService.Wakeup = previousWakeup }()
 			dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now()+interval '1 hour' WHERE id=$1", first)
 			deadline := time.Now().Add(16 * time.Second)
 			for !wakeups.woke(reviewRuntime) {
@@ -590,16 +590,16 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				time.Sleep(25 * time.Millisecond)
 			}
 			// The green result must outlive that safety poll.
-			testHandler.reviewClaimLookups.mu.Lock()
-			result := testHandler.reviewClaimLookups.results[reviewClaimLookupKey{prID: pr.ID, head: newHead}]
-			testHandler.reviewClaimLookups.mu.Unlock()
+			h.reviewClaimLookups.mu.Lock()
+			result := h.reviewClaimLookups.results[reviewClaimLookupKey{prID: pr.ID, head: newHead}]
+			h.reviewClaimLookups.mu.Unlock()
 			if !result.ready || time.Until(result.expiresAt) <= 3*time.Minute {
 				t.Errorf("green result ready=%t expires in %s, want more than the 3m poll", result.ready, time.Until(result.expiresAt))
 			}
 			for time.Now().Before(deadline) {
 				if got := poll(); len(got) == 1 && got[0].ID == first {
 					req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+first+"/start", nil), "taskId", first)
-					otherBackend := *testHandler
+					otherBackend := *h
 					otherBackend.reviewClaimLookups = &reviewClaimLookups{}
 					// Slow preparation: the grant is gone by the time of start.
 					dbfx.Exec(t, "UPDATE agent_task_queue SET context=context || '{\"review_ci_valid_until\":1}' WHERE id=$1", first)
