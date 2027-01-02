@@ -10,12 +10,11 @@ import (
 
 func TestWorkspaceConfigReviewTaskToken(t *testing.T) {
 	const ws = "11111111-1111-4111-8111-111111111111"
-	const proposal = "33333333-3333-4333-8333-333333333333"
 	digest := strings.Repeat("a", 64)
 	var methods []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		methods = append(methods, r.Method)
-		if r.Header.Get("Authorization") != "Bearer mat_review-fixture" || r.URL.Path != "/api/workspaces/"+ws+"/confirmations/"+proposal+"/review" {
+		if r.Header.Get("Authorization") != "Bearer mat_review-fixture" || r.URL.Path != "/api/workspaces/"+ws+"/config-review" {
 			t.Errorf("unexpected review request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
 			return
@@ -41,12 +40,12 @@ func TestWorkspaceConfigReviewTaskToken(t *testing.T) {
 		_ = flags.Set("digest", "")
 		_ = flags.Set("decision", "")
 	})
-	if _, err := captureStdout(t, func() error { return cmd.RunE(cmd, []string{proposal}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return cmd.RunE(cmd, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	_ = flags.Set("digest", digest)
 	_ = flags.Set("decision", "pass")
-	if _, err := captureStdout(t, func() error { return cmd.RunE(cmd, []string{proposal}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return cmd.RunE(cmd, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(methods, ",") != "GET,POST" {

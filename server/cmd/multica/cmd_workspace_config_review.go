@@ -11,9 +11,9 @@ import (
 
 func init() {
 	cmd := &cobra.Command{
-		Use:   "config-review <proposal-id>",
+		Use:   "config-review",
 		Short: "Read or record the verdict for this run's workspace settings review",
-		Args:  exactArgs(1),
+		Args:  cobra.NoArgs,
 		RunE:  runWorkspaceConfigReview,
 	}
 	cmd.Flags().String("digest", "", "Exact digest returned by the review")
@@ -21,10 +21,7 @@ func init() {
 	workspaceCmd.AddCommand(cmd)
 }
 
-func runWorkspaceConfigReview(cmd *cobra.Command, args []string) error {
-	if !uuidRegexp.MatchString(args[0]) {
-		return fmt.Errorf("proposal-id must be a UUID")
-	}
+func runWorkspaceConfigReview(cmd *cobra.Command, _ []string) error {
 	digest, _ := cmd.Flags().GetString("digest")
 	decision, _ := cmd.Flags().GetString("decision")
 	if (digest == "") != (decision == "") || (decision != "" && decision != "pass" && decision != "changes") {
@@ -41,7 +38,7 @@ func runWorkspaceConfigReview(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 	var result map[string]any
-	path := "/api/workspaces/" + ws + "/confirmations/" + args[0] + "/review"
+	path := "/api/workspaces/" + ws + "/config-review"
 	if decision == "" {
 		err = client.GetJSON(ctx, path, &result)
 	} else {

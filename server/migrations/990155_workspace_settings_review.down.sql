@@ -1,5 +1,3 @@
-DROP INDEX agent_config_proposal_review_due;
-DROP INDEX agent_config_proposal_review_task;
 ALTER TABLE agent_config_proposal DROP COLUMN review_next_at, DROP COLUMN review_task_id, DROP COLUMN review_verdict;
 
 DELETE FROM task_token WHERE purpose = 'config_review';

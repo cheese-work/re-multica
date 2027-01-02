@@ -202,6 +202,8 @@ var concurrentIndexCleanups = map[string]string{
 	"990027_preview_proof_workspace_index":                      "idx_preview_proof_workspace",
 	"990114_runtime_capacity_spill_pending_index":               "idx_task_capacity_spill_pending",
 	"990154_issue_config_proposal_key":                          "agent_config_proposal_issue_key",
+	"990156_workspace_settings_review_task_index":               "agent_config_proposal_review_task",
+	"990157_workspace_settings_review_due_index":                "agent_config_proposal_review_due",
 	"990152_runtime_last_claim_index":                           "idx_agent_task_queue_runtime_last_claim",
 	"990003_agent_task_run_preset_issue_idx":                    "agent_task_run_preset_issue_idx",
 	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",

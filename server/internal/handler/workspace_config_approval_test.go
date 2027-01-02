@@ -376,8 +376,8 @@ func TestReviewedWorkspaceSettingsPasskey(t *testing.T) {
 		if task == f.taskID {
 			token = filerToken
 		}
-		path := "/api/workspaces/" + ws + "/confirmations/" + id + "/review"
-		r := withURLParams(testutil.JSONRequest(method, path, body), "id", ws, "proposalId", id)
+		path := "/api/workspaces/" + ws + "/config-review"
+		r := withURLParam(testutil.JSONRequest(method, path, body), "id", ws)
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("X-Workspace-ID", ws)
 		return testutil.Call(t, authenticated(http.HandlerFunc(testHandler.WorkspaceSettingsReview)).ServeHTTP, r)

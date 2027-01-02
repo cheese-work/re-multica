@@ -544,6 +544,6 @@ func mcpResourceMetadataURL(publicAPIURL string, r *http.Request) string {
 func isConfigReviewRequest(r *http.Request) bool {
 	parts := strings.Split(r.URL.Path, "/")
 	return (r.Method == http.MethodGet || r.Method == http.MethodPost) &&
-		len(parts) == 7 && parts[1] == "api" && parts[2] == "workspaces" &&
-		parts[4] == "confirmations" && parts[6] == "review"
+		len(parts) == 5 && parts[1] == "api" && parts[2] == "workspaces" &&
+		parts[4] == "config-review"
 }
