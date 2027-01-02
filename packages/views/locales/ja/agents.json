@@ -400,6 +400,7 @@
     "custom_args": {
       "intro": "エージェントの起動時に渡す CLI 引数を追加します。",
       "arguments_label": "引数",
+      "compaction_limit": "{{limit, number}} トークンでコンテキストを圧縮します。",
       "arguments_description": "各項目は 1 つのトークンとして渡され、リストの順序が保持されます。",
       "add_argument_action": "引数を追加",
       "add_action": "追加",

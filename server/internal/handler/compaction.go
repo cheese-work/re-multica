@@ -1,8 +1,12 @@
 package handler
 
 import (
+	"context"
 	"strconv"
 	"strings"
+
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const compactionLimit = 200_000
@@ -15,6 +19,11 @@ func compactionArgs(provider string, args []string, guarded bool) ([]string, int
 	}
 	const key = "model_auto_compact_token_limit"
 	limit := compactionLimit
+	legacyCodex := provider == "codex" && !guarded
+	if legacyCodex {
+		limit = 270_000
+	}
+	var explicitLegacyLimit bool
 	out := make([]string, 0, len(args)+2)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -48,11 +57,18 @@ func compactionArgs(provider string, args []string, guarded bool) ([]string, int
 				out = append(out, arg)
 				continue
 			}
-			if !guarded {
-				return args, 0
+			if legacyCodex {
+				explicitLegacyLimit = true
+				limit = 0
+				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+					limit = n
+				}
 			}
 			if separate {
 				i++
+			}
+			if legacyCodex {
+				continue
 			}
 			value = v
 		}
@@ -66,13 +82,24 @@ func compactionArgs(provider string, args []string, guarded bool) ([]string, int
 			limit = n * unit
 		}
 	}
+	if explicitLegacyLimit {
+		return args, limit
+	}
 	if provider == "codex" {
-		// Older daemons cannot rotate a looping thread. Use the workspace's
-		// previous setting for unconfigured agents until the guard is advertised.
-		if !guarded {
-			limit = 270000
-		}
 		return append(out, "-c", key+"="+strconv.Itoa(limit)), limit
 	}
 	return append(out, "--autocompact", strconv.Itoa(limit)), limit
+}
+
+// Tell settings readers what a new launch on the bound runtime will receive.
+func (h *Handler) attachAgentCompactionLimit(ctx context.Context, a db.Agent, resp *AgentResponse) {
+	if !a.RuntimeID.Valid || resp.SetupRedacted {
+		return
+	}
+	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{ID: a.RuntimeID, WorkspaceID: a.WorkspaceID})
+	if err != nil {
+		return
+	}
+	guarded := runtimeHasCapability(runtime.Metadata, protocol.DaemonCapabilityCodexCompactionGuardV1)
+	_, resp.CompactionLimit = compactionArgs(runtime.Provider, resp.CustomArgs, guarded)
 }

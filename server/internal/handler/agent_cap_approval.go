@@ -70,6 +70,13 @@ func (h *Handler) applyApprovedAgentSettings(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	if settings.args != nil {
+		before, err := h.agentCustomArgs(target)
+		if err != nil || service.RecordAgentArgsChange(ctx, q, target, target.RuntimeID, member.UserID, before, *settings.args) != nil {
+			writeError(w, http.StatusInternalServerError, "failed to record approved argument change")
+			return
+		}
+	}
 	h.finishAgentSettingsApproval(w, r, tx, q, p, member, target, updated, source)
 }
 

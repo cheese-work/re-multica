@@ -175,6 +175,12 @@ export function CustomArgsTab({
     <div className="space-y-6">
       <p className="max-w-2xl text-pretty text-body leading-6 text-muted-foreground">
         {t(($) => $.tab_body.custom_args.intro)}
+        {typeof agent.compaction_limit === "number" && agent.compaction_limit > 0 && (
+          <>
+            {" "}
+            {t(($) => $.tab_body.custom_args.compaction_limit, { limit: agent.compaction_limit })}
+          </>
+        )}
       </p>
 
       <SettingsSection

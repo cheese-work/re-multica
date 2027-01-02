@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -106,19 +107,38 @@ func TestCompactionArgs(t *testing.T) {
 		provider   string
 		args, want []string
 		legacy     bool
+		limit      int
 	}{
-		{"codex", nil, []string{"-c", key + "200000"}, false},
-		{"claude", nil, []string{"--autocompact", "200000"}, false},
-		{"codex", nil, []string{"-c", key + "270000"}, true},
-		{"codex", []string{"-c", key + "280000"}, []string{"-c", key + "280000"}, true},
-		{"claude", []string{"--autocompact=0", "--verbose", "--autocompact", "150k"}, []string{"--verbose", "--autocompact", "150000"}, false},
-		{"codex", []string{"-c", "other=true", "--config=" + key + "100k", "-c" + key + "bad"}, []string{"-c", "other=true", "-c", key + "100000"}, false},
-		{"other", []string{"--verbose"}, []string{"--verbose"}, false},
+		{"codex", nil, []string{"-c", key + "200000"}, false, 200_000},
+		{"claude", nil, []string{"--autocompact", "200000"}, false, 200_000},
+		{"codex", nil, []string{"-c", key + "270000"}, true, 270_000},
+		{"codex", []string{"-c", key + "280000"}, []string{"-c", key + "280000"}, true, 280_000},
+		{"claude", []string{"--autocompact=0", "--verbose", "--autocompact", "150k"}, []string{"--verbose", "--autocompact", "150000"}, false, 150_000},
+		{"codex", []string{"-c", "other=true", "--config=" + key + "100k", "-c" + key + "bad"}, []string{"-c", "other=true", "-c", key + "100000"}, false, 100_000},
+		{"other", []string{"--verbose"}, []string{"--verbose"}, false, 0},
 	} {
 		before := slices.Clone(tc.args)
-		got, _ := compactionArgs(tc.provider, tc.args, !tc.legacy)
+		got, limit := compactionArgs(tc.provider, tc.args, !tc.legacy)
+		if limit != tc.limit {
+			t.Errorf("%s %q: effective limit = %d, want %d", tc.provider, before, limit, tc.limit)
+		}
 		if !slices.Equal(got, tc.want) || !slices.Equal(before, tc.args) {
 			t.Errorf("%s %q -> %q, want %q", tc.provider, before, got, tc.want)
 		}
+	}
+}
+
+func TestAgentCompactionLimit(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "agent compaction limit", testutil.Cols{
+		"provider": "codex",
+		"metadata": []byte(`{"capabilities":["codex-compaction-guard-v1"]}`),
+	})
+	agentID := dbfx.Agent(t, "agent compaction limit", runtimeID, testutil.Cols{
+		"custom_args": []byte(`["-c","model_auto_compact_token_limit=280000"]`),
+	})
+	var resp AgentResponse
+	testutil.Call(t, testHandler.GetAgent, withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID, nil), "id", agentID)).Want(http.StatusOK).JSON(&resp)
+	if resp.CompactionLimit != 200_000 || !slices.Equal(resp.CustomArgs, []string{"-c", "model_auto_compact_token_limit=280000"}) {
+		t.Errorf("effective threshold = %d, stored arguments = %q", resp.CompactionLimit, resp.CustomArgs)
 	}
 }

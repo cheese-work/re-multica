@@ -671,6 +671,7 @@ export interface Agent {
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
   custom_args: string[];
+  compaction_limit?: number;
   /**
    * True when the server replaced credential values in `custom_args` with
    * "****" because the caller lacks permission to see secrets. Sending the

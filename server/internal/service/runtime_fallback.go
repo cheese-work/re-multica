@@ -369,6 +369,11 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 			return fmt.Errorf("remove entries: %w", err)
 		}
 		for _, entry := range entries {
+			if !keepCurrent || entry.RuntimeID != change.Agent.RuntimeID {
+				if err := s.auditRuntimeOrderArgs(ctx, qtx, change.Agent, entry); err != nil {
+					return fmt.Errorf("audit entry arguments: %w", err)
+				}
+			}
 			if err := qtx.UpsertRuntimeOrderEntry(ctx, entry); err != nil {
 				return fmt.Errorf("save entry: %w", err)
 			}

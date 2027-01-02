@@ -543,6 +543,7 @@
     "custom_args": {
       "intro": "新增 AI 代理啟動時傳入的 CLI 引數。",
       "arguments_label": "引數",
+      "compaction_limit": "達到 {{limit, number}} 個詞元時壓縮上下文。",
       "arguments_description": "每一項會作為一個完整 token 傳入，並保留列表順序。",
       "add_argument_action": "新增引數",
       "add_action": "新增",

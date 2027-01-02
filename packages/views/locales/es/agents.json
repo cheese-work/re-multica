@@ -533,6 +533,7 @@
     "custom_args": {
       "intro": "Añade argumentos de CLI que se pasan al arrancar este agente.",
       "arguments_label": "Argumentos",
+      "compaction_limit": "Compacta el contexto al alcanzar {{limit, number}} tokens.",
       "arguments_description": "Cada elemento se pasa como un token. Se conserva el orden de la lista.",
       "add_argument_action": "Añadir argumento",
       "add_action": "Añadir",

@@ -566,6 +566,7 @@
     "custom_args": {
       "intro": "Add CLI arguments passed when this agent starts.",
       "arguments_label": "Arguments",
+      "compaction_limit": "Compacts at {{limit, number}} tokens.",
       "arguments_description": "Each item is passed as one token. The list order is preserved.",
       "add_argument_action": "Add argument",
       "add_action": "Add",
