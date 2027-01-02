@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { AgentTaskSchema } from "@multica/core/api/schemas";
 import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
-import { claimsStatus, claimWorkload, queuedClaimReason, waitingMachine } from "./claim-status";
+import { agentLoad, claimsStatus, claimWorkload, queuedClaimReason, waitingMachine } from "./claim-status";
 
 const since = "2026-12-31T01:56:00Z";
 const runtime: AgentRuntime = {
@@ -44,6 +44,23 @@ describe("claim warnings", () => {
     expect(waitingMachine([runtime, other], [agent], [rerouted])?.runtime.daemon_id).toBe("daemon-b");
     expect(waitingMachine([runtime, other], [agent], [task])).toBeNull();
     expect(claimsStatus({ ...other, metadata: { ...other.metadata, free_disk_gb: 123 } })).toEqual(claimsStatus(other));
+  });
+
+  it("counts the agent's runs as the scheduler does when it moved off a lost machine", () => {
+    const old = { ...runtime, id: "old" };
+    const lost: AgentRuntime = { ...old, status: "offline" };
+    const queued = { ...task, issue_id: "issue-b" };
+    const tasks = [queued, { ...task, id: "stuck", issue_id: "issue-a", runtime_id: old.id, status: "running" as const }];
+    expect(agentLoad(queued, agent, tasks, [runtime, old])).toMatchObject({ active: 1, exact: true, full: true });
+    expect(agentLoad(queued, agent, tasks, [runtime, lost])).toMatchObject({ active: 0, exact: true, full: false });
+    // A machine this page cannot see may be lost, so its run proves nothing.
+    expect(agentLoad(queued, agent, tasks, [runtime])).toMatchObject({ active: 0, exact: false, full: false });
+    // The run's own machine always counts, as it does for the scheduler.
+    expect(agentLoad({ ...queued, runtime_id: old.id }, agent, tasks, [lost])).toMatchObject({ active: 1, full: true });
+
+    const paused = { ...runtime, paused_at: since };
+    expect(waitingMachine([paused, old], [agent], tasks)).toBeNull();
+    expect(waitingMachine([paused, lost], [agent], tasks)).toEqual({ runtime: paused, reason: "paused" });
   });
 
   it("suppresses the workspace warning when another known gate also blocks the run", () => {

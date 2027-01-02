@@ -55,12 +55,43 @@ export function waitingMachine(runtimes: readonly AgentRuntime[], agents: readon
     const agent = agentById.get(task.agent_id);
     if (!runtime || !agent || agent.archived_at || runtime.runtime_mode !== "local") continue;
     const running = activeByAgent.get(agent.id) ?? [];
-    if (running.length >= agent.max_concurrent_tasks || running.some((other) => sameRunTarget(task, other))) continue;
+    if (agentLoad(task, agent, running, runtimes).full || running.some((other) => sameRunTarget(task, other))) continue;
     if (isRuntimeFull(runtime, active.get(runtime.id) ?? 0)) continue;
     const reason = claimsStatus(runtime)?.reason;
     if (reason && reason !== "unknown" && reason !== "busy") return { runtime, reason };
   }
   return null;
+}
+
+/**
+ * The agent's own limit, counted as the server counts it: a run holds its slot
+ * from dispatch, except on another machine that is offline. This page may not
+ * see every machine. A run on an unseen one may not count, so it cannot prove
+ * the limit, and `exact` is false.
+ */
+export function agentLoad(
+  task: AgentTask,
+  agent: Agent | undefined,
+  tasks: readonly AgentTask[] = [],
+  runtimes: readonly AgentRuntime[] = [],
+) {
+  const running = tasks.filter((other) => other.agent_id === task.agent_id && isActive(other));
+  let active = 0;
+  let exact = true;
+  for (const other of running) {
+    const status = other.runtime_id === task.runtime_id
+      ? "online"
+      : runtimes.find((runtime) => runtime.id === other.runtime_id)?.status;
+    if (!status) exact = false;
+    else if (status !== "offline") active++;
+  }
+  return {
+    active,
+    exact,
+    max: agent?.max_concurrent_tasks ?? 0,
+    full: Boolean(agent && active >= agent.max_concurrent_tasks),
+    sameIssue: Boolean(task.issue_id) && running.some((other) => sameRunTarget(task, other)),
+  };
 }
 
 function isActive(task: AgentTask) {

@@ -2232,6 +2232,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		slog.Warn("github: upsert pr failed", "err", err)
 		return
 	}
+	h.clearOldReviewConflicts(ctx, pr.ID)
 
 	workspaceID := uuidToString(wsID)
 	resp := githubPullRequestToResponse(pr, h.PRRefresh.Enabled())

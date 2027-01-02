@@ -29,6 +29,23 @@
       "quota": "等待供應商配額",
       "unknown": "原因未知"
     },
+    "run": {
+      "low_disk": "等待中：磁碟已滿",
+      "low_memory": "等待中：記憶體不足",
+      "update_hold": "等待中：機器正在更新",
+      "paused": "等待中：機器已暫停",
+      "offline": "等待中：機器離線",
+      "busy": "等待中：沒有空閒槽位",
+      "agent_busy": "等待中：代理程式忙碌中",
+      "agent_limit": "等待中：代理程式上限（{{active}}/{{max}}）",
+      "quota": "等待中：供應商限額",
+      "unknown": "等待中：原因未知",
+      "review_checks": "等待中：提取請求檢查",
+      "review_conflict": "等待中：合併衝突",
+      "review_evidence": "等待中：提取請求資料",
+      "review_no_runtime": "等待中：沒有機器可以審查",
+      "retry": "等待中：未能啟動，將重試"
+    },
     "last_claim": "上次接收執行：{{when}}",
     "no_last_claim": "沒有先前的接收記錄",
     "update_daemon": "常駐程式 {{version}} 版本過舊，無法回報原因。請更新至支援回報佇列暫停的版本。",
@@ -38,6 +55,9 @@
       "review_evidence_unavailable": "提取請求的審查資料無法使用",
       "claim_input_unavailable": "無法載入這次執行的輸入",
       "review_checks": "正在等待提取請求的檢查結果",
+      "review_conflict": "提取請求存在合併衝突。請更新其分支以繼續",
+      "review_no_runtime": "目前沒有機器可以接手這次審查。請檢查提交作者和審查代理程式的機器順序。",
+      "review_author_unknown": "無法確定某個提交由哪家實驗室撰寫，因此沒有機器可以接手這次審查。請檢查提交作者。",
       "claim_failed": "未能開始執行",
       "attempts_other": "啟動失敗 {{count}} 次",
       "next_try": "下次嘗試：{{at}}"

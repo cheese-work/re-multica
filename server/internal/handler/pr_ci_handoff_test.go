@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
@@ -22,6 +24,36 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 )
+
+// claimRetryHooks runs a push at a chosen point of the write that returns a
+// claimed review to the queue. Each hook runs once.
+type claimRetryHooks struct {
+	txStarter
+	beforeWrite  func()
+	beforeCommit func(pgx.Tx)
+}
+
+func (s *claimRetryHooks) Begin(ctx context.Context) (pgx.Tx, error) {
+	if hook := s.beforeWrite; hook != nil {
+		s.beforeWrite = nil
+		hook()
+	}
+	tx, err := s.txStarter.Begin(ctx)
+	return claimRetryTx{tx, s}, err
+}
+
+type claimRetryTx struct {
+	pgx.Tx
+	hooks *claimRetryHooks
+}
+
+func (tx claimRetryTx) Commit(ctx context.Context) error {
+	if hook := tx.hooks.beforeCommit; hook != nil {
+		tx.hooks.beforeCommit = nil
+		hook(tx.Tx)
+	}
+	return tx.Tx.Commit(ctx)
+}
 
 func TestPRCIHandoffAfterStaleWakeup(t *testing.T) {
 	for _, terminal := range []string{"late CI", "fresh", "completed", "failed", "cancelled"} {
@@ -612,6 +644,183 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				time.Sleep(250 * time.Millisecond)
 			}
 			t.Fatal("review with healthy but slow GitHub never started")
+		})
+		t.Run("queue wait names what the latest lookup found", func(t *testing.T) {
+			id := dbfx.Issue(t, "Queue wait reason", testutil.Cols{"project_id": project, "status": review})
+			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+			queued := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": id, "runtime_id": reviewRuntime, "context": `{"review_ci_delayed":true,
+				"review_ci_unavailable":true,"claim_source_error":"load review CI: context deadline exceeded","claim_source_failures":2}`})
+			for _, tc := range []struct {
+				name, want string
+				change     func(*githubState)
+			}{
+				{"timeout, then checks are pending", "review_checks", func(s *githubState) { s.conclusion = "" }},
+				{"conflict with green checks", "review_conflict", func(s *githubState) { s.mergeable = false }},
+				{"conflict resolved, checks are pending", "review_checks", func(s *githubState) { s.conclusion = "" }},
+				{"conflict again", "review_conflict", func(s *githubState) { s.mergeable = false }},
+			} {
+				current := clean
+				tc.change(&current)
+				state.Store(current)
+				dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=NULL WHERE id=$1", queued)
+				waitForClaimCI(t, id)
+				if claimed, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); claimed != "" {
+					t.Fatalf("%s: claimed %s, want no review", tc.name, claimed)
+				}
+				row, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(queued))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if wait := taskQueueWaitFrom(row); wait == nil || wait.Reason != tc.want || wait.Attempts != 0 || wait.NextTryAt == "" {
+					t.Errorf("%s: wait = %+v, want %s with a next try and no failed attempts; context %s", tc.name, wait, tc.want, row.Context)
+				}
+			}
+
+			wantReason := func(when, want string) {
+				t.Helper()
+				row, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(queued))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if wait := taskQueueWaitFrom(row); wait == nil || wait.Reason != want {
+					t.Errorf("%s: wait = %+v, want %s; context %s", when, wait, want, row.Context)
+				}
+			}
+			claimWhilePending := func() {
+				t.Helper()
+				dbfx.Exec(t, "UPDATE github_pull_request SET updated_at=clock_timestamp() WHERE id=$1", pr.ID)
+				dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=NULL WHERE id=$1", queued)
+				if claimed, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); claimed != "" {
+					t.Fatalf("claimed %s while the lookup is pending", claimed)
+				}
+			}
+			githubDelay.Store(int64(2 * time.Second))
+			defer githubDelay.Store(0)
+			claimWhilePending()
+			wantReason("lookup pending on the same head", "review_conflict")
+
+			const pushed = "5afe0000000000000000000000000000000000a3"
+			defer dbfx.Exec(t, "UPDATE github_pull_request SET head_sha=$2, pr_updated_at=$3 WHERE id=$1", pr.ID, clean.head, pr.PrUpdatedAt)
+			var push ghPullRequestPayload
+			push.Action, push.Repository.Name, push.Repository.Owner.Login = "synchronize", "ci-handoff", "acme"
+			push.PullRequest.Number, push.PullRequest.Title, push.PullRequest.State, push.PullRequest.Draft = 1, "Fix", "open", true
+			push.PullRequest.Head.SHA, push.PullRequest.UpdatedAt = pushed, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+			testHandler.mirrorPullRequestForWorkspace(ctx, parseUUID(testWorkspaceID), inst, &push, prLinkPolicy{indeterminate: true})
+			wantReason("pushed, before the next claim", "review_checks")
+
+			claimWhilePending()
+			wantReason("first lookup pending on the pushed head", "review_checks")
+		})
+		t.Run("a claim on the old head cannot name its conflict after a push", func(t *testing.T) {
+			id := dbfx.Issue(t, "Old claim after a push", testutil.Cols{"project_id": project, "status": review})
+			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+			queued := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": id, "runtime_id": reviewRuntime})
+			defer dbfx.Exec(t, "UPDATE github_pull_request SET head_sha=$2, pr_updated_at=$3 WHERE id=$1", pr.ID, clean.head, pr.PrUpdatedAt)
+			stored := func() (status, conflict string) {
+				dbfx.QueryRow(t, "SELECT status, COALESCE(context->>'review_ci_conflict_head','') FROM agent_task_queue WHERE id=$1", queued).Scan(&status, &conflict)
+				return status, conflict
+			}
+			// What a client that refetches on each queue event gets to see.
+			var mu sync.Mutex
+			var published []string
+			testHandler.Bus.Subscribe(protocol.EventTaskQueued, func(e events.Event) {
+				if e.TaskID != queued {
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				_, conflict := stored()
+				published = append(published, conflict)
+			})
+			pushes := 0
+			push := func() {
+				pushes++
+				var p ghPullRequestPayload
+				p.Action, p.Repository.Name, p.Repository.Owner.Login = "synchronize", "ci-handoff", "acme"
+				p.PullRequest.Number, p.PullRequest.Title, p.PullRequest.State, p.PullRequest.Draft = 1, "Fix", "open", true
+				p.PullRequest.Head.SHA = "5afe0000000000000000000000000000000000a4"
+				p.PullRequest.UpdatedAt = time.Now().Add(time.Duration(pushes+1) * time.Hour).UTC().Format(time.RFC3339)
+				testHandler.mirrorPullRequestForWorkspace(ctx, parseUUID(testWorkspaceID), inst, &p, prLinkPolicy{indeterminate: true})
+			}
+			conflicting := clean
+			conflicting.mergeable = false
+			for _, tc := range []struct {
+				name, before string // before is the conflict stored by an earlier wait
+				// A claim that commits before the push may publish a conflict that is
+				// still true. The push then publishes again.
+				trueAtFirst bool
+				hooks       func(done chan struct{}, cancelRequest func()) claimRetryHooks
+			}{
+				{"push before the old claim writes", clean.head, false, func(done chan struct{}, cancelRequest func()) claimRetryHooks {
+					return claimRetryHooks{beforeWrite: func() {
+						defer close(done)
+						push()
+						cancelRequest()
+						if status, conflict := stored(); status != "dispatched" || conflict != "" {
+							t.Errorf("after the push: status=%s conflict=%q, want a claimed review without one", status, conflict)
+						}
+					}}
+				}},
+				{"push while the old claim commits", "", true, func(done chan struct{}, _ func()) claimRetryHooks {
+					return claimRetryHooks{beforeCommit: func(tx pgx.Tx) {
+						go func() { defer close(done); push() }()
+						// The push must wait for this claim, or it cannot clean up after it.
+						for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+							select {
+							case <-done:
+								return
+							default:
+							}
+							dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))", tx.Conn().PgConn().PID()).Scan(&waiting)
+						}
+					}}
+				}},
+			} {
+				state.Store(conflicting)
+				dbfx.Exec(t, "UPDATE github_pull_request SET head_sha=$2, pr_updated_at=$3 WHERE id=$1", pr.ID, clean.head, pr.PrUpdatedAt)
+				dbfx.Exec(t, `UPDATE agent_task_queue SET not_before=NULL,
+					context=jsonb_build_object('review_ci_delayed',true,'review_ci_conflict_head',$2::text) WHERE id=$1`, queued, tc.before)
+				waitForClaimCI(t, id)
+				mu.Lock()
+				published = nil
+				mu.Unlock()
+				done := make(chan struct{})
+				req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+reviewRuntime+"/tasks/claim", nil), "runtimeId", reviewRuntime)
+				request, cancelRequest := context.WithCancel(req.Context())
+				hooks := tc.hooks(done, cancelRequest)
+				hooks.txStarter = testHandler.TxStarter
+				h := *testHandler
+				h.TxStarter = &hooks
+				h.ClaimTaskByRuntime(httptest.NewRecorder(), req.WithContext(request))
+				cancelRequest()
+				select {
+				case <-done:
+				case <-time.After(time.Minute):
+					t.Fatalf("%s: the claim never reached the push", tc.name)
+				}
+				if status, conflict := stored(); status != "queued" || conflict != "" {
+					t.Errorf("%s: status=%s conflict=%q, want a queued review without one", tc.name, status, conflict)
+				}
+				mu.Lock()
+				seen := published
+				if tc.trueAtFirst && len(seen) > 0 {
+					seen = seen[len(seen)-1:]
+				}
+				if len(seen) == 0 || strings.Join(seen, "") != "" {
+					t.Errorf("%s: published conflicts %q, want no old one", tc.name, published)
+				}
+				mu.Unlock()
+			}
+
+			dbfx.Exec(t, "UPDATE agent_task_queue SET context=context || jsonb_build_object('review_ci_conflict_head',$2::text) WHERE id=$1", queued, clean.head)
+			gone, cancel := context.WithCancel(ctx)
+			cancel()
+			testHandler.clearOldReviewConflicts(gone, pr.ID)
+			if _, conflict := stored(); conflict != "" {
+				t.Errorf("a cancelled push request left the conflict of %s", conflict)
+			}
 		})
 	}
 	for _, mode := range []string{

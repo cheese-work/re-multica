@@ -90,6 +90,7 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
 		Unavailable   bool   `json:"review_ci_unavailable"`
+		ConflictHead  string `json:"review_ci_conflict_head"`
 		Delayed       bool   `json:"review_ci_delayed"`
 		Notified      bool   `json:"review_ci_timeout_notified"`
 		LoggedRedHead string `json:"review_ci_logged_red_head"`
@@ -120,7 +121,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	if explicit {
 		red := h.storedReviewWasRed(ctx, pr)
-		_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb) ||
+		_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb)-'review_ci_conflict_head' ||
 			jsonb_build_object('head_sha',$3::text,'review_ci_admitted',$3::text,'review_ci_started_red',$4::bool)
 			WHERE id=$1 AND dispatched_at=$2 AND status IN ('dispatched','waiting_local_directory')`, task.ID, task.DispatchedAt, pr.HeadSha, red)
 		if err != nil {
@@ -186,8 +187,13 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	// An in-flight lookup has no availability result yet.
 	lastUnavailable := unavailable || (pending && input.Unavailable)
+	conflictHead := ""
+	if result.conflict || (pending && input.ConflictHead == pr.HeadSha) {
+		conflictHead = pr.HeadSha
+	}
 	fields := map[string]any{
 		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
+		"review_ci_conflict_head": conflictHead,
 	}
 	if unavailable {
 		fields["claim_source_error"] = fmt.Sprintf("load review CI: %v", err)
@@ -222,6 +228,35 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
 }
 
+// clearOldReviewConflicts stops waiting reviews from naming a conflict that was
+// found on a commit no linked pull request points at any more. It changes only
+// the shown reason, not when the review is claimed. A claimed review counts too:
+// it keeps its stored conflict when it returns to the queue.
+func (h *Handler) clearOldReviewConflicts(ctx context.Context, prID pgtype.UUID) {
+	// The new head is committed, so this must finish after the request is gone.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	rows, err := h.DB.Query(ctx, `UPDATE agent_task_queue t SET context=t.context-'review_ci_conflict_head'
+		WHERE t.status IN ('queued','dispatched','waiting_local_directory','deferred') AND t.context->>'review_ci_conflict_head'<>''
+		  AND t.issue_id IN (SELECT issue_id FROM issue_pull_request WHERE pull_request_id=$1)
+		  AND NOT EXISTS (SELECT 1 FROM issue_pull_request ip JOIN github_pull_request pr ON pr.id=ip.pull_request_id
+			WHERE ip.issue_id=t.issue_id AND pr.head_sha=t.context->>'review_ci_conflict_head')
+		RETURNING t.id`, prID)
+	var ids []pgtype.UUID
+	if err == nil {
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+	}
+	if err != nil {
+		slog.Warn("clear old review conflict", "pr_id", uuidToString(prID), "error", err)
+		return
+	}
+	for _, id := range ids {
+		if task, err := h.Queries.GetAgentTask(ctx, id); err == nil && task.Status == "queued" {
+			h.TaskService.BroadcastTaskQueued(ctx, task)
+		}
+	}
+}
+
 type reviewClaimLookupKey struct {
 	prID pgtype.UUID
 	head string
@@ -232,6 +267,7 @@ type reviewClaimResult struct {
 	expiresAt            time.Time
 	ready                bool
 	requiredCIFailed     bool
+	conflict             bool // only explains the wait; ready already covers it
 	earlyHandbackAllowed bool
 	err                  error
 }
@@ -313,8 +349,9 @@ func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr
 	allowed := live != nil && live.Labels != nil && !slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
 		return strings.EqualFold(label.Name, "hold")
 	})
+	conflict := err == nil && live != nil && live.HeadSHA == pr.HeadSha && live.Mergeable == "CONFLICTING"
 	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl),
-		ready: ready, requiredCIFailed: requiredCIFailed, earlyHandbackAllowed: allowed, err: err}
+		ready: ready, requiredCIFailed: requiredCIFailed, conflict: conflict, earlyHandbackAllowed: allowed, err: err}
 }
 
 // Register only after the requeue committed, so a fast lookup cannot wake the
@@ -396,8 +433,9 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 	if otherClaimed {
 		return false, false, nil
 	}
+	// A retry copies this context, so the conflict of an earlier wait ends here.
 	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
-		SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object(
+		SET context=COALESCE(context,'{}'::jsonb)-'review_ci_conflict_head' || jsonb_build_object(
 			'head_sha',$4::text,'review_ci_admitted',$4::text,'review_ci_checked_pr',$5::uuid,
 			'review_ci_pr_version',$7::bigint,'review_ci_valid_until',$8::bigint)
 		WHERE id=$1 AND runtime_id=$2 AND dispatched_at=$3 AND status IN ('dispatched','waiting_local_directory') AND started_at IS NULL

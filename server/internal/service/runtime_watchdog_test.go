@@ -601,6 +601,26 @@ func TestRuntimeQueueWaitKnownReasonsOnSharedMachine(t *testing.T) {
 	}
 }
 
+// The scheduler does not count a run on a lost machine against the agent's
+// limit, so the queue must not blame that limit either.
+func TestRuntimeQueueWaitSkipsRunsOnLostRuntimes(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	f.exec("UPDATE agent SET max_concurrent_tasks=1, runtime_id=$2 WHERE id=$1", f.agentID, f.runtimes[1])
+	f.queue("running", testutil.Cols{"runtime_id": f.runtimes[0], "started_at": f.now.Add(-15 * time.Minute)})
+	f.queue("queued", testutil.Cols{"runtime_id": f.runtimes[1], "created_at": f.now.Add(-12 * time.Minute)})
+	id := util.MustParseUUID(f.runtimes[1])
+	for _, test := range []struct{ oldRuntime, reason string }{{"online", "agent_busy"}, {"offline", ""}} {
+		f.exec("UPDATE agent_runtime SET status=$2 WHERE id=$1", f.runtimes[0], test.oldRuntime)
+		facts, err := f.svc.Queries.ListRuntimeQueueFacts(t.Context(), []pgtype.UUID{id})
+		if err != nil || len(facts) != 1 {
+			t.Fatalf("queue facts = %+v, %v", facts, err)
+		}
+		if facts[0].KnownReason != test.reason || facts[0].Total != 1 {
+			t.Errorf("old runtime %s: reason = %q of %d queued, want %q of 1", test.oldRuntime, facts[0].KnownReason, facts[0].Total, test.reason)
+		}
+	}
+}
+
 func TestRuntimeWatchdogGroupsDeliveryUntilLastAgentClears(t *testing.T) {
 	f := newFallbackFixture(t, false)
 	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-machine"}'

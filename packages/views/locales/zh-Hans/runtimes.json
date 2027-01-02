@@ -29,6 +29,23 @@
       "quota": "等待供应商配额",
       "unknown": "原因未知"
     },
+    "run": {
+      "low_disk": "等待中：磁盘已满",
+      "low_memory": "等待中：内存不足",
+      "update_hold": "等待中：机器正在更新",
+      "paused": "等待中：机器已暂停",
+      "offline": "等待中：机器离线",
+      "busy": "等待中：没有空闲槽位",
+      "agent_busy": "等待中：智能体正忙",
+      "agent_limit": "等待中：智能体上限（{{active}}/{{max}}）",
+      "quota": "等待中：供应商限额",
+      "unknown": "等待中：原因未知",
+      "review_checks": "等待中：拉取请求检查",
+      "review_conflict": "等待中：合并冲突",
+      "review_evidence": "等待中：拉取请求数据",
+      "review_no_runtime": "等待中：没有机器可以审查",
+      "retry": "等待中：未能启动，将重试"
+    },
     "last_claim": "上次接收运行：{{when}}",
     "no_last_claim": "没有以往的接收记录",
     "update_daemon": "守护进程 {{version}} 版本过旧，无法报告原因。请更新到支持报告队列暂停的版本。",
@@ -38,6 +55,9 @@
       "review_evidence_unavailable": "拉取请求的审查资料不可用",
       "claim_input_unavailable": "无法加载此次运行的输入",
       "review_checks": "正在等待拉取请求的检查结果",
+      "review_conflict": "拉取请求存在合并冲突。请更新其分支以继续",
+      "review_no_runtime": "目前没有机器可以接手这次审查。请检查提交作者和审查智能体的机器顺序。",
+      "review_author_unknown": "无法确定某个提交由哪家实验室编写，因此没有机器可以接手这次审查。请检查提交作者。",
       "claim_failed": "未能启动运行",
       "attempts_other": "启动失败 {{count}} 次",
       "next_try": "下次尝试：{{at}}"
