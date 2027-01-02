@@ -1,11 +1,12 @@
 -- name: UpsertAgentReviewPass :one
 INSERT INTO agent_review_pass (
-    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason, base_ref
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('labels')::text[], sqlc.arg('clean_session_reason'), sqlc.arg('base_ref'))
+    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason, base_ref, verdict, reviewer_provider, reviewer_model
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('labels')::text[], sqlc.arg('clean_session_reason'), sqlc.arg('base_ref'), COALESCE(NULLIF(sqlc.arg('verdict')::text, ''), 'PASS'), sqlc.arg('reviewer_provider'), sqlc.arg('reviewer_model'))
 ON CONFLICT (workspace_id, pull_request_id) DO UPDATE SET (issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels,
     created_at, retry_at, clean_session_reason, base_ref) = (EXCLUDED.issue_id, EXCLUDED.task_id, EXCLUDED.reviewer_agent_id, EXCLUDED.reviewer_lab,
     EXCLUDED.head_sha, EXCLUDED.base_sha, EXCLUDED.labels, now(), now(), EXCLUDED.clean_session_reason, EXCLUDED.base_ref),
     -- A new PASS is posted afresh, even if the last status looked the same.
+    verdict = EXCLUDED.verdict, reviewer_provider = EXCLUDED.reviewer_provider, reviewer_model = EXCLUDED.reviewer_model,
     last_status_key = '', retry_attempts = 0, generation = agent_review_pass.generation + 1
 RETURNING *;
 

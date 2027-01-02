@@ -152,14 +152,29 @@ func checkGHReady(args []string, getenv func(string) string, read func([]string)
 
 func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func([]string) ([]byte, error), loadPolicy func(string, string, string) *readyBillingPolicy) error {
 	call, err := prtitle.ParseGH(args)
-	if call.Command != "ready" || call.Help {
+	if (call.Command != "ready" && call.Command != "merge") || call.Help {
 		return nil
 	}
 	undo, _ := call.Flag("undo")
-	if on, _ := strconv.ParseBool(undo); on && err == nil {
+	if on, _ := strconv.ParseBool(undo); call.Command == "ready" && on && err == nil {
 		return nil
 	}
 	repo, _ := call.Flag("repo")
+	boardRepo := getenv("MULTICA_BOARD_REVIEW_REPO")
+	board := strings.HasPrefix(strings.ToLower(repo), "tevo-studio/") &&
+		(strings.EqualFold(repo, boardRepo) || strings.EqualFold(boardRepo, "tevo-studio/*"))
+	merging := call.Command == "merge"
+	if merging {
+		if disable, _ := call.Flag("disable-auto"); disable == "true" {
+			return nil
+		}
+		if !board && repo == "" && boardRepo != "" {
+			return errors.New("use gh pr merge <number> -R <owner>/<repo> to identify the board review target")
+		}
+		if !board {
+			return nil
+		}
+	}
 	number := 0
 	if len(call.Args) == 1 {
 		number, _ = strconv.Atoi(call.Args[0])
@@ -170,7 +185,7 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		return fmt.Errorf("Multica could not identify the pull request to check. Use %s", readyCommand)
 	}
 	owner, name, _ := strings.Cut(repo, "/")
-	if strings.EqualFold(owner, "tevo-studio") && !strings.EqualFold(name, "fc001-ai-video") {
+	if !merging && strings.EqualFold(owner, "tevo-studio") && !strings.EqualFold(name, "fc001-ai-video") {
 		return errors.New("a human must mark this tevo-studio pull request ready in GitHub")
 	}
 	raw, err := read([]string{"api", "graphql", "--hostname", "github.com", "-f", "query=" + readyQuery,
@@ -190,6 +205,24 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		return errors.New("Multica could not read readiness evidence from GitHub")
 	}
 	pr := result.PullRequest
+	if board {
+		if !merging && strings.HasPrefix(strings.ToLower(pr.HeadRefName), "release/") {
+			return errors.New("a human must mark this release pull request ready in GitHub")
+		}
+		if merging {
+			expected, _ := call.Flag("match-head-commit")
+			if expected != pr.HeadRefOid {
+				return errors.New("board-reviewed merges require --match-head-commit with the current full head SHA")
+			}
+			if auto, _ := call.Flag("auto"); auto == "true" {
+				return errors.New("board-reviewed merges require a current verdict at merge time")
+			}
+		}
+		if err := pr.readinessChecks(!merging); err != nil {
+			return err
+		}
+		return checkBoardReview(getenv, repo, pr)
+	}
 	err = pr.readiness()
 	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
 		pr.Head.Nodes[0].Commit.OID == pr.HeadRefOid && pr.Head.Nodes[0].Commit.StatusCheckRollup.State == "FAILURE" &&
@@ -199,9 +232,9 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 	return err
 }
 
-func (p readyPR) readiness() error {
-	if p.State != "OPEN" || !p.IsDraft || !readySHA.MatchString(p.HeadRefOid) || !readySHA.MatchString(p.BaseRefOid) {
-		return errors.New("Multica requires an open draft with a readable head and base")
+func (p readyPR) readinessChecks(draft bool) error {
+	if p.State != "OPEN" || p.IsDraft != draft || !readySHA.MatchString(p.HeadRefOid) || !readySHA.MatchString(p.BaseRefOid) {
+		return errors.New("Multica requires an open pull request in the expected draft state with a readable head and base")
 	}
 	if p.Mergeable != "MERGEABLE" || !p.Labels.complete() || !p.ReviewThreads.complete() {
 		return errors.New("Multica requires a conflict-free PR and a complete list of labels and review threads")
@@ -222,6 +255,13 @@ func (p readyPR) readiness() error {
 	if len(p.Head.Nodes) != 1 || p.Head.Nodes[0].Commit.OID != p.HeadRefOid ||
 		p.Head.Nodes[0].Commit.StatusCheckRollup.State != "SUCCESS" {
 		return errReadyCI
+	}
+	return nil
+}
+
+func (p readyPR) readiness() error {
+	if err := p.readinessChecks(true); err != nil {
+		return err
 	}
 	if !p.passed() {
 		return errors.New("Multica requires a current cross-lab PASS or a same-lab clean-session PASS on this head and base")

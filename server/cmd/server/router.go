@@ -2815,6 +2815,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/environments/{environmentId}/logs", h.ReadIssueEnvironmentLogs)
 					r.Get("/environment-commands/{commandId}", h.GetIssueEnvironmentCommand)
 					r.Get("/pull-requests", h.ListPullRequestsForIssue)
+					r.Get("/pull-requests/board-review", h.ReadBoardAgentReview)
 					nonConfigWrite(r).Post("/pull-requests", h.LinkIssuePullRequest)
 					nonConfigWrite(r).Delete("/pull-requests/{prId}", h.UnlinkIssuePullRequest)
 					nonConfigWrite(r).Post("/pull-requests/{prId}/agent-review-pass", h.RecordAgentReviewPass)

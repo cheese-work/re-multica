@@ -246,6 +246,7 @@ type agentReviewFixture struct {
 	issueID, prID, taskID       string
 	reviewerID, authorName      string
 	reviewerRuntime, otherIssue string
+	owner                       string
 	authorID, authorTaskID      string
 }
 
@@ -263,7 +264,7 @@ func newAgentReviewFixtureForOwner(t *testing.T, reviewerProvider, owner string)
 	}
 	withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, true)
 	suffix := uuid.NewString()[:8]
-	f := agentReviewFixture{gh: &fakeReviewGitHub{statusPerm: "write", head: reviewHeadH, base: reviewBaseB, baseRef: "main", labels: []string{},
+	f := agentReviewFixture{owner: owner, gh: &fakeReviewGitHub{statusPerm: "write", head: reviewHeadH, base: reviewBaseB, baseRef: "main", labels: []string{},
 		files: []string{"docs/guide.md"}}, installationID: 77_000_000 + int64(uuid.New().ID()%1_000_000), repo: "agent-review-" + suffix}
 	f.authorName = "Author-" + suffix
 	f.gh.authors = []string{f.authorName + " (Multica)"}
@@ -341,10 +342,10 @@ func (f agentReviewFixture) webhook(t *testing.T, action string, extra map[strin
 	head := f.gh.head
 	f.gh.mu.Unlock()
 	payload := map[string]any{"action": action,
-		"pull_request": map[string]any{"number": 7, "html_url": "https://github.com/acme/" + f.repo + "/pull/7", "title": "docs", "state": "open",
+		"pull_request": map[string]any{"number": 7, "html_url": "https://github.com/" + f.owner + "/" + f.repo + "/pull/7", "title": "docs", "state": "open",
 			"created_at": "2026-12-21T00:00:00Z", "updated_at": "2026-12-21T00:00:00Z", "head": map[string]any{"ref": "docs", "sha": head},
 			"user": map[string]any{"login": "bot"}},
-		"repository": map[string]any{"name": f.repo, "owner": map[string]any{"login": "acme"}}, "installation": map[string]any{"id": f.installationID}}
+		"repository": map[string]any{"name": f.repo, "owner": map[string]any{"login": f.owner}}, "installation": map[string]any{"id": f.installationID}}
 	for k, v := range extra {
 		payload[k] = v
 	}
@@ -370,11 +371,14 @@ func TestAgentReviewTevoStatusDescription(t *testing.T) {
 		name, head, base, provider, state, description string
 	}{
 		{"current PASS", reviewHeadH, reviewBaseB, "codex", "success", "Review passed"},
-		{"stale base", reviewHeadH, reviewBaseC, "codex", "pending", "Review pending"},
+		{"missing provenance", reviewHeadH, reviewBaseB, "codex", "pending", "Review pending"},
 		{"same lab", reviewHeadH, reviewBaseB, "claude", "failure", "Review blocked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentReviewFixtureForOwner(t, tc.provider, "tevo-studio")
+			if tc.state != "pending" {
+				seedBoardReviewProvenance(t, f, tc.provider)
+			}
 			out := f.recordPass(t, tc.head, tc.base)
 			status := f.gh.last(t)
 			if !out.Posted || out.State != tc.state || status.State != tc.state ||
@@ -386,6 +390,62 @@ func TestAgentReviewTevoStatusDescription(t *testing.T) {
 			}
 		})
 	}
+}
+
+func seedBoardReviewProvenance(t *testing.T, f agentReviewFixture, provider string) {
+	t.Helper()
+	model := "gpt-review"
+	if provider == "claude" {
+		model = "claude-review"
+	}
+	putQueueReceipt(t, f.taskID, f.issueID, model)
+	putQueueReceipt(t, f.authorTaskID, f.issueID, "claude-author")
+}
+
+func TestAgentReviewBoardEvidence(t *testing.T) {
+	f := newAgentReviewFixtureForOwner(t, "codex", "tevo-studio")
+	read := func(want string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/?repo=tevo-studio/"+f.repo+"&number=7&head="+reviewHeadH+"&base="+reviewBaseB, nil)
+		req.Header.Set("X-User-ID", testUserID)
+		req.Header.Set("X-Workspace-ID", testWorkspaceID)
+		w := testutil.Call(t, testHandler.ReadBoardAgentReview, withURLParams(req, "id", f.issueID)).Want(http.StatusOK)
+		var result struct{ State string }
+		if err := json.NewDecoder(w.Body).Decode(&result); err != nil || result.State != want {
+			t.Fatalf("board decision = %+v, err = %v, want %s", result, err, want)
+		}
+	}
+	read("pending")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	read("pending") // A PASS without run receipts is pending.
+	seedBoardReviewProvenance(t, f, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	read("success")
+	f.gh.set(func(g *fakeReviewGitHub) { g.head = reviewHeadH2 })
+	read("pending")
+	f.gh.set(func(g *fakeReviewGitHub) { g.head, g.base = reviewHeadH, reviewBaseC })
+	read("pending")
+	f.gh.set(func(g *fakeReviewGitHub) { g.base, g.labels = reviewBaseB, []string{"tier-2"} })
+	read("pending")
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels = []string{} })
+	read("success")
+	body := fmt.Sprintf(`{"verdict":"CHANGES","head_sha":%q,"base_sha":%q,"labels":[]}`, reviewHeadH, reviewBaseB)
+	testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusOK)
+	read("failure")
+	if got := f.gh.last(t); got.State != "failure" || got.Description != "Review blocked" {
+		t.Fatalf("CHANGES did not replace the neutral status: %+v", got)
+	}
+
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.webhook(t, "converted_to_draft", map[string]any{"pull_request": map[string]any{
+		"number": 7, "title": "docs", "state": "open", "draft": true, "head": map[string]string{"sha": reviewHeadH},
+		"created_at": reviewCommitTime.Format(time.RFC3339), "updated_at": time.Now().UTC().Format(time.RFC3339),
+	}})
+	read("pending")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	read("success")
+	dbfx.Exec(t, "DELETE FROM issue_pull_request WHERE issue_id = $1 AND pull_request_id = $2", f.issueID, f.prID)
+	read("pending")
 }
 
 func TestAgentReviewPassThenTier2LabelFails(t *testing.T) {

@@ -26,7 +26,7 @@ func (q *Queries) DeleteAgentReviewPass(ctx context.Context, arg DeleteAgentRevi
 }
 
 const getAgentReviewPass = `-- name: GetAgentReviewPass :one
-SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation, base_ref FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
+SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation, base_ref, verdict, reviewer_provider, reviewer_model FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
 `
 
 type GetAgentReviewPassParams struct {
@@ -54,6 +54,9 @@ func (q *Queries) GetAgentReviewPass(ctx context.Context, arg GetAgentReviewPass
 		&i.RetryAttempts,
 		&i.Generation,
 		&i.BaseRef,
+		&i.Verdict,
+		&i.ReviewerProvider,
+		&i.ReviewerModel,
 	)
 	return i, err
 }
@@ -225,14 +228,15 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 
 const upsertAgentReviewPass = `-- name: UpsertAgentReviewPass :one
 INSERT INTO agent_review_pass (
-    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason, base_ref
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10, $11)
+    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason, base_ref, verdict, reviewer_provider, reviewer_model
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10, $11, COALESCE(NULLIF($12::text, ''), 'PASS'), $13, $14)
 ON CONFLICT (workspace_id, pull_request_id) DO UPDATE SET (issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels,
     created_at, retry_at, clean_session_reason, base_ref) = (EXCLUDED.issue_id, EXCLUDED.task_id, EXCLUDED.reviewer_agent_id, EXCLUDED.reviewer_lab,
     EXCLUDED.head_sha, EXCLUDED.base_sha, EXCLUDED.labels, now(), now(), EXCLUDED.clean_session_reason, EXCLUDED.base_ref),
     -- A new PASS is posted afresh, even if the last status looked the same.
+    verdict = EXCLUDED.verdict, reviewer_provider = EXCLUDED.reviewer_provider, reviewer_model = EXCLUDED.reviewer_model,
     last_status_key = '', retry_attempts = 0, generation = agent_review_pass.generation + 1
-RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation, base_ref
+RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation, base_ref, verdict, reviewer_provider, reviewer_model
 `
 
 type UpsertAgentReviewPassParams struct {
@@ -247,6 +251,9 @@ type UpsertAgentReviewPassParams struct {
 	Labels             []string    `json:"labels"`
 	CleanSessionReason string      `json:"clean_session_reason"`
 	BaseRef            string      `json:"base_ref"`
+	Verdict            string      `json:"verdict"`
+	ReviewerProvider   string      `json:"reviewer_provider"`
+	ReviewerModel      string      `json:"reviewer_model"`
 }
 
 func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentReviewPassParams) (AgentReviewPass, error) {
@@ -262,6 +269,9 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		arg.Labels,
 		arg.CleanSessionReason,
 		arg.BaseRef,
+		arg.Verdict,
+		arg.ReviewerProvider,
+		arg.ReviewerModel,
 	)
 	var i AgentReviewPass
 	err := row.Scan(
@@ -281,6 +291,9 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		&i.RetryAttempts,
 		&i.Generation,
 		&i.BaseRef,
+		&i.Verdict,
+		&i.ReviewerProvider,
+		&i.ReviewerModel,
 	)
 	return i, err
 }

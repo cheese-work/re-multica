@@ -1893,10 +1893,20 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	for _, inst := range insts {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
 	}
-	if featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) && slices.Contains([]string{"synchronize", "labeled", "unlabeled", "reopened", "edited"}, p.Action) {
+	if featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) && slices.Contains([]string{"synchronize", "labeled", "unlabeled", "reopened", "edited", "converted_to_draft"}, p.Action) {
 		for _, inst := range insts {
 			if pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: inst.WorkspaceID,
 				RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: p.PullRequest.Number}); err == nil {
+				if p.Action == "converted_to_draft" {
+					if !boardReviewRepo(pr.RepoOwner) {
+						continue
+					}
+					if _, err := h.DB.Exec(ctx, `UPDATE agent_review_pass SET head_sha = '', generation = generation + 1, retry_at = now()
+						WHERE workspace_id = $1 AND pull_request_id = $2 AND verdict = 'PASS' AND created_at < COALESCE(NULLIF($3, '')::timestamptz + interval '1 second', now())`,
+						pr.WorkspaceID, pr.ID, p.PullRequest.UpdatedAt); err != nil {
+						slog.Warn("agent-review: could not revoke verdict for draft conversion", "pr_number", pr.PrNumber, "err", err)
+					}
+				}
 				h.evaluateAgentReview(ctx, pr, p.PullRequest.Head.SHA)
 			}
 		}

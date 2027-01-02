@@ -177,6 +177,9 @@ type AgentReviewPass struct {
 	RetryAttempts      int32              `json:"retry_attempts"`
 	Generation         int64              `json:"generation"`
 	BaseRef            string             `json:"base_ref"`
+	Verdict            string             `json:"verdict"`
+	ReviewerProvider   string             `json:"reviewer_provider"`
+	ReviewerModel      string             `json:"reviewer_model"`
 }
 
 type AgentRuntime struct {
