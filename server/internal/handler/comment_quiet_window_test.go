@@ -27,7 +27,7 @@ func newQuietFixture(t *testing.T, window time.Duration, priority string) *quiet
 	h.TaskService.CommentQuietWindow = window
 
 	f := &quietFixture{h: h, t: t, runtimeID: dbfx.Runtime(t, "quiet window runtime")}
-	agentID := dbfx.Agent(t, "quiet window agent", f.runtimeID)
+	agentID := dbfx.Agent(t, "quiet window agent "+f.runtimeID, f.runtimeID)
 	f.issueID = dbfx.Issue(t, "quiet window issue", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID, "priority": priority})
 	f.root = dbfx.Comment(t, f.issueID, "first")
 	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID) })

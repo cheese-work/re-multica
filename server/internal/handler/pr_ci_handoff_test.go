@@ -826,7 +826,12 @@ type recordingTaskWakeup struct {
 	runtimes map[string]bool
 }
 
-func (r *recordingTaskWakeup) NotifyTaskAvailable(runtimeID, _ string) {
+func (r *recordingTaskWakeup) NotifyTaskAvailable(runtimeID, taskID string) {
+	// Requeue sends a task-specific hint. The finished lookup sends a
+	// runtime-only hint after it makes the delayed task due.
+	if taskID != "" {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runtimes == nil {
