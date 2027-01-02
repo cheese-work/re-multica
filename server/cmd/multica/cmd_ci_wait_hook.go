@@ -72,6 +72,9 @@ var ciWaitHookCmd = &cobra.Command{
 			command := in.ToolInput.Command
 			reason = cmp.Or(ciguard.CheckAppleSim(command, cwd, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd), ciguard.CheckEnvDump(command),
 				ciguard.CheckGitWrites(command, cwd, ciguard.TaskAppScope(os.Getenv)), daemon.PollingCommand(command), ciguard.CheckWholeSuite(command))
+			if reason == "" {
+				reason = ciguard.CheckGitHubText(command, cwd)
+			}
 		}
 		if reason != "" {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{

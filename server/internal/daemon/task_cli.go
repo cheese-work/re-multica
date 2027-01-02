@@ -23,6 +23,9 @@ func configureTaskCLIEnvironment(env map[string]string) error {
 	// Keep an explicit executable for the commands in the runtime brief.
 	env["MULTICA_CLI_PATH"] = selfBin
 	env["PATH"] = filepath.Dir(selfBin) + string(os.PathListSeparator) + os.Getenv("PATH")
+	if path, ok := os.LookupEnv(ciguard.GitHubTextGuardPathEnv); ok {
+		env[ciguard.GitHubTextGuardPathEnv] = path
+	}
 	return nil
 }
 
