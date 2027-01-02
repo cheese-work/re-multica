@@ -1,4 +1,4 @@
-"""Runner checks for the RC-1247 systemd service and webhook."""
+"""Scheduled GitHub runner checks using the existing RC-1247 webhook."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import fcntl
@@ -11,6 +11,8 @@ import re
 import runpy
 import subprocess
 import sys
+from threading import Lock
+from uuid import UUID
 
 ORG = "cheese-work"
 QUEUE = timedelta(minutes=20)
@@ -35,19 +37,69 @@ def when(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def api(route):
-    gh = os.environ.get("MULTICA_GH_PATH") or "gh"
+class GitHubCycle:
+    def __init__(self):
+        self.calls = 0
+        self.lock = Lock()
+
+    def __enter__(self):
+        cli = os.environ.get("MULTICA_CLI_PATH") or "multica"
+        cli_env = os.environ.copy()
+        cli_env.pop("GH_TOKEN", None)
+        cli_env.pop("MULTICA_TOKEN", None)
+        cli_env.pop("MULTICA_SERVER_URL", None)
+        try:
+            workspace = UUID(os.environ["RC1305_WORKSPACE_ID"])
+            result = subprocess.run(
+                [cli, "--profile", "rc-sysadmin", "api", "POST",
+                 f"/api/daemon/workspaces/{workspace}/github/repo-token",
+                 "--field", "purpose=ci-watch", "--yes"],
+                env=cli_env, capture_output=True, timeout=35, check=True,
+            )
+            grant = json.loads(result.stdout)
+            token = grant["token"]
+            self.repository_selection = grant.get("repository_selection")
+            if not isinstance(token, str) or not token:
+                raise ValueError("missing token")
+        except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
+            raise Failure("CI watcher token mint failed") from None
+        self.gh = os.environ.get("MULTICA_GH_PATH") or "gh"
+        self.env = {key: value for key, value in os.environ.items()
+                    if key in {"PATH", "HOME", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"}}
+        self.env.update(GH_TOKEN=token, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            result = self.request("--method", "DELETE", "installation/token")
+            if result.returncode:
+                raise Failure("CI watcher token revocation failed")
+        except (OSError, subprocess.SubprocessError):
+            raise Failure("CI watcher token revocation failed") from None
+        finally:
+            del self.env["GH_TOKEN"]
+
+    def request(self, *args):
+        with self.lock:
+            self.calls += 1
+        return subprocess.run(
+            [self.gh, "api", "--hostname", "github.com", *args],
+            env=self.env, capture_output=True, timeout=20,
+        )
+
+
+def api(cycle, route):
     try:
         rows = []
         for page in count(1):
-            result = subprocess.run([gh, "api", f"{route}&page={page}"], capture_output=True, timeout=20)
+            result = cycle.request(f"{route}&page={page}")
             if result.returncode:
                 code = re.search(rb"HTTP [1-5][0-9]{2}", result.stderr)
                 raise Failure(code[0].decode() if code else f"gh exit {result.returncode}")
             data = json.loads(result.stdout)
             if isinstance(data, dict) and "workflow_runs" in data and data["total_count"] >= 1000:
                 raise RunLimit("GitHub workflow run search limit reached")
-            batch = data.get("workflow_runs", data.get("jobs")) if isinstance(data, dict) else data
+            batch = next((data[key] for key in ("workflow_runs", "jobs", "repositories") if key in data), None) if isinstance(data, dict) else data
             rows.extend(batch)
             if len(batch) < 100 or isinstance(data, dict) and len(rows) >= data["total_count"]:
                 return rows
@@ -150,11 +202,12 @@ def scan_repo(gh, repo, branch, now, pending, billing_since):
 def scan(gh, now, pending):
     found, recovered, errors = {}, {}, {}
     try:
-        repos = gh(f"orgs/{ORG}/repos?type=all&per_page=100")
+        repos = [repo for repo in gh("installation/repositories?per_page=100")
+                 if repo["full_name"].lower().startswith(f"{ORG}/")]
         if not repos:
             raise Failure("no repositories visible")
-    except Failure as error:
-        return found, recovered, {ORG: str(error)}
+    except (Failure, KeyError, TypeError, AttributeError) as error:
+        return found, recovered, {ORG: str(error) if isinstance(error, Failure) else type(error).__name__}
 
     expected = set(os.environ.get("RC1305_REQUIRED_REPOS", "").split()) | {row["repo"] for row in pending.values()}
     for name in expected - {repo["full_name"] for repo in repos}:
@@ -242,6 +295,10 @@ def deliver(path, state, post):
 
 
 def publish(path, now, gh, post):
+    return publish_scan(path, now, post, lambda pending: scan(gh, now, pending))
+
+
+def publish_scan(path, now, post, scan_pending):
     state = json.loads(path.read_text()) if path.exists() else {}
     if "outbox" in state:
         return deliver(path, state, post)
@@ -250,7 +307,7 @@ def publish(path, now, gh, post):
     pending = {key: row for key, row in stored.items() if key not in expired}
     # Keep recovered refusal IDs until they age out of discovery.
     resolved = {key: since for key, since in state.get("resolved", {}).items() if now - when(since) <= RECENT}
-    found, cleared, errors = scan(gh, now, pending)
+    found, cleared, errors = scan_pending(pending)
     additions = {key: row for key, row in found.items() if key not in pending and key not in resolved and key not in cleared and now - when(row["since"]) <= RETENTION}
     next_pending = {key: row for key, row in (pending | additions).items() if key not in cleared}
     causes = {row["cause"] for row in additions.values()} | {pending[key]["cause"] for key in cleared}
@@ -277,6 +334,50 @@ def publish(path, now, gh, post):
     return deliver(path, state, post)
 
 
+def preflight():
+    required = set(os.environ["RC1305_REQUIRED_REPOS"].split())
+    probe = os.environ["RC1305_PREFLIGHT_REPO"]
+    run_id = int(os.environ["RC1305_PREFLIGHT_RUN_ID"])
+    check_id = int(os.environ["RC1305_PREFLIGHT_CHECK_ID"])
+    if probe not in required or min(run_id, check_id) < 1:
+        raise Failure("preflight: invalid private repository probe configuration")
+    cycle = GitHubCycle()
+    try:
+        with cycle:
+            if cycle.repository_selection != "all":
+                raise Failure("preflight: GitHub grant must select all repositories")
+            repos = api(cycle, "installation/repositories?per_page=100")
+            if not required <= {repo["full_name"] for repo in repos if repo["private"]}:
+                raise Failure("preflight: private repository inventory incomplete")
+            repo = f"repos/{probe}"
+            jobs = api(cycle, f"{repo}/actions/runs/{run_id}/attempts/1/jobs?per_page=100")
+            if not jobs:
+                raise Failure("preflight: no private jobs")
+            if not api(cycle, f"{repo}/check-runs/{check_id}/annotations?per_page=100"):
+                raise Failure("preflight: no private annotations")
+            api(cycle, f"{repo}/commits/{jobs[0]['head_sha']}/pulls?per_page=100")
+    finally:
+        print(f"RC-1305: GitHub API calls (preflight, including revoke): {cycle.calls}")
+    print("RC-1305: private repository inventory, jobs, annotations and PR lookup passed")
+
+
+def publish_cycle(path, now, post):
+    def scan_pending(pending):
+        cycle = GitHubCycle()
+        found, cleared, errors = {}, {}, {}
+        try:
+            with cycle:
+                found, cleared, errors = scan(lambda route: api(cycle, route), now, pending)
+        except Failure as error:
+            source = "github-token" if cycle.calls else ORG
+            errors[source] = str(error)
+        finally:
+            print(f"RC-1305: GitHub API calls (cycle, including revoke): {cycle.calls}")
+        return found, cleared, errors
+
+    # publish_scan delivers any outstanding report before calling scan_pending.
+    return publish_scan(path, now, post, scan_pending)
+
 def run_live(legacy_path, hook_path, state_path):
     os.umask(0o077)
     legacy = runpy.run_path(legacy_path)
@@ -293,7 +394,7 @@ def run_live(legacy_path, hook_path, state_path):
     with path.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         now = datetime.now(timezone.utc)
-        if publish(path, now, api, post):
+        if publish_cycle(path, now, post):
             return 1
         heartbeat = legacy["post"](hook, f"rc1305-heartbeat:{now:%Y-%m-%dT%H}", {"X-Event-Type": "rc1305.heartbeat"}, {"ok": True})
         if heartbeat.get("status") == "duplicate" or heartbeat.get("reason") == "event_filtered":
@@ -304,6 +405,11 @@ def run_live(legacy_path, hook_path, state_path):
 
 if __name__ == "__main__":
     try:
-        sys.exit(run_live(*sys.argv[1:]))
+        if sys.argv[1:] == ["--preflight"]:
+            preflight()
+        else:
+            sys.exit(run_live(*sys.argv[1:]))
+    except Failure as error:
+        sys.exit(f"RC-1305: {error}")
     except (OSError, ValueError, TypeError, KeyError) as error:
         sys.exit(f"RC-1305: check failed: {type(error).__name__}")

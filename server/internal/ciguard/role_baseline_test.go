@@ -587,12 +587,21 @@ func TestGitHubCredentialIssuanceAllowlist(t *testing.T) {
 		},
 		{handler + "github_user_identity.go", "issueWorkspaceRepositoriesToken", "createRepositoriesInstallationToken"}:      {purpose: "Managed Bot mint after its caller's task and repository checks"},
 		{handler + "github_user_identity.go", "createRepositoriesInstallationToken", "requestRepositoriesInstallationToken"}: {purpose: "Managed Bot permission negotiation"},
+		{handler + "github_user_identity.go", "handleDaemonGitHubRepoToken", "issueCIWatchToken"}: {
+			purpose: "Dispatch the explicit CI watch purpose from the repository token route",
+			checks:  []string{"Decode"},
+		},
+		{handler + "github_ci_watch.go", "issueCIWatchToken", "requestGitHubInstallationToken"}: {
+			purpose: "Read grant for the configured watcher PAT and its workspace installation",
+			checks:  []string{"PersonalAccessTokenFromContext", "DaemonAuthPathFromContext", "requireWorkspaceMember", "ListGitHubInstallationsByWorkspace", "EqualFold"},
+		},
+		{handler + "github_user_identity.go", "requestGitHubInstallationToken", mintURL}: {purpose: "GitHub installation credential transport"},
 		{handler + "github_user_identity.go", "issueWorkspaceRepositoriesToken", "requestRepositoryInstallationGrant"}: {
 			purpose: "Fixed isolated-egress grant after workspace installation selection and task grant reservation",
 			checks:  []string{"ListGitHubInstallationsByWorkspace", "EqualFold", "beforeMint"},
 		},
 		{handler + "github_user_identity.go", "requestRepositoriesInstallationToken", "requestRepositoryInstallationGrant"}:             {purpose: "Existing scoped caller drops a response with invalid repository scope"},
-		{handler + "github_user_identity.go", "requestRepositoryInstallationGrant", mintURL}:                                            {purpose: "Repository-scoped GitHub transport"},
+		{handler + "github_user_identity.go", "requestRepositoryInstallationGrant", "requestGitHubInstallationToken"}:                   {purpose: "Request a repository-scoped GitHub grant"},
 		{handler + "github.go", "requestRepositoryInstallationToken", mintURL}:                                                          {purpose: "Single-repository GitHub transport"},
 		{handler + "github.go", "createRepositoryInstallationToken", "requestRepositoryInstallationToken"}:                              {purpose: "Single-repository permission negotiation"},
 		{handler + "github.go", "issueRepositoryToken", "createRepositoryInstallationToken"}:                                            {purpose: "Select the linked workspace installation for a single repository"},
