@@ -272,7 +272,7 @@ func (h *Handler) requireDaemonTaskAccessWithScope(w http.ResponseWriter, r *htt
 	// (MUL-7259 / GH #8272 — the branch #2127 hardened above, missed here).
 	scope, err := h.TaskService.ResolveTaskScopeChecked(r.Context(), task)
 	if err != nil {
-		slog.Warn("resolve task workspace failed", "task_id", taskID, "error", err)
+		slog.Warn("resolve task workspace failed", "task_id", uuidToString(taskUUID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to load task")
 		return db.AgentTaskQueue{}, service.TaskScope{}, false
 	}
@@ -8425,10 +8425,14 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 		return db.AgentTaskQueue{}, false
 	}
 
+	return h.loadTaskByIDForUser(w, r, taskUUID)
+}
+
+func (h *Handler) loadTaskByIDForUser(w http.ResponseWriter, r *http.Request, taskUUID pgtype.UUID) (db.AgentTaskQueue, bool) {
 	task, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
 	if err != nil {
 		if !isNotFound(err) {
-			slog.Warn("get agent task failed", "task_id", taskID, "error", err)
+			slog.Warn("get agent task failed", "task_id", uuidToString(taskUUID), "error", err)
 			writeError(w, http.StatusInternalServerError, "failed to load task")
 			return db.AgentTaskQueue{}, false
 		}
@@ -8442,7 +8446,7 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 	// the same lie, and it trains clients to give up on a retryable error.
 	scope, err := h.TaskService.ResolveTaskScopeChecked(r.Context(), task)
 	if err != nil {
-		slog.Warn("resolve task workspace failed", "task_id", taskID, "error", err)
+		slog.Warn("resolve task workspace failed", "task_id", uuidToString(taskUUID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to load task")
 		return db.AgentTaskQueue{}, false
 	}

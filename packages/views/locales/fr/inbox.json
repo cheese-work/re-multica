@@ -337,5 +337,27 @@
     "clear_and_continue": "Effacer les filtres et continuer",
     "undo_item": "Annuler {{label}}",
     "just_done_archived": "Terminé et archivé : {{label}}"
+  },
+  "read_volume": {
+    "hard_limit": "Limite fixe",
+    "sudden_spike": "Pic soudain",
+    "workspace_volume": "Volume de lecture de l’espace de travail",
+    "workspace_reads": "Lectures de l’espace de travail",
+    "window": "Fenêtre de 5 minutes",
+    "coverage": "Totaux jusqu’à {{time}}, heure de l’alerte. Les lectures de toutes les connexions de cette personne dans cet espace sont comptées.",
+    "trigger": "Requête ayant déclenché l’alerte",
+    "reader": "Lecteur",
+    "agent_run": "Exécution de l’agent",
+    "client": "Client",
+    "top_routes": "5 principaux groupes d’API",
+    "route": "Groupe et modèle de route",
+    "no_routes": "Aucun détail par route n’est disponible.",
+    "token_self": "Si vous ne reconnaissez pas cette activité, vérifiez vos jetons d’accès personnels.",
+    "token_for_other_viewer": "Le propriétaire du jeton peut gérer cet identifiant.",
+    "session_self": "Si vous n’avez pas effectué ces lectures, contactez l’administrateur de l’espace. La déconnexion ne vide que ce navigateur.",
+    "session_for_other_viewer": "Demandez à {{reader}} si ces lectures sont les siennes. La déconnexion de votre navigateur n’affecte pas le sien.",
+    "run_issue": "Ouvrez le journal d’exécution du ticket {{issue}} et recherchez {{run}}. Si l’exécution est encore active et que vous avez l’autorisation, sélectionnez Annuler l’exécution, puis confirmez avec Arrêter l’exécution.",
+    "run_no_issue": "Cette exécution n’est liée à aucun ticket. Demandez au propriétaire de l’agent ou à un administrateur de la vérifier.",
+    "open_tokens": "Ouvrir les paramètres des jetons"
   }
 }

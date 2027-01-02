@@ -160,6 +160,7 @@ import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
 import { InstructionChangeNotice } from "./instruction-change-notice";
 import { RunVerificationNotice } from "./run-verification-notice";
+import { ReadVolumeReport, parseReadVolumeReport } from "./read-volume-report";
 import { StorageQuotaNotice } from "./storage-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
@@ -1801,6 +1802,9 @@ export function InboxPage() {
     ),
   });
 
+  const readVolumeReport = detailItem?.type === "read_volume_alert"
+    ? parseReadVolumeReport(detailItem.details?.read_volume_report)
+    : null;
   const detailContent = detailIssueId ? (
     // Key by issue_id (not inbox-item id): a new comment/reaction generates a
     // new inbox notification for the same issue, and the dedup helper picks the
@@ -1891,7 +1895,9 @@ export function InboxPage() {
           </p>
         </>
       )}
-      {isAutopilotQuotaNotice(detailItem.type) ? (
+      {readVolumeReport ? (
+        <ReadVolumeReport report={readVolumeReport} />
+      ) : isAutopilotQuotaNotice(detailItem.type) ? (
         <AutopilotQuotaNotice item={detailItem} />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />
@@ -1950,7 +1956,8 @@ export function InboxPage() {
       )}
       <div
         className={cn(
-          "flex gap-2",
+          "flex flex-wrap gap-2",
+          readVolumeReport && "[&_button]:min-h-11",
           // These notices have their own buttons: keep the two rows apart.
           isAutopilotQuotaNotice(detailItem.type) || detailItem.type === "instruction_change_requested"
             ? "mt-8"

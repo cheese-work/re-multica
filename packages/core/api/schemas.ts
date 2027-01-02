@@ -6847,3 +6847,27 @@ export const RecentDesktopClientSchema = z.object({
 export const RecentDesktopClientsResponseSchema = z.object({
   clients: z.array(RecentDesktopClientSchema).default([]),
 }).loose();
+
+export const readVolumeReportSchema = z.object({
+  bytes: z.number().positive(),
+  reads: z.number().int().positive(),
+  rule: z.enum(["sudden_spike", "hard_limit"]),
+  window_start: z.iso.datetime(),
+  alert_time: z.iso.datetime(),
+  reader_name: z.string(),
+  reader_email: z.string(),
+  sign_in: z.string(),
+  viewer_is_reader: z.boolean().catch(false),
+  token_name: z.string().optional().catch(undefined),
+  client: z.string().optional().catch(undefined),
+  client_version: z.string().optional().catch(undefined),
+  agent_name: z.string().optional().catch(undefined),
+  task_id: z.string().optional().catch(undefined),
+  issue_key: z.string().optional().catch(undefined),
+  routes: z.array(z.object({
+    template: z.string(),
+    bytes: z.number().positive(),
+    reads: z.number().int().positive(),
+  })).max(5).catch([]),
+});
+export type ReadVolumeReportDetails = z.infer<typeof readVolumeReportSchema>;

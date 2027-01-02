@@ -327,5 +327,27 @@
     "clear_and_continue": "필터 지우고 계속하기",
     "undo_item": "{{label}} 실행 취소",
     "just_done_archived": "{{label}} 완료 및 보관됨"
+  },
+  "read_volume": {
+    "hard_limit": "고정 한도",
+    "sudden_spike": "갑작스러운 증가",
+    "workspace_volume": "워크스페이스 읽기 용량",
+    "workspace_reads": "워크스페이스 읽기 횟수",
+    "window": "5분 구간",
+    "coverage": "알림이 발생한 {{time}}까지의 합계입니다. 이 사용자가 이 워크스페이스에서 사용한 모든 로그인 방식의 읽기를 집계합니다.",
+    "trigger": "알림을 발생시킨 요청",
+    "reader": "읽기 사용자",
+    "agent_run": "에이전트 실행",
+    "client": "클라이언트",
+    "top_routes": "상위 5개 API 그룹",
+    "route": "그룹 및 경로 템플릿",
+    "no_routes": "경로별 내역이 없습니다.",
+    "token_self": "이 활동을 모른다면 개인 액세스 토큰을 확인하세요.",
+    "token_for_other_viewer": "토큰 소유자가 이 자격 증명을 관리할 수 있습니다.",
+    "session_self": "직접 수행한 읽기가 아니라면 워크스페이스 관리자에게 문의하세요. 로그아웃하면 이 브라우저의 정보만 지워집니다.",
+    "session_for_other_viewer": "{{reader}}에게 이 읽기를 수행했는지 물어보세요. 내 브라우저에서 로그아웃해도 다른 사람의 브라우저에는 영향이 없습니다.",
+    "run_issue": "이슈 {{issue}}에서 실행 로그를 열고 {{run}}을 찾으세요. 실행 중이고 권한이 있다면 실행 취소를 선택한 뒤 실행 중지로 확인하세요.",
+    "run_no_issue": "이 실행은 이슈에 연결되어 있지 않습니다. 에이전트 소유자나 워크스페이스 관리자에게 확인을 요청하세요.",
+    "open_tokens": "토큰 설정 열기"
   }
 }

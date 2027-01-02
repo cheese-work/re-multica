@@ -389,7 +389,13 @@ func TestReadVolumeCoversPublicRoutes(t *testing.T) {
 				t.Fatal(err)
 			}
 			read()
-			if got := countAlerts(); got != before+1 {
+			deadline := time.Now().Add(5 * time.Second)
+			got := countAlerts()
+			for got == before && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+				got = countAlerts()
+			}
+			if got != before+1 {
 				t.Fatalf("%s burst delivered %d alerts, want one", route.name, got-before)
 			}
 		})

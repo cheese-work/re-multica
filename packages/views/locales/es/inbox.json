@@ -337,5 +337,27 @@
     "clear_and_continue": "Limpiar filtros y continuar",
     "undo_item": "Deshacer {{label}}",
     "just_done_archived": "Completado y archivado: {{label}}"
+  },
+  "read_volume": {
+    "hard_limit": "Límite fijo",
+    "sudden_spike": "Pico repentino",
+    "workspace_volume": "Volumen de lectura del espacio de trabajo",
+    "workspace_reads": "Lecturas del espacio de trabajo",
+    "window": "Intervalo de 5 minutos",
+    "coverage": "Totales hasta las {{time}}, cuando se activó la alerta. Se cuentan las lecturas de todas las sesiones de esta persona en el espacio de trabajo.",
+    "trigger": "Solicitud que activó la alerta",
+    "reader": "Lector",
+    "agent_run": "Ejecución del agente",
+    "client": "Cliente",
+    "top_routes": "5 grupos principales de la API",
+    "route": "Grupo y plantilla de ruta",
+    "no_routes": "No hay un desglose por ruta.",
+    "token_self": "Si no reconoces esta actividad, revisa tus tokens de acceso personal.",
+    "token_for_other_viewer": "El propietario del token puede gestionar esta credencial.",
+    "session_self": "Si estas lecturas no son tuyas, contacta al administrador del espacio de trabajo. Cerrar sesión solo limpia este navegador.",
+    "session_for_other_viewer": "Pregunta a {{reader}} si hizo estas lecturas. Cerrar sesión en tu navegador no afecta al suyo.",
+    "run_issue": "Abre el registro de ejecución de la incidencia {{issue}} y busca {{run}}. Si sigue activa y tienes permiso, selecciona Cancelar ejecución y confirma con Detener ejecución.",
+    "run_no_issue": "Esta ejecución no está vinculada a una incidencia. Pide al propietario del agente o al administrador del espacio de trabajo que la revise.",
+    "open_tokens": "Abrir ajustes de tokens"
   }
 }

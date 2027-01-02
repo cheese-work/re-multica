@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
@@ -141,6 +142,16 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 		t.Fatalf("alert changed the read response: %s", body)
 	}
 	read()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		broadcaster.mu.Lock()
+		count := len(broadcaster.userCalls)
+		broadcaster.mu.Unlock()
+		if count >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	assertRefresh := func(want int) {
 		t.Helper()
 		broadcaster.mu.Lock()
@@ -176,6 +187,11 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 		got := alerts(token, "/api/inbox?fresh=1")
 		if len(got) != 1 {
 			t.Fatalf("owner got %d alerts, want one", len(got))
+		}
+		report, ok := inbox.ParseReadVolumeReport(got[0].Details)
+		if !ok || report.Reads != 3 || report.Rule != "hard_limit" || report.ViewerIsReader || report.ReaderName != readerName ||
+			len(report.Routes) != 1 || report.Routes[0].Template != "GET /api/issues" || report.Routes[0].Reads != 3 {
+			t.Fatalf("unexpected report: %+v", report)
 		}
 		if got[0].Body == nil {
 			t.Fatal("notice body is missing")
@@ -275,4 +291,69 @@ func TestReadVolumeOwnerInbox(t *testing.T) {
 		t.Fatalf("failed write created an alert, workspace count = %d", got)
 	}
 	assertRefresh(2)
+}
+
+func TestReadVolumeRunInboxProjection(t *testing.T) {
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	f.WorkspaceID = f.Workspace(t, "Read run", "read-run-"+uuid.NewString())
+	f.Cleanup(t, `DELETE FROM inbox_item WHERE workspace_id = $1`, f.WorkspaceID)
+	reader := f.User(t, "Reader", "read-run-"+uuid.NewString()+"@example.test")
+	other := f.User(t, "Other owner", "read-run-"+uuid.NewString()+"@example.test")
+	f.Member(t, f.WorkspaceID, reader, "owner")
+	f.Member(t, f.WorkspaceID, other, "owner")
+	f.UserID = reader
+	project := f.Project(t, "Private run", dbfx.Cols{"visibility": "private"})
+	f.InsertNoID(t, "project_member", dbfx.Cols{
+		"workspace_id": f.WorkspaceID, "project_id": project, "user_id": reader,
+	}, "project_id = $1 AND user_id = $2", project, reader)
+	issue := f.Issue(t, "Visible only to the reader", dbfx.Cols{"project_id": project})
+	runtime := f.Runtime(t, "Read runtime")
+	agent := f.Agent(t, "Read agent", runtime)
+	privateRun := f.Task(t, agent, dbfx.Cols{"runtime_id": runtime, "issue_id": issue})
+	chat := f.ChatSession(t, agent)
+	noIssueRun := f.Task(t, agent, dbfx.Cols{"runtime_id": runtime, "chat_session_id": chat})
+	bus := events.New()
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), bus, analytics.NoopClient{}, nil, RouterOptions{})
+	notify := notifyReadVolumeOwners(db.New(testPool), bus)
+	for _, task := range []string{privateRun, noIssueRun} {
+		notify(t.Context(), middleware.ReadVolumeAlert{
+			WorkspaceID: f.WorkspaceID, UserID: reader, TaskID: task,
+			Credential: middleware.CredentialTaskToken, Reads: 1, Bytes: 300,
+			Rule: "hard_limit", WindowStart: time.Now().UTC().Truncate(5 * time.Minute), AlertTime: time.Now().UTC(),
+		})
+	}
+	for _, viewer := range []string{reader, other} {
+		token, err := generateTestJWT(viewer, "", "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/inbox?fresh=1", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Workspace-ID", f.WorkspaceID)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		var items []handler.InboxItemResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 2 {
+			t.Fatalf("expected two alerts, got %d: %s", rec.Code, rec.Body)
+		}
+		var visibleRun, unlinkedRun bool
+		for _, item := range items {
+			report, ok := inbox.ParseReadVolumeReport(item.Details)
+			if !ok || report.ViewerIsReader != (viewer == reader) {
+				t.Fatalf("wrong report identity: %+v", report)
+			}
+			if report.TaskID == privateRun && report.IssueKey != "" {
+				visibleRun = true
+			}
+			if report.TaskID == noIssueRun && report.IssueKey == "" {
+				unlinkedRun = true
+			}
+		}
+		if visibleRun != (viewer == reader) || unlinkedRun != (viewer == reader) {
+			t.Fatalf("wrong run projection: reader=%t, private=%t, unlinked=%t", viewer == reader, visibleRun, unlinkedRun)
+		}
+		if viewer == other && (strings.Contains(rec.Body.String(), privateRun) || strings.Contains(rec.Body.String(), noIssueRun) || strings.Contains(rec.Body.String(), issue)) {
+			t.Fatal("response leaks the private run or issue ID")
+		}
+	}
 }

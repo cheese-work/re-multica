@@ -327,5 +327,27 @@
     "clear_and_continue": "清除篩選，繼續處理",
     "undo_item": "復原 {{label}}",
     "just_done_archived": "已完成並歸檔 {{label}}"
+  },
+  "read_volume": {
+    "hard_limit": "固定上限",
+    "sudden_spike": "讀取量驟增",
+    "workspace_volume": "工作區讀取量",
+    "workspace_reads": "工作區讀取次數",
+    "window": "5 分鐘視窗",
+    "coverage": "統計截至警示觸發時間 {{time}}，涵蓋此使用者以各種登入方式在此工作區發起的讀取。",
+    "trigger": "觸發警示的請求",
+    "reader": "讀取者",
+    "agent_run": "代理執行",
+    "client": "用戶端",
+    "top_routes": "前 5 個 API 群組",
+    "route": "群組與路由範本",
+    "no_routes": "沒有按路由區分的明細。",
+    "token_self": "如果你不認得這項活動，請檢查你的個人存取權杖。",
+    "token_for_other_viewer": "權杖所有者可以管理此憑證。",
+    "session_self": "如果這些讀取並非由你發起，請聯絡工作區管理員。登出只會清除此瀏覽器的登入狀態。",
+    "session_for_other_viewer": "請詢問 {{reader}} 是否發起了這些讀取。在你的瀏覽器登出不會影響對方的瀏覽器。",
+    "run_issue": "開啟議題 {{issue}} 的執行記錄並找到 {{run}}。若執行仍在進行且你有權限，請選擇「取消執行」，再選擇「停止執行」確認。",
+    "run_no_issue": "此執行未連結至議題。請代理所有者或工作區管理員檢查。",
+    "open_tokens": "開啟權杖設定"
   }
 }

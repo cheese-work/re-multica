@@ -274,6 +274,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 			details["comment_id"], _ = json.Marshal(row.CommentID)
 			item.Details, _ = json.Marshal(details)
 		}
+		h.projectReadVolumeReport(r, filters.WorkspaceID, &item)
 		resp.Items = append(resp.Items, item)
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), filters.WorkspaceID, hidden, resp.Items)

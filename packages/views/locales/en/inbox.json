@@ -337,5 +337,27 @@
     "clear_and_continue": "Clear filters and continue",
     "undo_item": "Undo {{label}}",
     "just_done_archived": "Completed and archived {{label}}"
+  },
+  "read_volume": {
+    "hard_limit": "Hard limit",
+    "sudden_spike": "Sudden spike",
+    "workspace_volume": "Workspace read volume",
+    "workspace_reads": "Workspace reads",
+    "window": "5-minute window",
+    "coverage": "Totals through {{time}}, when the alert fired. Reads across this user’s sign-ins in this workspace count.",
+    "trigger": "Request that triggered the alert",
+    "reader": "Reader",
+    "agent_run": "Agent run",
+    "client": "Client",
+    "top_routes": "Top 5 API groups",
+    "route": "Group and route template",
+    "no_routes": "No route breakdown is available.",
+    "token_self": "If you don’t recognize this activity, review your personal access tokens.",
+    "token_for_other_viewer": "The token owner can manage this credential.",
+    "session_self": "If you did not make these reads, contact your workspace admin. Signing out only clears this browser.",
+    "session_for_other_viewer": "Ask {{reader}} whether they made these reads. Signing out on your browser does not affect theirs.",
+    "run_issue": "Open the Execution log on issue {{issue}} and find {{run}}. If the run is still active and you have permission, select Cancel run, then confirm with Stop run.",
+    "run_no_issue": "This run is not linked to an issue. Ask the agent’s owner or a workspace admin to check it.",
+    "open_tokens": "Open token settings"
   }
 }
