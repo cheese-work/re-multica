@@ -263,12 +263,46 @@ type batchIssueWrite struct {
 	propertyChanges   []batchPropertyChange
 }
 
+type issueWriteBatchKey struct{}
+
+type issueWriteBatch struct {
+	tx          pgx.Tx
+	afterCommit []func()
+}
+
+func (h *Handler) beginIssueWrite(ctx context.Context) (pgx.Tx, error) {
+	batch, _ := ctx.Value(issueWriteBatchKey{}).(*issueWriteBatch)
+	if batch == nil {
+		return h.beginWakeupWrite(ctx)
+	}
+	// Savepoints preserve per-issue skips while the outer transaction remains
+	// responsible for committing or rolling back the whole PAT request.
+	tx, err := batch.tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	agent, _ := ctx.Value(wakeupHandedToKey{}).(string)
+	if _, err = tx.Exec(ctx, `SELECT set_config('multica.handed_to_agent',$1,true)`, agent); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
+func (h *Handler) afterIssueWrite(ctx context.Context, fn func()) {
+	if batch, ok := ctx.Value(issueWriteBatchKey{}).(*issueWriteBatch); ok {
+		batch.afterCommit = append(batch.afterCommit, fn)
+		return
+	}
+	fn()
+}
+
 // writeBatchIssue applies one issue's field update, label operations and
 // property operations in a single transaction, so an issue is either written
 // in full or skipped in full. params is nil when the batch changes no field.
 func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, prev db.Issue, params *db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool, statusKey string, labels *batchLabelPlan, properties *batchPropertyPlan) (batchIssueWrite, error) {
 	out := batchIssueWrite{issue: prev, prev: prev}
-	tx, err := h.beginWakeupWrite(ctx)
+	tx, err := h.beginIssueWrite(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -307,7 +341,7 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		if err = checkExperienceClose(ctx, q, out.prev, params.Status.String); err != nil {
 			return out, err
 		}
-		out.issue, cancelled, err = updateIssueAndRuns(ctx, q, out.prev, *params)
+		out.issue, cancelled, err = updateIssueAndRuns(ctx, q, out.prev, *params, workflowAssignee)
 		if err != nil {
 			return out, err
 		}
@@ -336,7 +370,7 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}
-	h.broadcastCancelledWakeups(ctx, workspaceID, cancelled)
+	h.afterIssueWrite(ctx, func() { h.broadcastCancelledWakeups(ctx, workspaceID, cancelled) })
 	return out, nil
 }
 

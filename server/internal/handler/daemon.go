@@ -7982,6 +7982,9 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	actor := h.taskCancellationActor(r.Context(), actorType, actorID)
 	actor.Source = source
 	task, err := h.TaskService.CancelTaskByUser(r.Context(), existing.ID, actor)
+	if writePATCancelError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("cancel task failed", "task_id", taskID, "error", err)
 		writeError(w, http.StatusBadRequest, err.Error())
