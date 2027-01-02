@@ -15,7 +15,7 @@ var ghCmd = &cobra.Command{
 	DisableFlagParsing: true,
 	Hidden:             true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if strings.TrimSpace(os.Getenv(agent.ManagedGHProxyEnv)) == "1" {
+		if strings.TrimSpace(os.Getenv(agent.ManagedGHProxyEnv)) == "1" || (os.Getenv(agent.ManagedGHAuthEnv) == "1" && isDraftCreate(args)) {
 			return runRepoGHProxy(cmd, args)
 		}
 		if err := checkManagedGH(args, os.Getenv); err != nil {

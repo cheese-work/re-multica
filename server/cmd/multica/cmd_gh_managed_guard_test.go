@@ -37,6 +37,12 @@ func TestManagedGHEntryPointsApplyAgentPRRules(t *testing.T) {
 			authCalls.Add(1)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		var req ghProxyAuthRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Draft != nil {
+			_, _ = w.Write([]byte(`{"mode":"draft","draft":{"checked":true}}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"mode":"bot","token":"ghs_bot"}`))
 	}))
 	t.Cleanup(daemon.Close)
@@ -86,12 +92,18 @@ func TestManagedGHEntryPointsApplyAgentPRRules(t *testing.T) {
 		}
 	}
 	relayCold := func() {
+		t.Setenv("MULTICA_DAEMON_PORT", daemonPort)
+		t.Setenv("MULTICA_TOKEN", "mat_cold")
 		t.Setenv(agent.ManagedGHAuthEnv, "1")
 		t.Setenv("GH_TOKEN", "ghs_cold")
 	}
 	relayWarm := func() {
+		t.Setenv("MULTICA_DAEMON_PORT", daemonPort)
 		t.Setenv(agent.ManagedGHAuthEnv, "1")
 		t.Setenv(agent.TaskEnvFileEnv, taskEnvFile)
+		if err := agent.ApplyTaskEnvFileOverlay(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	viaProxy := func(args []string) error { return runRepoGHProxy(nil, append([]string{"--"}, args...)) }
 	viaGHCommand := func(args []string) error { return ghCmd.RunE(ghCmd, args) }
@@ -129,7 +141,7 @@ func TestManagedGHEntryPointsApplyAgentPRRules(t *testing.T) {
 		{"agent rule added to workflows", "leak", true, []string{"pr", "create", "--title", "ci: x (RC-1) [merge]", "--body", "Closes RC-1"}, "pr-title-strategy.yml"},
 		{"missing close line", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "x"}, "Closes RC-1"},
 		{"ready-on-create", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "Closes RC-1"}, "--draft"},
-		{"valid draft with merge marker", "main", true, []string{"pr", "create", "--draft", "--title", "fix(x): y (RC-1) [merge]", "--body", "Closes RC-1"}, ""},
+		{"valid draft with merge marker", "main", true, []string{"pr", "create", "--draft", "--repo", "example/product", "--head", "main", "--base", "main", "--title", "fix(x): y (RC-1) [merge]", "--body", "Closes RC-1"}, ""},
 		{"guard off on the daemon", "main", false, []string{"pr", "create", "--title", "fix(x): y (RC-1)", "--body", "x"}, ""},
 	}
 	for _, entry := range entries {
@@ -162,6 +174,12 @@ func TestManagedGHEntryPointsApplyAgentPRRules(t *testing.T) {
 				}
 				if want := strings.Join(tc.args, " ") + "\n"; string(got) != want {
 					t.Fatalf("gh calls = %q; want exactly one call %q", got, want)
+				}
+				if isDraftCreate(tc.args) {
+					if auths != 2 {
+						t.Fatalf("draft auth calls = %d; want auth and reservation", auths)
+					}
+					return
 				}
 				if entry.auth && auths != 1 {
 					t.Fatalf("daemon auth calls = %d; want 1", auths)

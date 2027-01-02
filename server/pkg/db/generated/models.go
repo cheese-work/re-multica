@@ -1316,6 +1316,7 @@ type DraftPrReservation struct {
 	ID          pgtype.UUID `json:"id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	ProjectID   pgtype.UUID `json:"project_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
 	Repo        string      `json:"repo"`
 	HeadRef     string      `json:"head_ref"`
 	BaseRef     string      `json:"base_ref"`

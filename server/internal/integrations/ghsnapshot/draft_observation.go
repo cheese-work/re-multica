@@ -23,6 +23,20 @@ func (c *Client) RepositoryArchived(ctx context.Context, installationID int64, o
 	return *row.Archived, nil
 }
 
+type draftRow struct {
+	Number int32
+	State  string
+	Draft  *bool
+	Body   string
+	Head   struct{ Label string }
+	Base   struct {
+		Ref  string
+		Repo struct {
+			FullName string `json:"full_name"`
+		}
+	}
+}
+
 type DraftObservation struct {
 	Number    int32
 	OpenDraft bool
@@ -35,19 +49,7 @@ func DraftReservationMarker(id string) string { return "<!-- multica-draft-reser
 func (c *Client) FindDraftReservation(ctx context.Context, installationID int64, owner, name, head, base, id string) (DraftObservation, error) {
 	query := url.Values{"state": {"all"}, "head": {head}, "base": {base}, "per_page": {"100"}}
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/pulls?" + query.Encode()
-	var rows []struct {
-		Number int32
-		State  string
-		Draft  *bool
-		Body   string
-		Head   struct{ Label string }
-		Base   struct {
-			Ref  string
-			Repo struct {
-				FullName string `json:"full_name"`
-			}
-		}
-	}
+	var rows []draftRow
 	if err := c.readDraftJSON(ctx, installationID, path, &rows); err != nil {
 		return DraftObservation{}, err
 	}

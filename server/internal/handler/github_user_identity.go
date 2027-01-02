@@ -31,6 +31,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -884,11 +885,12 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 }
 
 type daemonGitHubRepoTokenRequest struct {
-	Purpose  string   `json:"purpose,omitempty"`
-	Profile  string   `json:"profile,omitempty"`
-	TaskID   string   `json:"task_id,omitempty"`
-	RepoURL  string   `json:"repo_url,omitempty"`
-	RepoURLs []string `json:"repo_urls,omitempty"`
+	Draft    *protocol.DraftReservationRequest `json:"draft,omitempty"`
+	Purpose  string                            `json:"purpose,omitempty"`
+	Profile  string                            `json:"profile,omitempty"`
+	TaskID   string                            `json:"task_id,omitempty"`
+	RepoURL  string                            `json:"repo_url,omitempty"`
+	RepoURLs []string                          `json:"repo_urls,omitempty"`
 
 	ReadGrant bool `json:"read_grant,omitempty"`
 }
@@ -1293,6 +1295,14 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 	if bucket != "" {
 		audit.purpose = "managed-bot-read"
 		audit.result = h.admitManagedGitHubRead(w, r, ws.ID, commonOwner, bucket)
+		return
+	}
+	if req.Draft != nil {
+		if isolated || policy.Enabled || len(repos) != 1 {
+			writeError(w, http.StatusForbidden, "draft reservation requires an authorized managed write")
+			return
+		}
+		h.reserveManagedDraft(w, r, ws, task, scope.project, commonOwner+"/"+repos[0], *req.Draft)
 		return
 	}
 	caller, _ := parseStrictUUID(managedRepoTokenUser(r))

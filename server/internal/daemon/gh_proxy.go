@@ -16,6 +16,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -36,16 +37,18 @@ type cachedGHToken struct {
 }
 
 type ghAuthRequest struct {
-	ReviewThreadIDs []string `json:"review_thread_ids,omitempty"`
-	RepoURL         string   `json:"repo_url,omitempty"`
-	OperationKind   string   `json:"operation_kind,omitempty"` // "repo" (default) | "host_only"
-	ReadBucket      string   `json:"read_bucket,omitempty"`
+	Draft           *protocol.DraftReservationRequest `json:"draft,omitempty"`
+	ReviewThreadIDs []string                          `json:"review_thread_ids,omitempty"`
+	RepoURL         string                            `json:"repo_url,omitempty"`
+	OperationKind   string                            `json:"operation_kind,omitempty"` // "repo" (default) | "host_only"
+	ReadBucket      string                            `json:"read_bucket,omitempty"`
 }
 
 type ghAuthResponse struct {
-	Mode       string `json:"mode"` // "bot" | "host" | "blocked"
-	Token      string `json:"token,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	Draft      *protocol.DraftReservationResult `json:"draft,omitempty"`
+	Mode       string                           `json:"mode"` // "bot" | "host" | "blocked"
+	Token      string                           `json:"token,omitempty"`
+	Reason     string                           `json:"reason,omitempty"`
 	retryAfter string
 }
 
@@ -249,6 +252,16 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 
 	repoURL := strings.TrimSpace(req.RepoURL)
 	if repoURL != "" && d.client != nil && strings.Contains(strings.ToLower(repoURL), "github.com") {
+		if req.Draft != nil {
+			var result protocol.DraftReservationResult
+			path := fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-token", task.WorkspaceID)
+			body := map[string]any{"task_id": task.TaskID, "repo_url": repoURL, "draft": req.Draft}
+			if err := d.client.postJSON(ctx, path, body, &result); err != nil {
+				return ghAuthResponse{Mode: "blocked", Reason: err.Error()}, checkActive()
+			}
+			return ghAuthResponse{Mode: "draft", Draft: &result}, checkActive()
+		}
+
 		if req.ReadBucket != "" {
 			switch req.ReadBucket {
 			case "core", "graphql", "mixed":

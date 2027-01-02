@@ -185,6 +185,7 @@ func checkManagedGH(args []string, getenv func(string) string) error {
 // runGHRelayHelper is the warm gh relay (`multica __multica-gh-relay <gh>
 // args...`) with the agent PR rules checked before the token is read.
 func runGHRelayHelper(args []string, stderr io.Writer) int {
+
 	if len(args) > 1 {
 		if err := checkManagedGH(args[1:], os.Getenv); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -196,6 +197,17 @@ func runGHRelayHelper(args []string, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+	}
+	if len(args) > 1 && isDraftCreate(args[1:]) {
+		if os.Getenv("MULTICA_DAEMON_PORT") == "" || os.Getenv("MULTICA_TOKEN") == "" {
+			fmt.Fprintln(stderr, "draft creation requires an active managed task")
+			return 1
+		}
+		if err := runRepoGHProxy(nil, args[1:]); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
 	}
 	return agent.RunGHRelay(args)
 }

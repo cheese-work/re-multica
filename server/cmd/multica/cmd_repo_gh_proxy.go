@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var repoGHProxyCmd = &cobra.Command{
@@ -32,16 +33,18 @@ var repoGHProxyCmd = &cobra.Command{
 }
 
 type ghProxyAuthRequest struct {
-	ReviewThreadIDs []string `json:"review_thread_ids,omitempty"`
-	RepoURL         string   `json:"repo_url,omitempty"`
-	OperationKind   string   `json:"operation_kind,omitempty"`
-	ReadBucket      string   `json:"read_bucket,omitempty"`
+	Draft           *protocol.DraftReservationRequest `json:"draft,omitempty"`
+	ReviewThreadIDs []string                          `json:"review_thread_ids,omitempty"`
+	RepoURL         string                            `json:"repo_url,omitempty"`
+	OperationKind   string                            `json:"operation_kind,omitempty"`
+	ReadBucket      string                            `json:"read_bucket,omitempty"`
 }
 
 type ghProxyAuthResponse struct {
-	Mode     string `json:"mode"`
-	Token    string `json:"token,omitempty"`
-	Reason   string `json:"reason,omitempty"`
+	Draft    *protocol.DraftReservationResult `json:"draft,omitempty"`
+	Mode     string                           `json:"mode"`
+	Token    string                           `json:"token,omitempty"`
+	Reason   string                           `json:"reason,omitempty"`
 	deferred bool
 }
 
@@ -141,6 +144,22 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 			return err
 		}
 	}
+	finishDraft := func(bool) {}
+	if authResp.Mode == "bot" && isDraftCreate(args) {
+		prepared, existing, finish, err := prepareManagedDraft(args, info.RepoURL, daemonPort, taskToken, ghReadyReader(realGH, cmdEnv, nil))
+		if err != nil {
+			return err
+		}
+		if existing != "" {
+			fmt.Fprintln(os.Stdout, existing)
+			return nil
+		}
+		if err := checkManagedGH(prepared, envLookup(cmdEnv)); err != nil {
+			finish(false)
+			return err
+		}
+		args, finishDraft = prepared, finish
+	}
 	execCmd := exec.Command(realGH, args...)
 	execCmd.Env = cmdEnv
 	execCmd.Stdin = os.Stdin
@@ -165,6 +184,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	}
 
 	runErr := execCmd.Run()
+	finishDraft(execCmd.Process != nil)
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
@@ -221,7 +241,11 @@ func requestDaemonGHAuth(daemonPort, taskToken string, reqBody ghProxyAuthReques
 	if err != nil {
 		return ghProxyAuthResponse{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	timeout := 8 * time.Second
+	if reqBody.Draft != nil {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	endpoint := fmt.Sprintf("http://127.0.0.1:%s/repo/gh-auth", daemonPort)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
@@ -230,7 +254,7 @@ func requestDaemonGHAuth(daemonPort, taskToken string, reqBody ghProxyAuthReques
 	}
 	req.Header.Set("Authorization", "Bearer "+taskToken)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := (&http.Client{Timeout: 8 * time.Second}).Do(req)
+	res, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
 		return ghProxyAuthResponse{}, err
 	}

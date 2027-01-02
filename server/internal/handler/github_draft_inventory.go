@@ -2,12 +2,19 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/draftcapacity"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func (h *Handler) managedDraftInventory(ctx context.Context, ws db.Workspace, scope draftcapacity.Scope,
@@ -117,4 +124,63 @@ func (h *Handler) draftProjectLinks(ctx context.Context, scope draftcapacity.Sco
 		out[number] = append(out[number], project)
 	}
 	return out, rows.Err()
+}
+
+func (h *Handler) reserveManagedDraft(w http.ResponseWriter, r *http.Request, ws db.Workspace, task db.AgentTaskQueue,
+	project pgtype.UUID, repo string, req protocol.DraftReservationRequest,
+) {
+	result := protocol.DraftReservationResult{Checked: true}
+	if !project.Valid {
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
+	database, ok := h.DB.(interface {
+		BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+	})
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "draft reservation database unavailable")
+		return
+	}
+	store := draftcapacity.Store{DB: database}
+	scope := draftcapacity.Scope{Workspace: uuid.UUID(ws.ID.Bytes), Project: uuid.UUID(project.Bytes), Task: uuid.UUID(task.ID.Bytes)}
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+	defer cancel()
+	if req.Release != "" {
+		id, err := uuid.Parse(req.Release)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid draft reservation ID")
+			return
+		}
+		if err := store.ReleaseRejected(ctx, scope, id); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "draft reservation release unavailable")
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
+	owner, head, hasOwner := strings.Cut(req.Head, ":")
+	if !hasOwner || !validGitHubName(owner) || head == "" || req.Base == "" ||
+		strings.ContainsAny(head+req.Base, "\x00\r\n:") {
+		writeError(w, http.StatusBadRequest, "draft reservation requires head and base refs")
+		return
+	}
+	ref := draftcapacity.Ref{Repo: repo, Head: strings.ToLower(owner) + ":" + head, Base: req.Base}
+	reservation, err := store.Reserve(ctx, scope, ref, func(ctx context.Context, pending []draftcapacity.Pending) (draftcapacity.Inventory, error) {
+		return h.managedDraftInventory(ctx, ws, scope, ref, pending)
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, draftcapacity.ErrFull), errors.Is(err, draftcapacity.ErrPending):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			slog.WarnContext(ctx, "draft inventory unavailable", "workspace_id", ws.ID, "project_id", project, "error", err)
+			writeError(w, http.StatusServiceUnavailable, "project draft inventory needs reconciliation")
+		}
+		return
+	}
+	result.ExistingPR = reservation.ExistingPR
+	if reservation.Reservation != uuid.Nil {
+		result.ID = reservation.Reservation.String()
+	}
+	writeJSON(w, http.StatusOK, result)
 }

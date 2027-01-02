@@ -25,6 +25,7 @@ var (
 type Scope struct {
 	Workspace uuid.UUID
 	Project   uuid.UUID
+	Task      uuid.UUID
 }
 
 // Ref identifies a proposed PR by its base repository and case-sensitive refs.
@@ -93,26 +94,30 @@ func (s Store) Reserve(ctx context.Context, scope Scope, ref Ref, read func(cont
 		return Result{}, err
 	}
 
+	rows, err := tx.Query(ctx, `SELECT id, repo, head_ref, base_ref, pr_number FROM draft_pr_reservation
+		WHERE workspace_id=$1 AND project_id=$2 AND (pr_number IS NULL OR (repo, head_ref, base_ref)=($3,$4,$5))`,
+		scope.Workspace, scope.Project, ref.Repo, ref.Head, ref.Base)
+	if err != nil {
+		return Result{}, err
+	}
+	pending := make([]Pending, 0)
+	for rows.Next() {
+		var item Pending
+		var number *int32
+		if err := rows.Scan(&item.ID, &item.Repo, &item.Head, &item.Base, &number); err != nil {
+			rows.Close()
+			return Result{}, err
+		}
+		if number != nil {
+			rows.Close()
+			return Result{ExistingPR: *number}, nil
+		}
+		pending = append(pending, item)
+	}
+	if err := rows.Err(); err != nil {
+		return Result{}, err
+	}
 	var existing int32
-	err = tx.QueryRow(ctx, `SELECT pr_number FROM draft_pr_reservation
-		WHERE workspace_id=$1 AND project_id=$2 AND repo=$3 AND head_ref=$4 AND base_ref=$5 AND pr_number IS NOT NULL`,
-		scope.Workspace, scope.Project, ref.Repo, ref.Head, ref.Base).Scan(&existing)
-	if err == nil {
-		return Result{ExistingPR: existing}, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return Result{}, err
-	}
-
-	rows, err := tx.Query(ctx, `SELECT id, repo, head_ref, base_ref FROM draft_pr_reservation
-		WHERE workspace_id=$1 AND project_id=$2 AND pr_number IS NULL`, scope.Workspace, scope.Project)
-	if err != nil {
-		return Result{}, err
-	}
-	pending, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Pending])
-	if err != nil {
-		return Result{}, err
-	}
 	inventory, err := read(ctx, pending)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrInventory, err)
@@ -159,8 +164,8 @@ func (s Store) Reserve(ctx context.Context, scope Scope, ref Ref, read func(cont
 	default:
 		result.Reservation = uuid.New()
 		if _, err := tx.Exec(ctx, `INSERT INTO draft_pr_reservation
-			(id, workspace_id, project_id, repo, head_ref, base_ref) VALUES ($1,$2,$3,$4,$5,$6)`,
-			result.Reservation, scope.Workspace, scope.Project, ref.Repo, ref.Head, ref.Base); err != nil {
+			(id, workspace_id, project_id, repo, head_ref, base_ref, task_id) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			result.Reservation, scope.Workspace, scope.Project, ref.Repo, ref.Head, ref.Base, scope.Task); err != nil {
 			return Result{}, err
 		}
 	}
@@ -182,8 +187,8 @@ func (s Store) ReleaseRejected(ctx context.Context, scope Scope, id uuid.UUID) e
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM draft_pr_reservation
-		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND pr_number IS NULL`,
-		scope.Workspace, scope.Project, id); err != nil {
+		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND task_id=$4 AND pr_number IS NULL`,
+		scope.Workspace, scope.Project, id, scope.Task); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

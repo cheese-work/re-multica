@@ -29,18 +29,7 @@ func (c *Client) ListOpenDrafts(ctx context.Context, installationID int64, owner
 	drafts := make([]OpenDraft, 0)
 	seen := make(map[int32]bool)
 	for page := 1; page <= maxSnapshotContextPages; page++ {
-		var rows []struct {
-			Number int32
-			State  string
-			Draft  *bool
-			Head   struct{ Label string }
-			Base   struct {
-				Ref  string
-				Repo struct {
-					FullName string `json:"full_name"`
-				}
-			}
-		}
+		var rows []draftRow
 		query := fmt.Sprintf("%s?state=open&sort=created&direction=asc&per_page=%d&page=%d", basePath, snapshotPageSize, page)
 		if err := c.readDraftJSON(ctx, installationID, query, &rows); err != nil {
 			return nil, fmt.Errorf("ghsnapshot: read draft inventory page %d: %w", page, err)

@@ -3,6 +3,7 @@ CREATE TABLE draft_pr_reservation (
     id uuid PRIMARY KEY,
     workspace_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    task_id uuid NOT NULL,
     repo text NOT NULL,
     head_ref text NOT NULL,
     base_ref text NOT NULL,
