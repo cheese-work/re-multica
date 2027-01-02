@@ -32,6 +32,7 @@ import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-side
 import { useT } from "../../i18n";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { queuedClaimReason } from "../../runtimes/components/claim-status";
+import { useQueueWaitText } from "../../runtimes/components/claim-warnings";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { formatDuration as formatAgentTime } from "../../dashboard/utils";
 import {
@@ -424,7 +425,9 @@ export function ActiveTaskRow({
 function QueuedTaskLabel({ task, label }: { task: AgentTask; label: string }) {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const { t } = useT("runtimes");
+  const queueWaitText = useQueueWaitText();
   const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
+  if (task.queue_wait) return t(($) => $.claim_pause.waiting, { reason: queueWaitText(task.queue_wait) });
   const reason = queuedClaimReason(task, runtimes?.find((runtime) => runtime.id === task.runtime_id));
   return reason ? t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason]) }) : label;
 }

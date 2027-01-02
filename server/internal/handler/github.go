@@ -78,6 +78,7 @@ type GitHubPullRequestResponse struct {
 	Title           string  `json:"title"`
 	State           string  `json:"state"`
 	HtmlURL         string  `json:"html_url"`
+	BaseRef         string  `json:"base_ref"`
 	Branch          *string `json:"branch"`
 	AuthorLogin     *string `json:"author_login"`
 	AuthorAvatarURL *string `json:"author_avatar_url"`
@@ -209,6 +210,7 @@ func githubPullRequestToResponse(p db.GithubPullRequest, snapshotEnabled bool) G
 		State:             p.State,
 		HtmlURL:           p.HtmlUrl,
 		Branch:            textToPtr(p.Branch),
+		BaseRef:           p.BaseRef,
 		AuthorLogin:       textToPtr(p.AuthorLogin),
 		AuthorAvatarURL:   textToPtr(p.AuthorAvatarUrl),
 		MergedAt:          timestampToPtr(p.MergedAt),
@@ -251,6 +253,7 @@ func issuePullRequestRowToResponse(p db.ListPullRequestsByIssueRow, snapshotEnab
 		State:             p.State,
 		HtmlURL:           p.HtmlUrl,
 		Branch:            textToPtr(p.Branch),
+		BaseRef:           p.BaseRef,
 		AuthorLogin:       textToPtr(p.AuthorLogin),
 		AuthorAvatarURL:   textToPtr(p.AuthorAvatarUrl),
 		MergedAt:          timestampToPtr(p.MergedAt),
@@ -1550,6 +1553,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 	if err != nil {
 		return
 	}
+	h.syncMilestonePR(ctx, pr, nil)
 	linked := make([]string, 0, len(issueIDs))
 	for _, id := range issueIDs {
 		linked = append(linked, uuidToString(id))
@@ -1812,6 +1816,7 @@ type ghPullRequestPayload struct {
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"head"`
+		Base struct{ Ref string } `json:"base"`
 		User struct {
 			Login     string `json:"login"`
 			AvatarURL string `json:"avatar_url"`
@@ -2169,6 +2174,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		State:               state,
 		HtmlUrl:             p.PullRequest.HTMLURL,
 		Branch:              ptrToText(strPtrOrNil(p.PullRequest.Head.Ref)),
+		BaseRef:             p.PullRequest.Base.Ref,
 		AuthorLogin:         ptrToText(strPtrOrNil(p.PullRequest.User.Login)),
 		AuthorAvatarUrl:     ptrToText(strPtrOrNil(p.PullRequest.User.AvatarURL)),
 		MergedAt:            parseGHTime(p.PullRequest.MergedAt),
@@ -2238,6 +2244,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		// One status-catalog read per workspace per delivery, however many
 		// issues the PR touches.
 		resolver := issuestatus.NewResolver(wsID)
+		h.syncMilestonePR(ctx, pr, touched)
 		for issueID := range touched {
 			h.maybeAutoCompleteIssue(ctx, wsID, issueID, resolver)
 		}

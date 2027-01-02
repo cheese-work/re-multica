@@ -17,7 +17,7 @@ import (
 // noticeReviewWithoutRuntime tells the author and the workspace owner once per
 // head that a queued review has had no eligible runtime for reviewCIWait. Each
 // part is idempotent, so a failed or concurrent sweep can repeat it safely.
-func (h *Handler) noticeReviewWithoutRuntime(ctx context.Context, issue db.Issue, task db.AgentTaskQueue) error {
+func (h *Handler) noticeReviewWithoutRuntime(ctx context.Context, issue db.Issue, task db.AgentTaskQueue, unknownAuthor bool) error {
 	head, err := h.Queries.GetIssueReviewHeadSha(ctx, issue.ID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -30,13 +30,13 @@ func (h *Handler) noticeReviewWithoutRuntime(ctx context.Context, issue db.Issue
 	// push during the wait does not cause an immediate second notice.
 	var due, notified, returned bool
 	if err := h.DB.QueryRow(ctx, `WITH wait AS (
-			UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('review_runtime_wait',
+			UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('review_unknown_author_lab',$4::bool,'review_runtime_wait',
 				CASE WHEN context->'review_runtime_wait'->>'subject'=$2 THEN context->'review_runtime_wait'
 				ELSE jsonb_build_object('subject',$2::text,'since',now()) END)
 			WHERE id=$1 AND status='queued' AND started_at IS NULL
 			RETURNING context->'review_runtime_wait' AS state)
 		SELECT (state->>'since')::timestamptz <= now()-make_interval(secs => $3::double precision),
-			state ? 'notified', state ? 'returned' FROM wait`, task.ID, subject, reviewCIWait.Seconds()).Scan(&due, &notified, &returned); err != nil || !due {
+			state ? 'notified', state ? 'returned' FROM wait`, task.ID, subject, reviewCIWait.Seconds(), unknownAuthor).Scan(&due, &notified, &returned); err != nil || !due {
 		return err
 	}
 	note := fmt.Sprintf("Review has waited 30 minutes because no runtime is eligible to review %s. "+

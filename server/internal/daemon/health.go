@@ -1104,7 +1104,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 					CredentialHelperURL: credHelperURL,
 					CoAuthorTrailer:     trailer,
 				}
-				if isTevoGitHubRepository(req.URL) {
+				if repocache.IsTevoGitHubRepository(req.URL) {
 					const name, email = "Tevo Studio", "automation@tevo-studio.invalid"
 					gitIdentity.AuthorName, gitIdentity.AuthorEmail = name, email
 					gitIdentity.CommitterName, gitIdentity.CommitterEmail = name, email

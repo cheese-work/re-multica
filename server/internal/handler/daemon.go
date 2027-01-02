@@ -3440,8 +3440,8 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 			Failures int `json:"claim_source_failures"`
 		}
 		_ = json.Unmarshal(requeued.Context, &previous)
-		attempt := min(max(previous.Failures, 0), 5) + 1
-		delay = min(delay*time.Duration(1<<(attempt-1)), 10*time.Minute)
+		attempt := max(previous.Failures, 0) + 1
+		delay = min(delay*time.Duration(1<<min(attempt-1, 5)), 10*time.Minute)
 		if fields == nil {
 			fields = make(map[string]any, 1)
 		}
