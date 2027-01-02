@@ -73,10 +73,38 @@ describe("FAILURE_REASON_I18N_KEYS", () => {
 });
 
 describe("cancellationActorLabel", () => {
-  it("names the member that cancelled a run", () => {
+  it("describes an old cancellation as an account action", () => {
     expect(cancellationActorLabel({
       status: "cancelled",
       cancelled_by: { type: "member", name: "Jiayuan" },
+    }, enT)).toBe("Stopped with Jiayuan's account");
+  });
+
+  it.each(Object.keys(AGENT_RESOURCES) as SupportedLocale[])("localizes token and web stops in %s", (locale) => {
+    const t = fixedT(locale);
+    const messages = AGENT_RESOURCES[locale].task_failure;
+    const name = "Jiayuan";
+    const member = { type: "member", name };
+    const token = { ...member, credential_type: "pat", client_platform: "web" };
+    const stop = (cancelled_by: typeof member & { credential_type?: string; client_platform?: string; reason?: string }) =>
+      cancellationActorLabel({ status: "cancelled", cancelled_by }, t);
+
+    expect(stop({ ...token, reason: "Maintenance" })).toBe(
+      messages.stopped_by_script.replace("{{name}}", name).replace("{{reason}}", "Maintenance"),
+    );
+    expect(stop(token)).toBe(
+      messages.stopped_by_script.replace("{{name}}", name).replace("{{reason}}", messages.no_stop_reason),
+    );
+    expect(stop({ ...member, credential_type: "session_cookie", client_platform: "web" })).toBe(
+      messages.cancelled_by_actor.replace("{{name}}", name),
+    );
+    expect(stop(member)).toBe(messages.stopped_with_account.replace("{{name}}", name));
+  });
+
+  it("names the member that cancelled a run", () => {
+    expect(cancellationActorLabel({
+      status: "cancelled",
+      cancelled_by: { type: "member", name: "Jiayuan", credential_type: "session_cookie", client_platform: "web" },
     }, enT)).toBe("Cancelled by Jiayuan");
   });
 
@@ -87,7 +115,7 @@ describe("cancellationActorLabel", () => {
     }, fixedT("zh-Hans"))).toBe("已由系统取消");
     expect(cancellationActorLabel({
       status: "cancelled",
-      cancelled_by: { type: "member", name: "Jiayuan" },
+      cancelled_by: { type: "member", name: "Jiayuan", credential_type: "session_cookie", client_platform: "web" },
     }, fixedT("zh-Hans"))).toBe("已由 Jiayuan 取消");
     expect(cancellationActorLabel({ status: "cancelled" }, enT)).toBeNull();
   });
@@ -307,7 +335,7 @@ describe("run outcome", () => {
       status: "cancelled", failure_reason: "queued_expired", cancelled_by: { type: "system" },
     }, enT)).toBe("Expired in queue");
     expect(runOutcomeLabel({
-      status: "cancelled", cancelled_by: { type: "member", name: "Jiayuan" },
+      status: "cancelled", cancelled_by: { type: "member", name: "Jiayuan", credential_type: "session_cookie", client_platform: "web" },
     }, enT)).toBe("Cancelled by Jiayuan");
     expect(runOutcomeLabel({ status: "cancelled" }, enT)).toBeNull();
   });

@@ -135,6 +135,58 @@ func TestGitCredentialHandler_ReturnsManagedToken(t *testing.T) {
 	}
 }
 
+func TestManagedGitIdentityBriefByDestination(t *testing.T) {
+	task := Task{
+		AgentGitIdentityMode: "bot",
+		Agent:                &AgentData{Name: "Emacs"},
+		InitiatorGitHubLogin: "alice-gh",
+		IssueIdentifier:      "MUL-10855",
+		Repos:                []RepoData{{URL: "https://github.com/cheese-work/demo.git"}},
+	}
+	internal := perTurnContextBlocks(task, promptOpts{})
+	want := execenv.BuildGitIdentityBlock("bot", "Emacs", "", "alice-gh", "MUL-10855", "")
+	if internal != want || !strings.Contains(internal, "Agent: Emacs · Requested by: alice-gh · Issue: MUL-10855") {
+		t.Fatalf("internal brief changed: %q", internal)
+	}
+	prior := buildSessionContextSnapshot(task)
+	task.ProjectResources = []ProjectResourceData{{
+		ResourceType: "github_repo",
+		ResourceRef:  json.RawMessage(`{"url":"git@github.com:Tevo-Studio/demo.git"}`),
+	}}
+	for _, resumed := range []bool{false, true} {
+		opts := promptOpts{}
+		if resumed {
+			task.PriorSessionID = "resumed"
+			opts.priorContext = &prior
+		}
+		tevo := perTurnContextBlocks(task, opts)
+		for _, forbidden := range []string{"Agent: Emacs", "alice-gh", "MUL-10855", "Emacs (Multica)"} {
+			if strings.Contains(tevo, forbidden) {
+				t.Errorf("Tevo brief contains %q: %s", forbidden, tevo)
+			}
+		}
+		for _, required := range []string{"branch name only", "board issue", "commit SHA", "run ID"} {
+			if !strings.Contains(tevo, required) {
+				t.Errorf("Tevo brief lacks %q: %s", required, tevo)
+			}
+		}
+	}
+	task = Task{
+		AgentGitIdentityMode: "bot",
+		Agent:                &AgentData{Name: "Emacs"},
+		Repos: []RepoData{
+			{URL: "https://github.com/tevo-studio/demo"},
+			{URL: "https://git.example.invalid/tevo-studio/demo"},
+		},
+	}
+	mixed := perTurnContextBlocks(task, promptOpts{})
+	if !strings.Contains(mixed, "branch name only") ||
+		!strings.Contains(mixed, "For other destinations, follow the instructions below.\n") ||
+		!strings.Contains(mixed, "include this attribution line in the PR body: `Agent: Emacs`") {
+		t.Fatalf("mixed brief lacks destination-specific instructions: %s", mixed)
+	}
+}
+
 // A pooled provider process has no MULTICA_TOKEN of its own: the token of the
 // running task is only in the file MULTICA_TASK_ENV_FILE points at.
 func TestManagedBotCheckout_GitCredentialInPooledSession(t *testing.T) {
@@ -320,7 +372,16 @@ func TestRepoCheckoutHandler_BlocksCrossUserUnconnectedRepoInBotMode(t *testing.
 }
 
 func TestRepoCheckoutHandler_PassesManagedBotIdentityToWorktree(t *testing.T) {
-	const repoURL = "https://github.com/multica-ai/multica"
+	for _, owner := range []string{"cheese-work", "Tevo-Studio"} {
+		t.Run(owner, func(t *testing.T) {
+			testManagedBotCheckoutIdentity(t, owner)
+		})
+	}
+}
+
+func testManagedBotCheckoutIdentity(t *testing.T, owner string) {
+	isolateHostGitCredentials(t)
+	repoURL := "https://github.com/" + owner + "/demo"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/daemon/workspaces/ws-1/repos" {
@@ -337,8 +398,8 @@ func TestRepoCheckoutHandler_PassesManagedBotIdentityToWorktree(t *testing.T) {
 			Token:    "ghs_live_token",
 			BotLogin: "multica[bot]",
 			BotEmail: "123+multica[bot]@users.noreply.github.com",
-			Owner:    "multica-ai",
-			Repo:     "multica",
+			Owner:    owner,
+			Repo:     "demo",
 		})
 	}))
 	defer server.Close()
@@ -362,7 +423,7 @@ func TestRepoCheckoutHandler_PassesManagedBotIdentityToWorktree(t *testing.T) {
 	})
 
 	payload, _ := json.Marshal(repoCheckoutRequest{
-		URL:         "https://github.com/multica-ai/multica",
+		URL:         repoURL,
 		WorkspaceID: "ws-1",
 		TaskID:      "task-1",
 		WorkDir:     workDir,
@@ -377,15 +438,65 @@ func TestRepoCheckoutHandler_PassesManagedBotIdentityToWorktree(t *testing.T) {
 	if len(cache.params) != 1 || cache.params[0].GitIdentity == nil {
 		t.Fatalf("expected 1 worktree call with GitIdentity, got %+v", cache.params)
 	}
-	gid := cache.params[0].GitIdentity
-	if gid.AuthorName != "Emacs (Multica)" || gid.CommitterName != "multica[bot]" {
-		t.Fatalf("unexpected author/committer: %+v", gid)
+	var response struct {
+		IdentityGuidance string `json:"identity_guidance"`
 	}
-	if gid.CoAuthorTrailer != "Co-authored-by: Alice <42+alice@users.noreply.github.com>" {
-		t.Fatalf("unexpected trailer: %q", gid.CoAuthorTrailer)
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
 	}
-	if gid.CredentialHelperURL != "http://127.0.0.1:19514/repo/git-credential" {
-		t.Fatalf("unexpected credential helper url: %q", gid.CredentialHelperURL)
+	if owner == "Tevo-Studio" {
+		if !strings.Contains(response.IdentityGuidance, "board issue") || !strings.Contains(response.IdentityGuidance, "commit SHA") {
+			t.Fatalf("Tevo checkout did not instruct the agent to record a receipt: %q", response.IdentityGuidance)
+		}
+	} else if response.IdentityGuidance != "" {
+		t.Fatalf("unexpected guidance for internal checkout: %q", response.IdentityGuidance)
+	}
+
+	params := cache.params[0]
+	if got := params.GitIdentity.CredentialHelperURL; got != "http://127.0.0.1:19514/repo/git-credential" {
+		t.Fatalf("unexpected credential helper URL: %q", got)
+	}
+
+	// Use the handler's actual identity configuration with a local fixture
+	// remote, so the test exercises Git and the managed commit hook offline.
+	runGit := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	source := t.TempDir()
+	runGit(source, "init", "-q")
+	runGit(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
+	localCache := repocache.New(t.TempDir(), discardLogger())
+	if err := localCache.Sync(params.WorkspaceID, []repocache.RepoInfo{{URL: source}}); err != nil {
+		t.Fatal(err)
+	}
+	params.RepoURL = source
+	for _, isolated := range []bool{false, true} {
+		params.IsolatedGitMetadata = isolated
+		params.WorkDir = t.TempDir()
+		wt, err := localCache.CreateWorktree(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runGit(wt.Path, "commit", "-q", "--allow-empty", "-m", "managed fixture commit")
+		wantIdentity := "Emacs (Multica)|123+multica[bot]@users.noreply.github.com|multica[bot]|123+multica[bot]@users.noreply.github.com"
+		wantTrailer := "Co-authored-by: Alice <42+alice@users.noreply.github.com>"
+		if owner == "Tevo-Studio" {
+			wantIdentity = "Tevo Studio|automation@tevo-studio.invalid|Tevo Studio|automation@tevo-studio.invalid"
+			wantTrailer = ""
+		}
+		if got := runGit(wt.Path, "show", "-s", "--format=%an|%ae|%cn|%ce", "HEAD"); got != wantIdentity {
+			t.Errorf("isolated=%v: identity = %q, want %q", isolated, got, wantIdentity)
+		}
+		if got := runGit(wt.Path, "show", "-s", "--format=%(trailers:key=Co-authored-by)", "HEAD"); got != wantTrailer {
+			t.Errorf("isolated=%v: trailer = %q, want %q", isolated, got, wantTrailer)
+		}
+		t.Logf("isolated=%v: fixture commit %s", isolated, runGit(wt.Path, "rev-parse", "HEAD"))
 	}
 }
 

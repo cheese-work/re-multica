@@ -1,3 +1,40 @@
+function hasClippedText(control, width, height) {
+  const walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    if (!text.data.trim() || !text.parentElement.checkVisibility({
+      opacityProperty: true, visibilityProperty: true,
+    })) continue;
+    let left = 0, right = width, top = 0, bottom = height;
+    let visuallyHidden = false;
+    for (let element = text.parentElement; element; element = element.parentElement) {
+      const style = getComputedStyle(element);
+      if (style.clip !== "auto" || style.clipPath !== "none") {
+        visuallyHidden = true;
+        break;
+      }
+      const bounds = element.getBoundingClientRect();
+      if (style.overflowX !== "visible" && element.clientWidth) {
+        left = Math.max(left, bounds.left + element.clientLeft);
+        right = Math.min(right, bounds.left + element.clientLeft + element.clientWidth);
+      }
+      if (style.overflowY !== "visible" && element.clientHeight) {
+        top = Math.max(top, bounds.top + element.clientTop);
+        bottom = Math.min(bottom, bounds.top + element.clientTop + element.clientHeight);
+      }
+    }
+    if (visuallyHidden) continue;
+    range.selectNodeContents(text);
+    for (const rect of range.getClientRects()) {
+      if (rect.width <= 1 || rect.height <= 1) continue;
+      // Glyph bounds can overhang a line box slightly, even without clipping.
+      if (rect.left < left - 1 || rect.right > right + 1 ||
+          rect.top < top - 2 || rect.bottom > bottom + 2) return true;
+    }
+  }
+  return false;
+}
+
 const roles = new Set([
   "button", "link", "heading", "tab", "textbox", "combobox", "checkbox",
   "switch", "radio", "columnheader", "menuitem", "menuitemcheckbox", "menuitemradio",
@@ -41,6 +78,7 @@ async function visibleControls(page, width, height) {
             return {
               x: left, y: top, width: right - left, height: bottom - top,
               ...(followsBottom && { bottomOffset: height - bottom }),
+              ...((${hasClippedText})(this, width, height) && { textClipped: true }),
             };
           }
         }`,
