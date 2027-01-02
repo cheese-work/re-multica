@@ -396,3 +396,41 @@ func TestPATIssueRerunRefusalDoesNotEnqueueReplacement(t *testing.T) {
 	wantRunStatus(t, "rerun", run, "queued")
 	assertPATCancellationCount(t, token, 3)
 }
+
+func TestPATWorkflowRemapCancellationRefusesWholeWrite(t *testing.T) {
+	seedTestCatalog(t)
+	resetDefaultWorkflow(t)
+	agent := seededReadyAgentID(t)
+	project := createWorkflowTestProject(t, "PAT workflow rollback")
+	issue := dbfx.Issue(t, "PAT workflow remap", testutil.Cols{"project_id": project, "status": "in_review"})
+	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+	wakeup, err := svc.Create(t.Context(), parseUUID(issue), parseUUID(testUserID), pgtype.UUID{},
+		service.WakeupInput{AgentID: agent, Kind: "at", AfterSeconds: 600, Instruction: "check progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE id=$1", wakeup.ID)
+	var runtime string
+	dbfx.QueryRow(t, `SELECT runtime_id::text FROM agent WHERE id=$1`, agent).Scan(&runtime)
+	run := dbfx.Task(t, agent, testutil.Cols{
+		"issue_id": issue, "runtime_id": runtime, "context": map[string]string{"wakeup_id": uuidToString(wakeup.ID)},
+	})
+	token := newCancelTestPAT(t)
+	dbfx.Exec(t, `UPDATE personal_access_token SET cancelled_run_times=ARRAY[now(), now(), now()] WHERE id=$1`, token)
+	workflow := createTestWorkflow(t, "PAT workflow "+workflowTestSuffix())
+	request := func() *http.Request {
+		return withURLParam(workflowRequest(http.MethodPost, "/api/projects/"+project+"/workflow", map[string]any{
+			"workflow_id": workflow.ID, "status_mapping": map[string]string{"in_review": "done"},
+		}), "id", project)
+	}
+	testutil.Call(t, testHandler.SetProjectWorkflow, cancelWithPAT(request(), token)).Want(http.StatusInternalServerError)
+	if status, _, _ := issueStatusAndAssignee(t, issue); status != "in_review" ||
+		dbfx.Count(t, `SELECT count(*) FROM project WHERE id=$1 AND workflow_id IS NULL`, project) != 1 ||
+		dbfx.Count(t, `SELECT count(*) FROM issue_wakeup WHERE id=$1 AND enabled`, wakeup.ID) != 1 {
+		t.Fatal("refusal changed the workflow, issue status, or wakeup")
+	}
+	wantRunStatus(t, "workflow remap", run, "queued")
+	testutil.Call(t, testHandler.SetProjectWorkflow, request()).Want(http.StatusOK)
+	wantRunStatus(t, "browser workflow remap", run, "cancelled")
+	assertPATCancellationCount(t, token, 3)
+}

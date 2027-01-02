@@ -299,6 +299,9 @@ func StopClosedIssueWakeups(ctx context.Context, q *db.Queries, issue db.Issue) 
 	if parked {
 		reason = WakeupEndStatusParked
 	}
+	if err = SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		return nil, err
+	}
 	if err = q.DisableIssueWakeups(ctx, db.DisableIssueWakeupsParams{IssueID: issue.ID, Reason: reason}); err != nil {
 		return nil, err
 	}
