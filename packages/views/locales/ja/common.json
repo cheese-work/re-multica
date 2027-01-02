@@ -132,6 +132,17 @@
     "error_unknown": "問題が発生しました。再試行しても解決しない場合は、ワークスペース管理者にお問い合わせください。"
   },
   "config_approval": {
+    "waiting_title": "承認待ち",
+    "waiting_owner": "{{name}} · ワークスペースオーナー",
+    "ask_shared_issue": "共有イシューで依頼する",
+    "ask_shared_issue_hint": "ワークスペースオーナーが開けるイシューで新しいリクエストを作成してください。",
+    "remind": "リマインド",
+    "remind_sending": "送信中...",
+    "remind_retry": "再試行",
+    "remind_failed": "リマインダーを送信できませんでした。",
+    "remind_sent": "リマインダーを送信しました。",
+    "remind_already": "リマインダーは送信済みです。",
+    "remind_next": "次のリマインダーは {{time}} から送信できます。",
     "provider_limits": "プロバイダーの制限",
     "clear_provider_limits": "両方のプロバイダーの制限を解除します。",
     "provider_routes_changed": "プロバイダーへの経路が変わりました。経路を再確認して、更新された一覧を確認してください。",

@@ -84,7 +84,10 @@ export const BoardCardContent = memo(function BoardCardContent({
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(cardWsId));
   // Custom properties toggled on in Display options, in toggle order, only
   // when this issue actually carries a value.
-  const cardCustomProperties = cardPropertyIds
+  const milestone = workspaceProperties.find((p) => p.name === "Milestone" && p.type === "multi_select");
+  const cardCustomProperties = (milestone && !cardPropertyIds.includes(milestone.id)
+    ? [...cardPropertyIds, milestone.id]
+    : cardPropertyIds)
     .filter((id) => id !== groupedPropertyId)
     .map((id) => workspaceProperties.find((p) => p.id === id))
     .filter((p): p is IssueProperty => !!p && issue.properties?.[p.id] !== undefined);

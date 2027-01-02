@@ -2559,6 +2559,8 @@ LIMIT 1;
 -- link back to their originating user / wakeup / project_checkin input row
 -- without changing chat_message.task_id (which identifies the attempt's
 -- execution transcript).
-SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id
+SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id,
+       status, cancelled_by_type, cancelled_by_id, cancelled_by_name,
+       CASE WHEN status = 'cancelled' THEN context->'cancellation_source' END::jsonb AS cancellation_source
 FROM agent_task_queue
 WHERE id = ANY(sqlc.arg(task_ids)::uuid[]);

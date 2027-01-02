@@ -148,7 +148,13 @@ SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.inciden
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
        coalesce(q.can_open, false)::bool AS can_open,
        coalesce(q.queued_count, 0)::bigint AS queued_count,
-       q.oldest_queued_at
+       q.oldest_queued_at,
+       CASE WHEN s.cause = 'queue' THEN (
+           SELECT count(*) FROM agent_task_queue review
+           JOIN issue review_issue ON review_issue.id = review.issue_id AND review_issue.workspace_id = s.workspace_id
+           WHERE review.agent_id = s.agent_id AND review.status = 'queued' AND review.started_at IS NULL
+             AND review.context->'review_unknown_author_lab' = 'true'::jsonb
+       ) ELSE 0 END::bigint AS unknown_author_review_count
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
 LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id
@@ -164,16 +170,17 @@ type ListRuntimeStallsParams struct {
 }
 
 type ListRuntimeStallsRow struct {
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	AgentID        pgtype.UUID        `json:"agent_id"`
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	Cause          string             `json:"cause"`
-	Incident       string             `json:"incident"`
-	AgentName      string             `json:"agent_name"`
-	IssueKey       string             `json:"issue_key"`
-	CanOpen        bool               `json:"can_open"`
-	QueuedCount    int64              `json:"queued_count"`
-	OldestQueuedAt pgtype.Timestamptz `json:"oldest_queued_at"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	AgentID                  pgtype.UUID        `json:"agent_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	Cause                    string             `json:"cause"`
+	Incident                 string             `json:"incident"`
+	AgentName                string             `json:"agent_name"`
+	IssueKey                 string             `json:"issue_key"`
+	CanOpen                  bool               `json:"can_open"`
+	QueuedCount              int64              `json:"queued_count"`
+	OldestQueuedAt           pgtype.Timestamptz `json:"oldest_queued_at"`
+	UnknownAuthorReviewCount int64              `json:"unknown_author_review_count"`
 }
 
 // Open only when an overdue run could start and the agent is idle.
@@ -198,6 +205,7 @@ func (q *Queries) ListRuntimeStalls(ctx context.Context, arg ListRuntimeStallsPa
 			&i.CanOpen,
 			&i.QueuedCount,
 			&i.OldestQueuedAt,
+			&i.UnknownAuthorReviewCount,
 		); err != nil {
 			return nil, err
 		}

@@ -121,6 +121,7 @@ type AgentConfigProposal struct {
 	AppliedAt          pgtype.Timestamptz `json:"applied_at"`
 	ApprovedBy         pgtype.UUID        `json:"approved_by"`
 	ApprovalPeriodID   pgtype.UUID        `json:"approval_period_id"`
+	ReminderNextAt     pgtype.Timestamptz `json:"reminder_next_at"`
 }
 
 type AgentInstructionChange struct {
@@ -1441,6 +1442,7 @@ type GithubPullRequest struct {
 	QueueState               pgtype.Text        `json:"queue_state"`
 	DequeueReason            pgtype.Text        `json:"dequeue_reason"`
 	ReviewDecision           pgtype.Text        `json:"review_decision"`
+	BaseRef                  string             `json:"base_ref"`
 }
 
 type GithubPullRequestCheckRun struct {
@@ -1534,6 +1536,7 @@ type Issue struct {
 	DescriptionRevision int64              `json:"description_revision"`
 	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
 	ExperienceCard      []byte             `json:"experience_card"`
+	PrMilestone         []byte             `json:"pr_milestone"`
 }
 
 type IssueBlocker struct {
