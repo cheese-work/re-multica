@@ -93,13 +93,14 @@ type AgentResponse struct {
 	SystemKey string `json:"system_key,omitempty"`
 	// SystemInstructions is the read-only product half of a system agent's
 	// prompt, filled from the server binary. Empty for ordinary agents.
-	SystemInstructions string          `json:"system_instructions,omitempty"`
-	AvatarURL          *string         `json:"avatar_url"`
-	RuntimeMode        string          `json:"runtime_mode"`
-	RuntimeConfig      any             `json:"runtime_config"`
-	CustomArgs         []string        `json:"custom_args"`
-	CompactionLimit    int             `json:"compaction_limit,omitempty"`
-	McpConfig          json.RawMessage `json:"mcp_config"`
+	SystemInstructions         string          `json:"system_instructions,omitempty"`
+	AvatarURL                  *string         `json:"avatar_url"`
+	RuntimeMode                string          `json:"runtime_mode"`
+	RuntimeConfig              any             `json:"runtime_config"`
+	CustomArgs                 []string        `json:"custom_args"`
+	CompactionLimit            int             `json:"compaction_limit,omitempty"`
+	CompactionLimitUnsupported bool            `json:"compaction_limit_unsupported,omitempty"`
+	McpConfig                  json.RawMessage `json:"mcp_config"`
 	// custom_env is intentionally NOT serialized on agent resources. The
 	// agent_list/get/create/update/archive/restore responses and WS events
 	// only expose coarse metadata (has_custom_env, custom_env_key_count) so

@@ -83,6 +83,9 @@ func TestRuntimeArgs(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1`, id); n != 3 {
 		t.Errorf("expected exactly three explicit edits, got %d audit rows", n)
 	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1 AND actor_type = 'member' AND actor_id = $2`, id, testUserID); n != 3 {
+		t.Errorf("expected all edits to be attributed to the signed-in member, got %d", n)
+	}
 }
 
 func TestRuntimeArgsOrder(t *testing.T) {
@@ -134,7 +137,7 @@ func TestRuntimeArgsOrder(t *testing.T) {
 	var details string
 	fx.QueryRow(t, `SELECT details::text FROM activity_log
 		WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1 AND details->>'runtime_id' = $2
-		AND actor_id = $3 AND details->>'before_count' = '2' AND details->>'after_count' = '2'`, id, b, owner).Scan(&details)
+		AND actor_type = 'member' AND actor_id = $3 AND details->>'before_count' = '2' AND details->>'after_count' = '2'`, id, b, owner).Scan(&details)
 	if strings.Contains(details, "backup-fixture") || strings.Contains(details, "--api-key") {
 		t.Error("argument audit includes argument values")
 	}

@@ -1848,7 +1848,7 @@ func TestGateCodexResumeToRolloutPresence(t *testing.T) {
 			task := Task{PriorSessionID: tt.sessionID}
 			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: tt.sessionID != ""}
 
-			gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, tt.codexHome, slog.Default())
+			gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, tt.codexHome, 0, slog.Default())
 
 			if task.PriorSessionID != tt.wantSession {
 				t.Fatalf("PriorSessionID = %q, want %q", task.PriorSessionID, tt.wantSession)
@@ -2249,9 +2249,9 @@ func TestGateCodexResumeAcrossLocalWorktrees(t *testing.T) {
 			eligible := codexWorktreeResumeEligible(env, store)
 			if got := gateResumeToReachableSession(&task, &taskCtx, tt.provider, env.WorkDir, true, false, eligible, false, slog.Default()); got {
 				if tt.provider == "codex" && !tt.rolloutPresent {
-					gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, t.TempDir(), slog.Default())
+					gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, t.TempDir(), 0, slog.Default())
 				} else {
-					gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, env.CodexHome, slog.Default())
+					gateCodexResumeToRolloutPresence(&task, &taskCtx, tt.provider, env.CodexHome, 0, slog.Default())
 				}
 			}
 			if got := task.PriorSessionID != ""; got != tt.wantResume {
@@ -7279,14 +7279,24 @@ func TestHermesProfileChainCoversLaunchPrefix(t *testing.T) {
 func TestCodexCompactionResume(t *testing.T) {
 	const first = `{"timestamp":"2026-12-30T00:00:00Z","type":"compacted","payload":{"replacement_history":[`
 	prompts := strings.Repeat(`{"role":"user"},`, 51) + `{"role":"user"}]}}` + "\n"
+	const next = `{"type":"compacted"}` + "\n"
+	const progress = `{"type":"response_item","payload":{"type":"function_call_output"}}` + "\n"
+	usage := func(input, total int) string {
+		return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d},"total_token_usage":{"total_tokens":%d}}}}`+"\n", input, total)
+	}
 	for _, tc := range []struct {
 		name, record string
+		limit        int
 		drop         bool
 	}{
-		{"floor", `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":196000}}}}`, true},
-		{"safe", `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":120000}}}}`, false},
-		{"rapid", `{"timestamp":"2026-12-30T00:10:00Z","type":"compacted"}`, true},
-		{"slow", `{"timestamp":"2026-12-30T00:10:01Z","type":"compacted"}`, false},
+		{"exceeds limit", usage(160001, 1), 200_000, true},
+		{"at threshold", usage(160000, 1), 200_000, false},
+		{"fractional threshold", usage(160001, 1), 200_001, true},
+		{"lower limit", usage(120001, 1), 150_000, true},
+		{"latest wins", usage(196000, 1) + progress + next + usage(125000, 2), 200_000, false},
+		{"productive", progress + next, 200_000, false},
+		{"duplicate usage", usage(196000, 1) + progress + next + usage(196000, 1) + usage(125000, 2), 200_000, false},
+		{"back-to-back", usage(90000, 1) + next, 200_000, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -7299,9 +7309,48 @@ func TestCodexCompactionResume(t *testing.T) {
 			}
 			task := Task{PriorSessionID: "test-session", IssueID: "issue"}
 			ctx := execenv.TaskContextForEnv{PriorSessionResumed: true}
-			gateCodexResumeToRolloutPresence(&task, &ctx, "codex", home, slog.Default())
+			gateCodexResumeToRolloutPresence(&task, &ctx, "codex", home, tc.limit, slog.Default())
 			if (task.PriorSessionID == "") != tc.drop || ctx.PriorSessionResumed == tc.drop || task.PriorSessionResumeUnavailable != tc.drop {
 				t.Fatalf("drop=%v, session=%q", tc.drop, task.PriorSessionID)
+			}
+		})
+	}
+}
+
+func TestCodexLoopAllowsFreshRetry(t *testing.T) {
+	for _, prior := range []string{"", "looped"} {
+		name := "cold"
+		if prior != "" {
+			name = "resumed"
+		}
+		t.Run(name, func(t *testing.T) {
+			d := newTestDaemon(t)
+			fb := &fakeBackend{results: []agent.Result{
+				{Status: "failed", SessionID: "looped", CompactionLoop: true},
+				{Status: "completed", SessionID: "fresh"},
+			}}
+			opts := agent.ExecOptions{ResumeSessionID: prior}
+			seq := new(atomic.Int32)
+			first, _, err := d.executeAndDrain(t.Context(), fb, "p", opts, slog.Default(), "t", "", seq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const completedCalls = 12
+			if !shouldRetryWithFreshSession(first, opts.ResumeSessionID, completedCalls, "codex") {
+				t.Fatal("a compaction loop must get a fresh retry even after completed tool calls")
+			}
+			opts.ResumeSessionID = ""
+			retry, retryTools, err := d.executeAndDrain(t.Context(), fb, "p", opts, slog.Default(), "t", "", seq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, _ := reconcileFreshRetryResult(first, first.Usage, completedCalls, retry, retryTools, nil)
+			if result.Status != "completed" || result.SessionID != "fresh" || fb.idx.Load() != 2 || fb.calls[1].ResumeSessionID != "" {
+				t.Fatalf("expected one fresh retry, got status %q and session %q after %d attempts", result.Status, result.SessionID, fb.idx.Load())
+			}
+			first.CompactionLoop = false
+			if shouldRetryWithFreshSession(first, prior, completedCalls, "codex") {
+				t.Fatal("an ordinary failure after tools must not be retried")
 			}
 		})
 	}

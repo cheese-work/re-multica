@@ -544,6 +544,7 @@
       "intro": "新增 AI 代理啟動時傳入的 CLI 引數。",
       "arguments_label": "引數",
       "compaction_limit": "達到 {{limit, number}} 個詞元時壓縮上下文。",
+      "compaction_limit_unsupported": "此執行環境未回報支援此功能的 Claude CLI 版本，因此不套用壓縮上限。",
       "arguments_description": "每一項會作為一個完整 token 傳入，並保留列表順序。",
       "add_argument_action": "新增引數",
       "add_action": "新增",

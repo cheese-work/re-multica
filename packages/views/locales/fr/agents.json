@@ -567,6 +567,7 @@
       "intro": "Ajoutez des arguments CLI transmis au démarrage de cet agent.",
       "arguments_label": "Arguments",
       "compaction_limit": "Compacte le contexte à {{limit, number}} jetons.",
+      "compaction_limit_unsupported": "Aucune limite de compaction ne s’applique, car cet environnement n’a signalé aucune version compatible de la CLI Claude.",
       "arguments_description": "Chaque élément est transmis comme un seul jeton. L'ordre de la liste est conservé.",
       "add_argument_action": "Ajouter un argument",
       "add_action": "Ajouter",

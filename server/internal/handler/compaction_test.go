@@ -28,6 +28,7 @@ func TestClaimCompaction(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				rt.Metadata = json.RawMessage(`{"version":"2.1.221"}`)
 				cols := testutil.Cols{"issue_id": fx.IssueID, "runtime_id": fx.RuntimeID, "status": "dispatched", "dispatched_at": testutil.Raw("now()")}
 				switch path {
 				case "preset":
@@ -124,6 +125,28 @@ func TestCompactionArgs(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.want) || !slices.Equal(before, tc.args) {
 			t.Errorf("%s %q -> %q, want %q", tc.provider, before, got, tc.want)
+		}
+	}
+}
+
+func TestClaudeRuntimeSupportsAutocompact(t *testing.T) {
+	for _, tc := range []struct {
+		metadata string
+		want     bool
+	}{
+		{`{}`, false},
+		{`{"version":"unknown"}`, false},
+		{`{"version":"2.1.220"}`, false},
+		{`{"version":"2.1.221"}`, true},
+		{`{"version":"2.1.358"}`, true},
+	} {
+		got := claudeRuntimeSupportsAutocompact(json.RawMessage(tc.metadata))
+		if got != tc.want {
+			t.Errorf("metadata %s: got %v, want %v", tc.metadata, got, tc.want)
+		}
+		args, limit := compactionArgs("claude", []string{"--verbose", "--autocompact", "150000"}, got)
+		if !got && (!slices.Equal(args, []string{"--verbose"}) || limit != 0) {
+			t.Errorf("unsupported CLI: args %q, limit %d", args, limit)
 		}
 	}
 }

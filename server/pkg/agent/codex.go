@@ -1431,8 +1431,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	sleep := newCodexSleep(nil)
 	semanticActivityCh := make(chan codexWatchdogEvent, 256)
 	compactionTrip := make(chan struct{}, 1)
-	var compactedAt time.Time
-	var compactedID string
+	var compactedWithoutProgress bool
+	compactionIDs := make(map[string]struct{})
+	completedToolIDs := make(map[string]struct{})
+	var lastCompactionProgressText string
 	guardianRateLimitTrip := make(chan struct{}, 1)
 	var guardianRateLimitTripped atomic.Bool
 
@@ -1500,11 +1502,20 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			trySend(msgCh, msg)
 		},
 		onToolActivity: func(callID string, started bool) {
+			if _, seen := completedToolIDs[callID]; !started && !seen {
+				compactedWithoutProgress = false
+				if callID != "" {
+					completedToolIDs[callID] = struct{}{}
+				}
+			}
 			outputMu.Lock()
 			output.observeToolActivity(callID, started)
 			outputMu.Unlock()
 		},
 		onAgentMessageChunk: func(text string) bool {
+			if strings.TrimSpace(text) != "" {
+				compactedWithoutProgress = false
+			}
 			msg := Message{Type: MessageText, Content: text}
 			observeMessage(msg)
 			// Agent text is the user-visible transcript, so unlike auxiliary
@@ -1516,6 +1527,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			return trySend(msgCh, msg)
 		},
 		onAgentMessage: func(text, phase string) {
+			if trimmed := strings.TrimSpace(text); trimmed != "" && trimmed != lastCompactionProgressText {
+				compactedWithoutProgress = false
+				lastCompactionProgressText = trimmed
+			}
 			// Delta events make MessageText incremental. Keep Result.Output's
 			// legacy fallback authoritative by updating it from the completed
 			// agent-message snapshot, not whichever delta happened to arrive last.
@@ -1538,17 +1553,17 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			trySendWatchdogEvent(semanticActivityCh, codexWatchdogEvent{reconnect: reason, counted: counted})
 		},
 		onCompacted: func(id string) {
-			if id != "" && id == compactedID {
+			if _, seen := compactionIDs[id]; id == "" || seen {
 				return
 			}
-			now := time.Now()
-			if now.Sub(compactedAt) <= 10*time.Minute {
+			if compactedWithoutProgress {
 				select {
 				case compactionTrip <- struct{}{}:
 				default:
 				}
 			}
-			compactedAt, compactedID = now, id
+			compactedWithoutProgress = true
+			compactionIDs[id] = struct{}{}
 		},
 		onTurnDone: func(aborted bool) {
 			select {
@@ -1573,6 +1588,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		startTime := time.Now()
 		finalStatus := "completed"
+		var compactionLoop bool
 		var finalError string
 		var threadID string
 		var resumed bool
@@ -1874,9 +1890,16 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			case aborted := <-turnDone:
 				finishTurn(aborted)
 			case <-compactionTrip:
+				select {
+				case aborted := <-turnDone:
+					finishTurn(aborted)
+					continue
+				default:
+				}
 				waitingForTurn = false
 				finishFirstItemWait("compaction_loop")
-				finalStatus, finalError = "failed", "Codex compacted twice in ten minutes. Retry in a fresh thread."
+				finalStatus, finalError = "failed", "Codex compacted twice without progress."
+				compactionLoop = true
 				if !interruptCodexTurn(c, threadID, turnDone, opts.TurnInterruptTimeout, b.cfg.Logger) {
 					proc.stopProcess()
 				}
@@ -2083,6 +2106,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			u = c.turnUsage()
 		}
 
+		if compactionLoop && !cleanupConfirmed {
+			finalStatus = "cleanup_unconfirmed"
+			finalError = "Could not confirm Codex exited after interrupting a compaction loop."
+		}
+
 		if processExitErr != nil {
 			finalError = withAgentStderr(processExitErr.Error(), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart)))
 		}
@@ -2206,6 +2234,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			QuotaRefusedModel:            quotaRefusedModel,
 			Parked:                       parked,
 			ContextCompacted:             c.contextCompacted.Load(),
+			CompactionLoop:               compactionLoop,
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
 		}
 	}()
