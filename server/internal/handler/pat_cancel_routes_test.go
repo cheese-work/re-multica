@@ -1,11 +1,15 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -24,7 +28,7 @@ func TestPATIssueCancellationRefusesWholeWrite(t *testing.T) {
 			}
 			first := newIssue()
 			issues := []string{first}
-			var runs []string
+			runStatuses := make(map[string]string, 4)
 			for i := range 4 {
 				issue := first
 				if i > 0 && (mode == "batch reassign" || mode == "batch delete") {
@@ -34,10 +38,13 @@ func TestPATIssueCancellationRefusesWholeWrite(t *testing.T) {
 				status := "queued"
 				if mode == "delete" || mode == "batch delete" {
 					status = "running"
+				} else if i > 0 && issue == first {
+					status = "deferred"
 				}
-				runs = append(runs, dbfx.Task(t, agentID, testutil.Cols{
+				run := dbfx.Task(t, agentID, testutil.Cols{
 					"issue_id": issue, "runtime_id": runtimeID, "status": status,
-				}))
+				})
+				runStatuses[run] = status
 			}
 			assignee := map[string]any{"assignee_type": "member", "assignee_id": testUserID}
 			issuePath := "/api/issues/" + first
@@ -61,11 +68,7 @@ func TestPATIssueCancellationRefusesWholeWrite(t *testing.T) {
 					t.Fatalf("refusal changed issue %s to %s, %s/%s", id, status, kind, who)
 				}
 			}
-			wantStatus := "queued"
-			if mode == "delete" || mode == "batch delete" {
-				wantStatus = "running"
-			}
-			for _, id := range runs {
+			for id, wantStatus := range runStatuses {
 				wantRunStatus(t, mode, id, wantStatus)
 			}
 			assertPATCancellationCount(t, token, 0)
@@ -82,10 +85,10 @@ func TestPATCommentCancellationRefusesWholeWrite(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := createCommentDeliveryFixture(t, "PAT comment "+name)
 			commentID := f.commentID[2]
-			runs := []string{f.taskID}
+			var deferredRuns []string
 			for range 3 {
-				runs = append(runs, dbfx.Task(t, f.agentID, testutil.Cols{
-					"issue_id": f.issueID, "runtime_id": f.runtimeID, "trigger_comment_id": commentID,
+				deferredRuns = append(deferredRuns, dbfx.Task(t, f.agentID, testutil.Cols{
+					"issue_id": f.issueID, "runtime_id": f.runtimeID, "trigger_comment_id": commentID, "status": "deferred",
 				}))
 			}
 			endpoint, method := testHandler.DeleteComment, http.MethodDelete
@@ -99,8 +102,9 @@ func TestPATCommentCancellationRefusesWholeWrite(t *testing.T) {
 			if dbfx.Count(t, `SELECT count(*) FROM comment WHERE id=$1 AND content=$2 AND deleted_at IS NULL`, commentID, f.content[2]) != 1 {
 				t.Fatal("refusal changed the comment")
 			}
-			for _, id := range runs {
-				wantRunStatus(t, name+" comment", id, "queued")
+			wantRunStatus(t, name+" comment", f.taskID, "queued")
+			for _, id := range deferredRuns {
+				wantRunStatus(t, name+" comment", id, "deferred")
 			}
 			assertPATCancellationCount(t, token, 0)
 		})
@@ -329,7 +333,7 @@ func TestPATWakeupCancellationRefusesWholeWrite(t *testing.T) {
 			dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE id=$1", id)
 			var runs []string
 			for range 4 {
-				runs = append(runs, dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": testRuntimeID, "context": map[string]string{"wakeup_id": id}}))
+				runs = append(runs, dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": testRuntimeID, "status": "deferred", "context": map[string]string{"wakeup_id": id}}))
 			}
 			var endpoint http.HandlerFunc
 			var req *http.Request
@@ -348,9 +352,31 @@ func TestPATWakeupCancellationRefusesWholeWrite(t *testing.T) {
 				t.Fatal("refusal changed the wakeup")
 			}
 			for _, run := range runs {
-				wantRunStatus(t, mode, run, "queued")
+				wantRunStatus(t, mode, run, "deferred")
 			}
 			assertPATCancellationCount(t, token, 0)
 		})
 	}
+}
+
+func TestPATIssueRerunRefusalDoesNotEnqueueReplacement(t *testing.T) {
+	seedTestCatalog(t)
+	agentID := createHandlerTestAgent(t, "PAT rerun agent", []byte("[]"))
+	issueID := dbfx.Issue(t, "PAT rerun rollback", testutil.Cols{
+		"status": "in_progress", "assignee_type": "agent", "assignee_id": agentID,
+	})
+	run := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": testRuntimeID})
+	token := newCancelTestPAT(t)
+	dbfx.Exec(t, `UPDATE personal_access_token SET cancelled_run_times=ARRAY[now(), now(), now()] WHERE id=$1`, token)
+	req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/rerun", nil), "id", issueID)
+	ctx := cancelWithPAT(req, token).Context()
+	_, err := testHandler.TaskService.RerunIssue(ctx, parseUUID(issueID), pgtype.UUID{}, pgtype.UUID{}, parseUUID(testUserID), false, nil)
+	if !errors.Is(service.PATCancellationRefusal(err), service.ErrPATCancelLimit) {
+		t.Fatalf("rerun error=%v, want cancellation limit refusal", err)
+	}
+	if got := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1`, issueID); got != 1 {
+		t.Fatalf("issue has %d runs, want only the original queued run", got)
+	}
+	wantRunStatus(t, "rerun", run, "queued")
+	assertPATCancellationCount(t, token, 3)
 }

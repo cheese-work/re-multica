@@ -7615,9 +7615,9 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 	if err := checkIssueProviderRefusal(ctx, s.Queries, issue.ID); err != nil {
 		return nil, err
 	}
-	clearPendingSlot := func() int {
+	clearPendingSlot := func() (int, error) {
 		if handOverFrom(ctx) != nil {
-			return 0 // a hand-over keeps queued work and fails instead
+			return 0, nil // a hand-over keeps queued work and fails instead
 		}
 		var cancelled []db.AgentTaskQueue
 		// Atomic with the cancel: a pending coordinator task can already hold a
@@ -7635,6 +7635,9 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 			}
 			return SettleTerminalTaskState(ctx, qtx, cancelled...)
 		})
+		if PATCancellationRefusal(cerr) != nil {
+			return 0, cerr
+		}
 		if cerr != nil {
 			slog.Warn("rerun: cancel pending tasks failed",
 				"issue_id", util.UUIDToString(issueID),
@@ -7647,9 +7650,12 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 			s.ReconcileAgentStatus(ctx, t.AgentID)
 			s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
 		}
-		return len(cancelled)
+		return len(cancelled), nil
 	}
-	cancelledCount := clearPendingSlot()
+	cancelledCount, err := clearPendingSlot()
+	if err != nil {
+		return nil, err
+	}
 
 	// A manual rerun is a NEW direct_human trigger attributed to the rerunning
 	// member, not the original run's human (MUL-4302 §5); actorUserID carries them.
@@ -7671,7 +7677,11 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 			"issue_id", util.UUIDToString(issueID),
 			"agent_id", util.UUIDToString(agentID),
 		)
-		cancelledCount += clearPendingSlot()
+		count, cancelErr := clearPendingSlot()
+		if cancelErr != nil {
+			return nil, cancelErr
+		}
+		cancelledCount += count
 		task, err = s.enqueueRerunTask(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, actorUserID, sourceTaskID, rerunOrigin, fresh)
 	}
 	if err != nil {
