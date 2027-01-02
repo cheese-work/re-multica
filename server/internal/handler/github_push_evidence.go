@@ -89,20 +89,20 @@ func (h *Handler) ReadGitHubPushEvidence(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Each prior head must be covered by a receipt for the same issue and
-	// attributed author until the branch creation or the reviewed base.
+	// Match the reviewed lab at the head. Earlier pushes may come from another
+	// provider, but every receipt must belong to the same agent and issue.
 	// UNION deduplicates nodes even after a ref has moved back and forth.
 	var recorded bool
 	err := h.DB.QueryRow(r.Context(), `WITH RECURSIVE receipts AS (
-		SELECT e.before_sha, e.head_sha FROM github_push_evidence e
+		SELECT e.before_sha, e.head_sha, e.author_lab, producer.agent_id FROM github_push_evidence e
 		JOIN agent_task_queue producer ON producer.id = e.task_id
 		WHERE e.issue_id = $1 AND e.workspace_id = $10 AND producer.issue_id = e.issue_id AND e.repo = $2 AND e.ref = $3
 		  AND (e.author_name = $4 OR right(e.author_name, length($4::text)+3) = ' (' || $4 || ')')
-		  AND e.author_lab = $5 AND e.bot_login = $6
-	), heads(sha) AS (
-		SELECT before_sha FROM receipts WHERE head_sha = $7
+		  AND e.bot_login = $6
+	), heads(sha, agent_id) AS (
+		SELECT before_sha, agent_id FROM receipts WHERE head_sha = $7 AND author_lab = $5
 		UNION
-		SELECT e.before_sha FROM receipts e JOIN heads ON e.head_sha = heads.sha
+		SELECT e.before_sha, e.agent_id FROM receipts e JOIN heads ON e.head_sha = heads.sha AND e.agent_id = heads.agent_id
 	)
 	SELECT EXISTS (SELECT 1 FROM heads WHERE sha IN ($8, $9))`,
 		task.IssueID, head.Repo, head.Ref, author, lab, bot, head.Head, protocol.GitZeroOID, base, parseUUID(workspaceID)).Scan(&recorded)
