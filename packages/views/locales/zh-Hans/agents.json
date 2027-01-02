@@ -1010,6 +1010,9 @@
     "memory_retry_stopped": "自动重试已停止。",
     "cancelled_by_system": "已由系统取消",
     "cancelled_by_actor": "已由 {{name}} 取消",
+    "stopped_by_script": "使用 {{name}} 的令牌的脚本已停止运行 · {{reason}}",
+    "stopped_with_account": "已通过 {{name}} 的账号停止",
+    "no_stop_reason": "未提供原因",
     "reasons": {
       "queued_expired": "排队已过期",
       "runtime_offline": "守护进程离线",

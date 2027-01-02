@@ -2948,10 +2948,13 @@ const TaskAttributionSchema = z.object({
   requested_at: z.string().optional().catch(undefined),
 }).loose();
 
-const TaskCancellationActorSchema = z.object({
+export const TaskCancellationActorSchema = z.object({
   type: z.string().default(""),
   id: z.string().optional(),
   name: z.string().optional(),
+  credential_type: z.string().optional().catch(undefined),
+  client_platform: z.string().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
 }).loose();
 
 const OptionalStringArraySchema = z.preprocess(

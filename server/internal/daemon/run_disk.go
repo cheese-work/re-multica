@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,10 +42,15 @@ type runDiskReservation struct {
 	unreadable bool
 }
 
+type runDiskSample struct {
+	peakGrowth int64
+	lowerBound bool
+}
+
 type runDiskAdmission struct {
 	mu                sync.Mutex
 	active            map[*runDiskReservation]struct{}
-	history           []int64
+	history           []runDiskSample
 	refused           bool
 	unavailableLogged bool
 }
@@ -58,10 +64,13 @@ func (d *Daemon) reserveRunDisk(mode diskMode, wanted int) []*runDiskReservation
 	defer a.mu.Unlock()
 
 	expected := int64(runDiskDefault)
+	expectedLowerBound := false
 	if len(a.history) >= 8 {
 		history := slices.Clone(a.history)
-		slices.Sort(history)
-		expected = max(1<<20, history[(9*len(history)+9)/10-1])
+		slices.SortStableFunc(history, func(a, b runDiskSample) int { return cmp.Compare(a.peakGrowth, b.peakGrowth) })
+		sample := history[(9*len(history)+9)/10-1]
+		expected = max(1<<20, sample.peakGrowth)
+		expectedLowerBound = sample.lowerBound
 	}
 	count := wanted
 	free, total, ok := d.diskSpace()
@@ -77,7 +86,7 @@ func (d *Daemon) reserveRunDisk(mode diskMode, wanted int) []*runDiskReservation
 		if fits != count && (!a.refused || fits > 0) {
 			d.logger.Warn("run disk budget limits new claims", "mode", mode, "requested", count, "fits", fits,
 				"free_bytes", free, "remaining_reserved_bytes", outstanding, "expected_bytes_per_run", expected,
-				"stop_watermark_bytes", critical)
+				"estimate_lower_bound", expectedLowerBound, "stop_watermark_bytes", critical)
 		}
 		if mode == diskModeOn {
 			count = fits
@@ -145,10 +154,17 @@ func runDiskLimitCause(ctx context.Context) *runDiskLimitError {
 }
 
 func (d *Daemon) watchRunDisk(ctx context.Context, root string, limit int64, log *slog.Logger) func() {
-	return d.watchRunDiskWithMeasure(ctx, root, limit, log, measureDirFootprintWithErrors)
+	scan := runDiskScan{maxEntries: maxDiskUsageEntriesPerTask}
+	stop := d.watchRunDiskWithMeasure(ctx, root, limit, log, func(ctx context.Context, path string, deadline time.Time) (dirFootprint, error) {
+		return scan.next(ctx, path, deadline)
+	})
+	return sync.OnceFunc(func() {
+		stop()
+		scan.close()
+	})
 }
 
-func (d *Daemon) watchRunDiskWithMeasure(ctx context.Context, root string, limit int64, log *slog.Logger, measure func(context.Context, string, time.Time, []string, bool) (dirFootprint, error)) func() {
+func (d *Daemon) watchRunDiskWithMeasure(ctx context.Context, root string, limit int64, log *slog.Logger, measure func(context.Context, string, time.Time) (dirFootprint, error)) func() {
 	watch, _ := ctx.Value(runDiskContextKey{}).(runDiskWatch)
 	mode := runDiskMode("MULTICA_DAEMON_RUN_FOLDER_LIMIT")
 	rel, err := filepath.Rel(d.cfg.WorkspacesRoot, root)
@@ -160,36 +176,32 @@ func (d *Daemon) watchRunDiskWithMeasure(ctx context.Context, root string, limit
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		var baseline, peak int64
+		var baseline, peak, peakAllocated int64
 		haveBaseline := root == watch.newRoot
 		reportedLimit := false
-		firstSample := true
+		haveMeasurement := false
+		lowerBound := false
 		var reusedCeiling int64
-		complete := false
 		truncationLogged := false
 		measurementFailed := false
 		sample := func(measureCtx context.Context, canStop bool) {
-			info, err := os.Lstat(root)
-			if err == nil && !info.IsDir() {
-				err = fmt.Errorf("run root is not a directory")
-			}
-			var size dirFootprint
+			size, err := measure(measureCtx, root, time.Now().Add(2*time.Second))
+			complete := err == nil && !size.truncated
+			lowerBound = lowerBound || !complete
 			if err == nil {
-				size, err = measure(measureCtx, root, time.Now().Add(2*time.Second), nil, true)
-			}
-			complete = err == nil && !size.truncated
-			if firstSample && complete && !haveBaseline {
-				// Let a reused folder shed existing bytes without cancelling at startup.
-				if size.physicalBytes >= limit {
-					reusedCeiling = size.physicalBytes
-				}
-			}
-			firstSample = false
-			if complete {
-				if !haveBaseline {
+				haveMeasurement = true
+				peakAllocated = max(peakAllocated, size.physicalBytes)
+				if complete && !haveBaseline {
+					// A reused folder can start for cleanup, even when finding its
+					// initial footprint takes more than one bounded pass.
 					baseline, haveBaseline = size.physicalBytes, true
+					if baseline >= limit {
+						reusedCeiling = baseline
+					}
 				}
-				peak = max(peak, size.physicalBytes-baseline)
+				if haveBaseline {
+					peak = max(peak, size.physicalBytes-baseline)
+				}
 			}
 			if watch.lease != nil {
 				d.runDisk.mu.Lock()
@@ -218,7 +230,7 @@ func (d *Daemon) watchRunDiskWithMeasure(ctx context.Context, root string, limit
 				reusedCeiling = 0
 			}
 			atLimit := size.physicalBytes >= limit && size.physicalBytes > reusedCeiling
-			if mode != diskModeOff && atLimit && !reportedLimit {
+			if mode != diskModeOff && haveBaseline && atLimit && !reportedLimit {
 				reportedLimit = true
 				log.Warn("run folder limit reached", "mode", mode, "allocated_bytes", size.physicalBytes, "limit_bytes", limit)
 				if mode == diskModeOn && canStop {
@@ -242,13 +254,16 @@ func (d *Daemon) watchRunDiskWithMeasure(ctx context.Context, root string, limit
 			sample(final, false)
 			d.runDisk.mu.Lock()
 			defer d.runDisk.mu.Unlock()
-			if haveBaseline && complete && !reportedLimit {
+			sample := runDiskSample{peakGrowth: peak, lowerBound: lowerBound || reportedLimit || !haveBaseline}
+			if haveMeasurement && haveBaseline {
 				if len(d.runDisk.history) == runDiskSamples {
 					d.runDisk.history = d.runDisk.history[1:]
 				}
-				d.runDisk.history = append(d.runDisk.history, peak)
+				d.runDisk.history = append(d.runDisk.history, sample)
 			}
-			log.Info("run disk sample", "reserved_bytes", watch.lease.expected, "peak_growth_bytes", peak, "limit_reached", reportedLimit)
+			log.Info("run disk sample", "reserved_bytes", watch.lease.expected, "peak_growth_bytes", peak,
+				"peak_allocated_bytes", peakAllocated, "lower_bound", sample.lowerBound,
+				"baseline_known", haveBaseline, "limit_reached", reportedLimit)
 		}
 	}()
 	return func() {

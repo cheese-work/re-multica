@@ -70,9 +70,27 @@ func TestGA4AccessSessionAndStorage(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("Google called before authorization")
 	}
+	member, _ := ctxMember(appsReqAs(t, f.member, "GET", "/", nil).Context())
+	if _, err := testPool.Exec(t.Context(), "INSERT INTO team_connection_access(member_id, enabled, revision) VALUES ($1,true,1)", member.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(f.member, "task_token", true, 403)
+	request(f.member, "", false, 403)
+	if calls != 0 {
+		t.Fatal("non-browser credential reached Google")
+	}
+	request(f.member, "", true, 200)
+	if _, err := testPool.Exec(t.Context(), "UPDATE team_connection_access SET enabled=false, revision=2 WHERE member_id=$1", member.ID); err != nil {
+		t.Fatal(err)
+	}
+	beforeRevokeCheck := calls
+	request(f.member, "", true, 403)
+	if calls != beforeRevokeCheck {
+		t.Fatal("revoked member reached Google")
+	}
 	request(testUserID, "", true, 200)
 	f.h.ConnectedApps.CollectConnectorMetrics(t.Context())
-	if points() != before || calls != 2 {
+	if points() != before || calls != 3 {
 		t.Fatal("unexpected storage or upstream calls")
 	}
 }

@@ -1368,7 +1368,7 @@ describe("AgentTranscriptDialog — cancel reason", () => {
         ...baseTask,
         status: "cancelled",
         error: null,
-        cancelled_by: { type: "member", id: "user-1", name: "Jiayuan" },
+        cancelled_by: { type: "member", id: "user-1", name: "Jiayuan", credential_type: "session_cookie", client_platform: "web" },
       },
     });
 
