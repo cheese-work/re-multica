@@ -638,14 +638,35 @@ func createMemberInboxItem(
 	details []byte,
 	prefs inbox.Preferences,
 ) bool {
-	_, inserted, err := inbox.Deliver(ctx, queries, pub, issueNotification(e, "member", recipientID,
-		workspaceID, issueID, issueStatus, notifType, severity, title, body, details, prefs))
+	inserted, err := deliverMemberInboxItem(ctx, queries, pub, recipientID, workspaceID, e, issueID, issueStatus,
+		notifType, severity, title, body, details, prefs)
 	if err != nil {
 		slog.Error("member notification creation failed",
 			"recipient_id", recipientID, "type", notifType, "error", err)
 		return false
 	}
 	return inserted
+}
+
+func deliverMemberInboxItem(
+	ctx context.Context,
+	queries *db.Queries,
+	pub inbox.Publisher,
+	recipientID string,
+	workspaceID string,
+	e events.Event,
+	issueID string,
+	issueStatus string,
+	notifType string,
+	severity string,
+	title string,
+	body string,
+	details []byte,
+	prefs inbox.Preferences,
+) (bool, error) {
+	_, inserted, err := inbox.Deliver(ctx, queries, pub, issueNotification(e, "member", recipientID,
+		workspaceID, issueID, issueStatus, notifType, severity, title, body, details, prefs))
+	return inserted, err
 }
 
 // notifyIssueSubscribers sends inbox notifications to subscribers of

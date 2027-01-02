@@ -47,8 +47,8 @@ func notifyAutopilotReport(ctx context.Context, q *db.Queries, pub inbox.Publish
 		if told[id] {
 			continue
 		}
-		_, inserted, err := inbox.Deliver(ctx, q, pub, issueNotification(author, "member", id,
-			author.WorkspaceID, issueID, issue.Status, inbox.TypeAutopilotReport, "info", issue.Title, comment.Content, details, nil))
+		inserted, err := deliverMemberInboxItem(ctx, q, pub, id, author.WorkspaceID, author, issueID, issue.Status,
+			inbox.TypeAutopilotReport, "info", issue.Title, comment.Content, details, nil)
 		if err != nil {
 			return err
 		}
