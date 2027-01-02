@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 // RecordAgentArgsChange adds a counts-only audit row in the caller's settings transaction.
@@ -23,7 +24,7 @@ func RecordAgentArgsChange(ctx context.Context, q *db.Queries, agent db.Agent, r
 	})
 	_, err := q.CreateActivity(ctx, db.CreateActivityParams{
 		ID: dbid.NewV7(), WorkspaceID: agent.WorkspaceID,
-		ActorType: pgtype.Text{String: "member", Valid: true}, ActorID: userID,
+		ActorType: pgtype.Text{String: string(publicapiv1.ActorMember), Valid: true}, ActorID: userID,
 		Action: "agent_args_updated", Details: details,
 	})
 	return err
