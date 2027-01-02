@@ -205,6 +205,7 @@ admin: { label: t(($) => $.members.roles.admin.label), icon: Shield },
 member: { label: t(($) => $.members.roles.member.label), icon: User },
 guest: { label: t(($) => $.members.roles.guest.label), icon: Eye },
 const rc = useRoleLabels()[link.role];
+const ownFacts = currentMember && roleFacts[currentMember.role];
 function RolePermissions({ facts, showRestrictions = true }: { facts: (typeof roleFacts)[MemberRole]; showRestrictions?: boolean }) {
 facts.open_any_agent_secrets ? t(($) => $.members.role_facts.open_any)
 : facts.open_own_agent_secrets ? t(($) => $.members.role_facts.open_own)

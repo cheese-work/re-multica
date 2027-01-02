@@ -106,6 +106,9 @@ vi.mock("@tanstack/react-query", async () => ({
   },
   useQueryClient: () => ({
     invalidateQueries: mockInvalidateQueries,
+    setQueryData: (_key: unknown, update: (list: { id: string; settings: typeof data.settings }[]) => { settings: typeof data.settings }[]) => {
+      data.settings = update([{ id: "ws-1", settings: data.settings }])[0].settings;
+    },
     fetchQuery: vi.fn(),
   }),
 }));
@@ -271,6 +274,7 @@ describe("MembersTab", () => {
     expect(screen.queryByText("Cannot manage members")).toBeNull();
     expect(screen.queryByText("Cannot open agent secrets")).toBeNull();
     expect(Boolean(screen.queryByText("Can open secrets only on their own agents"))).toBe(ownPermission);
+    if (role === "guest") expect(screen.getAllByText("Guest")).toHaveLength(1);
   });
 
   it.each(["member", "guest"])("hides the permissions card and switch for %s when disabled", (role) => {
@@ -296,20 +300,40 @@ describe("MembersTab", () => {
     expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces", "list"] });
   });
 
-  it("keeps the full manager view when hidden and allows retry after a failed save", async () => {
-    data.settings.show_member_permissions = false;
-    updateWorkspace.mockRejectedValueOnce(new Error("offline"));
+  it.each([
+    { initial: true, displayed: "shown", saved: "Saved. The role summary is hidden from members and guests." },
+    { initial: false, displayed: "hidden", saved: "Saved. Members and guests can see their role summary." },
+  ])("keeps the last saved value ($displayed) until a retry succeeds", async ({ initial, displayed, saved }) => {
+    data.settings.show_member_permissions = initial;
+    const attempt = Promise.withResolvers<void>();
+    updateWorkspace.mockReturnValueOnce(attempt.promise);
     renderWithI18n(<MembersTab />);
     const control = screen.getByRole("switch", { name: /Show role permissions/ });
-    expect(control).not.toBeChecked();
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    expect(screen.getByText("When on, each person sees the actions their role allows.")).toBeVisible();
     expect(screen.getByText("Cannot manage members")).toBeVisible();
+
     const user = userEvent.setup();
-    await user.click(control);
-    await waitFor(() => expect(control).toBeEnabled());
-    expect(control).not.toBeChecked();
-    await user.click(control);
+    control.focus();
+    await user.keyboard("[Space]");
+    await waitFor(() => expect(control).toHaveAttribute("aria-disabled", "true"));
+    expect(control).toHaveFocus();
+    expect(control).toHaveAttribute("aria-checked", String(initial));
+    expect(status).toHaveTextContent("Saving...");
+    await user.keyboard("[Enter][Space]");
+    expect(updateWorkspace).toHaveBeenCalledTimes(1);
+
+    await act(async () => attempt.reject(new Error("offline")));
+    expect(await screen.findByText(`Couldn’t save. The summary is still ${displayed}.`)).toBe(status);
+    expect(control).toHaveFocus();
+    expect(control).toHaveAttribute("aria-checked", String(initial));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(control).toHaveFocus();
     expect(updateWorkspace).toHaveBeenCalledTimes(2);
-    expect(updateWorkspace).toHaveBeenLastCalledWith("ws-1", { settings: { github_enabled: true, show_member_permissions: true } });
+    expect(updateWorkspace).toHaveBeenLastCalledWith("ws-1", { settings: { github_enabled: true, show_member_permissions: !initial } });
+    expect(await screen.findByText(saved)).toBe(status);
+    expect(control).toHaveAttribute("aria-checked", String(!initial));
   });
 
   it("discloses the generated Admin secret grant where the role is chosen", async () => {

@@ -29,6 +29,7 @@ import type {
   MemberWithUser,
   PurchaseWorkspaceSeatsRequest,
   ShareLink,
+  Workspace,
   WorkspaceSeatPurchasePreview,
 } from "@multica/core/types";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -710,16 +711,37 @@ export function MembersTab() {
   const canManageWorkspace = currentMember?.role === "owner" || currentMember?.role === "admin";
 
   const showPermissions = workspace?.settings?.show_member_permissions !== false;
+  const ownFacts = currentMember && roleFacts[currentMember.role];
+  const hasOwnPermissions = ownFacts && Object.values(ownFacts).some(Boolean);
   const visibilityLabel = t(($) => $.members.show_permissions);
+  const visibilitySwitch = useRef<HTMLButtonElement>(null);
   const visibility = useMutation({
     mutationFn: async (visible: boolean) => {
       const fresh = (await api.listWorkspaces()).find((ws) => ws.id === wsId);
       if (!fresh) throw new Error("Workspace unavailable");
       return api.updateWorkspace(wsId, { settings: { ...fresh.settings, show_member_permissions: visible } });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: workspaceKeys.list() }),
-    onError: () => toast.error(t(($) => $.workspace.toast_save_failed)),
+    onSuccess: (_workspace, visible) => {
+      qc.setQueryData<Workspace[]>(workspaceKeys.list(), (list) => list?.map((item) => (
+        item.id === wsId
+          ? { ...item, settings: { ...item.settings, show_member_permissions: visible } }
+          : item
+      )));
+      void qc.invalidateQueries({ queryKey: workspaceKeys.list() });
+    },
   });
+  let visibilityMessage = "";
+  if (visibility.isPending) {
+    visibilityMessage = t(($) => $.workspace.saving);
+  } else if (visibility.isSuccess) {
+    visibilityMessage = showPermissions
+      ? t(($) => $.members.permissions_saved_shown)
+      : t(($) => $.members.permissions_saved_hidden);
+  } else if (visibility.isError) {
+    visibilityMessage = showPermissions
+      ? t(($) => $.members.permissions_failed_shown)
+      : t(($) => $.members.permissions_failed_hidden);
+  }
 
   // The Team panel's invite button links here with `?invite=1`; it waits for
   // the member list so only managers get the dialog. Billing links back with
@@ -1623,11 +1645,47 @@ export function MembersTab() {
           </div>
         </div>
 
-        {isPeopleView && currentMember && (canManageWorkspace || showPermissions) && (
+        {isPeopleView && currentMember && (canManageWorkspace || (showPermissions && hasOwnPermissions)) && (
           <SettingsCard>
             {canManageWorkspace && (
-              <SettingsRow label={visibilityLabel}>
-                <Switch aria-label={visibilityLabel} checked={showPermissions} disabled={visibility.isPending} onCheckedChange={(value) => visibility.mutate(value)} />
+              <SettingsRow
+                label={visibilityLabel}
+                description={(
+                  <>
+                    {t(($) => $.members.show_permissions_help)}
+                    <span className="flex flex-wrap items-center gap-x-2">
+                      <span role="status" aria-atomic="true" className={visibility.isError ? "text-destructive" : undefined}>
+                        {visibilityMessage}
+                      </span>
+                      {visibility.isError && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="px-0"
+                          onClick={() => {
+                            visibilitySwitch.current?.focus();
+                            visibility.mutate(visibility.variables);
+                          }}
+                        >
+                          {t(($) => $.members.retry)}
+                        </Button>
+                      )}
+                    </span>
+                  </>
+                )}
+              >
+                <Switch
+                  ref={visibilitySwitch}
+                  render={<button type="button" />}
+                  nativeButton
+                  className="after:-inset-y-3.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  aria-label={visibilityLabel}
+                  aria-disabled={visibility.isPending || undefined}
+                  checked={showPermissions}
+                  readOnly={visibility.isPending}
+                  onCheckedChange={(value) => visibility.mutate(value)}
+                />
               </SettingsRow>
             )}
             <div className="grid gap-3 p-4 sm:grid-cols-2">

@@ -2098,6 +2098,11 @@
     "remove_action": "Retirer de l'espace de travail",
     "cannot_demote_last_owner_title": "Promouvez d'abord un autre membre propriétaire — un espace de travail doit conserver au moins un propriétaire.",
     "show_permissions": "Afficher les permissions des rôles aux membres et aux invités",
+    "show_permissions_help": "Lorsque cette option est activée, chacun voit les actions autorisées par son rôle.",
+    "permissions_saved_shown": "Enregistré. Les membres et les invités peuvent voir le résumé de leur rôle.",
+    "permissions_saved_hidden": "Enregistré. Le résumé des rôles est masqué pour les membres et les invités.",
+    "permissions_failed_shown": "Échec de l’enregistrement. Le résumé reste visible.",
+    "permissions_failed_hidden": "Échec de l’enregistrement. Le résumé reste masqué.",
     "role_facts": {
       "open_any": "Peut ouvrir les secrets de tous les agents",
       "open_own": "Peut uniquement ouvrir les secrets de ses propres agents",
