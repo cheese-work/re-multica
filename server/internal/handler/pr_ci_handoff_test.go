@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -346,14 +347,100 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		}
 		t.Fatal("claim CI lookup did not finish")
 	}
+	t.Run("aged red review without a branch match hands back", func(t *testing.T) {
+		t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+		id := dbfx.Issue(t, "Red review without a matching author branch", testutil.Cols{
+			"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
+		})
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
+		dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+		dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+		dbfx.Task(t, worker, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed",
+			"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": "agent/another-branch"})
+		dbfx.Exec(t, "UPDATE github_pull_request SET branch='agent/no-matching-author' WHERE id=$1", pr.ID)
+		t.Cleanup(func() {
+			dbfx.Exec(t, "UPDATE github_pull_request SET branch=NULL WHERE id=$1", pr.ID)
+		})
+		red := clean
+		red.conclusion = "failure"
+		state.Store(red)
+		refresh(newHead)
+		row, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := testHandler.TaskService.EnqueueTaskForWorkflowHandoff(ctx, row, "", service.RunActor{}); err != nil {
+			t.Fatal(err)
+		}
+		claimRedReview := func(age string) {
+			t.Helper()
+			dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-$3::interval, not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", id, reviewer, age)
+			waitForClaimCI(t, id)
+			if task, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); task != "" {
+				t.Fatal("red CI dispatched a reviewer")
+			}
+		}
+		for _, tc := range []struct {
+			age  string
+			want int
+		}{{"29 minutes", 0}, {"31 minutes", 1}} {
+			claimRedReview(tc.age)
+			var sent int
+			dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note=$3",
+				id, worker, reviewCITimeoutNote(pr.PrNumber, newHead)).Scan(&sent)
+			if sent != tc.want {
+				t.Fatalf("after %s queued %d author hand-backs, want %d", tc.age, sent, tc.want)
+			}
+		}
+	})
+	if lateCI {
+		t.Run("red handback respects shared Stop history", func(t *testing.T) {
+			const branch = "agent/recovery-test"
+			id := dbfx.Issue(t, "Red review Stop", testutil.Cols{
+				"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
+			})
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
+			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+			dbfx.Exec(t, "UPDATE github_pull_request SET branch=$2 WHERE id=$1", pr.ID, branch)
+			t.Cleanup(func() { dbfx.Exec(t, "UPDATE github_pull_request SET branch=NULL WHERE id=$1", pr.ID) })
+			dbfx.Task(t, worker, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed",
+				"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": branch})
+			row, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prs, err := testHandler.Queries.ListPullRequestsByIssue(ctx, row.ID)
+			if err != nil || len(prs) != 1 {
+				t.Fatalf("linked PR: %v, %v", prs, err)
+			}
+			note := reviewCITimeoutNote(prs[0].PrNumber, prs[0].HeadSha)
+			dbfx.ExerciseRecoveryStops(t, id, worker, runtime, nil, func(t *testing.T, allow bool) {
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), id, note)
+				sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, prs[0], db.AgentTaskQueue{
+					AgentID: parseUUID(reviewer), OriginatorUserID: parseUUID(testUserID),
+				})
+				if (allow && (!sent || err != nil)) || (!allow && (sent || !errors.Is(err, errRecoveryStopped))) {
+					t.Fatalf("red handback sent=%t, err=%v, want allowed=%t", sent, err, allow)
+				}
+			})
+		})
+	}
 	t.Run("manual transition waits", func(t *testing.T) {
 		red := clean
 		red.conclusion = "failure"
 		state.Store(red)
 		refresh(newHead)
 		updateIssueForTest(t, issue, map[string]any{"status": review}).Want(http.StatusOK)
-		dbfx.Task(t, worker, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "workflow_step": "in_progress", "started_at": time.Now()})
-		dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		const authorBranch = "agent/rc-1469"
+		dbfx.Task(t, worker, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed",
+			"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": authorBranch})
+		if terminal == "fresh" {
+			t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+			dbfx.Exec(t, "UPDATE github_pull_request SET branch=$2 WHERE id=$1", pr.ID, authorBranch)
+		} else {
+			dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+		}
 		waitForClaimCI(t, issue)
 		before := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed"))
 		if task, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); task != "" {
@@ -362,10 +449,15 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		if got := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed")); got != before+1 {
 			t.Fatalf("delayed count changed by %v, want 1", got-before)
 		}
+		var loggedHead string
+		dbfx.QueryRow(t, "SELECT COALESCE(context->>'review_ci_logged_red_head','') FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer).Scan(&loggedHead)
+		if loggedHead != newHead {
+			t.Fatalf("red CI diagnostic recorded head %q, want %q", loggedHead, newHead)
+		}
 		var authorNotified bool
 		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE 'Review is waiting%')", issue, worker).Scan(&authorNotified)
 		if !authorNotified {
-			t.Fatal("the build agent did not get the CI timeout")
+			t.Fatal("the author agent did not get the CI hand-back")
 		}
 		state.Store(clean)
 		refresh(newHead)
