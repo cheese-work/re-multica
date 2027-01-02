@@ -609,7 +609,7 @@ WITH input AS (
         WHERE starts_with(entry.key, 'queue_member_')
     ) phase_counts
 ), transitions AS (
-    SELECT id, details, previous_phase, existing_member, phase, member_key, updated_details, next_phase, (existing_member AND previous_phase = 'queue/action_done' AND next_phase = 'queue/stalled') AS reopened
+    SELECT id, details, previous_phase, existing_member, phase, member_key, updated_details, next_phase, (previous_phase = 'queue/action_done' AND next_phase = 'queue/stalled') AS reopened
     FROM aggregate
 )
 UPDATE inbox_item notice SET

@@ -568,6 +568,8 @@
     "custom_args": {
       "intro": "Add CLI arguments passed when this agent starts.",
       "arguments_label": "Arguments",
+      "compaction_limit": "Compacts at {{limit, number}} tokens.",
+      "compaction_limit_unsupported": "No compaction limit is applied because this runtime has no reported Claude CLI version that supports it.",
       "arguments_description": "Each item is passed as one token. The list order is preserved.",
       "add_argument_action": "Add argument",
       "add_action": "Add",

@@ -66,6 +66,7 @@ import { useT, useTimeAgo } from "../../i18n";
 import { canFocusLocalEnvironments, focusLocalEnvironment } from "../../platform/environment-focus";
 import { useLocalDaemonStatus } from "../../platform/use-local-daemon-status";
 import { buildRuntimeMachines, type RuntimeMachine } from "../../runtimes/components/runtime-machines";
+import { EnvironmentScreenDialog } from "./environment-screen-dialog";
 import { EnvironmentLogDialog } from "./environment-log-dialog";
 import {
   displayHost,
@@ -569,6 +570,7 @@ function EnvironmentRow({
   const { t } = useT("issues");
   const timeAgo = useTimeAgo();
   const [logsOpen, setLogsOpen] = useState(false);
+  const [screenOpen, setScreenOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -676,6 +678,19 @@ function EnvironmentRow({
       ) : (
         <div className="flex items-start gap-2 px-2 py-2">{body}</div>
       )}
+      {env.kind === "android_atd" && live && (
+        <p className="px-2 pb-2 pl-8 text-caption text-muted-foreground">
+          {t(($) => $.environments.screen_atd)}
+        </p>
+      )}
+      {env.kind === "android_screen" && live && (
+        <div className="px-2 pb-2 pl-8">
+          <Button variant="outline" size="xs" onClick={() => setScreenOpen(true)} disabled={env.state !== "running" || access.offline}>
+            {t(($) => $.environments.view_screen)}
+          </Button>
+        </div>
+      )}
+      {screenOpen && <EnvironmentScreenDialog issueId={issueId} environmentId={env.id} title={title} onClose={() => setScreenOpen(false)} />}
       {pinned && (
         <div className="px-2 pb-2 pl-8">
           {env.excerpt && (

@@ -51,7 +51,10 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   no gate: do it and say what you chose.
 - For `gate: preview` or `decision_kind: gate2_preview`, supply
   `--concept-decision-url` or `concept_decision_url` in the question file. Link
-  directly to the owner's words or recorded concept decision. If a decision
+  directly to the owner's words or recorded concept decision. With an older
+  CLI that does not support this field, put a standalone line in the card
+  text (`--content-file`) in the form `Concept decision: https://example.com/decision`.
+  If both are supplied, the explicit field takes precedence. If a decision
   is missing, ask with `gate: design` before coding.
 - A preview answer applies to the appearance shown. Leave one option slot
   per question for the built-in **Sai hướng** choice. That choice sends the

@@ -7,9 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func (f *fallbackFixture) watchdog(want int) {
@@ -649,5 +651,42 @@ func TestRuntimeWatchdogGroupsDeliveryUntilLastAgentClears(t *testing.T) {
 	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id<>$2 AND NOT read
 		AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID, notice); n != 1 {
 		t.Fatal("a new machine incident must create a new unread notice")
+	}
+}
+
+func TestRuntimeWatchdogNewAgentReopensActionDoneMachineNotice(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	f.setOnline(0, true)
+	f.setOnline(1, true)
+	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-machine"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
+	f.exec("UPDATE agent_runtime SET paused_at=$2 WHERE id=$1", f.runtimes[0], f.now)
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.watchdog(1)
+	f.exec("UPDATE agent_runtime SET paused_at=NULL WHERE id=$1", f.runtimes[0])
+	f.watchdog(1)
+
+	var notice string
+	if err := f.pool.QueryRow(t.Context(), `UPDATE inbox_item SET archived=true WHERE workspace_id=$1
+		AND details->>'runtime_stall'='queue/action_done' AND read RETURNING id`, f.fx.WorkspaceID).Scan(&notice); err != nil {
+		t.Fatalf("archive settled notice: %v", err)
+	}
+	var unread int
+	f.svc.Bus.Subscribe(protocol.EventInboxUnread, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		if e.WorkspaceID == f.fx.WorkspaceID && payload["item_id"] == notice && payload["recipient_id"] == f.fx.UserID {
+			unread++
+		}
+	})
+	f.exec("UPDATE agent_runtime SET paused_at=$2 WHERE id=$1", f.runtimes[1], f.now)
+	secondAgent := f.fx.Agent(t, "second agent", f.runtimes[1])
+	f.fx.Task(t, secondAgent, testutil.Cols{
+		"runtime_id": f.runtimes[1], "status": "queued", "created_at": f.now.Add(-11 * time.Minute),
+	})
+	f.watchdog(1)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE id=$1 AND NOT read AND NOT archived
+		AND details->>'runtime_stall'='queue/stalled'`, notice); n != 1 || unread != 1 {
+		t.Fatalf("reopened notice rows = %d, unread events = %d, want one each", n, unread)
 	}
 }

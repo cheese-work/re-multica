@@ -300,7 +300,7 @@ WITH input AS (
         WHERE starts_with(entry.key, 'queue_member_')
     ) phase_counts
 ), transitions AS (
-    SELECT *, (existing_member AND previous_phase = 'queue/action_done' AND next_phase = 'queue/stalled') AS reopened
+    SELECT *, (previous_phase = 'queue/action_done' AND next_phase = 'queue/stalled') AS reopened
     FROM aggregate
 )
 UPDATE inbox_item notice SET

@@ -355,7 +355,7 @@ func runtimeMoveAttrs(m db.InsertRuntimeMoveParams) []any {
 // before. entries are already validated and authorized; keep lists their
 // runtimes. With keepCurrent the agent's own settings win over those of the
 // entry it is on, also when they changed after entries were built.
-func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entries []db.UpsertRuntimeOrderEntryParams, keep []pgtype.UUID, keepCurrent bool) (db.Agent, error) {
+func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entries []db.UpsertRuntimeOrderEntryParams, keep []pgtype.UUID, keepCurrent bool, readArgs func(context.Context, *db.Queries, db.Agent, pgtype.UUID) ([]string, error)) (db.Agent, error) {
 	updated := agent
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		change, err := PrepareRuntimeSwitch(ctx, qtx, agent.WorkspaceID, agent.ID, agent.RuntimeID, func(db.AgentRuntime) error { return nil })
@@ -369,6 +369,11 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 			return fmt.Errorf("remove entries: %w", err)
 		}
 		for _, entry := range entries {
+			if !keepCurrent || entry.RuntimeID != change.Agent.RuntimeID {
+				if err := s.auditRuntimeOrderArgs(ctx, qtx, change.Agent, entry, readArgs); err != nil {
+					return fmt.Errorf("audit entry arguments: %w", err)
+				}
+			}
 			if err := qtx.UpsertRuntimeOrderEntry(ctx, entry); err != nil {
 				return fmt.Errorf("save entry: %w", err)
 			}

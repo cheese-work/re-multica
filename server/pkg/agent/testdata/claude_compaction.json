@@ -1,0 +1,18 @@
+[
+  {"value":"99","tokens":0,"effective":200000},
+  {"value":"100","tokens":100000,"effective":100000},
+  {"value":"150","tokens":150000,"effective":150000},
+  {"value":"200","tokens":200000,"effective":200000},
+  {"value":"999","tokens":999000,"effective":200000},
+  {"value":"1000","tokens":1000000,"effective":200000},
+  {"value":"1001","tokens":0,"effective":200000},
+  {"value":"99999","tokens":0,"effective":200000},
+  {"value":"100000","tokens":100000,"effective":100000},
+  {"value":"200000","tokens":200000,"effective":200000},
+  {"value":"9999999","tokens":9999999,"effective":200000},
+  {"value":"","tokens":0,"effective":200000},
+  {"value":"text","tokens":0,"effective":200000},
+  {"value":"auto","tokens":0,"effective":200000},
+  {"value":"150k","tokens":150000,"effective":150000},
+  {"value":"0.15m","tokens":150000,"effective":150000}
+]

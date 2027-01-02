@@ -1492,6 +1492,23 @@ type InboxItem struct {
 	ResultAt      pgtype.Timestamptz `json:"result_at"`
 }
 
+type InstanceEmailRevision struct {
+	Version    int64              `json:"version"`
+	Settings   []byte             `json:"settings"`
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	ActorEmail pgtype.Text        `json:"actor_email"`
+	ChangedAt  pgtype.Timestamptz `json:"changed_at"`
+	Fallback   bool               `json:"fallback"`
+}
+
+type InstanceEmailTest struct {
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	Sender     string             `json:"sender"`
+	Version    int64              `json:"version"`
+	Attempt    pgtype.UUID        `json:"attempt"`
+	AcceptedAt pgtype.Timestamptz `json:"accepted_at"`
+}
+
 type InstanceTelemetryState struct {
 	Singleton         bool               `json:"singleton"`
 	InstanceID        pgtype.UUID        `json:"instance_id"`

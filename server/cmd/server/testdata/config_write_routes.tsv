@@ -206,6 +206,7 @@ http	POST	/api/daemon/register	protocol	DaemonRegister
 http	POST	/api/daemon/runtimes/{runtimeId}/cli-tools	protocol	ReportDaemonCLITools
 http	POST	/api/daemon/runtimes/{runtimeId}/environment-commands/claim	protocol	ClaimEnvironmentCommands
 http	POST	/api/daemon/runtimes/{runtimeId}/environment-commands/{commandId}/result	protocol	ReportEnvironmentCommandResult
+http	POST	/api/daemon/runtimes/{runtimeId}/environment-screen/{requestId}	protocol	ReportEnvironmentScreen
 http	POST	/api/daemon/runtimes/{runtimeId}/github-star/claim	protocol	ClaimDaemonGithubStarRequest
 http	POST	/api/daemon/runtimes/{runtimeId}/github-star/{requestId}/complete	protocol	CompleteDaemonGithubStarRequest
 http	POST	/api/daemon/runtimes/{runtimeId}/local-skills/import/{requestId}/result	protocol	ReportLocalSkillImportResult
@@ -269,6 +270,9 @@ http	POST	/api/inbox/{id}/snooze	non-config	SnoozeInboxItem
 http	POST	/api/inbox/{id}/unarchive	non-config	UnarchiveInboxItem
 http	POST	/api/inbox/{id}/unread	non-config	MarkInboxUnread
 http	POST	/api/inbox/{id}/unsnooze	non-config	UnsnoozeInboxItem
+http	POST	/api/instance/email/confirm	gated	Confirm
+http	POST	/api/instance/email/preview	non-config	Preview
+http	POST	/api/instance/email/test	non-config	Test
 http	POST	/api/instruction-changes/{id}/confirm	gated	ConfirmInstructionChange
 http	POST	/api/instruction-changes/{id}/reject	gated	RejectInstructionChange
 http	POST	/api/integrations/composio/connect/init	gated	ComposioConnectInit

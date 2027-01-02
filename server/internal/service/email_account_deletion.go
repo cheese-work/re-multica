@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"html"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -55,34 +57,57 @@ func (s *EmailService) SetAccountEmailSender(fn func(OutboundEmail) error) {
 // Like the sign-in code, it is printed to stdout only when no email backend
 // is configured.
 func (s *EmailService) SendAccountDeletionCode(msg AccountDeletionCodeEmail) error {
-	subject, body := buildAccountDeletionCodeEmail(msg, s.appURL)
+	settings := s.emailSettings()
+	subject, body := buildAccountDeletionCodeEmail(msg, s.appURL, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body, Code: msg.Code},
-		fmt.Sprintf("[DEV] Account deletion code for %s: %s", msg.To, msg.Code))
+		fmt.Sprintf("[DEV] Account deletion code for %s: %s", msg.To, msg.Code), settings)
 }
 
 // SendAccountDeletedEmail confirms a completed deletion to the address the
 // account used.
 func (s *EmailService) SendAccountDeletedEmail(msg AccountDeletedEmail) error {
-	subject, body := buildAccountDeletedEmail(msg)
+	settings := s.emailSettings()
+	subject, body := buildAccountDeletedEmail(msg, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
-		fmt.Sprintf("[DEV] Account deleted email to %s", msg.To))
+		fmt.Sprintf("[DEV] Account deleted email to %s", msg.To), settings)
 }
 
-func (s *EmailService) deliverEmail(msg OutboundEmail, devLine string) error {
+func (s *EmailService) deliverEmail(msg OutboundEmail, devLine string, settings SavedEmailSettings) error {
 	s.codeSenderMu.RLock()
 	sender := s.accountSender
 	s.codeSenderMu.RUnlock()
 	if sender != nil {
 		return sender(msg)
 	}
-	if s.smtpHost != "" {
-		return s.sendSMTP(msg.To, msg.Subject, msg.HTML)
-	}
-	if s.client == nil {
+	if s.client == nil && s.smtpHost == "" {
 		fmt.Println(devLine)
 		return nil
 	}
-	from, err := emailSender(s.fromEmail, false)
+	if !settings.Fallback && (settings.Address != "" || settings.Name != "") {
+		if err := s.sendEmail(msg, s.SettingsSender(settings.EmailSettings)); err == nil {
+			return nil
+		}
+		if err := s.sendEmail(msg, s.fromEmail); err != nil {
+			return err
+		}
+		slog.Warn("Instance mail sender failed; using environment sender", "version", settings.Version)
+		if s.failSettings != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := s.failSettings(ctx, settings.Version); err != nil {
+				slog.Warn("Could not record instance mail sender fallback", "version", settings.Version)
+			}
+		}
+		return nil
+	}
+	return s.sendEmail(msg, s.fromEmail)
+}
+
+func (s *EmailService) sendEmail(msg OutboundEmail, rawFrom string) error {
+	if s.smtpHost != "" {
+		return s.sendSMTP(msg.To, msg.Subject, msg.HTML, rawFrom)
+	}
+	from, err := emailSender(rawFrom, false)
 	if err != nil {
 		return err
 	}
@@ -304,7 +329,7 @@ const (
 	emailDangerLine = "#fecaca"
 )
 
-func buildAccountDeletionCodeEmail(msg AccountDeletionCodeEmail, appURL string) (subject, body string) {
+func buildAccountDeletionCodeEmail(msg AccountDeletionCodeEmail, appURL string, settings ...EmailSettings) (subject, body string) {
 	c := accountEmailLocale(msg.Language)
 	email := html.EscapeString(msg.To)
 	minutes := int(msg.ExpiresIn.Round(time.Minute) / time.Minute)
@@ -356,10 +381,10 @@ func buildAccountDeletionCodeEmail(msg AccountDeletionCodeEmail, appURL string) 
 		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.codeNotYouTitle), emailText, html.EscapeString(c.codeNotYouBody)+emailSecurityButton(appURL, twoFactorEmailLocale(c.lang).securityAction))
 
 	footer := html.EscapeString(fmt.Sprintf(c.codeFooter, msg.To))
-	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), footer)
+	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), footer, settings...)
 }
 
-func buildAccountDeletedEmail(msg AccountDeletedEmail) (subject, body string) {
+func buildAccountDeletedEmail(msg AccountDeletedEmail, settings ...EmailSettings) (subject, body string) {
 	c := accountEmailLocale(msg.Language)
 	email := html.EscapeString(msg.To)
 	deletedAt := msg.DeletedAt
@@ -396,7 +421,7 @@ func buildAccountDeletedEmail(msg AccountDeletedEmail) (subject, body string) {
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 8px 0;"><table role="presentation" width="100%%" cellspacing="0" cellpadding="0"><tr><td style="padding:16px 18px;border-radius:10px;background:%s;border:1px solid %s;"><div style="font-size:14px;line-height:22px;font-weight:700;color:%s;padding-bottom:4px;">%s</div><div style="font-size:14px;line-height:22px;color:%s;">%s</div></td></tr></table></td></tr>`,
 		emailDangerSoft, emailDangerLine, emailDanger, html.EscapeString(c.doneNotYouTitle), emailText, html.EscapeString(c.doneNotYouBody))
 
-	return c.doneSubject, accountEmailLayout(c.lang, c.donePreheader, b.String(), html.EscapeString(c.doneFooter))
+	return c.doneSubject, accountEmailLayout(c.lang, c.donePreheader, b.String(), html.EscapeString(c.doneFooter), settings...)
 }
 
 // writeAccountEmailPoint renders one numbered consequence. bodyHTML must
@@ -423,7 +448,19 @@ func workspaceListHTML(c accountEmailCopy, names []string) string {
 
 // accountEmailLayout wraps rows in the shared frame: a hidden preheader for
 // the inbox preview, the wordmark, a white card and a footer.
-func accountEmailLayout(lang, preheader, rows, footerHTML string) string {
+func accountEmailLayout(lang, preheader, rows, footerHTML string, settings ...EmailSettings) string {
+	var v EmailSettings
+	if len(settings) > 0 {
+		v = settings[0]
+	}
+	if v.Footer != "" {
+		footerHTML += "<br>" + html.EscapeString(v.Footer)
+	}
+	brand := "Multica"
+	if v.Logo != "" {
+		brand = fmt.Sprintf(`<img src="%s" alt="Multica" height="32" style="max-width:100%%;object-fit:contain;">`, html.EscapeString(v.Logo))
+	}
+
 	if footerHTML != "" {
 		footerHTML += "<br>"
 	}
@@ -433,9 +470,9 @@ func accountEmailLayout(lang, preheader, rows, footerHTML string) string {
 	fmt.Fprintf(&b, `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">%s</div>`, html.EscapeString(preheader))
 	fmt.Fprintf(&b, `<table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="background:%s;"><tr><td align="center" style="padding:32px 16px;">`, emailCanvas)
 	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;">`)
-	fmt.Fprintf(&b, `<tr><td style="padding:0 4px 16px 4px;font-size:18px;line-height:24px;font-weight:800;letter-spacing:-0.01em;color:%s;">Multica</td></tr>`, emailText)
+	fmt.Fprintf(&b, `<tr><td style="padding:0 4px 16px 4px;font-size:18px;line-height:24px;font-weight:800;letter-spacing:-0.01em;color:%s;">%s</td></tr>`, emailText, brand)
 	fmt.Fprintf(&b, `<tr><td style="background:#ffffff;border:1px solid %s;border-radius:14px;padding:24px;"><table role="presentation" width="100%%" cellspacing="0" cellpadding="0">%s</table></td></tr>`, emailBorder, rows)
-	fmt.Fprintf(&b, `<tr><td style="padding:16px 4px 0 4px;font-size:12px;line-height:18px;color:%s;">%s</td></tr>`, emailSubtle, footerHTML+emailSupportFooter(lang))
+	fmt.Fprintf(&b, `<tr><td style="padding:16px 4px 0 4px;font-size:12px;line-height:18px;color:%s;">%s</td></tr>`, emailSubtle, footerHTML+emailSupportFooter(lang, v.Support))
 	b.WriteString(`</table></td></tr></table></body></html>`)
 	return b.String()
 }

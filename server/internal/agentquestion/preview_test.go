@@ -65,3 +65,36 @@ func TestPreviewOptionAndAnswer(t *testing.T) {
 		t.Fatal("accepted an unsafe concept decision URL")
 	}
 }
+
+func TestPreviewConceptDecisionLine(t *testing.T) {
+	const link = "https://example.test/decision#owner"
+	for _, tc := range []struct {
+		name, text, explicit, want string
+	}{
+		{name: "standalone line", text: "Review the draft.\r\nConcept decision: " + link + "\r\nMore detail.", want: link},
+		{name: "unlabelled", text: link},
+		{name: "inline", text: "See Concept decision: " + link},
+		{name: "unsafe scheme", text: "Concept decision: javascript:alert(1)"},
+		{name: "explicit wins", text: "Concept decision: https://example.test/other", explicit: link, want: link},
+		{name: "invalid explicit wins", text: "Concept decision: " + link, explicit: "javascript:alert(1)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card, err := Normalize(Payload{
+				Gate: "preview", Text: tc.text, ConceptDecisionURL: tc.explicit,
+				Questions: []Question{{
+					ID: "look", Title: "Approve the appearance?",
+					Options: []Option{{ID: "approve", Label: "Approve"}, {ID: "change", Label: "Request changes"}},
+				}},
+			})
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "Concept decision: <URL>") {
+					t.Fatalf("expected an actionable refusal, got %v", err)
+				}
+				return
+			}
+			if err != nil || card.ConceptDecisionURL != tc.want {
+				t.Fatalf("concept decision URL = %q, error = %v, want %q", card.ConceptDecisionURL, err, tc.want)
+			}
+		})
+	}
+}
