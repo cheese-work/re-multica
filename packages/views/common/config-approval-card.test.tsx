@@ -16,7 +16,7 @@ vi.mock("@multica/core/api", () => ({
   errorCode: (error: { code?: string }) => error.code,
 }));
 vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: "owner" } }),
+  useAuthStore: (select: (state: { user: { id: string; timezone: string } }) => unknown) => select({ user: { id: "owner", timezone: "Asia/Ho_Chi_Minh" } }),
 }));
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "workspace", action_access: { view_config_approvals: canViewApprovals() } }),
@@ -292,6 +292,7 @@ it.each([true, false])("reviews and applies the machine request with paused=%s",
   const pauseReason = "  Maintenance\u200B window\nKeep this exact  ";
   get.mockResolvedValue({
     status: "pending", operation: "machine.pause.update.v1", can_decide: true,
+    expires_at: "2027-01-03T02:02:22Z",
     reason: "Prepare\u202E for an update",
     changes: { machine_name: "Test machine", active_runs: 2, paused, pause_reason: paused ? pauseReason : undefined },
   });
@@ -302,6 +303,7 @@ it.each([true, false])("reviews and applies the machine request with paused=%s",
   open();
   expect(await screen.findByRole("heading", { name: paused ? "Pause Test machine" : "Resume Test machine" })).toBeVisible();
   expect(screen.getByText("Prepare⟦U+202E⟧ for an update")).toBeVisible();
+  expect(screen.getByText("Answer by Jan 3, 2027, 9:02 AM")).toBeVisible();
   expect(screen.getByText("Active runs").nextElementSibling).toHaveTextContent(/^2$/);
   if (paused) {
     expect(screen.getByText("Pause reason").nextElementSibling?.textContent).toBe("  Maintenance⟦U+200B⟧ window\nKeep this exact  ");

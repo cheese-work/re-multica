@@ -189,7 +189,7 @@
     "failed": "No se pudo aplicar el cambio. Inténtalo de nuevo o pide una nueva solicitud.",
     "setup": "En un navegador compatible con llaves de acceso, abre",
     "settings": "Perfil → Verificación en dos pasos",
-    "expires": "Caduca {{time}}",
+    "answer_by": "Responde antes de {{time}}",
     "approve": "Aprobar con llave de acceso",
     "decline": "Rechazar",
     "agent": "el agente",

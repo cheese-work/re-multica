@@ -13,6 +13,8 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { getPasskey, isPasskeyPromptDismissed, passkeysUsable } from "../auth/passkey";
 import { useLocale, useT } from "../i18n";
 import { GitHubMark } from "../settings/components/github-mark";
+import { formatExactTime, formattableTimeZone } from "./relative-time";
+import { useViewingTimezone } from "./use-viewing-timezone";
 
 type Props = { workspaceId: string; proposalId: string };
 type ApprovalData = Awaited<ReturnType<typeof api.configApproval>>;
@@ -269,6 +271,7 @@ export function ConfigApprovalCard(props: Props) {
 
 function Approval({ workspaceId, proposalId, userId }: Props & { userId: string }) {
   const locale = useLocale();
+  const timeZone = formattableTimeZone(useViewingTimezone());
   const { t } = useT("common");
   const settingsPath = useWorkspacePaths().settings();
   const args = [workspaceId, proposalId] as const;
@@ -415,7 +418,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
       {workspaceSettings?.another_pending && <p>{t(($) => $.config_approval.another_context_pending)}</p>}
       {pending && workspaceSettings?.waiting_for_review && <p>{t(($) => $.config_approval.waiting_for_review)}</p>}
-      {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString(locale) })}</p>}
+      {pending && data.expires_at && <p>{t(($) => $.config_approval.answer_by, { time: formatExactTime(data.expires_at, locale, timeZone) })}</p>}
     </div>
     {(stale || failure === "failed") && <Button type="button" className="mt-3 min-h-11" variant="outline" onClick={async () => {
       setCopied(await copyText(`Please file a fresh configuration approval for proposal ${proposalId}. Keep the proposed values inside the approval card.`));

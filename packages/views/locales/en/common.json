@@ -189,7 +189,7 @@
     "failed": "The change could not be completed. Try again or ask for a new request.",
     "setup": "In a browser that supports passkeys, check",
     "settings": "Profile → Two-step verification",
-    "expires": "Expires {{time}}",
+    "answer_by": "Answer by {{time}}",
     "approve": "Approve with passkey",
     "decline": "Decline",
     "agent": "the agent",
