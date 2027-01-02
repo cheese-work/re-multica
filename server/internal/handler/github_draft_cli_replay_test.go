@@ -103,7 +103,15 @@ func TestManagedDraftCLIConcurrency(t *testing.T) {
 	defer daemon.Close()
 	dir := t.TempDir()
 	gh := filepath.Join(dir, "gh-fixture")
-	if err := os.WriteFile(gh, []byte("#!/bin/sh\nprintf 'created\n'\n"), 0700); err != nil {
+	if err := os.WriteFile(gh, []byte(`#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "new-13" ]; then
+    printf 'connection lost after submission\n' >&2
+    exit 1
+  fi
+done
+printf 'created\n'
+`), 0700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,14 +141,21 @@ func TestManagedDraftCLIConcurrency(t *testing.T) {
 		t.Fatalf("after a draft becomes ready: %s", got)
 	}
 	ready.Store(2)
-	if got := run(13); !strings.Contains(got, "requires --body") {
+	if got := run(13, "--body", "uncertain"); !strings.Contains(got, "connection lost after submission") {
+		t.Fatalf("uncertain gh exit: %s", got)
+	}
+	if got := run(14, "--body", "CLI fixture"); !strings.Contains(got, "ten open or reserved drafts") {
+		t.Fatalf("an uncertain create should retain its slot: %s", got)
+	}
+	ready.Store(3)
+	if got := run(15); !strings.Contains(got, "requires --body") {
 		t.Fatalf("before gh receives a rejected create: %s", got)
 	}
 	file := filepath.Join(dir, "body")
 	if err := os.WriteFile(file, []byte("Alternate body fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := run(14, "--body-file", file); got != "created (<nil>)" {
+	if got := run(16, "--body-file", file); got != "created (<nil>)" {
 		t.Fatalf("after releasing a rejected create: %s", got)
 	}
 
