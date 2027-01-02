@@ -132,6 +132,13 @@
     "error_unknown": "문제가 발생했습니다. 다시 시도하고, 계속되면 워크스페이스 관리자에게 문의하세요."
   },
   "config_approval": {
+    "pause_effect": "이 워크스페이스에서 이 머신의 모든 런타임이 새 작업 수락을 중지합니다. 진행 중인 실행은 계속됩니다.",
+    "resume_effect": "이 워크스페이스에서 이 머신의 런타임이 새 작업을 다시 수락할 수 있습니다.",
+    "pause_machine": "{{machine}} 일시 중지",
+    "resume_machine": "{{machine}} 재개",
+    "pause_reason": "일시 중지 이유",
+    "request_reason": "요청 이유",
+    "active_runs": "실행 중인 작업 수",
     "waiting_title": "승인 대기 중",
     "waiting_owner": "{{name}} · 워크스페이스 소유자",
     "ask_shared_issue": "공유 이슈에서 요청하기",
@@ -174,7 +181,7 @@
     "failed": "변경 사항을 적용하지 못했습니다. 다시 시도하거나 새 요청을 요청하세요.",
     "setup": "패스키를 지원하는 브라우저에서 다음 설정을 확인하세요",
     "settings": "프로필 → 2단계 인증",
-    "expires": "만료 {{time}}",
+    "answer_by": "응답 기한: {{time}}",
     "approve": "패스키로 승인",
     "decline": "거절",
     "agent": "에이전트",

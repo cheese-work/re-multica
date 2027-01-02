@@ -132,6 +132,13 @@
     "error_unknown": "問題が発生しました。再試行しても解決しない場合は、ワークスペース管理者にお問い合わせください。"
   },
   "config_approval": {
+    "pause_effect": "このワークスペース内にあるこのマシンのすべてのランタイムが新しい作業の受け付けを停止します。実行中の処理は継続します。",
+    "resume_effect": "このワークスペース内にあるこのマシンのランタイムは、新しい作業を再び受け付けられます。",
+    "pause_machine": "{{machine}} を一時停止",
+    "resume_machine": "{{machine}} を再開",
+    "pause_reason": "一時停止の理由",
+    "request_reason": "リクエストの理由",
+    "active_runs": "実行中のタスク数",
     "waiting_title": "承認待ち",
     "waiting_owner": "{{name}} · ワークスペースオーナー",
     "ask_shared_issue": "共有イシューで依頼する",
@@ -174,7 +181,7 @@
     "failed": "変更を適用できませんでした。もう一度試すか、新しいリクエストを依頼してください。",
     "setup": "パスキーに対応したブラウザーで次の設定を確認してください",
     "settings": "プロフィール → 2 段階認証",
-    "expires": "有効期限 {{time}}",
+    "answer_by": "回答期限：{{time}}",
     "approve": "パスキーで承認",
     "decline": "却下",
     "agent": "エージェント",

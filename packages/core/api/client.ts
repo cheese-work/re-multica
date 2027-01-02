@@ -1291,6 +1291,17 @@ const configApprovalOwner = z.discriminatedUnion("operation", [
       agent_id: z.uuid(), name: z.string(), provider: z.enum(["claude", "codex"]), autopilots: z.array(z.string()), private_autopilots: z.number().int().nonnegative(),
     })).optional(),
   }),
+  configApprovalOwnerFields.extend({
+    operation: z.literal("machine.pause.update.v1"),
+    reason: z.string(),
+    changes: z.object({
+      machine_name: z.string(),
+      active_runs: z.number().int().nonnegative(),
+    }).and(z.discriminatedUnion("paused", [
+      z.object({ paused: z.literal(true), pause_reason: z.string().min(1) }),
+      z.object({ paused: z.literal(false) }),
+    ])),
+  }),
 ]);
 const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
 function configApprovalPath(workspaceId: string, proposalId: string) {

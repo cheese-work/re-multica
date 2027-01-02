@@ -10,6 +10,8 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/spf13/cobra"
+
 	"github.com/multica-ai/multica/server/internal/cli"
 )
 
@@ -53,6 +55,11 @@ func runMachineCommand(t *testing.T, replies map[string]string, args ...string) 
 		reason := runtimePauseCmd.Flags().Lookup("reason")
 		_ = reason.Value.Set("")
 		reason.Changed = false
+		for _, cmd := range []*cobra.Command{runtimePauseCmd, runtimeResumeCmd} {
+			request := cmd.Flags().Lookup("request")
+			_ = request.Value.Set("")
+			request.Changed = false
+		}
 	})
 	read, write, err := os.Pipe()
 	if err != nil {
@@ -232,5 +239,19 @@ func TestRuntimeDrainTableHasOnlyPrintableText(t *testing.T) {
 	}
 	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 4 || !strings.Contains(lines[1], "#7 Sửa[8m2J login") || !strings.HasPrefix(lines[3], "Safe to shut down: not yet") {
 		t.Errorf("output = %q", out)
+	}
+}
+
+func TestRuntimePauseRequestKeepsExactReason(t *testing.T) {
+	const post = "POST /api/workspaces/22222222-2222-2222-2222-222222222222/machine-pause-proposals"
+	const reason = "  Replace disk — keep queued work  "
+	_, got, err := runMachineCommand(t, map[string]string{post: `{"id":"proposal-1"}`},
+		"pause", "rt-1", "--request", "Scheduled maintenance", "--reason", reason)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := got[post]; len(got) != 1 || body["paused"] != true || body["runtime_id"] != "rt-1" ||
+		body["pause_reason"] != reason || body["reason"] != "Scheduled maintenance" {
+		t.Fatalf("request = %v", got)
 	}
 }

@@ -113,7 +113,8 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.Queries.GetConfigApproval(r.Context(), db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
-	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation && p.Operation.String != workspaceSettingsOperation) {
+	if err != nil || (p.Operation.String != agentProfileOperation && p.Operation.String != workspaceRepoAddOperation &&
+		p.Operation.String != machinePauseOperation && p.Operation.String != workspaceSettingsOperation) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}
@@ -133,8 +134,22 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	response := map[string]any{"id": uuidToString(p.ID), "status": status}
 	if ownerPreview {
+		var changes any = json.RawMessage(p.Changes)
 		if p.Operation.String == agentProfileOperation {
 			response["target_name"] = targetName
+		}
+		if p.Operation.String == machinePauseOperation && status == "pending" {
+			preview, err := h.currentMachinePausePreview(r.Context(), p, task)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to read the machine's active runs")
+				return
+			}
+			if preview == nil {
+				status = "stale"
+				response["status"] = status
+			} else {
+				changes = preview
+			}
 		}
 		if p.Operation.String == workspaceSettingsOperation && p.Status == "pending" && status != "expired" {
 			var change workspaceConfigChange
@@ -155,7 +170,10 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		response["operation"] = p.Operation.String
 		response["target_agent_id"] = uuidToString(p.TargetAgentID)
-		response["changes"] = json.RawMessage(p.Changes)
+		response["changes"] = changes
+		if p.Operation.String == machinePauseOperation {
+			response["reason"] = p.Reason
+		}
 		response["can_decide"] = status == "pending"
 	} else if status == "pending" && configApprovalSupportsWaiting(p) && middleware.IsPrimaryLoginSession(r.Context()) {
 		waiting, err := h.approvalWaiting(r.Context(), p, task)
@@ -189,7 +207,7 @@ func configApprovalState(ctx context.Context, q *db.Queries, p db.AgentConfigPro
 		}
 		return status, target.Name, nil
 	}
-	if status == "pending" {
+	if status == "pending" && p.Operation.String != machinePauseOperation {
 		workspace, err := q.GetWorkspace(ctx, p.WorkspaceID)
 		if err != nil {
 			return "", "", err
@@ -230,14 +248,21 @@ func deliverConfigApproval(ctx context.Context, q *db.Queries, notices *inbox.De
 		links["comment_id"] = uuidToString(p.SourceID)
 	}
 	details, _ := json.Marshal(links)
-	title := "Review an agent profile change"
-	if p.Operation.String == workspaceRepoAddOperation {
+	var title string
+	switch p.Operation.String {
+	case machinePauseOperation:
+		title = "Review a machine pause or resume request"
+	case workspaceRepoAddOperation:
 		title = "Review a repository addition"
-	} else if p.Operation.String == workspaceSettingsOperation {
+	case workspaceSettingsOperation:
 		title = "Review provider limits"
+	default:
+		title = "Review an agent profile change"
 	}
+	chatOriginatorOnly := p.Operation.String == workspaceRepoAddOperation ||
+		p.Operation.String == workspaceSettingsOperation || p.Operation.String == machinePauseOperation
 	for _, member := range members {
-		if (p.Operation.String == workspaceRepoAddOperation || p.Operation.String == workspaceSettingsOperation) && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
+		if chatOriginatorOnly && p.SourceKind == "chat_message" && member.UserID != task.OriginatorUserID {
 			continue
 		}
 		if !capability.Can(member.Role, capability.WorkspaceConfigApprove, capability.Resource{Visible: true, Listed: true}) {

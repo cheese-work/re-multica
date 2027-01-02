@@ -12,10 +12,18 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { getPasskey, isPasskeyPromptDismissed, passkeysUsable } from "../auth/passkey";
 import { useLocale, useT } from "../i18n";
 import { GitHubMark } from "../settings/components/github-mark";
+import { formatExactTime, formattableTimeZone } from "./relative-time";
+import { useViewingTimezone } from "./use-viewing-timezone";
 
 type Props = { workspaceId: string; proposalId: string };
 type ApprovalData = Awaited<ReturnType<typeof api.configApproval>>;
 type Preview = Extract<Awaited<ReturnType<typeof api.configApproval>>, { operation: string }>;
+
+function visibleApprovalText(value: string) {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu, (character) =>
+    character === "\n" ? character : `⟦U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟧`,
+  );
+}
 
 function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.profile.update.v1" }> }) {
   const { t } = useT("common");
@@ -24,16 +32,16 @@ function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.p
       <section key={side} className="min-w-0 rounded-md border p-3">
         <h4 className="mb-2 font-semibold">{side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after)}</h4>
         <div className="text-caption font-medium">{t(($) => $.config_approval.description)}</div>
-        <p className="mt-1 break-words whitespace-pre-wrap">{data.changes[side].description || t(($) => $.config_approval.no_description)}</p>
+        <p className="mt-1 break-words whitespace-pre-wrap">{visibleApprovalText(data.changes[side].description) || t(($) => $.config_approval.no_description)}</p>
         <div className="mt-3 text-caption font-medium">{t(($) => $.config_approval.conversation_starters)}</div>
         {data.changes[side].conversation_starters.length ? <ol className="mt-1 list-decimal space-y-2 ps-5">
           {data.changes[side].conversation_starters.map(({ label, prompt }, index) => (
             <li key={index} className="break-words">
-              <span className="font-medium">{label}</span>
+              <span className="font-medium">{visibleApprovalText(label)}</span>
               {prompt.length > 240 ? <details>
                 <summary className="cursor-pointer text-muted-foreground">{t(($) => $.config_approval.show_prompt)}</summary>
-                <p className="whitespace-pre-wrap">{prompt}</p>
-              </details> : <p className="whitespace-pre-wrap">{prompt}</p>}
+                <p className="whitespace-pre-wrap">{visibleApprovalText(prompt)}</p>
+              </details> : <p className="whitespace-pre-wrap">{visibleApprovalText(prompt)}</p>}
             </li>
           ))}
         </ol> : <p>{t(($) => $.config_approval.no_starters)}</p>}
@@ -50,13 +58,33 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
   const github = path && !/\/(?:\.{0,2})$/.test(path) ? `https://github.com/${path}` : null;
   return <div className="mt-3 space-y-2">
     {github ? <a href={github} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 underline">
-      <GitHubMark className="size-4 shrink-0" /> <span className="min-w-0 break-all">{repo.url}</span>
-    </a> : <p className="break-all">{repo.url}</p>}
-    {repo.description && <p className="break-words whitespace-pre-wrap">{repo.description}</p>}
+      <GitHubMark className="size-4 shrink-0" /> <span className="min-w-0 break-all">{visibleApprovalText(repo.url)}</span>
+    </a> : <p className="break-all">{visibleApprovalText(repo.url)}</p>}
+    {repo.description && <p className="break-words whitespace-pre-wrap">{visibleApprovalText(repo.description)}</p>}
     {!!repo.sparse_paths?.length && <ul className="list-disc break-all ps-5" aria-label={t(($) => $.config_approval.sparse_paths)}>
-      {repo.sparse_paths.map((path) => <li key={path}>{path}</li>)}
+      {repo.sparse_paths.map((path) => <li key={path}>{visibleApprovalText(path)}</li>)}
     </ul>}
   </div>;
+}
+
+function MachinePausePreview({ data }: { data: Extract<Preview, { operation: "machine.pause.update.v1" }> }) {
+  const { t } = useT("common");
+  const { changes, reason } = data;
+  return <dl className="mt-3 space-y-2 break-words">
+    <div>{changes.paused ? t(($) => $.config_approval.pause_effect) : t(($) => $.config_approval.resume_effect)}</div>
+    {changes.paused && <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.pause_reason)}</dt>
+      <dd className="whitespace-pre-wrap">{visibleApprovalText(changes.pause_reason)}</dd>
+    </div>}
+    <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.request_reason)}</dt>
+      <dd className="whitespace-pre-wrap">{visibleApprovalText(reason)}</dd>
+    </div>
+    <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.active_runs)}</dt>
+      <dd>{changes.active_runs}</dd>
+    </div>
+  </dl>;
 }
 
 type BrakePreview = Extract<Preview, { operation: "workspace.settings.patch.v1" }>;
@@ -75,7 +103,7 @@ function ProviderBrakePreview({ data }: { data: BrakePreview }) {
       const destination = provider === "claude" ? "codex" : "claude";
       return limit && <li key={provider} className="break-words">
         <strong>{brakeProviders[provider]}</strong>{": "}{limit.mode === "stop" ? t(($) => $.config_approval.provider_stop_new_runs) : limit.mode} · <time dateTime={limit.until}>{new Date(limit.until).toLocaleString(locale)}</time>
-        <p>{limit.reason}</p>
+        <p>{visibleApprovalText(limit.reason)}</p>
         {limit.mode !== "normal" && <p>{t(($) => $.config_approval.provider_route_destination, { provider: brakeProviders[destination] })}</p>}
       </li>;
     })}
@@ -83,6 +111,7 @@ function ProviderBrakePreview({ data }: { data: BrakePreview }) {
 }
 
 const renderers = {
+  "machine.pause.update.v1": (data) => data.operation === "machine.pause.update.v1" && <MachinePausePreview data={data} />,
   "agent.profile.update.v1": (data) => data.operation === "agent.profile.update.v1" && <ProfilePreview data={data} />,
   "workspace.settings.patch.v1": (data) => data.operation === "workspace.settings.patch.v1" && <ProviderBrakePreview data={data} />,
   "workspace.repo.add.v1": (data) => data.operation === "workspace.repo.add.v1" && <RepositoryPreview data={data} />,
@@ -96,6 +125,7 @@ export function ConfigApprovalCard(props: Props) {
 
 function Approval({ workspaceId, proposalId, userId }: Props & { userId: string }) {
   const locale = useLocale();
+  const timeZone = formattableTimeZone(useViewingTimezone());
   const { t } = useT("common");
   const settingsPath = useWorkspacePaths().settings();
   const args = [workspaceId, proposalId] as const;
@@ -177,11 +207,25 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
   const pending = status === "pending" && !stale;
   const time = result?.applied_at ?? data.applied_at;
+  let title;
+  switch (data.operation) {
+    case "workspace.settings.patch.v1":
+      title = t(($) => $.config_approval.provider_limits);
+      break;
+    case "machine.pause.update.v1": {
+      const values = { machine: visibleApprovalText(data.changes.machine_name) };
+      title = data.changes.paused ? t(($) => $.config_approval.pause_machine, values) : t(($) => $.config_approval.resume_machine, values);
+      break;
+    }
+    case "workspace.repo.add.v1":
+      title = t(($) => $.config_approval.add_repo);
+      break;
+    case "agent.profile.update.v1":
+      title = t(($) => $.config_approval.update_profile, { agent: visibleApprovalText(data.target_name ?? "") || t(($) => $.config_approval.agent) });
+      break;
+  }
   return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
-    <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
-      ? t(($) => $.config_approval.add_repo)
-      : data.operation === "workspace.settings.patch.v1" ? t(($) => $.config_approval.provider_limits)
-      : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
+    <h3 className="break-words font-semibold">{title}</h3>
     {pending && renderers[data.operation](data)}
     {pending && impacts.length > 0 && <fieldset className="mt-3 space-y-2" disabled={!!step || checkingRoutes || routesLocked}>
       <legend className="font-semibold">{t(($) => $.config_approval.no_provider_route)}</legend>
@@ -223,7 +267,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       {pending && !checkingRoutes && !routeCheckFailed && routesNeedCheck && <p>{t(($) => $.config_approval.provider_routes_changed)}</p>}
       {failure === "setup" && <p>{t(($) => $.config_approval.setup)}{" "}
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
-      {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString(locale) })}</p>}
+      {pending && data.expires_at && <p>{t(($) => $.config_approval.answer_by, { time: formatExactTime(data.expires_at, locale, timeZone) })}</p>}
     </div>
     {(stale || failure === "failed") && <Button type="button" className="mt-3 min-h-11" variant="outline" onClick={async () => {
       setCopied(await copyText(`Please file a fresh configuration approval for proposal ${proposalId}. Keep the proposed values inside the approval card.`));

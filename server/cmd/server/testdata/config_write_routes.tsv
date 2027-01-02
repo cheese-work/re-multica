@@ -432,6 +432,7 @@ http	POST	/api/workspaces/{id}/discord/install	gated	RegisterDiscordBot
 http	POST	/api/workspaces/{id}/github/installations	gated	BindGitHubInstallation
 http	POST	/api/workspaces/{id}/lark/install/begin	gated	BeginLarkInstall
 http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
+http	POST	/api/workspaces/{id}/machine-pause-proposals	non-config	CreateMachinePauseProposal
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer
 http	POST	/api/workspaces/{id}/members	gated	CreateInvitation
 http	POST	/api/workspaces/{id}/model-connection/test	gated	TestModelConnection
