@@ -787,8 +787,8 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 func runProjectUpdate(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("folder") {
 		var otherFlag string
-		cmd.LocalNonPersistentFlags().Visit(func(flag *pflag.Flag) {
-			if otherFlag == "" && flag.Name != "folder" && flag.Name != "output" {
+		cmd.LocalNonPersistentFlags().VisitAll(func(flag *pflag.Flag) {
+			if flag.Changed && otherFlag == "" && flag.Name != "folder" && flag.Name != "output" {
 				otherFlag = flag.Name
 			}
 		})
