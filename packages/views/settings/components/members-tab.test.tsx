@@ -186,6 +186,7 @@ const member = (id: string, name: string, role: string) => ({
   user_id: id,
   workspace_id: "ws-1",
   role,
+  can_edit_team_app_access: false,
   name,
   email: `${name.toLowerCase().split(" ")[0]}@acme.dev`,
   avatar_url: null,
@@ -558,6 +559,23 @@ describe("MembersTab", () => {
       "href",
       "/acme/settings?tab=billing",
     );
+  });
+
+  it.each(["owner", "admin", "member", "guest"])("limits team app access editing to the owner (%s)", async (role) => {
+    data.members[0] = member("user-1", "Ada Lovelace", role);
+    data.members[2] = { ...member("user-3", "Alan Turing", "member"), can_edit_team_app_access: role === "owner" };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    const actions = screen.queryByRole("button", { name: "Actions for Alan Turing" });
+    if (role === "owner" || role === "admin") {
+      await user.click(actions!);
+      expect(await screen.findByRole("menu")).toBeVisible();
+    } else {
+      expect(actions).not.toBeInTheDocument();
+    }
+    const access = screen.queryByRole("menuitem", { name: "Connect team apps" });
+    if (role === "owner") expect(access).toBeVisible();
+    else expect(access).not.toBeInTheDocument();
   });
 
   it("tells a manager a removed member's paid seat stops being billed at the renewal", async () => {

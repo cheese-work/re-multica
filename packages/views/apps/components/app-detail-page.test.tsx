@@ -3,14 +3,15 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import type { AppsOverview, MemberRole, Project } from "@multica/core/types";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AppDetailPage } from "./app-detail-page";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("@multica/core/api", () => ({ ApiError: class ApiError extends Error {}, api: {
+vi.mock("@multica/core/api", async (original) => ({ ...(await original<object>()), api: {
+  checkGA4Access: vi.fn(), listMembers: vi.fn(),
   getAppsOverview: vi.fn(), listAppCatalog: vi.fn(), listAgents: vi.fn(), updateAgentApps: vi.fn(),
   listProjects: vi.fn(), getConnectorProject: vi.fn(), setConnectorProject: vi.fn(),
   listAppActivity: vi.fn(), getIssue: vi.fn(), requestTeamApp: vi.fn(), dismissTeamAppRequests: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 let overview: AppsOverview;
 
 beforeEach(() => {
+  vi.mocked(api.listMembers).mockResolvedValue([{ can_approve_workspace_config: true, name: "Ada" }] as never);
   viewer.role = "member";
   overview = {
     catalog_mode: "all", can_manage: false, personal: [],
@@ -368,5 +370,62 @@ describe("AppDetailPage", () => {
     expect(within(team).getByRole("button", { name: "Connect" })).toBeInTheDocument();
     await user.click(within(team).getByRole("button", { name: "Decline" }));
     await waitFor(() => expect(api.dismissTeamAppRequests).toHaveBeenCalledWith("notion"));
+  });
+});
+
+describe("Google Analytics setup", () => {
+  const property = { property: "properties/1", display_name: "Storefront" };
+  const configured = () => {
+    overview.can_connect_team_apps = true;
+    overview.ga4_viewer_email = "viewer@example.test";
+  };
+  it.each([
+    { partial: false, properties: [], message: /no readable properties/i },
+    { partial: false, properties: [property], message: /viewer access verified/i },
+    { partial: true, properties: [property], message: /some properties verified/i },
+  ])("reports discovery result $message", async ({ partial, properties, message }) => {
+    configured();
+    vi.mocked(api.checkGA4Access).mockResolvedValue({ partial, properties });
+    renderPage("ga4");
+    await userEvent.click(await screen.findByRole("button", { name: "Check access" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryAllByText("Not placed yet")).toHaveLength(properties.length);
+    expect(api.getConnectorProject).not.toHaveBeenCalled();
+    expect(api.listAppActivity).not.toHaveBeenCalled();
+  });
+  it.each([
+    [new ApiError("forbidden", 403, ""), /ask a workspace owner/i],
+    [new ApiError("denied", 502, "", { code: "ga4_viewer_denied" }), /rejected access/i],
+    [new ApiError("failed", 502, ""), /could not check access/i],
+    [new ApiError("unavailable", 404, ""), /unavailable on this server/i],
+  ] as const)("explains %s", async (error, message) => {
+    configured();
+    vi.mocked(api.checkGA4Access).mockRejectedValue(error);
+    renderPage("ga4");
+    await userEvent.click(await screen.findByRole("button", { name: "Check access" }));
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+  it("names the owner when the member lacks the right", async () => {
+    renderPage("ga4");
+    expect(await screen.findByText(/ask a workspace owner.*Ada/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check access" })).not.toBeInTheDocument();
+  });
+  it("offers no check on an unconfigured server", async () => {
+    overview.can_connect_team_apps = true;
+    renderPage("ga4");
+    expect(await screen.findByText(/unavailable on this server/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check access" })).not.toBeInTheDocument();
+  });
+  it("does not call GA4 offline", async () => {
+    configured();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      renderPage("ga4");
+      await userEvent.click(await screen.findByRole("button", { name: "Check access" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/offline/i);
+      expect(api.checkGA4Access).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+    }
   });
 });

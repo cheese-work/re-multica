@@ -50,11 +50,41 @@ func TestTeamConnectionGrant(t *testing.T) {
 	connect := func(source string) *testutil.Response {
 		return testutil.Call(t, f.h.ConnectTeamApp, request(f.member, source, map[string]string{"toolkit_slug": "mobbin"}))
 	}
+	assertOverview := func(source string, want bool) {
+		t.Helper()
+		var overview AppsOverviewResponse
+		testutil.Call(t, f.h.GetAppsOverview, request(f.member, source, nil)).Want(200).JSON(&overview)
+		if overview.CanManage || overview.CanConnectTeamApps != want {
+			t.Fatalf("overview for %s: can_manage=%t can_connect_team_apps=%t, want false/%t",
+				source, overview.CanManage, overview.CanConnectTeamApps, want)
+		}
+	}
+	assertMemberAction := func(viewer string, want bool) {
+		t.Helper()
+		r := withURLParam(request(viewer, "browser", nil), "id", testWorkspaceID)
+		var members []MemberWithUserResponse
+		testutil.Call(t, f.h.ListMembersWithUser, r).Want(200).JSON(&members)
+		for _, row := range members {
+			if row.ID == uuidToString(member.ID) {
+				if row.CanEditTeamAppAccess != want {
+					t.Fatalf("can_edit_team_app_access=%t, want %t", row.CanEditTeamAppAccess, want)
+				}
+				return
+			}
+		}
+		t.Fatal("member missing from the workspace list")
+	}
+	assertMemberAction(owner, true)
+	assertMemberAction(admin, false)
+	assertMemberAction(f.member, false)
+	assertOverview("browser", false)
 	change(admin, "browser", true, nil).Want(403)
 	change(owner, "task_token", true, nil).Want(403)
 	change(owner, "pat", true, nil).Want(403)
 	connect("browser").Want(403)
 	save(true)
+	assertOverview("browser", true)
+	assertOverview("pat", false)
 	connect("task_token").Want(403)
 	connect("pat").Want(403)
 	testutil.Call(t, f.h.UpdateAppSettings, request(f.member, "browser", nil)).Want(403)
@@ -87,6 +117,7 @@ func TestTeamConnectionGrant(t *testing.T) {
 	}
 	state := fake.state(t)
 	save(false)
+	assertOverview("browser", false)
 	if _, err := svc.CompleteCallback(t.Context(), state, "success", "ca_lost_access"); !errors.Is(err, errAppManagerRequired) {
 		t.Fatalf("expected permission refusal, got %v", err)
 	}

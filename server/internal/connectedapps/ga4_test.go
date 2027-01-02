@@ -24,6 +24,7 @@ func TestGA4Access(t *testing.T) {
 	client := *connectorHTTP
 	calls := 0
 	body := "{}"
+	nextStatus := http.StatusOK
 	client.Transport = firebaseRoundTripper(func(r *http.Request) (*http.Response, error) {
 		calls++
 		reply := body
@@ -49,6 +50,9 @@ func TestGA4Access(t *testing.T) {
 				t.Fatal("unexpected request")
 			}
 			if r.URL.Query().Get("pageToken") == "next" {
+				if nextStatus != http.StatusOK {
+					return &http.Response{StatusCode: nextStatus, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				}
 				reply = "{}"
 			}
 		}
@@ -65,6 +69,15 @@ func TestGA4Access(t *testing.T) {
 	if err != nil || calls != 3 || string(data) != `{"email":"connector@example.test","properties":[{"account":"accounts/1","property":"properties/2","display_name":"Demo"}]}` {
 		t.Fatalf("%s %v calls %d", data, err, calls)
 	}
+	if got := ga.ViewerEmail(ws); got != "connector@example.test" || ga.ViewerEmail("other") != "" || calls != 3 {
+		t.Fatalf("unexpected Viewer email or network request: %q, %d calls", got, calls)
+	}
+	nextStatus = http.StatusBadGateway
+	out, err = ga.Check(ctx, ws)
+	if err != nil || !out.Partial || len(out.Properties) != 1 {
+		t.Fatalf("expected verified properties from the completed page: %+v, %v", out, err)
+	}
+	nextStatus = http.StatusOK
 	for _, invalid := range []string{strings.Replace(body, "properties/2", "properties/invalid", 1), strings.Replace(body, `:"next"`, `:"repeat"`, 1)} {
 		original := body
 		body = invalid
