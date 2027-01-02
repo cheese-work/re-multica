@@ -463,6 +463,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 
 `project create --workflow <id|name|default>` 在创建时选择工作流，支持 ID 前缀或完整名称。省略此选项或传入 `default` 时使用工作区默认工作流。引用无效或有歧义时，不会创建项目。
 
+项目文件夹用于整理当前工作区中的项目。可用 ID、唯一名称或完整路径指定文件夹。重复创建文件夹会复用已有文件夹。以相同标题和显式指定的文件夹重复创建项目时，会返回冲突和已有项目 ID。请将移动文件夹与其他项目更新分开执行。
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
+
 - `--lead` 接受成员或智能体的名称。`--default-branch-hint` 只告诉智能体仓库的默认分支，不会切换分支。
 - 工作区的 `--context` 会提供给工作区里的每个智能体。`--slug` 创建后不能修改；`--issue-prefix` 会转成大写，修改它会给所有现有任务重新编号，外部引用里的旧编号随之失效。
 - `workspace setup` 会用同一服务器上已有工作区的智能体、Skill 和小队创建新工作区，并等待一个智能体完成一条检查任务。创建前，每个智能体的运行时都必须在线且归你所有。环境变量、MCP 配置和运行时配置不会被复制；加上 `--copy-context` 会同时复制上下文。中断后用 `--resume` 重新运行即可完成。
