@@ -611,17 +611,20 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 	if len(trackingRefs) != 0 {
 		// Manual updates to remote-tracking refs can point at already published
 		// commits. Preserve the ref itself when its reflog records a local update.
-		// A normal fetch/push advances these refs using Git's remote operations.
+		// Fetch, pull and push can advance these refs. Their reflog messages
+		// are not proof of publication; the commits still need ancestry proof.
 		for _, ref := range trackingRefs {
 			action, err := runGit("reflog", "show", "-1", "--format=%H %gs", ref)
 			if err != nil {
-				return checkoutStateUnknown
+				return pass.record(dir, checkoutStateUnknown, "tracking reflog unreadable")
 			}
 			if action == "" {
 				continue
 			}
 			_, action, _ = strings.Cut(action, " ")
-			if !strings.HasPrefix(action, "fetch ") && !strings.HasPrefix(action, "fetch:") && action != "update by push" && !strings.HasPrefix(action, "clone:") {
+			if !strings.HasPrefix(action, "fetch ") && !strings.HasPrefix(action, "fetch:") &&
+				!strings.HasPrefix(action, "pull ") && !strings.HasPrefix(action, "pull:") &&
+				action != "update by push" && !strings.HasPrefix(action, "clone:") {
 				return pass.record(dir, checkoutStateUnpushed, "unpublished tracking ref")
 			}
 		}
@@ -665,7 +668,7 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 
 	known, missing, err := splitOriginCommitTips(local, snapshot.advertised)
 	if err != nil {
-		return checkoutStateUnknown
+		return pass.record(dir, checkoutStateUnknown, "origin refs unreadable in checkout")
 	}
 	state := prove(local, known)
 	if state != checkoutStatePushedUnmerged && len(missing) != 0 {

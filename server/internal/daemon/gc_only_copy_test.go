@@ -69,9 +69,11 @@ func TestGCKeepsOnlyCopy(t *testing.T) {
 		{"clean", ":", true},
 		{"origin-offline", ":", false},
 		{"origin-advanced", ":", true},
+		{"pulled-then-origin-advanced", "git pull -q --ff-only", true},
 		{"unpushed", branch, false},
 		{"local-tag-on-published-commit", "git tag keep HEAD", false},
 		{"moved-tracking-ref", "git update-ref refs/remotes/origin/other HEAD", false},
+		{"local-pull-tracking-ref", branch + " && git pull -q --ff-only . HEAD:refs/remotes/origin/local && git switch -q main && git branch -qD work && git reflog expire --expire=now HEAD && git update-ref -d ORIG_HEAD", false},
 		{"stash", "echo work >>README.md && git stash -q", false},
 		{"light-tag", branch + " && git tag keep && git switch -q main && git branch -qD work", false},
 		{"annotated-tag", branch + " && git -c tag.gpgsign=false tag -am keep keep && git switch -q main && git branch -qD work && git reflog expire --expire=now HEAD", false},
@@ -132,6 +134,10 @@ func TestGCKeepsOnlyCopy(t *testing.T) {
 				} else {
 					runGitForGC(t, "", "clone", origin, checkout)
 				}
+				if tc.name == "pulled-then-origin-advanced" {
+					runGitForGC(t, seed, "commit", "--allow-empty", "-m", "published before pull")
+					runGitForGC(t, seed, "push", origin, "main")
+				}
 				cmd := exec.Command("sh", "-ec", tc.script, "fixture", origin)
 				cmd.Dir = checkout
 				cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=4",
@@ -142,7 +148,7 @@ func TestGCKeepsOnlyCopy(t *testing.T) {
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("setup: %v: %s", err, out)
 				}
-				if tc.name == "origin-advanced" {
+				if tc.name == "origin-advanced" || tc.name == "pulled-then-origin-advanced" {
 					runGitForGC(t, seed, "commit", "--allow-empty", "-m", "new origin tip")
 					runGitForGC(t, seed, "push", origin, "main")
 				}
