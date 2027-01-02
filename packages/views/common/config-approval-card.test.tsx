@@ -229,6 +229,8 @@ it("shows the exact SSH clone address and links it to the GitHub repository", as
   expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", "https://github.com/example/repository");
 });
 
+const independentReviewUnavailable = "You can't approve this yet. It needs an independent review first, and that step isn't available yet.";
+
 it("shows the issue-source context and token while independent review is pending", async () => {
   list.mockResolvedValue([{ id: "proposal", source_id: "issue" }]);
   get.mockResolvedValue({
@@ -237,6 +239,7 @@ it("shows the issue-source context and token while independent review is pending
     can_decide: false,
     can_decline: true,
     waiting_for_review: true,
+    expires_at: "2099-01-01T00:00:00Z",
     changes: {
       before: { context: "Use the shared handbook. Ask the lead. Keep notes. Use email.\n- Archive the report. Keep it in the shared channel.\n- Leave the digest alone." },
       after: { context: "Use the shared handbook. Ask the owner. Keep notes. Use chat.\n- Archive the report. Keep it in the private channel.\n- Leave the digest alone." },
@@ -245,9 +248,10 @@ it("shows the issue-source context and token while independent review is pending
   });
   decide.mockResolvedValueOnce({ status: "declined" });
   open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="issue" />);
-  expect(await screen.findByText(/^Review does not start automatically\./)).toBeInTheDocument();
+  expect(await screen.findByText(independentReviewUnavailable)).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Update Agent context" })).toBeVisible();
   expect(screen.getByText("3 text changes")).toBeVisible();
+  expect(screen.queryByText(/^Answer by /)).not.toBeInTheDocument();
   const before = screen.getByRole("heading", { name: "Before" }).closest("section")!;
   const after = screen.getByRole("heading", { name: "After" }).closest("section")!;
   expect(Array.from(before.querySelectorAll("p"), (sentence) => sentence.textContent?.trimEnd())).toEqual([
@@ -266,9 +270,9 @@ it("shows the issue-source context and token while independent review is pending
 });
 
 it.each([
-  ["## Release notes\n  Send the report.\n\nCheck the queue.", "0 text changes"],
+  ["## Release notes\n  Send the report.\n\nCheck the queue.", "2 changes (white space only)"],
   ["## Release notes\n  Send the\nreport.\n\nCheck the inbox.", "1 text change"],
-])("shows whitespace changes without counting them in %j", async (context, changeCount) => {
+])("shows whitespace edits and labels whitespace-only proposals in %j", async (context, changeCount) => {
   get.mockResolvedValue({
     status: "pending",
     operation: "workspace.settings.patch.v1",
@@ -285,12 +289,29 @@ it.each([
   open();
   expect(await screen.findByText("Keep⟦U+202E⟧ layout consistent")).toBeVisible();
   expect(screen.getByText(changeCount)).toBeVisible();
-  expect(screen.getByText("Another Agent context proposal for this issue is waiting.")).toBeVisible();
+  expect(screen.getByText("Another Agent context proposal for this issue is pending.")).toBeVisible();
   const after = within(screen.getByRole("region", { name: "After" }));
   expect(after.getByText("## Release notes")).toBeVisible();
   expect(after.getByText("··")).toBeVisible();
   expect(after.getAllByText("↵").length).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["rm -rf /tmp/cache", "rm -rf / tmp/cache", "1 change (white space only)"],
+  ["jobs:\n  build:\n    runs-on: linux", "jobs:\n    build:\n      runs-on: linux", "2 changes (white space only)"],
+])("counts spacing changes in %j", async (before, after, count) => {
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    changes: { before: { context: before }, after: { context: after } },
+  });
+  open();
+  expect(await screen.findByText(count)).toBeVisible();
+  expect(screen.queryByText("0 text changes")).not.toBeInTheDocument();
 });
 
 it.each([true, false])("reviews and applies the machine request with paused=%s", async (paused) => {
@@ -340,7 +361,7 @@ it("shows mixed workspace settings without approval or provider confirmations", 
     changes: { before: {}, after: { ...brake.changes.after, run_preset_steps: false } },
   });
   open();
-  expect(await screen.findByText(/^Review does not start automatically\./)).toBeInTheDocument();
+  expect(await screen.findByText(independentReviewUnavailable)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Decline" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();

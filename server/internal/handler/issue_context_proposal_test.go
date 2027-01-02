@@ -78,8 +78,8 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 			middleware.Principal{CredentialType: middleware.CredentialSessionBearer, UserID: user, Client: auth.SessionClientLogin}))
 	}
 	public := testutil.Call(t, testHandler.GetConfigApproval, request(member, http.MethodGet, "/")).Want(http.StatusOK).Map()
-	if public["changes"] != nil || public["reason"] != nil || public["another_pending"] != nil {
-		t.Fatal("non-owner received a proposal diff")
+	if public["changes"] != nil || public["reason"] != nil || public["another_pending"] != nil || public["waiting"] != nil {
+		t.Fatal("non-owner received a proposal diff or an owner waiting state")
 	}
 	preview := testutil.Call(t, testHandler.GetConfigApproval, request(owner, http.MethodGet, "/")).Want(http.StatusOK).Map()
 	if preview["can_decide"] != false || preview["can_decline"] != true || preview["waiting_for_review"] != true ||
@@ -102,6 +102,11 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 	list := testutil.Call(t, testHandler.ListConfigApprovals, request(owner, http.MethodGet, "/?issue_id="+issue)).Want(http.StatusOK)
 	if !strings.Contains(list.Body.String(), id) {
 		t.Fatal("proposal is missing from its issue")
+	}
+	var requests int
+	if err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM inbox_item
+		WHERE type = 'config_approval_requested' AND details->>'proposal_id' = $1`, id).Scan(&requests); err != nil || requests != 0 {
+		t.Fatalf("proposal awaiting independent review appeared in the approval inbox: %d (%v)", requests, err)
 	}
 	testutil.Call(t, testHandler.DeclineWorkspaceConfigApproval, request(member, http.MethodPost, "/")).Want(http.StatusForbidden)
 	testutil.Call(t, testHandler.DeclineWorkspaceConfigApproval, request(owner, http.MethodPost, "/")).Want(http.StatusOK)

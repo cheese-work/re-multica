@@ -90,12 +90,28 @@ function contextHeadings(units: string[]) {
 }
 
 type ContextRow = { heading?: string; parts: Change[] };
-type ContextPreview = { before: ContextRow[]; after: ContextRow[]; count: number };
+type ContextPreview = { before: ContextRow[]; after: ContextRow[]; count: number; whitespaceOnly?: boolean };
 
 const withoutWhitespace = (text: string) => text.replace(/\s+/gu, "");
 
+function whitespaceByTextOffset(text: string) {
+  const gaps = new Map<number, string>();
+  let whitespaceLength = 0;
+  for (const match of text.matchAll(/\s+/gu)) {
+    gaps.set(match.index - whitespaceLength, match[0]);
+    whitespaceLength += match[0].length;
+  }
+  return gaps;
+}
+
+function countWhitespaceChanges(before: string, after: string) {
+  const oldGaps = whitespaceByTextOffset(before);
+  const newGaps = whitespaceByTextOffset(after);
+  const offsets = new Set([...oldGaps.keys(), ...newGaps.keys()]);
+  return Array.from(offsets).filter((offset) => oldGaps.get(offset) !== newGaps.get(offset)).length;
+}
+
 function countContextChanges(before: string, after: string): number | undefined {
-  if (withoutWhitespace(before) === withoutWhitespace(after)) return 0;
   const words = diffWords(before, after, { maxEditLength: MAX_CONTEXT_DIFF_EDITS });
   if (!words) return undefined;
   let count = 0;
@@ -115,7 +131,10 @@ function previewContextChange(before: string, after: string | undefined): Contex
   const preview: ContextPreview = { before: [], after: [], count: 0 };
   if (after === undefined || before === after) return preview;
 
-  const wordChangeCount = countContextChanges(before, after);
+  preview.whitespaceOnly = withoutWhitespace(before) === withoutWhitespace(after);
+  const wordChangeCount = preview.whitespaceOnly
+    ? countWhitespaceChanges(before, after)
+    : countContextChanges(before, after);
   const oldUnits = contextUnits(before);
   const newUnits = contextUnits(after);
   const oldHeadings = contextHeadings(oldUnits);
@@ -195,7 +214,9 @@ function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation
       <div className="text-caption font-medium">{t(($) => $.config_approval.request_reason)}</div>
       <p className="break-words whitespace-pre-wrap">{visibleApprovalText(data.reason)}</p>
     </div>}
-    {newContext !== undefined && <p className="mt-2 font-medium">{t(($) => $.config_approval.context_change_count, { count: contextPreview.count })}</p>}
+    {newContext !== undefined && <p className="mt-2 font-medium">{contextPreview.whitespaceOnly
+      ? t(($) => $.config_approval.context_whitespace_count, { count: contextPreview.count })
+      : t(($) => $.config_approval.context_change_count, { count: contextPreview.count })}</p>}
     <div className="mt-2 grid gap-3 @sm:grid-cols-2">
       {(["before", "after"] as const).map((side) => {
         const heading = side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after);
@@ -443,7 +464,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
       {workspaceSettings?.another_pending && <p>{t(($) => $.config_approval.another_context_pending)}</p>}
       {pending && workspaceSettings?.waiting_for_review && <p>{t(($) => $.config_approval.waiting_for_review)}</p>}
-      {pending && data.expires_at && <p>{t(($) => $.config_approval.answer_by, { time: formatExactTime(data.expires_at, locale, timeZone) })}</p>}
+      {pending && !workspaceSettings?.waiting_for_review && data.expires_at && <p>{t(($) => $.config_approval.answer_by, { time: formatExactTime(data.expires_at, locale, timeZone) })}</p>}
     </div>
     {(stale || failure === "failed") && <Button type="button" className="mt-3 min-h-11" variant="outline" onClick={async () => {
       setCopied(await copyText(`Please file a fresh configuration approval for proposal ${proposalId}. Keep the proposed values inside the approval card.`));
