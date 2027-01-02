@@ -61,6 +61,7 @@ export type CreateCommentSubIssueRequest =
 export interface UpdateIssueRequest {
   cancel_runs?: "stop" | "keep";
   confirm_audience_expansion?: boolean;
+  confirm_repository_loss?: boolean;
  blocked_by?: string[];
  remove_blocked_by?: string[];
   /** Legacy aggregate compare-and-swap token. New text editors use field
@@ -175,6 +176,7 @@ export interface MoveIssueRequest
     | "project_id"
     | "cancel_runs"
     | "confirm_audience_expansion"
+    | "confirm_repository_loss"
     | "stop_previous_assignee_runs"
   > {
   before_id: string | null;

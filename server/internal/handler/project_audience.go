@@ -54,15 +54,22 @@ func audienceApproval(r *http.Request, confirmed bool) error {
 type issueProjectMoveKey struct{}
 
 type issueProjectMove struct {
-	source   pgtype.UUID
-	approval error
+	source                  pgtype.UUID
+	approval                error
+	repositoryLossConfirmed bool
+	machine                 bool
 }
 
-func withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, confirmed bool) context.Context {
+func withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, confirmed, repositoryLossConfirmed bool) context.Context {
 	if _, ok := fields["project_id"]; !ok {
 		return ctx
 	}
-	return context.WithValue(ctx, issueProjectMoveKey{}, issueProjectMove{source, audienceApproval(r, confirmed)})
+	principal, _ := middleware.PrincipalFromContext(r.Context())
+	machine := isMachineCredentialActor(r) || principal.CredentialType == middleware.CredentialTaskToken
+	return context.WithValue(ctx, issueProjectMoveKey{}, issueProjectMove{
+		source: source, approval: audienceApproval(r, confirmed),
+		repositoryLossConfirmed: repositoryLossConfirmed, machine: machine,
+	})
 }
 
 func checkProjectMove(ctx context.Context, q *db.Queries, workspace, source, target pgtype.UUID, approval error) error {

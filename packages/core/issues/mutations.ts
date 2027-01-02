@@ -801,9 +801,8 @@ export function useBatchUpdateIssues() {
       properties?: BatchIssuePropertyOps;
     }) => {
       return withBatchCancelRunsChoice(ids, (targetIds, action) =>
-        retryBatchAudienceConfirmation(targetIds, (issueIds, confirmed) => {
-          const patch = action ? { ...updates, cancel_runs: action } : { ...updates };
-          if (confirmed) patch.confirm_audience_expansion = true;
+        retryBatchAudienceConfirmation(targetIds, (issueIds, confirmation) => {
+          const patch = { ...updates, ...confirmation, ...(action ? { cancel_runs: action } : {}) };
           return labels || properties
             ? api.batchUpdateIssues(issueIds, patch, { labels, properties })
             : api.batchUpdateIssues(issueIds, patch);

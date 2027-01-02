@@ -58,6 +58,7 @@ func addIssueBatchUpdateFlags(cmd *cobra.Command) {
 	f.String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	f.Bool("unassign", false, "Remove the assignee")
 	f.String("project", "", "Project ID (use --project \"\" to clear)")
+	f.Bool("confirm-repository-loss", false, "Confirm project moves after reviewing the affected repositories")
 	f.String("start-date", "", "Start date (YYYY-MM-DD; pass empty string to clear)")
 	f.String("due-date", "", "Due date (YYYY-MM-DD; pass empty string to clear)")
 	f.String("parent", "", "Parent issue ID (use --parent \"\" to clear)")
@@ -172,6 +173,9 @@ func buildIssueBatchUpdateBody(ctx context.Context, client *cli.APIClient, cmd *
 				return nil, fmt.Errorf("resolve project: %w", err)
 			}
 			updates["project_id"] = project.ID
+		}
+		if confirmed, _ := flags.GetBool("confirm-repository-loss"); confirmed {
+			updates["confirm_repository_loss"] = true
 		}
 	}
 	for _, name := range []string{"start-date", "due-date"} {

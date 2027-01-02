@@ -365,7 +365,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, params *db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, error) {
 	move, checksProject := ctx.Value(issueProjectMoveKey{}).(issueProjectMove)
 	if checksProject {
-		if err := checkProjectMove(ctx, q, workspaceID, move.source, params.ProjectID, move.approval); err != nil {
+		if err := checkIssueProjectMove(ctx, q, workspaceID, params.ID, params.ProjectID, move); err != nil {
 			return db.Issue{}, err
 		}
 	}
@@ -4300,6 +4300,7 @@ func (h *Handler) createIssueRunOutcome(
 type UpdateIssueRequest struct {
 	CancelRuns               string  `json:"cancel_runs,omitempty"`
 	ConfirmAudienceExpansion bool    `json:"confirm_audience_expansion"`
+	ConfirmRepositoryLoss    bool    `json:"confirm_repository_loss"`
 	ExpectedRevision         *int64  `json:"expected_revision,omitempty"`
 	Title                    *string `json:"title"`
 	// TitleBase is the title adopted by the editor before producing Title. It
@@ -4966,7 +4967,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// The agent this write hands the issue to gets the change as its own run,
 	// not also through its event wakeups.
 	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
-	writeCtx = withIssueProjectMove(writeCtx, r, prevIssue.ProjectID, rawFields, req.ConfirmAudienceExpansion)
+	writeCtx = withIssueProjectMove(writeCtx, r, prevIssue.ProjectID, rawFields, req.ConfirmAudienceExpansion, req.ConfirmRepositoryLoss)
 	deadline.member = parseUUID(userID)
 	writeCtx = context.WithValue(writeCtx, deadlineEditKey{}, deadline)
 	writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.CancelRuns, callerType, callerID, callerRun)
@@ -6053,7 +6054,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		writeCtx := withIssueProjectMove(r.Context(), r, prevIssue.ProjectID, rawUpdates, req.Updates.ConfirmAudienceExpansion)
+		writeCtx := withIssueProjectMove(r.Context(), r, prevIssue.ProjectID, rawUpdates, req.Updates.ConfirmAudienceExpansion, req.Updates.ConfirmRepositoryLoss)
 		deadline.member = parseUUID(userID)
 		writeCtx = context.WithValue(writeCtx, deadlineEditKey{}, deadline)
 		if params.Status.String == issuestatus.Cancelled {
@@ -6070,7 +6071,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if move, ok := writeCtx.Value(issueProjectMoveKey{}).(issueProjectMove); ok {
-				err := checkProjectMove(writeCtx, h.Queries, wsUUID, move.source, params.ProjectID, move.approval)
+				err := checkIssueProjectMove(writeCtx, h.Queries, wsUUID, params.ID, params.ProjectID, move)
 				if denial := audienceError(err); denial != nil {
 					skip(issueID, identifier, denial.code, denial.message)
 					continue

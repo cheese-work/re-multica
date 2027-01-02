@@ -125,6 +125,12 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 			}
 		})
 	}
+	var notices int
+	dbfx.QueryRow(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='system'
+		AND content LIKE '%example/other%' AND content LIKE '%Token scope%' AND content LIKE '%Resources%'`, issueID).Scan(&notices)
+	if notices != 1 {
+		t.Fatalf("repository scope denials wrote %d notices, want one", notices)
+	}
 	t.Run("read admission preserves scope and write access", func(t *testing.T) {
 		t.Setenv("GITHUB_API_HEADROOM_FLOOR", "500")
 		_, key := generateTestRSAKeyPEM(t)

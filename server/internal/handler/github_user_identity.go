@@ -1184,7 +1184,12 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 			writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
 			return
 		}
-		if !ok || !managedRepoTokenAllows(scope.repos, owner, repo) || !managedRepoTokenAllows(approved, owner, repo) {
+		inScope := ok && managedRepoTokenAllows(scope.repos, owner, repo)
+		inRegistry := ok && managedRepoTokenAllows(approved, owner, repo)
+		if !inScope || !inRegistry {
+			if inRegistry && !inScope {
+				h.noteProjectRepoScopeDenial(ctx, ws.ID, scope.project, task, owner, repo)
+			}
 			writeError(w, http.StatusForbidden, "repository is outside the authorized run scope")
 			return
 		}
