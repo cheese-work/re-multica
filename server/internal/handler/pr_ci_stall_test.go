@@ -23,13 +23,15 @@ func TestDraftCIStallSource(t *testing.T) {
 	issue := dbfx.Issue(t, "RC-1469 red draft", testutil.Cols{"status": "in_progress"})
 	const branch = "agent/requeue-fixture"
 	const head = "75a0a00000000000000000000000000000000001"
+	const bot = "multica-test[bot]"
+	commitAt := time.Now().Add(-30 * time.Second).UTC().Format(time.RFC3339)
 	task := parseUUID(dbfx.Task(t, worker, testutil.Cols{
 		"issue_id": issue, "runtime_id": runtime, "status": "completed", "started_at": time.Now().Add(-time.Minute),
-		"completed_at": time.Now().Add(-time.Second), "branch_name": branch,
+		"completed_at": time.Now().Add(-time.Second),
 	}))
 	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
 		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: 8758187, RepoOwner: "acme", RepoName: "draft-ci",
-		PrNumber: 723, State: "draft", HeadSha: head, Branch: pgtype.Text{String: branch, Valid: true},
+		PrNumber: 723, State: "draft", HeadSha: head, AuthorLogin: pgtype.Text{String: bot, Valid: true}, Branch: pgtype.Text{String: branch, Valid: true},
 		PrCreatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 		PrUpdatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	})
@@ -44,9 +46,9 @@ func TestDraftCIStallSource(t *testing.T) {
 	check := func(t *testing.T, want bool) {
 		t.Helper()
 		var got pgtype.UUID
-		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head, false, reviewCITimeoutNote(pr.PrNumber, head), pgtype.UUID{}, "").Scan(&got)
-		if want && (err != nil || got != task) {
-			t.Fatalf("source = %v, %v, want %v", got, err, task)
+		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head, false, reviewCITimeoutNote(pr.PrNumber, head), pgtype.UUID{}, parseUUID(worker)).Scan(&got)
+		if want && (err != nil || !got.Valid) {
+			t.Fatalf("source = %v, %v, want a run for %s", got, err, worker)
 		}
 		if !want && !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("source = %v, %v, want no candidate", got, err)
@@ -70,6 +72,8 @@ func TestDraftCIStallSource(t *testing.T) {
 			fmt.Fprint(w, `{"token":"ghs_test","permissions":{"pull_requests":"read","checks":"read","statuses":"read"}}`)
 		case strings.HasSuffix(r.URL.Path, "/pulls/723"):
 			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"mergeable":false,"state":"open","draft":true,"merged":false,"labels":[],"updated_at":%q}`, head, time.Now().UTC().Format(time.RFC3339))
+		case strings.HasSuffix(r.URL.Path, "/commits/"+head):
+			fmt.Fprintf(w, `{"sha":%q,"author":{"login":%q,"type":"Bot"},"commit":{"author":{"name":"draft author (Multica)","date":%q}}}`, head, bot, commitAt)
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"id":1,"head_sha":%q,"name":"backend","status":"completed","conclusion":"cancelled"}]}`, head)
 		case strings.HasSuffix(r.URL.Path, "/rules/branches/main"):
@@ -114,12 +118,39 @@ func TestDraftCIStallSource(t *testing.T) {
 			}
 		})
 	})
+	other := dbfx.Agent(t, "another agent on the same branch", runtime)
+	dbfx.Task(t, other, testutil.Cols{
+		"issue_id": issue, "runtime_id": runtime, "status": "completed", "started_at": time.Now().Add(-time.Minute),
+		"completed_at": time.Now(), "branch_name": branch,
+	})
 	for range 2 {
 		if err := testHandler.observeDraftCIStall(ctx, parseUUID(issue), pr); err != nil {
 			t.Fatal(err)
 		}
 		check(t, false)
 	}
+	var marked int
+	dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE id=$1 AND context->'draft_ci_stall_heads' ? $2`,
+		task, head).Scan(&marked)
+	if marked != 1 {
+		t.Fatal("log-only observation did not mark the author run")
+	}
+	t.Run("late red CI wakes the author despite a newer run on the branch", func(t *testing.T) {
+		t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+		note := reviewCITimeoutNote(pr.PrNumber, head)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), issue, note)
+		for range 2 {
+			if err := testHandler.observeDraftCIStall(t.Context(), parseUUID(issue), pr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var authored, total int
+		dbfx.QueryRow(t, `SELECT count(*) FILTER (WHERE agent_id=$3), count(*) FROM agent_task_queue
+			WHERE issue_id=$1 AND handoff_note=$2`, issue, note, worker).Scan(&authored, &total)
+		if authored != 1 || total != 1 {
+			t.Fatalf("late CI follow-ups: author=%d total=%d, want one for the author", authored, total)
+		}
+	})
 	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task)
 	finished := completeTaskViaHandler(t, uuidToString(task), "Draft fix.")
@@ -132,14 +163,14 @@ func TestDraftCIStallSource(t *testing.T) {
 		}
 	}
 	var dispatches int
-	dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note=$3",
-		issue, worker, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&dispatches)
+	dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2",
+		issue, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&dispatches)
 	if dispatches != 1 {
 		t.Fatalf("red draft started %d follow-ups, want 1", dispatches)
 	}
 	var followup string
-	dbfx.QueryRow(t, "SELECT id FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2",
-		issue, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&followup)
+	dbfx.QueryRow(t, "SELECT id FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note=$3",
+		issue, worker, reviewCITimeoutNote(pr.PrNumber, head)).Scan(&followup)
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now(), branch_name=$2 WHERE id=$1", followup, branch)
 	t.Run("follow-up completes while the same head is red", func(t *testing.T) {
 		if reply := completeTaskViaHandler(t, followup, "Still red."); reply.Code != http.StatusOK {

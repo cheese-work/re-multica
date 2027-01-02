@@ -179,6 +179,15 @@ type AgentReviewPass struct {
 	BaseRef            string             `json:"base_ref"`
 }
 
+type AgentReviewVerdict struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	PullRequestID    pgtype.UUID        `json:"pull_request_id"`
+	ReviewedAt       pgtype.Timestamptz `json:"reviewed_at"`
+	ChangesHeadSha   string             `json:"changes_head_sha"`
+	ReviewerProvider string             `json:"reviewer_provider"`
+	ReviewerModel    string             `json:"reviewer_model"`
+}
+
 type AgentRuntime struct {
 	ID                 pgtype.UUID        `json:"id"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
@@ -15,14 +16,6 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 	agent := dbfx.Agent(t, "RC-661 worker", runtime)
 	issue := dbfx.Issue(t, "RC-661 review requeued during process cleanup")
 	id := parseUUID(dbfx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "issue_id": issue, "status": "queued", "created_at": time.Now().Add(-6 * time.Hour)}))
-	dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched', dispatched_at=clock_timestamp() WHERE id=$1", id)
-	task, err := testHandler.Queries.GetAgentTask(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if requeued, err := testHandler.delayClaimRetry(t.Context(), &task, time.Second, claimRetryClearFailure, "review CI wait", map[string]any{}); err != nil || !requeued {
-		t.Fatalf("delay claim retry: requeued=%t err=%v", requeued, err)
-	}
 	noticeKey := uuidToString(id) + "/process cleanup"
 	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE workspace_id=$1 AND details->>'claim_requeue'=$2", testWorkspaceID, noticeKey)
 	var newer string
@@ -47,9 +40,6 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 		}
 		if got, want := diagnostic.Counts["process cleanup"], min(attempt, 12); got != want {
 			t.Fatalf("requeue %d: stored count = %d, want %d", attempt, got, want)
-		}
-		if got := diagnostic.Counts["review CI wait"]; got != 1 {
-			t.Fatalf("requeue %d: unrelated reason count = %d, want 1", attempt, got)
 		}
 		if _, err := testHandler.TaskService.RequeueTaskForProcessCleanup(t.Context(), task); err == nil {
 			t.Fatal("duplicate delivery of an old claim requeued the task")
@@ -79,4 +69,66 @@ func TestProcessCleanupRequeueDiagnostic(t *testing.T) {
 			t.Errorf("notice missing %q: %q", field, body)
 		}
 	}
+}
+
+func TestHealthyReviewCIWaitDoesNotCountAsClaimFailure(t *testing.T) {
+	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	issue, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prs, err := testHandler.Queries.ListPullRequestsByIssue(t.Context(), issue.ID)
+	if err != nil || len(prs) != 1 {
+		t.Fatalf("linked PRs = %d, err = %v", len(prs), err)
+	}
+	pr := prs[0]
+	key := reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}
+	old := testHandler.reviewClaimLookups
+	testHandler.reviewClaimLookups = &reviewClaimLookups{
+		results: map[reviewClaimLookupKey]reviewClaimResult{
+			key: {prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(time.Hour)},
+		},
+	}
+	t.Cleanup(func() { testHandler.reviewClaimLookups = old })
+	id := parseUUID(f.review)
+	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE issue_id=$1", f.issueID)
+	for range 12 {
+		dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched', dispatched_at=clock_timestamp() WHERE id=$1", id)
+		task, err := testHandler.Queries.GetAgentTask(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if failure := testHandler.checkGitHubReviewClaim(t.Context(), issue, pr, &task, false); failure == nil || failure.outcome != "review_ci_wait" {
+			t.Fatalf("claim outcome = %+v, want CI wait", failure)
+		}
+	}
+	var counted, noticed bool
+	dbfx.QueryRow(t, `SELECT context ? 'claim_requeue_counts',
+		EXISTS (SELECT 1 FROM inbox_item WHERE issue_id=$2 AND details ? 'claim_requeue')
+		FROM agent_task_queue WHERE id=$1 AND status='queued'`, id, f.issueID).Scan(&counted, &noticed)
+	if counted || noticed {
+		t.Fatalf("healthy CI wait was counted=%t, noticed=%t", counted, noticed)
+	}
+}
+
+func TestReviewCITimeoutHandbackRespectsStop(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	ctx := t.Context()
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := db.ListPullRequestsByIssueRow{PrNumber: 123, HeadSha: reviewHeadH}
+	review, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(f.review))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.ExerciseRecoveryStops(t, f.issueID, f.authorID, f.codex, nil, func(t *testing.T, allow bool) {
+		note := reviewCITimeoutNote(pr.PrNumber, pr.HeadSha)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), f.issueID, note)
+		if got := testHandler.returnReviewCIToAuthor(t.Context(), issue, pr, review); got != allow {
+			t.Fatalf("CI timeout hand-back = %t, want %t", got, allow)
+		}
+	})
 }

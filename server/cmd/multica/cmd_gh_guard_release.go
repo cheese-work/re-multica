@@ -15,7 +15,7 @@ import (
 )
 
 const tevoRepoPrefix = "https://github.com/tevo-studio/"
-const tevoBaseHelp = "choose --base release/X.Y.Z or a branch with an open pull request into a release branch; only CI-only changes may target the default branch"
+const tevoBaseHelp = "choose --base release/X.Y.Z or a stack of open pull requests ending in a release branch; only CI-only changes may target the default branch"
 
 var tevoReleaseBranch = regexp.MustCompile(`^release/[0-9]+\.[0-9]+\.[0-9]+$`)
 
@@ -127,10 +127,11 @@ func checkTevoReleaseBase(args []string, getenv func(string) string, read func([
 		}
 		return nil
 	}
+	var defaultBranch string
 	if base != "" || tevoReleaseBranch.MatchString(head) {
-		defaultBranch := tevoDefaultBranch(repo, read)
+		defaultBranch = tevoDefaultBranch(repo, read)
 		if tevoReleaseBranch.MatchString(head) && (base == "" || base == defaultBranch) {
-			return tevoBaseRefusal(repo, "a person must handle a release pull request into the default branch", read)
+			return tevoBaseRefusal(repo, defaultBranch, "a person must handle a release pull request into the default branch", read)
 		}
 		if base == defaultBranch && comparisonHead != "" {
 			if tevoCIOnly(repo, base, comparisonHead, read) {
@@ -139,20 +140,45 @@ func checkTevoReleaseBase(args []string, getenv func(string) string, read func([
 		}
 		if defaultBranch == "" || base == defaultBranch || base == head ||
 			(call.Command == "create" && tevoReleaseBranch.MatchString(head)) {
-			return tevoBaseRefusal(repo, tevoBaseHelp, read)
+			return tevoBaseRefusal(repo, defaultBranch, tevoBaseHelp, read)
 		}
-		var lower []tevoPRBranches
-		raw, err := read([]string{"pr", "list", "-R", repo, "--state", "open", "--head", base, "--limit", "100",
-			"--json", "baseRefName,headRefName,isCrossRepository"})
-		if err == nil && json.Unmarshal(raw, &lower) == nil {
-			for _, pr := range lower {
-				if !pr.IsCrossRepository && pr.HeadRefName == base && tevoReleaseBranch.MatchString(pr.BaseRefName) {
-					return nil
-				}
-			}
+		if tevoStackTargetsRelease(repo, head, base, defaultBranch, read) {
+			return nil
 		}
 	}
-	return tevoBaseRefusal(repo, tevoBaseHelp, read)
+	return tevoBaseRefusal(repo, defaultBranch, tevoBaseHelp, read)
+}
+
+// Each branch is queried once, even when GitHub returns a cycle or multiple PRs
+// from the same head. A sync PR out of the default branch is not a stack layer.
+func tevoStackTargetsRelease(repo, head, base, defaultBranch string, read func([]string) ([]byte, error)) bool {
+	visited := map[string]bool{"": true, head: true, defaultBranch: true}
+	pending := []string{base}
+	for len(pending) > 0 {
+		branch := pending[0]
+		pending = pending[1:]
+		if visited[branch] {
+			continue
+		}
+		visited[branch] = true
+
+		raw, err := read([]string{"pr", "list", "-R", repo, "--state", "open", "--head", branch, "--limit", "100",
+			"--json", "baseRefName,headRefName,isCrossRepository"})
+		var lower []tevoPRBranches
+		if err != nil || json.Unmarshal(raw, &lower) != nil {
+			continue
+		}
+		for _, pr := range lower {
+			if pr.IsCrossRepository || pr.HeadRefName != branch {
+				continue
+			}
+			if tevoReleaseBranch.MatchString(pr.BaseRefName) {
+				return true
+			}
+			pending = append(pending, pr.BaseRefName)
+		}
+	}
+	return false
 }
 
 // Compare the actual PR head against the requested base. In particular, the
@@ -202,23 +228,66 @@ func tevoCICompanion(name string) bool {
 	return false
 }
 
-func tevoBaseRefusal(repo, reason string, read func([]string) ([]byte, error)) error {
-	raw, err := read([]string{"api", "--hostname", "github.com", "--paginate", "--slurp", "repos/" + repo + "/branches?per_page=100"})
-	var pages [][]struct{ Name string }
-	if err != nil || json.Unmarshal(raw, &pages) != nil || len(pages) == 0 {
+func tevoBaseRefusal(repo, defaultBranch, reason string, read func([]string) ([]byte, error)) error {
+	branches, err := tevoRefNames(repo, "branches", read)
+	if err != nil {
 		return fmt.Errorf("%s: %s. Could not list release branches on GitHub", repo, reason)
 	}
 	var releases []string
-	for _, page := range pages {
-		for _, branch := range page {
-			if tevoReleaseBranch.MatchString(branch.Name) {
-				releases = append(releases, branch.Name)
-			}
+	for _, branch := range branches {
+		if tevoReleaseBranch.MatchString(branch) {
+			releases = append(releases, branch)
 		}
 	}
 	if len(releases) == 0 {
 		return fmt.Errorf("%s: %s. The repository has no release/X.Y.Z branch", repo, reason)
 	}
+	tags, err := tevoRefNames(repo, "tags", read)
+	if defaultBranch == "" {
+		defaultBranch = tevoDefaultBranch(repo, read)
+	}
+	if err != nil || defaultBranch == "" {
+		return fmt.Errorf("%s: %s. Could not verify which release branches are available on GitHub", repo, reason)
+	}
+
 	slices.Sort(releases)
-	return fmt.Errorf("%s: %s. Available release branches: %s", repo, reason, strings.Join(slices.Compact(releases), ", "))
+	var available []string
+	for _, branch := range slices.Compact(releases) {
+		version := strings.TrimPrefix(branch, "release/")
+		if slices.Contains(tags, version) || slices.Contains(tags, "v"+version) {
+			continue
+		}
+		raw, err := read([]string{"pr", "list", "-R", repo, "--state", "merged", "--base", defaultBranch, "--head", branch,
+			"--limit", "100", "--json", "headRefName,isCrossRepository"})
+		var prs []tevoPRBranches
+		if err != nil || json.Unmarshal(raw, &prs) != nil || prs == nil {
+			return fmt.Errorf("%s: %s. Could not verify which release branches are available on GitHub", repo, reason)
+		}
+		merged := slices.ContainsFunc(prs, func(pr tevoPRBranches) bool {
+			return !pr.IsCrossRepository && pr.HeadRefName == branch
+		})
+		if !merged {
+			available = append(available, branch)
+		}
+	}
+	if len(available) == 0 {
+		return fmt.Errorf("%s: %s. All release branches are tagged or merged", repo, reason)
+	}
+	return fmt.Errorf("%s: %s. Available release branches: %s", repo, reason, strings.Join(available, ", "))
+}
+
+func tevoRefNames(repo, kind string, read func([]string) ([]byte, error)) ([]string, error) {
+	endpoint := "repos/" + repo + "/" + kind + "?per_page=100"
+	raw, err := read([]string{"api", "--hostname", "github.com", "--paginate", "--slurp", endpoint})
+	var pages [][]struct{ Name string }
+	if err != nil || json.Unmarshal(raw, &pages) != nil || len(pages) == 0 {
+		return nil, fmt.Errorf("could not list %s", kind)
+	}
+	var names []string
+	for _, page := range pages {
+		for _, ref := range page {
+			names = append(names, ref.Name)
+		}
+	}
+	return names, nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,8 +19,15 @@ func TestGHGuardTevoReleaseBase(t *testing.T) {
 	git("branch", "release/1.5.0")
 	writeGHFixture(t, filepath.Join(root, "gh"), `#!/bin/sh
 case "$1" in
-  api) printf '%s\n' '[[{"name":"release/1.5.0"}]]' ;;
-  pr)  printf '%s\n' 'mutation ran' ;;
+  api)
+    case "$*" in
+      */tags?*) printf '%s\n' '[[]]' ;;
+      */branches?*) printf '%s\n' '[[{"name":"release/1.5.0"}]]' ;;
+      *) printf '%s\n' '{"files":[]}' ;;
+    esac ;;
+  repo) printf '%s\n' '{"nameWithOwner":"tevo-studio/widget","defaultBranchRef":{"name":"main"}}' ;;
+  pr)
+    if [ "$2" = list ]; then printf '%s\n' '[]'; else printf '%s\n' 'mutation ran'; fi ;;
 esac
 `)
 	env := mapEnv(map[string]string{"PATH": root, "MULTICA_ISSUE_IDENTIFIER": "RC-315"})
@@ -88,6 +96,9 @@ func TestTevoReleaseBaseExceptions(t *testing.T) {
 				case "pr view":
 					return []byte(tc.pr), nil
 				case "pr list":
+					if slices.Contains(args, "merged") {
+						return []byte(`[]`), nil
+					}
 					return []byte(tc.stack), nil
 				case "api --hostname":
 					if _, ref, ok := strings.Cut(args[3], "/compare/"); ok {
@@ -96,6 +107,9 @@ func TestTevoReleaseBaseExceptions(t *testing.T) {
 							return []byte(tc.comparison), nil
 						}
 						return []byte(`{"files":[{"filename":".github/workflows/ci.yml"},{"filename":"tools/check.sh"}]}`), nil
+					}
+					if strings.Contains(args[len(args)-1], "/tags?") {
+						return []byte(`[[]]`), nil
 					}
 					if tc.pages != "" {
 						return []byte(tc.pages), nil
@@ -113,5 +127,88 @@ func TestTevoReleaseBaseExceptions(t *testing.T) {
 				t.Fatalf("err=%v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestTevoReleaseStackTraversal(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lastLayer string
+		allowed   bool
+	}{
+		{name: "deep stack", lastLayer: `{"headRefName":"bottom","baseRefName":"release/1.5.0"}`, allowed: true},
+		{name: "loop", lastLayer: `{"headRefName":"bottom","baseRefName":"lower"}`},
+		{name: "fork", lastLayer: `{"headRefName":"bottom","baseRefName":"release/1.5.0","isCrossRepository":true}`},
+		{name: "missing open layer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookups := map[string]bool{}
+			args := strings.Fields("pr create --head rc-1-top --base lower -R tevo-studio/widget")
+			err := checkGHRemoteRules(args, mapEnv(nil), func(args []string) ([]byte, error) {
+				switch strings.Join(args[:2], " ") {
+				case "repo view":
+					return []byte(`{"nameWithOwner":"tevo-studio/widget","defaultBranchRef":{"name":"trunk"}}`), nil
+				case "pr list":
+					if !slices.Contains(args, "--head") || !slices.Contains(args, "open") {
+						t.Fatalf("expected an open PR lookup by head, got %q", args)
+					}
+					head := args[slices.Index(args, "--head")+1]
+					if lookups[head] {
+						t.Fatalf("repeated lookup for %s", head)
+					}
+					lookups[head] = true
+					layer := map[string]string{
+						"lower":  `{"headRefName":"lower","baseRefName":"middle"}`,
+						"middle": `{"headRefName":"middle","baseRefName":"bottom"}`,
+						"bottom": tc.lastLayer,
+					}[head]
+					return []byte("[" + layer + "]"), nil
+				case "api --hostname":
+					return []byte(`[[]]`), nil
+				default:
+					t.Fatalf("unexpected GitHub read %q", args)
+					return nil, nil
+				}
+			})
+			if (err == nil) != tc.allowed {
+				t.Fatalf("allowed=%t, err=%v; want allowed=%t", err == nil, err, tc.allowed)
+			}
+			if !lookups["bottom"] {
+				t.Fatal("expected the guard to reach the bottom layer")
+			}
+		})
+	}
+}
+
+func TestTevoReleaseRefusalOmitsShippedBranches(t *testing.T) {
+	args := strings.Fields("pr create --head rc-1-top -R tevo-studio/widget")
+	err := checkGHRemoteRules(args, mapEnv(nil), func(args []string) ([]byte, error) {
+		switch strings.Join(args[:2], " ") {
+		case "api --hostname":
+			if strings.Contains(args[len(args)-1], "/tags?") {
+				return []byte(`[[],[{"name":"1.2.0"},{"name":"v1.3.0"}]]`), nil
+			}
+			return []byte(`[[{"name":"release/1.2.0"},{"name":"release/1.3.0"}],[{"name":"release/1.4.0"},{"name":"release/1.5.0"}]]`), nil
+		case "repo view":
+			return []byte(`{"nameWithOwner":"tevo-studio/widget","defaultBranchRef":{"name":"trunk"}}`), nil
+		case "pr list":
+			if !slices.Contains(args, "merged") || !slices.Contains(args, "trunk") {
+				t.Fatalf("expected PRs merged into the default branch, got %q", args)
+			}
+			if slices.Contains(args, "release/1.4.0") {
+				return []byte(`[{"headRefName":"release/1.4.0","isCrossRepository":false}]`), nil
+			}
+			return []byte(`[]`), nil
+		default:
+			t.Fatalf("unexpected GitHub read %q", args)
+			return nil, nil
+		}
+	})
+	if err == nil {
+		t.Fatal("expected a release base refusal")
+	}
+	_, releases, _ := strings.Cut(err.Error(), "Available release branches: ")
+	if releases != "release/1.5.0" {
+		t.Fatalf("got %q; want only release/1.5.0", err)
 	}
 }
