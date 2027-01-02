@@ -3,7 +3,7 @@
     "add_viewer": "在 GA4 中授予 Multica 访问权限",
     "ask_owner": "请向工作区所有者申请权限。",
     "check": "检查访问权限",
-    "checking": "正在检查访问权限…",
+    "checking": "正在检查访问权限...",
     "copied": "邮箱已复制",
     "copy_email": "复制邮箱",
     "copy_failed": "无法复制邮箱",
