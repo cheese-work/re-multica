@@ -617,6 +617,7 @@ func TestGHGuardTevoBranchOnlyIntent(t *testing.T) {
 	git("checkout", "-qb", "fix/rc-315-login")
 	git("branch", "fix/rc-315-rc-316-login")
 	git("branch", "fix/rc-3150-login")
+	git("branch", "release/1.5.0")
 	writeGHFixture(t, filepath.Join(root, "gh"), "#!/bin/sh\nprintf '%s\n' \"$@\"\n")
 	env := mapEnv(map[string]string{"PATH": root, "MULTICA_ISSUE_IDENTIFIER": "RC-315"})
 	const title = "fix(login): restore login [squash]"
@@ -646,7 +647,7 @@ func TestGHGuardTevoBranchOnlyIntent(t *testing.T) {
 				git("remote", "set-url", "origin", tc.origin)
 				t.Cleanup(func() { git("remote", "set-url", "origin", origin) })
 			}
-			args := append([]string{"pr", "create", "--draft", "--title", title, "--body", body}, tc.edit...)
+			args := append([]string{"pr", "create", "--draft", "--title", title, "--body", body, "--base", "release/1.5.0"}, tc.edit...)
 			var stdout, stderr strings.Builder
 			code, err := ghGuard(args, env, nil, &stdout, &stderr)
 			if tc.want == "Part of RC-315" {
