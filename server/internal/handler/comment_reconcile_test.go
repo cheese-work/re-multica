@@ -14,8 +14,13 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// completeTaskViaHandler drives the daemon CompleteTask endpoint for taskID.
 func completeTaskViaHandler(t *testing.T, taskID, output string) *httptest.ResponseRecorder {
+	t.Helper()
+	return testHandler.completeTaskViaHandler(t, taskID, output)
+}
+
+// completeTaskViaHandler drives the daemon CompleteTask endpoint for taskID.
+func (h *Handler) completeTaskViaHandler(t *testing.T, taskID, output string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
 	req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+taskID+"/complete",
@@ -24,7 +29,7 @@ func completeTaskViaHandler(t *testing.T, taskID, output string) *httptest.Respo
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("taskId", taskID)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-	testHandler.CompleteTask(w, req)
+	h.CompleteTask(w, req)
 	return w
 }
 
