@@ -253,6 +253,9 @@ func ciReviewAvailable(ctx context.Context, conn dbExecutor, q *db.Queries, issu
 		)
 	) AND NOT EXISTS (SELECT 1 FROM agent_review_pass WHERE pull_request_id=$2 AND head_sha=$3)
 	AND NOT EXISTS (
+		SELECT 1 FROM agent_review_verdict WHERE workspace_id=$5 AND pull_request_id=$2 AND changes_head_sha=$3
+	)
+	AND NOT EXISTS (
 		SELECT 1 FROM comment WHERE issue_id=$1 AND question IS NOT NULL
 			AND question_answered_at IS NULL AND deleted_at IS NULL
 	) AND NOT issue_has_open_blockers($5::uuid, $1::uuid)`,

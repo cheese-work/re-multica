@@ -252,6 +252,21 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	// Make a newer submission and replay the independent gates on its head.
 	dbfx.Exec(t, "UPDATE github_pull_request SET head_sha=$2 WHERE id=$1", pr.ID, newHead)
 	clean.head = newHead
+	state.Store(clean)
+	dbfx.Cleanup(t, "DELETE FROM agent_review_verdict WHERE pull_request_id=$1", pr.ID)
+	dbfx.Exec(t, `INSERT INTO agent_review_verdict
+		(workspace_id, pull_request_id, reviewed_at, changes_head_sha, reviewer_provider, reviewer_model)
+		VALUES ($1, $2, now(), $3, 'test-provider', 'test-model')`, pr.WorkspaceID, pr.ID, newHead)
+	reads = reviewReads.Load()
+	refresh(newHead)
+	if got := issueStatusForTest(t, issue); got != "in_progress" {
+		t.Fatalf("green CI resubmitted a head with CHANGES: status = %s", got)
+	}
+	if reviewReads.Load() != reads {
+		t.Fatal("a head with CHANGES caused another GitHub review lookup")
+	}
+	dbfx.Exec(t, "UPDATE agent_review_verdict SET changes_head_sha=$2 WHERE pull_request_id=$1", pr.ID, head)
+
 	delayed := obsmetrics.ReviewCI.WithLabelValues("delayed")
 	beforeDelay := promtest.ToFloat64(delayed)
 	for _, tc := range []struct {

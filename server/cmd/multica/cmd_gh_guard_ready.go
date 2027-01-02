@@ -178,6 +178,8 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 				return errors.New("the pull request URL and --repo identify different repositories")
 			}
 			repoHost, name, selector = "github.com", strings.ToLower(match[1]), match[2]
+		} else if strings.Contains(selector, "://") {
+			return errors.New("use a canonical GitHub pull request URL or a number with --repo")
 		}
 		if repoHost != "" {
 			host = repoHost
@@ -228,7 +230,8 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 			if expected != pr.HeadRefOid {
 				return errors.New("board-reviewed merges require --match-head-commit with the current full head SHA")
 			}
-			if auto, _ := call.Flag("auto"); auto == "true" {
+			auto, _ := call.Flag("auto")
+			if enabled, _ := strconv.ParseBool(auto); enabled {
 				return errors.New("board-reviewed merges require a current verdict at merge time")
 			}
 		}
