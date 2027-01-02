@@ -4,9 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
 import { TaskModelSource } from "./task-model-source";
 
-const settings = vi.hoisted(() => vi.fn());
+const { settings, source } = vi.hoisted(() => ({ settings: vi.fn(), source: vi.fn() }));
 vi.mock("@multica/core/api", () => ({
-  api: { getTaskModelSource: async () => "multica", getModelConnection: settings },
+  api: { getTaskModelSource: source, getModelConnection: settings },
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
 vi.mock("@multica/core/paths", async (original) => ({
@@ -17,15 +17,17 @@ vi.mock("@multica/core/paths", async (original) => ({
 afterEach(() => {
   cleanup();
   settings.mockReset();
+  source.mockReset();
 });
 
 const cap = "workspace_model_spend_limit: spent 2800000, remaining 2200000, required 2240000 microusd";
 
-function show(error: string, canManage: boolean, machine?: string) {
+function show(error: string | null, canManage: boolean, machine?: string, status?: string, charge_microusd: number | null = null) {
+  source.mockResolvedValue({ source: "multica", model: "claude-sonnet-5-6", requests: 2, charge_microusd });
   settings.mockResolvedValue({ can_manage: canManage });
   renderWithI18n(
     <QueryClientProvider client={new QueryClient()}>
-      <TaskModelSource taskId="task" open models={["claude-opus-5-6"]} error={error} machine={machine} />
+      <TaskModelSource taskId="task" open models={["claude-opus-5-6"]} error={error} machine={machine} status={status} />
     </QueryClientProvider>,
   );
 }
@@ -62,4 +64,17 @@ it.each([true, false])("shows the run machine on failure for admin=%s", async (c
     expect(await screen.findByText(/Ask a workspace administrator to check it/)).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
   }
+});
+
+it("prefers the requested model on failure", async () => {
+  show("command failed", false, undefined, "failed");
+  await screen.findByText(/Multica · claude-sonnet-5-6/);
+  expect(screen.queryByText(/Requests:/)).toBeNull();
+});
+
+it.each([null, 300])("shows completed request count with charge %s", async (charge_microusd) => {
+  show(null, false, undefined, "completed", charge_microusd);
+  await screen.findByText("Requests: 2");
+  if (charge_microusd === null) expect(screen.queryByText(/Charge:/)).toBeNull();
+  else expect(screen.getByText("Charge: $0.0003")).toBeTruthy();
 });

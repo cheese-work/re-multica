@@ -124,7 +124,7 @@ func (h *Handler) ModelSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "model source unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"source": source})
+	writeJSON(w, http.StatusOK, source)
 }
 
 func (h *Handler) ControlModelLease(w http.ResponseWriter, r *http.Request) {
