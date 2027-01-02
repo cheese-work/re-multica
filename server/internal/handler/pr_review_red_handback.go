@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -12,17 +11,7 @@ import (
 
 var errRecoveryStopped = errors.New("automatic recovery blocked by member Stop")
 
-func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) (bool, error) {
-	author, err := h.draftCIHeadAuthor(ctx, issue.ID, db.GithubPullRequest{
-		WorkspaceID: pr.WorkspaceID, InstallationID: pr.InstallationID,
-		RepoOwner: pr.RepoOwner, RepoName: pr.RepoName,
-		HeadSha: pr.HeadSha, AuthorLogin: pr.AuthorLogin,
-	})
-	if err != nil {
-		// Head attribution is optional for the regular 30-minute hand-back.
-		slog.Warn("red CI hand-back author lookup failed", "pr_id", uuidToString(pr.ID), "error", err)
-		return false, nil
-	}
+func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue, author pgtype.UUID) (bool, error) {
 	if !author.Valid || author == review.AgentID {
 		return false, nil
 	}

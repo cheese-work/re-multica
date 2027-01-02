@@ -101,7 +101,11 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	clean := githubState{head: head, labels: "[]", verdict: "[]", conclusion: "success", required: "build", mergeable: true, updated: time.Now().UTC().Format(time.RFC3339)}
 	var state atomic.Value
 	var reviewReads atomic.Int64
-	var githubDelay atomic.Int64
+	var authorLookup atomic.Pointer[struct {
+		started chan struct{}
+		release chan struct{}
+		once    sync.Once
+	}]
 	lateCI := terminal == "late CI"
 	if lateCI {
 		// RC-1153: the worker left the issue in build, and the checks
@@ -114,15 +118,6 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		state.Store(clean)
 	}
 	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if delay := time.Duration(githubDelay.Load()); delay > 0 {
-			timer := time.NewTimer(delay)
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-			case <-r.Context().Done():
-				return
-			}
-		}
 		current := state.Load().(githubState)
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == fmt.Sprintf("/app/installations/%d/access_tokens", inst):
@@ -131,6 +126,15 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		case r.URL.Path == "/repos/acme/ci-handoff/pulls/1":
 			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"body":%q,"mergeable":%t,"mergeable_state":"draft","state":"open","draft":true,"merged":false,"labels":%s,"updated_at":%q}`, current.head, current.body, current.mergeable, current.labels, current.updated)
 		case strings.HasSuffix(r.URL.Path, "/commits/"+current.head):
+			if lookup := authorLookup.Load(); lookup != nil {
+				lookup.once.Do(func() { close(lookup.started) })
+				select {
+				case <-lookup.release:
+					http.Error(w, "commit unavailable", http.StatusBadGateway)
+				case <-r.Context().Done():
+				}
+				return
+			}
 			fmt.Fprintf(w, `{"sha":%q,"author":{"login":%q,"type":"Bot"},"commit":{"author":{"name":"worker (Multica)","date":%q}}}`,
 				current.head, bot, commitAt.Format(time.RFC3339))
 		case strings.HasSuffix(r.URL.Path, "/check-runs") && current.checksForbidden:
@@ -340,7 +344,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			t.Fatalf("green head did not hand off after timeout: status=%s", got)
 		}
 	})
-	waitForClaimCI := func(t *testing.T, issueID string) {
+	waitForClaimCI := func(t *testing.T, issueID string) reviewClaimResult {
 		t.Helper()
 		// The fixture switches responses even when the stored snapshot is
 		// unchanged or a refresh is coalesced with the previous fixture.
@@ -351,12 +355,13 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			if err != nil || len(prs) != 1 {
 				t.Fatalf("expected one linked PR, got %d: %v", len(prs), err)
 			}
-			if _, pending := testHandler.lookupClaimReviewCI(prs[0]); !pending {
-				return
+			if result, pending := testHandler.lookupClaimReviewCI(parseUUID(issueID), prs[0]); !pending {
+				return result
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 		t.Fatal("claim CI lookup did not finish")
+		return reviewClaimResult{}
 	}
 	t.Run("aged red review without a branch match hands back", func(t *testing.T) {
 		t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
@@ -405,6 +410,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		}
 	})
 	t.Run("red handback respects shared Stop history", func(t *testing.T) {
+		t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
 		id := dbfx.Issue(t, "Red review Stop", testutil.Cols{
 			"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
 		})
@@ -423,13 +429,21 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		if err != nil || len(prs) != 1 {
 			t.Fatalf("linked PR: %v, %v", prs, err)
 		}
+		result := waitForClaimCI(t, id)
+		if result.author != parseUUID(worker) {
+			t.Fatalf("shared branch resolved author %s, want %s", uuidToString(result.author), worker)
+		}
 		note := reviewCITimeoutNote(prs[0].PrNumber, prs[0].HeadSha)
 		dbfx.ExerciseRecoveryStops(t, id, worker, runtime, nil, func(t *testing.T, allow bool) {
 			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), id, note)
 			for range 2 {
-				sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, prs[0], db.AgentTaskQueue{
+				latest, err := testHandler.Queries.ListPullRequestsByIssue(t.Context(), row.ID)
+				if err != nil || len(latest) != 1 {
+					t.Fatalf("linked PR: %v, %v", latest, err)
+				}
+				sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, latest[0], db.AgentTaskQueue{
 					AgentID: parseUUID(reviewer), OriginatorUserID: parseUUID(testUserID),
-				})
+				}, result.author)
 				if (allow && (!sent || err != nil)) || (!allow && (sent || !errors.Is(err, errRecoveryStopped))) {
 					t.Fatalf("red handback sent=%t, err=%v, want allowed=%t", sent, err, allow)
 				}
@@ -447,6 +461,29 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		})
 	})
 	t.Run("manual transition waits", func(t *testing.T) {
+		// Keep a failed assertion here from leaving a review ahead of the
+		// independent batch and trigger cases on the same runtime.
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND agent_id=$2"), issue, reviewer)
+		claim := func() (string, string) {
+			t.Helper()
+			waitForClaimCI(t, issue)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
+			task, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
+			return task, raw
+		}
+		claimGreen := func(want string) string {
+			t.Helper()
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				task, raw := claim()
+				if task != "" && (want == "" || task == want) {
+					return task
+				}
+				if task != "" || time.Now().After(deadline) {
+					t.Fatalf("green head did not release expected review %q: %s", want, raw)
+				}
+			}
+		}
 		red := clean
 		red.conclusion = "failure"
 		state.Store(red)
@@ -458,10 +495,20 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		} else {
 			dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
 		}
-		waitForClaimCI(t, issue)
 		before := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed"))
-		if task, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); task != "" {
-			t.Fatal("manual transition dispatched a reviewer on red CI")
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if task, _ := claim(); task != "" {
+				t.Fatal("manual transition dispatched a reviewer on red CI")
+			}
+			var authorNotified bool
+			dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE 'Review is waiting%')", issue, worker).Scan(&authorNotified)
+			if authorNotified {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the author agent did not get the CI hand-back")
+			}
 		}
 		if got := promtest.ToFloat64(obsmetrics.ReviewCI.WithLabelValues("delayed")); got != before+1 {
 			t.Fatalf("delayed count changed by %v, want 1", got-before)
@@ -471,19 +518,9 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		if loggedHead != newHead {
 			t.Fatalf("red CI diagnostic recorded head %q, want %q", loggedHead, newHead)
 		}
-		var authorNotified bool
-		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note LIKE 'Review is waiting%')", issue, worker).Scan(&authorNotified)
-		if !authorNotified {
-			t.Fatal("the author agent did not get the CI hand-back")
-		}
 		state.Store(clean)
 		refresh(newHead)
-		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
-		waitForClaimCI(t, issue)
-		task, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
-		if task == "" {
-			t.Fatalf("green head did not release review: %s", raw)
-		}
+		task := claimGreen("")
 		startReview := func(id string, want int) {
 			t.Helper()
 			req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+id+"/start", nil), "taskId", id)
@@ -495,12 +532,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		startReview(task, http.StatusConflict)
 		state.Store(clean)
 		refresh(newHead)
-		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE id=$1", task)
-		waitForClaimCI(t, issue)
-		reclaimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime)
-		if reclaimed != task {
-			t.Fatalf("expected the same review to resume: %s", raw)
-		}
+		claimGreen(task)
 		expireGrant := func(id string) {
 			dbfx.Exec(t, "UPDATE agent_task_queue SET context=context || '{\"review_ci_valid_until\":1}' WHERE id=$1", id)
 		}
@@ -508,11 +540,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		expireGrant(task)
 		startReview(task, http.StatusConflict)
 		state.Store(clean)
-		dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE id=$1", task)
-		waitForClaimCI(t, issue)
-		if reclaimed, _, _, raw := claimAgentInstructionsForTest(t, reviewRuntime); reclaimed != task {
-			t.Fatalf("expected the same review to resume after a late red start: %s", raw)
-		}
+		claimGreen(task)
 		waitReq := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+task+"/wait-local-directory", nil), "taskId", task)
 		testutil.Call(t, testHandler.MarkTaskWaitingLocalDirectory, waitReq).Want(http.StatusOK)
 		startReview(task, http.StatusOK)
@@ -531,7 +559,8 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		}
 	})
 	if terminal == "fresh" {
-		t.Run("slow GitHub leaves the next batch claim runnable", func(t *testing.T) {
+		t.Run("slow author lookup leaves the next batch claim runnable", func(t *testing.T) {
+			t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
 			reviewIssue := dbfx.Issue(t, "Slow review", testutil.Cols{"project_id": project, "status": review})
 			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", reviewIssue)
 			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", reviewIssue, pr.ID)
@@ -543,7 +572,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			next := dbfx.Task(t, reviewer, testutil.Cols{"issue_id": nextIssue, "runtime_id": reviewRuntime})
 			dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$2 WHERE id=$1", reviewRuntime, batchClaimTestDaemonID)
 			current := clean
-			current.head = newHead
+			current.head, current.conclusion = newHead, "failure"
 			state.Store(current)
 			dbfx.Exec(t, "UPDATE github_pull_request SET updated_at=clock_timestamp() WHERE id=$1", pr.ID)
 			h := newTaskTestHandler()
@@ -556,8 +585,16 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 					queuedEvents.Add(1)
 				}
 			})
-			githubDelay.Store(int64(450 * time.Millisecond))
-			defer githubDelay.Store(0)
+			lookup := struct {
+				started chan struct{}
+				release chan struct{}
+				once    sync.Once
+			}{started: make(chan struct{}), release: make(chan struct{})}
+			var release sync.Once
+			finishLookup := func() { release.Do(func() { close(lookup.release) }) }
+			authorLookup.Store(&lookup)
+			defer authorLookup.Store(nil)
+			defer finishLookup()
 			poll := func() []AgentTaskResponse {
 				t.Helper()
 				body := map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{reviewRuntime}, "max_tasks": 1, "held_task_ids": []string{}}
@@ -588,6 +625,11 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			if got := queuedEvents.Load(); got != 1 || agentStatus != "idle" {
 				t.Errorf("after requeue, queued events=%d agent status=%s, want one event and idle", got, agentStatus)
 			}
+			select {
+			case <-lookup.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the asynchronous claim lookup did not start author attribution")
+			}
 			if got := poll(); len(got) != 1 || got[0].ID != next {
 				t.Fatalf("next poll did not deliver the unrelated run: %+v", got)
 			}
@@ -599,22 +641,37 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			// An idle daemon polls minutes apart. Only the finished lookup may
 			// make this task due again.
 			dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now()+interval '1 hour' WHERE id=$1", first)
+			finishLookup()
 			deadline := time.Now().Add(16 * time.Second)
-			for !wakeups.woke(reviewRuntime) {
+			for {
+				var due bool
+				dbfx.QueryRow(t, "SELECT not_before<=now() FROM agent_task_queue WHERE id=$1", first).Scan(&due)
+				if due && wakeups.woke(reviewRuntime) {
+					break
+				}
 				if time.Now().After(deadline) {
 					t.Fatal("finished CI lookup did not wake the review runtime")
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
-			// The green result must outlive that safety poll.
 			h.reviewClaimLookups.mu.Lock()
-			result := h.reviewClaimLookups.results[reviewClaimLookupKey{prID: pr.ID, head: newHead}]
+			result := h.reviewClaimLookups.results[reviewClaimLookupKey{issueID: parseUUID(reviewIssue), prID: pr.ID, head: newHead}]
 			h.reviewClaimLookups.mu.Unlock()
-			if !result.ready || time.Until(result.expiresAt) <= 3*time.Minute {
-				t.Errorf("green result ready=%t expires in %s, want more than the 3m poll", result.ready, time.Until(result.expiresAt))
+			if !result.requiredCIFailed || result.err != nil || result.author.Valid {
+				t.Fatalf("failed author lookup must preserve red CI without suggesting a recipient: %+v", result)
 			}
+			state.Store(clean)
+			refresh(newHead)
+			dbfx.Exec(t, "UPDATE github_pull_request SET updated_at=clock_timestamp() WHERE id=$1", pr.ID)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=now() WHERE id=$1", first)
 			for time.Now().Before(deadline) {
 				if got := poll(); len(got) == 1 && got[0].ID == first {
+					h.reviewClaimLookups.mu.Lock()
+					green := h.reviewClaimLookups.results[reviewClaimLookupKey{issueID: parseUUID(reviewIssue), prID: pr.ID, head: newHead}]
+					h.reviewClaimLookups.mu.Unlock()
+					if !green.ready || time.Until(green.expiresAt) <= 3*time.Minute {
+						t.Errorf("green result ready=%t expires in %s, want more than the 3m poll", green.ready, time.Until(green.expiresAt))
+					}
 					req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+first+"/start", nil), "taskId", first)
 					otherBackend := *h
 					otherBackend.reviewClaimLookups = &reviewClaimLookups{}
@@ -628,7 +685,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				}
 				time.Sleep(250 * time.Millisecond)
 			}
-			t.Fatal("review with healthy but slow GitHub never started")
+			t.Fatal("review never started after CI became green")
 		})
 	}
 	for _, mode := range []string{

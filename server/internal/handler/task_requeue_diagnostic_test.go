@@ -83,7 +83,7 @@ func TestHealthyReviewCIWaitDoesNotCountAsClaimFailure(t *testing.T) {
 		t.Fatalf("linked PRs = %d, err = %v", len(prs), err)
 	}
 	pr := prs[0]
-	key := reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}
+	key := reviewClaimLookupKey{issueID: issue.ID, prID: pr.ID, head: pr.HeadSha}
 	old := testHandler.reviewClaimLookups
 	testHandler.reviewClaimLookups = &reviewClaimLookups{
 		results: map[reviewClaimLookupKey]reviewClaimResult{
