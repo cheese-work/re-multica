@@ -464,9 +464,10 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
-	ProviderWaitReason         string `json:"provider_wait_reason,omitempty"`
-	CapacitySpillReason        string `json:"capacity_spill_reason,omitempty"`
-	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
+	QueueWait                  *taskQueueWait `json:"queue_wait,omitempty"`
+	ProviderWaitReason         string         `json:"provider_wait_reason,omitempty"`
+	CapacitySpillReason        string         `json:"capacity_spill_reason,omitempty"`
+	CapacitySpillFromRuntimeID string         `json:"capacity_spill_from_runtime_id,omitempty"`
 
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
@@ -1110,6 +1111,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		needsVerificationFrom = uuidToString(t.OriginatorUserID)
 	}
 	return AgentTaskResponse{
+		QueueWait:                  taskQueueWaitFrom(t),
 		CapacitySpillReason:        wakeupContext.SpillReason,
 		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
 
@@ -1179,21 +1181,20 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 }
 
 func taskCancellationActorToResponse(t db.AgentTaskQueue) *TaskCancellationActor {
-	if t.Status != "cancelled" || !t.CancelledByType.Valid || t.CancelledByType.String == "" {
-		return nil
-	}
-	actor := &TaskCancellationActor{
-		Type: t.CancelledByType.String,
-		ID:   uuidToString(t.CancelledByID),
-	}
-	if t.CancelledByName.Valid {
-		actor.Name = t.CancelledByName.String
-	}
 	var metadata struct {
 		CancellationSource service.RunActionSource `json:"cancellation_source"`
 	}
-	if json.Unmarshal(t.Context, &metadata) == nil {
-		actor.RunActionSource = metadata.CancellationSource
+	_ = json.Unmarshal(t.Context, &metadata)
+	return cancellationActor(t.Status, t.CancelledByType, t.CancelledByID, t.CancelledByName, metadata.CancellationSource)
+}
+
+func cancellationActor(status string, kind pgtype.Text, id pgtype.UUID, name pgtype.Text, source service.RunActionSource) *TaskCancellationActor {
+	if status != "cancelled" || !kind.Valid || kind.String == "" {
+		return nil
+	}
+	actor := &TaskCancellationActor{Type: kind.String, ID: uuidToString(id), RunActionSource: source}
+	if name.Valid {
+		actor.Name = name.String
 	}
 	return actor
 }
@@ -4199,6 +4200,11 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		slog.Warn("agent task snapshot: resolve project access failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
 		return
+	}
+	for _, run := range resp {
+		if run.Status == "queued" && !run.Restricted && run.QueueWait == nil && run.ProviderWaitReason == "" && run.CapacitySpillReason == "" {
+			obsmetrics.QueueWaitReasonMissing.Inc()
+		}
 	}
 	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))

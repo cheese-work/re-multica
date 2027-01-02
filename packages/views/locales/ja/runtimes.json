@@ -28,6 +28,15 @@
       "quota": "プロバイダーの利用枠待ち",
       "unknown": "理由の報告なし"
     },
+    "task_wait": {
+      "review_evidence_timeout": "プルリクエストの確認資料の取得がタイムアウトしました",
+      "review_evidence_unavailable": "プルリクエストの確認資料を取得できません",
+      "claim_input_unavailable": "この実行の入力を読み込めませんでした",
+      "review_checks": "プルリクエストのチェックを待っています",
+      "claim_failed": "実行を開始できませんでした",
+      "attempts_other": "実行開始に {{count}} 回失敗",
+      "next_try": "次回の試行：{{at}}"
+    },
     "resume": {
       "low_disk": "ディスクの空き容量が回復すると再開します",
       "low_memory": "メモリが空くと再開します",

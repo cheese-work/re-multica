@@ -137,7 +137,13 @@ SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.inciden
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
        coalesce(q.can_open, false)::bool AS can_open,
        coalesce(q.queued_count, 0)::bigint AS queued_count,
-       q.oldest_queued_at
+       q.oldest_queued_at,
+       CASE WHEN s.cause = 'queue' THEN (
+           SELECT count(*) FROM agent_task_queue review
+           JOIN issue review_issue ON review_issue.id = review.issue_id AND review_issue.workspace_id = s.workspace_id
+           WHERE review.agent_id = s.agent_id AND review.status = 'queued' AND review.started_at IS NULL
+             AND review.context->'review_unknown_author_lab' = 'true'::jsonb
+       ) ELSE 0 END::bigint AS unknown_author_review_count
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
 LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id
