@@ -8,6 +8,7 @@ export function commentToTimelineEntry(c: Comment): TimelineEntry {
     actor_type: c.author_type,
     actor_id: c.author_id,
     content: c.content,
+    code_block_verifications: c.code_block_verifications,
     parent_id: c.parent_id,
     created_at: c.created_at,
     updated_at: c.updated_at,

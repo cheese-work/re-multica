@@ -161,6 +161,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Um token de acesso pessoal pode cancelar até três execuções em qualquer período de dez minutos. O limite do token é compartilhado entre todos os espaços de trabalho. Interrupções em uma sessão autenticada no navegador são isentas.
+
 Adicione um comentário a uma execução ainda em andamento em vez de enfileirar uma nova execução de acompanhamento (apenas em execuções que aceitam mensagens adicionais; você pode direcionar um agente exatamente quando seu comentário poderia iniciá-lo):
 
 ```bash
@@ -448,6 +450,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 `multica workspace update --ask-guard-mode block` impede que agentes mencionem pessoas sem necessidade: um comentário comum de um agente deixa de notificar as pessoas citadas, e um cartão de pergunta precisa informar por que uma pessoa é necessária (`gate`; `multica issue question ask --help` lista os valores). `warn` apenas avisa o agente; o padrão é `off`.
 
 `project create --workflow <id|name|default>` define o fluxo de trabalho na criação. Aceita um prefixo de ID ou nome exato; omita a opção ou use `default` para usar o padrão do espaço de trabalho. Referências inválidas ou ambíguas são rejeitadas antes de criar o projeto.
+
+As pastas agrupam projetos no espaço de trabalho atual. Informe o ID, um nome único ou o caminho completo. Repetir a criação de uma pasta reutiliza a pasta existente. Repetir a criação de um projeto com o mesmo título e pasta explícita retorna um conflito com o ID do projeto existente. Mova o projeto em um comando separado das outras atualizações.
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
 
 - `--lead` aceita o nome de um membro ou agente. `--default-branch-hint` apenas informa ao agente o branch padrão do repositório; não troca de branch.
 - O `--context` de um espaço de trabalho é fornecido a todos os agentes do espaço de trabalho. `--slug` não pode ser alterado após a criação. `--issue-prefix` é convertido para maiúsculas; alterá-lo renumera todas as tarefas existentes, e identificadores antigos em referências externas deixam de resolver.

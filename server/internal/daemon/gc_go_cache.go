@@ -288,9 +288,20 @@ func pruneGoBuildCache(dir string, maxBytes, extraBytes int64, minIdle time.Dura
 				result.removeFailures++
 				continue
 			}
-		} else if err := os.Remove(entry.path); err != nil {
-			result.removeFailures++
-			continue
+		} else {
+			info, err := os.Lstat(entry.path)
+			if err != nil || !info.Mode().IsRegular() {
+				result.removeFailures++
+				continue
+			}
+			if now.Sub(info.ModTime()) < minIdle {
+				result.skippedRecent++
+				continue
+			}
+			if err := os.Remove(entry.path); err != nil {
+				result.removeFailures++
+				continue
+			}
 		}
 		result.removed++
 		result.freedBytes += entry.size
@@ -317,11 +328,44 @@ func runningCommandLines(ctx context.Context) ([]string, error) {
 	return strings.Split(string(out), "\n"), nil
 }
 
+// goCacheLoop bounds cache growth even if a workspace sweep is still running.
+func (d *Daemon) goCacheLoop(ctx context.Context) {
+	if !d.cfg.GCEnabled || d.goCacheDir == "" {
+		return
+	}
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		d.pruneTaskGoCacheWithTarget(ctx, &gcStats{}, func() int64 {
+			if free, total, ok := d.diskSpace(); ok {
+				return max(0, d.diskPressureTarget(total)-free)
+			}
+			return 0
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // pruneTaskGoCache holds the task Go build cache to its configured size.
 // extraBytes asks it to free that much beyond what the cap alone requires,
 // which is how a low disk reclaims regenerable build output first.
 func (d *Daemon) pruneTaskGoCache(ctx context.Context, extraBytes int64, stats *gcStats) {
-	if d.goCacheDir == "" || ctx.Err() != nil {
+	d.pruneTaskGoCacheWithTarget(ctx, stats, func() int64 { return extraBytes })
+}
+
+// Sample the target after acquiring the lock so two queued trims cannot both
+// reclaim the same low-disk shortfall.
+func (d *Daemon) pruneTaskGoCacheWithTarget(ctx context.Context, stats *gcStats, shortfall func() int64) {
+	if d.goCacheDir == "" {
+		return
+	}
+	d.goCacheMu.Lock()
+	defer d.goCacheMu.Unlock()
+	if ctx.Err() != nil {
 		return
 	}
 	// Listed once, and only when an executable is actually up for eviction.
@@ -344,7 +388,7 @@ func (d *Daemon) pruneTaskGoCache(ctx context.Context, extraBytes int64, stats *
 		}
 		return false
 	}
-	result := pruneGoBuildCache(d.goCacheDir, d.cfg.GCGoCacheMaxBytes, extraBytes, goCacheMinIdle, time.Now(), executableInUse)
+	result := pruneGoBuildCache(d.goCacheDir, d.cfg.GCGoCacheMaxBytes, shortfall(), goCacheMinIdle, time.Now(), executableInUse)
 	if result.remainingBytes > d.cfg.GCGoCacheMaxBytes {
 		d.logger.Warn("gc: go build cache remains over cap",
 			"bytes_remaining", result.remainingBytes,
@@ -357,6 +401,7 @@ func (d *Daemon) pruneTaskGoCache(ctx context.Context, extraBytes int64, stats *
 	if result.removed == 0 {
 		return
 	}
+	d.diskGCReclaimed.Add(result.freedBytes)
 	stats.goCacheEntriesReclaimed += result.removed
 	stats.bytesReclaimed += result.freedBytes
 	d.logger.Info("gc: go build cache trimmed",

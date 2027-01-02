@@ -45,6 +45,10 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
 		return
 	}
+	if locator.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(locator.Changes) {
+		writeError(w, http.StatusConflict, workspaceSettingsWaiting)
+		return
+	}
 	var catalog *agentApprovalCatalog
 	if isAgentModelApproval(locator.Operation.String) {
 		catalog = h.readAgentApprovalCatalog(ctx, locator)
@@ -129,7 +133,14 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	projectID := projectRepoApprovalTarget(proposal)
 	var project db.Project
 	var workspaceSettings db.UpdateWorkspaceParams
-	if proposal.Operation.String == agentRuntimeOrderOperation {
+	var pause db.SetAgentRuntimesPausedParams
+	var pauseCount int
+	if proposal.Operation.String == machinePauseOperation {
+		pause, pauseCount, ok = checkMachinePauseApproval(w, ctx, q, tx, proposal, task, generation, true)
+		if !ok {
+			return
+		}
+	} else if proposal.Operation.String == agentRuntimeOrderOperation {
 		settings, ok = h.checkRuntimeOrderApproval(w, r, q, tx, proposal, target, task, member, generation)
 		if !ok {
 			return
@@ -239,7 +250,25 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	var updated db.Workspace
 	var resource db.ProjectResource
 	title, instruction := "Workspace settings approved", "Verify the workspace context and settings before continuing the original task."
-	if proposal.Operation.String == workspaceSettingsOperation {
+	var pausedRuntimes []db.AgentRuntime
+	if proposal.Operation.String == machinePauseOperation {
+		rows, err := writeRuntimePause(ctx, q, pause)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update machine pause state")
+			return
+		}
+		if len(rows) != pauseCount || slices.ContainsFunc(rows, func(rt db.AgentRuntime) bool {
+			return rt.PausedAt.Valid != pause.Paused || rt.PauseReason != pause.PauseReason
+		}) {
+			writeError(w, http.StatusConflict, "the machine changed during approval; file a new request")
+			return
+		}
+		pausedRuntimes = rows
+		title, instruction = "Machine resumed", "The machine resumed taking work. Continue the original task."
+		if pause.Paused {
+			title, instruction = "Machine paused", "The machine was paused with the stored reason. Check active runs before continuing the original task."
+		}
+	} else if proposal.Operation.String == workspaceSettingsOperation {
 		result, err := q.ApplyApprovedWorkspaceSettings(ctx, db.ApplyApprovedWorkspaceSettingsParams{
 			ID: workspace.ID, Context: workspaceSettings.Context, Settings: workspaceSettings.Settings,
 		})
@@ -285,6 +314,12 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to apply configuration proposal")
 		return
 	}
+	if proposal.Operation.String == machinePauseOperation {
+		h.notifyRuntimeResume(pause.Paused, pausedRuntimes)
+		h.publish(protocol.EventDaemonRegister, uuidToString(proposal.WorkspaceID), string(publicapiv1.ActorMember), uuidToString(member.UserID), map[string]any{"action": "update"})
+		writeAgentSettingsReceipt(w, receipt, &next)
+		return
+	}
 	if projectID.Valid {
 		h.publish(protocol.EventProjectResourceCreated, uuidToString(workspace.ID), string(publicapiv1.ActorMember), uuidToString(member.UserID),
 			map[string]any{"resource": projectResourceToResponse(resource), "project_id": uuidToString(projectID)})
@@ -300,6 +335,10 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 func lockConfigApprovalSource(ctx context.Context, tx pgx.Tx, proposal db.AgentConfigProposal) error {
+	if proposal.SourceKind == "issue" {
+		_, err := tx.Exec(ctx, `SELECT 1 FROM issue WHERE id = $1 AND workspace_id = $2 FOR SHARE`, proposal.SourceID, proposal.WorkspaceID)
+		return err
+	}
 	// Use the source-before-task lock order shared by proposal creation and deletion.
 	for _, lock := range []struct {
 		sql string

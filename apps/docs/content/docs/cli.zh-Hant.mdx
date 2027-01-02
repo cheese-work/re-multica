@@ -161,6 +161,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+每個個人存取權杖在任意十分鐘內最多可以取消三次執行。該權杖在所有工作區共用此限制。透過已登入的網頁停止執行不受此限制。
+
 把評論插話到仍在進行中的執行，而不是排隊一個後續執行（僅限支援插話的執行；你的評論能啟動哪個 AI 代理，就能向它插話）：
 
 ```bash
@@ -451,6 +453,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 `multica workspace update --ask-guard-mode block` 阻止智慧體無故 @ 人：智慧體的一般留言不再通知它提及的成員，提問卡片必須用 `gate` 說明為什麼需要人來決定（可選值見 `multica issue question ask --help`）。`warn` 只提示智慧體；預設值為 `off`。
 
 `project create --workflow <id|name|default>` 在建立時選擇工作流，支援 ID 前綴或完整名稱。省略此選項或傳入 `default` 時使用工作區預設工作流。參照無效或有歧義時，不會建立專案。
+
+專案資料夾用來整理目前工作區的專案。可用 ID、唯一名稱或完整路徑指定資料夾。重複建立資料夾會沿用既有資料夾。以相同標題和明確指定的資料夾重複建立專案時，會回傳衝突和既有專案 ID。請把移動資料夾和其他專案更新分開執行。
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
 
 - `--lead` 接受成員或 AI 代理的名稱。`--default-branch-hint` 只告訴 AI 代理倉庫的預設分支，不會切換分支。
 - 工作區的 `--context` 會提供給工作區裡的每個 AI 代理。`--slug` 建立後不能修改；`--issue-prefix` 會轉成大寫，修改它會給所有現有任務重新編號，外部引用裡的舊編號隨之失效。

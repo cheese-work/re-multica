@@ -618,6 +618,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		cacheRedis = rdb
 	}
 	if cacheRedis != nil {
+		h.EnvironmentScreens.Redis = cacheRedis
 		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(cacheRedis)
 		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(cacheRedis)
 		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(cacheRedis)
@@ -2006,6 +2007,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
 		r.Post("/runtimes/{runtimeId}/environment-commands/claim", h.ClaimEnvironmentCommands)
+		r.Post("/runtimes/{runtimeId}/environment-screen/{requestId}", h.ReportEnvironmentScreen)
 		r.Post("/runtimes/{runtimeId}/environment-commands/{commandId}/result", h.ReportEnvironmentCommandResult)
 		r.Post("/runtimes/{runtimeId}/github-star/claim", h.ClaimDaemonGithubStarRequest)
 		r.Post("/runtimes/{runtimeId}/github-star/{requestId}/complete", h.CompleteDaemonGithubStarRequest)
@@ -2273,6 +2275,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/", h.GetWorkspace)
 					nonConfigWrite(r).Post("/repo-add-proposals", h.CreateRepoAddProposal)
 					nonConfigWrite(r).Post("/config-proposals", h.CreateWorkspaceConfigProposal)
+					nonConfigWrite(r).Post("/issues/{issueRef}/context-proposals", h.CreateIssueContextProposal)
+					nonConfigWrite(r).Post("/machine-pause-proposals", h.CreateMachinePauseProposal)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/passkey-begin", h.BeginConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
@@ -2806,6 +2810,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Put("/properties/{propertyId}", h.SetIssueProperty)
 					nonConfigWrite(r).Delete("/properties/{propertyId}", h.DeleteIssueProperty)
 					r.Get("/environments", h.ListIssueEnvironments)
+					r.With(handler.RequireHumanActor).Get("/environments/{environmentId}/screen", h.IssueEnvironmentScreen)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/start", h.StartIssueEnvironment)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/{environmentId}/stop", h.StopIssueEnvironment)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/{environmentId}/restart", h.RestartIssueEnvironment)
@@ -3570,6 +3575,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries, readVolu
 	r := chi.NewRouter()
 	r.Use(readVolume.Reads)
 	r.Get("/api/workspaces", h.ListWorkspaces)
+	nonConfigWrite(r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id"))).Post("/api/workspaces/{id}/issues/{issueRef}/context-proposals", h.CreateIssueContextProposal)
 	r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/api/workspaces/{id}/members", h.ListMembersWithUser)
 
 	r.Group(func(r chi.Router) {

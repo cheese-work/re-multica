@@ -2,7 +2,7 @@ package publicmcp
 
 import "github.com/multica-ai/multica/server/internal/auth"
 
-// Public MCP tool names (15 semantic tools).
+// Public MCP tool names.
 const (
 	toolListWorkspaces      = "list_workspaces"
 	toolSearch              = "search"
@@ -16,6 +16,7 @@ const (
 	toolListRuns            = "list_runs"
 	toolCreateIssue         = "create_issue"
 	toolUpdateIssue         = "update_issue"
+	toolProposeAgentContext = "propose_agent_context"
 	toolAddComment          = "add_comment"
 	toolCreateDoc           = "create_doc"
 	toolEditDoc             = "edit_doc"
@@ -81,6 +82,27 @@ func init() {
 	}
 
 	allToolSpecs = []toolSpec{
+		{
+			name:  toolProposeAgentContext,
+			write: true,
+			definition: map[string]any{
+				"name":        toolProposeAgentContext,
+				"description": "File an Agent context proposal on an issue and return its card link. Requires a workspace owner with a workspace-bound mcp:write token.",
+				"annotations": writeAnnotations(true),
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"workspace":   wsProp,
+						"issue":       strProp("Issue UUID or identifier."),
+						"context":     strProp("Replacement Agent context. An empty string clears it."),
+						"reason":      strProp("Reason for the proposed change."),
+						"request_key": strProp("Key for retrying this filing."),
+					},
+					"required":             []string{"issue", "context", "reason"},
+					"additionalProperties": false,
+				},
+			},
+		},
 		{
 			name:  toolListWorkspaces,
 			write: false,

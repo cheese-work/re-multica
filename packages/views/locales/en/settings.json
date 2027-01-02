@@ -1,4 +1,35 @@
 {
+  "ga4": {
+    "add_viewer": "Give Multica access in GA4",
+    "ask_owner": "Ask a workspace owner for access.",
+    "check": "Check access",
+    "checking": "Checking access...",
+    "copied": "Email copied",
+    "copy_email": "Copy email",
+    "copy_failed": "Could not copy the email",
+    "empty": "No readable properties found. Check the Viewer grant and try again.",
+    "failed": "Could not check access. Try again.",
+    "grant": "Grant access",
+    "grant_hint": "Granting access lets this member connect team apps.",
+    "granted": "Team app access granted",
+    "instructions": "In GA4, open Property access management and add this email as Viewer.",
+    "load_access_failed": "Could not load team app access",
+    "not_placed": "Not placed yet",
+    "numbers_manager": "A Numbers room manager with connector permissions can place these properties.",
+    "off": "Off",
+    "offline": "You’re offline. Reconnect and try again.",
+    "on": "On",
+    "open_ga4": "Open Google Analytics",
+    "partial": "Some properties verified. The check could not finish. Try again.",
+    "remove": "Remove access",
+    "remove_hint": "Remove this member’s permission to connect team apps?",
+    "removed": "Team app access removed",
+    "save_failed": "Could not save team app access",
+    "team_access": "Connect team apps",
+    "unavailable": "Google Analytics is unavailable on this server.",
+    "verified": "Viewer access verified",
+    "viewer_denied": "Google Analytics rejected access. Check the Viewer grant and try again."
+  },
   "model_connections": {
     "key_saved": "A key is saved.",
     "key_replacement": "Replacing the key ends access for {{count}} active runs. Test the new key to restore access for new runs.",
@@ -3068,6 +3099,51 @@
       "1h": "In 1 hour",
       "4h": "In 4 hours",
       "tomorrow": "Tomorrow morning"
+    }
+  },
+  "email": {
+    "title": "Email",
+    "description": "Configure the emails sent by this server.",
+    "fallback": "Saved sender {{saved}} failed. Mail is sent from {{active}}.",
+    "reload": "Reload saved settings",
+    "reset_field": "Reset {{field}}",
+    "reset": "Reset",
+    "override": "Saved override · {{value}}",
+    "server": "Server default · {{value}}",
+    "preview": "Preview email",
+    "phone": "Phone width",
+    "dark": "Dark preview",
+    "preview_error": "Check the fields to preview this email.",
+    "from": "From {{name}} <{{address}}>",
+    "test": "Send me a test",
+    "save": "Save with passkey",
+    "passkey": "Add a passkey in your profile to save changes.",
+    "saved": "Settings saved.",
+    "sent": "Test accepted by the mail server.",
+    "failed": "Email settings could not be updated.",
+    "history": "Change history",
+    "empty_history": "No changes yet.",
+    "fields": {
+      "name": "Sender name",
+      "address": "Sender address",
+      "support": "Support contact",
+      "logo": "Logo URL",
+      "footer": "Footer text"
+    },
+    "fields_default": {
+      "name": "Unset",
+      "address": "Unset",
+      "support": "Workspace owner",
+      "logo": "Multica wordmark",
+      "footer": "Empty"
+    },
+    "kinds": {
+      "verification": "Sign-in code",
+      "invitation": "Workspace invitation",
+      "deletion": "Account deletion code",
+      "deleted": "Account deleted",
+      "setup": "Two-step setup code",
+      "notice": "Two-step security notice"
     }
   }
 }

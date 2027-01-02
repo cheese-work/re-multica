@@ -58,9 +58,10 @@ type issueProjectMove struct {
 	approval                error
 	repositoryLossConfirmed bool
 	machine                 bool
+	hiddenProjects          func(pgtype.UUID) (projectaccess.Hidden, error)
 }
 
-func withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, actorType string, confirmed, repositoryLossConfirmed bool) context.Context {
+func (h *Handler) withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UUID, fields map[string]json.RawMessage, actorType string, confirmed, repositoryLossConfirmed bool) context.Context {
 	if _, ok := fields["project_id"]; !ok {
 		return ctx
 	}
@@ -70,6 +71,9 @@ func withIssueProjectMove(ctx context.Context, r *http.Request, source pgtype.UU
 	return context.WithValue(ctx, issueProjectMoveKey{}, issueProjectMove{
 		source: source, approval: audienceApproval(r, confirmed),
 		repositoryLossConfirmed: repositoryLossConfirmed, machine: machine,
+		hiddenProjects: func(workspace pgtype.UUID) (projectaccess.Hidden, error) {
+			return h.hiddenProjects(r, uuidToString(workspace))
+		},
 	})
 }
 

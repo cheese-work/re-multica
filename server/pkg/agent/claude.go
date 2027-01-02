@@ -85,7 +85,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	if opts.ManagedClaude != nil {
 		opts.MaxTurns = managedClaudeMaxTurns(opts.ExtraArgs, opts.MaxTurns)
 		opts.MaxTurns = managedClaudeMaxTurns(opts.CustomArgs, opts.MaxTurns)
-		opts.ExtraArgs, opts.CustomArgs = nil, nil
+		opts.CustomArgs = managedClaudeCompaction(opts.CustomArgs)
 	}
 	if opts.ManagedClaude == nil && opts.ClaudeSettingsPath != "" {
 		// Before the warm fingerprint hashes the file: it must hold the agent's
@@ -94,6 +94,11 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		if err := mergeAgentClaudeSettings(opts.ClaudeSettingsPath, opts.Cwd, opts.ExtraArgs, opts.CustomArgs); err != nil {
 			return nil, fmt.Errorf("claude: merge agent --settings into the managed settings file: %w", err)
 		}
+	}
+
+	opts.CustomArgs = b.preserveClaudeCompactionLimit(opts)
+	if opts.ManagedClaude != nil {
+		opts.ExtraArgs = nil
 	}
 
 	timeout := opts.Timeout
@@ -2016,7 +2021,11 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		}
 		blockedArgs["--settings"] = blockedWithValue
 	}
-	args = append(args, filterCustomArgs(opts.ExtraArgs, blockedArgs, logger)...)
+	extraArgs := opts.ExtraArgs
+	if _, limit := claudeClaimCompactionPair(opts.CustomArgs); limit > 0 {
+		extraArgs, _ = SplitClaudeCompactionArgs(extraArgs)
+	}
+	args = append(args, filterCustomArgs(extraArgs, blockedArgs, logger)...)
 	args = append(args, filterCustomArgs(opts.CustomArgs, blockedArgs, logger)...)
 	if opts.ClaudeSettingsPath != "" {
 		args = append(args, "--settings", opts.ClaudeSettingsPath)

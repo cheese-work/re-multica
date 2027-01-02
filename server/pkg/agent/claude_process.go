@@ -302,7 +302,7 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 		}
 	}
 
-	cmd := b.cfg.commandAt(execPath).exec(ctx, args...)
+	cmd := b.claudeCommandAt(execPath, opts).exec(ctx, args...)
 	hideAgentWindow(cmd)
 	// Take over context cancellation: the default kills the whole group the
 	// instant ctx is done. claudeProcess.terminate instead drives a graceful
@@ -430,7 +430,7 @@ func (b *claudeBackend) warmFingerprint(execPath string, opts ExecOptions) strin
 	return computeWarmSessionFingerprint(WarmSessionFingerprintInput{
 		Provider:      "claude",
 		Executable:    execPath,
-		LaunchPrefix:  b.cfg.LaunchPrefix,
+		LaunchPrefix:  b.claudeCommandAt(execPath, opts).Prefix,
 		Args:          buildClaudeArgs(optsForFP, b.cfg.Logger),
 		Cwd:           opts.Cwd,
 		Model:         opts.Model,

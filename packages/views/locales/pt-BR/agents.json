@@ -568,6 +568,8 @@
     "custom_args": {
       "intro": "Adicione argumentos de CLI passados quando este agente inicia.",
       "arguments_label": "Argumentos",
+      "compaction_limit": "Compacta ao atingir {{limit, number}} tokens.",
+      "compaction_limit_unsupported": "Nenhum limite de compactação é aplicado porque este ambiente não informou uma versão compatível da CLI do Claude.",
       "arguments_description": "Cada item é passado como um token. A ordem da lista é preservada.",
       "add_argument_action": "Adicionar argumento",
       "add_action": "Adicionar",

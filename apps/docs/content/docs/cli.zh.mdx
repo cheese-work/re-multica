@@ -161,6 +161,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+每个个人访问令牌在任意十分钟内最多可以取消三次运行。该令牌在所有工作区共享这一限制。在已登录的网页端停止运行不受此限制。
+
 把评论插话到仍在进行中的运行，而不是排队一个后续运行（仅限支持插话的运行；你的评论能启动哪个智能体，就能向它插话）：
 
 ```bash
@@ -460,6 +462,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 `multica workspace update --ask-guard-mode block` 阻止智能体无故 @ 人：智能体的普通评论不再通知它提及的成员，提问卡片必须用 `gate` 说明为什么需要人来决定（可选值见 `multica issue question ask --help`）。`warn` 只提示智能体；默认值为 `off`。
 
 `project create --workflow <id|name|default>` 在创建时选择工作流，支持 ID 前缀或完整名称。省略此选项或传入 `default` 时使用工作区默认工作流。引用无效或有歧义时，不会创建项目。
+
+项目文件夹用于整理当前工作区中的项目。可用 ID、唯一名称或完整路径指定文件夹。重复创建文件夹会复用已有文件夹。以相同标题和显式指定的文件夹重复创建项目时，会返回冲突和已有项目 ID。请将移动文件夹与其他项目更新分开执行。
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
 
 - `--lead` 接受成员或智能体的名称。`--default-branch-hint` 只告诉智能体仓库的默认分支，不会切换分支。
 - 工作区的 `--context` 会提供给工作区里的每个智能体。`--slug` 创建后不能修改；`--issue-prefix` 会转成大写，修改它会给所有现有任务重新编号，外部引用里的旧编号随之失效。

@@ -77,9 +77,10 @@ func checkIssueProjectMove(ctx context.Context, q *db.Queries, issue db.Issue, t
 	for _, repo := range repos {
 		available[projectMoveRepositoryKey(repo.URL)] = true
 	}
-	var names []string
+	var names, missing []string
 	for key := range keys {
 		if !available[key] {
+			missing = append(missing, key)
 			names = append(names, strings.TrimPrefix(key, "github.com/"))
 		}
 	}
@@ -89,9 +90,68 @@ func checkIssueProjectMove(ctx context.Context, q *db.Queries, issue db.Issue, t
 	slices.Sort(names)
 	message := fmt.Sprintf("Moving this issue would leave its runs without access to %s. Ask a project manager to add the repositories to the destination project's Resources.", strings.Join(names, ", "))
 	if move.machine {
+		slices.Sort(missing)
+		message += projectMoveCreateHints(ctx, q, workspace, missing, move)
 		return &projectAudienceError{http.StatusForbidden, "project_repository_access_required", message}
 	}
 	return &projectAudienceError{http.StatusConflict, "project_repository_confirmation_required", message + " Confirm the move to continue."}
+}
+
+// Guidance is best-effort. Failed registry or visibility reads leave the
+// existing denial intact.
+func projectMoveCreateHints(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, missing []string, move issueProjectMove) string {
+	workspace, err := q.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return ""
+	}
+	registry := parseWorkspaceRepos(workspace.Repos)
+	if len(registry) == 0 {
+		return ""
+	}
+	registered := make(map[string]string)
+	for _, key := range missing {
+		path, github := strings.CutPrefix(key, "github.com/")
+		owner, name, ok := strings.Cut(path, "/")
+		if github && ok && validGitHubName(owner) && validGitHubName(name) && managedRepoTokenAllows(registry, owner, name) {
+			registered[key] = name
+		}
+	}
+	if len(registered) == 0 {
+		return ""
+	}
+	hidden, err := move.hiddenProjects(workspaceID)
+	if err != nil {
+		return ""
+	}
+	projects, err := q.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: workspaceID})
+	if err != nil {
+		return ""
+	}
+	for _, project := range projects {
+		if !hidden.CanSeeProject(project.ID) {
+			continue
+		}
+		rows, err := q.ListProjectResourcesInWorkspace(ctx, db.ListProjectResourcesInWorkspaceParams{
+			WorkspaceID: workspaceID, ProjectID: project.ID,
+		})
+		if err != nil {
+			return ""
+		}
+		_, repos := projectResourcesForClaim(rows)
+		for _, repo := range repos {
+			delete(registered, projectMoveRepositoryKey(repo.URL))
+		}
+		if len(registered) == 0 {
+			return ""
+		}
+	}
+	var hints strings.Builder
+	for _, key := range missing {
+		if name, ok := registered[key]; ok {
+			fmt.Fprintf(&hints, " Create the project %s with: multica project create --title '%s' --repo 'https://%s'.", name, name, key)
+		}
+	}
+	return hints.String()
 }
 
 func projectMoveRepositoryKey(raw string) string {

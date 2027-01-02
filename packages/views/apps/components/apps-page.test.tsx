@@ -174,7 +174,8 @@ describe("AppsPage", () => {
     expect(within(categories).getAllByRole("link").map((l) => l.textContent)).toEqual([
       "AI & Machine Learning3", "Collaboration & Communication1", "Data & Analytics1",
     ]);
-    expect(navLink(/^All apps/)).toHaveTextContent(/5$/);
+    expect(navLink(/^All apps/)).toHaveTextContent(/6$/);
+    expect(screen.getByRole("link", { name: "Google Analytics" })).toHaveAttribute("href", "/acme/apps/ga4");
     expect(navLink(/^Featured/)).toHaveTextContent(/1$/);
     // Without a category, cards name theirs.
     expect(tavily.closest("li")).toHaveTextContent("Data & Analytics");
@@ -218,9 +219,9 @@ describe("AppsPage", () => {
       renderPage();
       await screen.findByRole("link", { name: "App 00" });
       expect(within(firstGrid()).getAllByRole("link")).toHaveLength(60);
-      expect(screen.getByRole("heading", { level: 2, name: /^All apps/ })).toHaveTextContent(/75$/);
+      expect(screen.getByRole("heading", { level: 2, name: /^All apps/ })).toHaveTextContent(/76$/);
       reachEnd();
-      expect(within(firstGrid()).getAllByRole("link")).toHaveLength(75);
+      expect(within(firstGrid()).getAllByRole("link")).toHaveLength(76);
       expect(observe).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
@@ -250,7 +251,7 @@ describe("AppsPage", () => {
       { slug: "slack", name: "Slack", curated: true },
       { slug: "linear", name: "Linear", category: "Issues", curated: true },
     ] });
-    await waitFor(() => expect(navLink(/^All apps/)).toHaveTextContent(/4$/));
+    await waitFor(() => expect(navLink(/^All apps/)).toHaveTextContent(/5$/));
     expect(within(firstGrid()).getAllByRole("link").map((l) => l.textContent)).toEqual(["Gmail", "Slack", "Notion"]);
   });
 
@@ -264,7 +265,7 @@ describe("AppsPage", () => {
     expect(navLink(/^All apps/)).not.toHaveTextContent(/\d/);
     await user.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("link", { name: "Linear" })).toBeInTheDocument();
-    expect(navLink(/^All apps/)).toHaveTextContent(/4$/);
+    expect(navLink(/^All apps/)).toHaveTextContent(/5$/);
   });
 
   it("names the view when a category link's catalog fails to load", async () => {
@@ -288,7 +289,7 @@ describe("AppsPage", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Linear" })).toBeInTheDocument();
-    expect(navLink(/^All apps/)).toHaveTextContent(/4$/);
+    expect(navLink(/^All apps/)).toHaveTextContent(/5$/);
     expect(within(directoryNav()).getByRole("region", { name: "Categories" })).toBeInTheDocument();
   });
 

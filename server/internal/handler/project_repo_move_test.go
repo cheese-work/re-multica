@@ -26,7 +26,6 @@ func TestIssueMoveWarnsAboutLinkedRepository(t *testing.T) {
 		}), "id", project)
 		testutil.Call(t, testHandler.CreateProjectResource, req).Want(http.StatusCreated)
 	}
-	createRepo(source.ID, "https://github.com/acme/widget.git")
 	createRepo(target.ID, "https://github.com/acme/other")
 	issue := prAutoCompleteTestIssue(t, "Repository move", installationID)
 	move := func(id, project string, confirmed bool, credential middleware.CredentialType) *testutil.Response {
@@ -49,7 +48,20 @@ func TestIssueMoveWarnsAboutLinkedRepository(t *testing.T) {
 	if !strings.Contains(warning.Body.String(), "acme/widget") {
 		t.Fatalf("missing repository in warning: %s", warning.Body.String())
 	}
-	move(issue.ID, target.ID, true, middleware.CredentialTaskToken).Want(http.StatusForbidden)
+	const hint = "multica project create --title 'widget' --repo 'https://github.com/acme/widget'"
+	assertAgentDenial := func(wantHint bool) {
+		t.Helper()
+		denial := move(issue.ID, target.ID, true, middleware.CredentialTaskToken).Want(http.StatusForbidden)
+		body := denial.Body.String()
+		if !strings.Contains(body, "project_repository_access_required") || strings.Contains(body, hint) != wantHint {
+			t.Fatalf("agent denial (want create hint %v): %s", wantHint, body)
+		}
+	}
+	assertAgentDenial(false)
+	setHandlerTestWorkspaceRepos(t, []map[string]string{{"url": "https://github.com/acme/widget"}})
+	assertAgentDenial(true)
+	createRepo(source.ID, "https://github.com/acme/widget.git")
+	assertAgentDenial(false)
 	move(issue.ID, source.ID, false, middleware.CredentialSessionCookie).Want(http.StatusOK)
 	move(issue.ID, target.ID, true, middleware.CredentialSessionCookie).Want(http.StatusOK)
 

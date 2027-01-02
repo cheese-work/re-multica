@@ -77,9 +77,15 @@ func (f reviewQueueFixture) queueReviewCopies(t *testing.T, count int) []string 
 
 // claimReviewBatch polls count times as a daemon does. Each poll has a five-second
 // budget and hands out one run for each agent.
-func (f reviewQueueFixture) claimReviewBatch(t *testing.T, count int) map[string]bool {
+func (f reviewQueueFixture) claimReviewBatch(t *testing.T, count int, heldTaskIDs []string) map[string]bool {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{f.claude}, "max_tasks": count})
+	request := map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{f.claude}, "max_tasks": count}
+	// An explicit empty inventory allows immediate redelivery. A nil inventory
+	// omits the field, leaving dispatched tasks to the stale-claim timeout.
+	if heldTaskIDs != nil {
+		request["held_task_ids"] = heldTaskIDs
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +116,7 @@ func TestReviewRuntimeSlowGitHubReviewsAllGetClaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 	swept := f.gh.calls.Load()
-	claimed := f.claimReviewBatch(t, len(reviews))
+	claimed := f.claimReviewBatch(t, len(reviews), nil)
 	t.Logf("%d reviews: %d GitHub calls in the sweep, %d in the claim", len(reviews), swept, f.gh.calls.Load()-swept)
 	for _, review := range reviews {
 		var context string

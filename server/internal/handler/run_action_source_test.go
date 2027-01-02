@@ -18,11 +18,15 @@ var stopRequestSources = []stopRequestSource{
 	{middleware.CredentialPAT, "cli"},
 }
 
-func (s stopRequestSource) request(r *http.Request) *http.Request {
-	ctx := middleware.WithPrincipal(r.Context(), middleware.Principal{
+func (s stopRequestSource) request(t *testing.T, r *http.Request) *http.Request {
+	t.Helper()
+	r = r.WithContext(middleware.SetClientMetadata(r.Context(), s.platform, "", ""))
+	if s.credential == middleware.CredentialPAT {
+		return cancelWithPAT(r, newCancelTestPAT(t))
+	}
+	return r.WithContext(middleware.WithPrincipal(r.Context(), middleware.Principal{
 		CredentialType: s.credential, UserID: testUserID,
-	})
-	return r.WithContext(middleware.SetClientMetadata(ctx, s.platform, "", ""))
+	}))
 }
 
 func (s stopRequestSource) assertCancelled(t *testing.T, taskID string) {
@@ -46,7 +50,7 @@ func TestCancelIssueStopRunsRequestSource(t *testing.T) {
 			taskID := insertIssueTaskWithStatus(t, agent, issueID, "running")
 			req := withURLParam(newRequest(http.MethodPut, "/api/issues/"+issueID,
 				map[string]any{"status": "cancelled", "cancel_runs": "stop"}), "id", issueID)
-			testutil.Call(t, testHandler.UpdateIssue, source.request(req)).Want(http.StatusOK)
+			testutil.Call(t, testHandler.UpdateIssue, source.request(t, req)).Want(http.StatusOK)
 			source.assertCancelled(t, taskID)
 		})
 	}
@@ -55,5 +59,5 @@ func TestCancelIssueStopRunsRequestSource(t *testing.T) {
 func (s stopRequestSource) updateIssue(t *testing.T, issueID string, body map[string]any) *testutil.Response {
 	t.Helper()
 	req := withURLParam(newRequest(http.MethodPut, "/api/issues/"+issueID, body), "id", issueID)
-	return testutil.Call(t, testHandler.UpdateIssue, s.request(req))
+	return testutil.Call(t, testHandler.UpdateIssue, s.request(t, req))
 }
