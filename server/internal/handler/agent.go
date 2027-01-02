@@ -3654,7 +3654,9 @@ func (h *Handler) CancelAgentTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cancelled, err := h.TaskService.CancelTasksForAgent(r.Context(), agent.ID)
+	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(agent.WorkspaceID))
+	actor := h.taskCancellationActor(r.Context(), actorType, actorID)
+	cancelled, err := h.TaskService.CancelTasksForAgent(r.Context(), agent.ID, actor)
 	if writePATCancelError(w, err) {
 		return
 	}

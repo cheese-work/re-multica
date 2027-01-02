@@ -1480,6 +1480,16 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		clock = clock && r.EventType == "time.due"
 		timeout = timeout || r.EventType == wakeupTimeoutEventType
 	}
+	var condition WakeupCondition
+	if !asked && json.Unmarshal(w.Condition, &condition) == nil && condition.Type == "provider_route" {
+		allowed, err := RecoveryAllowed(ctx, tx, issue.ID, w.AgentID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return commit()
+		}
+	}
 	// A person's "wake now" passes whatever arrived beside it.
 	oneTime := w.Mode == "once" || timeout
 	if w.Mode == "once" {
@@ -1633,6 +1643,9 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 		}
 		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_mode": w.Mode, "wakeup_evidence": evidence, "wakeup_chain": chain}
+		if asked {
+			wakeupContext["member_started"] = true
+		}
 		if fingerprint != "" {
 			wakeupContext["input_fingerprint"] = fingerprint // compared by the next clock firing (RC-329)
 		}

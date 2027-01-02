@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +49,7 @@ func (h *Handler) checkPRReviewClaim(ctx context.Context, issue db.Issue, task *
 		return h.rejectClaimSourceLoad(ctx, task, err, "review head", uuidToString(issue.ID))
 	}
 	if expectedHead != "" && head != expectedHead {
-		_, err := h.TaskService.RequeueTaskForProcessCleanup(ctx, *task)
+		_, err := h.TaskService.RequeueUnstartedClaim(ctx, *task, "review head changed")
 		if err != nil {
 			return h.rejectClaimSourceLoad(ctx, task, err, "review head changed", uuidToString(issue.ID))
 		}
@@ -87,12 +89,13 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
-		Delayed     bool   `json:"review_ci_delayed"`
-		Unavailable bool   `json:"review_ci_unavailable"`
-		Notified    bool   `json:"review_ci_timeout_notified"`
-		CheckedPR   string `json:"review_ci_checked_pr"`
-		PRVersion   int64  `json:"review_ci_pr_version"`
-		ValidUntil  int64  `json:"review_ci_valid_until"`
+		Unavailable   bool   `json:"review_ci_unavailable"`
+		Delayed       bool   `json:"review_ci_delayed"`
+		Notified      bool   `json:"review_ci_timeout_notified"`
+		LoggedRedHead string `json:"review_ci_logged_red_head"`
+		CheckedPR     string `json:"review_ci_checked_pr"`
+		PRVersion     int64  `json:"review_ci_pr_version"`
+		ValidUntil    int64  `json:"review_ci_valid_until"`
 	}
 	_ = json.Unmarshal(task.Context, &input)
 	explicit := task.TriggerEvidenceKind.String == "rerun"
@@ -146,8 +149,20 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	ready, err := result.ready, result.err
 	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
-	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
-		input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
+	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified {
+		earlyHandback := result.requiredCIFailed && result.earlyHandbackAllowed && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
+		stopped := false
+		if earlyHandback {
+			var handbackErr error
+			input.Notified, handbackErr = h.returnRedReviewToAuthor(ctx, issue, pr, *task)
+			stopped = errors.Is(handbackErr, errRecoveryStopped)
+			if handbackErr != nil && !stopped {
+				return h.rejectClaimSourceLoad(ctx, task, handbackErr, "red CI hand-back", uuidToString(issue.ID))
+			}
+		}
+		if !stopped && !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
+			input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
+		}
 	}
 	if ready {
 		admitted, covered, claimErr := h.reserveReviewHead(ctx, pr, task, time.Now().Add(reviewClaimResultTTL))
@@ -177,9 +192,17 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	if unavailable {
 		fields["claim_source_error"] = fmt.Sprintf("load review CI: %v", err)
 	}
-	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, fields)
+	logRed := result.requiredCIFailed && input.LoggedRedHead != pr.HeadSha
+	if logRed {
+		fields["review_ci_logged_red_head"] = pr.HeadSha
+	}
+	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, "review CI wait", fields)
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
+	}
+	if requeued && logRed {
+		slog.Info("review CI hand-back candidate", "issue_id", uuidToString(issue.ID),
+			"task_id", uuidToString(task.ID), "pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha)
 	}
 	if requeued && pending {
 		h.wakeWhenReviewCIKnown(reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}, task.ID)
@@ -196,10 +219,12 @@ type reviewClaimLookupKey struct {
 }
 
 type reviewClaimResult struct {
-	prUpdatedAt time.Time
-	expiresAt   time.Time
-	ready       bool
-	err         error
+	prUpdatedAt          time.Time
+	expiresAt            time.Time
+	ready                bool
+	requiredCIFailed     bool
+	earlyHandbackAllowed bool
+	err                  error
 }
 
 type reviewClaimLookups struct {
@@ -262,10 +287,10 @@ func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewC
 
 func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr db.ListPullRequestsByIssueRow) reviewClaimResult {
 	started := time.Now()
-	_, ready, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
+	live, ready, requiredCIFailed, err := fetchLiveReviewCI(ctx, refresh, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, pr.HeadSha)
 	elapsed := time.Since(started)
 	if err == nil && ctx.Err() != nil {
-		ready, err = false, ctx.Err()
+		ready, requiredCIFailed, err = false, false, ctx.Err()
 	}
 	if err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged) {
 		slog.Warn("review CI unavailable", "pr_id", uuidToString(pr.ID), "lookup_elapsed", elapsed, "error", err)
@@ -276,7 +301,11 @@ func fetchReviewClaimResult(ctx context.Context, refresh *ghsnapshot.Manager, pr
 	if ready {
 		ttl = reviewClaimReadyTTL
 	}
-	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl), ready: ready, err: err}
+	allowed := live != nil && live.Labels != nil && !slices.ContainsFunc(live.Labels, func(label struct{ Name string }) bool {
+		return strings.EqualFold(label.Name, "hold")
+	})
+	return reviewClaimResult{prUpdatedAt: pr.UpdatedAt.Time, expiresAt: time.Now().Add(ttl),
+		ready: ready, requiredCIFailed: requiredCIFailed, earlyHandbackAllowed: allowed, err: err}
 }
 
 // Register only after the requeue committed, so a fast lookup cannot wake the
@@ -393,7 +422,7 @@ func (h *Handler) returnReviewToAuthor(ctx context.Context, issue db.Issue, note
 			return err
 		}
 	}
-	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID})
+	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID, AttributionOnly: true})
 	if errors.Is(err, service.ErrAgentArchived) {
 		return errNoReviewAuthor
 	}

@@ -57,9 +57,10 @@ func TestPATCancellationWriterCensus(t *testing.T) {
 	// Changes to an existing writer's callers need the same review as a new
 	// writer: a request must carry its principal to the owning transaction.
 	callerWriters := append(slices.Clone(want), "TeardownRuntime", "DeleteChatSessionRows",
-		"CancelTasksForIssueTx", "CancelIssueRunsByUser", "CancelUnclaimedAssignmentTasksTx")
+		"CancelTasksForAgent", "CancelTasksForIssueTx", "CancelIssueRunsByUser", "CancelUnclaimedAssignmentTasksTx")
 	wantCallers := strings.Fields(`
 		handler/account_deletion_cleanup.go:deleteAccountChatSession
+		handler/agent.go:CancelAgentTasks
 		handler/chat.go:DeleteChatSession
 		handler/chat.go:SetChatSessionArchived
 		handler/comment.go:UpdateComment
@@ -111,6 +112,9 @@ func TestPATCancellationWriterCensus(t *testing.T) {
 	if err := filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if entry.IsDir() && path == filepath.Join("..", "testutil") {
+			return filepath.SkipDir
 		}
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
