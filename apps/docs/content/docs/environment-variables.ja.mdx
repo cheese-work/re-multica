@@ -79,6 +79,7 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 |---|---|---|
 | `FRONTEND_ORIGIN` | 空 | ユーザーがアクセスするフロントエンドの origin。CORS、cookie、招待リンクに使われます |
 | `MULTICA_APP_URL` | `FRONTEND_ORIGIN` にフォールバック | ユーザーが到達できる Web アドレス。CLI ログインとアカウント連携リンクが使います |
+| `MULTICA_CANONICAL_APP_ORIGIN` | 空 | エージェントが作成する課題コメントや質問カードのリンクと `MULTICA_APP_URL` 値に使う公開ブラウザーオリジン。設定すると、`MULTICA_APP_URL` または `FRONTEND_ORIGIN` に設定された他のアプリオリジンは作成時に拒否されます。 |
 | `MULTICA_PUBLIC_URL` | 空 | 公開 API アドレス。webhook URL とランタイム接続案内に使われます |
 | `MULTICA_DAEMON_SERVER_URL` | `MULTICA_PUBLIC_URL`、次に `MULTICA_APP_URL` / `FRONTEND_ORIGIN` にフォールバック | API プロセスが `multica setup self-host` コマンドに埋め込むサーバー URL。デーモンから到達する API URL が公開 webhook URL と異なる場合に設定します |
 | `CORS_ALLOWED_ORIGINS` | `FRONTEND_ORIGIN` にフォールバック | 許可するブラウザ origin。カンマ区切り。HTTP CORS と WebSocket の origin チェックの両方に使われます。設定すると `FRONTEND_ORIGIN` を置き換えるため、フロントエンドの origin も含めてください |

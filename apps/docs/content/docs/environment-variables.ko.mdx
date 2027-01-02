@@ -79,6 +79,7 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 |---|---|---|
 | `FRONTEND_ORIGIN` | 비어 있음 | 사용자가 접근하는 프런트엔드 origin. CORS, cookie, 초대 링크에 사용 |
 | `MULTICA_APP_URL` | `FRONTEND_ORIGIN`으로 fallback | 사용자가 접근할 수 있는 Web 주소. CLI 로그인과 계정 연결 링크에 사용 |
+| `MULTICA_CANONICAL_APP_ORIGIN` | 비어 있음 | 에이전트가 작성하는 이슈 댓글과 질문 카드의 앱 링크 및 `MULTICA_APP_URL` 값에 사용할 공개 브라우저 오리진입니다. 설정하면 `MULTICA_APP_URL` 또는 `FRONTEND_ORIGIN`에 지정된 다른 앱 오리진은 작성 시 거부됩니다. |
 | `MULTICA_PUBLIC_URL` | 비어 있음 | 공개 API 주소. webhook URL과 런타임 연결 안내에 사용 |
 | `MULTICA_DAEMON_SERVER_URL` | `MULTICA_PUBLIC_URL`, 그다음 `MULTICA_APP_URL` / `FRONTEND_ORIGIN`으로 fallback | API 프로세스가 `multica setup self-host` 명령에 넣는 서버 URL. 데몬이 접근하는 API URL이 공개 webhook URL과 다를 때 설정 |
 | `CORS_ALLOWED_ORIGINS` | `FRONTEND_ORIGIN`으로 fallback | 허용할 브라우저 origin, 쉼표로 구분. HTTP CORS와 WebSocket origin 검사에 함께 사용. 설정하면 `FRONTEND_ORIGIN`을 대체하므로 프런트엔드 origin도 함께 포함해야 함 |
