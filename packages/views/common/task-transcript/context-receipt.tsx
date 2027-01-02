@@ -97,9 +97,9 @@ export function ContextReceiptButton({ taskId, open }: { taskId: string; open: b
     enabled: open && !!wsId && !!taskId,
   });
   const receipt = data?.receipt;
-  // Runs from a daemon that predates receipts have none; no dead button.
-  if (!receipt) return null;
-  const warnings = receiptWarnings(receipt);
+  const commits = data?.commits ?? [];
+  if (!receipt && commits.length === 0) return null;
+  const hasWarnings = !!receipt && receiptWarnings(receipt).length > 0;
 
   return (
     <Popover>
@@ -110,7 +110,7 @@ export function ContextReceiptButton({ taskId, open }: { taskId: string; open: b
             size="icon-sm"
             label={t(($) => $.transcript.context_receipt_title)}
             tooltipSide="bottom"
-            className={cn("text-muted-foreground", warnings.length > 0 && "text-warning")}
+            className={cn("text-muted-foreground", hasWarnings && "text-warning")}
           />
         }
       >
@@ -120,7 +120,20 @@ export function ContextReceiptButton({ taskId, open }: { taskId: string; open: b
         align="end"
         className="w-[36rem] max-w-[calc(100vw-2rem)] max-h-[min(36rem,calc(100vh-8rem))] overflow-y-auto p-3"
       >
-        <ContextReceiptView receipt={receipt} />
+        {receipt && <ContextReceiptView receipt={receipt} />}
+        {commits.length > 0 && (
+          <section className="mt-3 space-y-1 text-caption">
+            <h3 className="text-label font-medium">{t(($) => $.transcript.commit_receipts)}</h3>
+            <ul className="space-y-1">
+              {commits.map(({ repository, sha }) => (
+                <li key={repository + "/" + sha}>
+                  <span className="break-words">{repository}</span>
+                  <code className="block break-all font-mono">{sha}</code>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </PopoverContent>
     </Popover>
   );

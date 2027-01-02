@@ -3152,6 +3152,7 @@ const ContextReceiptSchema = z.object({
 export const TaskContextReceiptResponseSchema = z.object({
   receipt: ContextReceiptSchema.nullable().catch(null),
   recorded_at: z.string().optional(),
+  commits: z.array(z.object({ repository: z.string(), sha: z.string() })).optional().catch(undefined),
 }).loose();
 
 // `DELETE /api/tasks/:id/messages` only answers 200 once the log is gone, so a

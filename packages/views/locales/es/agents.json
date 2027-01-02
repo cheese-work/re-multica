@@ -943,6 +943,7 @@
     "tool_kind_misc": "Otros",
     "trigger_wakeup": "Activación",
     "kind_text": "Agente",
+    "commit_receipts": "Commits registrados en esta ejecución",
     "context_receipt_title": "Registro del contexto",
     "context_receipt_scope": "Registrado antes del inicio. No permite saber qué archivos leyó el agente.",
     "context_receipt_summary_one": "{{count}} fuente",

@@ -978,6 +978,7 @@
     "tool_kind_read": "Reads",
     "tool_kind_misc": "Other",
     "trigger_wakeup": "Wakeup",
+    "commit_receipts": "Commits recorded for this run",
     "context_receipt_title": "Context receipt",
     "context_receipt_scope": "Recorded before launch. This receipt cannot tell which files the agent read.",
     "context_receipt_summary_one": "{{count}} source",

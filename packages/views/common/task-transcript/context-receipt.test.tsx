@@ -280,6 +280,19 @@ describe("ContextReceiptButton", () => {
     expect(await screen.findByTestId("context-receipt")).toBeTruthy();
   });
 
+  it("shows a commit receipt when the context receipt is unavailable", async () => {
+    const sha = "a".repeat(40);
+    vi.mocked(api.getTaskContextReceipt).mockResolvedValue({
+      receipt: null,
+      commits: [{ repository: "example/fixture", sha }],
+    });
+    withClient(<ContextReceiptButton taskId="task-1" open />);
+    await userEvent.click(await screen.findByRole("button", { name: "Context receipt" }));
+    expect(await screen.findByText("Commits recorded for this run")).toBeTruthy();
+    expect(screen.getByText("example/fixture")).toBeTruthy();
+    expect(screen.getByText(sha)).toBeTruthy();
+  });
+
   it("highlights the button and names only the missing skill when delivery fails", async () => {
     const failed = { ...receipt, sources: [
       ...receipt.sources,

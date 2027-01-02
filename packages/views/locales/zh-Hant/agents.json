@@ -948,6 +948,7 @@
     "tool_kind_read": "讀取",
     "tool_kind_misc": "其他",
     "trigger_wakeup": "喚醒觸發",
+    "commit_receipts": "此執行記錄的提交",
     "context_receipt_title": "上下文回執",
     "context_receipt_scope": "回執記錄啟動前的交付情況，無法確認 AI 代理實際讀取了哪些檔案。",
     "context_receipt_summary_other": "{{count}} 個來源",

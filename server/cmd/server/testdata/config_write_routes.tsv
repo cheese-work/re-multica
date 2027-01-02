@@ -239,6 +239,7 @@ http	POST	/api/daemon/tasks/{taskId}/supplements/{commentId}/ack	protocol	AckTas
 http	POST	/api/daemon/tasks/{taskId}/usage	protocol	ReportTaskUsage
 http	POST	/api/daemon/tasks/{taskId}/wait-local-directory	protocol	MarkTaskWaitingLocalDirectory
 http	POST	/api/daemon/workspaces/{workspaceId}/gc-check	protocol	BatchWorkspaceGCCheck
+http	POST	/api/daemon/workspaces/{workspaceId}/github/commit-receipts	protocol	ReportAgentCommitReceipt
 http	POST	/api/daemon/workspaces/{workspaceId}/github/repo-read/{quotaBucket}	protocol	AdmitDaemonGitHubRepoRead
 http	POST	/api/daemon/workspaces/{workspaceId}/github/repo-token	protocol	IssueDaemonGitHubRepoToken
 http	POST	/api/daemon/workspaces/{workspaceId}/github/sync-prs	protocol	SyncDaemonGitHubPRs

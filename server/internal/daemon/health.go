@@ -376,6 +376,7 @@ type activeRepoCheckoutTask struct {
 	AppsGatewayToken     string
 	TaskCtx              context.Context
 	turnCancel           context.CancelFunc
+	commitCheckouts      map[string]commitReceiptCheckout // guarded by repoCheckoutTasksMu
 }
 
 // registerActiveRepoCheckoutTask binds checkout identity to the active task.
@@ -391,6 +392,7 @@ func (d *Daemon) registerActiveRepoCheckoutTask(token string, task activeRepoChe
 	turnCtx, turnCancel := context.WithCancel(parentCtx)
 	task.TaskCtx = turnCtx
 	task.turnCancel = turnCancel
+	task.commitCheckouts = make(map[string]commitReceiptCheckout)
 
 	d.repoCheckoutTasksMu.Lock()
 	defer d.repoCheckoutTasksMu.Unlock()
@@ -819,6 +821,7 @@ func (d *Daemon) healthRoutes(startedAt time.Time) []daemonRoute {
 		{"/disk-usage", controlAccess, d.diskUsageHandler()},
 		{"/storage/clean", controlAccess, d.storageCleanHandler()},
 		{"/repo/checkout", taskAccess, d.repoCheckoutHandler()},
+		{"/repo/commit-receipt", taskAccess, d.commitReceiptHandler},
 		{"/repo/git-credential", taskAccess, d.gitCredentialHandler()},
 		{"/repo/package-token", taskAccess, d.packageRunTokenHandler()},
 		{"/repo/gh-auth", taskAccess, d.ghAuthHandler()},
@@ -890,7 +893,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		activeTask, authResult := d.activeRepoCheckoutTask(r)
+		activeTask, bearerToken, authResult := d.activeRepoCheckoutTaskWithToken(r)
 		if authResult != repoCheckoutAuthOK {
 			d.writeRepoCheckoutAuthError(w, authResult)
 			return
@@ -1181,6 +1184,12 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			d.logger.Error("repo checkout failed", "url", req.URL, "error", err)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+
+		if gitIdentity != nil && repocache.IsTevoGitHubRepository(req.URL) {
+			if err := d.registerCommitReceiptCheckout(checkoutCtx, bearerToken, result.Path, req.URL); err != nil {
+				d.logger.Warn("could not install commit receipt hooks", "task_id", activeTask.TaskID, "error", err)
+			}
 		}
 
 		w.Header().Set("Content-Type", "application/json")

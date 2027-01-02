@@ -612,6 +612,7 @@ export interface TaskContextReceiptResponse {
   /** Null when the run has none: an older daemon, or a run that never launched. */
   receipt: ContextReceipt | null;
   recorded_at?: string;
+  commits?: { repository: string; sha: string }[];
 }
 
 export interface ReassignTaskResponse {

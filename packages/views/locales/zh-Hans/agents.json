@@ -948,6 +948,7 @@
     "tool_kind_read": "读取",
     "tool_kind_misc": "其他",
     "trigger_wakeup": "唤醒触发",
+    "commit_receipts": "此运行记录的提交",
     "context_receipt_title": "上下文回执",
     "context_receipt_scope": "记录启动前的交付情况，无法确认智能体实际读取了哪些文件。",
     "context_receipt_summary_other": "{{count}} 个来源",

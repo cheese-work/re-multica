@@ -1038,6 +1038,7 @@
     "group_calls_many": "Вызовов: {{count}}",
     "steps_count_few": "Шагов: {{count}}",
     "steps_count_many": "Шагов: {{count}}",
+    "commit_receipts": "Коммиты, записанные для этого запуска",
     "context_receipt_title": "Сведения о передаче контекста",
     "context_receipt_scope": "Сведения записаны до запуска. По ним нельзя определить, какие файлы прочитал агент.",
     "context_receipt_summary_one": "{{count}} источник",

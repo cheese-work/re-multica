@@ -2690,24 +2690,28 @@ func (c *Cache) ReconcileCoAuthoredByHookInCheckout(checkoutPath, workspaceID st
 // third-party hooks are never overwritten (MUL-11664).
 func writeDaemonManagedHook(gitDir, want string) error {
 	// Below an os.Root a planted link cannot lead the write elsewhere.
+	return writeOwnedGitHook(gitDir, managedHookPath, want, isDaemonInstalledHook)
+}
+
+func writeOwnedGitHook(gitDir, path, want string, owns func([]byte) bool) error {
 	root, err := os.OpenRoot(gitDir)
 	if err != nil {
 		return fmt.Errorf("open git dir: %w", err)
 	}
 	defer root.Close()
-	current, err := root.ReadFile(managedHookPath)
+	current, err := root.ReadFile(path)
 	switch {
-	case err == nil && !isDaemonInstalledHook(current):
+	case err == nil && !owns(current):
 		return nil // user or third-party hook: never overwrite
 	case err != nil && !os.IsNotExist(err):
-		return fmt.Errorf("read prepare-commit-msg hook: %w", err)
+		return fmt.Errorf("read %s: %w", path, err)
 	case err == nil && string(current) == want:
 		return nil
 	}
 	// Published by rename: a commit running at this moment must never see a
 	// half-written script.
-	if err := gitguard.WriteRoot(root, managedHookPath, []byte(want), 0o755); err != nil {
-		return fmt.Errorf("write prepare-commit-msg hook: %w", err)
+	if err := gitguard.WriteRoot(root, path, []byte(want), 0o755); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }

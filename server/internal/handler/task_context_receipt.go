@@ -139,18 +139,26 @@ func (h *Handler) GetTaskContextReceipt(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusForbidden, "run detail access denied")
 		return
 	}
-	row, err := h.Queries.GetTaskContextReceipt(r.Context(), task.ID)
-	if err != nil {
-		if isNotFound(err) {
-			writeJSON(w, http.StatusOK, map[string]any{"receipt": nil})
-			return
-		}
+	ctx := r.Context()
+	var response struct {
+		Receipt    json.RawMessage          `json:"receipt"`
+		RecordedAt string                   `json:"recorded_at,omitempty"`
+		Commits    []agentCommitReceiptView `json:"commits,omitempty"`
+	}
+	row, err := h.Queries.GetTaskContextReceipt(ctx, task.ID)
+	if err == nil {
+		response.Receipt = row.Receipt
+		response.RecordedAt = row.UpdatedAt.Time.UTC().Format(time.RFC3339)
+	} else if !isNotFound(err) {
 		slog.Warn("load task context receipt failed", "task_id", uuidToString(task.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to load receipt")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"receipt":     json.RawMessage(row.Receipt),
-		"recorded_at": row.UpdatedAt.Time.UTC().Format(time.RFC3339),
-	})
+	response.Commits, err = h.listAgentCommitReceipts(ctx, parseUUID(ctxWorkspaceID(ctx)), task.ID)
+	if err != nil {
+		slog.Warn("load agent commit receipts failed", "task_id", uuidToString(task.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load commit receipts")
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
 }

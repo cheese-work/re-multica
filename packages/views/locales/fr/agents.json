@@ -978,6 +978,7 @@
     "tool_kind_read": "Lectures",
     "tool_kind_misc": "Autres",
     "trigger_wakeup": "Réveil",
+    "commit_receipts": "Commits enregistrés pour cette exécution",
     "context_receipt_title": "Récapitulatif du contexte",
     "context_receipt_scope": "Enregistré avant le démarrage. Ce relevé ne permet pas de savoir quels fichiers l’agent a lus.",
     "context_receipt_summary_one": "{{count}} source",
