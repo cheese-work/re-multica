@@ -101,6 +101,8 @@ Self-hosted deployments must set `FRONTEND_ORIGIN`. Without it, invitation links
 
 Set `MULTICA_SUPPORT_EMAIL` to a public support address for emails and account settings. If left blank, users are directed to contact their workspace owner.
 
+Set `MULTICA_EMAIL_OPERATOR_WORKSPACE_ID` to the UUID of the workspace whose owners can open **Settings → Email**. The server keeps its existing sender and branding until an owner saves a revision. Changing the sender requires a successful test delivery, and saving requires a passkey.
+
 ### Resend
 
 | Variable | Default | Description |

@@ -38,7 +38,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { isHeldRun } from "@multica/core/run-verification";
 import { AppLink } from "../../../navigation";
-import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
+import { TranscriptButton } from "../../../common/task-transcript";
 import { useIsCoarsePointer } from "@multica/ui/hooks/use-mobile";
 import { VirtuosoSeed } from "../../../common/virtuoso-seed";
 import { AttributionBadge } from "../../../issues/components/attribution-badge";
@@ -391,11 +391,10 @@ function RecentWorkSection({
   const { t } = useT("agents");
   const [transcript, setTranscript] = useState<{
     task: AgentTask;
-    items: TimelineItem[];
     fromKeyboard: boolean;
   } | null>(null);
-  const openTranscript = useCallback((task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => {
-    setTranscript({ task, items, fromKeyboard });
+  const openTranscript = useCallback((task: AgentTask, fromKeyboard: boolean) => {
+    setTranscript({ task, fromKeyboard });
   }, []);
   const closeTranscript = useCallback((open: boolean) => {
     if (!open) setTranscript(null);
@@ -456,7 +455,6 @@ function RecentWorkSection({
         <TranscriptButton
           task={transcript.task}
           agentName={agent.name}
-          items={transcript.items}
           renderButton={false}
           open
           finalFocus={transcript.fromKeyboard}
@@ -797,7 +795,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
 }: {
   task: AgentTask;
   agentName: string;
-  onOpenTranscript: (task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => void;
+  onOpenTranscript: (task: AgentTask, fromKeyboard: boolean) => void;
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
@@ -867,7 +865,9 @@ const RecentTaskRow = memo(function RecentTaskRow({
           task={task}
           agentName={agentName}
           isLive={false}
-          onOpenTranscript={(items, fromKeyboard) => onOpenTranscript(task, items, fromKeyboard)}
+          onOpenChange={(open, fromKeyboard) => {
+            if (open) onOpenTranscript(task, fromKeyboard ?? false);
+          }}
           title={t(($) => $.tab_body.activity.transcript_tooltip)}
           className={TOUCH_ACTION_CLASS}
         />

@@ -51,7 +51,7 @@ export interface IssueChipProps {
   selected?: boolean;
 }
 
-const BASE_CLASS =
+export const ISSUE_CHIP_CLASS =
   "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted mx-0.5 px-1.5 py-0.5 text-caption";
 
 /** The issue a chip shows, from the issue list cache or, when that is not
@@ -95,7 +95,7 @@ export function IssueChip({
   const wsId = useWorkspaceId();
   const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(wsId);
   const { issue, isLoading } = useChipIssueQuery(issueId);
-  const cls = className ? `${BASE_CLASS} ${className}` : BASE_CLASS;
+  const cls = className ? `${ISSUE_CHIP_CLASS} ${className}` : ISSUE_CHIP_CLASS;
   const identifierClass = selected
     ? "font-semibold text-foreground"
     : "font-medium text-muted-foreground";

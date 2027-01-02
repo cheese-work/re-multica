@@ -2,11 +2,12 @@ package handler
 
 import (
 	"encoding/json"
-	"github.com/multica-ai/multica/server/internal/middleware"
-	"github.com/multica-ai/multica/server/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestDashboardSavePreservesLastAcceptedSpec(t *testing.T) {
@@ -118,7 +119,8 @@ func TestDashboardPageChecksViewerOnSaveAndBothReads(t *testing.T) {
 			t.Fatal("member received the source of a quota card")
 		}
 	}
-	dbfx.Project(t, "Hidden from the dashboard viewer", testutil.Cols{"visibility": "private"})
+	private := dbfx.Project(t, "Hidden from the dashboard viewer", testutil.Cols{"visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member (workspace_id, project_id, user_id) VALUES ($1, $2, $3)", testWorkspaceID, private, testUserID)
 	save(member, delivery, http.StatusForbidden)
 	for _, plugin := range []bool{false, true} {
 		if got := read(member, plugin); got.Surface != nil || got.ID != "" || got.Source != "" {

@@ -1298,6 +1298,18 @@ function configApprovalPath(workspaceId: string, proposalId: string) {
 }
 type WorkspaceStopIntent = { stopped: boolean; revision: number };
 
+const InstanceEmailSettingsSchema = z.object({
+  name: z.string(), address: z.string(), support: z.string(), logo: z.string(), footer: z.string(),
+});
+const InstanceEmailStateSchema = z.object({
+  saved: InstanceEmailSettingsSchema.extend({ version: z.number(), fallback: z.boolean() }),
+  defaults: InstanceEmailSettingsSchema,
+  can_save: z.boolean(),
+  history: z.array(z.object({ settings: InstanceEmailSettingsSchema, actor: z.string(), at: z.string() })),
+});
+const InstanceEmailPreviewSchema = z.object({ subject: z.string(), html: z.string() });
+export type InstanceEmailState = z.infer<typeof InstanceEmailStateSchema>;
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -3090,6 +3102,13 @@ export class ApiClient {
   }
 
   // Comments
+  async requestCodeBlockVerification(commentId: string, blockIndex: number, revision: number): Promise<void> {
+    await this.fetch<unknown>(`/api/comments/${commentId}/code-block-verifications`, {
+      method: "POST",
+      body: JSON.stringify({ block_index: blockIndex, revision }),
+    });
+  }
+
   async listComments(issueId: string, options?: { thread: string }): Promise<Comment[]> {
     const query = options ? `?${new URLSearchParams({ thread: options.thread })}` : "";
     const raw = await this.fetch<unknown>(`/api/issues/${issueId}/comments${query}`);
@@ -3166,11 +3185,13 @@ export class ApiClient {
     });
   }
 
-  async listTimeline(issueId: string, options?: { signal?: AbortSignal }): Promise<TimelineEntry[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${issueId}/timeline`,
-      options,
-    );
+  async listTimeline(issueId: string, options?: {
+    signal?: AbortSignal;
+    onCommentTruncation?: (truncated: boolean) => void;
+  }): Promise<TimelineEntry[]> {
+    const response = await this.fetchRaw(`/api/issues/${issueId}/timeline`, { signal: options?.signal });
+    const raw: unknown = await response.json();
+    options?.onCommentTruncation?.(response.headers.get("X-Timeline-Truncated")?.split(",").includes("comment") ?? false);
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
     });
@@ -5180,6 +5201,18 @@ export class ApiClient {
       method: "PATCH",
       body: JSON.stringify(data),
     });
+  }
+
+  async instanceEmail(): Promise<InstanceEmailState | null> {
+    return parseWithFallback<InstanceEmailState | null>(await this.fetch<unknown>("/api/instance/email"), InstanceEmailStateSchema.nullable(), null, { endpoint: "GET /api/instance/email" });
+  }
+
+  async previewInstanceEmail(body: string, signal: AbortSignal) {
+    return parseWithFallback<z.infer<typeof InstanceEmailPreviewSchema> | null>(await this.fetch<unknown>("/api/instance/email/preview", { method: "POST", body, signal }), InstanceEmailPreviewSchema, null, { endpoint: "POST /api/instance/email/preview" });
+  }
+
+  async beginInstanceEmailSave(body: string): Promise<PasskeyCeremony> {
+    return this.parsePasskeyCeremony(await this.fetch<unknown>("/api/instance/email/confirm", { method: "POST", body }));
   }
 
   async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {

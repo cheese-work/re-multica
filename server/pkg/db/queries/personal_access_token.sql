@@ -59,3 +59,7 @@ WHERE personal_access_token.user_id = sqlc.arg(owner_id)
       THEN workspace_limit_undoable AND personal_access_token.workspace_id = sqlc.arg(target_workspace)
       ELSE personal_access_token.workspace_id IS NULL END
 RETURNING token_hash;
+
+-- name: SetPATRunCancellationCaller :exec
+SELECT set_config('multica.cancel_pat_id', COALESCE(sqlc.narg(token_id)::uuid::text, 'missing'), true),
+       set_config('multica.cancel_chat_id', COALESCE(sqlc.narg(chat_id)::uuid::text, ''), true);

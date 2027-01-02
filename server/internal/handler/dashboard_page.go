@@ -131,7 +131,6 @@ func (h *Handler) respondDashboard(w http.ResponseWriter, r *http.Request, works
 		writeError(w, http.StatusInternalServerError, "could not load dashboard")
 		return
 	}
-
 	visible := []a2uiexpress.Component{surface.CreateSurface.Components[0]}
 	visible[0].Children = nil
 	for _, card := range surface.CreateSurface.Components[1:] {
@@ -142,8 +141,7 @@ func (h *Handler) respondDashboard(w http.ResponseWriter, r *http.Request, works
 	}
 	surface.CreateSurface.Components = visible
 	result := savedDashboard{ID: uuidToString(record.ID), Surface: &surface, UpdatedAt: timestampToPtr(record.UpdatedAt)}
-	// Unmounted declarations can also contain quota queries.
-	if includeSource {
+	if includeSource { // Unmounted declarations can also contain quota queries.
 		if _, err := a2uiexpress.Compile(record.Source, func(query string) error {
 			return authorizeDashboardQuery(query, allowQuota)
 		}); err == nil {
