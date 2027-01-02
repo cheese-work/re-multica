@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -306,6 +306,23 @@ describe("WorkspaceTab — automatic updates", () => {
     render(<WorkspaceTab />, { wrapper: I18nWrapper });
 
     expect(screen.queryByTestId("private-projects") !== null).toBe(shown);
+  });
+
+  it("shows a context limit refusal beside the textarea and keeps the draft", async () => {
+    const draft = "ế".repeat(5501);
+    const message = "Workspace context limit is 5500 characters. Current length is 0. Shorten the draft by at least 1 to save.";
+    mockUpdateWorkspace.mockRejectedValueOnce(
+      new ApiError(message, 422, "Unprocessable Entity", { code: "workspace_context_limit" }),
+    );
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+
+    const textarea = screen.getByRole("textbox", { name: enSettings.workspace.context_label });
+    fireEvent.change(textarea, { target: { value: draft } });
+    fireEvent.blur(textarea);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(textarea).toHaveValue(draft);
+    expect(textarea).toHaveAccessibleDescription(message);
   });
 
   it("toggles workspace context height with the expand button", async () => {

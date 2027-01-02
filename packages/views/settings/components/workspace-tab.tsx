@@ -165,6 +165,15 @@ export function WorkspaceTab() {
     variant?: "destructive";
     onConfirm: () => Promise<void>;
   } | null>(null);
+  const [contextSaveError, setContextSaveError] = useState<{
+    workspaceId: string;
+    draft: string;
+    message: string;
+  } | null>(null);
+  const contextError =
+    contextSaveError?.workspaceId === workspace?.id && contextSaveError?.draft === context
+      ? contextSaveError.message
+      : null;
   const [contextExpanded, setContextExpanded] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteTyped, setDeleteTyped] = useState("");
@@ -236,7 +245,13 @@ export function WorkspaceTab() {
       if (descriptionField.edited) changes.description = next.description;
       if (contextField.edited) changes.context = next.context;
       if (Object.keys(changes).length === 0) return;
-      const updated = await api.updateWorkspace(workspace.id, changes);
+      const updated = await api.updateWorkspace(workspace.id, changes).catch((error: unknown) => {
+        if (error instanceof Error && errorCode(error) === "workspace_context_limit") {
+          setContextSaveError({ workspaceId: workspace.id, draft: next.context, message: error.message });
+        }
+        throw error;
+      });
+      setContextSaveError(null);
       qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
         old?.map((ws) => (ws.id === updated.id ? updated : ws)),
       );
@@ -250,12 +265,14 @@ export function WorkspaceTab() {
     value: detailsDraft,
     savedValue: savedDetails,
     onSave: saveDetails,
-    onError: (error) =>
+    onError: (error) => {
+      if (errorCode(error) === "workspace_context_limit") return;
       toast.error(
         error instanceof Error
           ? error.message
           : t(($) => $.workspace.toast_save_failed),
-      ),
+      );
+    },
     enabled: !!workspace && canManageWorkspace && !!name.trim(),
     isEqual: workspaceDetailsEqual,
   });
@@ -518,8 +535,13 @@ export function WorkspaceTab() {
               name="workspace-context"
               autoComplete="off"
               aria-label={t(($) => $.workspace.context_label)}
+              aria-invalid={contextError ? true : undefined}
+              aria-describedby={contextError ? "workspace-context-error" : undefined}
               value={context}
-              onChange={(event) => contextField.edit(event.target.value)}
+              onChange={(event) => {
+                setContextSaveError(null);
+                contextField.edit(event.target.value);
+              }}
               onBlur={detailsAutoSave.flush}
               rows={contextExpanded ? 12 : 4}
               disabled={!canManageWorkspace}
@@ -548,6 +570,11 @@ export function WorkspaceTab() {
                 <Maximize2 className="size-3.5" aria-hidden="true" />
               )}
             </IconButton>
+            {contextError ? (
+              <p id="workspace-context-error" role="alert" className="mt-2 text-caption text-destructive">
+                {contextError}
+              </p>
+            ) : null}
           </div>
         )}
       </SettingsSection>
