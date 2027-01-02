@@ -149,8 +149,12 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	ready, err := result.ready, result.err
 	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
-	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified {
-		earlyHandback := result.author.Valid && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
+	recoveryEnabled := os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
+	// An expired StartTask grant can discover red CI before attribution has
+	// run. Retry in the batch without falling back to a different recipient.
+	recheckAuthor := starting && recoveryEnabled && result.requiredCIFailed && result.earlyHandbackAllowed && !input.Notified
+	if !pending && !recheckAuthor && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified {
+		earlyHandback := result.author.Valid && recoveryEnabled
 		stopped := false
 		if earlyHandback {
 			var handbackErr error
@@ -179,7 +183,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		// or releases its reservation.
 	}
 	delay := time.Minute
-	if pending {
+	if pending || recheckAuthor {
 		delay = reviewClaimLookupRetry
 	} else if input.Notified {
 		delay = 10 * time.Minute

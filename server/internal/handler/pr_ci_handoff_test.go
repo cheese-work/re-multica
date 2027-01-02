@@ -551,7 +551,18 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 		}
 		state.Store(red) // no refresh: only a live check at start can see it
 		expireGrant(task)
+		other := dbfx.Agent(t, "recent worker", runtime)
+		dbfx.Task(t, other, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed",
+			"workflow_step": "in_progress", "started_at": time.Now(), "completed_at": time.Now()})
+		dbfx.Exec(t, `UPDATE agent_task_queue SET created_at=now()-interval '31 minutes',
+			context=context || '{"review_ci_timeout_notified":false}' WHERE id=$1`, task)
 		startReview(task, http.StatusConflict)
+		var wrongRecipient bool
+		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND handoff_note=$3)",
+			issue, other, reviewCITimeoutNote(pr.PrNumber, newHead)).Scan(&wrongRecipient)
+		if wrongRecipient {
+			t.Fatal("expired start grant sent the red CI hand-back to an agent before resolving the author")
+		}
 		state.Store(clean)
 		claimGreen(task)
 		waitReq := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+task+"/wait-local-directory", nil), "taskId", task)
