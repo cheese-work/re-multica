@@ -1552,6 +1552,8 @@
       "admin_required": "Solo un propietario o administrador del espacio de trabajo puede conectar GitHub. Pídele que inicie la conexión desde Configuración → Código."
     },
     "feature_co_author_bot_description": "En modo Bot gestionado, esto solo aplica a repositorios no gestionados (no conectados o Git autoalojado). Los repositorios de GitHub conectados atribuyen al solicitante desde Ajustes → Perfil de forma independiente.",
+    "main_ci_repair_project_missing": "La reparación de CI de main está inactiva porque no se ha configurado un proyecto de reparación.",
+    "main_ci_repair_connected_user_ineligible": "La reparación de CI de main está inactiva porque el usuario que conectó GitHub no puede gestionar repositorios.",
     "permissions_update_needed": "Se requiere actualizar permisos",
     "permissions_update_action": "Actualizar permisos",
     "permissions_missing_workflows": "Falta el permiso de Workflows; apruébalo en GitHub para actualizar la configuración de CI",
@@ -2094,6 +2096,12 @@
     "change_role": "Cambiar rol",
     "remove_action": "Eliminar del espacio de trabajo",
     "cannot_demote_last_owner_title": "Promueve a otro miembro a propietario primero: un espacio de trabajo debe conservar al menos un propietario.",
+    "show_permissions": "Mostrar los permisos de rol a miembros e invitados",
+    "show_permissions_help": "Cuando está activado, cada persona ve las acciones que permite su rol.",
+    "permissions_saved_shown": "Guardado. Los miembros e invitados pueden ver el resumen de su rol.",
+    "permissions_saved_hidden": "Guardado. El resumen de roles está oculto para miembros e invitados.",
+    "permissions_failed_shown": "No se pudo guardar. El resumen sigue visible.",
+    "permissions_failed_hidden": "No se pudo guardar. El resumen sigue oculto.",
     "role_facts": {
       "open_any": "Puede abrir los secretos de cualquier agente",
       "open_own": "Solo puede abrir los secretos de sus propios agentes",
@@ -2609,6 +2617,11 @@
       }
     },
     "app_page": {
+      "project_access": "Acceso del proyecto",
+      "project_access_hint": "Las ejecuciones del proyecto vinculado pueden leer este conector.",
+      "project_link": "Vincular proyecto",
+      "project_unlink": "Desvincular proyecto",
+      "project_error": "No se pudo cargar o cambiar el vínculo del proyecto.",
       "agents_title": "Agentes",
       "agents_empty": "Este espacio de trabajo aún no tiene agentes.",
       "source_label": "Cuenta que {{agent}} usa para {{app}}",

@@ -57,11 +57,10 @@ func validateIssueMetadataKey(key string) error {
 	return nil
 }
 
-// validateWritableIssueMetadataKey also refuses the platform's own key: writing
-// it by hand would release or lose a held merge.
+// validateWritableIssueMetadataKey protects state maintained by the platform.
 func validateWritableIssueMetadataKey(key string) error {
-	if key == deliveryWaitKey {
-		return errors.New("delivery_wait is set by the platform")
+	if key == deliveryWaitKey || key == mainCIFailureKey {
+		return fmt.Errorf("%s is set by the platform", key)
 	}
 	return validateIssueMetadataKey(key)
 }

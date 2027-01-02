@@ -38,8 +38,7 @@ import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { queuedClaimReason } from "../../runtimes/components/claim-status";
-import { useQueueWaitText } from "../../runtimes/components/claim-warnings";
-import { useClaimText } from "../../runtimes/components/claim-warnings";
+import { useClaimText, useQueueWaitText, useRunMachineQueueWait } from "../../runtimes/components/claim-warnings";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
@@ -454,12 +453,13 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
 const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waiting_local_directory"];
 
 /**
- * Reads already-cached workspace presence / runtime / issue-task data so a
- * queued run row can explain WHY it is waiting without issuing extra fetches.
+ * Uses cached task context for run-specific waits and lists runtime facts
+ * while the run is queued.
  */
 function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): string {
   const { t } = useT("issues");
   const claimText = useClaimText();
+  const machineWait = useRunMachineQueueWait(task);
   const queueWaitText = useQueueWaitText();
   const isQueued = task.status === "queued";
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
@@ -485,6 +485,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       runtime && snapshot ? (countActiveRuntimeTasks(snapshot).get(runtime.id) ?? 0) : 0;
     const reason = queuedClaimReason(task, runtime, runtimeActiveCount);
     if (reason && reason !== "unknown") {
+      if (machineWait?.reason === reason && !task.provider_wait_reason) return machineWait.text;
       const label = claimText(($) => $.claim_pause.reason[reason]);
       return claimText(($) => $.claim_pause.waiting, {
         reason: task.provider_wait_reason ? `${label} · ${task.provider_wait_reason}` : label,
@@ -511,11 +512,9 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       case "agent_busy":
         return t(($) => $.inline_run.queued_agent_busy, { name });
       default:
-        return reason
-          ? claimText(($) => $.claim_pause.waiting, { reason: claimText(($) => $.claim_pause.reason[reason]) })
-          : t(($) => $.inline_run.queued);
+        return machineWait?.text ?? t(($) => $.inline_run.queued);
     }
-  }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t, claimText, queueWaitText]);
+  }, [isQueued, machineWait, agents, runtimes, snapshot, issueTasks, task, name, t, claimText, queueWaitText]);
 }
 
 const NO_STEERS: readonly DeliveredSteer[] = [];

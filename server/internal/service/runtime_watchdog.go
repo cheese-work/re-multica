@@ -117,7 +117,7 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		}
 		for _, change := range changes {
 			if change.CTransition == "action" {
-				err = deliverQueueAction(ctx, q, &pending, change, actionStats[change.AgentID])
+				err = s.deliverQueueAction(ctx, q, &pending, change, actionStats[change.AgentID])
 			} else {
 				err = recoverQueueNotice(ctx, q, &pending, change)
 			}
@@ -133,14 +133,29 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 	return rows, err
 }
 
-func deliverQueueAction(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, queue db.ListRuntimeStallsRow) error {
+func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, queue db.ListRuntimeStallsRow) error {
 	if !change.RuntimeOwnerID.Valid {
 		return nil
 	}
-	details, _ := json.Marshal(map[string]string{
+	detail := map[string]string{
 		"runtime_stall": "queue/stalled", "agent_id": util.UUIDToString(change.AgentID),
 		"incident_id": util.UUIDToString(change.IncidentID), "runtime_id": util.UUIDToString(change.RuntimeID),
-	})
+	}
+	wait, err := s.queueActionMachineFacts(ctx, q, change)
+	if err != nil {
+		return err
+	}
+	if wait != nil {
+		snapshot, err := json.Marshal(wait)
+		if err != nil {
+			return err
+		}
+		detail["machine_queue_wait"] = string(snapshot)
+	}
+	details, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
 	action := fmt.Sprintf("Resume %q on its runtime page.", change.RuntimeName)
 	if change.RuntimeOffline {
 		action = fmt.Sprintf("Reconnect the machine running %q, then check its runtime page.", change.RuntimeName)
@@ -175,12 +190,43 @@ func deliverQueueAction(ctx context.Context, q *db.Queries, pending *inbox.Defer
 			return err
 		}
 	}
-	_, _, err := inbox.Deliver(ctx, q, pending, inbox.Notification{Params: db.CreateInboxItemParams{
+	_, _, err = inbox.Deliver(ctx, q, pending, inbox.Notification{Params: db.CreateInboxItemParams{
 		ID: dbid.NewV7(), WorkspaceID: change.WorkspaceID, RecipientType: string(publicapiv1.ActorMember),
 		RecipientID: change.RuntimeOwnerID, Type: inbox.TypeRuntimeQueueNotice, Severity: "attention",
 		Title: title, Details: details, Body: body, ActorType: pgtype.Text{String: "system", Valid: true},
 	}})
 	return err
+}
+
+func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries, change db.SyncRuntimeQueueIncidentsRow) (*RuntimeQueueWait, error) {
+	runtimes, err := q.ListAgentRuntimes(ctx, change.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	var key string
+	for _, rt := range runtimes {
+		if rt.ID == change.RuntimeID {
+			key = runtimeQueueMachineKey(rt)
+			break
+		}
+	}
+	var machine []db.AgentRuntime
+	for _, rt := range runtimes {
+		if runtimeQueueMachineKey(rt) != key {
+			continue
+		}
+		if !RuntimeAllowsUser(rt, change.RuntimeOwnerID) {
+			return nil, nil
+		}
+		machine = append(machine, rt)
+	}
+	waits, err := RuntimeQueueWaits(ctx, q, machine, func(rt db.AgentRuntime) RuntimeQueueReport {
+		if s.ReadRuntimeQueueReport == nil {
+			return RuntimeQueueReport{}
+		}
+		return s.ReadRuntimeQueueReport(ctx, rt)
+	})
+	return waits[change.RuntimeID], err
 }
 
 func recoverQueueNotice(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow) error {

@@ -65,6 +65,89 @@ func (q *Queries) AgentQueueStalled(ctx context.Context, arg AgentQueueStalledPa
 	return exists, err
 }
 
+const listRuntimeQueueFacts = `-- name: ListRuntimeQueueFacts :many
+SELECT r.id AS runtime_id, waiting.total, waiting.unexplained_over_five, waiting.oldest, waiting.known_reason, waiting.mixed,
+       greatest(started.at, dispatched.at)::timestamptz AS last_claim
+FROM agent_runtime r
+CROSS JOIN LATERAL (
+    SELECT count(*) AS total, min(queued.created_at)::timestamptz AS oldest,
+           count(*) FILTER (WHERE queued.reason = '' AND queued.created_at <= statement_timestamp() - interval '5 minutes') AS unexplained_over_five,
+           coalesce(CASE WHEN min(queued.reason) = max(queued.reason) THEN min(queued.reason) END, '')::text AS known_reason,
+           coalesce(min(queued.reason) <> max(queued.reason), false)::bool AS mixed
+    FROM (
+        SELECT t.created_at, CASE
+            WHEN provider_wait_reason(t, r) IS NOT NULL THEN 'quota'
+            WHEN r.max_concurrent_tasks IS NOT NULL AND (SELECT count(*) FROM agent_task_queue active
+                WHERE active.runtime_id = r.id AND active.status IN ('dispatched','running','waiting_local_directory')) >= r.max_concurrent_tasks THEN 'busy'
+            WHEN (SELECT count(*) FROM agent_task_queue active WHERE active.agent_id = t.agent_id
+                AND active.status IN ('dispatched','running','waiting_local_directory')) >= a.max_concurrent_tasks
+                OR EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.agent_id = t.agent_id
+                    AND active.status IN ('dispatched','running','waiting_local_directory')
+                    AND active.issue_id IS NOT DISTINCT FROM t.issue_id
+                    AND active.chat_session_id IS NOT DISTINCT FROM t.chat_session_id
+                    AND active.doc_id IS NOT DISTINCT FROM t.doc_id
+                    AND active.autopilot_run_id IS NULL AND t.autopilot_run_id IS NULL
+                    AND coalesce(t.issue_id, t.chat_session_id, t.doc_id) IS NOT NULL) THEN 'agent_busy'
+            ELSE ''
+        END AS reason
+        FROM agent_task_queue t
+        JOIN agent a ON a.id = t.agent_id AND a.workspace_id = r.workspace_id
+        WHERE t.runtime_id = r.id AND t.status = 'queued' AND t.started_at IS NULL AND t.completed_at IS NULL
+    ) queued
+) waiting
+LEFT JOIN LATERAL (
+    SELECT t.started_at AS at
+    FROM agent_task_queue t
+    WHERE t.runtime_id = r.id AND t.started_at IS NOT NULL
+    ORDER BY started_at DESC
+    LIMIT 1
+) started ON true
+CROSS JOIN LATERAL (
+    SELECT max(coalesce(t.first_dispatched_at, t.dispatched_at))::timestamptz AS at
+    FROM agent_task_queue t
+    WHERE t.runtime_id = r.id AND t.status = 'dispatched'
+) dispatched
+WHERE r.id = ANY($1::uuid[])
+`
+
+type ListRuntimeQueueFactsRow struct {
+	RuntimeID           pgtype.UUID        `json:"runtime_id"`
+	Total               int64              `json:"total"`
+	UnexplainedOverFive int64              `json:"unexplained_over_five"`
+	Oldest              pgtype.Timestamptz `json:"oldest"`
+	KnownReason         string             `json:"known_reason"`
+	Mixed               bool               `json:"mixed"`
+	LastClaim           pgtype.Timestamptz `json:"last_claim"`
+}
+
+func (q *Queries) ListRuntimeQueueFacts(ctx context.Context, runtimeIds []pgtype.UUID) ([]ListRuntimeQueueFactsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeQueueFacts, runtimeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeQueueFactsRow{}
+	for rows.Next() {
+		var i ListRuntimeQueueFactsRow
+		if err := rows.Scan(
+			&i.RuntimeID,
+			&i.Total,
+			&i.UnexplainedOverFive,
+			&i.Oldest,
+			&i.KnownReason,
+			&i.Mixed,
+			&i.LastClaim,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeStalls = `-- name: ListRuntimeStalls :many
 WITH queue_candidates AS (
     SELECT a.workspace_id, a.id AS agent_id, t.created_at,
@@ -288,7 +371,7 @@ WITH legacy_latest AS (
 )
 UPDATE inbox_item AS notice SET read = true, severity = 'info',
     title = $1, body = $2,
-    details = jsonb_set(details - 'runtime_id', '{runtime_stall}', to_jsonb($3::text))
+    details = jsonb_set(details - 'runtime_id' - 'machine_queue_wait', '{runtime_stall}', to_jsonb($3::text))
 WHERE notice.workspace_id = $4 AND notice.type = 'runtime_queue_notice'
   AND details->>'agent_id' = $5::text
   AND (details->>'runtime_stall' = 'queue/stalled'

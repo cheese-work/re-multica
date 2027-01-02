@@ -52,6 +52,9 @@ type BusinessMetrics struct {
 	taskTotalSeconds  *prometheus.HistogramVec
 	taskInProgress    *prometheus.GaugeVec
 	taskIterations    *prometheus.HistogramVec
+
+	unexplainedQueueWaits prometheus.Counter
+
 	// taskClaimDecision counts claim-path decisions by the poll path that
 	// made them, the outcome, and the reason; one increment per claim
 	// attempt or per poll-level decision that never enters a claim attempt.
@@ -162,6 +165,10 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Name:      "failed_total",
 			Help:      "Total failed agent tasks by canonical failure reason.",
 		}, metricLabels("multica_agent_task_failed_total")),
+		unexplainedQueueWaits: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "multica_runtime_queue_unexplained_waits_total",
+			Help: "Observations of runs queued at least five minutes without a known cause on runtime list responses.",
+		}),
 		taskQueueWait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "multica",
 			Subsystem: "agent_task",
@@ -420,6 +427,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.taskTerminal,
 		m.taskFailed,
 		m.taskQueueWait,
+		m.unexplainedQueueWaits,
 		m.taskClaimableWait,
 		m.taskRunSeconds,
 		m.taskTotalSeconds,
@@ -1148,4 +1156,11 @@ func claimDecisionSeries() []claimDecisionSeriesKey {
 		series = append(series, s)
 	}
 	return series
+}
+
+// RecordUnexplainedQueueWaits counts the queued runs represented by one machine response.
+func (m *BusinessMetrics) RecordUnexplainedQueueWaits(count int64) {
+	if m != nil {
+		m.unexplainedQueueWaits.Add(float64(count))
+	}
 }

@@ -106,3 +106,39 @@ func (h *Handler) refuseIncompleteQuestion(w http.ResponseWriter, r *http.Reques
 	writeError(w, http.StatusUnprocessableEntity, "Incomplete "+q.Gate+" question card. Fix: "+strings.Join(missing, "; ")+".")
 	return true
 }
+
+func (h *Handler) addUIComparisonEvidence(w http.ResponseWriter, r *http.Request, issue db.Issue, authorID string, q *agentquestion.Payload, ids []pgtype.UUID) bool {
+	comparison := q.UIComparison
+	uploads, err := h.Queries.ListAttachmentsByIDs(r.Context(), db.ListAttachmentsByIDsParams{WorkspaceID: issue.WorkspaceID, AttachmentIds: ids})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load comparison attachments")
+		return false
+	}
+	find := func(filename string) string {
+		var target string
+		for _, a := range uploads {
+			if a.Filename != filename || a.ContentType != "image/png" || !a.Width.Valid || int(a.Width.Int32) != comparison.Width ||
+				a.CommentID.Valid || a.SourceContextID.Valid ||
+				(a.IssueID != issue.ID && (a.IssueID.Valid || a.ChatSessionID.Valid || a.ChatMessageID.Valid ||
+					a.TaskID.Valid || a.DocID.Valid || a.UploaderType != "agent" || uuidToString(a.UploaderID) != authorID)) {
+				continue
+			}
+			if target != "" {
+				return ""
+			}
+			target = h.buildMarkdownURL(a, uuidToString(a.ID))
+		}
+		return target
+	}
+	draft := find(comparison.DraftScreenshot)
+	var current string
+	if !comparison.NewPage {
+		current = find(comparison.CurrentPage.Screenshot)
+	}
+	if draft == "" || (!comparison.NewPage && current == "") {
+		writeError(w, http.StatusBadRequest, "ui_comparison: attach the named draft and current-page PNGs at the declared width")
+		return false
+	}
+	q.Text = strings.TrimSpace(q.Text + "\n\n" + comparison.EvidenceText(current, draft))
+	return true
+}

@@ -59,6 +59,9 @@ func (a RemoteApp) ServesWorkspace(workspaceID string) bool {
 	return a.connector == nil || a.connector.WorkspaceID == workspaceID
 }
 
+// CanLinkProject reports whether project runs can use this connector.
+func (a RemoteApp) CanLinkProject() bool { return a.connector != nil && a.connector.RunReadable }
+
 // TeamOnly reports an app that has no personal account.
 func (a RemoteApp) TeamOnly() bool { return a.connector != nil || a.guard != nil }
 

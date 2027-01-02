@@ -1552,6 +1552,8 @@
       "admin_required": "Only a workspace owner or admin can connect GitHub. Ask one of them to start the connection from Settings → Code."
     },
     "feature_co_author_bot_description": "In Managed Bot mode, applies only to non-managed repositories.",
+    "main_ci_repair_project_missing": "Main CI repair is inactive because no repair project is configured.",
+    "main_ci_repair_connected_user_ineligible": "Main CI repair is inactive because the user who connected GitHub cannot manage repositories.",
     "permissions_update_needed": "Permissions update needed",
     "permissions_update_action": "Update permissions",
     "permissions_missing_workflows": "Missing CI workflow permission; approve on GitHub so agents can update CI config",
@@ -2094,6 +2096,12 @@
     "change_role": "Change role",
     "remove_action": "Remove from workspace",
     "cannot_demote_last_owner_title": "Promote another member to owner first — a workspace must keep at least one owner.",
+    "show_permissions": "Show role permissions to members and guests",
+    "show_permissions_help": "When on, each person sees the actions their role allows.",
+    "permissions_saved_shown": "Saved. Members and guests can see their role summary.",
+    "permissions_saved_hidden": "Saved. The role summary is hidden from members and guests.",
+    "permissions_failed_shown": "Couldn’t save. The summary is still shown.",
+    "permissions_failed_hidden": "Couldn’t save. The summary is still hidden.",
     "role_facts": {
       "open_any": "Can open secrets on any agent",
       "open_own": "Can open secrets only on their own agents",
@@ -2609,6 +2617,11 @@
       }
     },
     "app_page": {
+      "project_access": "Project access",
+      "project_access_hint": "Runs in the linked project can read this connector.",
+      "project_link": "Link project",
+      "project_unlink": "Unlink project",
+      "project_error": "Could not load or change the project link.",
       "agents_title": "Agents",
       "agents_empty": "This workspace has no agents yet.",
       "source_label": "Account {{agent}} uses for {{app}}",

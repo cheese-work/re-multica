@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -562,4 +564,61 @@ func TestRuntimeWatchdogQueueIncidentReplayJanuary1(t *testing.T) {
 	f.exec("UPDATE agent_task_queue SET status='cancelled', completed_at=$2 WHERE id=$1", older, f.now)
 	f.queueIncident(false)
 	f.queueIncident(false)
+}
+
+func TestRuntimeQueueWaitKnownReasonsOnSharedMachine(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	f.exec(`UPDATE agent_runtime SET status='online', runtime_mode='local', metadata='{"cli_version":"0.18.1","host_id":"shared-host"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
+	f.exec("UPDATE agent_runtime SET paused_at=$2 WHERE id=$1", f.runtimes[1], f.now)
+	f.exec("UPDATE agent SET max_concurrent_tasks=1 WHERE id=$1", f.agentID)
+	f.queue("running", testutil.Cols{"started_at": f.now.Add(-15 * time.Minute)})
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	other := f.fx.Agent(t, "second agent", f.runtimes[1])
+	f.fx.Task(t, other, testutil.Cols{"runtime_id": f.runtimes[1], "status": "queued", "created_at": f.now.Add(-11 * time.Minute)})
+	ids := []pgtype.UUID{util.MustParseUUID(f.runtimes[0]), util.MustParseUUID(f.runtimes[1])}
+	runtimes, err := f.svc.Queries.GetAgentRuntimes(t.Context(), ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		active int64
+		reason string
+	}{{1, "busy"}, {0, "agent_busy"}} {
+		waits, err := RuntimeQueueWaits(t.Context(), f.svc.Queries, runtimes, func(db.AgentRuntime) RuntimeQueueReport {
+			return RuntimeQueueReport{Reported: true, Active: test.active, Max: 1}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, reason := range []string{test.reason, "paused"} {
+			if wait := waits[ids[i]]; wait == nil || wait.Reason != reason || wait.Waiting != 2 || wait.OverFive != 0 || wait.LastClaim == nil {
+				t.Fatalf("runtime %d: wait = %+v, want %s, two queued, no unexplained waits and a last claim", i, wait, reason)
+			}
+		}
+	}
+}
+
+func TestRuntimeWatchdogRecoversOnlyTheAgentWhoseRunsCleared(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	f.setOnline(0, false)
+	first := f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	second := f.fx.Agent(t, "second agent", f.runtimes[0])
+	f.fx.Task(t, second, testutil.Cols{"runtime_id": f.runtimes[0], "status": "queued", "created_at": f.now.Add(-11 * time.Minute)})
+	f.watchdog(2)
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", first, f.now)
+	f.watchdog(2)
+	for _, tc := range []struct {
+		title, phase string
+		snapshot     bool
+	}{
+		{"fallback-agent's queue stall cleared", "queue/recovered", false},
+		{"second agent's queue is stalled", "queue/stalled", true},
+	} {
+		if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND title=$2
+			AND details->>'runtime_stall'=$3 AND (details ? 'machine_queue_wait')=$4`,
+			f.fx.WorkspaceID, tc.title, tc.phase, tc.snapshot); n != 1 {
+			t.Fatalf("notices matching %q = %d, want 1", tc.title, n)
+		}
+	}
 }

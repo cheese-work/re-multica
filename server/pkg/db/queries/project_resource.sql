@@ -68,3 +68,9 @@ FROM (
       AND resource_ref->>'slug' = sqlc.arg('slug')::text
 ) AS links
 WHERE link_count = 1;
+
+-- name: ListConnectorLinks :many
+SELECT id, project_id FROM project_resource
+WHERE workspace_id = $1 AND resource_type = 'connector'
+  AND resource_ref->>'slug' = sqlc.arg('slug')::text
+LIMIT 2;

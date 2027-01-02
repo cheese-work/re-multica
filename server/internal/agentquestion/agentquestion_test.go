@@ -450,6 +450,7 @@ func TestQuestionDecisionKind(t *testing.T) {
 			}
 			if kind == "gate2_preview" {
 				input.ConceptDecisionURL = "https://example.test/issues/design"
+				input.UIComparison = newPageComparison()
 			}
 			normalized, err := Normalize(input)
 			if kind == "unknown" {

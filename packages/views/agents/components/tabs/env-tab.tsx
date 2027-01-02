@@ -14,7 +14,7 @@ import {
 } from "@multica/ui/icons";
 import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { api } from "@multica/core/api";
-import type { Agent } from "@multica/core/types";
+import type { Agent, AgentDetail } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -84,11 +84,7 @@ export function EnvTab({
   onDirtyChange,
   onChanged,
 }: {
-  agent: Agent & { env_access?: {
-    workspace_roles: string[];
-    can_reveal: boolean;
-    last_reveal: { actor_name: string; created_at: string; keys: string[] } | null;
-  } };
+  agent: Agent & Pick<AgentDetail, "env_access">;
   onDirtyChange?: (dirty: boolean) => void;
   onChanged?: () => void;
 }) {
@@ -146,11 +142,7 @@ export function EnvTab({
       setRevealed(envMapToEntries(env));
       onChanged?.();
     } catch (err) {
-      toast.error(
-        err instanceof Error && err.message
-          ? err.message
-          : t(($) => $.tab_body.env.reveal_failed_toast),
-      );
+      toast.error((err instanceof Error && err.message) || t(($) => $.tab_body.env.reveal_failed_toast));
     } finally {
       setRevealing(false);
     }
@@ -322,11 +314,7 @@ export function EnvTab({
       toast.success(t(($) => $.tab_body.env.saved_toast));
       onChanged?.();
     } catch (err) {
-      toast.error(
-        err instanceof Error && err.message
-          ? err.message
-          : t(($) => $.tab_body.env.save_failed_toast),
-      );
+      toast.error((err instanceof Error && err.message) || t(($) => $.tab_body.env.save_failed_toast));
     } finally {
       setSaving(false);
     }

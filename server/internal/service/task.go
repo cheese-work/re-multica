@@ -51,6 +51,9 @@ type TaskService struct {
 	// Now is the clock that stamps a deferred retry's fire_at. Nil is time.Now.
 	Now func() time.Time
 
+	// ReadRuntimeQueueReport supplies the watchdog with the same live claim report as the runtime list.
+	ReadRuntimeQueueReport func(context.Context, db.AgentRuntime) RuntimeQueueReport
+
 	Queries   *db.Queries
 	TxStarter TxStarter
 	Hub       *realtime.Hub

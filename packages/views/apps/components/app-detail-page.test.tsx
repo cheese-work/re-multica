@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import type { AppsOverview, MemberRole } from "@multica/core/types";
+import type { AppsOverview, MemberRole, Project } from "@multica/core/types";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AppDetailPage } from "./app-detail-page";
@@ -12,6 +12,7 @@ import { AppDetailPage } from "./app-detail-page";
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@multica/core/api", () => ({ ApiError: class ApiError extends Error {}, api: {
   getAppsOverview: vi.fn(), listAppCatalog: vi.fn(), listAgents: vi.fn(), updateAgentApps: vi.fn(),
+  listProjects: vi.fn(), getConnectorProject: vi.fn(), setConnectorProject: vi.fn(),
   listAppActivity: vi.fn(), getIssue: vi.fn(), requestTeamApp: vi.fn(), dismissTeamAppRequests: vi.fn(),
   connectApp: vi.fn(), getLarkAppDomains: vi.fn(), beginLarkAppAuth: vi.fn(),
 } }));
@@ -105,6 +106,43 @@ function renderPage(slug = "notion", searchParams = new URLSearchParams()) {
 const agentSwitch = (agent: string) => screen.getByRole("switch", { name: `Let ${agent} use Notion` });
 
 describe("AppDetailPage", () => {
+  it("links and unlinks a connector from an active project after each successful write", async () => {
+    viewer.role = "admin";
+    overview.can_manage = true;
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "sub2api", name: "Sub2API", curated: true, team_only: true, project_linkable: true },
+    ] });
+    const projects = [
+      { id: "project-1", title: "Usage", archived_at: null },
+      { id: "archived", title: "Archived", archived_at: "2026-01-01T00:00:00Z" },
+    ] as Project[];
+    vi.mocked(api.listProjects).mockResolvedValue({ projects, total: projects.length });
+    let linked: string | null = null;
+    vi.mocked(api.getConnectorProject).mockImplementation(async () => ({ project_id: linked }));
+    vi.mocked(api.setConnectorProject).mockImplementation(async (_workspace, _slug, project, shouldLink) => {
+      linked = shouldLink ? project : null;
+    });
+
+    const user = userEvent.setup();
+    renderPage("sub2api");
+
+    const picker = await screen.findByRole("combobox", { name: "Project" });
+    const link = screen.getByRole("button", { name: "Link project" });
+    expect(link).toBeDisabled();
+    await user.click(picker);
+    const option = await screen.findByRole("option", { name: "Usage" });
+    expect(screen.queryByRole("option", { name: "Archived" })).not.toBeInTheDocument();
+    await user.click(option);
+    await user.click(link);
+    expect(api.setConnectorProject).toHaveBeenNthCalledWith(1, "ws-1", "sub2api", "project-1", true);
+    const unlink = await screen.findByRole("button", { name: "Unlink project" });
+    expect(screen.getByText("Usage")).toBeVisible();
+
+    await user.click(unlink);
+    expect(api.setConnectorProject).toHaveBeenNthCalledWith(2, "ws-1", "sub2api", "project-1", false);
+    expect(await screen.findByRole("button", { name: "Link project" })).toBeDisabled();
+  });
+
   it("shows the last connector read and a read-only Connect dialog without server-key copy", async () => {
     const user = userEvent.setup();
     const lastRead = "2026-12-29T04:01:00Z";
