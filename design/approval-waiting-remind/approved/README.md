@@ -18,3 +18,5 @@ Doop reported 78 unchanged frames and zero additions, removals or changes before
 
 - [Waiting and Remind](screens/non-owner-configuration-card.md)
 - [Routing a repository request from private chat](screens/shared-issue-routing.md)
+- [Machine pause card](screens/machine-pause-desktop.png) · Approved by Cheese on 2 January 2027 at 11:25 ICT. Sample data.
+- [Agent context card](screens/agent-context-desktop.png) · Approved by Cheese on 2 January 2027 at 11:25 ICT. Sample data. The capture predates the static spacing note for text edits.
