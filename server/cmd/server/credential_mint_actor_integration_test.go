@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/auth"
 )
 
@@ -26,7 +28,8 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 	taskID := ensureAgentTask(t, agentID)
 	matToken := mintAgentTaskToken(t, agentID, taskID, testUserID)
 
-	// Keep a pre-existing token as the fixture for renewal and revocation.
+	// Use the same token fixture for listing and revocation.
+	marker := "list-token-fixture-" + uuid.NewString()
 	targetPAT, err := auth.GeneratePATToken()
 	if err != nil {
 		t.Fatalf("generate pat: %v", err)
@@ -34,12 +37,12 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 	var patID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO personal_access_token (user_id, name, token_hash, token_prefix)
-		VALUES ($1, 'mul-8154-target', $2, $3) RETURNING id::text
-	`, testUserID, auth.HashToken(targetPAT), targetPAT[:12]).Scan(&patID); err != nil {
+		VALUES ($1, $2, $3, $4) RETURNING id::text
+	`, testUserID, marker, auth.HashToken(targetPAT), targetPAT[:12]).Scan(&patID); err != nil {
 		t.Fatalf("insert pat: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM personal_access_token WHERE user_id = $1 AND name IN ('mul-8154-target', 'mul-8154-escalation', 'mul-8154-human')`, testUserID)
+		testPool.Exec(context.Background(), `DELETE FROM personal_access_token WHERE user_id = $1 AND name IN ($2, 'mul-8154-escalation', 'mul-8154-human')`, testUserID, marker)
 		testPool.Exec(context.Background(), `DELETE FROM cli_login_code WHERE user_id = $1`, testUserID)
 	})
 	accountPAT := mintScopedPATDirect(t, testUserID, []string{auth.PATScopeFull}, "")
@@ -122,6 +125,9 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					if bytes.Contains(body, []byte(marker)) {
+						t.Error("response contains the fixture token name")
+					}
 					if resp.StatusCode != endpoint.want {
 						t.Fatalf("status = %d, want %d", resp.StatusCode, endpoint.want)
 					}
@@ -189,6 +195,19 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		type listedToken struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		var tokens []listedToken
+		if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil {
+			t.Fatalf("decode token list: %v", err)
+		}
+		if !slices.ContainsFunc(tokens, func(token listedToken) bool {
+			return token.ID == patID && token.Name == marker
+		}) {
+			t.Fatal("token list is missing the named fixture")
 		}
 	})
 	t.Run("mul_ renew current", func(t *testing.T) {
