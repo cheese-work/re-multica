@@ -129,6 +129,12 @@ func TestRoleBaseline(t *testing.T) {
 // labels are free text. The realtime membership query projects the role
 // for the capability check in Go.
 var roleDataLines = map[string]string{
+	// Capture metadata describes a synthetic viewer and grants no access.
+	"server/internal/agentquestion/ui_comparison.go": "Role  string `json:\"role\"`" + "\n" +
+		"switch c.Role {" + "\n" +
+		"case \"owner\", \"admin\", \"member\", \"guest\":" + "\n" +
+		"return errors.New(\"ui_comparison.role: give the workspace role shown in the draft\")" + "\n" +
+		"return errors.New(\"ui_comparison.current_page: attach the capture from main with matching route, role and width, commit and controls\")",
 	// These literals identify who authored an event or uploaded content.
 	"server/internal/handler/github_install_grant.go": `h.publish(protocol.EventGitHubInstallationCreated, workspaceID, "member", userID, map[string]any{`,
 	"server/internal/handler/account_suspension.go":   `h.publish(protocol.EventAccountSuspended, "", "member", userID, map[string]any{`,
