@@ -71,11 +71,19 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 	}
 
 	const inst int64 = 8758019
+	const bot = "multica-test[bot]"
+	const authorBranch = "agent/rc-1469"
+	commitAt := time.Now().Add(-30 * time.Second).UTC()
+	authorRun := testutil.Cols{
+		"runtime_id": runtime, "status": "completed", "workflow_step": "in_progress",
+		"started_at": commitAt.Add(-time.Minute), "completed_at": commitAt.Add(time.Second),
+	}
 	const head = "5afe0000000000000000000000000000000000a1"
 	const newHead = "5afe0000000000000000000000000000000000a2"
 	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
 		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: inst, RepoOwner: "acme", RepoName: "ci-handoff",
 		PrNumber: 1, Title: "Fix", State: "draft", HeadSha: head,
+		Branch: pgtype.Text{String: authorBranch, Valid: true}, AuthorLogin: pgtype.Text{String: bot, Valid: true},
 		PrCreatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}, PrUpdatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	})
 	if err != nil {
@@ -122,6 +130,9 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			fmt.Fprint(w, `{"token":"ghs_test","permissions":{"pull_requests":"read","checks":"read","statuses":"read","issues":"read"}}`)
 		case r.URL.Path == "/repos/acme/ci-handoff/pulls/1":
 			fmt.Fprintf(w, `{"head":{"sha":%q},"base":{"ref":"main"},"body":%q,"mergeable":%t,"mergeable_state":"draft","state":"open","draft":true,"merged":false,"labels":%s,"updated_at":%q}`, current.head, current.body, current.mergeable, current.labels, current.updated)
+		case strings.HasSuffix(r.URL.Path, "/commits/"+current.head):
+			fmt.Fprintf(w, `{"sha":%q,"author":{"login":%q,"type":"Bot"},"commit":{"author":{"name":"worker (Multica)","date":%q}}}`,
+				current.head, bot, commitAt.Format(time.RFC3339))
 		case strings.HasSuffix(r.URL.Path, "/check-runs") && current.checksForbidden:
 			w.WriteHeader(http.StatusForbidden)
 		case strings.HasSuffix(r.URL.Path, "/check-runs") && current.conclusion == "":
@@ -359,7 +370,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": "agent/another-branch"})
 		dbfx.Exec(t, "UPDATE github_pull_request SET branch='agent/no-matching-author' WHERE id=$1", pr.ID)
 		t.Cleanup(func() {
-			dbfx.Exec(t, "UPDATE github_pull_request SET branch=NULL WHERE id=$1", pr.ID)
+			dbfx.Exec(t, "UPDATE github_pull_request SET branch=$2 WHERE id=$1", pr.ID, authorBranch)
 		})
 		red := clean
 		red.conclusion = "failure"
@@ -393,51 +404,57 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			}
 		}
 	})
-	if lateCI {
-		t.Run("red handback respects shared Stop history", func(t *testing.T) {
-			const branch = "agent/recovery-test"
-			id := dbfx.Issue(t, "Red review Stop", testutil.Cols{
-				"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
-			})
-			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
-			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
-			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
-			dbfx.Exec(t, "UPDATE github_pull_request SET branch=$2 WHERE id=$1", pr.ID, branch)
-			t.Cleanup(func() { dbfx.Exec(t, "UPDATE github_pull_request SET branch=NULL WHERE id=$1", pr.ID) })
-			dbfx.Task(t, worker, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed",
-				"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": branch})
-			row, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
-			if err != nil {
-				t.Fatal(err)
-			}
-			prs, err := testHandler.Queries.ListPullRequestsByIssue(ctx, row.ID)
-			if err != nil || len(prs) != 1 {
-				t.Fatalf("linked PR: %v, %v", prs, err)
-			}
-			note := reviewCITimeoutNote(prs[0].PrNumber, prs[0].HeadSha)
-			dbfx.ExerciseRecoveryStops(t, id, worker, runtime, nil, func(t *testing.T, allow bool) {
-				dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), id, note)
+	t.Run("red handback respects shared Stop history", func(t *testing.T) {
+		id := dbfx.Issue(t, "Red review Stop", testutil.Cols{
+			"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
+		})
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
+		dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+		dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+		dbfx.Task(t, worker, authorRun, testutil.Cols{"issue_id": id})
+		other := dbfx.Agent(t, "another agent on the PR branch", runtime)
+		dbfx.Task(t, other, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed",
+			"workflow_step": "in_progress", "started_at": commitAt, "completed_at": time.Now(), "branch_name": authorBranch})
+		row, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prs, err := testHandler.Queries.ListPullRequestsByIssue(ctx, row.ID)
+		if err != nil || len(prs) != 1 {
+			t.Fatalf("linked PR: %v, %v", prs, err)
+		}
+		note := reviewCITimeoutNote(prs[0].PrNumber, prs[0].HeadSha)
+		dbfx.ExerciseRecoveryStops(t, id, worker, runtime, nil, func(t *testing.T, allow bool) {
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), id, note)
+			for range 2 {
 				sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, prs[0], db.AgentTaskQueue{
 					AgentID: parseUUID(reviewer), OriginatorUserID: parseUUID(testUserID),
 				})
 				if (allow && (!sent || err != nil)) || (!allow && (sent || !errors.Is(err, errRecoveryStopped))) {
 					t.Fatalf("red handback sent=%t, err=%v, want allowed=%t", sent, err, allow)
 				}
-			})
+			}
+			var authored, total int
+			dbfx.QueryRow(t, `SELECT count(*) FILTER (WHERE agent_id=$3), count(*) FROM agent_task_queue
+				WHERE issue_id=$1 AND handoff_note=$2`, id, note, worker).Scan(&authored, &total)
+			want := 0
+			if allow {
+				want = 1
+			}
+			if authored != want || total != want {
+				t.Fatalf("red handbacks: author=%d total=%d, want %d for the author", authored, total, want)
+			}
 		})
-	}
+	})
 	t.Run("manual transition waits", func(t *testing.T) {
 		red := clean
 		red.conclusion = "failure"
 		state.Store(red)
 		refresh(newHead)
 		updateIssueForTest(t, issue, map[string]any{"status": review}).Want(http.StatusOK)
-		const authorBranch = "agent/rc-1469"
-		dbfx.Task(t, worker, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed",
-			"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": authorBranch})
+		dbfx.Task(t, worker, authorRun, testutil.Cols{"issue_id": issue})
 		if terminal == "fresh" {
 			t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
-			dbfx.Exec(t, "UPDATE github_pull_request SET branch=$2 WHERE id=$1", pr.ID, authorBranch)
 		} else {
 			dbfx.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '31 minutes' WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", issue, reviewer)
 		}

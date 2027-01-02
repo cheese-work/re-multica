@@ -3,8 +3,8 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -12,18 +12,19 @@ import (
 
 var errRecoveryStopped = errors.New("automatic recovery blocked by member Stop")
 
-// Use the last started run on the PR branch as the author agent. The review
-// step is assigned to the reviewer and is not the author of the draft.
 func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) (bool, error) {
-	var author pgtype.UUID
-	err := h.DB.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue
-		WHERE issue_id=$1 AND branch_name=$2 AND agent_id<>$3 AND started_at IS NOT NULL
-		ORDER BY started_at DESC,id DESC LIMIT 1`, issue.ID, pr.Branch, review.AgentID).Scan(&author)
-	if errors.Is(err, pgx.ErrNoRows) {
+	author, err := h.draftCIHeadAuthor(ctx, issue.ID, db.GithubPullRequest{
+		WorkspaceID: pr.WorkspaceID, InstallationID: pr.InstallationID,
+		RepoOwner: pr.RepoOwner, RepoName: pr.RepoName,
+		HeadSha: pr.HeadSha, AuthorLogin: pr.AuthorLogin,
+	})
+	if err != nil {
+		// Head attribution is optional for the regular 30-minute hand-back.
+		slog.Warn("red CI hand-back author lookup failed", "pr_id", uuidToString(pr.ID), "error", err)
 		return false, nil
 	}
-	if err != nil {
-		return false, err
+	if !author.Valid || author == review.AgentID {
+		return false, nil
 	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
