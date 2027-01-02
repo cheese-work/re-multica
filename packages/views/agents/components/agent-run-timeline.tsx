@@ -40,6 +40,7 @@ import {
 } from "../run-timeline";
 import { useRunLog } from "../use-run-log";
 import { formatDurationMs, taskStatusLabel } from "./tabs/activity-tab";
+import { cancellationActorLabel } from "./tabs/task-failure";
 
 const LAYOUT_ID = "multica_agent_run_timeline_layout";
 const COLUMNS = "grid grid-cols-[1rem_5.5rem_minmax(0,1fr)_2rem] gap-x-3 @2xl:grid-cols-[1rem_9.25rem_minmax(0,1fr)_4.5rem]";
@@ -195,7 +196,7 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
         <div>
           <h1 className="text-title font-semibold">{issue.title}</h1>
           <p className="text-body text-muted-foreground">
-            {live ? t(($) => $.run_timeline.so_far, { duration }) : `${taskStatusLabel(last.status, t)} · ${duration}`}
+            {live ? t(($) => $.run_timeline.so_far, { duration }) : `${cancellationActorLabel(last, t) ?? taskStatusLabel(last.status, t)} · ${duration}`}
             {rows.current && ` ${t(($) => $.run_timeline.using, { name: rows.current })}`}
           </p>
         </div>

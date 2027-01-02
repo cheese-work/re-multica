@@ -5663,6 +5663,10 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 		// Not one of ours (stale relay fanout, or the runtime was just pruned).
 		return
 	}
+	if strings.HasPrefix(kind, protocol.PendingWorkKindScreen+"/") {
+		d.handleEnvironmentScreen(d.recoveryContext(), runtimeID, kind)
+		return
+	}
 	// Environment commands have their own claim, and are answered by a member
 	// waiting in the sidebar, so they skip the heartbeat and its rate limit.
 	if kind == protocol.PendingWorkKindEnvironmentCommand {
@@ -8890,14 +8894,14 @@ func shouldReusePriorLocalWorktreeRoot(task Task, localAssignment *localDirector
 // resume claim from both the backend (PriorSessionID) and the brief
 // (PriorSessionResumed) instead of pretending the conversation continues.
 // No-op for non-Codex providers or when there is nothing to resume.
-func gateCodexResumeToRolloutPresence(task *Task, taskCtx *execenv.TaskContextForEnv, provider, codexHome string, taskLog *slog.Logger) {
+func gateCodexResumeToRolloutPresence(task *Task, taskCtx *execenv.TaskContextForEnv, provider, codexHome string, limit int, taskLog *slog.Logger) {
 	if provider != "codex" || task.PriorSessionID == "" || codexHome == "" {
 		return
 	}
-	if execenv.CodexResumeRolloutPresent(codexHome, task.PriorSessionID) {
+	if execenv.CodexResumeRolloutPresent(codexHome, task.PriorSessionID) && !execenv.CodexNeedsFreshThread(codexHome, task.PriorSessionID, limit) {
 		return
 	}
-	taskLog.Warn("dropping prior codex session: rollout not present in task CODEX_HOME; starting a fresh thread",
+	taskLog.Warn("dropping prior codex session: rollout missing or compaction guard triggered; starting a fresh thread",
 		"session_id", task.PriorSessionID, "codex_home", codexHome)
 	task.PriorSessionID = ""
 	taskCtx.PriorSessionResumed = false
@@ -11119,8 +11123,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// sessions (MUL-4424 isolates them). Drop the resume before the brief is
 	// generated below if it isn't, so we never tell the agent it is continuing a
 	// conversation Codex will silently restart from scratch.
+	var codexCompactionLimit, codexCompactionOverride int
+	if provider == "codex" {
+		codexCompactionLimit, codexCompactionOverride = execenv.CodexCompactionLimit(env.CodexHome, codexSandboxArgs)
+	}
 	if resumeReachable {
-		gateCodexResumeToRolloutPresence(&task, &taskCtx, provider, env.CodexHome, taskLog)
+		gateCodexResumeToRolloutPresence(&task, &taskCtx, provider, env.CodexHome, codexCompactionLimit, taskLog)
 		gateCodexResumeToIdle(&task, &taskCtx, provider, env.CodexHome, d.cfg.CodexResumeMaxIdle, time.Now(), taskLog)
 	}
 
@@ -11735,6 +11743,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		serviceTier = task.Agent.ServiceTier
 	}
 	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	if codexCompactionOverride > codexCompactionLimit && codexCompactionLimit > 0 {
+		customArgs = append(slices.Clone(customArgs), "-c", "model_auto_compact_token_limit="+strconv.Itoa(codexCompactionLimit))
+	}
 	selection := resolveTaskModelSelection(discoveryCtx, provider, agent.NewCommand(entry.Path, profileFixedArgs),
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
@@ -12035,10 +12046,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		firstResult := result
 		firstUsage := result.Usage
 		firstTools := tools
-		if !result.ResumeRejectedTransient {
+		if result.CompactionLoop {
+			retiredSessionID = result.SessionID
+		} else if !result.ResumeRejectedTransient {
 			retiredSessionID = task.PriorSessionID
 		}
-		taskLog.Warn("session resume failed, retrying with fresh session", "error", result.Error)
+		taskLog.Warn("retrying with fresh session", "error", result.Error)
 
 		// Rebuild cold-session context before the single retry. The prior
 		// provider transcript is gone (missing, account-mismatched, or —
@@ -12087,6 +12100,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 		freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+		if result.CompactionLoop {
+			freshPrompt = "The previous attempt stopped in a compaction loop. Check the worktree and task history for completed actions before continuing.\n\n" + freshPrompt
+		}
 		if traeFileDelivery {
 			freshPrompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(freshPrompt, freshBrief, env.WorkDir, runtimeBriefWritten)
 		}
@@ -12503,6 +12519,9 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 	// not an immediate fresh-session attempt against the same unavailable server.
 	if provider == "hermes" && taskfailure.Classify(result.Error) == taskfailure.ReasonManagedMCPUnavailable {
 		return false
+	}
+	if provider == "codex" && result.Status == "failed" && result.CompactionLoop {
+		return true
 	}
 	if result.Status != "failed" || priorSessionID == "" || tools > 0 {
 		return false

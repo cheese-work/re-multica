@@ -394,6 +394,7 @@ export const GitHubInstallationSchema = z.object({
   connected_by: z.string().optional(),
   missing_permissions: z.array(z.string()).optional().catch(undefined),
   permissions_url: z.string().optional().catch(undefined),
+  main_ci_repair_blocker: z.enum(["repair_project_missing", "connected_user_ineligible"]).optional().catch(undefined),
 }).loose();
 
 export const ListGitHubInstallationsResponseSchema = z.object({
@@ -587,7 +588,7 @@ export const IssueEnvironmentSchema = z.object({
   agent_id: z.string().nullable().optional().default(null),
   local_key: z.string().catch(""),
   source: z.enum(["config", "detected"]).catch("detected"),
-  kind: z.enum(["server", "app"]).catch("server"),
+  kind: z.enum(["server", "app", "android_screen", "android_atd"]).catch("server"),
   repo: z.string().optional().default(""),
   name: z.string(),
   label: z.string().optional().default(""),
@@ -1382,6 +1383,7 @@ export const ChatMessagesPageSchema = z.object({
 // empty-string default does not silently break any persistence path.
 export const AttachmentResponseSchema = z.object({
   id: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
   url: z.string(),
   download_url: z.string(),
   // Forced-attachment ("download button") URL — credential-free and, unlike
@@ -1541,6 +1543,31 @@ const agentQuestionFields = {
   reply_actions_text: z.string().nullable().optional().catch(undefined),
 };
 
+const CodeBlockVerificationSchema = z.object({
+  block_index: z.number().int().nonnegative(),
+  block_offset: z.number().int().nonnegative().optional().catch(undefined),
+  source: z.string().min(1),
+  code: z.string(),
+  state: z.enum(["unchecked", "checking", "read_only", "writes", "unsafe"]),
+  host: z.string(),
+  user: z.string(),
+  reviewer_agent_id: z.string().uuid().optional().catch(undefined),
+  reviewer_lab: z.string().min(1).optional().catch(undefined),
+  reviewer_name: z.string().min(1).optional().catch(undefined),
+  reads: z.string().optional().catch(undefined),
+  writes: z.string().optional().catch(undefined),
+  network: z.string().optional().catch(undefined),
+  note: z.string().optional().catch(undefined),
+});
+
+export type CodeBlockVerification = z.infer<typeof CodeBlockVerificationSchema>;
+
+const codeBlockVerifications = z.array(z.unknown()).optional().catch([])
+  .transform((records) => records?.flatMap((record) => {
+    const parsed = CodeBlockVerificationSchema.safeParse(record);
+    return parsed.success ? [parsed.data] : [];
+  }));
+
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1556,6 +1583,7 @@ const TimelineEntrySchema = z.object({
   updated_at: z.string().optional(),
   revision: z.number().int().positive().optional(),
   comment_type: z.string().optional(),
+  code_block_verifications: codeBlockVerifications,
   reactions: z.array(ReactionSchema).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   source_task_id: z.string().nullable().optional(),
@@ -1802,6 +1830,7 @@ export const EMPTY_CREATE_FEEDBACK_RESPONSE: CreateFeedbackResponse = {
 };
 
 export const CommentSchema = z.object({
+  code_block_verifications: codeBlockVerifications,
   id: z.string(),
   issue_id: z.string(),
   author_type: z.string(),
@@ -5028,6 +5057,16 @@ const BatchAgentEnvResultSchema = z
     }),
   );
 
+export const AgentEnvAccessSchema = z.object({
+  workspace_roles: z.array(z.string()),
+  can_reveal: z.boolean(),
+  last_reveal: z.object({
+    actor_name: z.string(),
+    created_at: z.iso.datetime({ offset: true }),
+    keys: z.array(z.string()),
+  }).nullable(),
+}).optional().catch(undefined);
+
 export const BatchUpdateAgentEnvResponseSchema = z
   .object({
     dry_run: z.boolean().catch(false),
@@ -6269,6 +6308,7 @@ export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("property"), property_id: z.string(), value: z.unknown() }),
   z.object({ type: z.literal("children_done"), stage: z.number().int().nullish(), timing: SubIssueWakeTimingSchema }),
   z.object({ type: z.literal("pull_request"), event: z.enum(["checks_finished", "merged", "conflicts"]) }),
+  z.object({ type: z.literal("provider_route") }),
   z.object({ type: z.literal("other_issue"), issue_id: z.string(), state: z.enum(["done", "ended", "in_review", "blocked"]), identifier: z.string().optional() }),
 ]);
 
@@ -6510,6 +6550,7 @@ const AppCatalogEntrySchema = z.object({
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
   team_only: z.boolean().default(false).catch(false),
+  project_linkable: z.boolean().optional().catch(undefined),
   server_configured: z.boolean().optional().catch(undefined),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),

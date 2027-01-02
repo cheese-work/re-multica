@@ -320,7 +320,7 @@ func (h *Handler) PutAgentRuntimeOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the list must include the runtime the agent uses now")
 		return
 	}
-	updated, err := h.TaskService.SaveRuntimeOrder(r.Context(), a, rows, keep, keepCurrent)
+	updated, err := h.TaskService.SaveRuntimeOrder(r.Context(), a, rows, keep, keepCurrent, h.runtimeArgs)
 	switch {
 	case errors.Is(err, service.ErrSwitchRuntimeInvalid):
 		writeError(w, http.StatusBadRequest, "choose a runtime for the agent first")

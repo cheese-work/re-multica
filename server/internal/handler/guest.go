@@ -412,6 +412,9 @@ func (h *Handler) demoteMemberToGuest(w http.ResponseWriter, r *http.Request, re
 	}
 	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role, guestLimit)
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return db.Member{}, false
+		}
 		if !isLimitReached(err) {
 			slog.Warn("demote member to guest failed", append(logger.RequestAttrs(r), "error", err, "member_id", uuidToString(target.ID))...)
 		}

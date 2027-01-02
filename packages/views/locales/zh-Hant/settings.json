@@ -1539,6 +1539,8 @@
       "admin_required": "只有工作區所有者或管理員可以連線 GitHub。請讓他們從設定 → 程式碼發起連線。"
     },
     "feature_co_author_bot_description": "託管 Bot 模式下，此開關僅套用於非託管儲存庫（未連接 GitHub App 或自託管 Git）；已連接 GitHub 儲存庫獨立使用成員在設定 → 個人資料中設定的觸發者身分。",
+    "main_ci_repair_project_missing": "未設定修復專案，main 的 CI 修復未啟用。",
+    "main_ci_repair_connected_user_ineligible": "連接 GitHub 的使用者無權管理儲存庫，main 的 CI 修復未啟用。",
     "permissions_update_needed": "待更新權限",
     "permissions_update_action": "前往授權",
     "permissions_missing_workflows": "暫缺 CI 工作流修改權限，授權後可直接更新 CI 設定",
@@ -2074,6 +2076,12 @@
     "change_role": "更改角色",
     "remove_action": "從工作區移除",
     "cannot_demote_last_owner_title": "請先把另一位成員升級為所有者——工作區必須至少保留一位所有者。",
+    "show_permissions": "向成員和訪客顯示角色權限",
+    "show_permissions_help": "開啟後，每個人都能看到其角色允許執行的操作。",
+    "permissions_saved_shown": "已儲存。成員和訪客可以查看自己角色的權限摘要。",
+    "permissions_saved_hidden": "已儲存。角色權限摘要已對成員和訪客隱藏。",
+    "permissions_failed_shown": "無法儲存。權限摘要仍然顯示。",
+    "permissions_failed_hidden": "無法儲存。權限摘要仍然隱藏。",
     "role_facts": {
       "open_any": "可查看任何智慧體的密鑰",
       "open_own": "只能查看自己擁有的智慧體的密鑰",
@@ -2583,6 +2591,11 @@
       }
     },
     "app_page": {
+      "project_access": "專案存取權",
+      "project_access_hint": "已連結專案中的執行可以讀取此連接器。",
+      "project_link": "連結專案",
+      "project_unlink": "解除專案連結",
+      "project_error": "無法載入或變更專案連結。",
       "agents_title": "AI 代理",
       "agents_empty": "此工作區還沒有 AI 代理。",
       "source_label": "{{agent}} 使用 {{app}} 時用的帳號",
@@ -3028,6 +3041,51 @@
       "1h": "1 小時後",
       "4h": "4 小時後",
       "tomorrow": "明天早上"
+    }
+  },
+  "email": {
+    "title": "郵件",
+    "description": "設定此伺服器寄送的郵件。",
+    "fallback": "已儲存的寄件者 {{saved}} 寄送失敗，目前使用 {{active}}。",
+    "reload": "重新載入已儲存的設定",
+    "reset_field": "重設{{field}}",
+    "reset": "重設",
+    "override": "已儲存的值 · {{value}}",
+    "server": "伺服器預設值 · {{value}}",
+    "preview": "預覽郵件",
+    "phone": "手機寬度",
+    "dark": "深色預覽",
+    "preview_error": "請檢查欄位以預覽郵件。",
+    "from": "寄件者 {{name}} <{{address}}>",
+    "test": "傳送測試郵件給我",
+    "save": "使用通行密鑰儲存",
+    "passkey": "請在個人資料中新增通行密鑰以儲存變更。",
+    "saved": "已儲存設定。",
+    "sent": "郵件伺服器已接受測試郵件。",
+    "failed": "無法更新郵件設定。",
+    "history": "變更記錄",
+    "empty_history": "目前沒有變更。",
+    "fields": {
+      "name": "寄件者名稱",
+      "address": "寄件者地址",
+      "support": "支援聯絡方式",
+      "logo": "標誌網址",
+      "footer": "頁尾文字"
+    },
+    "fields_default": {
+      "name": "未設定",
+      "address": "未設定",
+      "support": "工作區擁有者",
+      "logo": "Multica 字標",
+      "footer": "空白"
+    },
+    "kinds": {
+      "verification": "登入驗證碼",
+      "invitation": "工作區邀請",
+      "deletion": "帳號刪除驗證碼",
+      "deleted": "帳號已刪除",
+      "setup": "兩步驟驗證設定驗證碼",
+      "notice": "兩步驟驗證安全通知"
     }
   }
 }

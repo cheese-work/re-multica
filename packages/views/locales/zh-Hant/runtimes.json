@@ -25,9 +25,14 @@
       "paused": "已手動暫停",
       "offline": "離線",
       "busy": "所有槽位均已占用",
+      "agent_busy": "代理程式忙碌中",
       "quota": "等待供應商配額",
-      "unknown": "未回報原因"
+      "unknown": "原因未知"
     },
+    "last_claim": "上次接收執行：{{when}}",
+    "no_last_claim": "沒有先前的接收記錄",
+    "update_daemon": "常駐程式 {{version}} 版本過舊，無法回報原因。請更新至支援回報佇列暫停的版本。",
+    "affected_agents": "受影響的代理程式：{{agents}}",
     "task_wait": {
       "review_evidence_timeout": "讀取提取請求的審查資料時逾時",
       "review_evidence_unavailable": "提取請求的審查資料無法使用",
@@ -44,6 +49,7 @@
       "paused": "操作人員恢復工作指派後繼續",
       "offline": "常駐程式重新連線後繼續",
       "busy": "有空閒槽位後繼續",
+      "agent_busy": "代理程式可以接收更多工作時繼續",
       "quota": "供應商允許更多工作後繼續",
       "unknown": "請檢查常駐程式狀態"
     }

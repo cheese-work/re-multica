@@ -104,6 +104,7 @@ type Environment struct {
 	// names a detected app for Focus. Like Dir they never leave this machine.
 	pid    int
 	bundle string
+	screen screenSource
 }
 
 // record is what survives a daemon restart, in <dir>/<id>/state.json.

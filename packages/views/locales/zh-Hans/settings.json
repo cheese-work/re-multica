@@ -1539,6 +1539,8 @@
       "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
+    "main_ci_repair_project_missing": "未配置修复项目，main 的 CI 修复未启用。",
+    "main_ci_repair_connected_user_ineligible": "连接 GitHub 的用户无权管理仓库，main 的 CI 修复未启用。",
     "permissions_update_needed": "待更新权限",
     "permissions_update_action": "前往授权",
     "permissions_missing_workflows": "暂缺 CI 工作流修改权限，授权后可直接更新 CI 配置",
@@ -2074,6 +2076,12 @@
     "change_role": "更改角色",
     "remove_action": "从工作区移除",
     "cannot_demote_last_owner_title": "请先把另一位成员升级为所有者——工作区必须至少保留一位所有者。",
+    "show_permissions": "向成员和访客显示角色权限",
+    "show_permissions_help": "开启后，每个人都能看到其角色允许执行的操作。",
+    "permissions_saved_shown": "已保存。成员和访客可以查看自己角色的权限摘要。",
+    "permissions_saved_hidden": "已保存。角色权限摘要已对成员和访客隐藏。",
+    "permissions_failed_shown": "无法保存。权限摘要仍然显示。",
+    "permissions_failed_hidden": "无法保存。权限摘要仍然隐藏。",
     "role_facts": {
       "open_any": "可查看任何智能体的密钥",
       "open_own": "只能查看自己拥有的智能体的密钥",
@@ -2583,6 +2591,11 @@
       }
     },
     "app_page": {
+      "project_access": "项目访问权限",
+      "project_access_hint": "关联项目中的运行可以读取此连接器。",
+      "project_link": "关联项目",
+      "project_unlink": "取消关联项目",
+      "project_error": "无法加载或更改项目关联。",
       "agents_title": "智能体",
       "agents_empty": "此工作区还没有智能体。",
       "source_label": "{{agent}} 使用 {{app}} 时用的账号",
@@ -3028,6 +3041,51 @@
       "1h": "1 小时后",
       "4h": "4 小时后",
       "tomorrow": "明天早上"
+    }
+  },
+  "email": {
+    "title": "邮件",
+    "description": "配置此服务器发送的邮件。",
+    "fallback": "已保存的发件人 {{saved}} 发送失败，现使用 {{active}}。",
+    "reload": "重新加载已保存的设置",
+    "reset_field": "重置{{field}}",
+    "reset": "重置",
+    "override": "已保存的值 · {{value}}",
+    "server": "服务器默认值 · {{value}}",
+    "preview": "预览邮件",
+    "phone": "手机宽度",
+    "dark": "深色预览",
+    "preview_error": "检查输入内容以预览邮件。",
+    "from": "发件人 {{name}} <{{address}}>",
+    "test": "发送测试邮件给我",
+    "save": "使用通行密钥保存",
+    "passkey": "请在个人资料中添加通行密钥以保存更改。",
+    "saved": "已保存设置。",
+    "sent": "邮件服务器已接受测试邮件。",
+    "failed": "无法更新邮件设置。",
+    "history": "更改历史",
+    "empty_history": "暂无更改。",
+    "fields": {
+      "name": "发件人名称",
+      "address": "发件人地址",
+      "support": "支持联系方式",
+      "logo": "徽标网址",
+      "footer": "页脚文本"
+    },
+    "fields_default": {
+      "name": "未设置",
+      "address": "未设置",
+      "support": "工作区所有者",
+      "logo": "Multica 字标",
+      "footer": "空白"
+    },
+    "kinds": {
+      "verification": "登录验证码",
+      "invitation": "工作区邀请",
+      "deletion": "账号删除验证码",
+      "deleted": "账号已删除",
+      "setup": "两步验证设置验证码",
+      "notice": "两步验证安全通知"
     }
   }
 }

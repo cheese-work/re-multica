@@ -480,6 +480,7 @@ type Attachment struct {
 	Width           pgtype.Int4        `json:"width"`
 	Height          pgtype.Int4        `json:"height"`
 	DocID           pgtype.UUID        `json:"doc_id"`
+	Sha256          pgtype.Text        `json:"sha256"`
 }
 
 type AuthLoginChallenge struct {
@@ -1492,6 +1493,23 @@ type InboxItem struct {
 	ResultAt      pgtype.Timestamptz `json:"result_at"`
 }
 
+type InstanceEmailRevision struct {
+	Version    int64              `json:"version"`
+	Settings   []byte             `json:"settings"`
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	ActorEmail pgtype.Text        `json:"actor_email"`
+	ChangedAt  pgtype.Timestamptz `json:"changed_at"`
+	Fallback   bool               `json:"fallback"`
+}
+
+type InstanceEmailTest struct {
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	Sender     string             `json:"sender"`
+	Version    int64              `json:"version"`
+	Attempt    pgtype.UUID        `json:"attempt"`
+	AcceptedAt pgtype.Timestamptz `json:"accepted_at"`
+}
+
 type InstanceTelemetryState struct {
 	Singleton         bool               `json:"singleton"`
 	InstanceID        pgtype.UUID        `json:"instance_id"`
@@ -2260,18 +2278,19 @@ type OwnerDecision struct {
 }
 
 type PersonalAccessToken struct {
-	ID                     pgtype.UUID        `json:"id"`
-	UserID                 pgtype.UUID        `json:"user_id"`
-	Name                   string             `json:"name"`
-	TokenHash              string             `json:"token_hash"`
-	TokenPrefix            string             `json:"token_prefix"`
-	ExpiresAt              pgtype.Timestamptz `json:"expires_at"`
-	LastUsedAt             pgtype.Timestamptz `json:"last_used_at"`
-	Revoked                bool               `json:"revoked"`
-	CreatedAt              pgtype.Timestamptz `json:"created_at"`
-	Scopes                 []string           `json:"scopes"`
-	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
-	WorkspaceLimitUndoable bool               `json:"workspace_limit_undoable"`
+	ID                     pgtype.UUID          `json:"id"`
+	UserID                 pgtype.UUID          `json:"user_id"`
+	Name                   string               `json:"name"`
+	TokenHash              string               `json:"token_hash"`
+	TokenPrefix            string               `json:"token_prefix"`
+	ExpiresAt              pgtype.Timestamptz   `json:"expires_at"`
+	LastUsedAt             pgtype.Timestamptz   `json:"last_used_at"`
+	Revoked                bool                 `json:"revoked"`
+	CreatedAt              pgtype.Timestamptz   `json:"created_at"`
+	Scopes                 []string             `json:"scopes"`
+	WorkspaceID            pgtype.UUID          `json:"workspace_id"`
+	WorkspaceLimitUndoable bool                 `json:"workspace_limit_undoable"`
+	CancelledRunTimes      []pgtype.Timestamptz `json:"cancelled_run_times"`
 }
 
 type PilotRuntimePin struct {

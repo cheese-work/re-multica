@@ -34,6 +34,7 @@ const installationsRef = vi.hoisted(() => ({
       connected_by?: string;
       missing_permissions?: string[];
       permissions_url?: string;
+      main_ci_repair_blocker?: "repair_project_missing" | "connected_user_ineligible";
     }[],
     configured: true,
     can_manage: true as boolean,
@@ -158,6 +159,16 @@ function connect() {
 }
 
 describe("CodeTab — GitHub", () => {
+  it("shows why main CI repair is inactive alongside each GitHub connection", () => {
+    installationsRef.current.installations = [
+      { id: "missing-project", account_login: "octo-org", main_ci_repair_blocker: "repair_project_missing" },
+      { id: "ineligible-connector", account_login: "octocat", main_ci_repair_blocker: "connected_user_ineligible" },
+    ];
+    render(<CodeTab />, { wrapper: Wrapper });
+    expect(screen.getByText(enSettings.github.main_ci_repair_project_missing)).toBeTruthy();
+    expect(screen.getByText(enSettings.github.main_ci_repair_connected_user_ineligible)).toBeTruthy();
+  });
+
   it("offers to connect GitHub through the shared connection action", async () => {
     const user = userEvent.setup();
     render(<CodeTab />, { wrapper: Wrapper });

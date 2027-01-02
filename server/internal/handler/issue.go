@@ -293,7 +293,7 @@ func assertIssueStatusStillActive(ctx context.Context, qtx *db.Queries, workspac
 // assertIssueStatusStillActive). Request writes also carry trusted wakeup actor
 // identity in transaction-local settings.
 func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, fn func(tx pgx.Tx, q *db.Queries) error) error {
-	tx, err := h.beginWakeupWrite(ctx)
+	tx, err := h.beginIssueWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -343,7 +343,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr = checkExperienceClose(ctx, q, current, params.Status.String); innerErr != nil {
 			return innerErr
 		}
-		issue, cancelledWakeups, innerErr = updateIssueAndRuns(ctx, q, current, params)
+		issue, cancelledWakeups, innerErr = updateIssueAndRuns(ctx, q, current, params, workflowAssignee)
 		if innerErr != nil {
 			return innerErr
 		}
@@ -355,7 +355,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 	if err != nil {
 		return issue, current, err
 	}
-	h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups)
+	h.afterIssueWrite(ctx, func() { h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups) })
 	return issue, current, nil
 }
 
@@ -390,7 +390,10 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 
 // updateIssueAndRuns commits the status, wakeup cleanup and any explicitly
 // stopped runs together. Callers broadcast the returned runs after commit.
-func updateIssueAndRuns(ctx context.Context, q *db.Queries, prev db.Issue, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
+func updateIssueAndRuns(ctx context.Context, q *db.Queries, prev db.Issue, params db.UpdateIssueParams, handoff bool) (db.Issue, []db.AgentTaskQueue, error) {
+	if err := service.SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		return db.Issue{}, nil, err
+	}
 	issue, err := q.UpdateIssue(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) && params.ParentIssueID.Valid {
 		// UpdateIssue writes nothing when the new parent was deleted after the
@@ -399,21 +402,64 @@ func updateIssueAndRuns(ctx context.Context, q *db.Queries, prev db.Issue, param
 			return db.Issue{}, nil, errIssueParentGone
 		}
 	}
-	if err != nil || !params.Status.Valid {
+	if err != nil {
 		return issue, nil, err
 	}
-	cancelled, err := service.StopClosedIssueWakeups(ctx, q, issue)
-	if err != nil {
-		return db.Issue{}, nil, fmt.Errorf("stop closed issue wakeups: %w", err)
+	var cancelled []db.AgentTaskQueue
+	if params.Status.Valid {
+		cancelled, err = service.StopClosedIssueWakeups(ctx, q, issue)
+		if err != nil {
+			return db.Issue{}, nil, fmt.Errorf("stop closed issue wakeups: %w", err)
+		}
+		if issue.Status == issuestatus.Cancelled && prev.Status != issue.Status {
+			stopped, err := applyIssueCancelRuns(ctx, q, issue.ID, false)
+			if err != nil {
+				return db.Issue{}, nil, err
+			}
+			cancelled = append(cancelled, stopped...)
+		}
 	}
-	if issue.Status == issuestatus.Cancelled && prev.Status != issue.Status {
-		stopped, err := applyIssueCancelRuns(ctx, q, issue.ID, false)
+	stopped, err := stopPATPreviousAssigneeRuns(ctx, q, prev, issue)
+	if err != nil {
+		return db.Issue{}, nil, err
+	}
+	cancelled = append(cancelled, stopped...)
+	if actor, ok := ctx.Value(patIssueCancellationActorKey{}).(service.TaskCancellationActor); ok &&
+		issueChangeCancelsUnclaimed(ctx, q, prev, issue, handoff) {
+		stopped, err := service.CancelUnclaimedAssignmentTasksTx(ctx, q, prev, actor)
 		if err != nil {
 			return db.Issue{}, nil, err
 		}
 		cancelled = append(cancelled, stopped...)
 	}
 	return issue, cancelled, nil
+}
+
+type patIssueCancellationActorKey struct{}
+
+func issueChangeCancelsUnclaimed(ctx context.Context, q *db.Queries, prev, issue db.Issue, handoff bool) bool {
+	owner := prev.AssigneeType.String
+	if handoff || !prev.AssigneeID.Valid || (owner != "agent" && owner != "squad") {
+		return false
+	}
+	return owner != issue.AssigneeType.String || prev.AssigneeID != issue.AssigneeID ||
+		(owner == "agent" && prev.Status != issue.Status && leftInReview(ctx, q, prev, issue))
+}
+
+func (h *Handler) withPATIssueCancellationActor(ctx context.Context, actorType, actorID string) context.Context {
+	principal, _ := middleware.PrincipalFromContext(ctx)
+	if principal.CredentialType != middleware.CredentialPAT {
+		return ctx
+	}
+	return context.WithValue(ctx, patIssueCancellationActorKey{}, h.taskCancellationActor(ctx, actorType, actorID))
+}
+
+func (h *Handler) reconcileIssueWriteRuns(ctx context.Context, prev, issue db.Issue, handoff bool, actorType, actorID string) {
+	if _, ok := ctx.Value(patIssueCancellationActorKey{}).(service.TaskCancellationActor); ok &&
+		issueChangeCancelsUnclaimed(ctx, h.Queries, prev, issue, handoff) {
+		return
+	}
+	h.reconcileUnclaimedRuns(ctx, prev, issue, handoff, actorType, actorID)
 }
 
 var errIssueParentCycle = errors.New("circular parent relationship detected")
@@ -4456,7 +4502,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
-	tx, err := h.beginWakeupWrite(ctx)
+	tx, err := h.beginIssueWrite(ctx)
 	if err != nil {
 		return db.Issue{}, db.Issue{}, false, fmt.Errorf("begin atomic issue update: %w", err)
 	}
@@ -4538,7 +4584,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	if err = checkExperienceClose(ctx, qtx, current, params.Status.String); err != nil {
 		return db.Issue{}, current, false, err
 	}
-	issue, cancelledWakeups, err := updateIssueAndRuns(ctx, qtx, current, params)
+	issue, cancelledWakeups, err := updateIssueAndRuns(ctx, qtx, current, params, workflowAssignee)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
 	}
@@ -4629,7 +4675,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	if err := tx.Commit(ctx); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("commit atomic issue update: %w", err)
 	}
-	h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups)
+	h.afterIssueWrite(ctx, func() { h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups) })
 	return issue, current, attachmentsChanged, nil
 }
 
@@ -4970,6 +5016,8 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	deadline.member = parseUUID(userID)
 	writeCtx = context.WithValue(writeCtx, deadlineEditKey{}, deadline)
 	writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.CancelRuns, callerType, callerID, callerRun)
+	writeCtx = h.withPATHandoffStop(writeCtx, handoff, req.StopPreviousAssigneeRuns, callerType, callerID)
+	writeCtx = h.withPATIssueCancellationActor(writeCtx, callerType, callerID)
 	var issue db.Issue
 	attachmentsChanged := false
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
@@ -4988,6 +5036,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		var choice *issueCancelRunsRequired
 		if errors.As(err, &choice) {
 			writeJSON(w, http.StatusConflict, map[string]any{"code": issueCancelRunsCode, "error": choice.Error(), "run_ids": choice.ids})
@@ -5099,7 +5150,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// its own run is decided. A handoff into the owner's step moves them in
 	// its own admission instead, so one can cover it.
 	if assigneeChanged || statusChanged {
-		h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
+		h.reconcileIssueWriteRuns(writeCtx, prevIssue, issue, handoff != nil, actorType, actorID)
 	}
 	if afterUnclaimedRunsReconciledHook != nil {
 		afterUnclaimedRunsReconciledHook(r.Context())
@@ -5413,12 +5464,11 @@ func (h *Handler) DeleteIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.TaskService.CancelTasksForIssue(r.Context(), issue.ID)
-	// Fail any linked autopilot runs before delete (DeleteIssueDependents clears issue_id).
-	_ = h.AutopilotService.FailAutopilotRunsByIssue(r.Context(), issue.ID)
-
 	deleteResult, err := h.deleteIssueAndCollectAttachmentURLs(r.Context(), issue, nil)
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to delete issue")
 		return
 	}
@@ -5488,6 +5538,10 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(ctx, qtx, pgtype.UUID{}); err != nil {
+		return issueDeleteResult{}, err
+	}
+	var cancelledTasks []db.AgentTaskQueue
 	var cancelledAppRequests []db.AppActionRequest
 	var teamNoticeHolders connectedapps.TeamNoticeHolders
 	if len(issues) > 0 {
@@ -5580,12 +5634,23 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
+		cancelled, err := service.CancelTasksForIssueTx(ctx, qtx, issue.ID)
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel issue tasks: %w", err)
+		}
+		cancelledTasks = append(cancelledTasks, cancelled...)
+		if _, err := qtx.FailAutopilotRunsByIssue(ctx, issue.ID); err != nil {
+			return issueDeleteResult{}, fmt.Errorf("settle issue autopilot runs: %w", err)
+		}
 		if err := deleteIssueRows(ctx, qtx, issue); err != nil {
 			return issueDeleteResult{}, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return issueDeleteResult{}, fmt.Errorf("commit issue delete: %w", err)
+	}
+	if len(cancelledTasks) > 0 {
+		h.TaskService.BroadcastCancelledTasks(ctx, uuidToString(issues[0].WorkspaceID), cancelledTasks)
 	}
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
@@ -5871,6 +5936,17 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	// against a mid-batch snapshot.
 	var changedParents []pgtype.UUID
 	observeProject := h.runRoomProjectObserver(r, workspaceID)
+	var batch *issueWriteBatch
+	principal, _ := middleware.PrincipalFromContext(r.Context())
+	if !req.DryRun && principal.CredentialType == middleware.CredentialPAT {
+		tx, err := h.beginWakeupWrite(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to start batch update")
+			return
+		}
+		defer tx.Rollback(r.Context())
+		batch = &issueWriteBatch{tx: tx}
+	}
 	seen := make(map[pgtype.UUID]bool, len(req.IssueIDs))
 	for _, issueID := range req.IssueIDs {
 		issueUUID, err := util.ParseUUID(issueID)
@@ -6059,6 +6135,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if params.Status.String == issuestatus.Cancelled {
 			actorType, actorID := h.resolveActor(r, userID, workspaceID)
 			writeCtx = h.withIssueCancelRuns(writeCtx, params.Status.String, req.Updates.CancelRuns, actorType, actorID, callerRun)
+		} else if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
+			actorType, actorID := h.resolveActor(r, userID, workspaceID)
+			writeCtx = h.withPATHandoffStop(writeCtx, handoff, true, actorType, actorID)
 		}
 		if req.DryRun {
 			err := checkExperienceClose(writeCtx, h.Queries, prevIssue, params.Status.String)
@@ -6113,6 +6192,11 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if hasFieldUpdate {
 			writeCtx = withWakeupHandedTo(writeCtx, h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
 		}
+		actorType, actorID := h.resolveActor(r, userID, workspaceID)
+		if batch != nil {
+			writeCtx = context.WithValue(writeCtx, issueWriteBatchKey{}, batch)
+			writeCtx = h.withPATIssueCancellationActor(writeCtx, actorType, actorID)
+		}
 		var issue db.Issue
 		labelsChanged, propertiesChanged := false, false
 		var batchAddedLabels, batchRemovedLabels []db.IssueLabel
@@ -6154,6 +6238,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if skipRunChoice(issueID, identifier, err) {
 				continue
+			}
+			if writePATCancelError(w, err) {
+				return
 			}
 			if denial := audienceError(err); denial != nil {
 				skip(issueID, identifier, denial.code, denial.message)
@@ -6206,154 +6293,169 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		observeProject(prevIssue.ProjectID)
-		observeProject(issue.ProjectID)
-		actorType, actorID := h.resolveActor(r, userID, workspaceID)
-		var runOutcome *IssueRunOutcome
-		if hasFieldUpdate {
-			resp := h.issueWithDeadline(r.Context(), issue, prefix)
-			h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
-
-			fillBatch(&resp)
-			assigneeChanged := (req.Updates.AssigneeType != nil || req.Updates.AssigneeID != nil || handoff != nil) &&
-				(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
-			statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
-			priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority
-			if priorityChanged {
-				h.syncQueuedIssueTaskPriority(r.Context(), issue)
-			}
-			_, batchProjectFieldTouched := rawUpdates["project_id"]
-			projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
-			descriptionChanged := req.Updates.Description != nil && prevIssue.DescriptionRevision != issue.DescriptionRevision
-			prevStartDate := dateToPtr(prevIssue.StartDate)
-			startDateChanged := (prevStartDate == nil) != (resp.StartDate == nil) ||
-				(prevStartDate != nil && resp.StartDate != nil && *prevStartDate != *resp.StartDate)
-			prevDueDate := dateToPtr(prevIssue.DueDate)
-			dueDateChanged := deadline.present && ((prevDueDate == nil) != (resp.DueDate == nil) ||
-				(prevDueDate != nil && resp.DueDate != nil && *prevDueDate != *resp.DueDate))
-
-			batchHandoffNote := req.Updates.HandoffNote
-			// Mirrors UpdateIssue: unclaimed runs follow the write first.
-			if assigneeChanged || statusChanged {
-				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
-			}
-			runActor := h.issueRunActor(r, actorType, actorID)
-			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
-				service.IssueTriggerInput{
-					Issue:              issue,
-					PrevStatus:         prevIssue.Status,
-					AssigneeChanged:    assigneeChanged || handoff != nil,
-					StatusChanged:      statusChanged,
-					EnteredHandoffStep: handoff != nil,
-				},
-				h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
-			)
-			logDeclinedIssueRun(r.Context(), issue, trigger)
-			runDecided := willRun
-			willRun = willRun && !req.Updates.SuppressRun
-			batchPayload := map[string]any{
-				"issue":                      resp,
-				"assignee_changed":           assigneeChanged,
-				"status_changed":             statusChanged,
-				"priority_changed":           priorityChanged,
-				"project_changed":            projectChanged,
-				"start_date_changed":         startDateChanged,
-				"due_date_changed":           dueDateChanged,
-				"description_changed":        descriptionChanged,
-				"title_changed":              req.Updates.Title != nil && prevIssue.Title != issue.Title,
-				"prev_title":                 prevIssue.Title,
-				"parent_changed":             prevIssue.ParentIssueID != issue.ParentIssueID,
-				"stage_changed":              prevIssue.Stage != issue.Stage,
-				"blockers_changed":           itemBlockers.changes(),
-				"prev_project_id":            uuidToPtr(prevIssue.ProjectID),
-				"prev_parent_issue_id":       uuidToPtr(prevIssue.ParentIssueID),
-				"prev_stage":                 int4ToPtr(prevIssue.Stage),
-				"prev_assignee_type":         textToPtr(prevIssue.AssigneeType),
-				"prev_assignee_id":           uuidToPtr(prevIssue.AssigneeID),
-				"prev_status":                prevIssue.Status,
-				"prev_priority":              prevIssue.Priority,
-				"prev_start_date":            prevStartDate,
-				"prev_due_date":              prevDueDate,
-				"prev_description":           textToPtr(prevIssue.Description),
-				"duplicate_of_issue_id":      liveDuplicateMark(issue.Status, issue.DuplicateOfIssueID),
-				"prev_duplicate_of_issue_id": liveDuplicateMark(prevIssue.Status, prevIssue.DuplicateOfIssueID),
-			}
-			if len(itemBlockers.appliedAdded) > 0 {
-				batchPayload["blockers_added"] = itemBlockers.appliedAdded
-			}
-			if len(itemBlockers.appliedRemoved) > 0 {
-				batchPayload["blockers_removed"] = itemBlockers.appliedRemoved
-			}
-			if handoff != nil {
-				batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
-			}
-			h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
-
-			// Reassignment does not cancel existing tasks (#4963 / MUL-4113) —
-			// mirrors UpdateIssue. See that handler for the rationale.
-			//
-			// Same single predicate as UpdateIssue — batch must not grow its own
-			// copy of the enqueue rule (the historical source of four-entry-point
-			// drift, MUL-3375). suppress_run applies batch-wide.
-			if handoff != nil && issue.Status != issuestatus.Cancelled && req.Updates.StopPreviousAssigneeRuns {
-				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
-			}
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
-			if statusChanged {
-				h.logIncompleteIssueWait(r.Context(), issue)
-			}
-			if handoff != nil {
-				h.followHandoffStep(r.Context(), prevIssue, issue)
-			}
-			if issueRunTriggeredAgent(runOutcome) {
-				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
-			}
-
-			if statusChanged || prevIssue.ParentIssueID != issue.ParentIssueID || prevIssue.Stage != issue.Stage {
-				changedParents = append(changedParents, issue.ParentIssueID, prevIssue.ParentIssueID)
-			}
-		}
-		if labelsChanged {
-			if labels, ok := h.listLabelsForIssueSafe(r, issue.ID, issue.WorkspaceID); ok {
-				h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
-					"issue_id":       issueID,
-					"labels":         labelsToResponse(labels),
-					"issue_revision": issue.Revision,
-				})
-			}
-			for _, label := range batchRemovedLabels {
-				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_removed", map[string]string{
-					"label_id":    uuidToString(label.ID),
-					"label_name":  label.Name,
-					"label_color": label.Color,
-				})
-			}
-			for _, label := range batchAddedLabels {
-				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_added", map[string]string{
-					"label_id":    uuidToString(label.ID),
-					"label_name":  label.Name,
-					"label_color": label.Color,
-				})
-			}
-		}
-		if propertiesChanged {
-			h.publish(protocol.EventIssuePropertiesChanged, workspaceID, actorType, actorID, map[string]any{
-				"issue_id":       issueID,
-				"properties":     parseIssueProperties(issue.Properties),
-				"issue_revision": issue.Revision,
-			})
-			for _, ch := range batchPropertyChanges {
-				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "property_changed",
-					propertyActivityDetails(ch.def, ch.op, ch.rawValue))
-			}
-		}
-
 		outcome := batchOutcomeUpdated
 		if issue.Revision == prevIssue.Revision {
 			outcome = batchOutcomeUnchanged
 		}
-		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome, RunOutcome: runOutcome})
+		resultIndex := len(results)
+		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome})
+		h.afterIssueWrite(writeCtx, func() {
+			observeProject(prevIssue.ProjectID)
+			observeProject(issue.ProjectID)
+			var runOutcome *IssueRunOutcome
+			if hasFieldUpdate {
+				resp := h.issueWithDeadline(r.Context(), issue, prefix)
+				h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
+
+				fillBatch(&resp)
+				assigneeChanged := (req.Updates.AssigneeType != nil || req.Updates.AssigneeID != nil || handoff != nil) &&
+					(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
+				statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
+				priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority
+				if priorityChanged {
+					h.syncQueuedIssueTaskPriority(r.Context(), issue)
+				}
+				_, batchProjectFieldTouched := rawUpdates["project_id"]
+				projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
+				descriptionChanged := req.Updates.Description != nil && prevIssue.DescriptionRevision != issue.DescriptionRevision
+				prevStartDate := dateToPtr(prevIssue.StartDate)
+				startDateChanged := (prevStartDate == nil) != (resp.StartDate == nil) ||
+					(prevStartDate != nil && resp.StartDate != nil && *prevStartDate != *resp.StartDate)
+				prevDueDate := dateToPtr(prevIssue.DueDate)
+				dueDateChanged := deadline.present && ((prevDueDate == nil) != (resp.DueDate == nil) ||
+					(prevDueDate != nil && resp.DueDate != nil && *prevDueDate != *resp.DueDate))
+
+				batchHandoffNote := req.Updates.HandoffNote
+				// Mirrors UpdateIssue: unclaimed runs follow the write first.
+				if assigneeChanged || statusChanged {
+					h.reconcileIssueWriteRuns(writeCtx, prevIssue, issue, handoff != nil, actorType, actorID)
+				}
+				runActor := h.issueRunActor(r, actorType, actorID)
+				trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
+					service.IssueTriggerInput{
+						Issue:              issue,
+						PrevStatus:         prevIssue.Status,
+						AssigneeChanged:    assigneeChanged || handoff != nil,
+						StatusChanged:      statusChanged,
+						EnteredHandoffStep: handoff != nil,
+					},
+					h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
+				)
+				logDeclinedIssueRun(r.Context(), issue, trigger)
+				runDecided := willRun
+				willRun = willRun && !req.Updates.SuppressRun
+				batchPayload := map[string]any{
+					"issue":                      resp,
+					"assignee_changed":           assigneeChanged,
+					"status_changed":             statusChanged,
+					"priority_changed":           priorityChanged,
+					"project_changed":            projectChanged,
+					"start_date_changed":         startDateChanged,
+					"due_date_changed":           dueDateChanged,
+					"description_changed":        descriptionChanged,
+					"title_changed":              req.Updates.Title != nil && prevIssue.Title != issue.Title,
+					"prev_title":                 prevIssue.Title,
+					"parent_changed":             prevIssue.ParentIssueID != issue.ParentIssueID,
+					"stage_changed":              prevIssue.Stage != issue.Stage,
+					"blockers_changed":           itemBlockers.changes(),
+					"prev_project_id":            uuidToPtr(prevIssue.ProjectID),
+					"prev_parent_issue_id":       uuidToPtr(prevIssue.ParentIssueID),
+					"prev_stage":                 int4ToPtr(prevIssue.Stage),
+					"prev_assignee_type":         textToPtr(prevIssue.AssigneeType),
+					"prev_assignee_id":           uuidToPtr(prevIssue.AssigneeID),
+					"prev_status":                prevIssue.Status,
+					"prev_priority":              prevIssue.Priority,
+					"prev_start_date":            prevStartDate,
+					"prev_due_date":              prevDueDate,
+					"prev_description":           textToPtr(prevIssue.Description),
+					"duplicate_of_issue_id":      liveDuplicateMark(issue.Status, issue.DuplicateOfIssueID),
+					"prev_duplicate_of_issue_id": liveDuplicateMark(prevIssue.Status, prevIssue.DuplicateOfIssueID),
+				}
+				if len(itemBlockers.appliedAdded) > 0 {
+					batchPayload["blockers_added"] = itemBlockers.appliedAdded
+				}
+				if len(itemBlockers.appliedRemoved) > 0 {
+					batchPayload["blockers_removed"] = itemBlockers.appliedRemoved
+				}
+				if handoff != nil {
+					batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
+				}
+				h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
+
+				// Reassignment does not cancel existing tasks (#4963 / MUL-4113) —
+				// mirrors UpdateIssue. See that handler for the rationale.
+				//
+				// Same single predicate as UpdateIssue — batch must not grow its own
+				// copy of the enqueue rule (the historical source of four-entry-point
+				// drift, MUL-3375). suppress_run applies batch-wide.
+				if handoff != nil && issue.Status != issuestatus.Cancelled && req.Updates.StopPreviousAssigneeRuns {
+					h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
+				}
+				runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
+				if statusChanged {
+					h.logIncompleteIssueWait(r.Context(), issue)
+				}
+				if handoff != nil {
+					h.followHandoffStep(r.Context(), prevIssue, issue)
+				}
+				if issueRunTriggeredAgent(runOutcome) {
+					h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
+				}
+
+				if statusChanged || prevIssue.ParentIssueID != issue.ParentIssueID || prevIssue.Stage != issue.Stage {
+					changedParents = append(changedParents, issue.ParentIssueID, prevIssue.ParentIssueID)
+				}
+			}
+			if labelsChanged {
+				if labels, ok := h.listLabelsForIssueSafe(r, issue.ID, issue.WorkspaceID); ok {
+					h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
+						"issue_id":       issueID,
+						"labels":         labelsToResponse(labels),
+						"issue_revision": issue.Revision,
+					})
+				}
+				for _, label := range batchRemovedLabels {
+					h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_removed", map[string]string{
+						"label_id":    uuidToString(label.ID),
+						"label_name":  label.Name,
+						"label_color": label.Color,
+					})
+				}
+				for _, label := range batchAddedLabels {
+					h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_added", map[string]string{
+						"label_id":    uuidToString(label.ID),
+						"label_name":  label.Name,
+						"label_color": label.Color,
+					})
+				}
+			}
+			if propertiesChanged {
+				h.publish(protocol.EventIssuePropertiesChanged, workspaceID, actorType, actorID, map[string]any{
+					"issue_id":       issueID,
+					"properties":     parseIssueProperties(issue.Properties),
+					"issue_revision": issue.Revision,
+				})
+				for _, ch := range batchPropertyChanges {
+					h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "property_changed",
+						propertyActivityDetails(ch.def, ch.op, ch.rawValue))
+				}
+			}
+
+			results[resultIndex].RunOutcome = runOutcome
+		})
 		updated++
+	}
+
+	if batch != nil {
+		if err := batch.tx.Commit(r.Context()); err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to commit batch update")
+			}
+			return
+		}
+		for _, afterCommit := range batch.afterCommit {
+			afterCommit()
+		}
 	}
 
 	// Each write recorded its sub-issue change; processing claims them per
@@ -6446,13 +6548,12 @@ func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": 0, "results": results, "dry_run": true})
 		return
 	}
-	for _, issue := range issues {
-		h.TaskService.CancelTasksForIssue(r.Context(), issue.ID)
-		_ = h.AutopilotService.FailAutopilotRunsByIssue(r.Context(), issue.ID)
-	}
 	deleteResult, err := h.deleteIssuesAndCollectAttachmentURLs(r.Context(), issues, excludedIDs)
 	if err != nil {
 		slog.Warn("batch delete issues failed", "error", err)
+		if writePATCancelError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to delete issues")
 		return
 	}

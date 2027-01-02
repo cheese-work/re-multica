@@ -1430,6 +1430,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	resCh := make(chan Result, 1)
 	sleep := newCodexSleep(nil)
 	semanticActivityCh := make(chan codexWatchdogEvent, 256)
+	compactionTrip := make(chan struct{}, 1)
+	var compactedWithoutProgress bool
+	compactionIDs := make(map[string]struct{})
+	completedToolIDs := make(map[string]struct{})
+	var lastCompactionProgressText string
 	guardianRateLimitTrip := make(chan struct{}, 1)
 	var guardianRateLimitTripped atomic.Bool
 
@@ -1497,11 +1502,20 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			trySend(msgCh, msg)
 		},
 		onToolActivity: func(callID string, started bool) {
+			if _, seen := completedToolIDs[callID]; !started && !seen {
+				compactedWithoutProgress = false
+				if callID != "" {
+					completedToolIDs[callID] = struct{}{}
+				}
+			}
 			outputMu.Lock()
 			output.observeToolActivity(callID, started)
 			outputMu.Unlock()
 		},
 		onAgentMessageChunk: func(text string) bool {
+			if strings.TrimSpace(text) != "" {
+				compactedWithoutProgress = false
+			}
 			msg := Message{Type: MessageText, Content: text}
 			observeMessage(msg)
 			// Agent text is the user-visible transcript, so unlike auxiliary
@@ -1513,6 +1527,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			return trySend(msgCh, msg)
 		},
 		onAgentMessage: func(text, phase string) {
+			if trimmed := strings.TrimSpace(text); trimmed != "" && trimmed != lastCompactionProgressText {
+				compactedWithoutProgress = false
+				lastCompactionProgressText = trimmed
+			}
 			// Delta events make MessageText incremental. Keep Result.Output's
 			// legacy fallback authoritative by updating it from the completed
 			// agent-message snapshot, not whichever delta happened to arrive last.
@@ -1533,6 +1551,19 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		onReconnect: func(reason string, counted bool) {
 			semanticObserved.Store(true)
 			trySendWatchdogEvent(semanticActivityCh, codexWatchdogEvent{reconnect: reason, counted: counted})
+		},
+		onCompacted: func(id string) {
+			if _, seen := compactionIDs[id]; id == "" || seen {
+				return
+			}
+			if compactedWithoutProgress {
+				select {
+				case compactionTrip <- struct{}{}:
+				default:
+				}
+			}
+			compactedWithoutProgress = true
+			compactionIDs[id] = struct{}{}
 		},
 		onTurnDone: func(aborted bool) {
 			select {
@@ -1557,6 +1588,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		startTime := time.Now()
 		finalStatus := "completed"
+		var compactionLoop bool
 		var finalError string
 		var threadID string
 		var resumed bool
@@ -1857,6 +1889,20 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			select {
 			case aborted := <-turnDone:
 				finishTurn(aborted)
+			case <-compactionTrip:
+				select {
+				case aborted := <-turnDone:
+					finishTurn(aborted)
+					continue
+				default:
+				}
+				waitingForTurn = false
+				finishFirstItemWait("compaction_loop")
+				finalStatus, finalError = "failed", "Codex compacted twice without progress."
+				compactionLoop = true
+				if !interruptCodexTurn(c, threadID, turnDone, opts.TurnInterruptTimeout, b.cfg.Logger) {
+					proc.stopProcess()
+				}
 			case <-guardianRateLimitTrip:
 				waitingForTurn = false
 				finishFirstItemWait("guardian_rate_limit")
@@ -2060,6 +2106,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			u = c.turnUsage()
 		}
 
+		if compactionLoop && !cleanupConfirmed {
+			finalStatus = "cleanup_unconfirmed"
+			finalError = "Could not confirm Codex exited after interrupting a compaction loop."
+		}
+
 		if processExitErr != nil {
 			finalError = withAgentStderr(processExitErr.Error(), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart)))
 		}
@@ -2183,6 +2234,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			QuotaRefusedModel:            quotaRefusedModel,
 			Parked:                       parked,
 			ContextCompacted:             c.contextCompacted.Load(),
+			CompactionLoop:               compactionLoop,
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
 		}
 	}()
@@ -2897,6 +2949,7 @@ type codexClient struct {
 	// A reconnect proves the app-server is alive, not that the model made
 	// progress, so it is reported apart from onSemanticActivity.
 	onReconnect              func(reason string, counted bool)
+	onCompacted              func(string)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
@@ -4606,6 +4659,9 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		c.turnUsedSubagents = true
 
 	case itemType == "contextCompaction":
+		if method == "item/completed" && c.onCompacted != nil {
+			c.onCompacted(itemID)
+		}
 		c.contextCompacted.Store(true)
 
 	case method == "item/started" && itemType == "commandExecution":

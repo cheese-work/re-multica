@@ -182,9 +182,10 @@ func (h *Handler) workspaceToResponse(w db.Workspace) WorkspaceResponse {
 	}
 }
 
-// guestWorkspaceSettings are the settings a guest's issue page reads to decide
+// guestWorkspaceSettings are the display settings a guest reads to decide
 // what to show; everything else in settings configures the workspace.
 var guestWorkspaceSettings = []string{
+	"show_member_permissions",
 	"github_enabled",
 	"github_pr_sidebar_enabled",
 	"github_auto_link_prs_enabled",
@@ -1076,6 +1077,9 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		slog.Warn("delete member failed", append(logger.RequestAttrs(r), "error", err, "member_id", memberID, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to delete member")
 		return
@@ -1126,6 +1130,9 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		slog.Warn("leave workspace failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to leave workspace")
 		return

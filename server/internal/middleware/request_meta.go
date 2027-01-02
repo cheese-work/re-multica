@@ -129,6 +129,7 @@ type Principal struct {
 	AgentID        string
 	TaskID         string
 	DaemonID       string
+	DaemonRequest  bool
 	// Client is the server-stamped issuance channel of a session JWT
 	// (auth.SessionClient*), empty for other credentials and older sessions.
 	Client string

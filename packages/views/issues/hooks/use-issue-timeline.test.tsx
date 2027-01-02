@@ -244,6 +244,41 @@ describe("useIssueTimeline", () => {
     });
   });
 
+  it("keeps verification through creation, pin and resolve, and drops it after a content change", () => {
+    const content = "```bash\npwd\n```";
+    const records = [{ block_index: 0, source: "```bash\npwd\n", code: "pwd\n", host: "", user: "", state: "unsafe" }];
+    const comment = {
+      id: "shell", issue_id: "issue-1", author_type: "agent", author_id: "worker",
+      type: "comment", content, revision: 1, created_at: "2026-05-06T05:00:00Z",
+    };
+    renderHook(() => useIssueTimeline("issue-1", "user-1"));
+
+    act(() => wsHandlers.get("comment:created")!({
+      comment: { ...comment, code_block_verifications: records },
+    }));
+    expect(cacheUpdates.last).toMatchObject([{ code_block_verifications: records }]);
+
+    queryState.data = cacheUpdates.last;
+    act(() => wsHandlers.get("comment:updated")!({
+      comment: { ...comment, revision: 2, pinned_at: comment.created_at },
+    }));
+    expect(cacheUpdates.last).toMatchObject([{ revision: 2, code_block_verifications: records }]);
+
+    queryState.data = cacheUpdates.last;
+    act(() => wsHandlers.get("comment:resolved")!({
+      comment: { ...comment, revision: 3, resolved_at: comment.created_at },
+    }));
+    expect(cacheUpdates.last).toMatchObject([{
+      revision: 3, resolved_at: comment.created_at, code_block_verifications: records,
+    }]);
+
+    queryState.data = cacheUpdates.last;
+    act(() => wsHandlers.get("comment:updated")!({
+      comment: { ...comment, revision: 4, content: content.replace("pwd", "whoami") },
+    }));
+    expect(cacheUpdates.last).toMatchObject([{ revision: 4, code_block_verifications: undefined }]);
+  });
+
   it("comment:created appends the new entry to the cache", () => {
     queryState.data = [];
     renderHook(() => useIssueTimeline("issue-1", "user-1"));

@@ -61,7 +61,8 @@ type AgentRuntimeResponse struct {
 	UpdatedAt   string  `json:"updated_at"`
 	// DaemonSlots is set on list and update responses while one daemon that
 	// can change its task limit live is heartbeating for this machine.
-	DaemonSlots *DaemonSlots `json:"daemon_slots,omitempty"`
+	DaemonSlots      *DaemonSlots              `json:"daemon_slots,omitempty"`
+	MachineQueueWait *service.RuntimeQueueWait `json:"machine_queue_wait,omitempty"`
 }
 
 // DaemonSlots is a daemon's machine-wide task limit and current use.
@@ -78,14 +79,21 @@ type DaemonSlots struct {
 	PausedSince        *time.Time `json:"claims_paused_since,omitempty"`
 }
 
-// daemonSlots reads the slots last reported under a machine key; nil when
-// unknown, including on a store error.
 func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
-	if key == "" {
+	report := h.daemonReport(ctx, key)
+	if report == nil || report.Max == 0 {
+		return nil
+	}
+	return report
+}
+
+// daemonReport also preserves a fresh pause report from a daemon without live slot controls.
+func (h *Handler) daemonReport(ctx context.Context, key string) *DaemonSlots {
+	if key == "" || h.Restarts == nil {
 		return nil
 	}
 	snap, _, err := h.Restarts.access(ctx, key, nil)
-	if err != nil || snap.Instance == nil || snap.Instance.MaxTasks == 0 {
+	if err != nil || snap.Instance == nil || (snap.Instance.MaxTasks == 0 && !snap.Instance.ClaimPauseReported && snap.Instance.Reason == "") {
 		return nil
 	}
 	var since *time.Time
@@ -94,6 +102,19 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 		since = &at
 	}
 	return &DaemonSlots{checkouts: snap.Instance.Checkouts, ClaimPauseReported: snap.Instance.ClaimPauseReported, PausedSince: since, Reason: snap.Instance.Reason, PausedSeconds: snap.Instance.PausedSeconds, Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
+}
+
+func (h *Handler) ReadRuntimeQueueReport(ctx context.Context, rt db.AgentRuntime) service.RuntimeQueueReport {
+	return runtimeQueueReport(h.daemonReport(ctx, restartKey(rt)))
+}
+
+func runtimeQueueReport(slots *DaemonSlots) service.RuntimeQueueReport {
+	if slots == nil {
+		return service.RuntimeQueueReport{}
+	}
+	return service.RuntimeQueueReport{
+		Reported: slots.ClaimPauseReported, Reason: slots.Reason, Since: slots.PausedSince, Active: slots.Active, Max: slots.Max,
+	}
 }
 
 // ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
@@ -1522,8 +1543,17 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to revoke runtime access")
+		}
+		return
+	}
 	updated, result, readyChats, err := applyRuntimeAccessRevocation(r.Context(), qtx, next)
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		slog.Error("revoke runtime access failed", "error", err, "runtime_id", runtimeID)
 		writeError(w, http.StatusInternalServerError, "failed to revoke runtime access")
 		return
@@ -1599,10 +1629,40 @@ func (h *Handler) ListAgentRuntimes(w http.ResponseWriter, r *http.Request) {
 		if key := restartKey(rt); key != "" && rt.Status == "online" {
 			slots, ok := machines[key]
 			if !ok {
-				slots = h.daemonSlots(r.Context(), key)
+				slots = h.daemonReport(r.Context(), key)
 				machines[key] = slots
 			}
-			resp[i].DaemonSlots = slots
+			if slots != nil && slots.Max > 0 {
+				resp[i].DaemonSlots = slots
+			}
+		}
+	}
+
+	visible := make([]db.AgentRuntime, 0, len(runtimes))
+	for _, rt := range runtimes {
+		if h.canUseRuntimeForAgent(r, member, rt) {
+			visible = append(visible, rt)
+		}
+	}
+	if len(visible) > 0 {
+		waits, err := service.RuntimeQueueWaits(r.Context(), h.Queries, visible, func(rt db.AgentRuntime) service.RuntimeQueueReport {
+			return runtimeQueueReport(machines[restartKey(rt)])
+		})
+		if err != nil {
+			slog.Warn("runtime queue facts unavailable", "error", err)
+		} else {
+			for i, rt := range runtimes {
+				wait := waits[rt.ID]
+				if wait == nil {
+					continue
+				}
+				if wait.Reason != "" {
+					resp[i].MachineQueueWait = wait
+				}
+				if h.TaskService != nil && wait.OverFive > 0 {
+					h.TaskService.Metrics.RecordUnexplainedQueueWaits(wait.OverFive)
+				}
+			}
 		}
 	}
 
@@ -1761,6 +1821,12 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind cancellation caller")
+		}
+		return
+	}
 
 	var target service.RuntimeTeardown
 	var locked db.AgentRuntime
@@ -1851,6 +1917,9 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		KeepBuilderConversations: hasLiveProfile,
 	})
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			if hasLiveProfile {
 				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
@@ -2026,6 +2095,12 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind cancellation caller")
+		}
+		return
+	}
 
 	// Lock the runtime row first. PostgreSQL's FK validation on
 	// agent.runtime_id requires FOR KEY SHARE on the parent runtime row,
@@ -2066,6 +2141,9 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	// user configured is destroyed — the agents just need a new runtime.
 	teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			slog.Error("runtime delete aborted: tasks not drained",
 				"runtime_id", uuidToString(rt.ID), "error", err)

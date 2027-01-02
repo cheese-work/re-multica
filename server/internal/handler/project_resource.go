@@ -560,9 +560,11 @@ func (h *Handler) ListProjectResources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list project resources")
 		return
 	}
-	resp := make([]ProjectResourceResponse, len(resources))
-	for i, res := range resources {
-		resp[i] = projectResourceToResponse(res)
+	resp := make([]ProjectResourceResponse, 0, len(resources))
+	for _, res := range resources {
+		if res.ResourceType != "connector" {
+			resp = append(resp, projectResourceToResponse(res))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"resources": resp, "total": len(resp)})
 }
@@ -701,7 +703,7 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}
-	if uuidToString(existing.ProjectID) != uuidToString(project.ID) {
+	if existing.ProjectID != project.ID || existing.ResourceType == "connector" {
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}
@@ -947,7 +949,7 @@ func (h *Handler) DeleteProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}
-	if uuidToString(resource.ProjectID) != uuidToString(project.ID) {
+	if resource.ProjectID != project.ID || resource.ResourceType == "connector" {
 		writeError(w, http.StatusNotFound, "project resource not found")
 		return
 	}

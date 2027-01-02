@@ -172,7 +172,6 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 		t.Cleanup(func() { _ = f.h.Queries.DeleteProjectResource(ctx, resource.ID) })
 		return resource
 	}
-	resource := link(linked, "sub2api")
 	link(linked, "fixture-analytics")
 
 	assertUnavailable := func(slug string) {
@@ -196,6 +195,8 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 			t.Error("unavailable connector reached the upstream")
 		}
 	}
+	assertUnavailable("sub2api")
+	testutil.Call(t, f.h.ConnectorProject, connectorProjectRequest(t, testUserID, http.MethodPut, "sub2api", linked, true)).Want(http.StatusNoContent)
 	token = otherRun.token(t)
 	assertUnavailable("sub2api")
 	token = f.token(t)
@@ -203,14 +204,18 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"key_name":"fixture-row","requests":36789`) {
 		t.Fatalf("call from linked project: %d %s", w.Code, w.Body.String())
 	}
+	quotaArgs := map[string]any{"name": "get_account_quota", "arguments": map[string]any{}}
+	w = call("sub2api", "tools/call", quotaArgs)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"account_id":4`) {
+		t.Fatalf("quota from linked project: %d %s", w.Code, w.Body.String())
+	}
 	assertUnavailable("fixture-analytics")
 	duplicate := link(otherProject, "sub2api")
 	assertUnavailable("sub2api")
-	for _, link := range []db.ProjectResource{duplicate, resource} {
-		if err := f.h.Queries.DeleteProjectResource(ctx, link.ID); err != nil {
-			t.Fatal(err)
-		}
+	if err := f.h.Queries.DeleteProjectResource(ctx, duplicate.ID); err != nil {
+		t.Fatal(err)
 	}
+	testutil.Call(t, f.h.ConnectorProject, connectorProjectRequest(t, testUserID, http.MethodDelete, "sub2api", linked, true)).Want(http.StatusNoContent)
 	assertUnavailable("sub2api")
 
 	// The burn governor (RC-659) reads the same quota for the connected team.

@@ -71,6 +71,9 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	defer tx.Rollback(ctx)
 
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(ctx, qtx, pgtype.UUID{}); err != nil {
+		return empty, err
+	}
 
 	// A new guest takes a guest slot. The admission lock comes before every
 	// other lock, as on every admission path; it is a no-op for a removal.
@@ -445,14 +448,27 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		}
 	}
 
+	var cancelledDocTasks []db.AgentTaskQueue
+	for _, docID := range deletedPrivateDocIDs {
+		tasks, err := qtx.CancelAgentTasksByDoc(ctx, docID)
+		if err != nil {
+			return empty, err
+		}
+		cancelledDocTasks = append(cancelledDocTasks, tasks...)
+	}
+	if err := service.SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, cancelledDocTasks...); err != nil {
+		return empty, err
+	}
+
 	// Settle autopilot runs and quota reservations once at the end of the
 	// transaction across all three cancellation batches (own runtimes, retired
 	// member assets, and shared runtimes) so we never hold the workspace-wide
 	// autopilot_quota_period lock while acquiring subsequent task locks.
-	allCancelled := make([]db.AgentTaskQueue, 0, len(result.CancelledTasks)+len(result.Retired.CancelledTasks)+len(result.SharedTeardown.CancelledTasks))
+	allCancelled := make([]db.AgentTaskQueue, 0, len(result.CancelledTasks)+len(result.Retired.CancelledTasks)+len(result.SharedTeardown.CancelledTasks)+len(cancelledDocTasks))
 	allCancelled = append(allCancelled, result.CancelledTasks...)
 	allCancelled = append(allCancelled, result.Retired.CancelledTasks...)
 	allCancelled = append(allCancelled, result.SharedTeardown.CancelledTasks...)
+	allCancelled = append(allCancelled, cancelledDocTasks...)
 	if err := service.SettleAutopilotRunsForTerminalTasks(ctx, qtx, allCancelled...); err != nil {
 		return empty, err
 	}
@@ -466,10 +482,8 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelled(ctx, cancelledAppRequests...)
 	}
-	for _, docID := range deletedPrivateDocIDs {
-		if err := h.TaskService.CancelTasksForDoc(ctx, docID); err != nil {
-			slog.Warn("revoke member: cancel private doc runs failed", "doc_id", uuidToString(docID), "error", err)
-		}
+	if len(cancelledDocTasks) > 0 {
+		h.TaskService.PublishCancelledDocTasks(ctx, cancelledDocTasks)
 	}
 
 	return result, nil

@@ -280,7 +280,7 @@ func TestSendSMTPRequiresConfiguredFromEmail(t *testing.T) {
 		smtpPassword: "testpass",
 	}
 
-	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>")
+	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>", s.fromEmail)
 	if err == nil {
 		t.Fatal("expected missing from email error")
 	}
@@ -509,7 +509,7 @@ func TestSendSMTP_OpenClientFailureNoPanic(t *testing.T) {
 		smtpUsername: "user",
 		smtpPassword: "pass",
 	}
-	err := s.sendSMTP("to@example.com", "Subject", "<p>body</p>")
+	err := s.sendSMTP("to@example.com", "Subject", "<p>body</p>", s.fromEmail)
 	if err == nil {
 		t.Fatal("expected error from unreachable SMTP server")
 	}
@@ -699,7 +699,7 @@ func TestSendSMTP_FallbackReconnectsAndAuthsWithLOGIN(t *testing.T) {
 	// test server accepts. No STARTTLS advertised → plain connection to
 	// localhost, which loginAuth.Start allows.
 
-	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>")
+	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>", s.fromEmail)
 	if err != nil {
 		t.Fatalf("sendSMTP failed: %v", err)
 	}
@@ -728,7 +728,7 @@ func TestSendSMTP_LoginOnlyServerAuthsWithLOGIN(t *testing.T) {
 		smtpPassword: "testpass",
 	}
 
-	if err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>"); err != nil {
+	if err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>", s.fromEmail); err != nil {
 		t.Fatalf("sendSMTP failed: %v", err)
 	}
 	if n := plainAttempts.Load(); n != 0 {
@@ -757,7 +757,7 @@ func TestSendSMTP_FallsBackToLoginOnAny504(t *testing.T) {
 		smtpPassword: "testpass",
 	}
 
-	if err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>"); err != nil {
+	if err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>", s.fromEmail); err != nil {
 		t.Fatalf("sendSMTP failed: %v", err)
 	}
 }
@@ -780,7 +780,7 @@ func TestSendSMTP_PlainAuthSucceedsWithoutFallback(t *testing.T) {
 		smtpPassword: "testpass",
 	}
 
-	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>")
+	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>", s.fromEmail)
 	if err != nil {
 		t.Fatalf("sendSMTP failed: %v", err)
 	}
@@ -800,7 +800,7 @@ func TestSendSMTP_NoAuthWhenUsernameEmpty(t *testing.T) {
 		// smtpUsername is empty → unauthenticated relay
 	}
 
-	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>")
+	err := s.sendSMTP("to@example.com", "Test Subject", "<p>Hello</p>", s.fromEmail)
 	if err != nil {
 		t.Fatalf("sendSMTP failed for unauthenticated relay: %v", err)
 	}

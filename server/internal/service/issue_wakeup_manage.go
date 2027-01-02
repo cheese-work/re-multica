@@ -118,6 +118,9 @@ func (s *IssueWakeupService) Delete(ctx context.Context, issueID, id, member pgt
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
+	if err := SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		return err
+	}
 	_, w, err := lockManagedWakeup(ctx, tx, q, issueID, id, member)
 	if err != nil {
 		return err

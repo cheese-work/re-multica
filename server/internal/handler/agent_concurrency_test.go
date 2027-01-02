@@ -179,14 +179,13 @@ func TestUpdateAgent_MaxConcurrentTasksChangeWakesRuntime(t *testing.T) {
 	}
 
 	recorder := &terminalWakeupRecorder{}
-	previous := testHandler.TaskService.Wakeup
-	testHandler.TaskService.Wakeup = recorder
-	t.Cleanup(func() { testHandler.TaskService.Wakeup = previous })
+	h := newTaskTestHandler()
+	h.TaskService.Wakeup = recorder
 
 	update := func(body map[string]any) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		testHandler.UpdateAgent(w, withURLParam(
+		h.UpdateAgent(w, withURLParam(
 			newRequest(http.MethodPut, "/api/agents/"+agentID, body), "id", agentID))
 		if w.Code != http.StatusOK {
 			t.Fatalf("UpdateAgent(%v): expected 200, got %d: %s", body, w.Code, w.Body.String())

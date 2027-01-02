@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -38,6 +39,20 @@ func TestQoderDisconnectRemovesConnectionAndUnbindsAgents(t *testing.T) {
 	}
 
 	body := map[string]any{"expected_active_agent_ids": []string{agentID}}
+	chatID := createHandlerTestChatSession(t, agentID)
+	run := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": chatID})
+	token := newCancelTestPAT(t)
+	req := cancelWithPAT(vcsHandlerRequest("DELETE", "/qoder", body, ""), token)
+	var refusal struct{ Code string }
+	testutil.Call(t, testHandler.DisconnectQoderConnection, req).Want(http.StatusForbidden).JSON(&refusal)
+	if refusal.Code != "pat_cancel_chat_session_required" ||
+		dbfx.Count(t, `SELECT count(*) FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1 AND enabled`, testWorkspaceID) != 1 ||
+		dbfx.Count(t, `SELECT count(*) FROM agent WHERE id=$1 AND runtime_id=$2`, agentID, runtimeID) != 1 {
+		t.Fatalf("Qoder refusal changed state or returned the wrong code: %q", refusal.Code)
+	}
+	wantRunStatus(t, "Qoder chat run after refusal", run, "queued")
+	assertPATCancellationCount(t, token, 0)
+
 	testutil.Call(t, testHandler.DisconnectQoderConnection, vcsHandlerRequest("DELETE", "/qoder", body, "")).Want(200)
 
 	var connections, runtimes, agents int

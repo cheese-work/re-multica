@@ -495,6 +495,13 @@ function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true,
     host.onCall?.(args);
     // A real child with the caller's options: what podman, conmon and rootlessport would inherit.
     host.tracked.add(spawnSync("sh", ["-c", 'printf %s "${RUNNER_TRACKING_ID-none}"'], { ...opts, encoding: "utf8" }).stdout);
+    if (cmd === "/bin/sh" && args[1] === "command -v systemd-run") {
+      if (database.lookupFails) throw new Error("lookup failed");
+      return { status: 0, stdout: "/usr/bin/systemd-run\n" };
+    }
+    if (cmd === "/opt/e5/podman" && (args[0] === "run" || args[1] === "run") && args.some(arg => arg.startsWith("--health-cmd="))) {
+      return { status: database.probeExit ?? 0, stderr: database.probeStderr };
+    }
     if (args[0] === "port") return { status: 0, stdout: args[1] === "be" ? "8080/tcp -> 127.0.0.1:8080\n" : "3000/tcp -> 127.0.0.1:3000\n" };
     if (args[0] === "images") return { status: 0, stdout: JSON.stringify(host.images) };
     if (args[0] === "rmi") return { status: args[1] === "held" ? 2 : 0, stdout: "" };
@@ -597,6 +604,37 @@ test("cutover actively checks Postgres when the scheduler leaves it starting wit
   assert.ok(cleanup >= 0 && cleanup < calls.findIndex(c => c.includes("--no-start")));
   assert.ok(calls.findLastIndex(c => c.includes("healthcheck run")) < calls.indexOf("/opt/e5/podman start be"));
 });
+
+for (const probeExit of [0, 125]) {
+  test(`cutover captures bounded diagnostics from a scheduler probe with exit ${probeExit}`, async (t) => {
+    const token = "fixture-42b19a3";
+    const env = process.env;
+    process.env = { ...env, GH_TOKEN: token, DISABLE_HC_SYSTEMD: "true",
+      XDG_RUNTIME_DIR: "/run/user/123", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/123/bus" };
+    t.after(() => { process.env = env; });
+    const database = {
+      probeExit,
+      lookupFails: probeExit !== 0,
+      probeStderr: ["debug: unrelated detail", "debug: health timer checked",
+        `warning: systemd reported ${token}`, ...Array(30).fill("debug: D-Bus timer"),
+        "debug: final unrelated detail"].join("\n"),
+    };
+    const { h, host, go, logs, summaries } = e5({ database });
+    assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
+    const output = [...logs, ...summaries].join("\n");
+    assert.match(output, /health timer checked/);
+    assert.doesNotMatch(output, /unrelated detail|fixture-42b19a3/);
+    assert.equal(logs.filter(line => line.includes("D-Bus timer")).length, 18);
+    assert.match(output, /DISABLE_HC_SYSTEMD="true"/);
+    assert.match(output, /XDG_RUNTIME_DIR="\/run\/user\/123"/);
+    assert.match(output, /DBUS_SESSION_BUS_ADDRESS="unix:path=\/run\/user\/123\/bus"/);
+    assert.match(output, probeExit ? /systemd-run="unavailable"/ : /systemd-run="\/usr\/bin\/systemd-run"/);
+    assert.match(summaries.join("\n"), probeExit ? /preflight did not pass/ : /automatic check passed/);
+    assert.deepEqual(host.calls.filter(line => line.includes("--log-level=debug")).map(line => line.split(" ").slice(0, 3)), [
+      ["/opt/e5/podman", "--log-level=debug", "run"],
+    ]);
+  });
+}
 
 test("the scheduler probe waits for a check and warns if cleanup times out", async () => {
   const database = { scheduler: false, cleanupTimeout: true };

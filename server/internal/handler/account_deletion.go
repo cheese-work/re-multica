@@ -708,6 +708,10 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, errAccountDeletionCodeUsed
 	}
 
+	if err := anonymizeInstanceEmailActor(ctx, tx, userID); err != nil {
+		return out, err
+	}
+
 	// Kept only until the cleanup removes the object behind it.
 	report.PendingAvatarURL = locked.AvatarUrl.String
 	if _, err := qtx.TombstoneUser(ctx, userID); err != nil {
