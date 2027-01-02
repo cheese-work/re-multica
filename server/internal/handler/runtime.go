@@ -519,9 +519,9 @@ func parseDaysCutoff(
 // a hot path. Do not replicate this DB-read pattern into a handler that
 // runs without a `?tz=`-supplying client in front of it.
 func (h *Handler) resolveViewingTZ(r *http.Request) string {
-	if tz := strings.TrimSpace(r.URL.Query().Get("tz")); tz != "" {
+	if tz := canonicalViewingTZ(strings.TrimSpace(r.URL.Query().Get("tz"))); tz != "" {
 		if loc, err := time.LoadLocation(tz); err == nil && loc != nil {
-			return canonicalViewingTZ(tz)
+			return tz
 		}
 	}
 	if userID := requestUserID(r); userID != "" {
@@ -534,10 +534,10 @@ func (h *Handler) resolveViewingTZ(r *http.Request) string {
 			slog.Debug("resolveViewingTZ cold path: ?tz= missing, reading user.timezone",
 				"path", r.URL.Path, "user_id", userID)
 			if user, err := h.Queries.GetUser(r.Context(), uid); err == nil && user.Timezone.Valid {
-				stored := strings.TrimSpace(user.Timezone.String)
+				stored := canonicalViewingTZ(strings.TrimSpace(user.Timezone.String))
 				if stored != "" {
 					if loc, err := time.LoadLocation(stored); err == nil && loc != nil {
-						return canonicalViewingTZ(stored)
+						return stored
 					}
 				}
 			}
