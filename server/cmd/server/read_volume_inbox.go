@@ -41,6 +41,12 @@ func notifyReadVolumeOwners(q *db.Queries, bus *events.Bus) func(context.Context
 			return
 		}
 		identity := members[readerIndex]
+		details := emptyDetails
+		if alert.Reads > 0 {
+			details = (inbox.ReadVolumeReport{
+				ReadVolumeAlert: alert, ReaderName: identity.UserName, ReaderEmail: identity.UserEmail,
+			}).Details()
+		}
 		params := db.CreateInboxItemParams{
 			WorkspaceID: workspace, Type: inbox.TypeReadVolumeAlert,
 			RecipientType: "member",
@@ -48,7 +54,7 @@ func notifyReadVolumeOwners(q *db.Queries, bus *events.Bus) func(context.Context
 			Body: pgtype.Text{String: fmt.Sprintf("%s (%s) read %d bytes in this workspace in a five-minute window. Triggering credential: %s.",
 				identity.UserName, identity.UserEmail, alert.Bytes, alert.Credential), Valid: true},
 			ActorType: pgtype.Text{String: "system", Valid: true}, ActorID: reader,
-			Details:              emptyDetails,
+			Details:              details,
 			SecurityAlertGrants:  capability.BuiltInGrantees(capability.InboxSecurityRead, capability.Resource{Visible: true}),
 			SecurityReaderGrants: capability.BuiltInGrantees(capability.WorkspaceRead, capability.Resource{Visible: true}),
 		}

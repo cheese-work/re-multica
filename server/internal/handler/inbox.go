@@ -262,6 +262,7 @@ func (h *Handler) enrichInboxResponse(ctx context.Context, resp InboxItemRespons
 
 func (h *Handler) enrichInboxItemForRequest(r *http.Request, item db.InboxItem) InboxItemResponse {
 	resp := h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID)
+	h.projectReadVolumeReport(r, item.WorkspaceID, &resp)
 	if resp.IssueID == nil && strings.HasPrefix(resp.Type, "app_") {
 		if hidden, err := h.hiddenProjects(r, uuidToString(item.WorkspaceID)); err == nil {
 			slice := []InboxItemResponse{resp}
@@ -411,6 +412,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		resp[i] = inboxRowToResponse(item, issuePrefix)
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
+	h.projectReadVolumeReports(r, wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -501,6 +503,7 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 		resp[i] = archivedInboxRowToResponse(item, issuePrefix)
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
+	h.projectReadVolumeReports(r, wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -120,13 +120,13 @@ func TestReadVolumeLogsWhenWorkspaceCounterFails(t *testing.T) {
 	logs := captureReadVolumeLogs(t)
 	key := "mul:api:read-volume:" + fixture.alice
 	workspace := "workspace"
-	workspaceKey := "{" + key + "}:2:" + workspace
+	workspaceKey := "{" + key + "}:2:" + workspace + ":report"
 	if err := fixture.rdb.LPush(t.Context(), workspaceKey, "wrong type").Err(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = fixture.rdb.Del(context.Background(), workspaceKey, key).Err() })
 	ctx := context.WithValue(t.Context(), readVolumeWorkspaceKey{}, &workspace)
-	monitor.record(ctx, fixture.alice, CredentialPAT, readVolumeAbsoluteBytes)
+	monitor.record(ctx, fixture.alice, CredentialPAT, readVolumeAbsoluteBytes, "")
 	if !strings.Contains(logs.String(), "security: anomalous read volume") {
 		t.Fatal("workspace counter failure suppressed the original warning")
 	}
@@ -141,13 +141,13 @@ func TestReadVolumeBackToBackWindowsDeduplicateAcrossMonitors(t *testing.T) {
 
 	logs := captureReadVolumeLogs(t)
 
-	first.record(t.Context(), "test-user", CredentialPAT, 1024)
+	first.record(t.Context(), "test-user", CredentialPAT, 1024, "")
 	now = now.Add(readVolumeWindow)
 
 	for range 2 {
 		for range readVolumeMinReads {
-			first.record(context.Background(), "test-user", CredentialPAT, readVolumeMinBytes)
-			second.record(context.Background(), "test-user", CredentialPAT, readVolumeMinBytes)
+			first.record(context.Background(), "test-user", CredentialPAT, readVolumeMinBytes, "")
+			second.record(context.Background(), "test-user", CredentialPAT, readVolumeMinBytes, "")
 		}
 		now = now.Add(readVolumeWindow)
 	}
@@ -173,7 +173,7 @@ func TestReadVolumeAlertsWithoutBaselineAndExcludesSpikes(t *testing.T) {
 			const user = "test-user"
 			const key = "mul:api:read-volume:" + user
 			if tc.expired {
-				monitor.record(t.Context(), user, CredentialPAT, 1024)
+				monitor.record(t.Context(), user, CredentialPAT, 1024, "")
 				if expired, err := rdb.ExpireAt(t.Context(), key, time.Unix(1, 0)).Result(); err != nil || !expired {
 					t.Fatalf("expire existing user state: expired = %t, error = %v", expired, err)
 				}
@@ -182,7 +182,7 @@ func TestReadVolumeAlertsWithoutBaselineAndExcludesSpikes(t *testing.T) {
 
 			for window := range 2 {
 				for range 1000 {
-					monitor.record(t.Context(), user, CredentialPAT, 1<<20)
+					monitor.record(t.Context(), user, CredentialPAT, 1<<20, "")
 				}
 				if got := strings.Count(logs.String(), "security: anomalous read volume"); got != 1 {
 					t.Errorf("window %d: got %d alerts, want one: %s", window+1, got, logs)
@@ -206,18 +206,43 @@ func TestReadVolumeAlertsAtAbsoluteThresholdBeforeMinimumReads(t *testing.T) {
 	const user = "test-user"
 	const line = "security: anomalous read volume"
 
-	monitor.record(t.Context(), user, CredentialPAT, 1024)
+	monitor.record(t.Context(), user, CredentialPAT, 1024, "")
 	now = now.Add(readVolumeWindow)
 	for range 9 {
-		monitor.record(t.Context(), user, CredentialPAT, 20<<20)
+		monitor.record(t.Context(), user, CredentialPAT, 20<<20, "")
 	}
 	if strings.Contains(logs.String(), line) {
 		t.Fatalf("180 MiB in nine responses alerted: %s", logs)
 	}
 	for range 2 {
-		monitor.record(t.Context(), user, CredentialPAT, 20<<20)
+		monitor.record(t.Context(), user, CredentialPAT, 20<<20, "")
 	}
 	if got := strings.Count(logs.String(), line); got != 1 || !strings.Contains(logs.String(), `"read_responses":10`) {
 		t.Fatalf("expected one alert on response 10 when the window reaches 200 MiB: %s", logs)
+	}
+}
+
+func TestReadVolumeWorkspaceReport(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	var got ReadVolumeAlert
+	monitor := NewReadVolumeMonitor(rdb, func(_ context.Context, alert ReadVolumeAlert) { got = alert })
+	monitor.now = func() time.Time { return time.Unix(607, 0) }
+	record := func(workspace, route string, size int) {
+		t.Helper()
+		ctx := context.WithValue(t.Context(), readVolumeWorkspaceKey{}, &workspace)
+		monitor.record(ctx, "reader", CredentialPAT, size, route)
+	}
+	record("other-workspace", "/api/other", 10<<20)
+	for range 2 {
+		record("workspace", "/api/issues/{id}", 5<<20)
+	}
+	record("workspace", "/api/issues", 180<<20)
+	if got.WorkspaceID != "workspace" || got.Bytes != 190<<20 || got.Reads != 3 || got.Rule != "hard_limit" ||
+		got.WindowStart.Unix() != 600 || got.AlertTime.Unix() != 607 {
+		t.Fatalf("wrong workspace totals or trigger: %+v", got)
+	}
+	if len(got.Routes) != 2 || got.Routes[0].Template != "/api/issues" || got.Routes[0].Bytes != 180<<20 ||
+		got.Routes[1].Template != "/api/issues/{id}" || got.Routes[1].Bytes != 10<<20 {
+		t.Fatalf("wrong routes: %+v", got.Routes)
 	}
 }

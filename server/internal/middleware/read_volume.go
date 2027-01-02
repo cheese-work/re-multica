@@ -4,9 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/redis/go-redis/v9"
@@ -33,10 +36,25 @@ type ReadVolumeMonitor struct {
 // ReadVolumeAlert is the workspace-scoped part of an anomalous read window.
 // Bytes excludes traffic in other workspaces and requests without a workspace.
 type ReadVolumeAlert struct {
-	WorkspaceID string
-	UserID      string
-	Credential  CredentialType
-	Bytes       int64
+	WorkspaceID   string            `json:"-"`
+	UserID        string            `json:"-"`
+	Credential    CredentialType    `json:"sign_in"`
+	Bytes         int64             `json:"bytes"`
+	Reads         int64             `json:"reads"`
+	Rule          string            `json:"rule"`
+	WindowStart   time.Time         `json:"window_start"`
+	AlertTime     time.Time         `json:"alert_time"`
+	Routes        []ReadVolumeRoute `json:"routes,omitempty"`
+	TokenName     string            `json:"token_name,omitempty"`
+	Client        string            `json:"client,omitempty"`
+	ClientVersion string            `json:"client_version,omitempty"`
+	TaskID        string            `json:"task_id,omitempty"`
+}
+
+type ReadVolumeRoute struct {
+	Template string `json:"template"`
+	Bytes    int64  `json:"bytes"`
+	Reads    int64  `json:"reads"`
 }
 
 type readVolumeWorkspaceKey struct{}
@@ -91,7 +109,18 @@ func (m *ReadVolumeMonitor) BulkRead(next http.Handler) http.Handler {
 				_, user = requestClass(r)
 			}
 			if user != "" {
-				m.record(r.Context(), user, principal.CredentialType, written.BytesWritten())
+				var route string
+				if m.notify != nil {
+					if routing := chi.RouteContext(r.Context()); routing != nil {
+						route = routing.RoutePattern()
+						if len(route) > 256 || strings.ContainsAny(route, "?#") {
+							route = ""
+						} else if route != "" {
+							route = r.Method + " " + route
+						}
+					}
+				}
+				m.record(r.Context(), user, principal.CredentialType, written.BytesWritten(), route)
 			}
 		}
 	})
@@ -122,13 +151,22 @@ end
 local total = redis.call('HINCRBY', key, 'bytes', bytes)
 local reads = redis.call('HINCRBY', key, 'reads', 1)
 redis.call('EXPIRE', key, ttl)
-local workspace_bytes = 0
-if KEYS[2] then
-    local counted = redis.pcall('INCRBY', KEYS[2], bytes)
+local workspace_bytes, workspace_reads = 0, 0
+local workspace = KEYS[2]
+local route = ARGV[8]
+if workspace then
+    local counted = redis.pcall('HINCRBY', workspace, 'bytes', bytes)
     if type(counted) == 'number' then
         workspace_bytes = counted
-        if counted == tonumber(bytes) then
-            redis.call('EXPIRE', KEYS[2], 600)
+        workspace_reads = redis.call('HINCRBY', workspace, 'reads', 1)
+        if workspace_reads == 1 then
+            redis.call('EXPIRE', workspace, 600)
+        end
+        -- At most 256 server-registered templates per workspace/window.
+        if route ~= '' and (redis.call('HEXISTS', workspace, route) == 1
+            or redis.call('HLEN', workspace) < 514) then
+            redis.call('HINCRBY', workspace, route, bytes)
+            redis.call('HINCRBY', workspace, ':' .. route, 1)
         end
     end
 end
@@ -138,22 +176,44 @@ if alerted or (total < tonumber(ceiling) and not relative_spike) then
     return {}
 end
 redis.call('HSET', key, 'alerted', 1)
-return {total, reads, baseline, workspace_bytes}
+local hard_limit = total >= tonumber(ceiling) and 1 or 0
+local result = {total, reads, baseline, workspace_bytes, workspace_reads, hard_limit}
+if workspace_bytes > 0 then
+    local fields = redis.call('HGETALL', workspace)
+    local routes = {}
+    for i = 1, #fields, 2 do
+        local template = fields[i]
+        if template ~= 'bytes' and template ~= 'reads' and string.sub(template, 1, 1) ~= ':' then
+            routes[#routes+1] = {template, tonumber(fields[i+1])}
+        end
+    end
+    table.sort(routes, function(a, b)
+        if a[2] == b[2] then return a[1] < b[1] end
+        return a[2] > b[2]
+    end)
+    for i = 1, math.min(#routes, 5) do
+        result[#result+1] = routes[i][1]
+        result[#result+1] = routes[i][2]
+        result[#result+1] = tonumber(redis.call('HGET', workspace, ':' .. routes[i][1]))
+    end
+end
+return result
 `)
 
-func (m *ReadVolumeMonitor) record(ctx context.Context, user string, credential CredentialType, bytes int) {
-	slot := m.now().Unix() / int64(readVolumeWindow/time.Second)
+func (m *ReadVolumeMonitor) record(ctx context.Context, user string, credential CredentialType, bytes int, route string) {
+	now := m.now().UTC()
+	slot := now.Unix() / int64(readVolumeWindow/time.Second)
 	key := "mul:api:read-volume:" + user
 	keys := []string{key}
 	workspace, _ := ctx.Value(readVolumeWorkspaceKey{}).(*string)
 	if workspace != nil && *workspace != "" {
 		// The tag is the complete existing key, so both keys share its Redis
 		// Cluster slot. The short-lived counter belongs to just this window.
-		keys = append(keys, "{"+key+"}:"+strconv.FormatInt(slot, 10)+":"+*workspace)
+		keys = append(keys, "{"+key+"}:"+strconv.FormatInt(slot, 10)+":"+*workspace+":report")
 	}
 	redisCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readVolumeTimeout)
 	alert, err := recordReadVolume.Run(redisCtx, m.redis, keys,
-		slot, bytes, int64(readVolumeTTL/time.Second), readVolumeMinBytes, readVolumeMinReads, readVolumeBaselineMultiple, readVolumeAbsoluteBytes).Int64Slice()
+		slot, bytes, int64(readVolumeTTL/time.Second), readVolumeMinBytes, readVolumeMinReads, readVolumeBaselineMultiple, readVolumeAbsoluteBytes, route).Slice()
 	cancel()
 	if err != nil || len(alert) == 0 {
 		return
@@ -161,9 +221,49 @@ func (m *ReadVolumeMonitor) record(ctx context.Context, user string, credential 
 	slog.WarnContext(ctx, "security: anomalous read volume",
 		"user_id", user, "credential_type", string(credential), "read_bytes", alert[0],
 		"read_responses", alert[1], "baseline_bytes", alert[2], "window_seconds", int64(readVolumeWindow/time.Second))
-	if len(keys) == 2 && len(alert) == 4 && alert[3] > 0 {
-		m.notify(context.WithoutCancel(ctx), ReadVolumeAlert{
-			WorkspaceID: *workspace, UserID: user, Credential: credential, Bytes: alert[3],
-		})
+	if len(keys) != 2 || alert[3].(int64) <= 0 {
+		return
+	}
+	report := ReadVolumeAlert{
+		WorkspaceID: *workspace, UserID: user, Credential: credential,
+		Bytes: alert[3].(int64), Reads: alert[4].(int64), Rule: "sudden_spike",
+		WindowStart: time.Unix(slot*int64(readVolumeWindow/time.Second), 0).UTC(), AlertTime: now,
+	}
+	if alert[5].(int64) == 1 {
+		report.Rule = "hard_limit"
+	}
+	for i := 6; i < len(alert); i += 3 {
+		report.Routes = append(report.Routes, ReadVolumeRoute{Template: alert[i].(string), Bytes: alert[i+1].(int64), Reads: alert[i+2].(int64)})
+	}
+	report.setRequestDetails(ctx)
+	m.notify(context.WithoutCancel(ctx), report)
+}
+
+var readVolumeClientVersion = regexp.MustCompile(`^[vV]?[0-9]{1,6}(\.[0-9]{1,6}){1,3}(-[A-Za-z0-9][A-Za-z0-9.-]{0,23})?$`)
+
+func (a *ReadVolumeAlert) setRequestDetails(ctx context.Context) {
+	principal, _ := PrincipalFromContext(ctx)
+	pat, _ := PersonalAccessTokenFromContext(ctx)
+	if a.Credential == CredentialPAT {
+		a.TokenName = pat.TokenName
+	}
+	if a.Credential == CredentialTaskToken {
+		a.TaskID = principal.TaskID
+	}
+	platform, version, _ := ClientMetadataFromContext(ctx)
+	switch platform {
+	case "web", "desktop", "cli", "daemon", "mobile", "ios", "android":
+		a.Client = platform
+		if readVolumeClientVersion.MatchString(version) {
+			a.ClientVersion = version
+		}
+	default:
+		if label := MCPClientLabelFromContext(ctx); label != "" {
+			a.Client = label
+		} else if a.Credential == CredentialSessionCookie {
+			a.Client = "web"
+		} else if principal.Client == "cli_code" {
+			a.Client = "cli"
+		}
 	}
 }
