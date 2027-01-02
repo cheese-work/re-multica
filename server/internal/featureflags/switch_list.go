@@ -72,18 +72,24 @@ func ProjectSwitches(registry []Switch, operatorOwner bool, read func(Switch) St
 
 func projectMachineStates(key string, machines []MachineReport) (State, []MachineState) {
 	states := make([]MachineState, 0, len(machines))
-	summary := Unknown
+	summary := On
 	for _, report := range machines {
 		state := Unknown
 		if report.Online {
 			state = machineSwitchState(report.Switches[key])
 		}
-		if len(states) == 0 {
-			summary = state
-		} else if state != summary {
+		switch {
+		case state == Off:
+			summary = Off
+		case state == LogOnly && summary != Off:
+			summary = LogOnly
+		case state == Unknown && summary == On:
 			summary = Unknown
 		}
 		states = append(states, MachineState{Name: report.Name, State: state})
+	}
+	if len(states) == 0 {
+		summary = Unknown
 	}
 	return summary, states
 }

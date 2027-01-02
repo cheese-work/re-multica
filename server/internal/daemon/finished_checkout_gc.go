@@ -8,17 +8,26 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/featureflags"
 )
 
 const finishedCheckoutLogBudget = 5 * time.Second
+
+func finishedCheckoutSwitchState() featureflags.State {
+	switch os.Getenv("MULTICA_GC_FINISHED_CHECKOUTS") {
+	case "", "log":
+		return featureflags.LogOnly
+	default:
+		return featureflags.Off
+	}
+}
 
 // logFinishedCheckoutEstimate measures Git candidates for a subsequent
 // release policy. The measurement never changes a checkout or its tracking
 // refs, and does not establish that the filesystem is safe to remove.
 func (d *Daemon) logFinishedCheckoutEstimate(ctx context.Context, root string, repos []RepoData, log *slog.Logger) {
-	switch os.Getenv("MULTICA_GC_FINISHED_CHECKOUTS") {
-	case "", "log":
-	default:
+	if finishedCheckoutSwitchState() != featureflags.LogOnly {
 		return
 	}
 	release, ok := d.reserveEnvRootForGC(root)

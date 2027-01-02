@@ -58,3 +58,26 @@ func TestSwitchListOnAndSecretStates(t *testing.T) {
 		t.Fatalf("unexpected response: %+v", list)
 	}
 }
+
+func TestSwitchListMixedMachinePriority(t *testing.T) {
+	machines := []MachineReport{
+		{Name: "unknown"},
+		{Name: "observe", Online: true, Switches: map[string]State{"MACHINE": LogOnly}},
+		{Name: "disabled", Online: true, Switches: map[string]State{"MACHINE": Off}},
+		{Name: "enabled", Online: true, Switches: map[string]State{"MACHINE": On}},
+	}
+	for i, want := range []State{Off, LogOnly, Unknown, On} {
+		selected := append([]MachineReport(nil), machines...)
+		switch i {
+		case 1:
+			selected = append(selected[:2], selected[3:]...)
+		case 2:
+			selected = []MachineReport{machines[0], machines[3]}
+		case 3:
+			selected = machines[3:]
+		}
+		if got, _ := projectMachineStates("MACHINE", selected); got != want {
+			t.Errorf("case %d: got %s, want %s", i, got, want)
+		}
+	}
+}

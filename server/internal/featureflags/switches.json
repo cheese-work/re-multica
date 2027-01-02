@@ -1,0 +1,392 @@
+[
+  {
+    "key": "MULTICA_AGENT_PROPOSAL_MCP",
+    "kind": "machine",
+    "since": "2026-12-21",
+    "review_on": "2027-01-16",
+    "issue": "RC-286",
+    "by": "machine operator",
+    "why": "Task-local agent proposal tool is opt-in",
+    "needs": "Verify scoped proposal and approval on the daemon"
+  },
+  {
+    "key": "MULTICA_CONFIG_WRITE_MODE",
+    "kind": "server",
+    "since": "2026-12-31",
+    "review_on": "2027-01-16",
+    "issue": "RC-1455",
+    "by": "instance operator",
+    "why": "Configuration approval enforcement staged behind audit mode",
+    "needs": "Verify coverage and the approval and recovery paths"
+  },
+  {
+    "key": "MULTICA_DAEMON_AUTO_UPDATE",
+    "kind": "machine",
+    "since": "2026-05-18",
+    "review_on": "2027-01-16",
+    "issue": "MUL-2381",
+    "by": "machine operator",
+    "why": "Auto updates require opt-in on self-hosted servers",
+    "needs": "Verify the release source and update rollback"
+  },
+  {
+    "key": "MULTICA_DAEMON_BLOCK_HOST_COMMANDS",
+    "kind": "machine",
+    "since": "2026-12-30",
+    "review_on": "2027-01-16",
+    "issue": "RC-1362",
+    "by": "machine operator",
+    "why": "Host command policy is opt-in",
+    "needs": "Verify allowed commands and task execution on this daemon"
+  },
+  {
+    "key": "MULTICA_DAEMON_DISK_RESERVATION",
+    "kind": "machine",
+    "since": "2027-01-01",
+    "review_on": "2027-01-16",
+    "issue": "RC-1496",
+    "by": "machine operator",
+    "why": "Disk reservation starts in log mode",
+    "needs": "Verify admission estimates under concurrent runs"
+  },
+  {
+    "key": "MULTICA_DAEMON_RUN_FOLDER_LIMIT",
+    "kind": "machine",
+    "since": "2027-01-01",
+    "review_on": "2027-01-16",
+    "issue": "RC-1496",
+    "by": "machine operator",
+    "why": "Run folder limit starts in log mode",
+    "needs": "Verify workload disk usage and cleanup"
+  },
+  {
+    "key": "MULTICA_DISPATCH_FOLLOWUP_ENABLED",
+    "kind": "server",
+    "since": "2027-01-01",
+    "review_on": "2027-01-16",
+    "issue": "RC-1551",
+    "by": "instance operator",
+    "why": "Dispatch follow-up rollout",
+    "needs": "Verify queued follow-ups and retry behavior"
+  },
+  {
+    "key": "MULTICA_ENV_TAILSCALE",
+    "kind": "machine",
+    "since": "2026-12-21",
+    "review_on": "2027-01-16",
+    "issue": "RC-244",
+    "by": "machine operator",
+    "why": "Tailnet preview binding is opt-in",
+    "needs": "Verify tailnet connectivity for this machine"
+  },
+  {
+    "key": "MULTICA_FLOW_RECOVERY",
+    "kind": "server",
+    "since": "2027-01-02",
+    "review_on": "2027-01-16",
+    "issue": "RC-1487",
+    "by": "instance operator",
+    "why": "Automated recovery staged behind observation",
+    "needs": "Verify recovery and handback on test tasks"
+  },
+  {
+    "key": "MULTICA_GC_FINISHED_CHECKOUTS",
+    "kind": "machine",
+    "since": "2026-12-31",
+    "review_on": "2027-01-16",
+    "issue": "RC-1475",
+    "by": "machine operator",
+    "why": "Finished-checkout cleanup starts in log mode",
+    "needs": "Verify cleanup candidates and retention on this machine"
+  },
+  {
+    "key": "MULTICA_QUESTION_TIMING_SHADOW_RECIPIENT",
+    "kind": "server",
+    "since": "2027-01-01",
+    "review_on": "2027-01-16",
+    "issue": "RC-1403",
+    "by": "instance operator",
+    "why": "Question timing observation needs a configured recipient",
+    "needs": "Configure an approved test recipient"
+  },
+  {
+    "key": "MULTICA_RESOURCE_METRICS",
+    "kind": "machine",
+    "since": "2026-12-25",
+    "review_on": "2027-01-16",
+    "issue": "RC-413",
+    "by": "machine operator",
+    "why": "Runtime resource metrics are opt-in",
+    "needs": "Verify daemon sampling and server ingestion"
+  },
+  {
+    "key": "MULTICA_RUNTIME_ENROLLMENT_ENABLED",
+    "kind": "server",
+    "since": "2026-12-29",
+    "review_on": "2027-01-16",
+    "issue": "RC-1169",
+    "by": "instance operator",
+    "why": "Runtime enrollment rollout",
+    "needs": "Verify enrollment and revoked credentials"
+  },
+  {
+    "key": "MULTICA_SANDBOX_REQUIRED",
+    "kind": "machine",
+    "since": "2026-12-30",
+    "review_on": "2027-01-16",
+    "issue": "RC-1364",
+    "by": "machine operator",
+    "why": "Sandbox enforcement is opt-in",
+    "needs": "Verify installed launchers and required-mode recovery"
+  },
+  {
+    "key": "MULTICA_TASK_CACHE_ISOLATION",
+    "kind": "machine",
+    "since": "2026-12-24",
+    "review_on": "2027-01-16",
+    "issue": "RC-236",
+    "by": "machine operator",
+    "why": "Isolated task caches are opt-in",
+    "needs": "Verify task disk usage with isolated caches"
+  },
+  {
+    "key": "MULTICA_VCS_INTEGRATION_ENABLED",
+    "kind": "server",
+    "since": "2026-07-24",
+    "review_on": "2027-01-16",
+    "issue": "MUL-3772",
+    "by": "instance operator",
+    "why": "Version control integration rollout",
+    "needs": "Verify repository access and credential setup"
+  },
+  {
+    "key": "REALTIME_RELAY_STREAM_TTL_ENABLED",
+    "kind": "server",
+    "since": "2026-08-20",
+    "review_on": "2027-01-16",
+    "issue": "MUL-6414",
+    "by": "instance operator",
+    "why": "Realtime stream expiry rollout",
+    "needs": "Validate reconnect and stream retention first"
+  },
+  {
+    "key": "agent_review_status",
+    "kind": "server",
+    "since": "2026-12-24",
+    "review_on": "2027-01-16",
+    "issue": "RC-277",
+    "by": "instance operator",
+    "why": "Commit review status",
+    "needs": "Verify signed review recording and GitHub App access"
+  },
+  {
+    "key": "ask_guard_mode",
+    "kind": "workspace",
+    "since": "2026-12-25",
+    "review_on": "2027-01-16",
+    "issue": "RC-478",
+    "by": "workspace owner",
+    "why": "Question guard can observe before enforcing",
+    "needs": "Verify the question rules in this workspace"
+  },
+  {
+    "key": "billing_workspace_subscriptions",
+    "kind": "server",
+    "since": "2026-08-13",
+    "review_on": "2027-01-16",
+    "issue": "MUL-5852",
+    "by": "instance operator",
+    "why": "Managed workspace subscription integration",
+    "needs": "Provide the matching billing capability"
+  },
+  {
+    "key": "comment_code_verification",
+    "kind": "server",
+    "since": "2026-12-31",
+    "review_on": "2027-01-16",
+    "issue": "RC-1297",
+    "by": "instance operator",
+    "why": "Comment verification controls",
+    "needs": "Verify the client and server verification flow"
+  },
+  {
+    "key": "composio_mcp_apps",
+    "kind": "server",
+    "since": "2026-07-03",
+    "review_on": "2027-01-16",
+    "issue": "RC-1622",
+    "by": "instance operator",
+    "why": "Connected app management rollout",
+    "needs": "Configure the connector and verify its access controls"
+  },
+  {
+    "key": "delivery_gate",
+    "kind": "workspace",
+    "since": "2026-12-23",
+    "review_on": "2027-01-16",
+    "issue": "RC-314",
+    "by": "workspace owner",
+    "why": "Delivery verification is opt-in",
+    "needs": "Verify a delivery receipt from each supported path"
+  },
+  {
+    "key": "docs_project_scope",
+    "kind": "server",
+    "since": "2026-12-28",
+    "review_on": "2027-01-16",
+    "issue": "RC-1622",
+    "by": "instance operator",
+    "why": "Project-scoped document writes",
+    "needs": "Deploy matching project read enforcement to every replica"
+  },
+  {
+    "key": "issue_description_live",
+    "kind": "server",
+    "since": "2026-11-23",
+    "review_on": "2027-01-16",
+    "issue": "MUL-9778",
+    "by": "instance operator",
+    "why": "Live issue description editing",
+    "needs": "Configure and verify the collaboration service"
+  },
+  {
+    "key": "issue_metadata_pointers",
+    "kind": "server",
+    "since": "2027-01-02",
+    "review_on": "2027-01-16",
+    "issue": "RC-1432",
+    "by": "instance operator",
+    "why": "Restricted issue metadata writes",
+    "needs": "Migrate existing metadata consumers"
+  },
+  {
+    "key": "issue_start_pack",
+    "kind": "server",
+    "since": "2026-12-27",
+    "review_on": "2027-01-16",
+    "issue": "RC-770",
+    "by": "instance operator",
+    "why": "Expanded issue context on claim",
+    "needs": "Verify runner compatibility with the expanded payload"
+  },
+  {
+    "key": "job_role_directory",
+    "kind": "server",
+    "since": "2027-01-02",
+    "review_on": "2027-01-16",
+    "issue": "RC-1567",
+    "by": "instance operator",
+    "why": "Role directory rollout",
+    "needs": "Verify directory entries and clients on a test workspace"
+  },
+  {
+    "key": "minimal_runtime_brief",
+    "kind": "server",
+    "since": "2027-01-01",
+    "review_on": "2027-01-16",
+    "issue": "RC-1622",
+    "by": "instance operator",
+    "why": "Compact runtime instructions",
+    "needs": "Verify the compact brief on supported runners"
+  },
+  {
+    "key": "multica_v1",
+    "kind": "server",
+    "since": "2027-01-01",
+    "review_on": "2027-01-16",
+    "issue": "RC-1622",
+    "by": "instance operator",
+    "why": "Workspace layout rollout",
+    "needs": "Verify the updated workspace surfaces together"
+  },
+  {
+    "key": "plugins_v1",
+    "kind": "server",
+    "since": "2026-08-16",
+    "review_on": "2027-01-16",
+    "issue": "MUL-6139",
+    "by": "instance operator",
+    "why": "Plugin catalog and lifecycle rollout",
+    "needs": "Verify discovery and lifecycle on a test workspace"
+  },
+  {
+    "key": "run_preset_steps",
+    "kind": "workspace",
+    "since": "2026-12-30",
+    "review_on": "2027-01-16",
+    "issue": "RC-333",
+    "by": "workspace owner",
+    "why": "Run policy steps are opt-in",
+    "needs": "Configure a preset and replay a matching run"
+  },
+  {
+    "key": "runtime_capacity_spill_enabled",
+    "kind": "workspace",
+    "since": "2026-12-31",
+    "review_on": "2027-01-16",
+    "issue": "RC-1418",
+    "by": "workspace owner",
+    "why": "Automatic capacity spill is opt-in",
+    "needs": "Verify recent observe-mode decisions"
+  },
+  {
+    "key": "runtime_capacity_spill_observe",
+    "kind": "workspace",
+    "since": "2026-12-31",
+    "review_on": "2027-01-16",
+    "issue": "RC-234",
+    "by": "workspace owner",
+    "why": "Capacity spill observation is opt-in",
+    "needs": "Verify that the workspace has eligible backup capacity"
+  },
+  {
+    "key": "runtime_fallback_enabled",
+    "kind": "workspace",
+    "since": "2026-12-31",
+    "review_on": "2027-01-16",
+    "issue": "RC-1455",
+    "by": "workspace owner",
+    "why": "Automatic runtime fallback is opt-in",
+    "needs": "Configure backup runtimes and verify fallback on a queued run"
+  },
+  {
+    "key": "stopped_issue_check",
+    "kind": "workspace",
+    "since": "2027-01-02",
+    "review_on": "2027-01-16",
+    "issue": "RC-1551",
+    "by": "workspace owner",
+    "why": "Stopped-issue check is opt-in",
+    "needs": "Verify that the workspace records stopped issue runs"
+  },
+  {
+    "key": "transition_evidence_gate",
+    "kind": "workspace",
+    "since": "2026-12-29",
+    "review_on": "2027-01-16",
+    "issue": "RC-782",
+    "by": "workspace owner",
+    "why": "Transition evidence enforcement is staged",
+    "needs": "Verify evidence from the target workflow"
+  },
+  {
+    "key": "two_factor_runs",
+    "kind": "server",
+    "since": "2027-01-01",
+    "review_on": "2027-01-16",
+    "issue": "RC-1622",
+    "by": "instance operator",
+    "why": "Verification before run execution",
+    "needs": "Verify approval and recovery paths"
+  },
+  {
+    "key": "workspace_onboarding",
+    "kind": "server",
+    "since": "2026-12-30",
+    "review_on": "2027-01-16",
+    "issue": "RC-1114",
+    "by": "instance operator",
+    "why": "Workspace setup inspection rollout",
+    "needs": "Verify workspace owner access and output"
+  }
+]

@@ -246,6 +246,7 @@ func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analytics
 }
 
 type RouterOptions struct {
+	StreamTTLEnabled bool
 	// AgentSecrets seals agent env / args / MCP config at rest. Nil keeps
 	// plaintext storage; main loads it with loadAgentSecrets.
 	AgentSecrets        *agentsecret.Codec
@@ -2169,6 +2170,26 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
 		r.Get("/api/instance/email", instanceEmail.Get)
+		writeState := featureflags.Off
+		switch configWrites {
+		case configWritesLog:
+			writeState = featureflags.LogOnly
+		case configWritesEnforce:
+			writeState = featureflags.On
+		}
+		recipientState := featureflags.Empty
+		if os.Getenv(questionTimingShadowRecipient) != "" {
+			recipientState = featureflags.Set
+		}
+		r.Get("/api/workspaces/{id}/switches", instanceEmail.SwitchInventory(map[string]featureflags.State{
+			"MULTICA_CONFIG_WRITE_MODE":                writeState,
+			"MULTICA_DISPATCH_FOLLOWUP_ENABLED":        featureflags.BooleanState(signupConfig.DispatchFollowupEnabled),
+			"MULTICA_QUESTION_TIMING_SHADOW_RECIPIENT": recipientState,
+			"MULTICA_RUNTIME_ENROLLMENT_ENABLED":       featureflags.BooleanState(enrollmentEnabled),
+			"MULTICA_VCS_INTEGRATION_ENABLED":          featureflags.BooleanState(signupConfig.VCSIntegrationEnabled),
+			"REALTIME_RELAY_STREAM_TTL_ENABLED":        featureflags.BooleanState(opts.StreamTTLEnabled),
+		}))
+
 		nonConfigWrite(r).Post("/api/instance/email/preview", instanceEmail.Preview)
 		nonConfigWrite(r).With(authRL).Post("/api/instance/email/test", instanceEmail.Test)
 		r.With(authVerifyRL).Post("/api/instance/email/confirm", instanceEmail.Confirm)

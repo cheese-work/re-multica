@@ -427,6 +427,7 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 // Daemon Registration & Heartbeat
 
 type DaemonRegisterRequest struct {
+	Switches    map[string]featureflags.State      `json:"switches,omitempty"`
 	Sandboxes   map[string]*protocol.SandboxReport `json:"sandboxes,omitempty"`
 	WorkspaceID string                             `json:"workspace_id"`
 	DaemonID    string                             `json:"daemon_id"`
@@ -939,6 +940,9 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		}
 		if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
 			metaMap["update_source"] = source
+		}
+		if switches := featureflags.SanitizeMachineSwitches(req.Switches); len(switches) != 0 {
+			metaMap["switches"] = switches
 		}
 		req.addHostMetadata(metaMap)
 		if report := req.Sandboxes[runtime.Type]; runtime.ProfileID == "" && validSandboxReport(report, time.Now()) {

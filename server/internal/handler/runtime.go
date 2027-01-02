@@ -139,6 +139,9 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 		metadata = map[string]any{}
 	}
 	normalizeRuntimeCLIToolsMetadata(metadata, time.Now())
+	if object, ok := metadata.(map[string]any); ok {
+		delete(object, "switches")
+	}
 
 	return AgentRuntimeResponse{
 		ID:                 uuidToString(rt.ID),
