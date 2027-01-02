@@ -1,5 +1,7 @@
 "use client";
 
+import { useQueueWaitText } from "../../../runtimes/components/claim-warnings";
+
 import type { ReactNode } from "react";
 import { forwardRef, memo, useCallback, useMemo, useState } from "react";
 import {
@@ -682,6 +684,7 @@ function LiveTaskRow({
   // Queued tasks have no messages yet — hiding the transcript button avoids
   // a guaranteed "No execution data recorded." dialog open.
   const showTranscript = task.status !== "queued" && !held;
+  const queueWaitText = useQueueWaitText();
   const showCancel =
     !!held ||
     task.status === "queued" ||
@@ -732,6 +735,9 @@ function LiveTaskRow({
         <div className="flex min-w-0">
           <TaskTitle task={task} title={title} />
         </div>
+        {task.status === "queued" && task.queue_wait && (
+          <p className="text-caption text-muted-foreground">{queueWaitText(task.queue_wait)}</p>
+        )}
       </div>
       <span className="hidden shrink-0 text-caption text-muted-foreground sm:inline">
         {activeTaskTimeText(task, t, timeAgo)}

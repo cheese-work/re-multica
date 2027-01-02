@@ -2689,13 +2689,14 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 }
 
 type ChatMessageResponse struct {
-	ID            string  `json:"id"`
-	ChatSessionID string  `json:"chat_session_id"`
-	Role          string  `json:"role"`
-	Content       string  `json:"content"`
-	TaskID        *string `json:"task_id"`
-	InputTaskID   *string `json:"input_task_id,omitempty"`
-	CreatedAt     string  `json:"created_at"`
+	CancelledBy   *TaskCancellationActor `json:"cancelled_by,omitempty"`
+	ID            string                 `json:"id"`
+	ChatSessionID string                 `json:"chat_session_id"`
+	Role          string                 `json:"role"`
+	Content       string                 `json:"content"`
+	TaskID        *string                `json:"task_id"`
+	InputTaskID   *string                `json:"input_task_id,omitempty"`
+	CreatedAt     string                 `json:"created_at"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`
@@ -2760,7 +2761,7 @@ func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID str
 		}
 	}
 	groupedAtt := h.groupChatMessageAttachments(ctx, workspaceID, messageIDs)
-	inputOwners := h.groupChatMessageInputTaskIDs(ctx, assistantTaskIDs)
+	taskMetadata := h.groupChatMessageTaskMetadata(ctx, assistantTaskIDs)
 	var quotes map[pgtype.UUID]*protocol.ChatQuotedMessage
 	if len(messages) > 0 {
 		quotes = h.chatQuotePreviews(ctx, messages[0].ChatSessionID, parseUUID(workspaceID), quotedIDs)
@@ -2771,10 +2772,18 @@ func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID str
 		item := chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
 		item.QuotedMessage = quotes[m.QuotedMessageID]
 		if m.Role == "assistant" && m.TaskID.Valid {
-			taskKey := uuidToString(m.TaskID)
-			if ownerID, ok := inputOwners[taskKey]; ok && ownerID != "" && ownerID != taskKey {
-				ownerCopy := ownerID
-				item.InputTaskID = &ownerCopy
+			if task, ok := taskMetadata[m.TaskID]; ok {
+				if task.InputTaskID != m.TaskID {
+					item.InputTaskID = uuidToPtr(task.InputTaskID)
+				}
+				if task.Status == "cancelled" && m.Content == "Stopped." {
+					// Older stop rows have no chat failure marker.
+					stopped := "cancelled"
+					item.FailureReason = &stopped
+					var source service.RunActionSource
+					_ = json.Unmarshal(task.CancellationSource, &source)
+					item.CancelledBy = cancellationActor(task.Status, task.CancelledByType, task.CancelledByID, task.CancelledByName, source)
+				}
 			}
 		}
 		resp[i] = item
@@ -2782,7 +2791,7 @@ func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID str
 	return resp
 }
 
-func (h *Handler) groupChatMessageInputTaskIDs(ctx context.Context, taskIDs []pgtype.UUID) map[string]string {
+func (h *Handler) groupChatMessageTaskMetadata(ctx context.Context, taskIDs []pgtype.UUID) map[pgtype.UUID]db.ListChatTaskInputOwnersByTaskIDsRow {
 	if len(taskIDs) == 0 {
 		return nil
 	}
@@ -2791,13 +2800,11 @@ func (h *Handler) groupChatMessageInputTaskIDs(ctx context.Context, taskIDs []pg
 		slog.Error("failed to load chat task input owners", "error", err)
 		return nil
 	}
-	owners := make(map[string]string, len(rows))
+	tasks := make(map[pgtype.UUID]db.ListChatTaskInputOwnersByTaskIDsRow, len(rows))
 	for _, r := range rows {
-		if r.ID.Valid && r.InputTaskID.Valid {
-			owners[uuidToString(r.ID)] = uuidToString(r.InputTaskID)
-		}
+		tasks[r.ID] = r
 	}
-	return owners
+	return tasks
 }
 
 func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) ChatMessageResponse {

@@ -13,6 +13,7 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
+caller_database_url=${DATABASE_URL:-}
 set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
@@ -20,6 +21,16 @@ set +a
 
 # shellcheck disable=SC1091
 . scripts/local-env.sh
+
+if [[ -n $caller_database_url ]]; then
+  export DATABASE_URL="$caller_database_url"
+elif [[ ${DATABASE_URL:-} =~ ^postgres(ql)?://([^/]*@)?(localhost|127\.0\.0\.1|\[::1\])([:/]|$) || -z ${DATABASE_URL:-} ]]; then
+  if curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1; then
+    echo "Stop the running backend or pass its DATABASE_URL explicitly before checking." >&2
+    exit 1
+  fi
+  exec bash scripts/test-db.sh run -- bash scripts/check.sh
+fi
 
 BACKEND_PID=""
 FRONTEND_PID=""
@@ -78,8 +89,6 @@ wait_for_port() {
 # Step 0: Ensure DB
 # --------------------------------------------------------------------------
 echo "==> Using env file: $ENV_FILE"
-echo "==> Checking PostgreSQL..."
-bash scripts/ensure-postgres.sh "$ENV_FILE"
 
 # --------------------------------------------------------------------------
 # Step 1: TypeScript typecheck

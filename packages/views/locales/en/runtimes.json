@@ -28,6 +28,16 @@
       "quota": "Provider quota hold",
       "unknown": "Reason not reported"
     },
+    "task_wait": {
+      "review_evidence_timeout": "Reading pull request evidence timed out",
+      "review_evidence_unavailable": "Pull request evidence is unavailable",
+      "claim_input_unavailable": "Could not load the inputs for this run",
+      "review_checks": "Waiting for pull request checks",
+      "claim_failed": "The run could not start",
+      "attempts_one": "{{count}} failed claim",
+      "attempts_other": "{{count}} failed claims",
+      "next_try": "Next try {{at}}"
+    },
     "resume": {
       "low_disk": "Resumes when disk space recovers",
       "low_memory": "Resumes when memory is available",

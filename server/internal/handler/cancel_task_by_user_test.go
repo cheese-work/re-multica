@@ -760,6 +760,22 @@ func TestCancelTaskByUser_ChatTaskWithTranscript_PersistsAssistantSnapshot(t *te
 	if role != "assistant" || content != "Stopped." || messageTaskID != taskID {
 		t.Fatalf("assistant snapshot mismatch: role=%q content=%q task_id=%q", role, content, messageTaskID)
 	}
+	rows, err := testHandler.Queries.ListChatMessages(t.Context(), parseUUID(sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range testHandler.buildChatMessageResponses(t.Context(), resp.WorkspaceID, rows) {
+		if message.Role != "assistant" {
+			continue
+		}
+		if message.FailureReason == nil || *message.FailureReason != "cancelled" ||
+			message.CancelledBy == nil || message.CancelledBy.ID != testUserID {
+			t.Fatalf("stopped message missing cancellation outcome: %+v", message)
+		}
+		return
+	}
+	t.Fatal("missing assistant message in chat response")
+
 }
 
 func TestCancelTaskByUser_ChatTaskWithoutTranscript_RestoresUserDraft(t *testing.T) {
