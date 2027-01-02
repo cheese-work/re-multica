@@ -181,7 +181,7 @@
     "failed": "无法应用更改，请重试或要求重新提交。",
     "setup": "请在支持通行密钥的浏览器中检查",
     "settings": "个人资料 → 两步验证",
-    "expires": "有效期至 {{time}}",
+    "answer_by": "请在 {{time}} 前答复",
     "approve": "使用通行密钥批准",
     "decline": "拒绝",
     "agent": "智能体",

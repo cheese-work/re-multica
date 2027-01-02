@@ -182,7 +182,7 @@
     "failed": "Impossible d’appliquer la modification. Réessayez ou demandez-en une nouvelle.",
     "setup": "Dans un navigateur compatible avec les clés d’accès, consultez",
     "settings": "Profil → Vérification en deux étapes",
-    "expires": "Expire le {{time}}",
+    "answer_by": "Répondre avant le {{time}}",
     "approve": "Approuver avec une clé d’accès",
     "decline": "Refuser",
     "agent": "l’agent",

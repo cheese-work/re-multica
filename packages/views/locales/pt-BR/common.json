@@ -182,7 +182,7 @@
     "failed": "Não foi possível aplicar a alteração. Tente novamente ou peça uma nova solicitação.",
     "setup": "Em um navegador compatível com chaves de acesso, acesse",
     "settings": "Perfil → Verificação em duas etapas",
-    "expires": "Expira em {{time}}",
+    "answer_by": "Responda até {{time}}",
     "approve": "Aprovar com chave de acesso",
     "decline": "Recusar",
     "agent": "agente",
