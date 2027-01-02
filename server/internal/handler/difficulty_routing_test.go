@@ -19,6 +19,7 @@ func TestDifficultyRoutingLogOnly(t *testing.T) {
 	if task == nil || task.Agent == nil || task.Agent.Model != "gpt-frontier" {
 		t.Fatal("log-only changed dispatch")
 	}
+	waitForDifficultyRecord(t, task.ID)
 	var raw []byte
 	if err := testPool.QueryRow(t.Context(), `SELECT context->'difficulty_routing' FROM agent_task_queue WHERE id=$1`, task.ID).Scan(&raw); err != nil {
 		t.Fatal(err)
@@ -38,6 +39,7 @@ func TestDifficultyRoutingImmutableAndRetryContext(t *testing.T) {
 	if task == nil {
 		t.Fatal("missing claim")
 	}
+	waitForDifficultyRecord(t, task.ID)
 	id, err := util.ParseUUID(task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +102,7 @@ func TestDifficultyRoutingResumedSession(t *testing.T) {
 	if task == nil {
 		t.Fatal("no run")
 	}
+	waitForDifficultyRecord(t, task.ID)
 	id, _ := util.ParseUUID(task.ID)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status='dispatched',context=context-'difficulty_routing' WHERE id=$1`, id)
 	queued, err := testHandler.Queries.GetAgentTask(t.Context(), id)
@@ -147,6 +150,7 @@ func TestDifficultyRoutingClaudeRetryAndRerun(t *testing.T) {
 	if source == nil || source.Agent.Model != sonnet {
 		t.Fatal("default dispatch changed")
 	}
+	waitForDifficultyRecord(t, source.ID)
 	var defaultModel string
 	dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'proposed_model' FROM agent_task_queue WHERE id=$1`, source.ID).Scan(&defaultModel)
 	if defaultModel != sonnet {
@@ -283,6 +287,7 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 			if resp.Task == nil || resp.Task.ID != id || resp.Task.Agent == nil || resp.Task.Agent.Model != actual {
 				t.Fatalf("expected a claim with model %q for task %s: %+v", actual, id, resp.Task)
 			}
+			waitForDifficultyRecord(t, id)
 			var difficulty, rule, model, reason string
 			var applied bool
 			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'difficulty',

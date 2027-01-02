@@ -3260,10 +3260,22 @@ func (h *Handler) finalizeClaimDelivery(
 			}
 		}
 		if response != nil && response.observeDifficulty != nil {
-			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
-				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
-			}
+			observe := response.observeDifficulty
 			response.observeDifficulty = nil
+			delivered := *response
+			if delivered.Agent != nil {
+				agent := *delivered.Agent
+				delivered.Agent = &agent
+			}
+			taskID := uuidToString(task.ID)
+			// Delivery has committed. Keep telemetry off both claim budgets.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				if err := observe(ctx, &delivered); err != nil {
+					slog.Warn("observe difficulty routing", "task_id", taskID, "error", err)
+				}
+			}()
 		}
 		return receipt, nil, nil
 	}
@@ -4873,8 +4885,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		claimed := *task
 		resp.observeDifficulty = func(ctx context.Context, delivered *AgentTaskResponse) error {
-			return h.recordDifficultyRouting(ctx, task, issue, agent, runtime, delivered)
+			return h.recordDifficultyRouting(ctx, &claimed, issue, agent, runtime, delivered)
 		}
 
 		// A cold start on an issue nobody has commented on gets the issue
